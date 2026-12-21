@@ -52,12 +52,13 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
 
 - **Small, isolated PRs.** Keep agent PRs to small vertical slices (~500–1,500 lines) rather than one multi-thousand-line drop. Ship refactors or fixes to shared production code in standalone PRs — never mix shared-code changes into a new subsystem PR. Fix review blockers as one focused commit per issue with a failing-first test, not one bulk sweep across dozens of files.
 - **State and seam contract before coding.** Before writing or revising stateful workflows, daemons, collectors, or cross-module boundaries, write a compact transition table in the plan or PR description covering `(current state, incoming event, coverage/freshness, revision match) → next state + side effects`, episode vs per-poll identity keys, and in-flight concurrency behavior.
+- **Extract and prove pure decisions before writing tests.** Even inside HTTP routes or stateful workflows, pull multi-branch pure guards (auth/scope gates, state-transition actions, cookie/origin policies, caps, thresholds, labels) into top-level pure functions, prove them in `scripts/proofs/` (`docs/testing.md#formal-verification`, `pnpm proof:inventory`), and pair each proved guard with one caller-side test covering wiring and a negative control.
 - **Cover each risk in one realistic scenario, table or property.** A new `it` needs an input, state, permission or transition the existing test cannot reach.
   - For loops, collectors and coordinators, follow one history across ticks from initial failure through work, re-poll, an unrelated sibling write, mid-flight recovery and crash/restart reconciliation.
   - For parsers, redactors and prompt/payload limits, combine normal prose, JSON/JSONL and over-limit log tails in realistic multi-KB diffs or payloads.
   - Pair every security, scope or guard refusal with success for the same input when allowed. Assert the exact refusal code in that scenario. Removing the guard must break the assertion.
 - **Features ship with their docs.** A PR that changes what users or agents can do also updates the CLI handbook, the feature's docs.canonry.ai page and every other page whose commands or output change. `docs/DOC_UPDATE.md` lists the files.
-- **Separate builder from breaker before handoff.** Before marking a PR ready or reporting fixes complete, run an independent fresh-context adversarial review (no shared builder context) that checks: (a) existing callers of every modified shared file, (b) multi-tick and concurrent state transitions, (c) regexes and redactors against normal prose and JSON, and (d) whether each new test actually fails if its guard is broken.
+- **Separate builder from breaker before handoff.** Before marking a PR ready or reporting fixes complete, run an independent fresh-context adversarial review (no shared builder context) that checks: (a) existing callers of every modified shared file, (b) multi-tick and concurrent state transitions, (c) regexes and redactors against normal prose and JSON, (d) whether each new test actually fails if its guard is broken, and (e) whether any new multi-branch guard, transition, or cap should be extracted and proved in `scripts/proofs/` (with a caller-side negative-control test).
 
 ## Commands
 
@@ -265,14 +266,10 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 **Use [test-audit](.agents/skills/test-audit/SKILL.md) before selecting, writing, reviewing, auditing, running or removing tests.** Follow its authoring and retention rules and [docs/testing.md](docs/testing.md).
 
 - Every non-trivial product change needs coverage. Name the wrong result, invalid input, permission error or broken transition. Find and extend the strongest existing check first.
-- Prove small decisions (thresholds, labels, eligibility) by the [how-to](docs/testing.md#formal-verification); `pnpm proof:inventory` lists existing proofs. Never loosen a proof to pass. Use a seeded `fast-check` property for larger inputs. Keep distinct SQL, HTTP and UI checks.
-- One expensive operation per scenario. Assert related fields on one result. Reuse resettable fixtures. Use `createTestDatabase` for fresh DBs and real clients for migrations, upgrades and restarts.
-- In review, explain each extra setup, request, render or fork. Never weaken isolation or skip coverage to clear a guard.
-- [Test budgets](docs/testing.md#test-budgets) count files, expanded cases and isolated files per project. Lower limits when work shrinks. Explain increases in the PR. Never hide work in a loop. Reserve mutation testing for scheduled cloud CI.
-- Keep Git, package managers, builds, linters and simulated CI or release failures out of product tests. Infrastructure checks belong in their workflows.
-- Exercise the public API. Group the happy path and meaningful edge cases (invalid input, env var overrides, errors) by the rule they protect.
-- **Test boundary matchers with data as STORED, not idealized.** Check how a column is actually populated before matching on it (project upsert/apply store `canonicalDomain` raw — full URLs and mixed case included) and use the canonical helpers (`hostOf`, `normalizeQueryText`). A clean-fixture-only suite passes while production values miss the match.
-- **Test default-value propagation end-to-end.** When a stored default (e.g. a project's `defaultLocation`) feeds another feature (run creation), exercise the full path with no explicit override — not just "the default is stored" and "the consumer accepts a value".
+- Prove pure decisions (auth/scope guards, state transitions, caps, thresholds, labels) in `scripts/proofs/` ([how-to](docs/testing.md#formal-verification), `pnpm proof:inventory`); never loosen a proof. Pair each proved guard with a caller-side negative-control test. Use seeded `fast-check` for larger inputs; keep distinct SQL, HTTP and UI checks.
+- One expensive operation per scenario; assert related fields on one result; reuse resettable fixtures (`createTestDatabase` for fresh DBs; real clients for migrations/upgrades/restarts).
+- In review, justify extra setup, requests, renders or forks; never weaken isolation or skip coverage. [Test budgets](docs/testing.md#test-budgets) count files, expanded cases and isolated files; lower limits when work shrinks and explain increases in the PR. Reserve mutation testing for cloud CI; keep Git, builds, linters and CI simulations out of product tests.
+- Exercise the public API (happy path + edge cases by rule). **Test boundary matchers with stored data** (e.g. raw `canonicalDomain` with URLs/mixed case) using canonical helpers (`hostOf`, `normalizeQueryText`), and **test default-value propagation end-to-end** without explicit overrides.
 
 ## Code Comments
 

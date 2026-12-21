@@ -6,9 +6,12 @@ import os from 'node:os'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { createClient, projects, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
+import { createClient, apiKeys, projects, users, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import { AppError, formatPercent, googleOAuthStartResponseSchema, gscCoverageSummaryDtoSchema, gscSubmitSitemapsResponseDtoSchema, indexingRequestResponseDtoSchema, RatioUnits, type GscCoverageSummaryDto, type GscPerformanceDailyDto } from '@canonry/canonry-contracts'
+import * as googleIntegration from '@canonry/canonry-integration-google'
 import { googleOAuthSuccessHtml, googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
+import { apiRoutes, createUserSession, USER_SESSION_COOKIE_NAME } from '../src/index.js'
+import { hashApiKey } from '../src/auth.js'
 
 // Independently sign callback fixtures to exercise the production OAuth verifier.
 function signState(payload: string, secret: string): string {
@@ -2456,5 +2459,652 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance/daily', () =>
     // MAX across BOTH tables: the property row here is later than the
     // dimensioned rows the surrounding fixture seeds.
     expect(body.window!.latestDataDate).toBe('2026-02-01')
+  })
+})
+
+describe('googleRoutes: OAuth state replay and browser binding', () => {
+  const STATE_SECRET = 'oauth-replay-guard-secret-32-bytes!'
+  const NOW = '2026-12-21T00:00:00.000Z'
+
+  function cookiePairs(header: string | string[] | undefined): string[] {
+    if (!header) return []
+    return Array.isArray(header) ? header.map(String) : [String(header)]
+  }
+
+  function findBindingSetCookie(header: string | string[] | undefined): string | undefined {
+    return cookiePairs(header).find((entry) => entry.startsWith('canonry_google_oauth_'))
+  }
+
+  function bindingCookiePair(header: string | string[] | undefined): string {
+    const raw = findBindingSetCookie(header)
+    expect(raw, 'expected a Google OAuth binding Set-Cookie header').toBeTruthy()
+    return raw!.split(';')[0]!
+  }
+
+  async function buildReplayApp(opts: { publicUrl?: string; routePrefix?: string } = {}) {
+    const db = createTestDatabase()
+    const connections: GoogleConnectionRecord[] = []
+    const ga4ServiceAccounts = new Map<string, { projectName: string; propertyId: string; clientEmail: string; privateKey: string; createdAt: string; updatedAt: string }>()
+    db.insert(projects).values({
+      id: 'proj-acme', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example',
+      country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
+    }).run()
+    const bearerToken = 'cnry_oauth_replay_admin_key'
+    db.insert(apiKeys).values({
+      id: 'key-admin', name: 'admin', keyHash: hashApiKey(bearerToken),
+      keyPrefix: bearerToken.slice(0, 9), scopes: ['*'], projectId: null, createdAt: NOW,
+    }).run()
+    db.insert(users).values({
+      id: 'user-admin', name: 'admin', nameKey: 'admin', role: 'admin',
+      passwordHash: 'unused', createdAt: NOW,
+    }).run()
+    const sessionToken = createUserSession(db, 'user-admin')
+
+    const app = Fastify()
+    await app.register(apiRoutes, {
+      db,
+      skipAuth: false,
+      googleStateSecret: STATE_SECRET,
+      ...(opts.publicUrl !== undefined ? { publicUrl: opts.publicUrl } : {}),
+      ...(opts.routePrefix !== undefined ? { routePrefix: opts.routePrefix } : {}),
+      getGoogleAuthConfig: () => ({ clientId: 'test-client-id', clientSecret: 'test-client-secret' }),
+      ga4CredentialStore: {
+        getConnection: (projectName) => ga4ServiceAccounts.get(projectName),
+        upsertConnection: (record) => {
+          ga4ServiceAccounts.set(record.projectName, record)
+          return record
+        },
+        deleteConnection: (projectName) => ga4ServiceAccounts.delete(projectName),
+      },
+      googleConnectionStore: {
+        listConnections: (domain) => connections.filter((c) => c.domain === domain),
+        getConnection: (domain, type) => connections.find((c) => c.domain === domain && c.connectionType === type),
+        upsertConnection: (connection) => {
+          const idx = connections.findIndex((c) => c.domain === connection.domain && c.connectionType === connection.connectionType)
+          if (idx === -1) connections.push(connection)
+          else connections[idx] = connection
+          return connection
+        },
+        updateConnection: (domain, type, patch) => {
+          const existing = connections.find((c) => c.domain === domain && c.connectionType === type)
+          if (existing) Object.assign(existing, patch)
+          return existing
+        },
+        deleteConnection: (domain, type) => {
+          const idx = connections.findIndex((c) => c.domain === domain && c.connectionType === type)
+          if (idx === -1) return false
+          connections.splice(idx, 1)
+          return true
+        },
+      },
+    })
+    await app.ready()
+
+    const prefix = opts.routePrefix ?? '/api/v1'
+    const bearerHeaders = { authorization: `Bearer ${bearerToken}` }
+    const browserHeaders = (origin = 'https://canonry.example') => ({
+      cookie: `${USER_SESSION_COOKIE_NAME}=${sessionToken}`,
+      host: new URL(origin).host,
+      origin,
+    })
+
+    return {
+      app,
+      db,
+      connections,
+      ga4ServiceAccounts,
+      prefix,
+      bearerHeaders,
+      browserHeaders,
+      close: async () => {
+        await app.close()
+        db.$client.close()
+      },
+    }
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it('enforces single-use OAuth state across success, error, missing-code, failed exchange, concurrent replay, and unregistered signed states', async () => {
+    const ctx = await buildReplayApp({ publicUrl: 'https://canonry.example' })
+    try {
+      const exchangedCodes: string[] = []
+      const exchangeSpy = vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_id, _secret, code) => {
+        exchangedCodes.push(code)
+        return {
+          access_token: `access-${code}`,
+          refresh_token: `refresh-${code}`,
+          expires_in: 3600,
+          scope: 'https://www.googleapis.com/auth/webmasters',
+          token_type: 'Bearer',
+        }
+      })
+
+      const startBearer = async (type: 'gsc' | 'ga4' | 'gbp' = 'gsc') => {
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url: `${ctx.prefix}/projects/acme/google/connect`,
+          headers: ctx.bearerHeaders,
+          payload: { type },
+        })
+        expect(res.statusCode).toBe(200)
+        // CLI / Bearer starts cannot receive a browser binding cookie.
+        expect(findBindingSetCookie(res.headers['set-cookie'])).toBeUndefined()
+        expect(res.headers['cache-control']).toBe('no-store')
+        return new URL(res.json<{ authUrl: string }>().authUrl).searchParams.get('state')!
+      }
+
+      // 1. Success consumes state; replaying with an attacker code cannot overwrite stored tokens.
+      const state1 = await startBearer('gsc')
+      const ok = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=victim-code&state=${encodeURIComponent(state1)}`,
+      })
+      expect(ok.statusCode).toBe(200)
+      expect(ok.headers['cache-control']).toBe('no-store')
+      expect(ok.headers['referrer-policy']).toBe('no-referrer')
+      expect(ctx.connections).toMatchObject([{ domain: 'acme.example', connectionType: 'gsc', accessToken: 'access-victim-code', refreshToken: 'refresh-victim-code' }])
+
+      const replayAfterSuccess = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=attacker-code&state=${encodeURIComponent(state1)}`,
+      })
+      expect(replayAfterSuccess.statusCode).toBe(400)
+      expect(exchangedCodes).toEqual(['victim-code'])
+      expect(ctx.connections).toMatchObject([{ accessToken: 'access-victim-code', refreshToken: 'refresh-victim-code' }])
+
+      // 2. Signed error callback burns the state so it cannot be replayed with a code afterward.
+      const state2 = await startBearer('gsc')
+      const denied = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?error=access_denied&state=${encodeURIComponent(state2)}`,
+      })
+      expect(denied.statusCode).toBe(200)
+      const replayAfterError = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=attacker-after-error&state=${encodeURIComponent(state2)}`,
+      })
+      expect(replayAfterError.statusCode).toBe(400)
+      expect(exchangedCodes).toEqual(['victim-code'])
+
+      // 3. Missing-code callback with a valid state burns the state.
+      const state3 = await startBearer('gsc')
+      const missingCode = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?state=${encodeURIComponent(state3)}`,
+      })
+      expect(missingCode.statusCode).toBe(400)
+      const replayAfterMissingCode = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=attacker-after-missing&state=${encodeURIComponent(state3)}`,
+      })
+      expect(replayAfterMissingCode.statusCode).toBe(400)
+      expect(exchangedCodes).toEqual(['victim-code'])
+
+      // 4. Failed token exchange still burns the state (cannot retry with another code).
+      const state4 = await startBearer('gsc')
+      exchangeSpy.mockRejectedValueOnce(new googleIntegration.GoogleAuthError('invalid_grant', 400))
+      const failedExchange = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=bad-code&state=${encodeURIComponent(state4)}`,
+      })
+      expect(failedExchange.statusCode).toBe(200)
+      expect(failedExchange.body).toContain('Token exchange failed')
+      const replayAfterFailedExchange = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=attacker-after-fail&state=${encodeURIComponent(state4)}`,
+      })
+      expect(replayAfterFailedExchange.statusCode).toBe(400)
+      expect(exchangedCodes).toEqual(['victim-code'])
+
+      // 5. Concurrent replay while exchangeCode is in flight fails immediately before a second exchange.
+      const state5 = await startBearer('gsc')
+      const exchangeStarted = Promise.withResolvers<void>()
+      const releaseExchange = Promise.withResolvers<void>()
+      exchangeSpy.mockImplementationOnce(async (_id, _secret, code) => {
+        exchangedCodes.push(code)
+        exchangeStarted.resolve()
+        await releaseExchange.promise
+        return {
+          access_token: `access-${code}`,
+          refresh_token: `refresh-${code}`,
+          expires_in: 3600,
+          scope: 'https://www.googleapis.com/auth/webmasters',
+          token_type: 'Bearer',
+        }
+      })
+      const firstCallback = ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=inflight-code&state=${encodeURIComponent(state5)}`,
+      })
+      await exchangeStarted.promise
+      const concurrentReplay = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=raced-attacker&state=${encodeURIComponent(state5)}`,
+      })
+      expect(concurrentReplay.statusCode).toBe(400)
+      releaseExchange.resolve()
+      expect((await firstCallback).statusCode).toBe(200)
+      expect(exchangedCodes).toEqual(['victim-code', 'inflight-code'])
+      expect(ctx.connections).toMatchObject([{ accessToken: 'access-inflight-code', refreshToken: 'refresh-inflight-code' }])
+
+      // 6. A validly signed state whose nonce was never issued by /connect (or lacks a nonce) is rejected.
+      const unregisteredState = buildSignedState({
+        projectId: 'proj-acme',
+        projectName: 'acme',
+        domain: 'acme.example',
+        type: 'gsc',
+        redirectUri: 'https://canonry.example/api/v1/google/callback',
+        nonce: crypto.randomBytes(32).toString('base64url'),
+      }, STATE_SECRET)
+      const unregisteredRes = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=forged-unregistered&state=${encodeURIComponent(unregisteredState)}`,
+      })
+      expect(unregisteredRes.statusCode).toBe(400)
+      expect(exchangedCodes).toEqual(['victim-code', 'inflight-code'])
+
+      // 7. Invalid publicUrl values fail closed with 400 VALIDATION_ERROR (never widening cookie Path or 500ing),
+      // while explicit propertyId: null normalizes cleanly through connect and callback.
+      for (const badPublicUrl of ['not-a-url', 'ftp://canonry.example', 'httpfoo://canonry.example', 'https://canonry.example/?x=1', 'https://canonry.example/#frag', 'https://user:pass@canonry.example']) {
+        const badRes = await ctx.app.inject({
+          method: 'POST',
+          url: `${ctx.prefix}/projects/acme/google/connect`,
+          headers: ctx.bearerHeaders,
+          payload: { type: 'gsc', publicUrl: badPublicUrl },
+        })
+        expect(badRes.statusCode, `bad publicUrl: ${badPublicUrl}`).toBe(400)
+        expect(badRes.json<{ error: { code: string } }>().error.code).toBe('VALIDATION_ERROR')
+      }
+      const nullPropStart = await ctx.app.inject({
+        method: 'POST',
+        url: `${ctx.prefix}/projects/acme/google/connect`,
+        headers: ctx.bearerHeaders,
+        payload: { type: 'ga4', propertyId: null },
+      })
+      expect(nullPropStart.statusCode).toBe(200)
+      const nullPropState = new URL(nullPropStart.json<{ authUrl: string }>().authUrl).searchParams.get('state')!
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=ga4-null-prop&state=${encodeURIComponent(nullPropState)}`,
+      })).statusCode).toBe(200)
+    } finally {
+      await ctx.close()
+    }
+  })
+
+  it('binds cookie-initiated starts to an HttpOnly SameSite=Lax cookie without letting another browser burn the flow', async () => {
+    const ctx = await buildReplayApp({ publicUrl: 'https://canonry.example/canonry', routePrefix: '/canonry/api/v1' })
+    try {
+      const exchangedCodes: string[] = []
+      vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_id, _secret, code) => {
+        exchangedCodes.push(code)
+        return {
+          access_token: `access-${code}`,
+          refresh_token: `refresh-${code}`,
+          expires_in: 3600,
+          scope: 'https://www.googleapis.com/auth/webmasters',
+          token_type: 'Bearer',
+        }
+      })
+
+      const start = await ctx.app.inject({
+        method: 'POST',
+        url: `${ctx.prefix}/projects/acme/google/connect`,
+        headers: ctx.browserHeaders('https://canonry.example'),
+        payload: { type: 'gsc' },
+      })
+      expect(start.statusCode).toBe(200)
+      const setCookie = findBindingSetCookie(start.headers['set-cookie'])
+      expect(setCookie).toBeTruthy()
+      expect(setCookie).toContain('Path=/canonry/api/v1/google/callback')
+      expect(setCookie).toContain('HttpOnly')
+      expect(setCookie).toContain('SameSite=Lax')
+      expect(setCookie).toContain('Secure')
+      expect(setCookie).toContain('Max-Age=900')
+      const cookie = bindingCookiePair(start.headers['set-cookie'])
+      const state = new URL(start.json<{ authUrl: string }>().authUrl).searchParams.get('state')!
+
+      // Another browser without the cookie or with a wrong cookie is refused AND cannot burn the pending flow.
+      const noCookie = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=attacker-no-cookie&state=${encodeURIComponent(state)}`,
+      })
+      expect(noCookie.statusCode).toBe(400)
+
+      const wrongCookie = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=attacker-wrong-cookie&state=${encodeURIComponent(state)}`,
+        headers: { cookie: `${cookie.split('=')[0]}=${crypto.randomBytes(32).toString('base64url')}` },
+      })
+      expect(wrongCookie.statusCode).toBe(400)
+
+      const foreignError = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?error=access_denied&state=${encodeURIComponent(state)}`,
+      })
+      expect(foreignError.statusCode).toBe(200)
+      expect(findBindingSetCookie(foreignError.headers['set-cookie'])).toBeUndefined()
+
+      const foreignMissingCode = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?state=${encodeURIComponent(state)}`,
+      })
+      expect(foreignMissingCode.statusCode).toBe(400)
+      expect(findBindingSetCookie(foreignMissingCode.headers['set-cookie'])).toBeUndefined()
+      expect(exchangedCodes).toEqual([])
+
+      // The originating browser still succeeds with its binding cookie, and the callback clears that cookie.
+      const ok = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=browser-good&state=${encodeURIComponent(state)}`,
+        headers: { cookie },
+      })
+      expect(ok.statusCode).toBe(200)
+      const clearCookie = findBindingSetCookie(ok.headers['set-cookie'])
+      expect(clearCookie).toContain('Path=/canonry/api/v1/google/callback')
+      expect(clearCookie).toContain('Max-Age=0')
+      expect(clearCookie).toContain('Secure')
+      expect(exchangedCodes).toEqual(['browser-good'])
+      expect(ctx.connections).toMatchObject([{ accessToken: 'access-browser-good', refreshToken: 'refresh-browser-good' }])
+
+      // Even replaying with the original cookie fails once consumed.
+      const replayWithCookie = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=attacker-replay&state=${encodeURIComponent(state)}`,
+        headers: { cookie },
+      })
+      expect(replayWithCookie.statusCode).toBe(400)
+      expect(exchangedCodes).toEqual(['browser-good'])
+
+      // Own browser cancelling via ?error=access_denied burns the flow and clears the cookie.
+      const start2 = await ctx.app.inject({
+        method: 'POST',
+        url: `${ctx.prefix}/projects/acme/google/connect`,
+        headers: ctx.browserHeaders('https://canonry.example'),
+        payload: { type: 'gsc' },
+      })
+      const cookie2 = bindingCookiePair(start2.headers['set-cookie'])
+      const state2 = new URL(start2.json<{ authUrl: string }>().authUrl).searchParams.get('state')!
+      const cancelledByOwner = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?error=access_denied&state=${encodeURIComponent(state2)}`,
+        headers: { cookie: cookie2 },
+      })
+      expect(cancelledByOwner.statusCode).toBe(200)
+      expect(findBindingSetCookie(cancelledByOwner.headers['set-cookie'])).toContain('Max-Age=0')
+      const replayAfterOwnerCancel = await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=attacker-post-cancel&state=${encodeURIComponent(state2)}`,
+        headers: { cookie: cookie2 },
+      })
+      expect(replayAfterOwnerCancel.statusCode).toBe(400)
+      expect(exchangedCodes).toEqual(['browser-good'])
+    } finally {
+      await ctx.close()
+    }
+
+    // Auto-detect HTTP legacy per-project callback sets the per-project cookie path without Secure.
+    const localCtx = await buildReplayApp()
+    try {
+      vi.spyOn(googleIntegration, 'exchangeCode').mockResolvedValue({
+        access_token: 'access-local',
+        refresh_token: 'refresh-local',
+        expires_in: 3600,
+        scope: 'https://www.googleapis.com/auth/webmasters',
+        token_type: 'Bearer',
+      })
+      const localStart = await localCtx.app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/acme/google/connect',
+        headers: localCtx.browserHeaders('http://localhost:4100'),
+        payload: { type: 'gsc' },
+      })
+      expect(localStart.statusCode).toBe(200)
+      const localSetCookie = findBindingSetCookie(localStart.headers['set-cookie'])
+      expect(localSetCookie).toContain('Path=/api/v1/projects/acme/google/callback')
+      expect(localSetCookie).toContain('HttpOnly')
+      expect(localSetCookie).toContain('SameSite=Lax')
+      expect(localSetCookie).not.toContain('Secure')
+      const localState = new URL(localStart.json<{ authUrl: string }>().authUrl).searchParams.get('state')!
+      const legacyOk = await localCtx.app.inject({
+        method: 'GET',
+        url: `/api/v1/projects/acme/google/callback?code=local-code&state=${encodeURIComponent(localState)}`,
+        headers: { cookie: bindingCookiePair(localStart.headers['set-cookie']) },
+      })
+      expect(legacyOk.statusCode).toBe(200)
+      expect(localCtx.connections).toMatchObject([{ accessToken: 'access-local' }])
+
+      // Default local `canonry serve` opens on 127.0.0.1 while `resolveLocalGooglePublicUrl`
+      // targets localhost; a cross-host cookie cannot be delivered there, so it falls back
+      // to single-use nonce instead of breaking local login.
+      const loopbackHandoff = await localCtx.app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/acme/google/connect',
+        headers: localCtx.browserHeaders('http://127.0.0.1:4100'),
+        payload: { type: 'gsc', publicUrl: 'http://localhost:4100' },
+      })
+      expect(loopbackHandoff.statusCode).toBe(200)
+      expect(findBindingSetCookie(loopbackHandoff.headers['set-cookie'])).toBeUndefined()
+      const loopbackState = new URL(loopbackHandoff.json<{ authUrl: string }>().authUrl).searchParams.get('state')!
+      expect((await localCtx.app.inject({
+        method: 'GET',
+        url: `/api/v1/google/callback?code=loopback-code&state=${encodeURIComponent(loopbackState)}`,
+      })).statusCode).toBe(200)
+      // Still single-use after the loopback callback finishes.
+      expect((await localCtx.app.inject({
+        method: 'GET',
+        url: `/api/v1/google/callback?code=loopback-replay&state=${encodeURIComponent(loopbackState)}`,
+      })).statusCode).toBe(400)
+
+      // Multi-hop x-forwarded-proto uses the first hop cleanly instead of 500ing.
+      const multiHop = await localCtx.app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/acme/google/connect',
+        headers: { ...localCtx.bearerHeaders, host: 'canonry.example', 'x-forwarded-proto': 'https, http' },
+        payload: { type: 'gsc' },
+      })
+      expect(multiHop.statusCode).toBe(200)
+      expect(multiHop.json<{ redirectUri: string }>().redirectUri).toBe('https://canonry.example/api/v1/projects/acme/google/callback')
+    } finally {
+      await localCtx.close()
+    }
+  })
+
+  it('invalidates superseded starts, revokes in-flight flows on GSC/GBP/GA4 disconnect, and bounds pending flows', async () => {
+    const ctx = await buildReplayApp({ publicUrl: 'https://canonry.example' })
+    try {
+      const exchangeSpy = vi.spyOn(googleIntegration, 'exchangeCode').mockImplementation(async (_id, _secret, code) => ({
+        access_token: `access-${code}`,
+        refresh_token: `refresh-${code}`,
+        expires_in: 3600,
+        scope: 'https://www.googleapis.com/auth/webmasters',
+        token_type: 'Bearer',
+      }))
+
+      const start = async (project: string, type: 'gsc' | 'ga4' | 'gbp') => {
+        const res = await ctx.app.inject({
+          method: 'POST',
+          url: `${ctx.prefix}/projects/${project}/google/connect`,
+          headers: ctx.bearerHeaders,
+          payload: { type },
+        })
+        return {
+          statusCode: res.statusCode,
+          body: res.json<{ authUrl?: string; error?: { code: string } }>(),
+        }
+      }
+
+      // 1. Starting a newer GSC flow supersedes the prior GSC flow without touching an independent GA4 flow.
+      const gsc1 = new URL((await start('acme', 'gsc')).body.authUrl!).searchParams.get('state')!
+      const ga1 = new URL((await start('acme', 'ga4')).body.authUrl!).searchParams.get('state')!
+      const gsc2 = new URL((await start('acme', 'gsc')).body.authUrl!).searchParams.get('state')!
+
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=stale-gsc&state=${encodeURIComponent(gsc1)}`,
+      })).statusCode).toBe(400)
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=good-ga4&state=${encodeURIComponent(ga1)}`,
+      })).statusCode).toBe(200)
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=good-gsc&state=${encodeURIComponent(gsc2)}`,
+      })).statusCode).toBe(200)
+
+      // 1b. Superseding while an earlier callback is in flight rejects the older callback
+      // without clobbering the newer flow's generation when the older callback finishes.
+      const gscInflight1 = new URL((await start('acme', 'gsc')).body.authUrl!).searchParams.get('state')!
+      const supersedeEntered = Promise.withResolvers<void>()
+      const supersedeResume = Promise.withResolvers<void>()
+      exchangeSpy.mockImplementationOnce(async (_id, _secret, code) => {
+        supersedeEntered.resolve()
+        await supersedeResume.promise
+        return {
+          access_token: `stale-${code}`,
+          refresh_token: `stale-refresh-${code}`,
+          expires_in: 3600,
+          scope: 'https://www.googleapis.com/auth/webmasters',
+          token_type: 'Bearer',
+        }
+      })
+      const inflightSuperseded = ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=superseded-inflight&state=${encodeURIComponent(gscInflight1)}`,
+      })
+      await supersedeEntered.promise
+      const gscInflight2 = new URL((await start('acme', 'gsc')).body.authUrl!).searchParams.get('state')!
+      supersedeResume.resolve()
+      expect((await inflightSuperseded).statusCode).toBe(400)
+      expect(ctx.connections.find((c) => c.connectionType === 'gsc')?.accessToken).toBe('access-good-gsc')
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=winning-gsc&state=${encodeURIComponent(gscInflight2)}`,
+      })).statusCode).toBe(200)
+      expect(ctx.connections.find((c) => c.connectionType === 'gsc')?.accessToken).toBe('access-winning-gsc')
+
+      // 2. Mid-flight disconnect on GSC, GBP, and GA4 prevents paused callbacks from resurrecting credentials.
+      const gbpInit = new URL((await start('acme', 'gbp')).body.authUrl!).searchParams.get('state')!
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=good-gbp&state=${encodeURIComponent(gbpInit)}`,
+      })).statusCode).toBe(200)
+
+      const disconnectCases: Array<{ type: 'gsc' | 'gbp' | 'ga4'; disconnectUrl: string }> = [
+        { type: 'gsc', disconnectUrl: `${ctx.prefix}/projects/acme/google/connections/gsc` },
+        { type: 'gbp', disconnectUrl: `${ctx.prefix}/projects/acme/gbp/connection` },
+        { type: 'ga4', disconnectUrl: `${ctx.prefix}/projects/acme/ga/disconnect` },
+      ]
+      for (const testCase of disconnectCases) {
+        const pendingState = new URL((await start('acme', testCase.type)).body.authUrl!).searchParams.get('state')!
+        const entered = Promise.withResolvers<void>()
+        const resume = Promise.withResolvers<void>()
+        exchangeSpy.mockImplementationOnce(async (_id, _secret, code) => {
+          entered.resolve()
+          await resume.promise
+          return {
+            access_token: `resurrected-${code}`,
+            refresh_token: `resurrected-refresh-${code}`,
+            expires_in: 3600,
+            scope: 'scope',
+            token_type: 'Bearer',
+          }
+        })
+        const inflight = ctx.app.inject({
+          method: 'GET',
+          url: `${ctx.prefix}/google/callback?code=delayed-${testCase.type}&state=${encodeURIComponent(pendingState)}`,
+        })
+        await entered.promise
+        const del = await ctx.app.inject({
+          method: 'DELETE',
+          url: testCase.disconnectUrl,
+          headers: ctx.bearerHeaders,
+        })
+        expect(del.statusCode).toBe(204)
+        resume.resolve()
+        const finished = await inflight
+        expect(finished.statusCode).toBe(400)
+        expect(ctx.connections.find((c) => c.connectionType === testCase.type)).toBeUndefined()
+      }
+
+      // 2b. On a shared domain, a non-admin project-scoped sibling disconnecting when no shared
+      // Google OAuth connection exists (GBP orphan cleanup or sibling-only GA4 service account)
+      // must NOT revoke the administrator's pending OAuth flows.
+      ctx.db.insert(projects).values({
+        id: 'proj-sibling', name: 'acme-sibling', displayName: 'Acme Sibling', canonicalDomain: 'acme.example',
+        country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
+      }).run()
+      const siblingToken = 'cnry_oauth_sibling_scoped_key'
+      ctx.db.insert(apiKeys).values({
+        id: 'key-sibling', name: 'sibling', keyHash: hashApiKey(siblingToken),
+        keyPrefix: siblingToken.slice(0, 9), scopes: ['*'], projectId: 'proj-sibling', createdAt: NOW,
+      }).run()
+      ctx.ga4ServiceAccounts.set('acme-sibling', {
+        projectName: 'acme-sibling', propertyId: '999', clientEmail: 'sa@example.test',
+        privateKey: 'key', createdAt: NOW, updatedAt: NOW,
+      })
+      const siblingHeaders = { authorization: `Bearer ${siblingToken}` }
+      const adminGbpState = new URL((await start('acme', 'gbp')).body.authUrl!).searchParams.get('state')!
+      const adminGa4State = new URL((await start('acme', 'ga4')).body.authUrl!).searchParams.get('state')!
+      expect((await ctx.app.inject({
+        method: 'DELETE',
+        url: `${ctx.prefix}/projects/acme-sibling/gbp/connection`,
+        headers: siblingHeaders,
+      })).statusCode).toBe(204)
+      expect((await ctx.app.inject({
+        method: 'DELETE',
+        url: `${ctx.prefix}/projects/acme-sibling/ga/disconnect`,
+        headers: siblingHeaders,
+      })).statusCode).toBe(204)
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=admin-gbp-survived&state=${encodeURIComponent(adminGbpState)}`,
+      })).statusCode).toBe(200)
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=admin-ga4-survived&state=${encodeURIComponent(adminGa4State)}`,
+      })).statusCode).toBe(200)
+
+      // 3. Bounded pending-flow store caps distinct pending slots at 256 while allowing slot replacement and TTL pruning.
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(new Date('2026-12-21T01:00:00.000Z'))
+      const extraProjects = Array.from({ length: 86 }, (_, index) => ({
+        id: `cap-proj-${index}`,
+        name: `cap-${index}`,
+        displayName: `Cap ${index}`,
+        canonicalDomain: `cap-${index}.example`,
+        country: 'US',
+        language: 'en',
+        createdAt: NOW,
+        updatedAt: NOW,
+      }))
+      ctx.db.insert(projects).values(extraProjects).run()
+
+      const types: Array<'gsc' | 'ga4' | 'gbp'> = ['gsc', 'ga4', 'gbp']
+      let startedCount = 0
+      for (let i = 0; i < 86 && startedCount < 256; i++) {
+        for (const type of types) {
+          if (startedCount >= 256) break
+          const res = await start(`cap-${i}`, type)
+          expect(res.statusCode).toBe(200)
+          startedCount++
+        }
+      }
+      // 257th distinct slot is rejected with QUOTA_EXCEEDED (429).
+      const overflow = await start('cap-85', 'ga4')
+      expect(overflow.statusCode).toBe(429)
+      expect(overflow.body.error?.code).toBe('QUOTA_EXCEEDED')
+      // Replacing an existing pending slot still succeeds at cap.
+      expect((await start('cap-0', 'gsc')).statusCode).toBe(200)
+      // Advancing past the 15-minute TTL prunes expired flows and re-opens capacity.
+      vi.advanceTimersByTime(15 * 60 * 1000 + 1)
+      expect((await start('cap-85', 'ga4')).statusCode).toBe(200)
+    } finally {
+      await ctx.close()
+    }
   })
 })

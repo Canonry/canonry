@@ -99,7 +99,7 @@ import type { FeedbackRoutesOptions } from './feedback.js'
 import { scheduleRoutes } from './schedules.js'
 import type { ScheduleRoutesOptions } from './schedules.js'
 import { notificationRoutes, type NotificationRoutesOptions } from './notifications.js'
-import { googleRoutes } from './google.js'
+import { googleRoutes, PendingGoogleOAuthFlows } from './google.js'
 import type { GoogleRoutesOptions } from './google.js'
 import { googleMarketingRoutes } from './google-marketing.js'
 import type { GoogleMarketingRoutesOptions } from './google-marketing.js'
@@ -900,6 +900,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
     } satisfies SitemapRoutesOptions)
+    const pendingGoogleOAuthFlows = new PendingGoogleOAuthFlows()
     await api.register(googleRoutes, {
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
       googleConnectionStore: opts.googleConnectionStore,
@@ -911,6 +912,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onInspectSitemapRequested: opts.onInspectSitemapRequested,
       onGbpSyncRequested: opts.onGbpSyncRequested,
       claimScheduledSync: opts.claimScheduledSync,
+      pendingOAuthFlows: pendingGoogleOAuthFlows,
     } satisfies GoogleRoutesOptions)
     await api.register(googleMarketingRoutes, {
       googleMarketingCredentialStore: opts.googleMarketingCredentialStore,
@@ -946,6 +948,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
       claimScheduledSync: opts.claimScheduledSync,
+      onGaOAuthDisconnected: domain => pendingGoogleOAuthFlows.revoke(domain, 'ga4'),
     } satisfies GA4RoutesOptions)
     await api.register(gaMeasurementAnalysisRoutes)
     await api.register(gaAcquisitionRoutes)

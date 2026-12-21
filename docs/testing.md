@@ -68,6 +68,9 @@ shard never enforces the budget. Missing or duplicate shards fail the aggregate.
 
 Each Vitest project has limits on files, collected cases (including expanded
 table rows) and isolated files (isolated forks and all `vmForks` contexts).
+Note that `vitest list` does not expand `it.each` tables, so check local budget
+deltas from the exact collected cases added or removed in the edited files
+rather than raw `vitest list` line counts.
 New projects start at zero. Exceeding a count fails with `TEST_BUDGET_EXCEEDED`.
 Lower limits when the check reports savings. If new coverage needs more work,
 edit the JSON and explain the old limit, new limit and risk in the PR.
@@ -114,9 +117,13 @@ A proof checks a business rule for every input, not a few examples.
 `pnpm prove` runs them all in about 35 seconds: the rule registry, the models
 below and the Z3 equivalences. `pnpm proof:inventory` lists what is proved.
 
-**When to use one.** Use a proof for a decision in one small function: a
-threshold, label, status, eligibility rule or null case. Use a test or a
-`fast-check` property for lists, loops, dates, SQL, HTTP and rendering.
+**When to use one.** Use a proof for any pure decision you can express as one
+small top-level function — including auth/scope gates, state-transition actions,
+cookie/origin binding policies, admission/capacity caps, revocation guards,
+thresholds, labels, statuses, eligibility rules and null cases — even when the
+caller is an HTTP route or stateful workflow. Extract the decision, prove it
+here, and use a test or a `fast-check` property for lists, loops, dates, SQL,
+HTTP transport, `await` ordering, side effects and rendering.
 
 **Add a proof**
 
@@ -129,8 +136,10 @@ threshold, label, status, eligibility rule or null case. Use a test or a
    and labels as literals. Cover null inputs and ties.
 3. Raise `proofs.rules` in [test-budget.json](../test-setup/test-budget.json).
 4. Run `pnpm prove`.
-5. Keep one test of a caller that uses the result. Remove test cases that only
-   repeat the rule, and keep cases that also check something else.
+5. Keep one caller-side test covering wiring, side-effect/`await` ordering and
+   a negative control that fails if the call site drops, mispasses or flips the
+   proved guard. Remove test cases that only repeat the rule, and keep cases
+   that also check something else.
 
 ```js
 // `intelligence` is a path prefix from the top of the registry.
