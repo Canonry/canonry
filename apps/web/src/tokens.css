@@ -110,3 +110,29 @@
 .sites .paths { display: grid; gap: 4px; margin-top: 6px; padding-left: 16px; }
 .mine ul { border-top: 1px solid var(--line-control); }
 .wide { width: 100%; }
+
+/* v8 report primitives (from parts.css) */
+.controls { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+.tip { border: 1px solid var(--line-control); border-radius: 12px; background: var(--card); font-size: 14px; line-height: 22px; }
+.rail { padding-top: 32px; }
+.list { margin-top: 72px; }
+.list.first { margin-top: 0; }
+.listhead { display: flex; align-items: center; gap: 24px; margin-bottom: 12px; min-height: 40px; }
+.counts { display: flex; flex: none; gap: 2px; white-space: nowrap; }
+.counts button[aria-selected='true'] { background: var(--picked); color: var(--ds-gray-1000); }
+.who { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 14px; min-width: 0; }
+.empty { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 260px; padding: 32px; border-radius: 16px; background: var(--card); }
+.inside { display: grid; gap: 16px; color: var(--ds-gray-1000); }
+.facts-line { display: flex; flex-wrap: wrap; gap: 4px 32px; }
+.plain li { display: flex; align-items: center; gap: 24px; min-height: 48px; border-bottom: 1px solid var(--line-row); }
+.plain li:last-child { border-bottom: 0; }
+.fixes > li { border-top: 1px solid var(--line-row); }
+.fixes > li.cap { border-top: 0; color: var(--ds-gray-900); font-size: 14px; }
+.saves { display: flex; align-items: center; gap: 12px; }
+tr.open td.more svg { transform: rotate(90deg); }
+tr.er td { border-bottom-color: transparent; color: var(--ds-gray-900); }
+.k { display: flex; align-items: center; gap: 6px; color: var(--ds-gray-900); font-weight: 500; }
+.ring-da .track { fill: none; stroke: var(--row-fill); }
+.ring-da .arc { fill: none; stroke: var(--ds-blue-900); stroke-linecap: round; }
+.ring-da .n { font-variant-numeric: tabular-nums; }
+.mapkey { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--ds-gray-900); }

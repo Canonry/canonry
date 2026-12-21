@@ -418,7 +418,7 @@ function AddCompetitor({ onAddCompetitor }: { onAddCompetitor: CompetitorMutatio
           value={domain}
           onChange={event => setDomain(event.target.value)}
           placeholder="competitor.com"
-          className="mt-1 h-10 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-primary placeholder-mono-400 focus:outline-none focus:ring-2 focus:ring-mono-400"
+          className="mt-1 h-10 w-full rounded-lg border border-(--line-control) bg-bg px-3 text-copy-14 text-primary placeholder:text-secondary focus:border-(--you) focus:outline-none focus:ring-1 focus:ring-(--you) pointer-coarse:min-h-11"
         />
       </label>
       <Button type="submit" size="sm" className="min-h-10" disabled={isSubmitting || !domain.trim()}>
@@ -560,7 +560,7 @@ export function CompetitorLandscape({
     return (
       <button
         type="button"
-        className="competitor-brand"
+        className="competitor-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
         title={`Compare ${row.domain} with you in the chart`}
         onKeyDown={event => { if (event.key === 'Escape') selectDomain(undefined) }}
         aria-pressed={selected?.domain === row.domain}
@@ -795,8 +795,8 @@ export function CompetitorLandscape({
     <section aria-labelledby={titleId} aria-busy={isLoading} className="overview-brief">
       <div className="av-card-head">
         <div>
-          <div className="flex items-center">
-            <h2 id={titleId} className="text-heading-24 text-heading">{showRanking ? 'Mention share' : 'Competitors'}</h2>
+          <div className="flex items-center gap-1.5">
+            <h2 id={titleId} className="text-heading-18 text-primary">{showRanking ? 'Mention share' : 'Competitors'}</h2>
             <InfoTooltip text={showRanking ? 'Your share is the percentage of brand mentions that were yours across all answers in this period. Each brand counts once per answer. Source links alone do not count.' : queryClass && !isEmbed ? `${CLASS_NOTE[queryClass]} ${LANDSCAPE_DEFINITIONS}` : LANDSCAPE_DEFINITIONS} />
           </div>
           {meta && !isEmbed && <p className="av-card-meta mt-1">{meta}</p>}
@@ -806,14 +806,14 @@ export function CompetitorLandscape({
 
       <div className="av-card-body @container space-y-3 empty:hidden">
         {error ? (
-          <div role="alert" className="flex flex-wrap items-center gap-3 border-y border-negative-800/40 bg-negative-950/20 py-3 text-label-14 text-negative">
+          <div role="alert" className="flex flex-wrap items-center gap-3 border-y border-(--line-row) py-3 text-copy-14 text-negative">
             <span>{error}</span>
             {onRetry ? <Button type="button" size="sm" variant="outline" onClick={onRetry}>Retry competitors over time</Button> : null}
           </div>
         ) : null}
 
         {isLoading && !landscape && pinned.length === 0 ? (
-          <div role="status" aria-live="polite" className="h-24 animate-pulse rounded-md bg-surface">
+          <div role="status" aria-live="polite" className="h-24 animate-pulse rounded-lg bg-(--card)">
             <span className="sr-only">Loading competitors over time</span>
           </div>
         ) : null}
@@ -837,7 +837,7 @@ export function CompetitorLandscape({
         {canManage && (onAddCompetitor || editableRows.length > 0) ? (
           <details className="av-details">
             <summary>Manage competitors</summary>
-            {editableRows.length > 0 && <ul className="divide-y divide-subtle">
+            {editableRows.length > 0 && <ul className="divide-y divide-(--line-row)">
               {editableRows.map(({ row, mutation }) => (
                 <li key={row.domain} className="flex items-center justify-between gap-3 py-2 text-label-14">
                   <span className="wrap-anywhere"><BrandName row={row} /></span>

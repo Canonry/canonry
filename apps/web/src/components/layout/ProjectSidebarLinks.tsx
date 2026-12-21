@@ -41,13 +41,14 @@ export function projectSectionTabs(projectTabBase: string, { journeys }: { journ
     primary: [
       { key: 'overview', label: 'AI Visibility', href: projectTabBase },
       { key: 'search-console', label: 'Search engines', href: `${projectTabBase}/search-console` },
-      { key: 'seo-data', label: 'SEO', href: `${projectTabBase}/seo-data` },
+      { key: 'seo-data', label: 'Rankings', href: `${projectTabBase}/seo-data` },
       { key: 'activity', label: 'Activity', href: `${projectTabBase}/activity` },
       // `agent-readiness` is the route and embed token; the retired `/technical-aeo`
       // route redirects here, and embeds that still list `technical-aeo` keep the tab.
       { key: 'agent-readiness', label: 'Agent Readiness', href: `${projectTabBase}/agent-readiness` },
       ...(journeys ? [{ key: 'journeys' as const, label: 'Journeys', href: `${projectTabBase}/journeys` }] : []),
       { key: 'traffic', label: 'Server traffic', href: `${projectTabBase}/traffic` },
+      { key: 'competitors', label: 'Competitors', href: `${projectTabBase}/competitors` },
       { key: 'queries', label: 'Queries', href: `${projectTabBase}/queries` },
     ],
     overflow: [
@@ -78,7 +79,7 @@ export function projectNavigation(name: string, { account, canWrite }: Pick<Acco
   return { items, overflowItems, settingsItem: embed ? settings : null, canViewProjectSettings, queryLimit }
 }
 
-export const sectionIcons: Partial<Record<ProjectPageTab | 'competitors', typeof ChartSpline>> = {
+export const sectionIcons: Partial<Record<ProjectPageTab, typeof ChartSpline>> = {
   overview: ChartSpline,
   'search-console': Earth,
   'seo-data': Gauge,

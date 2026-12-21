@@ -124,6 +124,7 @@ export function projectScopeSlot(input: ProjectScopeSlotInput): ProjectScopeSlot
     case 'portfolio':
     case 'seo-data':
     case 'journeys':
+    case 'competitors':
       return { kind: 'none' }
     default: {
       const unhandled: never = tab

@@ -802,7 +802,12 @@
   /* ── Page content ── */
 
   .page-shell {
-    @apply min-w-0 flex-1 px-4 py-5 md:px-7 md:py-7 xl:px-12 xl:py-8;
+    @apply min-w-0 flex-1 px-4 py-5 md:px-7 md:py-7 xl:px-14 xl:pt-6 xl:pb-28;
+  }
+
+  .page-shell .page-room {
+    max-width: 1728px;
+    padding: 0;
   }
 
   /* The open Aero dock is a sibling in the shell flex row. Keep a full
@@ -860,7 +865,7 @@
   }
 
   .page-container {
-    @apply mx-auto w-full min-w-0 max-w-[1250px];
+    @apply w-full min-w-0 max-w-[1728px];
   }
 
   /* ── Page header ── */

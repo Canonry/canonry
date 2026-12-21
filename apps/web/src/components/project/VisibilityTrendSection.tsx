@@ -1,35 +1,66 @@
 import { LatestCheckBreakdown } from './CitationVisibilitySection.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
+import { useAccount } from '../../contexts/account-context.js'
 import { ReportFrame } from '../shared/ReportFrame.js'
 import { AdvancedComparison, ComparisonPlaceholder, latestRanking, ShareComparison } from './VisibilityComparison.js'
-import type { ProjectCommandCenterVm } from '../../view-models.js'
+import type { CitationInsightVm, ProjectCommandCenterVm } from '../../view-models.js'
 import { propertyCountLabel } from './VisibilityScopePicker.js'
 import * as Dialog from '@radix-ui/react-dialog'
 import { HistoryAnswer, savedComparisonScope, savedObservations } from './DiscoverySection.js'
-import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured, useSentimentResolvedSource } from './SentimentSection.js'
-import { windowCutoff, CITATION_NOT_MEASURED_REASON, ownValue, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
+import { SENTIMENT_MIN_RATED, SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured, useSentimentResolvedSource, useSentimentScope } from './SentimentSection.js'
+import { VisibilityExportSheet, type ExportPeriod } from './VisibilityExportSheet.js'
+import { RunPreviewSummary, useRunPreview } from './RunAdmissionNotice.js'
+import {
+  windowCutoff,
+  CITATION_NOT_MEASURED_REASON,
+  competitorLabelFromDomain,
+  formatZonedInstant,
+  ownValue,
+  ProviderNames,
+  QueryClasses,
+  RatioUnits,
+  VISIBILITY_DISPLAY_COPY,
+} from '@canonry/canonry-contracts'
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { buildModelChangeNotice, describeError, formatModelName, openRouterRouteModel, formatPercent, formatPointDelta, normalizeQueryText, parseVisibilityReportScopeErrorDetails, VisibilityReportComparisonUnavailableReasons, VisibilityReportRateChangeUnavailableReasons, VisibilityReportScopeErrorReasons } from '@canonry/canonry-contracts'
 import type { BasketChangeEvent, BrandMetricsDto, MetricsWindow, ModelEvidenceState, PointDeltaDirection, QueryClass, QueryClassFilter } from '@canonry/canonry-contracts'
-import type { VisibilityReportComparison, VisibilityReportQueryRow, VisibilityReportResponse, VisibilityReportRate, VisibilityReportPopulation, VisibilityReportSummary } from '@canonry/canonry-contracts'
+import type { VisibilityReportComparison, VisibilityReportQueryRow, VisibilityReportResponse, VisibilityReportRate, VisibilityReportPopulation, VisibilityReportSummary, VisibilityReportTrendPoint } from '@canonry/canonry-contracts'
 import type { GetApiV1ProjectsByNameVisibilityReportData } from '@canonry/canonry-api-client'
-import { getApiV1ProjectsByNameVisibilityReportOptions, getApiV1ProjectsByNameVisibilityReportQueryKey } from '@canonry/canonry-api-client/react-query'
-import { apiErrorDetails, heyClient, isEmbed } from '../../api.js'
+import {
+  getApiV1ProjectsByNameAnalyticsCompetitorsOptions,
+  getApiV1ProjectsByNameOptions,
+  getApiV1ProjectsByNameVisibilityReportOptions,
+  getApiV1ProjectsByNameVisibilityReportQueryKey,
+} from '@canonry/canonry-api-client/react-query'
+import { apiErrorDetails, fetchAnalyticsMetrics, heyClient, isDashboardManagedSweeps, isEmbed, isPublicDemo } from '../../api.js'
+import { useProjectNotes } from '../../hooks/use-project-notes.js'
+import { useTriggerRun } from '../../queries/mutations.js'
+import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
+import { asyncHandler } from '../../lib/async-handler.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
 import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
-import { ArrowDownRight, ArrowUpRight, CalendarDays, ChevronDown, MapPin, ChevronRight, Folder, History, SlidersHorizontal, X } from 'lucide-react'
+import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
+import { PeriodMenu, type PeriodRange } from '../shared/PeriodMenu.js'
+import { RankedList, type RankedListItem } from '../shared/RankedList.js'
+import { Saves } from '../shared/SettingRows.js'
+import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
+import { ConnectionMark } from '../settings/ConnectionMark.js'
+import { ArrowDownRight, ArrowUpRight, Bot, CalendarDays, ChartNoAxesColumn, ChevronDown, Download, Layers, MapPin, ChevronRight, Folder, History, SlidersHorizontal, X } from 'lucide-react'
 import { AnswerSignal } from '../shared/AnswerSignal.js'
 import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../shared/AnswerMarkdown.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { SourceLink } from '../shared/SourceLink.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
+import { dispatchQueriesTabJump, tallyEvidenceQueries } from './EvidenceTable.js'
 import {
   CHART_AXIS_STROKE,
+  CHART_AXIS_TICK,
   CHART_NEUTRAL,
   CHART_SERIES_COLORS,
   CHART_TONE,
@@ -37,26 +68,36 @@ import {
   ComposedChart,
   formatChartDateLabel,
   formatChartDateMonthDay,
+  formatNoteHoverTitle,
   formatObservedInstantLabel,
   formatObservedInstantMonthDay,
   Line,
+  noteTimestampEastern,
   observedInstant,
   observedInstantYear,
   providerSeriesColor,
   type ObservedInstant,
+  type WhyListItem,
   ReferenceLine,
   RechartsTooltip,
   ResponsiveContainer,
+  TeamNoteMarkers,
+  teamNotesToWhyItems,
+  v8TooltipClassName,
   VISIBILITY_MARGIN,
   VisibilityAxes,
   VisibilityArea,
+  WhyList,
+  XAxis,
+  YAxis,
+  connectNullsPolicy,
   visibilityDot,
 } from '../shared/ChartPrimitives.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Disclosure } from '../shared/Disclosure.js'
-import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
+import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
 import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
-import { fetchAnalyticsMetrics, isDashboardManagedSweeps } from '../../api.js'
+import { prefersReducedMotion } from '../../lib/reduced-motion.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { useVisibilityReportFirstPage } from '../../queries/use-visibility-report-first-page.js'
@@ -1624,6 +1665,22 @@ export function VisibilityOverview({ competitorHistory, projectLabel, projectNam
   // Absent before the first report, on error (the workspace alert owns
   // recovery), and wherever the page's fallback replaces the report.
   const report = firstPage.error ? undefined : firstPage.data
+  if (!isEmbed() && (!report || (report.selection.availability.state === 'available' && !usesUnmeasuredFallback(report, showUnmeasuredFallback)))) {
+    return (
+      <V8AiVisibilitySection
+        mode="advanced"
+        projectName={projectName}
+        projectLabel={projectLabel}
+        selection={selection}
+        onSelectionChange={onSelectionChange}
+        scopePicker={scopePicker}
+        renderPropertyLink={renderPropertyLink}
+        onManageQueries={onManageQueries}
+        fallback={fallback}
+        showUnmeasuredFallback={showUnmeasuredFallback}
+      />
+    )
+  }
   const showsReport = Boolean(report && report.selection.availability.state === 'available' && !usesUnmeasuredFallback(report, showUnmeasuredFallback))
   return <>
     {showsReport
@@ -1646,6 +1703,1879 @@ export function VisibilityOverview({ competitorHistory, projectLabel, projectNam
       showUnmeasuredFallback={showUnmeasuredFallback}
     />
   </>
+}
+
+type V8MetricKey = 'mentioned' | 'cited' | 'mentionShare' | 'favorable' | 'propertyReach'
+type V8ChartMetricKey = 'mentioned' | 'cited' | 'mentionShare'
+type V8PeriodPreset = '30d' | '90d'
+type V8RailTab = 'brands' | 'engines'
+
+const V8_EASTERN_ZONE = 'America/New_York'
+const V8_RAIL_VISIBLE_COUNT = 6
+
+const V8_CLASS_OPTIONS: readonly SegmentedRadioOption<'non-brand' | 'branded'>[] = [
+  { value: 'non-brand', label: 'Non-brand' },
+  { value: 'branded', label: 'Branded' },
+]
+
+const V8_RAIL_OPTIONS: readonly SegmentedRadioOption<V8RailTab>[] = [
+  { value: 'brands', label: 'Brands' },
+  { value: 'engines', label: 'AI engines' },
+]
+
+function v8ProviderMarkId(provider: string): string {
+  return provider === ProviderNames.cdpChatgpt ? 'browser-connection' : `provider-${provider}`
+}
+
+function v8CapitalizeFirst(text: string): string {
+  const trimmed = text.trim()
+  if (!trimmed) return text
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
+}
+
+function v8EasternDayYmd(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso.slice(0, 10)
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: V8_EASTERN_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(date)
+}
+
+function v8FormatEasternDay(iso: string, now: Date = new Date()): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  const yearFmt = new Intl.DateTimeFormat('en-US', { timeZone: V8_EASTERN_ZONE, year: 'numeric' })
+  const sameYear = yearFmt.format(date) === yearFmt.format(now)
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: V8_EASTERN_ZONE,
+    month: 'short',
+    day: 'numeric',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  }).format(date)
+}
+
+function v8FormatEasternInstant(iso: string, now: Date = new Date()): string {
+  const formatted = formatZonedInstant(iso, V8_EASTERN_ZONE, now)
+  if (!formatted) return v8FormatEasternDay(iso, now)
+  // Strip trailing zone abbreviation (` EST` / ` EDT`) so the head matches `Checked Mon D, H:MM AM`.
+  return formatted.replace(/\s+[A-Z]{2,5}$/, '')
+}
+
+function v8CalendarDaysAgo(days: number): string {
+  const d = new Date()
+  d.setUTCDate(d.getUTCDate() - days)
+  return d.toISOString().slice(0, 10)
+}
+
+function v8DisplayBrand(domain: string, rawLabel?: string): string {
+  const trimmed = rawLabel?.trim()
+  if (trimmed && trimmed.toLowerCase() !== domain.toLowerCase()) return trimmed
+  return competitorLabelFromDomain(domain) || domain
+}
+
+interface V8CollapsedCheck {
+  runId: string
+  createdAt: string
+  time: number
+  dayYmd: string
+  answerCount: number
+  queryCount: number
+  mentionCoverage: VisibilityReportRate
+  citationCoverage: VisibilityReportRate
+  continuityState: VisibilityReportTrendPoint['continuity']['state']
+  setupReason: string | null
+}
+
+function v8ContinuityShortReason(state: VisibilityReportTrendPoint['continuity']['state']): string | null {
+  switch (state) {
+    case 'definition-changed': return 'New queries'
+    case 'model-changed': return 'New AI models'
+    case 'legacy-unknown': return 'Older setup'
+    case 'first':
+    case 'comparable':
+      return null
+  }
+}
+
+/** Merge checks less than 24 hours apart into one plotted point while preserving setup-change markers. */
+function collapseChecksByDay(points: readonly VisibilityReportTrendPoint[]): V8CollapsedCheck[] {
+  const sorted = [...points]
+    .filter(point => Number.isFinite(Date.parse(point.createdAt)))
+    .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+
+  const result: V8CollapsedCheck[] = []
+  for (const point of sorted) {
+    const time = Date.parse(point.createdAt)
+    const dayYmd = v8EasternDayYmd(point.createdAt)
+    const reason = v8ContinuityShortReason(point.continuity.state)
+    const last = result.at(-1)
+    if (last && (time - last.time < 86_400_000 || last.dayYmd === dayYmd)) {
+      result[result.length - 1] = {
+        runId: point.runId,
+        createdAt: point.createdAt,
+        time,
+        dayYmd,
+        answerCount: point.answerCount,
+        queryCount: point.queryCount,
+        mentionCoverage: point.mentionCoverage,
+        citationCoverage: point.citationCoverage,
+        continuityState: point.continuity.state !== 'comparable' && point.continuity.state !== 'first'
+          ? point.continuity.state
+          : last.continuityState,
+        setupReason: reason ?? last.setupReason,
+      }
+    } else {
+      result.push({
+        runId: point.runId,
+        createdAt: point.createdAt,
+        time,
+        dayYmd,
+        answerCount: point.answerCount,
+        queryCount: point.queryCount,
+        mentionCoverage: point.mentionCoverage,
+        citationCoverage: point.citationCoverage,
+        continuityState: point.continuity.state,
+        setupReason: reason,
+      })
+    }
+  }
+  return result
+}
+
+function v8BuildFractionDelta(
+  prevNum: number | null,
+  prevDenom: number | null,
+  currNum: number | null,
+  currDenom: number | null,
+  basis: string,
+): TrendCardChange | undefined {
+  if (prevNum === null || prevDenom === null || currNum === null || currDenom === null || prevDenom <= 0 || currDenom <= 0) {
+    return undefined
+  }
+  const diff = (currNum / currDenom) - (prevNum / prevDenom)
+  const { direction, magnitude } = formatPointDelta(diff, RatioUnits.fraction)
+  if (direction === 'none') {
+    return { kind: 'delta', amount: '0 pts', direction: 'flat', tone: 'neutral', basis }
+  }
+  return {
+    kind: 'delta',
+    amount: `${magnitude} pts`,
+    direction,
+    tone: direction === 'up' ? 'better' : 'worse',
+    basis,
+  }
+}
+
+interface V8ChartRow {
+  runId: string
+  time: number
+  createdAt: string
+  dayYmd: string
+  dateLabel: string
+  you: number | null
+  youNum: number | null
+  youDenom: number | null
+  rival: number | null
+  rivalNum: number | null
+  rivalDenom: number | null
+  setupReason: string | null
+  notesForCheck: { id: string; occurredOn: string; body: string }[]
+}
+
+function V8VisibilityTooltip({
+  active,
+  payload,
+  youLabel,
+  rivalLabel,
+  pickedRival,
+  metric,
+}: {
+  active?: boolean
+  payload?: ReadonlyArray<{ payload?: V8ChartRow }>
+  youLabel: string
+  rivalLabel: string | null
+  pickedRival: string | null
+  metric: V8ChartMetricKey
+}) {
+  if (!active || !payload?.length) return null
+  const row = payload[0]?.payload
+  if (!row) return null
+  const unit = metric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction
+  const baseWord = metric === 'mentionShare' ? 'brand mentions' : 'answers'
+  const formatVal = (val: number | null) => {
+    if (val === null) return metric === 'mentionShare' ? 'None' : 'Not measured'
+    return formatPercent(val, unit)
+  }
+
+  return (
+    <div className={v8TooltipClassName}>
+      <p className="mb-2 text-copy-14 font-medium text-primary">
+        {v8FormatEasternInstant(row.createdAt)}
+      </p>
+      <div className="space-y-1.5 text-copy-14">
+        <div className="flex items-center justify-between gap-4">
+          <span className="flex items-center gap-2 text-secondary">
+            <span className="inline-block size-2 rounded-full bg-(--you)" aria-hidden="true" />
+            <span className="truncate">{youLabel}</span>
+          </span>
+          <span className="font-medium tabular-nums text-primary">
+            {formatVal(row.you)}
+            {row.youNum !== null && row.youDenom !== null && row.youDenom > 0 ? (
+              <span className="ml-1.5 font-normal text-secondary">
+                · {row.youNum.toLocaleString('en-US')} of {row.youDenom.toLocaleString('en-US')} {baseWord}
+              </span>
+            ) : null}
+          </span>
+        </div>
+
+        {pickedRival && rivalLabel ? (
+          <div className="flex items-center justify-between gap-4">
+            <span className="flex items-center gap-2 text-secondary">
+              <span className="inline-block size-2 rounded-full bg-(--rival)" aria-hidden="true" />
+              <span className="truncate">{rivalLabel}</span>
+            </span>
+            <span className="font-medium tabular-nums text-primary">
+              {formatVal(row.rival)}
+              {row.rivalNum !== null && row.rivalDenom !== null && row.rivalDenom > 0 ? (
+                <span className="ml-1.5 font-normal text-secondary">
+                  · {row.rivalNum.toLocaleString('en-US')} of {row.rivalDenom.toLocaleString('en-US')}
+                </span>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
+
+        {row.setupReason ? (
+          <p className="border-t border-(--line-row) pt-1.5 text-copy-13 text-secondary">
+            {row.setupReason}
+          </p>
+        ) : null}
+
+        {row.notesForCheck.length > 0 ? (
+          <div className="space-y-1 border-t border-(--line-row) pt-1.5 text-copy-13 text-secondary">
+            {row.notesForCheck.map(note => (
+              <p key={note.id} className="wrap-anywhere">
+                {formatNoteHoverTitle(note)}
+              </p>
+            ))}
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+interface V8AiVisibilitySectionProps {
+  mode: 'simple' | 'advanced'
+  projectName: string
+  projectLabel?: string
+  domain?: string
+  latestCheckAt?: string | null
+  locations?: readonly { label: string }[]
+  evidence?: readonly CitationInsightVm[]
+  queryClass?: VisibilitySelectionState['queryClass']
+  onQueryClassChange?: (value: VisibilitySelectionState['queryClass']) => void
+  availableQueryClasses?: readonly VisibilitySelectionState['queryClass'][]
+  queryClassSplit?: boolean
+  mentionShareSummary?: ProjectCommandCenterVm['mentionShareSummary']
+  competitorDomains?: readonly string[]
+  competitorAliases?: Readonly<Record<string, readonly string[]>>
+  analyticsRevision?: string
+  selection?: VisibilitySelectionState
+  onSelectionChange?: (patch: Record<string, unknown>, options?: { replace?: boolean }) => void
+  scopePicker?: ReactNode
+  renderPropertyLink?: (property: { id: string; label: string }) => ReactNode
+  onManageQueries?: () => void
+  fallback?: ReactNode
+  showUnmeasuredFallback?: boolean
+}
+
+function V8AiVisibilitySection({
+  mode,
+  projectName,
+  projectLabel,
+  domain: domainProp,
+  locations: locationsProp,
+  evidence: evidenceProp,
+  queryClass: controlledClass,
+  onQueryClassChange,
+  availableQueryClasses,
+  queryClassSplit,
+  mentionShareSummary,
+  competitorDomains = [],
+  selection,
+  onSelectionChange,
+  scopePicker,
+  renderPropertyLink,
+  onManageQueries,
+  fallback,
+  showUnmeasuredFallback = false,
+}: V8AiVisibilitySectionProps) {
+  const { canWrite, isAdmin } = useAccount()
+  const demo = isPublicDemo()
+  const managedSweeps = isDashboardManagedSweeps()
+  const sentimentScope = useSentimentScope()
+  const railHeadingId = useId()
+  const chartHeadingId = useId()
+
+  // Controls state (Simple reads/holds local state; Advanced syncs with URL selection when provided)
+  const [localClass, setLocalClass] = useState<'non-brand' | 'branded'>('non-brand')
+  const [localProvider, setLocalProvider] = useState<string>('')
+  const [localModel, setLocalModel] = useState<string>('')
+  const [localLocation, setLocalLocation] = useState<string>('')
+  const [periodPreset, setPeriodPreset] = useState<V8PeriodPreset | null>('90d')
+  const [customRange, setCustomRange] = useState<PeriodRange | null>(null)
+
+  const [selectedMetric, setSelectedMetric] = useState<V8MetricKey>('mentioned')
+  const [railTab, setRailTab] = useState<V8RailTab>('brands')
+  const [pickedRival, setPickedRival] = useState<string | null>(null)
+  const [showAllBrands, setShowAllBrands] = useState(false)
+  const [exportOpen, setExportOpen] = useState(false)
+  const [runSheetOpen, setRunSheetOpen] = useState(false)
+
+  const activeProvider = mode === 'advanced' ? (selection?.provider ?? '') : localProvider
+  const activeModel = mode === 'advanced' ? (selection?.model ?? '') : localModel
+  const activeLocation = mode === 'advanced' ? (selection?.location ?? '') : localLocation
+  const activeMarketKey = mode === 'advanced' ? selection?.marketKey : undefined
+  const activeScope = mode === 'advanced' ? (selection?.measurementScope ?? 'project') : 'project'
+  const activeScopeKey = mode === 'advanced' ? selection?.measurementScopeKey : undefined
+
+  const rawRequestedClass = mode === 'advanced'
+    ? (selection?.queryClass ?? 'non-brand')
+    : (controlledClass ?? localClass)
+  const activeClass: 'non-brand' | 'branded' | 'unknown' = rawRequestedClass === 'unknown'
+    ? 'unknown'
+    : rawRequestedClass === 'branded'
+      ? 'branded'
+      : 'non-brand'
+
+  const effectiveFromIso = customRange
+    ? `${customRange.from}T00:00:00.000Z`
+    : mode === 'advanced' && selection?.from
+      ? selection.from
+      : `${v8CalendarDaysAgo(periodPreset === '30d' ? 30 : 90)}T00:00:00.000Z`
+  const effectiveToIso = customRange
+    ? `${customRange.to}T23:59:59.999Z`
+    : mode === 'advanced'
+      ? selection?.to
+      : undefined
+  const isTrailingAtLatest = !customRange && !(mode === 'advanced' && selection?.to) && !(mode === 'advanced' && selection?.measurementRunId)
+
+  // Project metadata (domain, locations, configured engines)
+  const projectQuery = useQuery({
+    ...getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: projectName } }),
+    enabled: Boolean(projectName),
+    staleTime: STATIC_VISIBILITY_STALE_MS,
+  })
+  const project = projectQuery.data ?? null
+
+  // Cached dashboard evidence for Simple matched-answer change & Lost/Gained jumps
+  const simpleDashboard = useProjectDashboard(mode === 'simple' && !evidenceProp ? projectName : null, { evidence: true })
+  const evidenceRows = evidenceProp ?? simpleDashboard.commandCenter?.visibilityEvidence ?? []
+
+  // Run check controls (admin + writer only, non-demo, non-managed)
+  const canRunCheck = canWrite && isAdmin && !demo && !managedSweeps
+  const runPreviewQuery = useRunPreview(projectName, runSheetOpen && canRunCheck)
+  const triggerRunMutation = useTriggerRun()
+
+  // Publish Aero context so built-in analyst reads the active filter selection
+  usePublishAeroView(projectName, {
+    view: 'visibility',
+    selection: {
+      ...visibilityReportFirstPageQuery({
+        measurementScope: activeScope,
+        measurementScopeKey: activeScopeKey,
+        marketKey: activeMarketKey,
+        queryClass: activeClass,
+        provider: activeProvider || undefined,
+        model: activeModel || undefined,
+        location: activeLocation || undefined,
+        from: effectiveFromIso,
+        to: effectiveToIso,
+      }),
+      mode,
+    },
+  })
+
+  // Normalize clean Advanced `all` URLs silently to `non-brand`
+  useEffect(() => {
+    if (mode !== 'advanced' || !onSelectionChange) return
+    if (selection?.queryClass === 'all') {
+      onSelectionChange({ queryClass: 'non-brand' }, { replace: true })
+    }
+  }, [mode, onSelectionChange, selection?.queryClass])
+
+  // Visibility report query for period + newest check
+  const reportQuery = useQuery({
+    ...getApiV1ProjectsByNameVisibilityReportOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: {
+        mode,
+        scope: activeScope,
+        scopeKey: activeScope === 'project' ? undefined : activeScopeKey,
+        marketKey: activeScope === 'market' ? undefined : activeMarketKey,
+        queryClass: activeClass,
+        provider: activeProvider || undefined,
+        model: activeModel || undefined,
+        location: activeLocation || undefined,
+        from: effectiveFromIso,
+        to: effectiveToIso,
+        revision: mode === 'advanced' ? selection?.revision : undefined,
+        runId: mode === 'advanced' ? selection?.measurementRunId : undefined,
+        limit: 100,
+      },
+    }),
+    enabled: Boolean(projectName),
+    staleTime: DEFAULT_QUERY_STALE_MS,
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+
+  // Keep unfiltered filter options cached so the Engine & Location menus do not lose choices once filtered
+  const filterOptionsQuery = useQuery({
+    ...getApiV1ProjectsByNameVisibilityReportOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: {
+        mode,
+        scope: activeScope,
+        scopeKey: activeScope === 'project' ? undefined : activeScopeKey,
+        marketKey: activeScope === 'market' ? undefined : activeMarketKey,
+        queryClass: activeClass,
+        from: effectiveFromIso,
+        to: effectiveToIso,
+        limit: 1,
+      },
+    }),
+    enabled: Boolean(projectName) && (Boolean(activeProvider) || Boolean(activeLocation) || Boolean(activeModel)),
+    staleTime: DEFAULT_QUERY_STALE_MS,
+    retry: false,
+  })
+
+  const report = reportQuery.data
+  const servedSelection = report?.selection
+
+  // Competitors landscape trend (only for non-brand / branded, never pooled)
+  const canQueryCompetitors = activeClass === QueryClasses['non-brand'] || activeClass === QueryClasses.branded
+  const landscapeBaseQuery = useMemo(() => ({
+    queryClass: activeClass === QueryClasses.branded ? QueryClasses.branded : QueryClasses['non-brand'],
+    ...(activeProvider ? { provider: activeProvider } : {}),
+    ...(activeProvider && activeModel ? { model: activeModel } : {}),
+    ...(activeLocation && activeLocation !== 'none' ? { location: activeLocation } : {}),
+    ...(mode === 'advanced'
+      ? activeScope === 'market'
+        ? { scope: 'all-markets' as const }
+        : activeMarketKey
+          ? { groupKey: activeMarketKey }
+          : activeScope === 'group' && activeScopeKey
+            ? { groupKey: activeScopeKey }
+            : {}
+      : {}),
+  }), [activeClass, activeLocation, activeMarketKey, activeModel, activeProvider, activeScope, activeScopeKey, mode])
+
+  const periodCompetitorsQuery = useQuery({
+    ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: {
+        ...landscapeBaseQuery,
+        ...(customRange
+          ? { from: customRange.from, to: customRange.to }
+          : { window: periodPreset ?? '90d' }),
+      },
+    }),
+    enabled: Boolean(projectName) && canQueryCompetitors,
+    staleTime: DEFAULT_QUERY_STALE_MS,
+  })
+
+  const latestCompetitorsQuery = useQuery({
+    ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: {
+        ...landscapeBaseQuery,
+        runId: servedSelection?.run.id ?? 'latest',
+      },
+    }),
+    enabled: Boolean(projectName) && canQueryCompetitors,
+    staleTime: DEFAULT_QUERY_STALE_MS,
+  })
+
+  // Team notes on AI Visibility whole-site view (TN-02: hidden on group/property/market sub-scopes)
+  const showNotesOnChart = activeScope === 'project' && !activeMarketKey
+  const notesFromYmd = effectiveFromIso.slice(0, 10)
+  const notesToYmd = effectiveToIso ? effectiveToIso.slice(0, 10) : undefined
+  const notesQuery = useProjectNotes(projectName, {
+    from: notesFromYmd,
+    to: notesToYmd,
+    enabled: showNotesOnChart && Boolean(projectName),
+  })
+  const chartNotes = useMemo(
+    () => notesQuery.data?.notes ?? [],
+    [notesQuery.data?.notes],
+  )
+
+  const handleClassChange = (next: 'non-brand' | 'branded') => {
+    setPickedRival(null)
+    if (mode === 'advanced') {
+      onSelectionChange?.({ queryClass: next, measurementQueryKey: undefined })
+    } else if (onQueryClassChange) {
+      onQueryClassChange(next)
+    } else {
+      setLocalClass(next)
+    }
+  }
+
+  const handleLocationChange = (nextLocation: string) => {
+    if (mode === 'advanced') {
+      onSelectionChange?.({ measurementLocation: nextLocation || undefined, measurementQueryKey: undefined })
+    } else {
+      setLocalLocation(nextLocation)
+    }
+  }
+
+  const handleProviderModelChange = (nextProvider: string, nextModel: string) => {
+    if (mode === 'advanced') {
+      onSelectionChange?.({
+        measurementProvider: nextProvider || undefined,
+        measurementModel: nextModel || undefined,
+        measurementQueryKey: undefined,
+      })
+    } else {
+      setLocalProvider(nextProvider)
+      setLocalModel(nextModel)
+    }
+  }
+
+  const population = report
+    ? (report.populations.find(p => p.queryClass === activeClass) ?? report.populations[0])
+    : undefined
+
+  // Collapse per-check trend points (< 24h merged into one check)
+  const collapsedChecks = useMemo(
+    () => collapseChecksByDay(population?.trend ?? []),
+    [population?.trend],
+  )
+
+  const newestCheckAt = collapsedChecks.at(-1)?.createdAt
+    ?? servedSelection?.measurement.completedAt
+    ?? null
+
+  const domainDisplay = domainProp ?? project?.canonicalDomain ?? projectLabel ?? projectName
+  const locationsList = useMemo(() => {
+    const fromProp = (locationsProp ?? project?.locations ?? []).map(loc => loc.label).filter(Boolean)
+    const fromFilter = (filterOptionsQuery.data?.filterOptions ?? report?.filterOptions)?.locations
+      .flatMap(loc => (loc.kind === 'exact' ? [loc.value] : [])) ?? []
+    return [...new Set([...fromProp, ...fromFilter])]
+  }, [filterOptionsQuery.data?.filterOptions, locationsProp, project?.locations, report?.filterOptions])
+
+  const hasMultipleLocations = locationsList.length > 1
+  const singlePlaceName = locationsList.length === 1 ? v8CapitalizeFirst(locationsList[0]!) : null
+
+  const headSubtitle = useMemo(() => {
+    const parts: string[] = []
+    if (domainDisplay) parts.push(domainDisplay)
+    if (singlePlaceName) parts.push(singlePlaceName)
+    if (mode === 'advanced' && servedSelection?.scope) {
+      if (servedSelection.scope.kind === 'group' || servedSelection.scope.kind === 'market') {
+        parts.push(`${servedSelection.scope.label}`)
+      }
+      if (servedSelection.scope.kind !== 'property' && servedSelection.scope.targetCount > 0) {
+        const count = servedSelection.scope.targetCount
+        const scopeWord = servedSelection.market?.label ?? 'all markets'
+        parts.push(`${count} ${count === 1 ? 'property' : 'properties'} in ${scopeWord}`)
+      }
+    }
+    if (newestCheckAt) {
+      parts.push(`${isTrailingAtLatest ? 'Checked' : 'Latest check'} ${v8FormatEasternInstant(newestCheckAt)}`)
+    } else if (!reportQuery.isPending) {
+      parts.push('No completed check yet')
+    }
+    return parts.join(' · ')
+  }, [domainDisplay, isTrailingAtLatest, mode, newestCheckAt, reportQuery.isPending, servedSelection?.market?.label, servedSelection?.scope, singlePlaceName])
+
+  // Build controls menus
+  const locationMenuItems: ActionMenuItem[] = useMemo(() => [
+    {
+      key: 'all-places',
+      label: 'All places',
+      selected: activeLocation === '',
+      onSelect: () => handleLocationChange(''),
+    },
+    ...locationsList.map(loc => ({
+      key: `loc:${loc}`,
+      label: v8CapitalizeFirst(loc),
+      selected: activeLocation === loc,
+      onSelect: () => handleLocationChange(loc),
+    })),
+  ], [activeLocation, locationsList])
+
+  const marketOptions = useMemo(
+    () => (report?.scopeOptions ?? []).filter(option => option.kind === 'market'),
+    [report?.scopeOptions],
+  )
+
+  const marketMenuItems: ActionMenuItem[] = useMemo(() => [
+    {
+      key: 'all-markets',
+      label: 'All markets',
+      selected: !activeMarketKey,
+      onSelect: () => onSelectionChange?.({ measurementMarketKey: undefined, measurementQueryKey: undefined }),
+    },
+    ...marketOptions.map(option => ({
+      key: `market:${option.id}`,
+      label: option.label,
+      selected: activeMarketKey === option.id,
+      onSelect: () => onSelectionChange?.({ measurementMarketKey: option.id, measurementQueryKey: undefined }),
+    })),
+  ], [activeMarketKey, marketOptions, onSelectionChange])
+
+  const effectiveFilterOptions = filterOptionsQuery.data?.filterOptions ?? report?.filterOptions
+  const engineMenuItems: ActionMenuItem[] = useMemo(() => {
+    const providerSet = new Set<string>(effectiveFilterOptions?.providers ?? [])
+    if (providerSet.size === 0 && project?.providers) {
+      for (const p of project.providers) providerSet.add(p)
+    }
+    const modelsByProvider = new Map<string, Set<string>>()
+    for (const item of effectiveFilterOptions?.models ?? []) {
+      const set = modelsByProvider.get(item.provider) ?? new Set<string>()
+      set.add(item.model)
+      modelsByProvider.set(item.provider, set)
+    }
+
+    const items: ActionMenuItem[] = [
+      {
+        key: 'all-engines',
+        label: 'All engines',
+        selected: !activeProvider,
+        onSelect: () => handleProviderModelChange('', ''),
+      },
+    ]
+
+    for (const prov of [...providerSet].sort((a, b) => providerDisplayName(a).localeCompare(providerDisplayName(b)))) {
+      const display = providerDisplayName(prov)
+      const models = [...(modelsByProvider.get(prov) ?? [])].sort()
+      items.push({
+        key: `provider:${prov}`,
+        label: display,
+        icon: <ConnectionMark id={v8ProviderMarkId(prov)} fallback={Bot} />,
+        selected: activeProvider === prov && !activeModel,
+        onSelect: () => handleProviderModelChange(prov, ''),
+      })
+      if (models.length > 1) {
+        for (const modelId of models) {
+          const modelDisplay = modelId.includes('/') ? formatModelName(modelId) : modelId
+          items.push({
+            key: `provider:${prov}:model:${modelId}`,
+            label: `${display}, ${modelDisplay}`,
+            selected: activeProvider === prov && activeModel === modelId,
+            onSelect: () => handleProviderModelChange(prov, modelId),
+          })
+        }
+      }
+    }
+    return items
+  }, [activeModel, activeProvider, effectiveFilterOptions?.models, effectiveFilterOptions?.providers, project?.providers])
+
+  const engineTriggerLabel = useMemo(() => {
+    if (!activeProvider) return 'All engines'
+    const display = providerDisplayName(activeProvider)
+    if (!activeModel) return display
+    return `${display}, ${activeModel.includes('/') ? formatModelName(activeModel) : activeModel}`
+  }, [activeModel, activeProvider])
+
+  const showsClassSwitch = useMemo(() => {
+    if (activeClass === 'unknown') return false
+    if (queryClassSplit !== undefined) return queryClassSplit
+    if (availableQueryClasses) {
+      return availableQueryClasses.includes('non-brand') && availableQueryClasses.includes('branded')
+    }
+    return true
+  }, [activeClass, availableQueryClasses, queryClassSplit])
+
+  // Check if Favorable figure (AV-09) applies: Branded + Sentiment enabled + No engine picked
+  const brandedSentiment = activeClass === 'branded' && !activeProvider && sentimentScope?.configured
+    ? sentimentScope.summaries.branded.data
+    : undefined
+
+  // Check if Advanced Properties named (propertyReach) applies
+  const showPropertyReach = mode === 'advanced' && activeScope !== 'property' && Boolean(population?.summary.propertyReach)
+
+  // Compute matched-answer change from dashboard evidence on Simple (AV-03 / AV-04)
+  const evidenceTally = useMemo(() => {
+    if (mode !== 'simple' || evidenceRows.length === 0) return null
+    return tallyEvidenceQueries(evidenceRows, {
+      queryClass: activeClass,
+      provider: activeProvider,
+      location: activeLocation || undefined,
+    })
+  }, [activeClass, activeLocation, activeProvider, evidenceRows, mode])
+
+  // Landscape data & competitor lookup by Eastern day / runId
+  const periodCompetitors = periodCompetitorsQuery.data
+  const latestCompetitors = latestCompetitorsQuery.data
+  const competitorTrendPoints = periodCompetitors?.trend?.points ?? []
+
+  // Newest check metrics
+  const latestCheckPoint = collapsedChecks.at(-1)
+  const prevCheckPoint = collapsedChecks.length >= 2 ? collapsedChecks[collapsedChecks.length - 2] : undefined
+
+  const newestMentionCoverage = latestCheckPoint?.mentionCoverage ?? population?.summary.mentionCoverage
+  const newestCitationCoverage = latestCheckPoint?.citationCoverage ?? population?.summary.citationCoverage
+
+  // Newest check Share of voice (prefers matching landscape trend point for period's newest check, falls back to latest landscape read)
+  const newestLandscapePoint = competitorTrendPoints.at(-1)
+  const prevLandscapePoint = competitorTrendPoints.length >= 2 ? competitorTrendPoints[competitorTrendPoints.length - 2] : undefined
+  const newestShareBrand = newestLandscapePoint?.brands[0]
+  const prevShareBrand = prevLandscapePoint?.brands[0]
+
+  const latestSovRate = newestShareBrand?.shareOfVoice
+    ?? latestCompetitors?.project.shareOfVoice
+    ?? (mode === 'simple' && !activeProvider && !activeLocation && mentionShareSummary
+      ? (activeClass === 'branded' ? mentionShareSummary.branded.score : mentionShareSummary.breakdown.score)
+      : null)
+  const latestSovCount = newestShareBrand?.mentionCount ?? latestCompetitors?.project.mentionCount ?? 0
+  const latestSovCredits = newestLandscapePoint?.mentionCredits ?? latestCompetitors?.evidence.mentionCredits ?? 0
+
+  // Resolve active chart metric (fallback to mentioned if current metric is hidden)
+  const chartMetric: V8ChartMetricKey = selectedMetric === 'mentionShare' && activeClass === 'unknown'
+    ? 'mentioned'
+    : selectedMetric === 'favorable' || selectedMetric === 'propertyReach'
+      ? 'mentioned'
+      : selectedMetric
+
+  // Matched-answer comparison for Mentioned & Cited
+  const sameModelsForChange = evidenceTally
+    ? evidenceTally.changedModelProviders.length === 0
+    : Boolean(latestCheckPoint && latestCheckPoint.continuityState !== 'model-changed' && latestCheckPoint.continuityState !== 'legacy-unknown')
+
+  const mentionChangeInfo = useMemo(() => {
+    if (collapsedChecks.length < 2 || !prevCheckPoint || !latestCheckPoint) return { change: undefined, meta: undefined }
+    const basis = `since ${v8FormatEasternDay(prevCheckPoint.createdAt)}`
+    if (evidenceTally && evidenceTally.matchedAnswers > 0 && evidenceTally.mentionMatched.denom > 0) {
+      const { prevNum, currNum, denom } = evidenceTally.mentionMatched
+      return {
+        change: v8BuildFractionDelta(prevNum, denom, currNum, denom, basis),
+        meta: {
+          kind: 'rate' as const,
+          previous: { numerator: prevNum, denominator: denom },
+          current: { numerator: currNum, denominator: denom },
+          sameModels: sameModelsForChange,
+        },
+      }
+    }
+    if (latestCheckPoint.continuityState === 'definition-changed') {
+      return { change: undefined, meta: undefined }
+    }
+    const prevRate = prevCheckPoint.mentionCoverage
+    const currRate = latestCheckPoint.mentionCoverage
+    if (prevRate.numerator === null || prevRate.denominator === null || currRate.numerator === null || currRate.denominator === null) {
+      return { change: undefined, meta: undefined }
+    }
+    return {
+      change: v8BuildFractionDelta(prevRate.numerator, prevRate.denominator, currRate.numerator, currRate.denominator, basis),
+      meta: {
+        kind: 'rate' as const,
+        previous: { numerator: prevRate.numerator, denominator: prevRate.denominator },
+        current: { numerator: currRate.numerator, denominator: currRate.denominator },
+        sameModels: sameModelsForChange,
+      },
+    }
+  }, [collapsedChecks.length, evidenceTally, latestCheckPoint, prevCheckPoint, sameModelsForChange])
+
+  const citationChangeInfo = useMemo(() => {
+    if (collapsedChecks.length < 2 || !prevCheckPoint || !latestCheckPoint) return { change: undefined, meta: undefined }
+    const basis = `since ${v8FormatEasternDay(prevCheckPoint.createdAt)}`
+    if (evidenceTally && evidenceTally.matchedAnswers > 0 && evidenceTally.citedMatched.denom > 0) {
+      const { prevNum, currNum, denom } = evidenceTally.citedMatched
+      return {
+        change: v8BuildFractionDelta(prevNum, denom, currNum, denom, basis),
+        meta: {
+          kind: 'rate' as const,
+          previous: { numerator: prevNum, denominator: denom },
+          current: { numerator: currNum, denominator: denom },
+          sameModels: sameModelsForChange,
+        },
+      }
+    }
+    if (latestCheckPoint.continuityState === 'definition-changed') {
+      return { change: undefined, meta: undefined }
+    }
+    const prevRate = prevCheckPoint.citationCoverage
+    const currRate = latestCheckPoint.citationCoverage
+    if (prevRate.numerator === null || prevRate.denominator === null || currRate.numerator === null || currRate.denominator === null) {
+      return { change: undefined, meta: undefined }
+    }
+    return {
+      change: v8BuildFractionDelta(prevRate.numerator, prevRate.denominator, currRate.numerator, currRate.denominator, basis),
+      meta: {
+        kind: 'rate' as const,
+        previous: { numerator: prevRate.numerator, denominator: prevRate.denominator },
+        current: { numerator: currRate.numerator, denominator: currRate.denominator },
+        sameModels: sameModelsForChange,
+      },
+    }
+  }, [collapsedChecks.length, evidenceTally, latestCheckPoint, prevCheckPoint, sameModelsForChange])
+
+  const sovChangeInfo = useMemo(() => {
+    if (!newestLandscapePoint || !prevLandscapePoint || !newestLandscapePoint.comparableToPrevious) {
+      return { change: undefined, meta: undefined }
+    }
+    if (!newestShareBrand || !prevShareBrand || newestLandscapePoint.mentionCredits <= 0 || prevLandscapePoint.mentionCredits <= 0) {
+      return { change: undefined, meta: undefined }
+    }
+    const basis = `since ${v8FormatEasternDay(prevLandscapePoint.createdAt)}`
+    return {
+      change: v8BuildFractionDelta(
+        prevShareBrand.mentionCount,
+        prevLandscapePoint.mentionCredits,
+        newestShareBrand.mentionCount,
+        newestLandscapePoint.mentionCredits,
+        basis,
+      ),
+      meta: {
+        kind: 'rate' as const,
+        previous: { numerator: prevShareBrand.mentionCount, denominator: prevLandscapePoint.mentionCredits },
+        current: { numerator: newestShareBrand.mentionCount, denominator: newestLandscapePoint.mentionCredits },
+        sameModels: sameModelsForChange,
+      },
+    }
+  }, [newestLandscapePoint, newestShareBrand, prevLandscapePoint, prevShareBrand, sameModelsForChange])
+
+  const hasChartData = chartMetric === 'mentionShare'
+    ? competitorTrendPoints.length >= 2
+    : collapsedChecks.length >= 2
+
+  const figures: TrendCardFigure[] = useMemo(() => {
+    const list: TrendCardFigure[] = []
+
+    const mNum = newestMentionCoverage?.numerator ?? null
+    const mDenom = newestMentionCoverage?.denominator ?? null
+    const mRate = newestMentionCoverage?.rate ?? null
+    list.push({
+      key: 'mentioned',
+      label: 'Mentioned',
+      value: mRate !== null ? formatPercent(mRate, RatioUnits.fraction) : 'Not measured',
+      soft: mRate === null,
+      detail: mNum !== null && mDenom !== null ? `${mNum.toLocaleString('en-US')} of ${mDenom.toLocaleString('en-US')} answers` : undefined,
+      interactive: collapsedChecks.length >= 2,
+      change: mentionChangeInfo.change,
+      changeMeta: mentionChangeInfo.meta,
+    })
+
+    const cNum = newestCitationCoverage?.numerator ?? null
+    const cDenom = newestCitationCoverage?.denominator ?? null
+    const cRate = newestCitationCoverage?.rate ?? null
+    list.push({
+      key: 'cited',
+      label: 'Cited',
+      value: cRate !== null ? formatPercent(cRate, RatioUnits.fraction) : 'Not measured',
+      soft: cRate === null,
+      detail: cNum !== null && cDenom !== null ? `${cNum.toLocaleString('en-US')} of ${cDenom.toLocaleString('en-US')} answers` : undefined,
+      interactive: collapsedChecks.length >= 2,
+      change: citationChangeInfo.change,
+      changeMeta: citationChangeInfo.meta,
+    })
+
+    if (canQueryCompetitors) {
+      list.push({
+        key: 'mentionShare',
+        label: 'Share of voice',
+        value: latestSovRate !== null && latestSovCredits > 0
+          ? formatPercent(latestSovRate, newestShareBrand || latestCompetitors ? RatioUnits.percent : RatioUnits.fraction)
+          : 'None',
+        soft: latestSovRate === null || latestSovCredits === 0,
+        detail: latestSovCredits > 0
+          ? `${latestSovCount.toLocaleString('en-US')} of ${latestSovCredits.toLocaleString('en-US')} brand mentions`
+          : 'No brand was named',
+        interactive: competitorTrendPoints.length >= 2,
+        change: sovChangeInfo.change,
+        changeMeta: sovChangeInfo.meta,
+      })
+    }
+
+    if (brandedSentiment) {
+      const judged = brandedSentiment.coverage.judged
+      const favorable = brandedSentiment.coverage.counts.favorable
+      const ready = judged >= SENTIMENT_MIN_RATED && brandedSentiment.score.favorableDisplay
+      list.push({
+        key: 'favorable',
+        label: 'Favorable',
+        value: ready ? brandedSentiment.score.favorableDisplay! : `${favorable} of ${judged}`,
+        detail: ready ? `${favorable} of ${judged} opinions` : 'answers with an opinion',
+        interactive: false,
+      })
+    }
+
+    if (showPropertyReach && population) {
+      const reach = population.summary.propertyReach
+      list.push({
+        key: 'propertyReach',
+        label: 'Properties named',
+        value: reach.rate !== null ? formatPercent(reach.rate, RatioUnits.fraction) : 'Not measured',
+        soft: reach.rate === null,
+        detail: reach.numerator !== null && reach.denominator !== null
+          ? `${reach.numerator} of ${reach.denominator} in at least one answer`
+          : undefined,
+        interactive: false,
+      })
+    }
+
+    return list
+  }, [
+    brandedSentiment,
+    canQueryCompetitors,
+    citationChangeInfo.change,
+    citationChangeInfo.meta,
+    collapsedChecks.length,
+    competitorTrendPoints.length,
+    latestCompetitors,
+    latestSovCount,
+    latestSovCredits,
+    latestSovRate,
+    mentionChangeInfo.change,
+    mentionChangeInfo.meta,
+    newestCitationCoverage,
+    newestMentionCoverage,
+    newestShareBrand,
+    population,
+    showPropertyReach,
+    sovChangeInfo.change,
+    sovChangeInfo.meta,
+  ])
+
+  const asideNode = useMemo(() => {
+    let primary: ReactNode
+    if (collapsedChecks.length < 2 || !prevCheckPoint || !latestCheckPoint) {
+      primary = periodPreset === '30d' ? 'One check in this period' : 'First check'
+    } else if (evidenceTally && evidenceTally.matchedAnswers === 0) {
+      const d1 = v8FormatEasternDay(prevCheckPoint.createdAt)
+      const d2 = v8FormatEasternDay(latestCheckPoint.createdAt)
+      primary = (
+        <InfoTooltip text={`Nothing was asked both on ${d1} and on ${d2}`}>
+          New queries, so no change is shown
+        </InfoTooltip>
+      )
+    } else if (!evidenceTally && latestCheckPoint.continuityState === 'definition-changed') {
+      const d1 = v8FormatEasternDay(prevCheckPoint.createdAt)
+      const d2 = v8FormatEasternDay(latestCheckPoint.createdAt)
+      primary = (
+        <InfoTooltip text={`Queries changed between ${d1} and ${d2}`}>
+          New setup, so no change is shown
+        </InfoTooltip>
+      )
+    } else {
+      const prevDay = v8FormatEasternDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)
+      const matchedSuffix = evidenceTally && evidenceTally.matchedQueries < evidenceTally.totalQueries
+        ? `, on the ${evidenceTally.matchedQueries} ${evidenceTally.matchedQueries === 1 ? 'query' : 'queries'} asked both times`
+        : ''
+      const changedProviders = evidenceTally?.changedModelProviders ?? []
+      const modelSuffix = changedProviders.length === 1
+        ? `, with a new ${providerDisplayName(changedProviders[0]!)} model`
+        : changedProviders.length > 1 || (!evidenceTally && latestCheckPoint.continuityState === 'model-changed')
+          ? ', with new AI models'
+          : ''
+      primary = `Change since ${prevDay}${matchedSuffix}${modelSuffix}`
+    }
+
+    const showMoves = mode === 'simple'
+      && evidenceTally?.hasComparableCheck
+      && (evidenceTally.lostCount > 0 || evidenceTally.gainedCount > 0)
+
+    return (
+      <>
+        <span>{primary}</span>
+        {showMoves && evidenceTally ? (
+          <span className="also mt-2.5 block text-copy-14 text-secondary">
+            {evidenceTally.lostCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => dispatchQueriesTabJump('lost')}
+                className="underline decoration-dotted decoration-(--line-control) underline-offset-4 transition-colors hover:text-primary hover:decoration-(--rival) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+              >
+                {evidenceTally.lostCount} {evidenceTally.lostCount === 1 ? 'query' : 'queries'} lost
+              </button>
+            ) : null}
+            {evidenceTally.lostCount > 0 && evidenceTally.gainedCount > 0 ? ', ' : null}
+            {evidenceTally.gainedCount > 0 ? (
+              <button
+                type="button"
+                onClick={() => dispatchQueriesTabJump('gained')}
+                className="underline decoration-dotted decoration-(--line-control) underline-offset-4 transition-colors hover:text-primary hover:decoration-(--rival) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+              >
+                {evidenceTally.lostCount === 0
+                  ? `${evidenceTally.gainedCount} ${evidenceTally.gainedCount === 1 ? 'query' : 'queries'} gained`
+                  : `${evidenceTally.gainedCount} gained`}
+              </button>
+            ) : null}
+          </span>
+        ) : null}
+      </>
+    )
+  }, [collapsedChecks.length, evidenceTally, latestCheckPoint, mode, periodPreset, prevCheckPoint])
+
+  // Brands ranked items (newest check) + optional rival trend series lookup
+  const rivalDomainList = useMemo(() => {
+    const pinnedDomains = new Set<string>()
+    for (const row of latestCompetitors?.pinned ?? []) pinnedDomains.add(row.domain)
+    for (const comp of competitorDomains) pinnedDomains.add(comp)
+    for (const row of population?.competitors ?? []) pinnedDomains.add(row.domain)
+    return [...pinnedDomains]
+  }, [competitorDomains, latestCompetitors?.pinned, population?.competitors])
+
+  const brandRowsData = useMemo(() => {
+    const youLabelText = project?.displayName || projectLabel || projectName
+    const sovDenominator = latestSovCredits > 0 ? latestSovCredits : 0
+
+    type BrandRow = {
+      key: string
+      label: string
+      domain: string
+      isYou: boolean
+      mentionedRate: number | null
+      citedRate: number | null
+      sovRate: number | null
+      metricValueText: string
+      metricRatio: number
+    }
+
+    const reportCompMap = new Map((population?.competitors ?? []).map(c => [c.domain.toLowerCase(), c]))
+    const landscapeCompMap = new Map((latestCompetitors?.pinned ?? []).map(c => [c.domain.toLowerCase(), c]))
+    const latestAnswered = latestCompetitors?.evidence.answeredResults ?? newestCheckAt ? (latestCompetitors?.evidence.answeredResults ?? 0) : 0
+    const latestSources = latestCompetitors?.evidence.sourceResults ?? 0
+
+    const makeYouRow = (): BrandRow => {
+      const mentionedRate = newestMentionCoverage?.rate ?? null
+      const citedRate = newestCitationCoverage?.rate ?? null
+      const sovRate = latestSovRate !== null && sovDenominator > 0 ? latestSovRate : null
+      let metricValueText = '—'
+      let metricRatio = 0
+      if (chartMetric === 'mentioned') {
+        metricValueText = mentionedRate !== null ? formatPercent(mentionedRate, RatioUnits.fraction) : 'Not measured'
+        metricRatio = mentionedRate ?? 0
+      } else if (chartMetric === 'cited') {
+        metricValueText = citedRate !== null ? formatPercent(citedRate, RatioUnits.fraction) : 'Not measured'
+        metricRatio = citedRate ?? 0
+      } else {
+        const useFraction = !newestShareBrand && !latestCompetitors && mentionShareSummary
+        metricValueText = sovRate !== null
+          ? formatPercent(sovRate, useFraction ? RatioUnits.fraction : RatioUnits.percent)
+          : 'None'
+        metricRatio = sovRate !== null ? (useFraction ? sovRate : sovRate / 100) : 0
+      }
+      return {
+        key: '__you__',
+        label: youLabelText,
+        domain: domainDisplay,
+        isYou: true,
+        mentionedRate,
+        citedRate,
+        sovRate,
+        metricValueText,
+        metricRatio,
+      }
+    }
+
+    const rivalEntries: BrandRow[] = rivalDomainList.map(dom => {
+      const lower = dom.toLowerCase()
+      const rep = reportCompMap.get(lower)
+      const land = landscapeCompMap.get(lower)
+      const label = v8DisplayBrand(dom, land?.label)
+      const mentionedRate = rep?.mentionCoverage.rate
+        ?? (land && latestAnswered > 0 ? land.mentionCount / latestAnswered : null)
+      const citedRate = rep?.citationCoverage.rate
+        ?? (land && latestSources > 0 ? land.citationCount / latestSources : null)
+      const sovRate = land?.shareOfVoice ?? null
+
+      let metricValueText = '—'
+      let metricRatio = 0
+      if (chartMetric === 'mentioned') {
+        metricValueText = mentionedRate !== null ? formatPercent(mentionedRate, RatioUnits.fraction) : 'Not measured'
+        metricRatio = mentionedRate ?? 0
+      } else if (chartMetric === 'cited') {
+        metricValueText = citedRate !== null ? formatPercent(citedRate, RatioUnits.fraction) : 'Not measured'
+        metricRatio = citedRate ?? 0
+      } else {
+        metricValueText = sovRate !== null ? formatPercent(sovRate, RatioUnits.percent) : 'None'
+        metricRatio = sovRate !== null ? sovRate / 100 : 0
+      }
+
+      return {
+        key: dom,
+        label,
+        domain: dom,
+        isYou: false,
+        mentionedRate,
+        citedRate,
+        sovRate,
+        metricValueText,
+        metricRatio,
+      }
+    })
+
+    const combined = [makeYouRow(), ...rivalEntries]
+    combined.sort((a, b) => (
+      b.metricRatio - a.metricRatio
+      || (a.isYou ? -1 : b.isYou ? 1 : a.label.localeCompare(b.label))
+    ))
+    return combined
+  }, [
+    chartMetric,
+    domainDisplay,
+    latestCompetitors,
+    latestSovCredits,
+    latestSovRate,
+    mentionShareSummary,
+    newestCitationCoverage?.rate,
+    newestCheckAt,
+    newestMentionCoverage?.rate,
+    newestShareBrand,
+    population?.competitors,
+    project?.displayName,
+    projectLabel,
+    projectName,
+    rivalDomainList,
+  ])
+
+  const canPickRivalOnChart = competitorTrendPoints.length >= 2
+
+  const brandRankedItems: RankedListItem[] = useMemo(() => {
+    return brandRowsData.map((row, index) => ({
+      key: row.key,
+      rank: index + 1,
+      label: row.label,
+      title: row.domain,
+      value: row.metricValueText,
+      ratio: row.metricRatio,
+      isYou: row.isYou,
+      interactive: !row.isYou && canPickRivalOnChart,
+      selected: !row.isYou && pickedRival === row.domain,
+      onClick: !row.isYou && canPickRivalOnChart
+        ? () => setPickedRival(prev => (prev === row.domain ? null : row.domain))
+        : undefined,
+    }))
+  }, [brandRowsData, canPickRivalOnChart, pickedRival])
+
+  const visibleBrandItems = useMemo(() => {
+    if (showAllBrands || brandRankedItems.length <= V8_RAIL_VISIBLE_COUNT) return brandRankedItems
+    const top = brandRankedItems.slice(0, V8_RAIL_VISIBLE_COUNT)
+    const missingPinned = brandRankedItems.filter((item, idx) =>
+      idx >= V8_RAIL_VISIBLE_COUNT && (item.isYou || item.selected),
+    )
+    if (missingPinned.length === 0) return top
+    const trimmed = top.slice(0, Math.max(0, V8_RAIL_VISIBLE_COUNT - missingPinned.length))
+    return [...trimmed, ...missingPinned]
+  }, [brandRankedItems, showAllBrands])
+
+  // AI engines ranked items for the right rail
+  const engineRankedItems: RankedListItem[] = useMemo(() => {
+    const providers = population?.breakdown.providers ?? []
+    const items = providers.map(entry => {
+      const rate = chartMetric === 'cited'
+        ? entry.citationCoverage.rate
+        : chartMetric === 'mentioned'
+          ? entry.mentionCoverage.rate
+          : null
+      const ratio = rate ?? 0
+      const value = rate !== null
+        ? formatPercent(rate, RatioUnits.fraction)
+        : chartMetric === 'cited'
+          ? 'Not measured'
+          : '—'
+      return {
+        key: entry.provider,
+        label: providerDisplayName(entry.provider),
+        icon: <ConnectionMark id={v8ProviderMarkId(entry.provider)} fallback={Bot} />,
+        value,
+        ratio,
+        interactive: false,
+      }
+    })
+    return items.sort((a, b) => b.ratio - a.ratio || a.label.localeCompare(b.label))
+  }, [chartMetric, population?.breakdown.providers])
+
+  // Build plotted chart data + attach notes to the first check on/after note.occurredOn
+  const chartData: V8ChartRow[] = useMemo(() => {
+    const rivalLower = pickedRival?.toLowerCase() ?? null
+
+    // Helper to look up competitor trend point by runId or closest Eastern day
+    const landscapeByDay = new Map<string, typeof competitorTrendPoints[number]>()
+    const landscapeByRun = new Map<string, typeof competitorTrendPoints[number]>()
+    for (const pt of competitorTrendPoints) {
+      landscapeByRun.set(pt.runId, pt)
+      landscapeByDay.set(v8EasternDayYmd(pt.createdAt), pt)
+    }
+
+    let baseRows: Omit<V8ChartRow, 'notesForCheck'>[]
+    if (chartMetric === 'mentionShare') {
+      const collapsedLandscape: typeof competitorTrendPoints = []
+      const sortedPts = [...competitorTrendPoints].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+      for (const pt of sortedPts) {
+        const last = collapsedLandscape.at(-1)
+        if (last && Date.parse(pt.createdAt) - Date.parse(last.createdAt) < 86_400_000) {
+          collapsedLandscape[collapsedLandscape.length - 1] = pt
+        } else {
+          collapsedLandscape.push(pt)
+        }
+      }
+      baseRows = collapsedLandscape.map(pt => {
+        const youBrand = pt.brands[0]
+        const rivalBrand = rivalLower ? pt.brands.find(b => b.domain.toLowerCase() === rivalLower) : undefined
+        return {
+          runId: pt.runId,
+          time: Date.parse(pt.createdAt),
+          createdAt: pt.createdAt,
+          dayYmd: v8EasternDayYmd(pt.createdAt),
+          dateLabel: v8FormatEasternDay(pt.createdAt),
+          you: youBrand?.shareOfVoice ?? null,
+          youNum: youBrand?.mentionCount ?? null,
+          youDenom: pt.mentionCredits > 0 ? pt.mentionCredits : null,
+          rival: rivalBrand?.shareOfVoice ?? null,
+          rivalNum: rivalBrand?.mentionCount ?? null,
+          rivalDenom: pt.mentionCredits > 0 ? pt.mentionCredits : null,
+          setupReason: pt.comparableToPrevious ? null : 'New setup',
+        }
+      })
+    } else {
+      baseRows = collapsedChecks.map(check => {
+        const rateObj = chartMetric === 'cited' ? check.citationCoverage : check.mentionCoverage
+        const landPt = landscapeByRun.get(check.runId) ?? landscapeByDay.get(check.dayYmd)
+        const rivalBrand = rivalLower && landPt
+          ? landPt.brands.find(b => b.domain.toLowerCase() === rivalLower)
+          : undefined
+        const rivalDenom = landPt
+          ? (chartMetric === 'cited' ? landPt.sourceResults : landPt.answeredResults)
+          : 0
+        const rivalNum = rivalBrand
+          ? (chartMetric === 'cited' ? rivalBrand.citationCount : rivalBrand.mentionCount)
+          : null
+        const rivalRate = rivalNum !== null && rivalDenom > 0 ? rivalNum / rivalDenom : null
+
+        return {
+          runId: check.runId,
+          time: check.time,
+          createdAt: check.createdAt,
+          dayYmd: check.dayYmd,
+          dateLabel: v8FormatEasternDay(check.createdAt),
+          you: rateObj.rate,
+          youNum: rateObj.numerator,
+          youDenom: rateObj.denominator,
+          rival: rivalRate,
+          rivalNum,
+          rivalDenom: rivalDenom > 0 ? rivalDenom : null,
+          setupReason: check.setupReason,
+        }
+      })
+    }
+
+    // Map each team note to the first plotted check on or after note.occurredOn (TN-02 tooltip rule)
+    const notesPerRow = new Map<number, { id: string; occurredOn: string; body: string }[]>()
+    if (baseRows.length >= 2 && chartNotes.length > 0) {
+      const firstT = baseRows[0]!.time
+      const lastT = baseRows.at(-1)!.time
+      for (const note of chartNotes) {
+        const t = noteTimestampEastern(note.occurredOn)
+        if (t === null || t <= firstT || t > lastT) continue
+        const targetIndex = baseRows.findIndex(row => row.dayYmd >= note.occurredOn)
+        if (targetIndex >= 0) {
+          const list = notesPerRow.get(targetIndex) ?? []
+          list.push({ id: note.id, occurredOn: note.occurredOn, body: note.body })
+          notesPerRow.set(targetIndex, list)
+        }
+      }
+    }
+
+    return baseRows.map((row, index) => ({
+      ...row,
+      notesForCheck: notesPerRow.get(index) ?? [],
+    }))
+  }, [chartMetric, chartNotes, collapsedChecks, competitorTrendPoints, pickedRival])
+
+  const firstTime = chartData.at(0)?.time
+  const lastTime = chartData.at(-1)?.time
+  const notesInRange = useMemo(() => {
+    if (firstTime === undefined || lastTime === undefined) return []
+    return chartNotes.filter(note => {
+      const t = noteTimestampEastern(note.occurredOn)
+      return t !== null && t > firstTime && t <= lastTime
+    })
+  }, [chartNotes, firstTime, lastTime])
+
+  const chartWhyItems: WhyListItem[] = useMemo(() => {
+    const items: WhyListItem[] = []
+    for (const row of chartData) {
+      if (row.setupReason) {
+        items.push({ key: `reason-${row.runId}`, label: row.dateLabel, detail: row.setupReason })
+      }
+    }
+    return [...items, ...teamNotesToWhyItems(notesInRange)]
+  }, [chartData, notesInRange])
+
+  const hasSetupReasons = chartData.some(row => row.setupReason !== null)
+  const yDomainMax = useMemo(() => {
+    const maxVal = Math.max(
+      0,
+      ...chartData.flatMap(r => [r.you ?? 0, r.rival ?? 0]),
+    )
+    if (chartMetric === 'mentionShare') return maxVal > 60 ? 100 : maxVal > 0 ? Math.min(100, Math.ceil(maxVal * 1.15)) : 100
+    return maxVal > 0.6 ? 1 : maxVal > 0 ? Math.min(1, maxVal * 1.15) : 1
+  }, [chartData, chartMetric])
+
+  const xTicks = useMemo(() => {
+    if (chartData.length <= 2) return chartData.map(r => r.time)
+    const important = new Set<number>([chartData[0]!.time, chartData.at(-1)!.time])
+    for (const row of chartData) {
+      if (row.setupReason) important.add(row.time)
+    }
+    if (important.size < 6) {
+      const step = Math.max(1, Math.floor((chartData.length - 1) / Math.min(5, chartData.length - 1)))
+      for (let i = step; i < chartData.length - 1; i += step) {
+        important.add(chartData[i]!.time)
+      }
+    }
+    return [...important].sort((a, b) => a - b)
+  }, [chartData])
+
+  const tickReasonMap = useMemo(
+    () => new Map(chartData.map(r => [r.time, { date: r.dateLabel, reason: r.setupReason }])),
+    [chartData],
+  )
+
+  const youDisplayLabel = project?.displayName || projectLabel || projectName
+  const rivalDisplayLabel = pickedRival ? v8DisplayBrand(pickedRival, latestCompetitors?.pinned.find(c => c.domain.toLowerCase() === pickedRival.toLowerCase())?.label) : null
+
+  const chartHeadingText = chartMetric === 'cited'
+    ? 'Cited at each check'
+    : chartMetric === 'mentionShare'
+      ? 'Share of voice at each check'
+      : 'Mentioned at each check'
+
+  // Unmeasured/unsupported Advanced fallback handling (preserved from VisibilityWorkspace)
+  if (mode === 'advanced' && (servedSelection?.availability.state === 'unsupported' || (report && usesUnmeasuredFallback(report, showUnmeasuredFallback)))) {
+    return <>{fallback}</>
+  }
+
+  if (mode === 'advanced' && reportQuery.error && !report) {
+    const retired = parseVisibilityReportScopeErrorDetails(apiErrorDetails(reportQuery.error))
+    const retiredMarket = retired?.reason === VisibilityReportScopeErrorReasons['retired-market']
+    return (
+      <section className="page-section-divider py-6" role="alert">
+        <h2 className="text-heading-18 text-primary">AI visibility unavailable</h2>
+        <p className="mt-2 text-copy-14 text-secondary">
+          {retiredMarket ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredMarket : retired ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredScope : describeError(reportQuery.error)}
+        </p>
+        <div className="mt-4">
+          {retiredMarket ? (
+            <Button variant="outline" onClick={() => onSelectionChange?.({ measurementMarketKey: undefined })}>
+              {VISIBILITY_SCOPE_RECOVERY_COPY.showAllMarkets}
+            </Button>
+          ) : retired ? (
+            <Button variant="outline" onClick={() => onSelectionChange?.({ measurementScope: 'project', measurementScopeKey: undefined })}>
+              {VISIBILITY_SCOPE_RECOVERY_COPY.showWholeSite}
+            </Button>
+          ) : (
+            <Button variant="outline" onClick={() => void reportQuery.refetch()}>
+              Retry
+            </Button>
+          )}
+        </div>
+      </section>
+    )
+  }
+
+  const exportPeriodDefault: ExportPeriod = periodPreset ?? '90d'
+  const propertyKey = mode === 'advanced' && activeScope === 'property' ? activeScopeKey : undefined
+  const propertyLink = propertyKey && renderPropertyLink
+    ? renderPropertyLink({
+        id: propertyKey,
+        label: selectedScopeOption(report?.scopeOptions ?? [], selection!)?.label ?? propertyKey,
+      })
+    : null
+
+  const brandsFooter = brandRankedItems.length > 0 ? (
+    <>
+      {brandRankedItems.length > V8_RAIL_VISIBLE_COUNT ? (
+        <button
+          type="button"
+          onClick={() => setShowAllBrands(prev => !prev)}
+          className="link text-copy-14 font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+        >
+          {showAllBrands ? 'Show fewer' : `All ${brandRankedItems.length} brands`}
+        </button>
+      ) : (
+        <span />
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          const target = document.getElementById('competitor-comparison')
+          target?.focus({ preventScroll: true })
+          target?.scrollIntoView({
+            block: 'start',
+            behavior: prefersReducedMotion() ? 'instant' : 'smooth',
+          })
+        }}
+        className="link text-copy-14 font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+      >
+        Competitors
+      </button>
+    </>
+  ) : null
+
+  return (
+    <section className="space-y-8" aria-label="AI Visibility report">
+      {/* Head: {domain} · Checked {Mon D}, {h:mm AM} (Eastern) + Export + Run check (admin only) */}
+      <header className="mb-10 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h2 className="text-heading-30 text-primary">AI Visibility</h2>
+          <p className="mt-1.5 text-copy-15 text-secondary wrap-anywhere">{headSubtitle}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          {propertyLink}
+          {onManageQueries ? (
+            <button
+              type="button"
+              onClick={onManageQueries}
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+            >
+              Manage queries
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setExportOpen(true)}
+            className="inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+          >
+            <Download className="size-4" aria-hidden="true" />
+            <span>Export</span>
+          </button>
+          {canRunCheck ? (
+            <button
+              type="button"
+              disabled={triggerRunMutation.isPending}
+              onClick={() => setRunSheetOpen(true)}
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+            >
+              <ChartNoAxesColumn className="size-4" aria-hidden="true" />
+              <span>{triggerRunMutation.isPending ? 'Starting…' : 'Run check'}</span>
+            </button>
+          ) : null}
+        </div>
+      </header>
+
+      {/* Single controls row: Place menu, Market menu (Advanced only), Non-brand | Branded, Engine menu, PeriodMenu */}
+      <div className="mb-10 flex flex-wrap items-center gap-3">
+        {mode === 'advanced' && scopePicker}
+        {hasMultipleLocations ? (
+          <ActionMenu
+            label={activeLocation ? v8CapitalizeFirst(activeLocation) : 'All places'}
+            menuLabel="Place"
+            icon={<MapPin className="size-4" />}
+            items={locationMenuItems}
+          />
+        ) : null}
+        {mode === 'advanced' && activeScope !== 'market' && (marketOptions.length > 0 || activeMarketKey) ? (
+          <ActionMenu
+            label={activeMarketKey
+              ? (marketOptions.find(option => option.id === activeMarketKey)?.label ?? activeMarketKey)
+              : 'All markets'}
+            menuLabel="Market"
+            icon={<Layers className="size-4" />}
+            items={marketMenuItems}
+          />
+        ) : null}
+        {showsClassSwitch ? (
+          <SegmentedRadioGroup
+            label="Query type"
+            options={V8_CLASS_OPTIONS}
+            value={activeClass === 'branded' ? 'branded' : 'non-brand'}
+            onChange={handleClassChange}
+          />
+        ) : null}
+        <ActionMenu
+          label={engineTriggerLabel}
+          menuLabel="AI engine"
+          items={engineMenuItems}
+        />
+        <span className="flex-1" />
+        <PeriodMenu
+          presets={['30d', '90d'] as const}
+          value={customRange ? null : periodPreset}
+          onChange={(next) => {
+            setPeriodPreset(next)
+            setCustomRange(null)
+            if (mode === 'advanced') {
+              onSelectionChange?.({
+                measurementFrom: `${v8CalendarDaysAgo(next === '30d' ? 30 : 90)}T00:00:00.000Z`,
+                measurementTo: undefined,
+                measurementRunId: undefined,
+              })
+            }
+          }}
+          allowCustomRange
+          from={customRange?.from}
+          to={customRange?.to}
+          onCustomRangeChange={(range) => {
+            setPeriodPreset(null)
+            setCustomRange(range)
+            if (mode === 'advanced') {
+              onSelectionChange?.({
+                measurementFrom: `${range.from}T00:00:00.000Z`,
+                measurementTo: `${range.to}T23:59:59.999Z`,
+                measurementRunId: undefined,
+              })
+            }
+          }}
+          align="right"
+        />
+      </div>
+
+      {/* Numbers row (TrendCard v8) + Chart + 344px Rail */}
+      {reportQuery.isPending && !report ? (
+        <div role="status" aria-label="Loading AI visibility" className="space-y-6">
+          <div className="h-24 w-full rounded-lg bg-(--row-fill) motion-safe:animate-pulse" aria-hidden="true" />
+          <div className="h-72 w-full rounded-lg bg-(--row-fill) motion-safe:animate-pulse" aria-hidden="true" />
+        </div>
+      ) : (
+        <TrendCard
+          variant="v8"
+          name="AI Visibility metrics"
+          groups={[{ key: 'visibility', figures }]}
+          selected={[chartMetric]}
+          onSelect={(key) => {
+            if (key === 'mentioned' || key === 'cited' || key === 'mentionShare') {
+              setSelectedMetric(key)
+            }
+          }}
+          aside={asideNode}
+          mode="compare"
+          refreshing={reportQuery.isPlaceholderData}
+          hideSpan
+          chart={hasChartData ? (
+            <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_344px] min-[960px]:gap-16">
+              <div className="min-w-0">
+                <h3 id={chartHeadingId} className="mb-3 text-heading-18 text-primary">
+                  {chartHeadingText}
+                </h3>
+                <div className="sr-only">
+                  <table>
+                    <caption>{chartHeadingText}</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Date</th>
+                        <th scope="col">{youDisplayLabel}</th>
+                        {pickedRival && rivalDisplayLabel ? <th scope="col">{rivalDisplayLabel}</th> : null}
+                        <th scope="col">What changed</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {chartData.map(row => (
+                        <tr key={row.runId}>
+                          <th scope="row">{v8FormatEasternInstant(row.createdAt)}</th>
+                          <td>
+                            {row.you === null
+                              ? (chartMetric === 'mentionShare' ? 'None' : 'Not measured')
+                              : formatPercent(row.you, chartMetric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction)}
+                          </td>
+                          {pickedRival && rivalDisplayLabel ? (
+                            <td>
+                              {row.rival === null
+                                ? (chartMetric === 'mentionShare' ? 'None' : 'Not measured')
+                                : formatPercent(row.rival, chartMetric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction)}
+                            </td>
+                          ) : null}
+                          <td>
+                            {[
+                              row.setupReason,
+                              ...row.notesForCheck.map(n => formatNoteHoverTitle(n)),
+                            ].filter(Boolean).join('; ') || '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div
+                  role="img"
+                  aria-labelledby={chartHeadingId}
+                  className={hasSetupReasons ? 'h-[372px] w-full' : 'h-[348px] w-full'}
+                >
+                  <ResponsiveContainer width="100%" height="100%">
+                    <ComposedChart
+                      data={chartData}
+                      accessibilityLayer
+                      margin={{ top: 24, right: 24, bottom: hasSetupReasons ? 26 : 4, left: 8 }}
+                    >
+                      <XAxis
+                        dataKey="time"
+                        type="number"
+                        scale="time"
+                        domain={['dataMin', 'dataMax']}
+                        ticks={xTicks}
+                        tickLine={false}
+                        tickSize={0}
+                        tickMargin={12}
+                        axisLine={{ stroke: 'var(--line-row)' }}
+                        minTickGap={36}
+                        padding={{ left: 16, right: 16 }}
+                        tick={(tickProps: { x?: string | number; y?: string | number; payload?: { value?: number | string } }) => {
+                          const x = Number(tickProps.x ?? 0)
+                          const y = Number(tickProps.y ?? 0)
+                          const rawVal = tickProps.payload?.value
+                          const timeVal = typeof rawVal === 'number' ? rawVal : typeof rawVal === 'string' && rawVal !== '' ? Number(rawVal) : undefined
+                          const meta = timeVal !== undefined && Number.isFinite(timeVal) ? tickReasonMap.get(timeVal) : undefined
+                          const label = meta?.date ?? (timeVal !== undefined && Number.isFinite(timeVal) ? v8FormatEasternDay(new Date(timeVal).toISOString()) : '')
+                          return (
+                            <g transform={`translate(${x},${y})`}>
+                              <text x={0} y={0} dy={12} textAnchor="middle" fill={CHART_AXIS_TICK.fill} fontSize={12}>
+                                {label}
+                              </text>
+                              {meta?.reason ? (
+                                <text x={0} y={0} dy={28} textAnchor="middle" fill={CHART_NEUTRAL.textDim} fontSize={11}>
+                                  {meta.reason}
+                                </text>
+                              ) : null}
+                            </g>
+                          )
+                        }}
+                      />
+                      <YAxis hide domain={[0, yDomainMax]} />
+                      {notesInRange.length > 0 && firstTime !== undefined && lastTime !== undefined ? (
+                        <TeamNoteMarkers
+                          notes={notesInRange}
+                          axisType="time"
+                          range={[firstTime, lastTime]}
+                          showLabels
+                        />
+                      ) : null}
+                      <RechartsTooltip
+                        cursor={{ stroke: CHART_NEUTRAL.textFaint, strokeWidth: 1 }}
+                        wrapperStyle={{ outline: 'none' }}
+                        content={
+                          <V8VisibilityTooltip
+                            youLabel={youDisplayLabel}
+                            rivalLabel={rivalDisplayLabel}
+                            pickedRival={pickedRival}
+                            metric={chartMetric}
+                          />
+                        }
+                      />
+                      {!pickedRival ? <VisibilityArea dataKey="you" color="var(--you)" /> : null}
+                      {pickedRival && rivalDisplayLabel ? (
+                        <Line
+                          type="linear"
+                          dataKey="rival"
+                          name={rivalDisplayLabel}
+                          stroke="var(--rival)"
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          dot={{ r: 3.5, strokeWidth: 0, fill: 'var(--rival)' }}
+                          activeDot={{ r: 5, stroke: 'var(--ds-background-100)', strokeWidth: 2, fill: 'var(--rival)' }}
+                          connectNulls={connectNullsPolicy('per-check')}
+                          isAnimationActive={false}
+                        />
+                      ) : null}
+                      <Line
+                        type="linear"
+                        dataKey="you"
+                        name={youDisplayLabel}
+                        stroke="var(--you)"
+                        strokeWidth={2.5}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        connectNulls={connectNullsPolicy('per-check')}
+                        dot={(dotProps: { index?: number; cx?: number; cy?: number; value?: number | null }) => {
+                          const { index, cx, cy, value } = dotProps
+                          if (cx == null || cy == null || value == null) return <g key={`empty-${index ?? 0}`} />
+                          const isNewest = index === chartData.length - 1
+                          const unit = chartMetric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction
+                          const formatted = formatPercent(value, unit).replace(/\.0%$/, '%')
+                          return (
+                            <g key={`dot-${index ?? 0}`}>
+                              <circle
+                                cx={cx}
+                                cy={cy}
+                                r={isNewest ? 5.5 : 4}
+                                fill="var(--you)"
+                                stroke="var(--ds-background-100)"
+                                strokeWidth={2}
+                              />
+                              <text
+                                x={cx}
+                                y={cy - 10}
+                                textAnchor="middle"
+                                fontSize={12}
+                                fontWeight={isNewest ? 600 : 400}
+                                fill="var(--color-text-primary)"
+                                style={{
+                                  paintOrder: 'stroke',
+                                  stroke: 'var(--ds-background-100)',
+                                  strokeWidth: 4,
+                                  strokeLinejoin: 'round',
+                                }}
+                              >
+                                {formatted}
+                              </text>
+                            </g>
+                          )
+                        }}
+                        activeDot={{ r: 6, stroke: 'var(--ds-background-100)', strokeWidth: 2, fill: 'var(--you)' }}
+                        isAnimationActive={false}
+                      />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+
+                {chartWhyItems.length > 0 ? (
+                  <div className="mt-3 sm:hidden">
+                    <WhyList items={chartWhyItems} ariaLabel="Chart notes and changes" />
+                  </div>
+                ) : null}
+              </div>
+
+              <aside aria-labelledby={railHeadingId} className="min-w-0">
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <SegmentedRadioGroup
+                    label="Show"
+                    options={V8_RAIL_OPTIONS}
+                    value={railTab}
+                    onChange={setRailTab}
+                  />
+                  {railTab === 'brands' && pickedRival ? (
+                    <button
+                      type="button"
+                      onClick={() => setPickedRival(null)}
+                      className="link text-copy-14 font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                    >
+                      Clear
+                    </button>
+                  ) : railTab === 'brands' && brandRowsData.length > 1 && canPickRivalOnChart ? (
+                    <span className="text-copy-14 text-secondary">Pick to compare</span>
+                  ) : null}
+                </div>
+                <h3 id={railHeadingId} className="sr-only">
+                  {railTab === 'brands' ? 'Brands' : 'AI engines'}
+                </h3>
+                {railTab === 'brands' ? (
+                  <RankedList
+                    items={visibleBrandItems}
+                    selectedKey={pickedRival}
+                    ariaLabel="Brands"
+                    footer={brandsFooter}
+                    empty="No brands recorded for this check."
+                  />
+                ) : (
+                  <RankedList
+                    items={engineRankedItems}
+                    ariaLabel="AI engines"
+                    empty="No AI engine results for this check."
+                  />
+                )}
+              </aside>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              <p className="solo py-4 text-copy-15 text-secondary">
+                {periodPreset === '30d' ? 'One check in this period' : 'The trend starts with the next check'}
+              </p>
+              <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-2 min-[960px]:gap-16">
+                <section aria-label="Brands">
+                  <h3 className="mb-3 text-heading-18 text-primary">Brands</h3>
+                  <RankedList
+                    items={visibleBrandItems.map(item => ({ ...item, interactive: false, selected: false }))}
+                    footer={brandsFooter}
+                    empty="No brands recorded for this check."
+                  />
+                </section>
+                <section aria-label="AI engines">
+                  <h3 className="mb-3 text-heading-18 text-primary">AI engines</h3>
+                  <RankedList
+                    items={engineRankedItems}
+                    empty="No AI engine results for this check."
+                  />
+                </section>
+              </div>
+            </div>
+          )}
+        />
+      )}
+
+      {/* Advanced scope breakdown when viewing aggregate scope */}
+      {mode === 'advanced' && activeScope !== 'property' && report && population && (
+        population.breakdown.groups.length > 0 || population.breakdown.properties.length > 0
+      ) ? (
+        <ReportScopeBreakdown
+          projectName={projectName}
+          selection={report.selection}
+          population={population}
+          scopeOptions={report.scopeOptions}
+          onSelectionChange={(patch) => onSelectionChange?.(patch)}
+        />
+      ) : null}
+
+      {/* Export side panel (AV-07) */}
+      <VisibilityExportSheet
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        projectName={projectName}
+        defaultPeriod={exportPeriodDefault}
+        defaultQueryClass={activeClass === 'unknown' ? 'all' : activeClass}
+        queryClassSplit={showsClassSwitch}
+        provider={activeProvider || undefined}
+        model={activeModel || undefined}
+        location={activeLocation || undefined}
+        marketKey={activeMarketKey}
+        scope={activeScope}
+        scopeKey={activeScopeKey}
+      />
+
+      {/* Run check confirmation sheet (admin only) */}
+      {canRunCheck ? (
+        <Sheet open={runSheetOpen} onOpenChange={setRunSheetOpen}>
+          <SheetContent aria-label="Run AI Visibility check" className="overflow-y-auto">
+            <SheetHeader>
+              <SheetTitle>Run AI Visibility check</SheetTitle>
+              <SheetDescription>
+                Checks {project?.displayName || projectLabel || projectName} across configured AI engines. View filters do not limit the check.
+              </SheetDescription>
+            </SheetHeader>
+            <div className="mt-6 grid gap-5">
+              <RunPreviewSummary
+                preview={runPreviewQuery.data}
+                pending={runPreviewQuery.isFetching}
+                failed={runPreviewQuery.isError}
+                onRetry={() => { void runPreviewQuery.refetch() }}
+                queryReview={{ projectName }}
+              />
+              <Saves
+                primaryLabel={triggerRunMutation.isPending ? 'Starting…' : 'Run check'}
+                saving={triggerRunMutation.isPending}
+                disabled={!runPreviewQuery.data?.canStart || !runPreviewQuery.data?.previewToken}
+                onSave={asyncHandler(async () => {
+                  const token = runPreviewQuery.data?.previewToken
+                  if (!token) return
+                  await triggerRunMutation.mutateAsync({
+                    projectName,
+                    projectLabel: project?.displayName || projectLabel || projectName,
+                    opts: { previewToken: token },
+                    sourceAction: 'project-run',
+                  })
+                  setRunSheetOpen(false)
+                })}
+                onCancel={() => setRunSheetOpen(false)}
+              />
+            </div>
+          </SheetContent>
+        </Sheet>
+      ) : null}
+    </section>
+  )
 }
 const MODE_OPTIONS: Array<{ value: TrendSeriesMode; label: string }> = [
   { value: 'byProvider', label: 'By engine' },
@@ -2324,21 +4254,7 @@ function TrendDataSummary({
 
 /** The server's two independent rates share one time axis. Single-metric
  * views keep the engine breakdown and the full history of setup changes. */
-export function VisibilityTrendSection({
-  projectName,
-  competitorDomains = [],
-  competitorAliases,
-  analyticsRevision = 'none',
-  queryTexts = [],
-  classifyQuery,
-  sweepTimes = [],
-  queryClassSplit = false,
-  availableQueryClasses,
-  mentionShareSummary,
-  projectLabel,
-  queryClass: selectedClass,
-  onQueryClassChange,
-}: {
+export interface VisibilityTrendSectionProps {
   projectName: string
   competitorDomains?: readonly string[]
   /** Domain to curated aliases; part of the trend's cache key because aliases change mention share. */
@@ -2362,12 +4278,61 @@ export function VisibilityTrendSection({
   availableQueryClasses?: readonly VisibilitySelectionState['queryClass'][]
   mentionShareSummary?: ProjectCommandCenterVm['mentionShareSummary']
   projectLabel?: string
-}) {
+  domain?: string
+  latestCheckAt?: string | null
+  locations?: readonly { label: string }[]
+  evidence?: readonly CitationInsightVm[]
+}
+
+/** The server's two independent rates share one time axis. Single-metric
+ * views keep the engine breakdown and the full history of setup changes. */
+export function VisibilityTrendSection(props: VisibilityTrendSectionProps) {
+  if (!isEmbed()) {
+    return (
+      <V8AiVisibilitySection
+        mode="simple"
+        projectName={props.projectName}
+        projectLabel={props.projectLabel}
+        domain={props.domain}
+        latestCheckAt={props.latestCheckAt}
+        locations={props.locations}
+        evidence={props.evidence}
+        queryClass={props.queryClass}
+        onQueryClassChange={props.onQueryClassChange}
+        availableQueryClasses={props.availableQueryClasses}
+        queryClassSplit={props.queryClassSplit}
+        mentionShareSummary={props.mentionShareSummary}
+        competitorDomains={props.competitorDomains}
+        competitorAliases={props.competitorAliases}
+        analyticsRevision={props.analyticsRevision}
+      />
+    )
+  }
+  return <EmbeddedVisibilityTrendSection {...props} />
+}
+
+function EmbeddedVisibilityTrendSection({
+  projectName,
+  competitorDomains = [],
+  competitorAliases,
+  analyticsRevision = 'none',
+  queryTexts = [],
+  classifyQuery,
+  sweepTimes = [],
+  queryClassSplit = false,
+  availableQueryClasses,
+  mentionShareSummary,
+  projectLabel,
+  queryClass: selectedClass,
+  onQueryClassChange,
+}: VisibilityTrendSectionProps) {
   const [window, setWindow] = useState<MetricsWindow>('all')
   const embedded = isEmbed()
   const [localClass, setLocalClass] = useState<VisibilitySelectionState['queryClass']>('non-brand')
   // An embed reports every query together, with no class split.
   const activeClass = embedded ? 'all' : selectedClass ?? (queryClassSplit ? localClass : 'all')
+  const embedNotesQuery = useProjectNotes(projectName, { clientVisible: true, enabled: embedded && Boolean(projectName) })
+
   // Clean Simple URLs can resolve to a narrower class than the URL default.
   usePublishAeroView(projectName, { view: 'visibility', selection: {
     ...visibilityReportFirstPageQuery({ measurementScope: 'project', queryClass: activeClass }), mode: 'simple',
@@ -2753,6 +4718,20 @@ export function VisibilityTrendSection({
       const srSummary = `${spokenLabel} rate${classPhrase} across ${rows.length} ${rows.length === 1 ? 'check' : 'checks'}. Latest ${latestRate === null ? (metric === 'mentionShare' ? 'no mentions' : 'not measured') : formatPercent(latestRate)}${
         pointChange !== null ? `, ${spokenPointChange(pointChange)}${changeQualified ? ', not the same queries' : ''}` : ''
       }.`
+      const embedNotes = embedNotesQuery.data?.notes ?? []
+      const firstRowDay = rows[0]?.date ? String(rows[0].date) : undefined
+      const lastRowDay = rows.at(-1)?.date ? String(rows.at(-1)!.date) : undefined
+      const embedNotesInRange = firstRowDay && lastRowDay
+        ? embedNotes.filter(note => note.occurredOn > firstRowDay.slice(0, 10) && note.occurredOn <= lastRowDay.slice(0, 10))
+        : []
+      const embedWhyItems: WhyListItem[] = [
+        ...markerKeys.map(key => {
+          const bucket = findBucket(buckets, key)
+          const label = bucket ? formatBucketDateLabel(bucket) : formatChartDateLabel(key)
+          return { key: `setup-${key}`, label, detail: 'Setup changed' }
+        }),
+        ...teamNotesToWhyItems(embedNotesInRange),
+      ]
       body = (
         <>
           <p className="sr-only">{srSummary}</p>
@@ -2771,6 +4750,16 @@ export function VisibilityTrendSection({
                   cursor={{ stroke: CHART_AXIS_STROKE, strokeWidth: 1 }}
                   content={<TrendTooltip series={series} metric={metric} mode={effectiveMode} buckets={buckets} basketChanges={basketChanges} />}
                 />
+                {embedNotesInRange.length > 0 && (
+                  <TeamNoteMarkers
+                    notes={embedNotesInRange}
+                    axisType="date"
+                    resolveX={(note) => {
+                      const match = rows.find(row => String(row.date).slice(0, 10) >= note.occurredOn)
+                      return match ? String(match.date) : lastRowDay
+                    }}
+                  />
+                )}
                 {markerKeys.map(key => (
                   <ReferenceLine
                     key={`setup-change-${key}`}
@@ -2830,6 +4819,11 @@ export function VisibilityTrendSection({
           )}
           {markerKeys.length > 0 && (
             <p className="visibility-trend-key"><span className="visibility-trend-key-swatch" aria-hidden="true" />Setup changed</p>
+          )}
+          {embedWhyItems.length > 0 && (
+            <div className="mt-3 sm:hidden">
+              <WhyList items={embedWhyItems} ariaLabel="Chart notes and changes" />
+            </div>
           )}
         </>
       )

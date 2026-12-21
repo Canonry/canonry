@@ -287,18 +287,18 @@ export function TopicVisibilitySection({ projectName, revision, queryClass: requ
   } else {
     const noChecks = runCount === 0 ? noChecksCopy(timeWindow) : null
     body = (
-      <div className="space-y-3">
+      <div className="space-y-4">
         <div className="topic-table-controls">
           <SegmentedRadioGroup label="Time window" className="flex-wrap" options={WINDOW_OPTIONS} value={timeWindow} onChange={setTimeWindow} />
         </div>
         {noChecks ? <p className="text-copy-14 text-secondary">{noChecks}</p> : (
           <>
-            <table className="engine-comparison topic-comparison" aria-label={`By topic, ${CLASS_LABEL[queryClass].toLowerCase()}`}>
+            <table className="engine-comparison topic-comparison w-full border-collapse" aria-label={`By topic, ${CLASS_LABEL[queryClass].toLowerCase()}`}>
               <thead>
-                <tr>
-                  <th scope="col">Topic</th>
-                  <th scope="col">Mentioned</th>
-                  <th scope="col">Cited</th>
+                <tr className="border-b border-(--line-row)">
+                  <th scope="col" className="h-11 text-left text-copy-14 font-normal text-secondary">Topic</th>
+                  <th scope="col" className="h-11 text-right text-copy-14 font-normal text-secondary">Mentioned</th>
+                  <th scope="col" className="h-11 text-right text-copy-14 font-normal text-secondary">Cited</th>
                 </tr>
               </thead>
               {rows.map(row => (
@@ -312,7 +312,7 @@ export function TopicVisibilitySection({ projectName, revision, queryClass: requ
                 />
               ))}
             </table>
-            {timeWindow !== 'latest' ? <p className="topic-caveat"><InfoTooltip label={REGROUPED_LABEL} text={REGROUPED_HELP} /></p> : null}
+            {timeWindow !== 'latest' ? <p className="topic-caveat text-copy-14 text-secondary"><InfoTooltip label={REGROUPED_LABEL} text={REGROUPED_HELP} /></p> : null}
           </>
         )}
       </div>
@@ -320,16 +320,16 @@ export function TopicVisibilitySection({ projectName, revision, queryClass: requ
   }
 
   return (
-    <section className="overview-brief" aria-labelledby={titleId}>
-      <div className="av-card-head">
-        <div className="inline-flex flex-wrap items-center">
-          <h2 id={titleId} className="av-card-title">By topic</h2>
+    <section className="overview-brief mt-10 border-t border-(--line-control) bg-transparent px-0 pt-8 pb-0 shadow-none" aria-labelledby={titleId}>
+      <div className="av-card-head mb-4 flex flex-wrap items-center justify-between gap-3 px-0 pt-0">
+        <div className="inline-flex flex-wrap items-center gap-2">
+          <h2 id={titleId} className="av-card-title text-heading-18 text-primary">By topic</h2>
           <InfoTooltip text={queryClass === 'pooled' ? `${HELP} ${POOLED_HELP}` : HELP} />
-          {byTopic && hasTopics ? <span className="ml-3 text-label-13 text-secondary">{CLASS_LABEL[queryClass]}</span> : null}
+          {byTopic && hasTopics ? <span className="ml-1 text-copy-14 text-secondary">{CLASS_LABEL[queryClass]}</span> : null}
         </div>
-        {byTopic && hasTopics && windowMeta(timeWindow, runCount) ? <p className="av-card-meta">{windowMeta(timeWindow, runCount)}</p> : null}
+        {byTopic && hasTopics && windowMeta(timeWindow, runCount) ? <p className="av-card-meta text-copy-14 text-secondary">{windowMeta(timeWindow, runCount)}</p> : null}
       </div>
-      <div className="av-card-body">{body}</div>
+      <div className="av-card-body px-0 pb-0">{body}</div>
     </section>
   )
 }

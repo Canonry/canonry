@@ -1,10 +1,19 @@
 import { useMemo } from 'react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 
-import type { TrafficEventKind, TrafficSeriesGranularity, TrafficSourceStatus } from '@canonry/canonry-contracts'
+import type {
+  AiReferralEngine,
+  TrafficEventKind,
+  TrafficPagesSort,
+  TrafficSeriesGranularity,
+  TrafficSourceStatus,
+} from '@canonry/canonry-contracts'
 import { TrafficSourceStatuses } from '@canonry/canonry-contracts'
 import {
+  getApiV1ProjectsByNameTrafficEventsInfiniteOptions,
   getApiV1ProjectsByNameTrafficEventsOptions,
+  getApiV1ProjectsByNameTrafficPagesInfiniteOptions,
+  getApiV1ProjectsByNameTrafficPagesOptions,
   getApiV1ProjectsByNameTrafficSourcesByIdOptions,
   getApiV1ProjectsByNameTrafficSourcesOptions,
   getApiV1ProjectsByNameTrafficStatusOptions,
@@ -48,6 +57,12 @@ export interface ServerTrafficEventsFilters {
   range?: { since: string; until: string }
   limit?: number
   granularity?: TrafficSeriesGranularity
+  groupBy?: string
+  path?: string
+  agent?: string
+  pathClass?: string
+  status?: string
+  cursor?: string
 }
 
 /**
@@ -62,8 +77,27 @@ function paramsForFilters(filters: ServerTrafficEventsFilters): {
   until?: string
   limit?: string
   granularity?: TrafficSeriesGranularity
+  groupBy?: string
+  path?: string
+  agent?: string
+  pathClass?: string
+  status?: string
+  cursor?: string
 } {
-  const params: { kind?: string; sourceId?: string; since?: string; until?: string; limit?: string; granularity?: TrafficSeriesGranularity } = {}
+  const params: {
+    kind?: string
+    sourceId?: string
+    since?: string
+    until?: string
+    limit?: string
+    granularity?: TrafficSeriesGranularity
+    groupBy?: string
+    path?: string
+    agent?: string
+    pathClass?: string
+    status?: string
+    cursor?: string
+  } = {}
   if (filters.kind && filters.kind !== 'all') params.kind = filters.kind
   if (filters.sourceId) params.sourceId = filters.sourceId
   if (filters.range) {
@@ -74,6 +108,63 @@ function paramsForFilters(filters: ServerTrafficEventsFilters): {
   }
   if (filters.limit !== undefined) params.limit = String(filters.limit)
   if (filters.granularity !== undefined) params.granularity = filters.granularity
+  if (filters.groupBy) params.groupBy = filters.groupBy
+  if (filters.path) params.path = filters.path
+  if (filters.agent) params.agent = filters.agent
+  if (filters.pathClass) params.pathClass = filters.pathClass
+  if (filters.status) params.status = filters.status
+  if (filters.cursor) params.cursor = filters.cursor
+  return params
+}
+
+export interface ServerTrafficPagesFilters {
+  range?: { since: string; until: string }
+  sourceId?: string
+  domain?: string
+  path?: string
+  pathClass?: string
+  sort?: TrafficPagesSort
+  engine?: AiReferralEngine
+  limit?: number
+  cursor?: string
+}
+
+function paramsForPagesFilters(filters: ServerTrafficPagesFilters): {
+  since?: string
+  until?: string
+  sourceId?: string
+  domain?: string
+  path?: string
+  pathClass?: string
+  sort?: TrafficPagesSort
+  engine?: AiReferralEngine
+  limit?: number
+  cursor?: string
+} {
+  const params: {
+    since?: string
+    until?: string
+    sourceId?: string
+    domain?: string
+    path?: string
+    pathClass?: string
+    sort?: TrafficPagesSort
+    engine?: AiReferralEngine
+    limit?: number
+    cursor?: string
+  } = {}
+  if (filters.range) {
+    params.since = filters.range.since
+    params.until = filters.range.until
+  }
+  if (filters.sourceId) params.sourceId = filters.sourceId
+  if (filters.domain) params.domain = filters.domain
+  if (filters.path) params.path = filters.path
+  if (filters.pathClass) params.pathClass = filters.pathClass
+  if (filters.sort !== undefined) params.sort = filters.sort
+  if (filters.engine !== undefined) params.engine = filters.engine
+  if (filters.limit !== undefined) params.limit = filters.limit
+  if (filters.cursor) params.cursor = filters.cursor
   return params
 }
 
@@ -136,7 +227,21 @@ export function useServerTrafficEvents(
   // The range is keyed by its two strings, never the object, for the same reason.
   const stableQuery = useMemo(
     () => paramsForFilters(filters),
-    [filters.kind, filters.sourceId, filters.sinceMinutes, filters.range?.since, filters.range?.until, filters.limit, filters.granularity],
+    [
+      filters.kind,
+      filters.sourceId,
+      filters.sinceMinutes,
+      filters.range?.since,
+      filters.range?.until,
+      filters.limit,
+      filters.granularity,
+      filters.groupBy,
+      filters.path,
+      filters.agent,
+      filters.pathClass,
+      filters.status,
+      filters.cursor,
+    ],
   )
   return useQuery({
     ...getApiV1ProjectsByNameTrafficEventsOptions({
@@ -147,6 +252,107 @@ export function useServerTrafficEvents(
     enabled: Boolean(project) && options.enabled !== false,
     staleTime: TRAFFIC_STALE_MS,
     ...(options.keepPreviousData ? { placeholderData: keepPreviousData } : {}),
+  })
+}
+
+export function useServerTrafficEventsInfinite(
+  project: string | null,
+  filters: Omit<ServerTrafficEventsFilters, 'cursor'>,
+  options: { enabled?: boolean } = {},
+) {
+  const stableQuery = useMemo(
+    () => paramsForFilters(filters),
+    [
+      filters.kind,
+      filters.sourceId,
+      filters.sinceMinutes,
+      filters.range?.since,
+      filters.range?.until,
+      filters.limit,
+      filters.granularity,
+      filters.groupBy,
+      filters.path,
+      filters.agent,
+      filters.pathClass,
+      filters.status,
+    ],
+  )
+  const input = {
+    client: heyClient,
+    path: { name: project ?? '' },
+    query: stableQuery,
+  }
+  return useInfiniteQuery({
+    ...getApiV1ProjectsByNameTrafficEventsInfiniteOptions(input),
+    initialPageParam: { path: input.path, query: input.query },
+    getNextPageParam: (lastPage) => lastPage.eventRows.nextCursor ?? undefined,
+    enabled: Boolean(project) && options.enabled !== false,
+    staleTime: TRAFFIC_STALE_MS,
+  })
+}
+
+export function useServerTrafficPages(
+  project: string | null,
+  filters: ServerTrafficPagesFilters,
+  options: { enabled?: boolean; keepPreviousData?: boolean } = {},
+) {
+  const stableQuery = useMemo(
+    () => paramsForPagesFilters(filters),
+    [
+      filters.range?.since,
+      filters.range?.until,
+      filters.sourceId,
+      filters.domain,
+      filters.path,
+      filters.pathClass,
+      filters.sort,
+      filters.engine,
+      filters.limit,
+      filters.cursor,
+    ],
+  )
+  return useQuery({
+    ...getApiV1ProjectsByNameTrafficPagesOptions({
+      client: heyClient,
+      path: { name: project ?? '' },
+      query: stableQuery,
+    }),
+    enabled: Boolean(project) && options.enabled !== false,
+    staleTime: TRAFFIC_STALE_MS,
+    ...(options.keepPreviousData ? { placeholderData: keepPreviousData } : {}),
+  })
+}
+
+export function useServerTrafficPagesInfinite(
+  project: string | null,
+  filters: Omit<ServerTrafficPagesFilters, 'cursor'>,
+  options: { enabled?: boolean } = {},
+) {
+  const stableQuery = useMemo(
+    () => paramsForPagesFilters(filters),
+    [
+      filters.range?.since,
+      filters.range?.until,
+      filters.sourceId,
+      filters.domain,
+      filters.path,
+      filters.pathClass,
+      filters.sort,
+      filters.engine,
+      filters.limit,
+    ],
+  )
+  const input = {
+    client: heyClient,
+    path: { name: project ?? '' },
+    query: stableQuery,
+  }
+  return useInfiniteQuery({
+    ...getApiV1ProjectsByNameTrafficPagesInfiniteOptions(input),
+    initialPageParam: { path: input.path, query: input.query },
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: Boolean(project) && options.enabled !== false,
+    staleTime: TRAFFIC_STALE_MS,
   })
 }
 

@@ -35,12 +35,41 @@ export const VERIFICATION_OPTIONS: ReadonlyArray<{ value: VerificationFilter; la
 ]
 
 export interface TrafficEventFilters {
-  selectedBucket: string | null
-  identity: string
-  operator: string
-  pathQuery: string
-  statusClass: StatusClassFilter
-  verification: VerificationFilter
+  selectedBucket?: string | null
+  identity?: string
+  operator?: string
+  pathQuery?: string
+  /** Free-text search over page path, identity (who), operator, kind (what), and result. */
+  query?: string
+  statusClass?: StatusClassFilter
+  verification?: VerificationFilter
+}
+
+/** Human-readable action label for a traffic event row (`What` column). */
+export function eventKindLabel(kind: TrafficEventEntry['kind']): string {
+  switch (kind) {
+    case TrafficEventKinds.crawler:
+      return 'Crawler read'
+    case TrafficEventKinds['ai-user-fetch']:
+      return 'Opened for an answer'
+    case TrafficEventKinds['ai-referral']:
+      return 'Arrival'
+    case TrafficEventKinds['social-referral']:
+      return 'Social arrival'
+  }
+}
+
+/** Plain-language HTTP result label for a traffic event row (`Result` column). */
+export function trafficResultLabel(status: number): { label: string; quiet: boolean } {
+  if (status === 0) return { label: 'Not recorded', quiet: true }
+  if (status === 304 || Math.floor(status / 100) === 2) return { label: 'Loaded', quiet: true }
+  if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+    return { label: 'Redirected', quiet: false }
+  }
+  if (status === 404 || status === 410) return { label: 'Missing page', quiet: false }
+  if (status === 401 || status === 403 || status === 429) return { label: 'Blocked', quiet: false }
+  if (Math.floor(status / 100) === 5) return { label: 'Server error', quiet: false }
+  return { label: `HTTP ${status}`, quiet: false }
 }
 
 /**
@@ -115,15 +144,23 @@ export function filterTrafficEvents(
   filters: TrafficEventFilters,
   granularity: EventGranularity,
 ): TrafficEventEntry[] {
-  const needle = filters.pathQuery.trim().toLowerCase()
-  const statusDigit = statusClassDigit(filters.statusClass)
+  const pathNeedle = (filters.pathQuery ?? '').trim().toLowerCase()
+  const queryTokens = (filters.query ?? '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
+  const statusDigit = statusClassDigit(filters.statusClass ?? 'all')
+  const verification = filters.verification ?? 'all'
   return events.filter((event) => {
     if (filters.selectedBucket && bucketKeyFor(event.tsHour, granularity) !== filters.selectedBucket) return false
     if (filters.identity && identityOf(event) !== filters.identity) return false
     if (filters.operator && event.operator !== filters.operator) return false
-    if (needle && !pathOf(event).toLowerCase().includes(needle)) return false
+    const path = pathOf(event)
+    if (pathNeedle && !path.toLowerCase().includes(pathNeedle)) return false
+    if (queryTokens.length > 0) {
+      const displayPath = path === '(not set)' ? 'Page not recorded' : path
+      const haystack = `${path} ${displayPath} ${identityOf(event)} ${event.operator} ${eventKindLabel(event.kind)} ${trafficResultLabel(event.status).label}`.toLocaleLowerCase()
+      if (!queryTokens.every((token) => haystack.includes(token))) return false
+    }
     if (statusDigit !== null && Math.floor(event.status / 100) !== statusDigit) return false
-    if (filters.verification !== 'all' && verificationOf(event) !== filters.verification) return false
+    if (verification !== 'all' && verificationOf(event) !== verification) return false
     return true
   })
 }

@@ -1,10 +1,10 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
 import { createPortal } from 'react-dom'
 import { SentimentActionTarget } from '../components/project/SentimentSection.js'
-import { ChartNoAxesColumn, Check, ChevronDown, RefreshCw, Settings, Trash2 } from 'lucide-react'
+import { ChartNoAxesColumn, Check, ChevronDown, RefreshCw, Settings } from 'lucide-react'
 import { ProjectSidebarLinks, projectNavigation, sectionSearch, type ProjectTabItem } from '../components/layout/ProjectSidebarLinks.js'
 import { ProjectNavigationSlot } from '../contexts/dashboard-context.js'
-import { useLocation, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Link } from '@tanstack/react-router'
 
 import { carryVisibilitySearch, measurementViewSearch, parseMeasurementViewSearch, parseVisibilitySelection, patchVisibilitySelection, shouldResetMeasurementView, type VisibilitySelectionState } from '../lib/measurement-view-url.js'
@@ -36,27 +36,25 @@ import {
   GscSection, BingSection,
   SeoDataSection,
   JourneysSection,
-  GoogleAdsPerformanceSection, ConversionIntegrityWorkspace,
+  ConversionsSection,
   GbpSection,
   QueriesSection,
   EmbedQueriesSection,
   ActivitySection,
-  ServerTrafficSection,
+  ServerTrafficReport,
+  CompetitorsPage,
   BacklinksSection,
   SiteHealthSection,
   ProjectHistorySection,
-  ProjectSettingsSection, ProjectEngineSettingsSection, SiteHealthScanSettingsSection, ScheduleSection, NotificationsSection,
+  ProjectSettingsTabs,
 } from '../router/sections.js'
 import type { CompetitorLandscapeRow, CompetitorLandscapeWindow } from '../components/project/CompetitorLandscape.js'
 import { ProviderBadge } from '../components/shared/ProviderBadge.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { sentimentSelectionFromVisibility, sentimentSelectionForSimpleEvidence } from '../queries/sentiment.js'
 import { useVisibilityReportFirstPage } from '../queries/use-visibility-report-first-page.js'
-import { ProviderSettings } from '../components/project/AnalyticsSources.js'
-import { Ga4Management } from '../components/project/ActivitySection.js'
 import { VisibilityScopePicker } from '../components/project/VisibilityScopePicker.js'
 import {
-  advancedMeasurementSetupActionLabel,
   advancedProjectTagDetail,
   resolveAdvancedMeasurementMode,
 } from '../components/project/advanced-measurement/model.js'
@@ -134,7 +132,7 @@ import {
 import { evidenceByLocation } from '../build-dashboard.js'
 import type { ProjectCommandCenterVm } from '../view-models.js'
 
-export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
+export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'competitors' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
 
 function sweepPreviewAllowsStart(canStart: boolean | undefined, pending: boolean, failed: boolean): boolean {
   return !pending && !failed && canStart === true
@@ -1099,70 +1097,6 @@ const MAP_SITE_SCAN_HISTORY_LIMIT = 20
 /** The newest saved sweeps the sentiment backfill offers. */
 const SENTIMENT_BACKFILL_SWEEP_OPTIONS = 5
 
-function SettingsIndex({ projectName }: { projectName: string }) {
-  const { canWrite, isAdmin } = useAccount()
-  const standalone = !isEmbed()
-  const hash = useLocation({ select: location => location.hash })
-  const navigate = useNavigate()
-  // Cold links can arrive before the forms mount. Keep the destination in
-  // place as earlier sections load, only until the operator takes over.
-  useEffect(() => {
-    if (!hash) return
-    const target = document.getElementById(hash)
-    const forms = target?.closest('[data-project-settings]')
-    if (!target || !forms) return
-    const align = () => target.scrollIntoView({ block: 'start' })
-    target.focus({ preventScroll: true })
-    align()
-    if (typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(align)
-    observer.observe(forms)
-    const events = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
-    function stop() {
-      observer.disconnect()
-      for (const event of events) window.removeEventListener(event, stop, true)
-    }
-    for (const event of events) window.addEventListener(event, stop, { capture: true, passive: true })
-    return stop
-  }, [hash, projectName])
-  const sections: [string, string][] = [
-    ['project-details', 'Project details'],
-    ['tracking-results', 'Tracking results'],
-  ]
-  if (standalone && isAdmin) sections.push(['answer-engines', 'Answer engines'])
-  sections.push(['audit-scans', 'Audit scans'])
-  if (standalone && canWrite && !isPublicDemo()) sections.push(['analytics', 'Analytics'])
-  if (standalone && canWrite) sections.push(['measurement', 'Measurement'])
-  sections.push(['scheduled-runs', 'Scheduled runs'], ['notifications', 'Notifications'])
-  if (standalone && canWrite) sections.push(['delete-project', 'Delete project'])
-
-  return <nav aria-label="Project settings sections" className="self-start xl:sticky xl:top-24">
-    <select aria-label="Jump to project settings" className="setup-input w-full text-label-14 pointer-coarse:min-h-11 sm:hidden"
-      value="" onChange={event => {
-        const id = event.currentTarget.value
-        if (id === hash) {
-          const section = document.getElementById(id)
-          section?.focus({ preventScroll: true })
-          section?.scrollIntoView({ block: 'start' })
-        } else {
-          void navigate({ to: '/projects/$projectName/settings', params: { projectName }, search: true, hash: id })
-        }
-      }}>
-      <option value="" disabled>Jump to section</option>
-      {sections.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
-    </select>
-    <div className="hidden flex-wrap gap-1 border-b border-default pb-3 sm:flex xl:flex-col xl:border-b-0 xl:pb-0">
-      {sections.map(([id, label]) => (
-        <Link key={id} to="/projects/$projectName/settings" params={{ projectName }} search hash={id}
-          activeOptions={{ includeHash: true }} activeProps={{ className: 'bg-bg-elevated text-heading' }}
-          className="rounded-md px-2 py-2 text-label-14 text-secondary hover:bg-bg-elevated hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-500 pointer-coarse:py-3">
-          {label}
-        </Link>
-      ))}
-    </div>
-  </nav>
-}
-
 function awaitingMeasurementMode(hasSetup: boolean, hasPlan: boolean, loadingSetup: boolean, loadingPlan: boolean): boolean {
   return !hasSetup && !hasPlan && (loadingPlan || loadingSetup)
 }
@@ -1314,8 +1248,6 @@ function ProjectPageContent({
   // "Local presence" is always shown — GbpSection renders a setup guide when no
   // Google Business Profile is connected, so the tab is the entry point to
   // connecting one rather than being hidden until after connection.
-  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [deleting, setDeleting] = useState(false)
   const appendQueries = useAppendQueries()
   const updateVisibilitySearch = useCallback((patch: Record<string, unknown>, options?: { replace?: boolean }) => {
     // The saved answer reader owns focus. Returning to the top here would
@@ -1729,11 +1661,6 @@ function ProjectPageContent({
     ...postApiV1ProjectsByNameMeasurementPlanDraftActionsPinCompetitorMutation({ client: heyClient }),
     meta: { skipGlobalErrorToast: true },
   })
-  const measurementSetupDisplayState = measurementSetupQuery.data !== undefined
-    ? 'success' as const
-    : measurementSetupQuery.isError
-      ? 'error' as const
-      : 'pending' as const
   const advancedMeasurementOverviewPagesInconsistent = useMemo(() => {
     const pages = advancedMeasurementOverviewQuery.data?.pages
     return pages ? !areV2OverviewPagesCompatible(pages) : false
@@ -1972,22 +1899,15 @@ function ProjectPageContent({
   }
 
   async function handleDeleteProject() {
-    setDeleting(true)
-    try {
-      await apiDeleteProject(projectName)
-      addToast({
-        title: 'Project deleted',
-        detail: `${projectLabel} was removed.`,
-        tone: 'positive',
-        dedupeKey: `project:delete:${projectName}`,
-        dedupeMode: 'drop',
-      })
-      await navigate({ to: '/' })
-    } catch (err) {
-      console.error('Failed to delete project:', err)
-    } finally {
-      setDeleting(false)
-    }
+    await apiDeleteProject(projectName)
+    addToast({
+      title: 'Project deleted',
+      detail: `${projectLabel} was removed.`,
+      tone: 'positive',
+      dedupeKey: `project:delete:${projectName}`,
+      dedupeMode: 'drop',
+    })
+    await navigate({ to: '/' })
   }
 
   async function handleAddQueries() {
@@ -2775,97 +2695,19 @@ function ProjectPageContent({
           </Button>
         </Card>
       ) : (
-        <div className="grid min-w-0 gap-5 xl:grid-cols-[11rem_minmax(0,1fr)] xl:gap-8">
-          <SettingsIndex projectName={projectName} />
-          <div data-project-settings className="min-w-0">
-            <ProjectSettingsSection hasPageTitle={Boolean(sectionTitle)} key={model.project.id} project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
-            <ProjectEngineSettingsSection project={model.project} onSave={async next => { await handleUpdateProject(model.project.name, next) }} />
-            <SiteHealthScanSettingsSection key={`site-health-${model.project.id}`} project={model.project} onSave={async settings => { await handleUpdateProject(model.project.name, settings) }} />
-            {canWrite && !isEmbed() && !isPublicDemo() && (
-              <section id="analytics" tabIndex={-1} aria-labelledby="analytics-heading" className="page-section-divider scroll-mt-24 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 id="analytics-heading" className="text-heading-20 text-heading">Analytics</h2>
-                  <Button asChild variant="ghost" size="sm">
-                    <Link to="/projects/$projectName/activity" params={{ projectName }} search={carryVisibilitySearch}>
-                      View activity
-                    </Link>
-                  </Button>
-                </div>
-                <Ga4Management key={projectName} projectName={projectName} window={projectSearchParams.activityWindow} />
-                <ProviderSettings key={`providers-${projectName}`} projectName={projectName}
-                  source={projectSearchParams.activitySource} targetKey={projectSearchParams.activityTargetKey}
-                  window={projectSearchParams.activityWindow} />
-              </section>
-            )}
-            {canWrite && !isEmbed() ? (
-              <section id="measurement" tabIndex={-1} className="page-section-divider scroll-mt-24">
-                <h2 className="text-heading-20 text-heading">Advanced measurement</h2>
-                <p className="supporting-copy mt-1 mb-3">
-                  Measure individual properties, locations, or site sections with separate query sets.
-                </p>
-                {measurementSetupDisplayState === 'pending' ? (
-                  <p role="status" className="text-copy-14 text-secondary">Loading setup…</p>
-                ) : measurementSetupDisplayState === 'error' ? (
-                  <div role="alert" className="flex flex-wrap items-center gap-3 text-label-14 text-negative">
-                    <span>Could not load advanced measurement setup.</span>
-                    <Button type="button" size="sm" variant="outline" onClick={() => { void measurementSetupQuery.refetch() }}>
-                      Retry
-                    </Button>
-                  </div>
-                ) : (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => { void navigate({ to: '/projects/$projectName/portfolio', params: { projectName } }) }}
-                  >
-                    {advancedMeasurementSetupActionLabel(advancedMeasurementMode.setupAction)}
-                  </Button>
-                )}
-              </section>
-            ) : null}
-            <ScheduleSection projectName={model.project.name} />
-            <NotificationsSection projectName={model.project.name} />
-            {/* Deleting the project lives here, at the far end of Settings, rather
-                than as an icon in the page header where it sat one misclick from
-                "Run AI Visibility check". It destroys every query, run and snapshot, and a
-                confirm dialog was the only thing standing between the two. */}
-            {canWrite && !isEmbed() ? (
-              <section id="delete-project" tabIndex={-1} className="page-section-divider scroll-mt-24">
-                <h2 className="text-heading-20 text-negative-400">Delete project</h2>
-                <p className="supporting-copy mt-1 mb-3">
-                  Permanently deletes this project and all its queries, competitors, runs, and snapshots.
-                </p>
-                {showDeleteConfirm ? (
-                  <Card className="surface-card p-6 bg-negative-soft">
-                    <h3 className="text-heading-16 text-negative-400 mb-2">Delete project?</h3>
-                    <p className="text-copy-14 text-secondary mb-4">
-                      This will permanently delete <strong className="text-strong">{model.project.displayName || model.project.name}</strong> and
-                      all its queries, competitors, runs, and snapshots. This cannot be undone.
-                    </p>
-                    <div className="flex items-center gap-3">
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        disabled={deleting}
-                        onClick={asyncHandler(handleDeleteProject)}
-                      >
-                        {deleting ? 'Deleting...' : 'Yes, delete project'}
-                      </Button>
-                      <Button type="button" variant="outline" disabled={deleting} onClick={() => setShowDeleteConfirm(false)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  </Card>
-                ) : (
-                  <WriteButton type="button" variant="outline" onClick={() => setShowDeleteConfirm(true)}>
-                    <Trash2 className="h-4 w-4 text-secondary" />
-                    Delete project
-                  </WriteButton>
-                )}
-              </section>
-            ) : null}
-          </div>
-        </div>
+        <ProjectSettingsTabs
+          key={model.project.id}
+          project={model.project}
+          hasPageTitle={Boolean(sectionTitle)}
+          onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }}
+          onDeleteProject={handleDeleteProject}
+        />
+      ) : tab === 'competitors' ? (
+        <CompetitorsPage
+          key={model.project.id}
+          projectName={model.project.name}
+          hasPageTitle={Boolean(sectionTitle)}
+        />
       ) : tab === 'client-queries' && queryLimit !== undefined ? (
         <EmbedQueriesSection projectName={projectName} limit={queryLimit} />
       ) : tab === 'queries' || tab === 'discovery' ? (
@@ -2890,23 +2732,21 @@ function ProjectPageContent({
           onRunChange={selectSiteHealthRun}
         />
       ) : tab === 'conversions' ? (
-        <>
-          {/* Delivery first, plumbing second: spend and conversions are what an
-              operator opens this tab for, and Conversion Integrity below is how
-              the numbers earn their trust. */}
-          <GoogleAdsPerformanceSection key={`${model.project.id}:performance`} projectName={model.project.name} />
-          <ConversionIntegrityWorkspace
-            key={model.project.id}
-            projectId={model.project.id}
-            projectName={model.project.name}
-          />
-        </>
+        <ConversionsSection
+          key={model.project.id}
+          projectName={model.project.name}
+          projectId={model.project.id}
+          projectDomain={model.project.canonicalDomain}
+          hasPageTitle={Boolean(sectionTitle)}
+          onSelectionChange={selection => updateVisibilitySearch({ ...selection })}
+        />
       ) : tab === 'history' ? (
         <ProjectHistorySection projectName={model.project.name} />
       ) : tab === 'activity' ? (
         <ActivitySection
           key={projectName}
           projectName={model.project.name}
+          projectDomain={model.project.canonicalDomain}
           managementLink={canWrite && !isEmbed() && !isPublicDemo() && (
             <Button asChild variant="ghost" size="sm">
               <Link to="/projects/$projectName/settings" params={{ projectName }} hash="analytics" search={carryVisibilitySearch}>
@@ -2922,24 +2762,23 @@ function ProjectPageContent({
           onSelectionChange={updateVisibilitySearch}
         />
       ) : tab === 'traffic' ? (
-        <ServerTrafficSection
+        <ServerTrafficReport
           key={JSON.stringify([model.project.id, projectSearchParams.connectCloudRun])}
-          view="project"
-          projectName={projectName}
+          projectName={model.project.name}
+          projectDomain={model.project.canonicalDomain}
+          hasPageTitle={Boolean(sectionTitle)}
           initialCloudRunTarget={projectSearchParams.connectCloudRun}
-          sourceId={typeof projectSearchParams.trafficSource === 'string' ? projectSearchParams.trafficSource : undefined}
-          onSelectSource={trafficSource => updateVisibilitySearch({ trafficSource, connectCloudRun: undefined })}
         />
       ) : tab === 'backlinks' ? (
         <BacklinksSection projectName={model.project.name} />
       ) : tab === 'seo-data' ? (
-        <SeoDataSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} />
+        <SeoDataSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} hasPageTitle={Boolean(sectionTitle)} />
       ) : tab === 'journeys' ? (
         <JourneysSection key={model.project.id} projectName={model.project.name} />
       ) : tab === 'local' ? (
         // Local presence (Google Business Profile + Places). GbpSection
         // self-gates on the connection and renders its own empty state.
-        <GbpSection projectName={model.project.name} projectId={model.project.id} />
+        <GbpSection projectName={model.project.name} projectId={model.project.id} projectDomain={model.project.canonicalDomain} hasPageTitle={Boolean(sectionTitle)} />
       ) : tab === 'search-console' ? (
         <SearchConsoleSection projectName={model.project.name} />
       ) : null}

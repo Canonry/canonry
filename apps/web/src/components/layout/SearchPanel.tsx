@@ -43,7 +43,7 @@ const SEARCH_PAGE_ORDER: readonly ProjectPageTab[] = [
   'settings',
   'agent-readiness',
   'seo-data',
-  'competitors' as ProjectPageTab,
+  'competitors',
   'traffic',
   'journeys',
   'conversions',

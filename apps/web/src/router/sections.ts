@@ -10,6 +10,7 @@ export const VisibilityTrendSection = lazyRouteComponent(() => import('../compon
 export const AdvancedMeasurementLanding = lazyRouteComponent(() => import('../components/project/advanced-measurement/AdvancedMeasurementLanding.js'), 'AdvancedMeasurementLanding')
 export const MentionShare = lazyRouteComponent(() => import('../components/project/MentionShare.js'), 'MentionShare')
 export const CompetitorLandscape = lazyRouteComponent(() => import('../components/project/CompetitorLandscape.js'), 'CompetitorLandscape')
+export const CompetitorsPage = lazyRouteComponent(() => import('../pages/CompetitorsPage.js'), 'CompetitorsPage')
 export const SentimentScopeProvider = lazyRouteComponent(() => import('../components/project/SentimentSection.js'), 'SentimentScopeProvider')
 export const EvidenceTable = lazyRouteComponent(() => import('../components/project/EvidenceTable.js'), 'EvidenceTable')
 export const QueryEvidenceSummary = lazyRouteComponent(() => import('../components/project/EvidenceTable.js'), 'QueryEvidenceSummary')
@@ -23,11 +24,13 @@ export const SeoDataSection = lazyRouteComponent(() => import('../components/pro
 export const JourneysSection = lazyRouteComponent(() => import('../components/project/JourneysSection.js'), 'JourneysSection')
 export const GoogleAdsPerformanceSection = lazyRouteComponent(() => import('../components/project/GoogleAdsPerformanceSection.js'), 'GoogleAdsPerformanceSection')
 export const ConversionIntegrityWorkspace = lazyRouteComponent(() => import('../components/project/ConversionIntegrityWorkspace.js'), 'ConversionIntegrityWorkspace')
+export const ConversionsSection = lazyRouteComponent(() => import('../components/project/ConversionsSection.js'), 'ConversionsSection')
 export const GbpSection = lazyRouteComponent(() => import('../components/project/GbpSection.js'), 'GbpSection')
 export const QueriesSection = lazyRouteComponent(() => import('../components/project/DiscoverySection.js'), 'QueriesSection')
 export const EmbedQueriesSection = lazyRouteComponent(() => import('../components/project/EmbedQueriesSection.js'), 'EmbedQueriesSection')
 export const ActivitySection = lazyRouteComponent(() => import('../components/project/ActivitySection.js'), 'ActivitySection')
 export const ServerTrafficSection = lazyRouteComponent(() => import('../components/project/ServerTrafficSection.js'), 'ServerTrafficSection')
+export const ServerTrafficReport = lazyRouteComponent(() => import('../components/project/ServerTrafficReport.js'), 'ServerTrafficReport')
 export const BacklinksSection = lazyRouteComponent(() => import('../components/project/BacklinksSection.js'), 'BacklinksSection')
 export const SiteHealthSection = lazyRouteComponent(() => import('../components/project/SiteHealthSection.js'), 'SiteHealthSection')
 export const ProjectHistorySection = lazyRouteComponent(() => import('../components/project/ProjectHistorySection.js'), 'ProjectHistorySection')
@@ -36,6 +39,7 @@ export const ProjectEngineSettingsSection = lazyRouteComponent(() => import('../
 export const SiteHealthScanSettingsSection = lazyRouteComponent(() => import('../components/project/ProjectEngineSettingsSection.js'), 'SiteHealthScanSettingsSection')
 export const ScheduleSection = lazyRouteComponent(() => import('../components/project/ScheduleSection.js'), 'ScheduleSection')
 export const NotificationsSection = lazyRouteComponent(() => import('../components/project/NotificationsSection.js'), 'NotificationsSection')
+export const ProjectSettingsTabs = lazyRouteComponent(() => import('../components/project/ProjectSettingsTabs.js'), 'ProjectSettingsTabs')
 
 // The router can fetch the selected tab alongside ProjectPage, before React
 // renders the shared project context and navigation.
@@ -50,18 +54,16 @@ export const projectSections = {
   'search-console': [GscSection, BingSection],
   'seo-data': [SeoDataSection],
   journeys: [JourneysSection],
-  conversions: [GoogleAdsPerformanceSection, ConversionIntegrityWorkspace],
+  conversions: [ConversionsSection],
   local: [GbpSection],
   queries: [QueriesSection],
   discovery: [QueriesSection],
   'client-queries': [EmbedQueriesSection],
   activity: [ActivitySection],
-  traffic: [ServerTrafficSection],
+  traffic: [ServerTrafficReport],
+  competitors: [CompetitorsPage],
   backlinks: [BacklinksSection],
   'agent-readiness': [SiteHealthSection],
   history: [ProjectHistorySection],
-  settings: [
-    ProjectSettingsSection, ProjectEngineSettingsSection, SiteHealthScanSettingsSection,
-    ScheduleSection, NotificationsSection,
-  ],
+  settings: [ProjectSettingsTabs],
 } satisfies Record<ProjectPageTab, { preload?: () => Promise<void> | undefined }[]>

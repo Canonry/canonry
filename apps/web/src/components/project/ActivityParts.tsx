@@ -1,8 +1,10 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChartColumn, ChevronDown, ChevronRight, Table2 } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChartColumn, ChevronDown, ChevronRight, ChevronUp, Table2 } from 'lucide-react'
 import {
+  deltaPercent,
   formatGaOverviewValue,
   formatPercent,
+  formatPointDelta,
   gaOverviewChangeTone,
   isGaOverviewWindow,
   GA_OVERVIEW_METRICS,
@@ -721,4 +723,199 @@ export function formatDateSpan(start: string, end: string): string {
   const from = start.slice(0, 10)
   const to = end.slice(0, 10)
   return `${from.slice(0, 4) === to.slice(0, 4) ? formatChartDateMonthDay(from) : formatCalendarDay(from)} to ${formatCalendarDay(to)}`
+}
+
+/**
+ * Display label for a GA4 page path. Keeps raw path for titles/keys while
+ * turning `(not set)` into `'Page not recorded'` and `''` into `'(empty)'`.
+ */
+export function activityPageLabel(path: string): string {
+  if (path === '(not set)') return 'Page not recorded'
+  if (path === '') return '(empty)'
+  return path
+}
+
+/**
+ * Daily count change vs the same number of days before (`numbers.md`):
+ * color only at >= 10% with >= 100 in the prior period; above 999% reads `'Was N'`.
+ */
+export function activityDailyCountChange(
+  current: number | null,
+  previous: number | null,
+  basis: string,
+  options?: { emptyWhenZero?: string; formatPrevious?: (value: number) => string },
+): TrendCardChange {
+  if (current === null || previous === null) return { kind: 'note', text: 'No earlier data' }
+  if (previous === 0) {
+    return { kind: 'note', text: current > 0 ? 'Was 0' : (options?.emptyWhenZero ?? 'Was 0') }
+  }
+  const pct = deltaPercent(current, previous)
+  if (pct === null) return { kind: 'note', text: 'No earlier data' }
+  if (Math.abs(pct) > 999) {
+    const formatted = options?.formatPrevious ? options.formatPrevious(previous) : previous.toLocaleString('en-US')
+    return { kind: 'note', text: `Was ${formatted}` }
+  }
+  if (pct === 0) return { kind: 'delta', amount: '0%', direction: 'flat', tone: 'neutral', basis }
+  const calm = Math.abs(pct) < 10 || previous < 100
+  return {
+    kind: 'delta',
+    amount: formatPercent(Math.abs(pct), RatioUnits.percent),
+    direction: pct > 0 ? 'up' : 'down',
+    tone: calm ? 'neutral' : pct > 0 ? 'better' : 'worse',
+    basis,
+  }
+}
+
+/**
+ * Relative percent change for daily-window ratios (`Average time`, `Pages per visit`):
+ * calm when under 10% or when the prior denominator (`activeUsers` / `sessions`) < 100.
+ */
+export function activityRelativeRatioChange(
+  current: number | null,
+  previous: number | null,
+  previousDenominator: number | null,
+  basis: string,
+  formatPrevious: (value: number) => string,
+): TrendCardChange {
+  if (current === null || previous === null || previous <= 0) return { kind: 'note', text: 'No earlier data' }
+  const pct = deltaPercent(current, previous)
+  if (pct === null) return { kind: 'note', text: 'No earlier data' }
+  if (Math.abs(pct) > 999) return { kind: 'note', text: `Was ${formatPrevious(previous)}` }
+  if (pct === 0) return { kind: 'delta', amount: '0%', direction: 'flat', tone: 'neutral', basis }
+  const calm = Math.abs(pct) < 10 || (previousDenominator ?? 0) < 100
+  return {
+    kind: 'delta',
+    amount: formatPercent(Math.abs(pct), RatioUnits.percent),
+    direction: pct > 0 ? 'up' : 'down',
+    tone: calm ? 'neutral' : pct > 0 ? 'better' : 'worse',
+    basis,
+  }
+}
+
+/**
+ * Engagement-rate change in percentage points (`pts`):
+ * calm when under 5 percentage points or when prior sessions < 100.
+ */
+export function activityPointDeltaChange(
+  current: number | null,
+  previous: number | null,
+  previousSessions: number | null,
+  basis: string,
+): TrendCardChange {
+  if (current === null || previous === null) return { kind: 'note', text: 'No earlier data' }
+  const diff = current - previous
+  const delta = formatPointDelta(diff, RatioUnits.fraction)
+  if (delta.direction === 'none') return { kind: 'delta', amount: '0 pts', direction: 'flat', tone: 'neutral', basis }
+  const calm = Math.abs(diff) < 0.05 || (previousSessions ?? 0) < 100
+  return {
+    kind: 'delta',
+    amount: `${delta.magnitude} pts`,
+    direction: delta.direction,
+    tone: calm ? 'neutral' : delta.direction === 'up' ? 'better' : 'worse',
+    basis,
+  }
+}
+
+/** Frameless v8 empty state block (`.empty` in `parts.css`). */
+export function ActivityEmptyState({
+  title,
+  description,
+  action,
+}: {
+  title: string
+  description?: string
+  action?: ReactNode
+}) {
+  return (
+    <div className="grid min-h-[360px] content-center justify-items-center gap-3 rounded-2xl bg-(--card) p-12 text-center">
+      <p className="text-heading-18 text-primary">{title}</p>
+      {description ? <p className="mb-2 max-w-[480px] text-copy-15 text-secondary">{description}</p> : null}
+      {action}
+    </div>
+  )
+}
+
+/** Loading placeholder matching the v8 numbers strip and daily chart shape (`.ghost`). */
+export function ActivityLoadingState({ label = 'Loading Google Analytics…' }: { label?: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className="space-y-8">
+      <div className="flex flex-wrap gap-10 border-b border-(--line-row) pb-6">
+        {[0, 1, 2, 3, 4].map((index) => (
+          <div key={index} className="grid min-w-[136px] gap-2">
+            <div className="h-4 w-24 animate-pulse rounded bg-(--picked)" />
+            <div className="h-10 w-20 animate-pulse rounded bg-(--picked)" />
+            <div className="h-4 w-28 animate-pulse rounded bg-(--picked)" />
+          </div>
+        ))}
+      </div>
+      <div className="h-[336px] w-full animate-pulse rounded-xl bg-(--card)" />
+    </div>
+  )
+}
+
+/** Plain error block with a retry action (`.fault`). */
+export function ActivityErrorState({
+  title,
+  message,
+  onRetry,
+}: {
+  title: string
+  message?: string | null
+  onRetry: () => void
+}) {
+  return (
+    <div role="alert" className="border-t border-(--line-control) py-8">
+      <p className="text-copy-15-strong text-primary">{title}</p>
+      {message ? <p className="mt-1 text-copy-14 text-secondary">{message}</p> : null}
+      <button
+        type="button"
+        onClick={onRetry}
+        className="mt-4 inline-flex h-10 items-center justify-center rounded-lg border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+      >
+        Try again
+      </button>
+    </div>
+  )
+}
+
+/** Sortable column header button for v8 Activity tables (`aria-sort` + chevron). */
+export function ActivitySortHeader({
+  label,
+  active,
+  dir,
+  onClick,
+  align = 'left',
+  title,
+  widthClass,
+}: {
+  label: string
+  active: boolean
+  dir: SortDir
+  onClick: () => void
+  align?: 'left' | 'right'
+  title?: string
+  widthClass?: string
+}) {
+  const Icon = active ? (dir === 'asc' ? ChevronUp : ChevronDown) : null
+  return (
+    <th
+      scope="col"
+      aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
+      className={`h-11 border-b border-(--line-control) text-copy-14 font-normal text-secondary ${
+        align === 'right' ? 'pl-4 text-right' : 'pr-4 text-left'
+      } ${widthClass ?? ''}`}
+    >
+      <button
+        type="button"
+        title={title}
+        onClick={onClick}
+        className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11 ${
+          align === 'right' ? 'flex-row-reverse' : ''
+        } ${active ? 'text-primary' : 'text-secondary'}`}
+      >
+        <span>{label}</span>
+        {Icon ? <Icon aria-hidden="true" className="size-3.5 shrink-0" /> : null}
+      </button>
+    </th>
+  )
 }

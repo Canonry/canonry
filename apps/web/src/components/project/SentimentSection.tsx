@@ -308,6 +308,7 @@ function requestSelection(scope: ScopeValue, summary: Pick<SentimentSummary, 'se
   return { ...scope.selection, ...selection, runId: selection.runId ?? undefined, runIds: selection.runId ? undefined : selection.runIds, revision: selection.revision ?? undefined, evaluationDefinitionId: selection.evaluationDefinitionId ?? undefined }
 }
 export function useSentimentConfigured() { return useContext(SentimentContext)?.configured ?? false }
+export function useSentimentScope() { return useContext(SentimentContext) }
 
 export function SentimentScopeProvider({ projectName, selection, runOptions = [], waitForResolvedRun = false, evidenceReady = true, hasSourceEvidence = true, children }: {
   projectName: string; selection: SentimentSelection; runOptions?: RunOption[]; waitForResolvedRun?: boolean; evidenceReady?: boolean; hasSourceEvidence?: boolean; children: ReactNode
@@ -482,9 +483,9 @@ export function SentimentHeadlines({ queryClass = 'all', legend = true, manage =
     scope.runLabel ?? (runIds?.length ? 'Multiple saved checks' : undefined),
   ].filter(Boolean).join(' · ')
   const columns = scope.hasSourceEvidence && classes.some(value => scope.summaries[value].data)
-  return <div className="sentiment-headlines" role="group" aria-label="Favorable answer scores">
+  return <div className="sentiment-headlines border-t border-(--line-row) pt-6" role="group" aria-label="Favorable answer scores">
     <div className="sentiment-headlines-title">
-      <h3 className="sentiment-headlines-heading">{SENTIMENT_COPY.title}</h3>
+      <h3 className="sentiment-headlines-heading text-heading-18 text-primary">{SENTIMENT_COPY.title}</h3>
       <p className="sentiment-headlines-subtitle sr-only">{SENTIMENT_COPY.subtitle}</p>
       {context && <p className="text-copy-13 text-secondary [overflow-wrap:anywhere]">{context}</p>}
       {manage && <SentimentControls />}
@@ -584,21 +585,21 @@ export function SentimentAnswerOutcome({ queryId, sourceSnapshotIds, queryClass,
 
 function SentimentEvidenceContent({ item }: { item: SentimentEvidenceItem }) {
   const engine = providerDisplayName(item.context.provider)
-  return <article className="space-y-3 border-b border-default py-5 text-copy-14 text-secondary [overflow-wrap:anywhere]">
-    <h3 className="text-heading-16 text-heading">{item.context.queryText}</h3>
+  return <article className="space-y-3 border-b border-(--line-row) py-5 text-copy-14 text-secondary [overflow-wrap:anywhere]">
+    <h3 className="text-heading-18 text-primary">{item.context.queryText}</h3>
     <div className="flex flex-wrap items-center gap-2"><strong className="text-primary">{item.subject.displayName}</strong><ToneBadge tone={outcomeTone(item.outcome)}>{outcomeLabel(item.outcome)}</ToneBadge><span>{CLASS_LABEL[item.context.queryClass]}</span><span>Answered by <span className="text-primary">{engine}</span>{item.context.servedModel && item.context.servedModel !== openRouterRouteModel(item.context.provider) ? ` (${openRouterRouteModel(item.context.provider) ? formatModelName(item.context.servedModel) : item.context.servedModel})` : ''}</span><span>{item.context.location ?? 'No location'}</span></div>
     {item.reason && <p>{item.reason}</p>}
-    <section><h3 className="mb-2 text-heading">Conclusion evidence</h3>{item.conclusion.length ? item.conclusion.map(span => <blockquote className="mb-2 border-l border-strong pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No valid conclusion evidence is available.</p>}</section>
-    <section><h3 className="mb-2 text-heading">Complaint evidence</h3>{item.complaint?.length ? item.complaint.map(span => <blockquote className="mb-2 border-l border-strong pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No complaint was identified.</p>}</section>
+    <section><h3 className="mb-2 text-copy-15-strong text-primary">Conclusion evidence</h3>{item.conclusion.length ? item.conclusion.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No valid conclusion evidence is available.</p>}</section>
+    <section><h3 className="mb-2 text-copy-15-strong text-primary">Complaint evidence</h3>{item.complaint?.length ? item.complaint.map(span => <blockquote className="mb-2 border-l border-(--line-control) pl-3 text-primary" key={`${span.id}:${span.start}`}>{span.text}</blockquote>) : <p>No complaint was identified.</p>}</section>
     <details>
-      <summary className="cursor-pointer py-2 text-label-14-strong text-heading">Original answer from {engine}</summary>
+      <summary className="cursor-pointer py-2 text-copy-14 font-medium text-primary">Original answer from {engine}</summary>
       <div className="mt-2 break-words text-primary">
         <Suspense fallback={<span role="status">Loading answer…</span>}>
           <AnswerMarkdown headingLevel={4}>{item.sourceText}</AnswerMarkdown>
         </Suspense>
       </div>
     </details>
-    <details><summary className="cursor-pointer py-2 text-label-14-strong">Assessment provenance</summary><dl className="mt-3 space-y-2 break-all"><dt>Subject</dt><dd>{item.subject.displayName} ({item.subject.id})</dd><dt>Run</dt><dd>{item.runId}</dd><dt>Revision</dt><dd>{item.context.revision ?? 'Unavailable'}</dd><dt>Evaluator</dt><dd>{item.returnedModel ?? 'Unavailable'}</dd><dt>Evaluation definition</dt><dd>{item.evaluationDefinitionId}</dd><dt>Source snapshot</dt><dd>{item.sourceSnapshotId}</dd><dt>Source hash</dt><dd>{item.sourceTextHash}</dd>{item.context.usageEdges.map((edge, index) => <div key={index}><dt>Assignment</dt><dd>Target {edge.targetId}; Property {edge.propertyId ?? 'None'}; market {edge.marketId ?? 'None'}; {edge.queryClass}</dd></div>)}</dl></details>
+    <details><summary className="cursor-pointer py-2 text-copy-14 font-medium">Assessment provenance</summary><dl className="mt-3 space-y-2 break-all"><dt>Subject</dt><dd>{item.subject.displayName} ({item.subject.id})</dd><dt>Run</dt><dd>{item.runId}</dd><dt>Revision</dt><dd>{item.context.revision ?? 'Unavailable'}</dd><dt>Evaluator</dt><dd>{item.returnedModel ?? 'Unavailable'}</dd><dt>Evaluation definition</dt><dd>{item.evaluationDefinitionId}</dd><dt>Source snapshot</dt><dd>{item.sourceSnapshotId}</dd><dt>Source hash</dt><dd>{item.sourceTextHash}</dd>{item.context.usageEdges.map((edge, index) => <div key={index}><dt>Assignment</dt><dd>Target {edge.targetId}; Property {edge.propertyId ?? 'None'}; market {edge.marketId ?? 'None'}; {edge.queryClass}</dd></div>)}</dl></details>
   </article>
 }
 function SentimentQueryEvidence({ projectName, selection, properties }: {
@@ -608,10 +609,10 @@ function SentimentQueryEvidence({ projectName, selection, properties }: {
 }) {
   const [property, setProperty] = useState('')
   return <>
-    {properties.length > 0 && <label className="mt-4 grid gap-2 text-label-13 text-secondary">
+    {properties.length > 0 && <label className="mt-4 grid gap-2 text-copy-14 text-secondary">
       Criticized property
       <select value={property} onChange={event => setProperty(event.target.value)}
-        className="min-h-9 w-full min-w-0 rounded-md border border-default bg-surface px-3 text-label-14 text-primary pointer-coarse:min-h-11">
+        className="h-10 w-full min-w-0 rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11">
         <option value="">All properties in this view</option>
         {properties.map(row => <option key={row.key} value={row.key}>{row.label}</option>)}
       </select>
@@ -713,7 +714,7 @@ function SentimentSettingsEditor({ projectName, settings, selection, runOptions 
     <dl className="definition-list"><div><dt>Evaluator</dt><dd>{settings.model} · {settings.provider === 'openrouter' ? 'OpenRouter' : 'TypeSafe'}</dd></div></dl>
     <p>{settings.disclosure}</p>{!settings.ready && <p>{settings.readinessReasons.join('; ') || 'An operator must configure sentiment on this installation.'}</p>}
     <form className="space-y-3" onSubmit={event => { event.preventDefault(); save.mutate() }}><label className="flex items-center gap-2"><input type="checkbox" checked={enabled} disabled={pending} onChange={event => { setEnabled(event.target.checked); reset() }} />Enable project sentiment</label><p>Enabling applies to future completed checks. Past checks require an explicit backfill.</p><WriteButton type="submit" disabled={pending}>{save.isPending ? 'Saving…' : 'Save sentiment settings'}</WriteButton>{save.isError && <p role="alert">{describeError(save.error)}</p>}{save.isSuccess && <p role="status">Sentiment settings saved.</p>}</form>
-    {settings.actions.backfill && <section className="space-y-3"><h3>Backfill a saved check</h3><label className="block">Saved check<select className="mt-1 block w-full rounded-md border border-default bg-bg p-2 text-primary" value={runId} disabled={pending} onChange={event => { setRunId(event.target.value); reset() }}><option value="">Select a saved check</option>{runOptions.map(run => <option key={run.id} value={run.id}>{run.label}</option>)}</select></label><label className="block">Query class<select className="mt-1 block w-full rounded-md border border-default bg-bg p-2 text-primary" value={queryClass} disabled={pending} onChange={event => { setQueryClass(event.target.value as QueryClass); reset() }}><option value="non-brand">Non-brand</option><option value="branded">Branded</option></select></label>
+    {settings.actions.backfill && <section className="space-y-3 border-t border-(--line-row) pt-5"><h3>Backfill a saved check</h3><label className="block">Saved check<select className="mt-1 block h-10 w-full rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)" value={runId} disabled={pending} onChange={event => { setRunId(event.target.value); reset() }}><option value="">Select a saved check</option>{runOptions.map(run => <option key={run.id} value={run.id}>{run.label}</option>)}</select></label><label className="block">Query class<select className="mt-1 block h-10 w-full rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)" value={queryClass} disabled={pending} onChange={event => { setQueryClass(event.target.value as QueryClass); reset() }}><option value="non-brand">Non-brand</option><option value="branded">Branded</option></select></label>
       <p>The backfill covers every engine, location and query of the chosen check for this query class.</p>
       {viewFilters.length > 0 && <label className="flex items-start gap-2"><input type="checkbox" className="mt-1" checked={limitToView} disabled={pending} onChange={event => { setLimitToView(event.target.checked); reset() }} /><span>Limit to the current view<span className="block">{viewFilters.join(' · ')}</span></span></label>}
       <Button variant="outline" disabled={pending || !runId || !settings.enabled || !settings.ready} onClick={() => { reset(); inspect.mutate() }}>{inspect.isPending ? 'Preparing preview…' : 'Preview sentiment backfill'}</Button>{inspect.isError && <p role="alert">{describeError(inspect.error)}</p>}

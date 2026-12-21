@@ -388,6 +388,12 @@ export const projectTrafficRoute = createRoute({
   component: projectTab('traffic'),
 })
 
+export const projectCompetitorsRoute = createRoute({
+  getParentRoute: () => projectLayoutRoute,
+  path: '/competitors',
+  component: projectTab('competitors'),
+})
+
 export const projectBacklinksRoute = createRoute({
   getParentRoute: () => projectLayoutRoute,
   path: '/backlinks',
@@ -517,6 +523,7 @@ export const routeTree = rootRoute.addChildren([
     projectReportRoute,
     projectActivityRoute,
     projectTrafficRoute,
+    projectCompetitorsRoute,
     projectBacklinksRoute,
     projectAgentReadinessRoute,
     projectTechnicalAeoRoute,
