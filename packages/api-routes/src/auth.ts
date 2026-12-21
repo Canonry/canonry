@@ -711,10 +711,9 @@ function requestEmbedProjectTabs(
 }
 
 /**
- * True when this request is scoped to an embed surface — either because
- * `authPlugin` saw an active embed tab policy (header or configured
- * `embedProjectTabs`), or (when `authPlugin` did not run, e.g. `skipAuth`)
- * because the request carries `x-canonry-embed-tabs`.
+ * True when this request came through the embed render proxy (which sets
+ * `x-canonry-embed-tabs`). An install-wide `embedProjectTabs` default alone
+ * narrows reads without turning an operator/admin caller into an embed surface.
  */
 export function isEmbedSurfaceRequest(request: FastifyRequest): boolean {
   if (request.embedSurface === true) return true
@@ -842,7 +841,7 @@ function isEmbedQueryRead(request: FastifyRequest, url: string): boolean {
 
 function enforceEmbedProjectTabs(request: FastifyRequest, configuredTabs: readonly string[] | undefined): void {
   const policy = requestEmbedProjectTabs(request, configuredTabs)
-  request.embedSurface = policy !== undefined
+  request.embedSurface = policy?.fromEmbedSurface === true
   // `undefined` is the only "nothing to enforce" value now. An empty ARRAY is
   // a real, maximally-narrow restriction (a header that named no tab the
   // install permits) and must fall through to the checks below, where an

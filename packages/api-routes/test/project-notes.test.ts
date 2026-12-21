@@ -177,5 +177,129 @@ describe('project notes routes', () => {
       headers: { authorization: `Bearer ${ctx.adminToken}` }, payload,
     })
     expect(adminRes.statusCode).toBe(201)
+    const createdId = (JSON.parse(adminRes.body) as { id: string }).id
+
+    // PATCH and DELETE refusal checks for viewer, read-only key, narrow key, and embed proxy
+    const unauthorizedHeaders = [
+      { cookie: `${USER_SESSION_COOKIE_NAME}=${ctx.viewerSession}` },
+      { authorization: `Bearer ${ctx.readOnlyToken}` },
+      { authorization: `Bearer ${ctx.narrowToken}` },
+      { authorization: `Bearer ${ctx.adminToken}`, 'x-canonry-embed-tabs': 'overview' },
+    ]
+    for (const headers of unauthorizedHeaders) {
+      const patchRefused = await ctx.app.inject({
+        method: 'PATCH', url: `/api/v1/projects/alpha/notes/${createdId}`,
+        headers, payload: { body: 'Unauthorized edit' },
+      })
+      expect(patchRefused.statusCode).toBe(403)
+      expect((JSON.parse(patchRefused.body) as { error: { code: string } }).error.code).toBe('FORBIDDEN')
+
+      const deleteRefused = await ctx.app.inject({
+        method: 'DELETE', url: `/api/v1/projects/alpha/notes/${createdId}`,
+        headers,
+      })
+      expect(deleteRefused.statusCode).toBe(403)
+      expect((JSON.parse(deleteRefused.body) as { error: { code: string } }).error.code).toBe('FORBIDDEN')
+    }
+
+    // Cross-project GET does not leak project alpha's note; cross-project DELETE returns 404
+    const betaList = await ctx.app.inject({
+      method: 'GET', url: '/api/v1/projects/beta/notes',
+      headers: { authorization: `Bearer ${ctx.adminToken}` },
+    })
+    expect(betaList.statusCode).toBe(200)
+    expect((JSON.parse(betaList.body) as { notes: Array<{ id: string }> }).notes).toEqual([])
+
+    const crossDelete = await ctx.app.inject({
+      method: 'DELETE', url: `/api/v1/projects/beta/notes/${createdId}`,
+      headers: { authorization: `Bearer ${ctx.adminToken}` },
+    })
+    expect(crossDelete.statusCode).toBe(404)
+    expect((JSON.parse(crossDelete.body) as { error: { code: string } }).error.code).toBe('NOT_FOUND')
+
+    // Control: admin succeeds on PATCH and DELETE on alpha
+    const adminPatch = await ctx.app.inject({
+      method: 'PATCH', url: `/api/v1/projects/alpha/notes/${createdId}`,
+      headers: { authorization: `Bearer ${ctx.adminToken}` }, payload: { body: 'Allowed edit' },
+    })
+    expect(adminPatch.statusCode).toBe(200)
+    const adminDelete = await ctx.app.inject({
+      method: 'DELETE', url: `/api/v1/projects/alpha/notes/${createdId}`,
+      headers: { authorization: `Bearer ${ctx.adminToken}` },
+    })
+    expect(adminDelete.statusCode).toBe(204)
+  })
+
+  it('keeps internal notes visible to headerless admins when embedProjectTabs is configured', async () => {
+    const ctx = makeContext({ embedProjectTabs: ['overview'] })
+    closers.push(() => ctx.app.close())
+    await ctx.app.ready()
+
+    const adminHeaders = { authorization: `Bearer ${ctx.adminToken}` }
+    const embedHeaders = {
+      authorization: `Bearer ${ctx.readOnlyToken}`,
+      'x-canonry-embed-tabs': 'overview',
+    }
+
+    const internalRes = await ctx.app.inject({
+      method: 'POST', url: '/api/v1/projects/alpha/notes', headers: adminHeaders,
+      payload: { occurredOn: '2026-10-10', body: 'Internal operator note', clientVisible: false },
+    })
+    expect(internalRes.statusCode).toBe(201)
+    const internalId = (JSON.parse(internalRes.body) as { id: string }).id
+
+    const publicRes = await ctx.app.inject({
+      method: 'POST', url: '/api/v1/projects/alpha/notes', headers: adminHeaders,
+      payload: { occurredOn: '2026-10-11', body: 'Client-visible note', clientVisible: true },
+    })
+    expect(publicRes.statusCode).toBe(201)
+    const publicId = (JSON.parse(publicRes.body) as { id: string }).id
+
+    // Operator/admin without x-canonry-embed-tabs sees BOTH notes
+    const adminList = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/notes', headers: adminHeaders })
+    expect(adminList.statusCode).toBe(200)
+    expect((JSON.parse(adminList.body) as { notes: Array<{ id: string }> }).notes.map(n => n.id)).toEqual([publicId, internalId])
+
+    // Embed proxy WITH x-canonry-embed-tabs sees ONLY clientVisible notes (both omitted and false param)
+    const embedOmitted = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/notes', headers: embedHeaders })
+    expect(embedOmitted.statusCode).toBe(200)
+    expect((JSON.parse(embedOmitted.body) as { notes: Array<{ id: string }> }).notes.map(n => n.id)).toEqual([publicId])
+
+    const embedFalse = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/notes?clientVisible=false', headers: embedHeaders })
+    expect(embedFalse.statusCode).toBe(200)
+    expect((JSON.parse(embedFalse.body) as { notes: Array<{ id: string }> }).notes.map(n => n.id)).toEqual([publicId])
+
+    // Embed proxy cannot access history/summary
+    const embedSummary = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/history/summary?days=365', headers: embedHeaders })
+    expect(embedSummary.statusCode).toBe(403)
+    expect((JSON.parse(embedSummary.body) as { error: { code: string } }).error.code).toBe('FORBIDDEN')
+  })
+
+  it('counts internal and public notes for operators on history summary', async () => {
+    const ctx = makeContext()
+    closers.push(() => ctx.app.close())
+    await ctx.app.ready()
+
+    const adminHeaders = { authorization: `Bearer ${ctx.adminToken}` }
+    await ctx.app.inject({
+      method: 'POST', url: '/api/v1/projects/alpha/notes', headers: adminHeaders,
+      payload: { occurredOn: '2026-10-10', body: 'Internal note', clientVisible: false },
+    })
+    await ctx.app.inject({
+      method: 'POST', url: '/api/v1/projects/alpha/notes', headers: adminHeaders,
+      payload: { occurredOn: '2026-10-11', body: 'Public note', clientVisible: true },
+    })
+
+    const adminSummary = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/history/summary?days=365', headers: adminHeaders })
+    expect(adminSummary.statusCode).toBe(200)
+    expect((JSON.parse(adminSummary.body) as { notes: number }).notes).toBe(2)
+
+    // Without embed header, even read-only admin-context reads stay refused on history/summary? No, embed header filters and blocks.
+    const embedSummary = await ctx.app.inject({
+      method: 'GET', url: '/api/v1/projects/alpha/history/summary?days=365',
+      headers: { authorization: `Bearer ${ctx.readOnlyToken}`, 'x-canonry-embed-tabs': 'overview' },
+    })
+    expect(embedSummary.statusCode).toBe(403)
+    expect((JSON.parse(embedSummary.body) as { error: { code: string } }).error.code).toBe('FORBIDDEN')
   })
 })

@@ -911,7 +911,7 @@ export function ProjectConnectionsTab({
 
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
 
-              {editable && confirmDisconnect === 'c-gsc' ? (
+              {editable && isAdmin && confirmDisconnect === 'c-gsc' ? (
                 <>
                   <p>
                     Disconnects Google Search Console and clears its saved data for {projectName}. This can’t be undone.
@@ -976,13 +976,15 @@ export function ProjectConnectionsTab({
                           Change property
                         </button>
                       ) : null}
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDisconnect('c-gsc')}
-                        className={TEXT_DANGER_BTN_CLASS}
-                      >
-                        Disconnect
-                      </button>
+                      {isAdmin ? (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDisconnect('c-gsc')}
+                          className={TEXT_DANGER_BTN_CLASS}
+                        >
+                          Disconnect
+                        </button>
+                      ) : null}
                     </>
                   }
                 />
@@ -1046,7 +1048,7 @@ export function ProjectConnectionsTab({
 
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
 
-              {editable && confirmDisconnect === 'c-ga' ? (
+              {editable && isAdmin && confirmDisconnect === 'c-ga' ? (
                 <>
                   <p>
                     Disconnects GA4 property {gaStatus.propertyId} and deletes the saved GA4 reports for {projectName}. This can’t be undone.
@@ -1099,7 +1101,7 @@ export function ProjectConnectionsTab({
                           Change property
                         </button>
                       ) : null}
-                      {gaStatus.revision ? (
+                      {isAdmin && gaStatus.revision ? (
                         <button
                           type="button"
                           onClick={() => setConfirmDisconnect('c-ga')}
@@ -1448,7 +1450,7 @@ export function ProjectConnectionsTab({
 
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
 
-              {editable && confirmDisconnect === 'c-gbp' ? (
+              {editable && isAdmin && confirmDisconnect === 'c-gbp' ? (
                 <>
                   <p>
                     Disconnecting permanently clears saved locations, reviews and metrics. This can’t be undone.

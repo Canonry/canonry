@@ -290,7 +290,7 @@ function ProjectEngineEditor({
       setSaved({ providers: [...next.providers], providerModels: copyModels(next.providerModels) })
       setAutomatic(nextAuto)
       setSelected(nextSel)
-      setModels(nextMod)
+      setModels(copyModels(next.providerModels))
       setEditing(false)
       setRowOpen(rowId, false, true)
       addToast({

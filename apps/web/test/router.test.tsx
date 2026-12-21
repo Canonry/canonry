@@ -604,3 +604,24 @@ test('back/forward navigation works via router history', async () => {
     expect(router.state.location.pathname).toBe('/settings')
   })
 })
+
+test('activity bots filter redirects to /traffic for operators but stays on /activity in embeds', async () => {
+  const prevConfig = (globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__
+  onTestFinished(() => {
+    if (prevConfig === undefined) delete (globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__
+    else (globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__ = prevConfig
+  })
+
+  // Operator mode redirects to /traffic
+  delete (globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__
+  const { router: operatorRouter } = await renderRoute('/projects/project_citypoint/activity?activityReport=bots')
+  expect(operatorRouter.state.location.pathname).toBe('/projects/project_citypoint/traffic')
+  cleanup()
+
+  // Embed mode stays on /activity
+  ;(globalThis as { __CANONRY_CONFIG__?: unknown }).__CANONRY_CONFIG__ = {
+    embed: { enabled: true, projectTabs: ['overview', 'activity'] },
+  }
+  const { router: embedRouter } = await renderRoute('/projects/project_citypoint/activity?activityReport=bots')
+  expect(embedRouter.state.location.pathname).toBe('/projects/project_citypoint/activity')
+})

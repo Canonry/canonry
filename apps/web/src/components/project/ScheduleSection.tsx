@@ -560,8 +560,10 @@ function ScheduleKindRow({
       setDraft(parseScheduleState(schedule))
       setEditingVersion(undefined)
       setError(null)
+    } else if (editingVersion === undefined) {
+      setEditingVersion(schedule?.updatedAt ?? null)
     }
-  }, [schedule, open])
+  }, [schedule, open, editingVersion])
 
   const timing = useMemo(() => buildTimingRequest(draft), [draft])
   const previewQuery = useQuery({
@@ -623,6 +625,22 @@ function ScheduleKindRow({
     setSaving(true)
     setError(null)
     try {
+      let latestForSave: ApiSchedule | null = null
+      const expectedForSave: string | null = editingVersion !== undefined ? editingVersion : (schedule?.updatedAt ?? null)
+
+      if (draft.repeat !== 'none') {
+        if (!timing || !previewQuery.data?.nextRunAt) {
+          setError('Check the schedule timing before saving.')
+          return
+        }
+        const latestList = await refetchSchedules()
+        latestForSave = latestList?.find(item => item.kind === kind) ?? null
+        if ((latestForSave?.updatedAt ?? null) !== expectedForSave) {
+          setError('This schedule changed elsewhere. Reload the row and try again.')
+          return
+        }
+      }
+
       if (isSiteAudit && pagesChanged && project) {
         const parsed = pagesValueNow === null ? null : siteAuditPageBudgetSchema.parse(pagesValueNow)
         const updated = await invokeWeb<ApiProject>(() =>
@@ -649,33 +667,22 @@ function ScheduleKindRow({
         if (schedule) {
           await removeSchedule(projectName, editingVersion ?? schedule.updatedAt, kind)
           updateScheduleCache(null)
+          setEditingVersion(null)
         }
         onToggle(false, true)
         addToast({ title: 'Saved', detail: `${rowTitleForKind(kind)} schedule removed.`, tone: 'positive' })
         return
       }
 
-      if (!timing || !previewQuery.data?.nextRunAt) {
-        setError('Check the schedule timing before saving.')
-        return
-      }
-
-      const latestList = await refetchSchedules()
-      const latest = latestList?.find(item => item.kind === kind) ?? null
-      const expected = editingVersion !== undefined ? editingVersion : (schedule?.updatedAt ?? null)
-      if ((latest?.updatedAt ?? null) !== expected) {
-        setError('This schedule changed elsewhere. Reload the row and try again.')
-        return
-      }
-
       const result = await saveSchedule(projectName, {
-        ...timing,
+        ...timing!,
         kind,
-        enabled: latest ? isScheduleEnabled(latest) : true,
-        providers: latest?.providers ?? [],
-        expectedUpdatedAt: expected,
+        enabled: latestForSave ? isScheduleEnabled(latestForSave) : true,
+        providers: latestForSave?.providers ?? [],
+        expectedUpdatedAt: expectedForSave,
       })
       updateScheduleCache(result)
+      setEditingVersion(result.updatedAt)
       onToggle(false, true)
       addToast({ title: 'Saved', detail: `${rowTitleForKind(kind)} schedule updated.`, tone: 'positive' })
     } catch (err) {
@@ -697,7 +704,8 @@ function ScheduleKindRow({
     try {
       const latestList = await refetchSchedules()
       const latest = latestList?.find(item => item.kind === kind) ?? null
-      if (!latest || latest.updatedAt !== schedule.updatedAt) {
+      const expected = editingVersion !== undefined ? editingVersion : schedule.updatedAt
+      if (!latest || latest.updatedAt !== expected) {
         setError('This schedule changed elsewhere. Review the latest version and try again.')
         return
       }
@@ -721,7 +729,12 @@ function ScheduleKindRow({
         tone: 'positive',
       })
     } catch (err) {
-      setError(describeError(err))
+      if (err instanceof ApiError && err.code === 'SCHEDULE_VERSION_CONFLICT') {
+        await refetchSchedules()
+        setError('This schedule changed elsewhere. Review the latest schedule and try again.')
+      } else {
+        setError(describeError(err))
+      }
     } finally {
       setSaving(false)
     }

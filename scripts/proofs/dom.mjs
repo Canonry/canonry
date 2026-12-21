@@ -918,10 +918,10 @@ export function domClaims() {
       '(and canWrite isAdmin gbpConn hasAnyConnected (not (or isEmbed__called isPublicDemo__called gbpDiscoverMutation_isPending)) (or awaitingGbpDiscovery (and (not confirmDisconnect__string_c_gbp) gbpLocations_length__positive)))',
       { branches: true, count: 2, expand: ['embed', 'demo', 'editable'] })
     check(project + 'ProjectConnectionsTab', 'ProjectConnectionsTab', 'gbpSyncMutation_mutate',
-      '(and canWrite gbpConn hasAnyConnected (not (or isEmbed__called isPublicDemo__called confirmDisconnect__string_c_gbp gbpSyncMutation_isPending hasActiveRun__gbp_sync)))',
+      '(and canWrite gbpConn hasAnyConnected (not (or isEmbed__called isPublicDemo__called (and isAdmin confirmDisconnect__string_c_gbp) gbpSyncMutation_isPending hasActiveRun__gbp_sync)))',
       { branches: true, expand: ['embed', 'demo', 'editable'] })
     check(project + 'ProjectConnectionsTab', 'ProjectConnectionsTab', 'gbpDisconnectMutation_mutate',
-      '(and canWrite gbpConn hasAnyConnected confirmDisconnect__string_c_gbp (not (or isEmbed__called isPublicDemo__called gbpDisconnectMutation_isPending)))',
+      '(and canWrite isAdmin gbpConn hasAnyConnected confirmDisconnect__string_c_gbp (not (or isEmbed__called isPublicDemo__called gbpDisconnectMutation_isPending)))',
       { branches: true, expand: ['embed', 'demo', 'editable'] })
     check(project + 'GscSection', 'GscWorkspace', 'handleInspect',
       '(and inspectionUrl__trim gscConn__opt__propertyId (not inspecting))')

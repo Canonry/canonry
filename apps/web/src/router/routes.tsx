@@ -374,6 +374,7 @@ export const projectActivityRoute = createRoute({
   path: '/activity',
   component: projectTab('activity'),
   beforeLoad: ({ params, search }) => {
+    if (getEmbedConfig()) return
     const report = (search as { activityReport?: string; list?: string }).activityReport
     const list = (search as { list?: string }).list
     if (report === 'bots' || report === 'crawlers' || list === 'requests') {
