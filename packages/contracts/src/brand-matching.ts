@@ -120,15 +120,40 @@ const MARKS_ONLY = /^\p{M}*$/u
  * (`compatibilityForm`), so it stands apart and `wordListOfNormalized` knows
  * it as raised. U+FDD0 is a noncharacter, which no text means to hold. The
  * segmenter breaks words at it; NFKC, the accent fold and case mapping keep
- * it; and case mapping reads it as the end of a word. A `^` would not:
- * `ΟΔΟΣ^TM` lowercases its `Σ` as a letter inside a word (`σ`), while the
- * word `ΟΔΟΣ` on its own ends in `ς`, so two readers that lowercase
- * differently would disagree.
+ * it; and case mapping reads it as the end of a word, as it reads the end of
+ * a word lowercased on its own, so a reader that lowercases the whole text
+ * and one that lowercases word by word agree. Both write a sigma before a
+ * raised letter as the glued form has it (`SIGMA_BEFORE_RAISED_LETTER`).
  */
 const RAISED_WORD = '\uFDD0'
 
 /** Written for a U+FDD0 the text holds itself (the same breaks and case), so only `compatibilityForm` marks a raised word. */
 const NOT_RAISED_WORD = '\uFDD1'
+
+/**
+ * A capital sigma before a raised word that starts with a letter, with only
+ * `RAISED_WORD` and characters case mapping passes over between. NFKC alone
+ * writes the two glued (`ΟΔΟΣ™` is `ΟΔΟΣTM`), and lowercasing that reads the
+ * sigma as a letter inside a word, `σ`, where `RAISED_WORD` would end the
+ * word in `ς`. Written `σ` first, it lowercases as the glued form does, so
+ * `ΟΔΟΣ™` keys as `ΟΔΟΣTM`. Before a raised digit the sigma ends the word
+ * either way (`ΟΔΟΣ²` and `ΟΔΟΣ2` both end in `ς`).
+ */
+const SIGMA_BEFORE_RAISED_LETTER = new RegExp(`Σ(?=[\\p{Case_Ignorable}${RAISED_WORD}]*\\p{Cased})`, 'gu')
+
+/** A `compatibilityForm`, folded or not, with each sigma a raised letter follows written `σ`, ready to lowercase (`SIGMA_BEFORE_RAISED_LETTER`). */
+function sigmaBeforeRaisedLetters(form: string): string {
+  return form.includes(RAISED_WORD) ? form.replace(SIGMA_BEFORE_RAISED_LETTER, 'σ') : form
+}
+
+/**
+ * `word` lowercased as it is with the raised word `next` set right against
+ * it, as NFKC writes the two glued: `ΟΔΟΣ` before `TM` is `οδοσ`, as
+ * `ΟΔΟΣTM` is `οδοσtm`.
+ */
+function lowercaseBeforeRaisedWord(word: string, next: string): string {
+  return sigmaBeforeRaisedLetters(word + RAISED_WORD + next).toLocaleLowerCase('en').split(RAISED_WORD, 1)[0]!
+}
 
 /**
  * A cheap first look, over UTF-16 code units: true for every text holding a
@@ -210,7 +235,7 @@ function compatibilityForm(value: string): string {
  * widens what counts as the same SPELLING, never what counts as a similar one.
  */
 function normalizeForMatch(value: string): string {
-  return foldAccents(compatibilityForm(value)).toLocaleLowerCase('en')
+  return sigmaBeforeRaisedLetters(foldAccents(compatibilityForm(value))).toLocaleLowerCase('en')
 }
 
 /** A text's words for brand matching, and which of them a raised mark wrote. */
@@ -254,8 +279,9 @@ function wordListOfNormalized(normalized: string): { words: string[]; raised: Re
 export function compatibilityWordRuns(value: string): { words: string[]; raised: ReadonlySet<number>; joined: ReadonlySet<number> } {
   // Unicode's default lowercasing is locale-independent and matches the en
   // mapping brand matching uses; avoid invoking locale resolution per answer.
-  const lower = compatibilityForm(value).toLowerCase()
-  if (!lower.includes(RAISED_WORD)) return { words: lower.match(WORD_RUNS) ?? [], raised: NO_RAISED_WORDS, joined: NO_RAISED_WORDS }
+  const form = compatibilityForm(value)
+  if (!form.includes(RAISED_WORD)) return { words: form.toLowerCase().match(WORD_RUNS) ?? [], raised: NO_RAISED_WORDS, joined: NO_RAISED_WORDS }
+  const lower = form.replace(SIGMA_BEFORE_RAISED_LETTER, 'σ').toLowerCase()
   const words: string[] = []
   const raised = new Set<number>()
   const joined = new Set<number>()
@@ -518,7 +544,7 @@ export function aliasOccurrencesAsWritten(
   const found = new Map<string, string[][]>()
   if (!text || matcher.keys.size === 0) return found
   const { runs, joiners, raised } = wordRunsWithJoiners(foldAccents(compatibilityForm(text)))
-  const lower = runs.map(word => word.toLocaleLowerCase('en'))
+  const lower = runs.map((word, at) => (joiners[at + 1] === '' ? lowercaseBeforeRaisedWord(word, runs[at + 1]!) : word.toLocaleLowerCase('en')))
   const writtenWords = (start: number, end: number): string[] => {
     const words: string[] = []
     for (let at = start; at <= end; at++) {

@@ -264,6 +264,11 @@ describe('a raised mark after a name', () => {
     // check reads `Vexlopro`, never a lowercase `pro`.
     expect(aliasOccurrencesAsWritten(compileBrandAliases(['Vexlo Pro', 'Steady™']), 'Vexloᵖʳᵒ and Steady™ ship today.'))
       .toEqual(new Map([['vexlopro', [['Vexlopro']]], ['steadytm', [['SteadyTM']]]]))
+    // A capital sigma before a raised letter lowercases as it does with the mark
+    // glued on, in every reader, and before a raised digit it still ends the word.
+    expect(brandKeyFromText('ΟΔΟΣ™')).toBe(brandKeyFromText('ΟΔΟΣTM'))
+    expect(brandKeyFromText('ΟΔΟΣ²')).toBe(brandKeyFromText('ΟΔΟΣ2'))
+    expect(aliasOccurrencesAsWritten(compileBrandAliases(['ΟΔΟΣTM']), 'Try ΟΔΟΣ™ today.')).toEqual(new Map([['οδοσtm', [['ΟΔΟΣTM']]]]))
   })
 
   it('reads a run that carries many marks in one pass', () => {

@@ -39,6 +39,7 @@ describe('readMeasurementName', () => {
     expect(read('Studio 3 has lofts', 'Studio³')).toEqual({ end: 2, rewritten: 1 })
     expect(read('Studio³ has lofts', 'Studio³')).toEqual({ end: 2, rewritten: 0 })
     expect(read('Harbor PointTM leases', 'Harbor Point™')).toEqual({ end: 2, rewritten: 0 })
+    expect(read('ΟΔΟΣTM leases', 'ΟΔΟΣ™')).toEqual({ end: 1, rewritten: 0 })
     expect(read('Loft² leases', 'Loft⁽²⁾')).toEqual({ end: 2, rewritten: 1 })
     // Every other break stays a break, and a bracket keeps a raised word apart.
     // A mark anywhere in the text loosens no letter.
