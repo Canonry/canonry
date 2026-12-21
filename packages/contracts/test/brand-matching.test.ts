@@ -269,6 +269,9 @@ describe('a raised mark after a name', () => {
     expect(brandKeyFromText('ΟΔΟΣ™')).toBe(brandKeyFromText('ΟΔΟΣTM'))
     expect(brandKeyFromText('ΟΔΟΣ²')).toBe(brandKeyFromText('ΟΔΟΣ2'))
     expect(aliasOccurrencesAsWritten(compileBrandAliases(['ΟΔΟΣTM']), 'Try ΟΔΟΣ™ today.')).toEqual(new Map([['οδοσtm', [['ΟΔΟΣTM']]]]))
+    // A character case mapping passes over is never the letter after the sigma, even one
+    // with case (`ˀ`), so a mark elsewhere in the text changes no other word.
+    expect(textContainsBrandAlias('ΟΔΟΣˀ is popular. Studio³ too.', 'ΟΔΟΣˀ')).toBe(true)
   })
 
   it('reads a run that carries many marks in one pass', () => {

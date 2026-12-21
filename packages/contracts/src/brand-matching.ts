@@ -131,17 +131,21 @@ const RAISED_WORD = '\uFDD0'
 const NOT_RAISED_WORD = '\uFDD1'
 
 /**
- * A capital sigma before a raised word that starts with a letter, with only
- * `RAISED_WORD` and characters case mapping passes over between. NFKC alone
- * writes the two glued (`ΟΔΟΣ™` is `ΟΔΟΣTM`), and lowercasing that reads the
- * sigma as a letter inside a word, `σ`, where `RAISED_WORD` would end the
- * word in `ς`. Written `σ` first, it lowercases as the glued form does, so
- * `ΟΔΟΣ™` keys as `ΟΔΟΣTM`. Before a raised digit the sigma ends the word
- * either way (`ΟΔΟΣ²` and `ΟΔΟΣ2` both end in `ς`).
+ * A capital sigma that a letter with case follows, past `RAISED_WORD` and
+ * every character case mapping passes over, as case mapping looks past them:
+ * one it passes over is never that letter, even one with case (`ˀ`).
+ * Case mapping reads `RAISED_WORD` as the end of a word, so before a raised
+ * letter the sigma would lowercase to the final `ς`, where NFKC alone
+ * writes the two glued (`ΟΔΟΣ™` is `ΟΔΟΣTM`) and lowercases it `σ`. Written
+ * `σ` first, it lowercases as the glued form does, so `ΟΔΟΣ™` keys as
+ * `ΟΔΟΣTM`; a sigma a letter follows directly is `σ` either way. Before a
+ * raised digit it still ends the word (`ΟΔΟΣ²` and `ΟΔΟΣ2` both end in
+ * `ς`). The cost: `ΟΔΟΣ` alone is not found in `ΟΔΟΣ™`, as it is not in
+ * `ΟΔΟΣTM`.
  */
-const SIGMA_BEFORE_RAISED_LETTER = new RegExp(`Σ(?=[\\p{Case_Ignorable}${RAISED_WORD}]*\\p{Cased})`, 'gu')
+const SIGMA_BEFORE_RAISED_LETTER = new RegExp(`Σ(?=[\\p{Case_Ignorable}${RAISED_WORD}]*(?!\\p{Case_Ignorable})\\p{Cased})`, 'gu')
 
-/** A `compatibilityForm`, folded or not, with each sigma a raised letter follows written `σ`, ready to lowercase (`SIGMA_BEFORE_RAISED_LETTER`). */
+/** A `compatibilityForm`, folded or not, with each sigma `SIGMA_BEFORE_RAISED_LETTER` finds written `σ`, ready to lowercase; a form with no raised word as it is. */
 function sigmaBeforeRaisedLetters(form: string): string {
   return form.includes(RAISED_WORD) ? form.replace(SIGMA_BEFORE_RAISED_LETTER, 'σ') : form
 }
