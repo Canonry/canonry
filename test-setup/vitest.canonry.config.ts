@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
-import { aggregateDefaults, isolatedTests, testFiles } from './workers.js'
+import { aggregateDefaults, isolatedTests, testFiles, vmPool } from './workers.js'
 
 const root = path.resolve(import.meta.dirname, '../packages/canonry')
 
@@ -120,7 +120,7 @@ export default defineConfig({
           sequence: { setupFiles: 'list' },
         },
       },
-      { test: { name: 'sandbox', include: sandbox, pool: 'vmForks' } },
+      { test: { name: 'sandbox', include: sandbox, pool: vmPool } },
       ...(isolated.length ? [{ test: { name: 'isolated', include: isolated } }] : []),
     ],
   },
