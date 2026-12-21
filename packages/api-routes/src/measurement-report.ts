@@ -608,7 +608,7 @@ const words = measurementNameWords
 /** A text's words with the ones a raised mark wrote (`tm` in `Harbor Point™`), where no match begins. */
 type TextWords = MeasurementNameWordList
 
-const NO_TEXT_WORDS: TextWords = { words: [], raised: new Set(), joined: new Set() }
+const NO_TEXT_WORDS: TextWords = measurementNameWordList('')
 
 /** The exact token identity used when deciding whether two Target aliases are ambiguous. */
 export function measurementMentionAliasKey(value: string): string {

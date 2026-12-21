@@ -25,11 +25,27 @@ export interface MeasurementNameWordList {
   readonly words: readonly string[]
   readonly raised: ReadonlySet<number>
   readonly joined: ReadonlySet<number>
+  /**
+   * For each word, the index of the first raised word at or after it (past
+   * every word when none follows), so a read sees in one look whether a
+   * raised word is in its reach. Empty when no word is raised.
+   */
+  readonly nextRaised: Int32Array
 }
+
+const NO_RAISED_WORD = 0x7fffffff
+const NO_RAISED_WORDS = new Int32Array(0)
 
 /** `measurementNameWords`, with the words a raised mark wrote. */
 export function measurementNameWordList(value: string): MeasurementNameWordList {
-  return compatibilityWordRuns(value)
+  const { words, raised, joined } = compatibilityWordRuns(value)
+  if (raised.size === 0) return { words, raised, joined, nextRaised: NO_RAISED_WORDS }
+  const nextRaised = new Int32Array(words.length)
+  for (let index = words.length - 1, next = NO_RAISED_WORD; index >= 0; index--) {
+    if (raised.has(index)) next = index
+    nextRaised[index] = next
+  }
+  return { words, raised, joined, nextRaised }
 }
 
 /**
@@ -69,15 +85,24 @@ export function readMeasurementName(
 ): { end: number; rewritten: number } | null {
   const last = name.words.length - 1
   if (last < 0 || start >= text.words.length) return null
-  if (text.raised.size > 0 || name.raised.size > 0) return text.raised.has(start) ? null : readAcrossRaisedWords(text, start, name)
-  // No raised word on either side, so every break is a break: the same
-  // words. This is most names in most answers, read once per candidate name.
-  if (start + last >= text.words.length) return null
-  for (let index = 0; index <= last; index++) if (text.words[start + index] !== name.words[index]) return null
-  return { end: start + last + 1, rewritten: 0 }
+  // Before the first raised word on either side every break is a break on
+  // both sides, so the walk below could only read the same words there. With
+  // no raised word in reach that is the whole read: nearly every read, one
+  // per candidate name, so a mark slows only the few reads that get as far.
+  const textRaised = text.nextRaised.length === 0 ? NO_RAISED_WORD : text.nextRaised[start]!
+  const nameRaised = name.nextRaised.length === 0 ? NO_RAISED_WORD : name.nextRaised[0]!
+  if (textRaised === start) return null
+  const same = Math.min(textRaised - start, nameRaised) - 1
+  if (same > last) {
+    if (start + last >= text.words.length) return null
+    for (let index = 0; index <= last; index++) if (text.words[start + index] !== name.words[index]) return null
+    return { end: start + last + 1, rewritten: 0 }
+  }
+  for (let index = 0; index < same; index++) if (text.words[start + index] !== name.words[index]) return null
+  return readAcrossRaisedWords(text, start, name)
 }
 
-/** `readMeasurementName` where either side has a raised word, from a start that is not one. */
+/** `readMeasurementName` where a raised word is in reach, from a start that is not one. */
 function readAcrossRaisedWords(
   text: MeasurementNameWordList,
   start: number,
