@@ -124,6 +124,9 @@ describe('property mentions read the answer prose, not its citations', () => {
     expect(mentioned('Harbor Point² is the newer tower. Which Harbor Point² do you mean?')).toEqual([false, null])
     // A question about one name still counts after one about the other.
     expect(mentioned('Which Harbor Point² do you mean, and which Harbor Point do you mean?')).toEqual([null, null])
+    // A mark in brackets is read through too: with `Harbor Point 1`, "Which Harbor Point⁽¹⁾" asks only about it.
+    input.targets[1]!.aliases = ['Harbor Point 1']
+    expect(mentioned('Harbor Point is the older tower. Which Harbor Point⁽¹⁾ do you mean?')).toEqual([true, null])
     // A plain name in plain words keeps its old reading, a mark elsewhere in the
     // answer or not: its question counts wherever it is found, even inside a longer name.
     input.targets[1]!.aliases = ['Harbor Point East']
