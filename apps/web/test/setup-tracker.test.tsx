@@ -2,11 +2,11 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { MouseEventHandler, ReactNode } from 'react'
-import { RunKinds, onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetupDto } from '@canonry/canonry-contracts'
+import { RunKinds, WILDCARD_SCOPE, onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetupDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSetupQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 
 import { heyClient } from '../src/api.js'
-import { AccountProvider } from '../src/contexts/account-context.js'
+import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../src/contexts/account-context.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { getToasts } from '../src/lib/toast-store.js'
@@ -21,22 +21,26 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   return {
     ...actual,
     useNavigate: () => navigate,
-    Link: ({ children, to, search, hash, className, onClick }: {
+    Link: ({ children, to, search, hash, className, onClick, 'aria-label': ariaLabel }: {
       children: ReactNode
       to: string
-      search?: { siteHealthRunId?: string }
+      search?: { siteHealthRunId?: string; scheduleKind?: string }
       hash?: string
       className?: string
+      'aria-label'?: string
       onClick?: MouseEventHandler<HTMLAnchorElement>
     }) => {
-      const query = search?.siteHealthRunId ? `?siteHealthRunId=${encodeURIComponent(search.siteHealthRunId)}` : ''
+      const params = new URLSearchParams()
+      if (search?.siteHealthRunId) params.set('siteHealthRunId', search.siteHealthRunId)
+      if (search?.scheduleKind) params.set('scheduleKind', search.scheduleKind)
+      const query = params.size > 0 ? `?${params.toString()}` : ''
       const fragment = hash ? `#${hash}` : ''
       // The real Link navigates through the router; an anchor click here would only be a jsdom navigation error.
       const handleClick: MouseEventHandler<HTMLAnchorElement> = (event) => {
         event.preventDefault()
         onClick?.(event)
       }
-      return <a href={`${to}${query}${fragment}`} className={className} onClick={handleClick}>{children}</a>
+      return <a href={`${to}${query}${fragment}`} aria-label={ariaLabel} className={className} onClick={handleClick}>{children}</a>
     },
   }
 })
@@ -56,6 +60,7 @@ vi.mock('../src/components/setup/AiVisibilitySetupPanel.js', () => ({
 
 afterEach(() => {
   cleanup()
+  delete window.__CANONRY_CONFIG__
   navigate.mockReset()
   window.sessionStorage.clear()
 })
@@ -75,7 +80,10 @@ type SetupOverrides = {
  */
 function derivedFirstResultAt(overrides: SetupOverrides): string | null {
   if (overrides.firstResultAt !== undefined) return overrides.firstResultAt
-  const finished = [overrides.agentReadiness?.finishedAt, overrides.aiVisibility?.finishedAt]
+  const tracks = [overrides.agentReadiness, overrides.aiVisibility]
+  const finished = tracks
+    .filter(track => track?.state === 'completed' || track?.state === 'partial')
+    .map(track => track?.finishedAt)
     .filter((value): value is string => typeof value === 'string')
     .sort((a, b) => Date.parse(a) - Date.parse(b))
   return finished[0] ?? null
@@ -107,6 +115,8 @@ function renderTracker(options: {
   firstRun?: boolean
   /** The row a link named, as `?track=` carries it. */
   track?: 'agent-readiness' | 'ai-visibility'
+  account?: SignedInAccount | null
+  apiKey?: ApiKeyAccess | null
   onRequest?: (path: string, init?: RequestInit) => Response | undefined
 }) {
   const requests: Array<{ path: string; method?: string; body?: RequestInit['body'] }> = []
@@ -127,7 +137,7 @@ function renderTracker(options: {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <AccountProvider account={null}>
+      <AccountProvider account={options.account ?? null} apiKey={options.apiKey}>
         <DashboardProvider value={createDashboardFixture()}>
           <ProjectSetupTracker projectName={PROJECT} firstRun={options.firstRun ?? true} track={options.track} />
         </DashboardProvider>
@@ -316,17 +326,31 @@ test('before any track has a result, the next steps stay hidden', async () => {
 
   await findRow('AI Visibility')
   expect(screen.queryByRole('heading', { name: 'What else this project can do' })).toBeNull()
+
+  // A failed track with a finishedAt timestamp still has no result.
+  cleanup()
+  renderTracker({
+    setup: setupRead({
+      agentReadiness: { state: 'failed', runId: 'run-fail', finishedAt: '2026-11-10T04:03:00.000Z', error: 'Timed out' },
+    }),
+  })
+  await findRow('AI Visibility')
+  expect(screen.queryByRole('heading', { name: 'What else this project can do' })).toBeNull()
 })
 
 test.each([
   {
     name: 'only Agent Readiness completed',
+    expectedScheduleHref: '/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs',
+    expectedVisibilityPrompt: `Use cnry to suggest queries for ${PROJECT} and run my first AI Visibility check.`,
     overrides: {
       agentReadiness: { state: 'completed' as const, runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
     },
   },
   {
     name: 'only AI Visibility completed',
+    expectedScheduleHref: '/projects/$projectName/settings#scheduled-runs',
+    expectedVisibilityPrompt: `Use cnry to review ${PROJECT} AI Visibility gaps and propose what to improve next.`,
     overrides: {
       aiVisibility: {
         state: 'completed' as const, runId: 'run-ai', finishedAt: '2026-11-10T04:03:00.000Z', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'],
@@ -334,7 +358,19 @@ test.each([
       },
     },
   },
-])('the next steps appear as soon as one track has a result ($name)', async ({ overrides }) => {
+  {
+    name: 'baseline AI Visibility exists while a later check is running',
+    expectedScheduleHref: '/projects/$projectName/settings#scheduled-runs',
+    expectedVisibilityPrompt: `Use cnry to review ${PROJECT} AI Visibility gaps and propose what to improve next.`,
+    overrides: {
+      firstResultAt: '2026-11-10T04:03:00.000Z',
+      agentReadiness: { state: 'completed' as const, runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
+      aiVisibility: {
+        state: 'running' as const, runId: 'run-ai-2', baselineRunId: 'run-ai-1', blockedBy: null, engines: ['gemini'],
+      },
+    },
+  },
+])('the next steps appear as soon as one track has a result ($name)', async ({ overrides, expectedScheduleHref, expectedVisibilityPrompt }) => {
   renderTracker({ setup: setupRead(overrides) })
 
   await findRow('AI Visibility')
@@ -342,6 +378,46 @@ test.each([
   expect(screen.getByText('Canonry · canonry.ai')).toBeTruthy()
   expect(screen.queryByText(/Setup complete/)).toBeNull()
   expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
+  expect(screen.getByText(expectedVisibilityPrompt)).toBeTruthy()
+  expect(screen.getByRole('link', { name: /Server traffic/ }).getAttribute('href')).toBe('/projects/$projectName/traffic')
+  expect(screen.getByRole('link', { name: /Scheduled checks/ }).getAttribute('href')).toBe(expectedScheduleHref)
+})
+
+test('next steps respect viewer access and managed schedule policies in the setup tracker', async () => {
+  const scanOnly = setupRead({
+    agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
+  })
+  const projectScopedWriter: ApiKeyAccess = { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false }
+
+  // Viewers omit Settings write rows, read Open labels, and receive read-only agent prompts.
+  renderTracker({ setup: scanOnly, account: { name: 'Viewer', role: 'viewer' } })
+  await findRow('AI Visibility')
+  expect(screen.queryByRole('link', { name: /Scheduled checks/ })).toBeNull()
+  expect(screen.queryByRole('link', { name: /Notifications/ })).toBeNull()
+  expect(screen.getByRole('link', { name: 'Open Server traffic' })).toBeTruthy()
+  expect(screen.getByText(`Use cnry to summarize ${PROJECT} AI Visibility stats and recent runs.`)).toBeTruthy()
+
+  // Fully managed primary tracks hide Scheduled checks for a non-admin writer,
+  // while an administrator keeps it preselected to site-audit.
+  cleanup()
+  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['answer-visibility', 'site-audit'] } }
+  renderTracker({ setup: scanOnly, apiKey: projectScopedWriter })
+  await findRow('AI Visibility')
+  expect(screen.queryByRole('link', { name: /Scheduled checks/ })).toBeNull()
+  expect(screen.getByRole('link', { name: /Notifications/ })).toBeTruthy()
+
+  cleanup()
+  renderTracker({ setup: scanOnly, account: { name: 'Admin', role: 'admin' } })
+  await findRow('AI Visibility')
+  expect(screen.getByRole('link', { name: /Scheduled checks/ }).getAttribute('href')).toBe('/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs')
+
+  // When only site-audit is managed, a non-admin writer keeps Scheduled checks
+  // without preselecting the read-only managed site-audit schedule.
+  cleanup()
+  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
+  renderTracker({ setup: scanOnly, apiKey: projectScopedWriter })
+  await findRow('AI Visibility')
+  expect(screen.getByRole('link', { name: /Scheduled checks/ }).getAttribute('href')).toBe('/projects/$projectName/settings#scheduled-runs')
 })
 
 test('a complete setup still shows the next steps when an older server reports no first result time', async () => {
@@ -360,28 +436,36 @@ test('a legacy setup read without firstResultAt still shows the next steps once 
   expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
 })
 
-test('clicking Open project after a first result records the finish step once', async () => {
+test('clicking Open project or row result links after a first result records finish actions once', async () => {
   const { requests } = renderTracker({
     setup: setupRead({
+      complete: true,
       agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
+      aiVisibility: {
+        state: 'completed', runId: 'run-ai', finishedAt: '2026-11-10T04:04:00.000Z', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'],
+        result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null },
+      },
     }),
   })
 
   await findRow('AI Visibility')
-  const open = screen.getByRole('link', { name: 'Open project' })
-  fireEvent.click(open)
-  await waitFor(() => expect(telemetry(requests).some(event => event.event === 'onboarding.step_completed')).toBe(true))
-  fireEvent.click(open)
+  fireEvent.click(screen.getByRole('link', { name: 'Open Agent Readiness' }))
+  fireEvent.click(screen.getByRole('link', { name: 'Open AI Visibility' }))
+  // Header Open project shares the open_project nextAction and dedupes with Open AI Visibility.
+  fireEvent.click(screen.getByRole('link', { name: 'Open project' }))
+  await waitFor(() => expect(telemetry(requests).filter(event => event.event === 'onboarding.step_completed')).toHaveLength(2))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   const completed = telemetry(requests).filter(event => event.event === 'onboarding.step_completed')
-  expect(completed).toHaveLength(1)
-  expect(completed[0]).toMatchObject({
-    event: 'onboarding.step_completed',
-    step: 'finish',
-    method: 'manual',
-    nextAction: 'open_project',
-    surface: 'platform',
-  })
+  expect(completed).toHaveLength(2)
+  expect(completed.map(event => event.nextAction)).toEqual(['review_page_health', 'open_project'])
+  for (const event of completed) {
+    expect(event).toMatchObject({
+      event: 'onboarding.step_completed',
+      step: 'finish',
+      method: 'manual',
+      surface: 'platform',
+    })
+  }
 })
 
 test('clicking Open project before any result records no finish telemetry', async () => {
@@ -462,7 +546,7 @@ test('a failed check says what to do engine by engine, with each engine\'s own m
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run check again'])
 })
 
-test('a failed check with an unclassified engine error says what to read and keeps the raw message one step away', async () => {
+test('a failed check with an unclassified engine error shows guidance and keeps the engine message open', async () => {
   const message = 'Something odd happened upstream'
   renderTracker({
     setup: setupRead({
@@ -475,9 +559,9 @@ test('a failed check with an unclassified engine error says what to read and kee
   })
 
   const ai = await findRow('AI Visibility')
-  const remedy = within(ai).getByText('Gemini returned an error Canonry could not classify. Read the engine message for details, or try another engine.')
+  const remedy = within(ai).getByText('Gemini returned an unexpected error. Check the engine message for details, or try another engine.')
   const details = remedy.parentElement!.querySelector('details')!
-  expect(details.open).toBe(false)
+  expect(details.open).toBe(true)
   expect(within(details).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
   const raw = within(details).getByText(`Gemini: ${message}`)
   expect(raw.closest('details')).toBe(details)

@@ -37,11 +37,17 @@ export interface ReleaseNotes {
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
     version: '7.202.0',
-    highlights: ({ canWrite }) => [
+    highlights: ({ canWrite, whatsNewOnly }) => [
       {
         title: 'Next steps after your first result',
         text: 'Your setup page now suggests what to do once either the Agent Readiness audit scan or the first AI Visibility check has a result.',
-        bullets: ['Schedule recurring checks', 'Connect Search Console or Google Analytics', 'Set up your agent'],
+        bullets: [
+          whatsNewOnly ? 'Set up your agent' : 'Start with local agent workflows, plugins, or MCP',
+          canWrite
+            ? 'Connect Server traffic, Search Console, or Google Analytics'
+            : 'Open Server traffic, Search Console, or Google Analytics',
+          ...(canWrite ? ['Schedule recurring checks'] : []),
+        ],
       },
       ...(canWrite ? [{
         title: 'Schedule Agent Readiness audit scans',

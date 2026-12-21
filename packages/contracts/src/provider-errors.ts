@@ -151,7 +151,7 @@ export function providerFailureRemedy(code: ProviderErrorCode | null | undefined
     case ProviderErrorCodes.TIMEOUT:
       return `Canonry could not reach ${engine}. Check the network and the engine's endpoint, then run the check again.`
     case ProviderErrorCodes.UNKNOWN:
-      return `${engine} returned an error Canonry could not classify. Read the engine message for details, or try another engine.`
+      return `${engine} returned an unexpected error. Check the engine message for details, or try another engine.`
     case ProviderErrorCodes.PARSE_ERROR:
     case null:
     case undefined:

@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, test } from 'vitest'
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { NOTIFICATION_EVENT_DESCRIPTIONS, notificationEventSchema } from '@canonry/canonry-contracts'
 
@@ -54,4 +54,29 @@ test('the webhook form offers every event the server accepts, with both AI visib
   // The stored webhook lists its events by label.
   expect(await screen.findByText('Mention lost')).toBeTruthy()
   expect(screen.getByText('Negative review')).toBeTruthy()
+})
+
+test('anchors the notifications section for the NextSteps link and stays safe without scrollIntoView', async () => {
+  const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  onTestFinished(() => {
+    if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    window.history.replaceState(null, '', originalUrl)
+  })
+  serve()
+
+  // Missing scrollIntoView (standard jsdom) must not throw when arriving on #notifications.
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: undefined })
+  window.history.replaceState(null, '', '/settings#notifications')
+  render(<NotificationsSection projectName="acme" />)
+  const section = document.getElementById('notifications')
+  expect(section?.tagName).toBe('SECTION')
+  expect(section?.classList.contains('scroll-mt-24')).toBe(true)
+
+  cleanup()
+  const scrollIntoView = vi.fn()
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+  render(<NotificationsSection projectName="acme" />)
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
 })

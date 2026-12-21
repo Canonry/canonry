@@ -5,6 +5,7 @@ import { getApiV1ProjectsByNameSchedulesOptions, getApiV1ProjectsByNameSchedules
 
 import { Button } from '../ui/button.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
+import { useHashAnchorScroll } from '../../hooks/use-hash-anchor-scroll.js'
 import { formatHour, buildPreset, parsePreset, scheduleLabel } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
@@ -62,17 +63,29 @@ function calendarRecurrenceLabel(recurrence: CalendarRecurrence, timezone: strin
   return `Every ${recurrence.everyDays} days starting ${startDate} at ${time} · ${tzShort}`
 }
 
-export function ScheduleSection({ projectName }: { projectName: string }) {
-  const [kind, setKind] = useState<EditableScheduleKind>(SchedulableRunKinds['answer-visibility'])
+function initialScheduleKind(requestedKind?: 'answer-visibility' | 'site-audit'): EditableScheduleKind {
+  if (requestedKind === SchedulableRunKinds['site-audit']) return SchedulableRunKinds['site-audit']
+  if (requestedKind === SchedulableRunKinds['answer-visibility']) return SchedulableRunKinds['answer-visibility']
+  if (typeof window === 'undefined') return SchedulableRunKinds['answer-visibility']
+  const requested = new URLSearchParams(window.location.search).get('scheduleKind')
+  if (requested === SchedulableRunKinds['site-audit']) return SchedulableRunKinds['site-audit']
+  return SchedulableRunKinds['answer-visibility']
+}
+
+export function ScheduleSection({
+  projectName,
+  initialKind,
+}: {
+  projectName: string
+  initialKind?: 'answer-visibility' | 'site-audit'
+}) {
+  const [kind, setKind] = useState<EditableScheduleKind>(() => initialScheduleKind(initialKind))
   const id = useId()
   useEffect(() => {
-    if (window.location.hash !== '#scheduled-runs') return
-    const scroll = () => document.getElementById('scheduled-runs')?.scrollIntoView({ block: 'start' })
-    scroll()
-    // Sections above (answer engines) may still be loading; re-anchor once their layout settles.
-    const timer = window.setTimeout(scroll, 350)
-    return () => window.clearTimeout(timer)
-  }, [])
+    if (initialKind === undefined) return
+    setKind(initialScheduleKind(initialKind))
+  }, [initialKind])
+  useHashAnchorScroll('scheduled-runs')
   return (
     <section id="scheduled-runs" className="page-section-divider scroll-mt-24">
       <div className="section-head section-head-inline">
@@ -101,6 +114,11 @@ function scheduleKindLabel(kind: EditableScheduleKind): string {
   return kind === SchedulableRunKinds['data-refresh'] ? 'Combined data refresh' : formatTrackedRunKind(kind)
 }
 
+/** Managed sweeps stay read-only for everyone; managed audit scans stay editable for administrators. */
+export function isManagedScheduleReadOnly(managed: boolean, isSiteAudit: boolean, isAdmin: boolean): boolean {
+  return managed && !(isSiteAudit && isAdmin)
+}
+
 function ScheduleEditor({ projectName, kind }: {
   projectName: string
   kind: EditableScheduleKind
@@ -108,14 +126,12 @@ function ScheduleEditor({ projectName, kind }: {
   const id = useId()
   const { canWrite, isAdmin } = useAccount()
   const managed = isDashboardManagedRunKind(kind)
-  // Managed answer-visibility sweeps stay read-only for everyone; managed site-audit
-  // keeps next-scan settings for administrators (viewers read the team copy).
-  const canManageSchedule = canWrite && !isEmbed() && !isPublicDemo()
-    && (!managed || (kind === SchedulableRunKinds['site-audit'] && isAdmin))
+  const managedReadOnly = isManagedScheduleReadOnly(managed, kind === SchedulableRunKinds['site-audit'], isAdmin)
+  const canManageSchedule = canWrite && !isEmbed() && !isPublicDemo() && !managedReadOnly
   const emptyMessage = kind === SchedulableRunKinds['answer-visibility']
-    ? managed ? MANAGED_SWEEPS_COPY : 'No schedule configured. Set one to automatically trigger AI Visibility checks.'
+    ? managedReadOnly ? MANAGED_SWEEPS_COPY : 'No schedule configured. Set one to automatically trigger AI Visibility checks.'
     : kind === SchedulableRunKinds['site-audit']
-      ? managed ? MANAGED_SCANS_COPY : 'No schedule configured. Set one to automatically re-run the Agent Readiness audit scan.'
+      ? managedReadOnly ? MANAGED_SCANS_COPY : 'No schedule configured. Set one to automatically re-run the Agent Readiness audit scan.'
       : 'No schedule configured.'
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
@@ -366,7 +382,7 @@ function ScheduleEditor({ projectName, kind }: {
 
   const details = (
     <div className="min-w-0 basis-full">
-      {kind !== SchedulableRunKinds['answer-visibility'] && <p className="supporting-copy mb-3">{kind === SchedulableRunKinds['site-audit']
+      {kind !== SchedulableRunKinds['answer-visibility'] && !(kind === SchedulableRunKinds['site-audit'] && managedReadOnly) && <p className="supporting-copy mb-3">{kind === SchedulableRunKinds['site-audit']
         ? 'An active schedule re-runs the Agent Readiness audit scan for this project.'
         : kind === SchedulableRunKinds['data-refresh']
           ? 'Refreshes connected integrations. New individual schedules take over their jobs while active.'
@@ -403,8 +419,8 @@ function ScheduleEditor({ projectName, kind }: {
         <div>
           <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
             <div className="space-y-1">
-              {managed && kind === SchedulableRunKinds['answer-visibility'] && <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
-              {managed && kind === SchedulableRunKinds['site-audit'] && <p className="text-copy-14 text-secondary">{MANAGED_SCANS_COPY}</p>}
+              {managedReadOnly && kind === SchedulableRunKinds['answer-visibility'] && <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
+              {managedReadOnly && kind === SchedulableRunKinds['site-audit'] && <p className="text-copy-14 text-secondary">{MANAGED_SCANS_COPY}</p>}
               <p className="text-copy-14-strong text-strong">{schedule.recurrence
                 ? calendarRecurrenceLabel(schedule.recurrence, schedule.timezone)
                 : scheduleLabel(schedule.preset ?? null, schedule.cronExpr, schedule.timezone)}</p>

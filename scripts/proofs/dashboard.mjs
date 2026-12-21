@@ -116,6 +116,19 @@ export const dashboardRules = [
   rule(setup, 'needsStart(state)', [
     'outcome === (state === "cancelled" || state === "not_started" || state === "failed")',
   ], { ...setupState, id: 'setupTrackNeedsStart' }),
+  rule(setup, 'canScheduleInSetup(canWrite, visibilityManaged, scanManaged, isAdmin)', [
+    'outcome === (canWrite && (!visibilityManaged || !(scanManaged && !isAdmin)))',
+  ]),
+  rule(setup, 'setupScheduleKind(scanHasResult, aiHasResult, visibilityManaged, scanManaged, isAdmin)', [
+    '(outcome === "site-audit") === (!(scanManaged && !isAdmin) && ((scanHasResult && !aiHasResult) || visibilityManaged))',
+    'outcome === "site-audit" || outcome === undefined',
+  ], { output: 'string | undefined' }),
+  rule('components/shared/NextSteps.tsx', 'inlineLocalAgentAllowed(inlineAgent, showLocalAgentSetup, isLoopback, embed, demo)', [
+    'outcome === (inlineAgent && showLocalAgentSetup && isLoopback && !embed && !demo)',
+  ]),
+  rule('components/project/ScheduleSection.tsx', 'isManagedScheduleReadOnly(managed, isSiteAudit, isAdmin)', [
+    'outcome === (managed && !(isSiteAudit && isAdmin))',
+  ]),
   rule('components/setup/SetupTracker.tsx', 'setupRowMark(state)', [
     'state === "partial" || state === "completed" ? outcome === "done" : true',
     'state === "queued" || state === "running" ? outcome === "active" : true',

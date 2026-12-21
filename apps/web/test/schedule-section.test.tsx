@@ -1,5 +1,5 @@
 import { MANAGED_SCANS_COPY, MANAGED_SWEEPS_COPY } from '../src/components/project/ManagedSweepStatus.js'
-import { scheduleUpsertRequestSchema } from '@canonry/canonry-contracts'
+import { scheduleUpsertRequestSchema, WILDCARD_SCOPE } from '@canonry/canonry-contracts'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
@@ -751,18 +751,23 @@ test('anchors the scheduled runs section for the NextSteps link', async () => {
     else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     window.history.replaceState(null, '', originalUrl)
   })
-  window.history.replaceState(null, '', '/settings#scheduled-runs')
+  window.history.replaceState(null, '', '/settings?scheduleKind=site-audit#scheduled-runs')
   const restore = mockFetch(() => jsonResponse([]))
   onTestFinished(restore)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
-  render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
+  const { rerender } = render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
 
   const section = document.getElementById('scheduled-runs')
   expect(section?.tagName).toBe('SECTION')
   expect(section?.classList.contains('scroll-mt-24')).toBe(true)
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
-  expect(await screen.findByText(/No schedule configured/)).toBeTruthy()
+  expect((screen.getByLabelText('Scheduled job') as HTMLSelectElement).value).toBe('site-audit')
+  expect(await screen.findByText(/automatically re-run the Agent Readiness audit scan/)).toBeTruthy()
+
+  // Router-driven initialKind updates sync the selector in place.
+  rerender(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" initialKind="answer-visibility" /></QueryClientProvider>)
+  expect((screen.getByLabelText('Scheduled job') as HTMLSelectElement).value).toBe('answer-visibility')
 })
 
 test('schedules the Agent Readiness audit scan with its own copy', async () => {
@@ -801,20 +806,26 @@ test('schedules the Agent Readiness audit scan with its own copy', async () => {
   expect(scheduleUpsertRequestSchema.safeParse(writes[0]).success).toBe(true)
 })
 
-test('a managed Agent Readiness schedule stays read-only for viewers and says who runs it', async () => {
+test('a managed Agent Readiness schedule stays read-only for non-admins and says who runs it', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
   onTestFinished(mockFetch(() => jsonResponse([])))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
+  // A project-scoped write key has canWrite=true and isAdmin=false, proving the
+  // managedReadOnly gate independently of canWrite.
   render(
     <QueryClientProvider client={client}>
-      <AccountProvider account={{ name: 'Viewer', role: 'viewer' }}>
+      <AccountProvider
+        account={null}
+        apiKey={{ id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false }}
+      >
         <ScheduleSection projectName="citypoint" />
       </AccountProvider>
     </QueryClientProvider>,
   )
   fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: 'site-audit' } })
   expect(await screen.findByText(MANAGED_SCANS_COPY)).toBeTruthy()
+  expect(screen.queryByText('An active schedule re-runs the Agent Readiness audit scan for this project.')).toBeNull()
   expect(screen.queryByRole('button', { name: /Set schedule|Edit schedule|Pause|Resume|Remove|Save schedule/ })).toBeNull()
 })
 
@@ -825,6 +836,7 @@ test('a managed Agent Readiness schedule keeps next-scan settings for administra
   onTestFinished(() => client.clear())
   render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
   fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: 'site-audit' } })
-  expect(await screen.findByText(MANAGED_SCANS_COPY)).toBeTruthy()
+  expect(await screen.findByText('No schedule configured. Set one to automatically re-run the Agent Readiness audit scan.')).toBeTruthy()
+  expect(screen.queryByText(MANAGED_SCANS_COPY)).toBeNull()
   expect(screen.getByRole('button', { name: '+ Set schedule' })).toBeTruthy()
 })

@@ -1,5 +1,5 @@
 {
-  "proofs": {"rules": 311, "lemmas": 168},
+  "proofs": {"rules": 315, "lemmas": 168},
   "projects": {
     "api": {"files": 3, "tests": 14, "isolatedFiles": 0, "cpuSeconds": 3.99},
     "api-client-generated": {"files": 1, "tests": 9, "isolatedFiles": 0, "cpuSeconds": 0.06},
@@ -46,7 +46,7 @@
     "provider-openai": {"files": 5, "tests": 22, "isolatedFiles": 0, "cpuSeconds": 2.11},
     "provider-openrouter": {"files": 1, "tests": 12, "isolatedFiles": 1, "cpuSeconds": 0.41},
     "provider-perplexity": {"files": 4, "tests": 50, "isolatedFiles": 0, "cpuSeconds": 1.83},
-    "web (dom)": {"files": 155, "tests": 2416, "isolatedFiles": 155, "cpuSeconds": 107.95},
+    "web (dom)": {"files": 155, "tests": 2424, "isolatedFiles": 155, "cpuSeconds": 107.95},
     "web (native)": {"files": 2, "tests": 2, "isolatedFiles": 0, "cpuSeconds": 2.37},
     "web (node)": {"files": 37, "tests": 281, "isolatedFiles": 0, "cpuSeconds": 4.60}
   },

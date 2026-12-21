@@ -6,7 +6,7 @@ import { getPublicBase, isEmbed, isLoopbackHostname, isPublicDemo, shouldShowDas
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useHealth } from '../queries/use-health.js'
-import { agentSetupRequest } from '../lib/agent-setup-request.js'
+import { agentSetupRequest, LOCAL_MCP_COMMAND, LOCAL_PLUGIN_COMMANDS } from '../lib/agent-setup-request.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { trackUiAction } from '../lib/ui-telemetry.js'
 import { Button } from '../components/ui/button.js'
@@ -28,13 +28,6 @@ const HOSTED_REQUIREMENTS: Record<HostedMcpUnavailableReason, string> = {
   [HostedMcpUnavailableReasons['account-required']]: 'Create a named Canonry account on this instance’s server with canonry user create. A shared dashboard password does not provide an OAuth account.',
   [HostedMcpUnavailableReasons['transport-unavailable']]: 'Restore the instance’s HTTP MCP service before connecting a hosted client.',
 }
-
-/** The plugin commands as the README's Quick start lists them; a test keeps the two equal. */
-const LOCAL_PLUGIN_COMMANDS = [
-  { client: 'Claude Code', command: 'claude plugin marketplace add Canonry/canonry\nclaude plugin install canonry@canonry' },
-  { client: 'Codex', command: 'codex plugin marketplace add Canonry/canonry\ncodex plugin add canonry@canonry' },
-] as const
-const LOCAL_MCP_COMMAND = 'canonry-mcp'
 
 function CopyText({ label, value, showText = false, secondary = false, action = 'agent_setup.copy' }: { label: string; value: string; showText?: boolean; secondary?: boolean; action?: UiAction }) {
   const id = useId()

@@ -10,7 +10,7 @@ import type { ProjectPageTab } from '../pages/ProjectPage.js'
 import { projectSections } from './sections.js'
 import { RUNS_STALE_MS } from '../queries/query-client.js'
 import { getApiV1ProjectsQueryKey, getApiV1ProjectsOptions, getApiV1RunsOptions } from '@canonry/canonry-api-client/react-query'
-import { cloudRunTrafficSetupSchema, seoTrendDaysSchema, seoTrendKeywordSchema, seoTrendMetricSchema, type CloudRunTrafficSetup, type SeoTrendDays, type SeoTrendMetric } from '@canonry/canonry-contracts'
+import { cloudRunTrafficSetupSchema, SchedulableRunKinds, seoTrendDaysSchema, seoTrendKeywordSchema, seoTrendMetricSchema, type CloudRunTrafficSetup, type SeoTrendDays, type SeoTrendMetric } from '@canonry/canonry-contracts'
 
 // TanStack waits for the matched component's import as part of router.load().
 const LazyOverviewPage = lazyRouteComponent(() => import('../pages/OverviewPage.js'), 'OverviewPage')
@@ -97,6 +97,8 @@ type SearchParams = {
   project?: string
   /** The setup tracker row a link opens. Holds which row is open, never progress. */
   track?: 'agent-readiness' | 'ai-visibility'
+  /** Schedule kind to preselect when deep-linking into Settings' Scheduled runs section. */
+  scheduleKind?: 'answer-visibility' | 'site-audit'
   /**
    * Advanced-measurement view state, in the URL so a market is a place you can
    * link, bookmark, and reload. `all` (the default) is omitted rather than
@@ -170,6 +172,9 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     setupProject: typeof search.setupProject === 'string' ? search.setupProject : undefined,
     project: typeof search.project === 'string' && search.project ? search.project : undefined,
     track: search.track === 'agent-readiness' || search.track === 'ai-visibility' ? search.track : undefined,
+    scheduleKind: search.scheduleKind === SchedulableRunKinds['answer-visibility'] || search.scheduleKind === SchedulableRunKinds['site-audit']
+      ? search.scheduleKind
+      : undefined,
     scope: typeof search.scope === 'string' ? search.scope : undefined,
     class: typeof search.class === 'string' ? search.class : undefined,
     ...Object.fromEntries([

@@ -951,7 +951,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
         <Link
           key={item.key}
           to={item.href}
-          search={previous => ({ ...previous, onboarding: undefined })}
+          search={previous => ({ ...previous, onboarding: undefined, scheduleKind: undefined })}
           // AI Visibility is the project root, the parent of every other
           // section. The router's default prefix match would mark it current
           // on every section too, so only an exact match counts; `activeTab`
@@ -968,7 +968,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
         {settingsItem && !settingsInMore && (
           <Link
             to={settingsItem.href}
-            search={previous => ({ ...previous, onboarding: undefined })}
+            search={previous => ({ ...previous, onboarding: undefined, scheduleKind: undefined })}
             className={`project-subnav-link ${activeTab === 'settings' ? 'project-subnav-link-active' : ''}`}
             aria-current={activeTab === 'settings' ? 'page' : undefined}
           >
@@ -1085,7 +1085,7 @@ function ProjectSubnavMore({ items, activeTab }: { items: ProjectTabItem[]; acti
               {item.key === 'settings' && index > 0 && <hr className="my-1 border-default" />}
               <Link
                 to={item.href}
-                search={previous => ({ ...previous, onboarding: undefined })}
+                search={previous => ({ ...previous, onboarding: undefined, scheduleKind: undefined })}
                 activeOptions={{ exact: true }}
                 aria-current={item === currentItem ? 'page' : undefined}
                 role="menuitem"
@@ -1184,6 +1184,7 @@ function ProjectPageContent({
     manageQueries?: boolean
     runId?: string
     siteHealthRunId?: string
+    scheduleKind?: 'answer-visibility' | 'site-audit'
     scope?: string
     class?: string
   }
@@ -2707,8 +2708,8 @@ function ProjectPageContent({
               )}
             </section>
           ) : null}
-          <ScheduleSection projectName={model.project.name} />
-          <NotificationsSection projectName={model.project.name} />
+          <ScheduleSection key={model.project.id} projectName={model.project.name} initialKind={projectSearchParams.scheduleKind} />
+          <NotificationsSection key={model.project.id} projectName={model.project.name} />
           {/* Deleting the project lives here, at the far end of Settings, rather
               than as an icon in the page header where it sat one misclick from
               "Run AI Visibility check". It destroys every query, run and snapshot, and a

@@ -5,8 +5,10 @@ import { ArrowRight } from 'lucide-react'
 import {
   AiVisibilitySetupBlockers,
   ONBOARDING_FLOW_VERSION,
+  ProviderErrorCodes,
   RunKinds,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
+  SchedulableRunKinds,
   SetupTrackStates,
   bucketOnboardingCount,
   describeError,
@@ -19,6 +21,7 @@ import {
   type AgentReadinessSetupTrack,
   type AiVisibilitySetupBlocker,
   type AiVisibilitySetupTrack,
+  type OnboardingNextAction,
   type ProjectSetupDto,
   type RunKind,
   type SetupTrackState,
@@ -33,7 +36,7 @@ import {
   postApiV1RunsByIdCancelMutation,
 } from '@canonry/canonry-api-client/react-query'
 
-import { heyClient } from '../api.js'
+import { heyClient, isDashboardManagedRunKind } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
@@ -63,6 +66,34 @@ function isActive(state: SetupTrackState): boolean {
 /** A row whose next step starts something: never run, cancelled, or failed. */
 function needsStart(state: SetupTrackState): boolean {
   return state === SetupTrackStates.not_started || state === SetupTrackStates.cancelled || state === SetupTrackStates.failed
+}
+
+/** True when this account can schedule at least one primary setup track in Settings. */
+export function canScheduleInSetup(
+  canWrite: boolean,
+  visibilityManaged: boolean,
+  scanManaged: boolean,
+  isAdmin: boolean,
+): boolean {
+  return canWrite && (!visibilityManaged || !(scanManaged && !isAdmin))
+}
+
+/**
+ * Which schedule kind the setup tracker preselects in Settings. Never
+ * preselects `site-audit` when that scan schedule is managed and read-only for
+ * the current account.
+ */
+export function setupScheduleKind(
+  scanHasResult: boolean,
+  aiHasResult: boolean,
+  visibilityManaged: boolean,
+  scanManaged: boolean,
+  isAdmin: boolean,
+): 'site-audit' | undefined {
+  if (scanManaged && !isAdmin) return undefined
+  return (scanHasResult && !aiHasResult) || visibilityManaged
+    ? SchedulableRunKinds['site-audit']
+    : undefined
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -183,6 +214,25 @@ export function ProjectSetupTracker({
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
   // Older servers omit firstResultAt; complete alone still means a result exists.
   const hasFirstResult = setup.complete || (setup.firstResultAt ?? null) !== null
+  const scanHasResult = scan.state === SetupTrackStates.completed || scan.state === SetupTrackStates.partial
+  const aiHasResult = ai.baselineRunId !== null
+    || ai.state === SetupTrackStates.completed
+    || ai.state === SetupTrackStates.partial
+  const visibilityManaged = isDashboardManagedRunKind(SchedulableRunKinds['answer-visibility'])
+  const scanManaged = isDashboardManagedRunKind(SchedulableRunKinds['site-audit'])
+  const canSchedule = canScheduleInSetup(canWrite, visibilityManaged, scanManaged, isAdmin)
+  const scheduleKind = setupScheduleKind(scanHasResult, aiHasResult, visibilityManaged, scanManaged, isAdmin)
+  const reportFinishAction = (nextAction: OnboardingNextAction) => {
+    if (!hasFirstResult) return
+    emitFinish({
+      flowVersion: ONBOARDING_FLOW_VERSION,
+      onboardingSessionId: finishSession,
+      event: 'onboarding.step_completed',
+      step: 'finish',
+      method: 'manual',
+      nextAction,
+    }, `onboarding.step_completed:finish:${nextAction}`)
+  }
   // One primary per view: the open panel owns it; otherwise the first row, in
   // order, whose next step starts something.
   const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite
@@ -204,17 +254,7 @@ export function ProjectSetupTracker({
           <Link
             to="/projects/$projectName"
             params={{ projectName }}
-            onClick={() => {
-              if (!hasFirstResult) return
-              emitFinish({
-                flowVersion: ONBOARDING_FLOW_VERSION,
-                onboardingSessionId: finishSession,
-                event: 'onboarding.step_completed',
-                step: 'finish',
-                method: 'manual',
-                nextAction: 'open_project',
-              }, 'onboarding.step_completed:finish:open_project')
-            }}
+            onClick={() => reportFinishAction('open_project')}
           >
             Open project
             {setup.complete ? null : <ArrowRight className="size-4" aria-hidden="true" />}
@@ -250,6 +290,7 @@ export function ProjectSetupTracker({
             await refreshSetup()
           }}
           onCancelled={refreshSetup}
+          onOpenResult={() => reportFinishAction('review_page_health')}
         />
         <AiVisibilityRow
           projectName={projectName}
@@ -267,6 +308,7 @@ export function ProjectSetupTracker({
             void refreshSetup()
           }}
           onCancelled={refreshSetup}
+          onOpenResult={() => reportFinishAction('open_project')}
           primary={primaryRow === 'ai-visibility'}
           canWrite={canWrite}
           isAdmin={isAdmin}
@@ -276,7 +318,17 @@ export function ProjectSetupTracker({
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {hasFirstResult ? <NextSteps projectName={projectName} onboardingSurface="platform" /> : null}
+      {hasFirstResult ? (
+        <NextSteps
+          projectName={projectName}
+          onboardingSurface="platform"
+          scheduleKind={scheduleKind}
+          canWrite={canWrite}
+          canSchedule={canSchedule}
+          inlineAgent
+          aiHasResult={aiHasResult}
+        />
+      ) : null}
     </div>
   )
 }
@@ -556,6 +608,7 @@ function AgentReadinessRow({
   canWrite,
   onStarted,
   onCancelled,
+  onOpenResult,
 }: {
   projectName: string
   projectId: string | null
@@ -565,6 +618,7 @@ function AgentReadinessRow({
   canWrite: boolean
   onStarted: (runId: string) => Promise<void>
   onCancelled: () => Promise<unknown>
+  onOpenResult: () => void
 }) {
   const siteAudit = useTriggerSiteAudit()
   const { onboardingSessionId, emit } = useOnboardingTelemetry('platform')
@@ -702,7 +756,12 @@ function AgentReadinessRow({
       ) : <p className="text-copy-14 text-secondary">The scan finished.</p>
       action = (
         <Button asChild variant="ghost">
-          <Link to="/projects/$projectName/agent-readiness" params={{ projectName }} search={{ siteHealthRunId: track.runId ?? undefined }}>
+          <Link
+            to="/projects/$projectName/agent-readiness"
+            params={{ projectName }}
+            search={{ siteHealthRunId: track.runId ?? undefined }}
+            onClick={onOpenResult}
+          >
             Open Agent Readiness
             <ArrowRight className="size-4" aria-hidden="true" />
           </Link>
@@ -794,6 +853,7 @@ function AiVisibilityRow({
   onClosePanel,
   onLaunched,
   onCancelled,
+  onOpenResult,
   starting,
   primary,
   canWrite,
@@ -808,6 +868,7 @@ function AiVisibilityRow({
   onClosePanel: () => void
   onLaunched: (runId: string) => void
   onCancelled: () => Promise<unknown>
+  onOpenResult: () => void
   /** A check queued here that the setup read does not list yet. */
   starting: boolean
   primary: boolean
@@ -921,7 +982,7 @@ function AiVisibilityRow({
       ) : null
       action = (
         <Button asChild variant="ghost">
-          <Link to="/projects/$projectName" params={{ projectName }}>
+          <Link to="/projects/$projectName" params={{ projectName }} onClick={onOpenResult}>
             Open AI Visibility
             <ArrowRight className="size-4" aria-hidden="true" />
           </Link>
@@ -940,12 +1001,13 @@ function AiVisibilityRow({
             const name = providerDisplayName(engine.provider)
             // The account belongs to the connection: a routed model's credit is OpenRouter's.
             const remedy = providerFailureRemedy(engine.code, providerDisplayName(providerConnectionName(engine.provider)))
+            const showMessageOpen = engine.code === ProviderErrorCodes.UNKNOWN
             return (
               <div key={engine.provider} className="rounded-md border border-caution px-3 py-2">
                 {remedy ? (
                   <>
                     <p className="text-copy-14 text-primary">{remedy}</p>
-                    <details className="mt-1">
+                    <details open={showMessageOpen || undefined} className="mt-1">
                       <summary className="cursor-pointer text-label-13 text-secondary">Engine message</summary>
                       <p className="mt-1 break-words text-copy-13 text-secondary">{name}: {engine.message}</p>
                     </details>
@@ -965,7 +1027,7 @@ function AiVisibilityRow({
       if (canWrite) {
         action = (
           <>
-            {isAdmin ? <Button type="button" variant="ghost" onClick={() => onOpenPanel('engine')}>Change AI engines</Button> : null}
+            {isAdmin ? <Button type="button" variant="outline" onClick={() => onOpenPanel('engine')}>Change AI engines</Button> : null}
             <Button type="button" variant={variant} onClick={() => onOpenPanel('first-check')}>Run check again</Button>
           </>
         )

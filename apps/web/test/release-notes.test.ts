@@ -21,9 +21,9 @@ it('omits feedback when disabled or read-only while allowing hosted operators to
 })
 
 it('keeps commands off hosted dashboards and restricts write-only notes to authorized readers', () => {
-  const hosted = availableReleaseNotes('7.200.0', { ...operator, whatsNewOnly: true })
-  const viewer = versions('7.200.0', { ...operator, canWrite: false })
-  const local = availableReleaseNotes('7.200.0', operator)
+  const hosted = availableReleaseNotes('7.202.0', { ...operator, whatsNewOnly: true })
+  const viewer = versions('7.202.0', { ...operator, canWrite: false })
+  const local = availableReleaseNotes('7.202.0', operator)
   expect(hosted.flatMap(note => note.highlights).filter(item => item.command)).toEqual([])
   // Hosted readers have no CLI, so the prose cannot send them to one either.
   const prose = (notes: typeof hosted) => notes.flatMap(note => note.highlights).flatMap(item => [item.text, ...(item.bullets ?? [])])
@@ -38,12 +38,29 @@ it('keeps commands off hosted dashboards and restricts write-only notes to autho
     expect(hosted.some(note => note.version === version), version).toBe(false)
     expect(viewer).not.toContain(version)
   }
-  const hostedViewer = availableReleaseNotes('7.200.0', { ...operator, whatsNewOnly: true, canWrite: false })
+  const hostedViewer = availableReleaseNotes('7.202.0', { ...operator, whatsNewOnly: true, canWrite: false })
   for (const version of ['7.147.0', '7.151.0', '7.158.0']) {
     expect(hosted.some(note => note.version === version), version).toBe(true)
     expect(hostedViewer.some(note => note.version === version), version).toBe(false)
     expect(viewer).not.toContain(version)
   }
+  // 7.202.0 adapts its next-steps bullets to hosted (no local plugins/MCP) and viewer (Open vs Connect, no scheduling).
+  expect(local.find(note => note.version === '7.202.0')?.highlights.map(h => h.title)).toEqual([
+    'Next steps after your first result',
+    'Schedule Agent Readiness audit scans',
+  ])
+  expect(hosted.find(note => note.version === '7.202.0')?.highlights[0]?.bullets).toEqual([
+    'Set up your agent',
+    'Connect Server traffic, Search Console, or Google Analytics',
+    'Schedule recurring checks',
+  ])
+  expect(hostedViewer.find(note => note.version === '7.202.0')?.highlights.map(h => h.title)).toEqual([
+    'Next steps after your first result',
+  ])
+  expect(hostedViewer.find(note => note.version === '7.202.0')?.highlights[0]?.bullets).toEqual([
+    'Set up your agent',
+    'Open Server traffic, Search Console, or Google Analytics',
+  ])
   // A read-only account can compare snapshots but must not get the publishing instruction.
   const webflow = (notes: typeof hosted) => notes.find(note => note.version === '7.140.0')?.highlights[0]?.bullets
   expect(webflow(hosted)).toEqual([expect.stringMatching(/compare|check/i), expect.stringMatching(/publish/i)])

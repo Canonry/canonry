@@ -1,4 +1,4 @@
-import { afterEach, expect, onTestFinished, test } from 'vitest'
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -8,14 +8,54 @@ import {
   RouterProvider,
 } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { ONBOARDING_FLOW_VERSION, onboardingTelemetryEventSchema, type OnboardingSurface } from '@canonry/canonry-contracts'
+import {
+  ONBOARDING_FLOW_VERSION,
+  onboardingTelemetryEventSchema,
+  uiTelemetryEventSchema,
+  type OnboardingSurface,
+  type UiTelemetryEvent,
+} from '@canonry/canonry-contracts'
 
 import { NextSteps } from '../src/components/shared/NextSteps.js'
+import { LOCAL_MCP_COMMAND, LOCAL_PLUGIN_COMMANDS } from '../src/lib/agent-setup-request.js'
+import { configureUiTelemetry, resetUiTelemetryForTests, setUiPageFromRoute } from '../src/lib/ui-telemetry.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
-afterEach(cleanup)
+const dashboardHost = vi.hoisted(() => ({ remote: false }))
+vi.mock('../src/api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api.js')>()
+  return { ...actual, isLoopbackHostname: (hostname: string) => !dashboardHost.remote && actual.isLoopbackHostname(hostname) }
+})
 
-async function renderNextSteps(projectName: string, onboardingSurface?: OnboardingSurface) {
+afterEach(() => {
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+  window.sessionStorage.clear()
+  resetUiTelemetryForTests()
+  dashboardHost.remote = false
+})
+
+function setClipboard(clipboard: { writeText: (text: string) => Promise<void> } | undefined) {
+  const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard })
+  onTestFinished(() => {
+    if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor)
+    else Reflect.deleteProperty(navigator, 'clipboard')
+  })
+}
+
+async function renderNextSteps(
+  projectName: string,
+  options?: OnboardingSurface | {
+    onboardingSurface?: OnboardingSurface
+    scheduleKind?: 'answer-visibility' | 'site-audit'
+    canWrite?: boolean
+    canSchedule?: boolean
+    inlineAgent?: boolean
+    aiHasResult?: boolean
+  },
+) {
+  const props = typeof options === 'string' ? { onboardingSurface: options } : (options ?? {})
   const requests: Array<{ path: string; method?: string; body?: RequestInit['body'] }> = []
   const restore = mockFetch(async (url, init) => {
     const path = pathOf(url)
@@ -28,7 +68,7 @@ async function renderNextSteps(projectName: string, onboardingSurface?: Onboardi
   const rootRoute = createRootRoute({
     component: () => (
       <>
-        <NextSteps projectName={projectName} onboardingSurface={onboardingSurface} />
+        <NextSteps projectName={projectName} {...props} />
         <Outlet />
       </>
     ),
@@ -36,6 +76,7 @@ async function renderNextSteps(projectName: string, onboardingSurface?: Onboardi
   const router = createRouter({
     routeTree: rootRoute.addChildren([
       createRoute({ getParentRoute: () => rootRoute, path: '/', component: () => null }),
+      createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/traffic', component: () => null }),
       createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/search-console', component: () => null }),
       createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/activity', component: () => null }),
       createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/settings', component: () => null }),
@@ -45,8 +86,8 @@ async function renderNextSteps(projectName: string, onboardingSurface?: Onboardi
     history: createMemoryHistory({ initialEntries: ['/'] }),
   })
   await router.load()
-  const { container } = render(<RouterProvider router={router} />)
-  return { container, requests }
+  const { container, unmount } = render(<RouterProvider router={router} />)
+  return { container, requests, unmount }
 }
 
 /** The action link's accessible name: its visible verb plus its sr-only row. */
@@ -65,27 +106,31 @@ test('each named action links to the encoded project or the shared agent setup p
   const { container } = await renderNextSteps('my project/v2')
   const links = [...container.querySelectorAll('a')]
   expect(links.map(link => link.getAttribute('href'))).toEqual([
-    '/projects/my%20project%2Fv2/settings#scheduled-runs',
     '/agent-setup',
+    '/projects/my%20project%2Fv2/traffic',
     '/projects/my%20project%2Fv2/search-console',
     '/projects/my%20project%2Fv2/activity',
-    '/projects/my%20project%2Fv2/settings',
+    '/projects/my%20project%2Fv2/settings#scheduled-runs',
+    '/projects/my%20project%2Fv2/settings#notifications',
     '/projects/my%20project%2Fv2/local',
   ])
   expect(links.every(link => !link.hasAttribute('target'))).toBe(true)
   const rows = [...container.querySelectorAll('li')]
-  expect(rows).toHaveLength(6)
-  expect(rows[0]?.textContent).toContain('Scheduled checks')
-  expect(rows[0]?.textContent).toContain('Re-run Agent Readiness and AI Visibility on a schedule instead of by hand.')
+  expect(rows).toHaveLength(7)
+  expect(rows[0]?.textContent).toContain('Your agent')
+  expect(rows[1]?.textContent).toContain('Server traffic')
+  expect(rows[1]?.textContent).toContain('See AI crawlers and fetches from Cloudflare, Vercel, Cloud Run, WordPress, or logs.')
+  expect(rows[4]?.textContent).toContain('Scheduled checks')
+  expect(rows[4]?.textContent).toContain('Re-run Agent Readiness and AI Visibility on a schedule instead of by hand.')
 
-  // Each action link carries its row name in sr-only text, so "Set up" is not
-  // one of three identical links when read out of context. Two rows share both
-  // the destination and the verb, which is exactly when this matters.
+  // Each action link carries its row name in sr-only text, so "Set up" and "Connect"
+  // stay unambiguous when read out of context.
   expect(linkNames(container)).toEqual([
-    'Set up Scheduled checks',
     'Set up Your agent',
+    'Connect Server traffic',
     'Connect Search Console',
     'Connect Google Analytics',
+    'Set up Scheduled checks',
     'Set up Notifications',
     'Open Local presence',
   ])
@@ -94,18 +139,47 @@ test('each named action links to the encoded project or the shared agent setup p
   expect(headings).toHaveLength(1)
   expect(headings[0]?.tagName).toBe('H2')
   expect(headings[0]?.textContent).toBe('What else this project can do')
+
+  // Viewers omit Settings write rows (which would land on "Project settings unavailable")
+  // and read Open instead of Connect on read-only tabs.
+  cleanup()
+  const viewer = await renderNextSteps('my project/v2', { canWrite: false })
+  expect(linkNames(viewer.container)).toEqual([
+    'Set up Your agent',
+    'Open Server traffic',
+    'Open Search Console',
+    'Open Google Analytics',
+    'Open Local presence',
+  ])
+
+  // Managed read-only scheduling hides Scheduled checks independently of Notifications.
+  cleanup()
+  const managedWriter = await renderNextSteps('my project/v2', { canWrite: true, canSchedule: false })
+  expect(linkNames(managedWriter.container)).toEqual([
+    'Set up Your agent',
+    'Connect Server traffic',
+    'Connect Search Console',
+    'Connect Google Analytics',
+    'Set up Notifications',
+    'Open Local presence',
+  ])
 })
 
-test('rendering reports the finish step once on the platform surface', async () => {
-  const { requests } = await renderNextSteps('my project/v2', 'platform')
-  await waitFor(() => expect(onboardingEvents(requests)).toHaveLength(1))
-  expect(onboardingEvents(requests)[0]).toMatchObject({
+test('rendering reports the finish step once per session on the platform surface', async () => {
+  const first = await renderNextSteps('my project/v2', 'platform')
+  await waitFor(() => expect(onboardingEvents(first.requests)).toHaveLength(1))
+  expect(onboardingEvents(first.requests)[0]).toMatchObject({
     event: 'onboarding.started',
     step: 'finish',
     resumed: false,
     surface: 'platform',
     flowVersion: ONBOARDING_FLOW_VERSION,
   })
+  // Remounting in the same browser session must not double-count finish starts.
+  first.unmount()
+  const second = await renderNextSteps('my project/v2', 'platform')
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(onboardingEvents(second.requests)).toEqual([])
 })
 
 test('each action reports the finish step once with its next action', async () => {
@@ -113,10 +187,11 @@ test('each action reports the finish step once with its next action', async () =
   await waitFor(() => expect(onboardingEvents(requests)).toHaveLength(1))
 
   const expectedActions: Array<[name: RegExp, nextAction: string]> = [
-    [/Scheduled checks/, 'set_schedule'],
     [/Your agent/, 'copy_agent_command'],
+    [/Server traffic/, 'connect_server_traffic'],
     [/Search Console/, 'connect_search_console'],
     [/Google Analytics/, 'connect_analytics'],
+    [/Scheduled checks/, 'set_schedule'],
     [/Notifications/, 'add_notification'],
     [/Local presence/, 'connect_business_profile'],
   ]
@@ -155,4 +230,91 @@ test('clicking the same action twice reports it once', async () => {
   const completed = onboardingEvents(requests).filter(event => event.event === 'onboarding.step_completed')
   expect(completed).toHaveLength(1)
   expect(completed[0]).toMatchObject({ nextAction: 'set_schedule' })
+})
+
+test('inline local agent panel leads with workflows, switches to plugins and MCP, copies with fallback, and dedupes telemetry', async () => {
+  const sentUi: UiTelemetryEvent[] = []
+  configureUiTelemetry({ send: async event => { sentUi.push(event); return { accepted: true } } })
+  setUiPageFromRoute('/setup')
+  const writeText = vi.fn<(text: string) => Promise<void>>()
+    .mockRejectedValueOnce(new Error('Permission denied'))
+    .mockResolvedValue(undefined)
+  setClipboard({ writeText })
+
+  const { container, requests } = await renderNextSteps('my project/v2', {
+    onboardingSurface: 'platform',
+    inlineAgent: true,
+  })
+  await waitFor(() => expect(onboardingEvents(requests)).toHaveLength(1))
+
+  // Single h2 hierarchy stays intact even with the expanded inline panel.
+  expect([...container.querySelectorAll('h1, h2, h3, h4')]).toHaveLength(1)
+  expect(screen.getByRole('radio', { name: 'Local workflow' }).getAttribute('aria-checked')).toBe('true')
+  expect(screen.getByText("cnry agent-readiness issues 'my project/v2' --format json")).toBeTruthy()
+  expect(screen.getByText("Use cnry to suggest queries for 'my project/v2' and run my first AI Visibility check.")).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Full Agent setup' }).getAttribute('href')).toBe('/agent-setup')
+
+  // Clipboard denial shows selectable fallback text and records no copy or finish telemetry.
+  fireEvent.click(screen.getByRole('button', { name: /Copy Agent Readiness CLI command/ }))
+  const fallback = await screen.findByRole('textbox', { name: 'Agent Readiness CLI command text' }) as HTMLTextAreaElement
+  expect(fallback.readOnly).toBe(true)
+  expect(fallback.value).toBe("cnry agent-readiness issues 'my project/v2' --format json")
+  expect(sentUi.filter(event => event.event === 'ui.action')).toEqual([])
+  expect(onboardingEvents(requests).filter(event => event.event === 'onboarding.step_completed')).toEqual([])
+
+  // Successful copy records both ui.action and finish copy_agent_command once across tabs.
+  fireEvent.click(screen.getByRole('button', { name: /Copy Fix audit prompt/ }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2))
+  expect(writeText.mock.calls[1]![0]).toBe("Use cnry to inspect 'my project/v2' Agent Readiness issues and propose the top fixes.")
+  await waitFor(() => expect(onboardingEvents(requests).filter(event => event.event === 'onboarding.step_completed')).toHaveLength(1))
+  expect(onboardingEvents(requests).filter(event => event.event === 'onboarding.step_completed')[0]).toMatchObject({ nextAction: 'copy_agent_command' })
+  await waitFor(() => expect(sentUi.filter(event => event.event === 'ui.action')).toHaveLength(1))
+  for (const event of sentUi) expect(uiTelemetryEventSchema.safeParse(event).success).toBe(true)
+
+  // Plugins tab exposes exact README commands; copying again does not duplicate onboarding finish completion.
+  fireEvent.click(screen.getByRole('radio', { name: 'Plugins' }))
+  fireEvent.click(screen.getByRole('button', { name: /Copy Claude Code commands/ }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3))
+  expect(writeText.mock.calls[2]![0]).toBe(LOCAL_PLUGIN_COMMANDS[0].command)
+  expect(screen.getByText(/codex plugin add canonry@canonry/)).toBeTruthy()
+
+  // MCP & hosted tab exposes stdio canonry-mcp and links to /agent-setup.
+  fireEvent.click(screen.getByRole('radio', { name: 'MCP & hosted' }))
+  fireEvent.click(screen.getByRole('button', { name: /Copy MCP command/ }))
+  await waitFor(() => expect(writeText).toHaveBeenCalledTimes(4))
+  expect(writeText.mock.calls[3]![0]).toBe(LOCAL_MCP_COMMAND)
+  expect(screen.getByRole('link', { name: 'Open Agent setup' }).getAttribute('href')).toBe('/agent-setup')
+  expect(onboardingEvents(requests).filter(event => event.event === 'onboarding.step_completed')).toHaveLength(1)
+
+  // Toggle collapses and reopens the inline panel.
+  const toggle = screen.getByRole('button', { name: /Hide Your agent/ })
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  fireEvent.click(toggle)
+  expect(screen.queryByRole('radiogroup', { name: 'Agent connection path' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Set up Your agent/ }))
+  expect(screen.getByRole('radiogroup', { name: 'Agent connection path' })).toBeTruthy()
+
+  // Completed AI Visibility and viewer access tailor the Visibility workflow prompt.
+  cleanup()
+  await renderNextSteps('acme', { inlineAgent: true, aiHasResult: true })
+  expect(screen.getByText('Use cnry to review acme AI Visibility gaps and propose what to improve next.')).toBeTruthy()
+  cleanup()
+  await renderNextSteps('acme', { inlineAgent: true, canWrite: false })
+  expect(screen.getByText('Use cnry to summarize acme AI Visibility stats and recent runs.')).toBeTruthy()
+})
+
+test.each([
+  { mode: 'local-disabled', config: { dashboard: { showLocalAgentSetup: false } }, remote: false, expectedDetail: 'Connect ChatGPT or Claude Desktop to this instance.' },
+  { mode: 'remote-host', config: undefined, remote: true, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.' },
+  { mode: 'embed', config: { embed: { enabled: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.' },
+  { mode: 'demo', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.' },
+] as const)('keeps inline local agent commands hidden in $mode mode', async ({ config, remote, expectedDetail }) => {
+  if (config) window.__CANONRY_CONFIG__ = config
+  dashboardHost.remote = remote
+  await renderNextSteps('acme', { inlineAgent: true })
+
+  expect(screen.queryByRole('radiogroup', { name: 'Agent connection path' })).toBeNull()
+  expect(screen.queryByText(/cnry agent-readiness|claude plugin|codex plugin|canonry-mcp/)).toBeNull()
+  expect(screen.getByText(expectedDetail)).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Set up Your agent' }).getAttribute('href')).toBe('/agent-setup')
 })
