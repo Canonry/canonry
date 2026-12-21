@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { RunKinds, RunStatuses, RunTriggers, type RunKind } from '@canonry/canonry-contracts'
@@ -12,7 +12,6 @@ import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { resetRunTracker, trackRun } from '../src/lib/run-tracker-store.js'
 import { resetToasts } from '../src/lib/toast-store.js'
 import { createDashboardFixture } from '../src/mock-data.js'
-import { RunsPage } from '../src/pages/RunsPage.js'
 
 // Exercise the real list controls and router: a mocked drawer cannot detect a
 // refresh sent to the sweep drawer or a link that drops Advanced context.
@@ -29,7 +28,7 @@ const advancedContext = {
   measurementScope: 'property', measurementScopeKey: 'property-fr',
   measurementMarketKey: 'fr', queryClass: 'non-brand', provider: 'openai',
 }
-type Surface = 'attention' | 'past checks' | 'run history'
+type Surface = 'past checks' | 'run history'
 
 async function mount(surface: Surface, kind: RunKind = RunKinds['seo-sync'], overrides: Partial<Parameters<typeof toRunListItem>[0]> = {}) {
   const fixture = createDashboardFixture()
@@ -49,24 +48,22 @@ async function mount(surface: Surface, kind: RunKind = RunKinds['seo-sync'], ove
   clients.push(client)
   const root = createRootRoute({ validateSearch: (search: Record<string, unknown>) => search })
   const source = createRoute({ getParentRoute: () => root, path: sourcePath, component: () =>
-    surface === 'attention' ? <RunsPage /> : surface === 'past checks'
+    surface === 'past checks'
       ? <PastSweeps runs={[run]} projectName={project.name} />
       : <RunRow run={run} projectSlug={project.name} />,
   })
   const destination = createRoute({ getParentRoute: () => root, path: '/projects/$projectName/seo-data', component: () => <h1>Saved SEO refresh</h1> })
   const search = new URLSearchParams({ ...advancedContext, seoProfileId: 'old-profile', seoView: 'keyword-metrics', runId: 'old-sweep', evidenceId: 'old-answer' })
-  if (surface === 'attention') search.set('runView', 'attention')
   const router = createRouter({ routeTree: root.addChildren([source, destination]), history: createMemoryHistory({ initialEntries: [`${initialPath}?${search}`] }) })
   await router.load()
   render(<QueryClientProvider client={client}><DashboardProvider value={fixture}><RouterProvider router={router} /></DashboardProvider></QueryClientProvider>)
   return { router, initialPath }
 }
 
-test.each<Surface>(['attention', 'past checks', 'run history'])('%s opens the exact SEO refresh under its canonical project while preserving Advanced context', async surface => {
+test.each<Surface>(['past checks', 'run history'])('%s opens the exact SEO refresh under its canonical project while preserving Advanced context', async surface => {
   const { router } = await mount(surface)
-  const name = surface === 'attention' ? /Customer-facing display name/ : surface === 'past checks' ? /^View SEO refresh from/ : 'View refresh'
-  const source = surface === 'attention' ? within(screen.getByRole('heading', { name: 'Needs attention' }).closest('section')!) : screen
-  fireEvent.click(source.getByRole('link', { name }))
+  const name = surface === 'past checks' ? /^View SEO refresh from/ : 'View refresh'
+  fireEvent.click(screen.getByRole('link', { name }))
   await screen.findByRole('heading', { name: 'Saved SEO refresh' })
   expect(router.state.location.pathname).toBe('/projects/canonical-slug/seo-data')
   expect(router.state.location.search).toMatchObject({ ...advancedContext, seoRunId: 'selected-refresh' })

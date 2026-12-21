@@ -192,7 +192,7 @@ export function ProjectSettingsTabs({
   useEffect(() => {
     if (!activeOpenRow || typeof document === 'undefined') return undefined
     const frame = window.requestAnimationFrame(() => {
-      document.getElementById(activeOpenRow)?.scrollIntoView({ block: 'nearest' })
+      document.getElementById(activeOpenRow)?.scrollIntoView?.({ block: 'nearest' })
     })
     return () => window.cancelAnimationFrame(frame)
   }, [activeOpenRow, activeTab])

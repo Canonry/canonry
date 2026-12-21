@@ -22,7 +22,7 @@ export function useUnsavedChanges(dirty: boolean, busy = false) {
   }, [])
 
   useEffect(() => {
-    if (!router) return
+    if (!router?.history?.block) return
     const unblock = router.history.block({
       blockerFn: () => {
         if (state.current.busy) return true

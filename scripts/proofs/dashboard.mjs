@@ -138,12 +138,11 @@ export const dashboardRules = [
   rule(scan, 'deferScanEvidence(input)', [
     '!outcome === (!input.unpublished && !input.active && !input.pending && (!input.needsAuthority || !input.failedRead))',
   ]),
-  rule(scan, 'scanTone(status)', [
-    '(outcome === "positive") === (status === "completed")',
-    '(outcome === "negative") === (status === "failed" || status === "cancelled")',
-    '(outcome === "caution") === (status === "queued" || status === "running" || status === "partial")',
-    'outcome === "neutral" || outcome === "positive" || outcome === "negative" || outcome === "caution"',
-  ]),
+  rule(scan, 'scanStepIndex(phase)', [
+    '(outcome === 1) === (phase === "checking")',
+    '(outcome === 2) === (phase === "arranging-map")',
+    '(outcome === 0) === (phase !== "checking" && phase !== "arranging-map")',
+  ], scanPhase),
   rule('lib/tone-helpers.ts', 'toneFromRunStatus(status)', [
     '(outcome === "positive") === (status === "completed")',
     '(outcome === "negative") === (status === "failed")',

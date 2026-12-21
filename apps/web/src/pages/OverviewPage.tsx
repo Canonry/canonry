@@ -9,8 +9,6 @@ import {
   getApiV1StatusOptions,
 } from '@canonry/canonry-api-client/react-query'
 import {
-  compileQueryClassifier,
-  effectiveBrandNames,
   formatCalendarDay,
   formatNumber,
   formatPercent,
@@ -489,20 +487,29 @@ function resolvePopulation(
   populations: readonly VisibilityReportPopulation[] | undefined,
   summaryPopulations: PortfolioProjectVm['mentionPopulations'],
   targetClass: OverviewQueryClass,
-  hasBrandAlias: boolean,
 ): {
+  hasBrandAlias: boolean
   queryClass: VisibilityReportPopulationClass
   reportPop?: VisibilityReportPopulation
   summaryPop?: NonNullable<PortfolioProjectVm['mentionPopulations']>[number]
 } {
-  if (hasBrandAlias) {
+  const hasSplit = Boolean(
+    populations?.some(pop => (pop.queryClass === 'non-brand' || pop.queryClass === 'branded') && pop.summary.queryCount > 0)
+    || summaryPopulations?.some(pop => (pop.queryClass === 'non-brand' || pop.queryClass === 'branded') && pop.queryCount > 0),
+  )
+  const hasUnknown = Boolean(
+    populations?.some(pop => pop.queryClass === 'unknown' && pop.summary.queryCount > 0)
+    || summaryPopulations?.some(pop => pop.queryClass === 'unknown' && pop.queryCount > 0),
+  )
+  if (hasSplit || !hasUnknown) {
     return {
+      hasBrandAlias: hasSplit || !hasUnknown,
       queryClass: targetClass,
       reportPop: populations?.find(pop => pop.queryClass === targetClass),
       summaryPop: summaryPopulations?.find(pop => pop.queryClass === targetClass),
     }
   }
-  // Never pool when a brand alias exists; only fall back to 'unknown' when the project has no usable brand alias.
+  // Never pool when classified non-brand/branded queries exist; only fall back to 'unknown' when the project has no split.
   const reportPop = populations?.find(pop => pop.queryClass === 'unknown')
     ?? populations?.find(pop => pop.queryClass === targetClass)
     ?? populations?.[0]
@@ -510,6 +517,7 @@ function resolvePopulation(
     ?? summaryPopulations?.find(pop => pop.queryClass === targetClass)
     ?? summaryPopulations?.[0]
   return {
+    hasBrandAlias: false,
     queryClass: reportPop?.queryClass ?? summaryPop?.queryClass ?? 'unknown',
     reportPop,
     summaryPop,
@@ -697,13 +705,13 @@ export function OverviewPage() {
       const name = item.project.name
       const displayName = item.project.displayName || item.project.name
       const domain = item.project.canonicalDomain
-      const hasBrandAlias = compileQueryClassifier(effectiveBrandNames(item.project)) !== null
       const measured = hasProjectChecks(item)
       const latestCheckAt = item.whatChanged?.latestCheck?.createdAt ?? null
 
       const reportRead = reportQueries[index]!
       const populations = reportRead.data?.populations
-      const selectedPop = resolvePopulation(populations, item.mentionPopulations, prefs.queryClass, hasBrandAlias)
+      const selectedPop = resolvePopulation(populations, item.mentionPopulations, prefs.queryClass)
+      const hasBrandAlias = selectedPop.hasBrandAlias
       const selectedMention = toResolvedRate(selectedPop.reportPop?.summary.mentionCoverage, selectedPop.summaryPop?.mentionCoverage, selectedPop.queryClass)
       const selectedCitation = toResolvedRate(selectedPop.reportPop?.summary.citationCoverage, selectedPop.summaryPop?.citationCoverage, selectedPop.queryClass)
 
@@ -785,16 +793,16 @@ export function OverviewPage() {
       const gaRow = statusByProject.get(name)
       const gaRead = gaQueries[index]!
       const gaData: GaOverviewResponse | undefined = gaRead.data
-      const gaSessions = gaData?.totals.sessions ?? null
+      const gaSessions = gaData?.totals?.sessions ?? null
       const gaConnected = Boolean(gaData && gaSessions !== null)
       const dataAgeDays = gaRow?.dataAgeDays ?? (
-        gaData?.current.endDate
+        gaData?.current?.endDate
           ? Math.floor((Date.now() - Date.parse(`${gaData.current.endDate}T00:00:00Z`)) / 86_400_000)
           : null
       )
       const isStale = Boolean(gaConnected && dataAgeDays !== null && dataAgeDays > 7)
       const isPaused = gaRow?.schedule === IntegrationScheduleStates.off
-      const staleDateStr = gaData?.current.endDate ?? gaRow?.dataThrough ?? null
+      const staleDateStr = gaData?.current?.endDate ?? gaRow?.dataThrough ?? null
       const staleDay = staleDateStr ? formatCalendarDay(staleDateStr) : null
 
       const dailyPoints: SparkPoint[] = (gaData?.days ?? [])
@@ -833,8 +841,8 @@ export function OverviewPage() {
           connected: gaConnected,
           isPending: Boolean(gaRead.isPending && gaRead.isEnabled),
           sessions: gaSessions,
-          previousSessions: gaData?.previousTotals.sessions ?? null,
-          changePct: gaData?.changePct.sessions ?? null,
+          previousSessions: gaData?.previousTotals?.sessions ?? null,
+          changePct: gaData?.changePct?.sessions ?? null,
           isStale,
           isPaused,
           staleDay,
@@ -974,13 +982,13 @@ export function OverviewPage() {
         <div className="min-w-0">
           <h1 className="page-title text-heading-30 text-primary">Overview</h1>
           {projects.length > 0 && (
-            <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-15 text-secondary">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-15 text-secondary">
               <span>
                 {projects.length} {projects.length === 1 ? 'project' : 'projects'}
                 {!waitingForSummaries ? `, ${measuredCount} with AI checks` : ''}
               </span>
               <StoppedUpdates prefix={<span aria-hidden="true">·</span>} />
-            </p>
+            </div>
           )}
         </div>
         {projects.length > 0 && (

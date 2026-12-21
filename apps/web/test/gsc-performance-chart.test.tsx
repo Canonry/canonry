@@ -185,9 +185,9 @@ test('Search Console tiles report totals, selected metrics and prior-period chan
   renderSection()
 
   const clicks = await waitFor(() => tile('Clicks'))
-  const impressions = tile('Impressions')
+  const impressions = tile('Times shown')
   const position = tile('Avg position')
-  const ctr = tile('CTR')
+  const ctr = tile('Click rate')
   expect(clicks.getAttribute('aria-pressed')).toBe('true')
   // Clicks chart alone until another figure is chosen.
   expect(impressions.getAttribute('aria-pressed')).toBe('false')
@@ -205,9 +205,9 @@ test('Search Console tiles report totals, selected metrics and prior-period chan
   // Clicks and impressions move as a percentage of real recorded totals;
   // nothing is read off the fitted line.
   expect(clicks.getAttribute('aria-label')).toBe('Clicks 50, up 133.3% vs prior 2 days, an improvement')
-  expect(impressions.getAttribute('aria-label')).toBe('Impressions 2,800, down 44.4% vs prior 2 days, a decline')
+  expect(impressions.getAttribute('aria-label')).toBe('Times shown 2,800, down 44.4% vs prior 2 days, a decline')
   // A rate moves in points and a rank in places: a ratio of either says little.
-  expect(ctr.getAttribute('aria-label')).toBe('CTR 1.8%, up 2.7 pts vs prior 2 days, an improvement')
+  expect(ctr.getAttribute('aria-label')).toBe('Click rate 1.8%, up 2.7 pts vs prior 2 days, an improvement')
   // Position FALLING is good news, the case a naive arrow gets backwards: the
   // arrow follows the number down, and the words and colour call it better.
   expect(position.getAttribute('aria-label')).toBe('Avg position 10.5, down 2.0 vs prior 2 days, an improvement')
@@ -236,11 +236,11 @@ test('renders a flat period as no change, and a zero baseline as new rather than
   expect(tile('Clicks').textContent).toContain('No change')
   expect(tile('Clicks').getAttribute('aria-label')).toBe('Clicks 50, no change vs prior 2 days')
   // Growth from zero is named, not silently blanked and not faked as +100%.
-  expect(tile('Impressions').textContent).toContain('New in the last 2 days')
+  expect(tile('Times shown').textContent).toContain('New in the last 2 days')
   // CTR was never measurable in the prior period (no impressions to divide by).
-  expect(tile('CTR').textContent).toContain('No prior 2 days to compare')
-  expect(tile('Impressions').textContent).not.toMatch(/Infinity|NaN/)
-  expect(tile('CTR').textContent).not.toMatch(/Infinity|NaN/)
+  expect(tile('Click rate').textContent).toContain('No prior 2 days to compare')
+  expect(tile('Times shown').textContent).not.toMatch(/Infinity|NaN/)
+  expect(tile('Click rate').textContent).not.toMatch(/Infinity|NaN/)
 })
 
 test('distinguishes a missing trailing metric from a missing prior baseline', async () => {
@@ -260,10 +260,10 @@ test('distinguishes a missing trailing metric from a missing prior baseline', as
     },
   }))
 
-  await waitFor(() => expect(tile('CTR')).not.toBeNull())
-  expect(tile('CTR').textContent).toContain('No value in the last 2 days')
+  await waitFor(() => expect(tile('Click rate')).not.toBeNull())
+  expect(tile('Click rate').textContent).toContain('No value in the last 2 days')
   expect(tile('Avg position').textContent).toContain('No value in the last 2 days')
-  expect(tile('CTR').textContent).not.toContain('No prior')
+  expect(tile('Click rate').textContent).not.toContain('No prior')
 })
 
 test('says so plainly when the server predates the comparison field', async () => {
@@ -368,19 +368,19 @@ test('a window change keeps the indexed pages on screen until the new figures ar
 
 test('charts one figure at a time, so the chart keeps one scale', async () => {
   const { container } = renderSection()
-  await waitFor(() => expect(tile('CTR')).not.toBeNull())
+  await waitFor(() => expect(tile('Click rate')).not.toBeNull())
   const scales = () => [...container.querySelectorAll('[data-y-scale]')].map(axis => axis.getAttribute('data-y-scale'))
   expect(scales()).toEqual(['clicks'])
 
   // Pressing a figure draws it in place of the last one, never beside it on a second scale.
-  fireEvent.click(tile('Impressions'))
-  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(tile('Times shown'))
+  expect(tile('Times shown').getAttribute('aria-pressed')).toBe('true')
   expect(tile('Clicks').getAttribute('aria-pressed')).toBe('false')
   expect(scales()).toEqual(['impressions'])
 
   // Pressing the charted figure again keeps it: an empty chart is a dead end.
-  fireEvent.click(tile('Impressions'))
-  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(tile('Times shown'))
+  expect(tile('Times shown').getAttribute('aria-pressed')).toBe('true')
   expect(scales()).toEqual(['impressions'])
 })
 
@@ -563,7 +563,7 @@ test('refuses to compare periods drawn from different data sources', async () =>
   }))
 
   await waitFor(() => expect(tile('Clicks')).not.toBeNull())
-  for (const label of ['Clicks', 'Impressions', 'CTR', 'Avg position']) {
+  for (const label of ['Clicks', 'Times shown', 'Click rate', 'Avg position']) {
     expect(tile(label).textContent).toContain('Property-level comparison unavailable')
     // A flat property would otherwise read +44% clicks / -23% impressions.
     expect(tile(label).textContent).not.toMatch(/[+↑↓]\s*\d/)

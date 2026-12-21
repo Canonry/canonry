@@ -784,7 +784,19 @@ function V8ConnectedEngineEditor({
             </ul>
           )}
           {disconnecting.usage.unknown && (
-            <p className="text-caution">{PROVIDER_CONNECTIONS_COPY.usageUnknownDetail(disconnecting.usage.unknown.projectCount)}</p>
+            <div className="grid gap-1 text-caution">
+              <p>{PROVIDER_CONNECTIONS_COPY.usageUnknownDetail(disconnecting.usage.unknown.projectCount)}</p>
+              {disconnecting.usage.unknown.projects.length > 0 && (
+                <ul className="grid gap-1">
+                  {disconnecting.usage.unknown.projects.map(project => (
+                    <li key={project.name}>
+                      <span className="text-primary">{project.displayName}</span>
+                      {project.sources.length > 0 ? ` · ${project.sources.join(', ')}` : ''}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
           {disconnecting.hostUses.map(use => <p key={use}>Host usage: {use}</p>)}
           {disconnecting.blockers.map(blocker => <p key={blocker.code} role="status" className="text-caution">{blocker.message}</p>)}
@@ -1039,6 +1051,7 @@ function V8ConnectEngineForm({
   onBusyChange: (busy: boolean) => void
 }) {
   const queryClient = useQueryClient()
+  const fieldId = useId()
   const isLocal = providerName.toLowerCase() === ProviderNames.local
   const isCdp = providerName.toLowerCase() === ProviderNames.cdpChatgpt
   const isOpenRouter = providerName.toLowerCase() === ProviderNames.openrouter
@@ -1103,15 +1116,17 @@ function V8ConnectEngineForm({
   }
 
   return (
-    <form className="grid gap-6" onSubmit={asyncHandler(async event => { event.preventDefault(); await handleConnect() })}>
+    <form aria-label={`Connect ${providerDisplayName(providerName)}`} className="grid gap-6" onSubmit={asyncHandler(async event => { event.preventDefault(); await handleConnect() })}>
       <Fields>
         {isCdp ? (
           <Field
             size="wide"
             label="Chrome address"
+            htmlFor={`${fieldId}-chrome`}
             help="Launch Chrome with --remote-debugging-port=9222 and a separate --user-data-dir."
           >
             <input
+              id={`${fieldId}-chrome`}
               type="text"
               placeholder="http://localhost:9222"
               value={chromeAddress}
@@ -1121,8 +1136,9 @@ function V8ConnectEngineForm({
           </Field>
         ) : isLocal ? (
           <>
-            <Field label="Server address" help="Use any OpenAI-compatible endpoint, such as Ollama or vLLM.">
+            <Field label="Server address" htmlFor={`${fieldId}-url`} help="Use any OpenAI-compatible endpoint, such as Ollama or vLLM.">
               <input
+                id={`${fieldId}-url`}
                 type="text"
                 placeholder="http://localhost:11434/v1"
                 value={baseUrl}
@@ -1130,8 +1146,9 @@ function V8ConnectEngineForm({
                 onChange={event => setBaseUrl(event.target.value)}
               />
             </Field>
-            <Field label="API key (optional)">
+            <Field label="API key (optional)" htmlFor={`${fieldId}-local-key`}>
               <input
+                id={`${fieldId}-local-key`}
                 type="password"
                 autoComplete="new-password"
                 placeholder="Optional"
@@ -1145,9 +1162,11 @@ function V8ConnectEngineForm({
           <>
             <Field
               label="API key"
+              htmlFor={`${fieldId}-key`}
               help={keyUrl ? <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Get API key ↗</a> : undefined}
             >
               <input
+                id={`${fieldId}-key`}
                 type="password"
                 autoComplete="new-password"
                 placeholder={`Enter ${providerDisplayName(providerName)} API key`}
@@ -1157,8 +1176,9 @@ function V8ConnectEngineForm({
               />
             </Field>
             {!routedConnection && (
-              <Field label="Model (optional)" help={defaultModel ? `Default: ${defaultModel}` : 'Leave empty to use the maker’s default.'}>
+              <Field label="Model (optional)" htmlFor={`${fieldId}-model`} help={defaultModel ? `Default: ${defaultModel}` : 'Leave empty to use the maker’s default.'}>
                 <input
+                  id={`${fieldId}-model`}
                   type="text"
                   placeholder={defaultModel ?? 'The maker’s default'}
                   value={model}
@@ -1208,6 +1228,7 @@ function CdpConnectedRowEditor({
   disconnectError: string | null
 }) {
   const queryClient = useQueryClient()
+  const cdpFieldId = useId()
   const cdpQuery = useQuery({
     queryKey: ['settings', 'cdp-status'],
     queryFn: fetchCdpStatus,
@@ -1284,15 +1305,16 @@ function CdpConnectedRowEditor({
 
   const cdpStatus = cdpQuery.data
   return (
-    <form className="grid gap-6" onSubmit={asyncHandler(async event => { event.preventDefault(); await saveCdp() })}>
+    <form aria-label="ChatGPT in Chrome" className="grid gap-6" onSubmit={asyncHandler(async event => { event.preventDefault(); await saveCdp() })}>
       {cdpStatus?.browserVersion && (
         <p className="text-copy-14 text-secondary">
           {cdpStatus.connected ? `Connected · ${cdpStatus.browserVersion}` : `Not connected · ${cdpStatus.browserVersion}`}
         </p>
       )}
       <Fields>
-        <Field size="wide" label="Chrome address" help="Launch Chrome with --remote-debugging-port=9222 and a separate --user-data-dir.">
+        <Field size="wide" label="Chrome address" htmlFor={`${cdpFieldId}-chrome`} help="Launch Chrome with --remote-debugging-port=9222 and a separate --user-data-dir.">
           <input
+            id={`${cdpFieldId}-chrome`}
             type="text"
             placeholder="http://localhost:9222"
             value={address}
@@ -1399,9 +1421,9 @@ export function ProviderConnectionsSection({
     setError(null)
   }
 
-  function handleToggle(rowId: string, nextOpen: boolean) {
-    if (busy) return
-    guard.request(() => {
+  function handleToggle(rowId: string, nextOpen: boolean, force = false) {
+    if (busy && !force) return
+    const apply = () => {
       resetDraft()
       const target = nextOpen ? rowId : null
       if (openRow === undefined) setLocalOpen(target)
@@ -1409,7 +1431,9 @@ export function ProviderConnectionsSection({
       if (navigate) {
         navigate(nextOpen ? (rowId === `e-${ProviderNames.cdpChatgpt}` ? 'browser-connection' : `provider-${rowId.slice(2)}`) : '')
       }
-    })
+    }
+    if (force) apply()
+    else guard.request(apply)
   }
 
   async function refresh() {
@@ -1516,24 +1540,24 @@ export function ProviderConnectionsSection({
             <p>View only</p>
           </div>
         ) : item.configured ? (
-          isCdp ? (
-            <CdpConnectedRowEditor
-              key={`${rowId}:${epoch}`}
-              connection={activeConnection}
-              busy={busy}
-              onDirtyChange={setDirty}
-              onBusyChange={setBusy}
-              onSaved={refresh}
-              onCancel={() => handleToggle(rowId, false)}
-              onRequestDisconnect={() => guard.request(() => void previewDisconnect(item.name))}
-              onCancelDisconnect={() => setDisconnecting(null)}
-              onConfirmDisconnect={() => void disconnect()}
-              disconnecting={disconnecting}
-              disconnectError={disconnectError}
-            />
-          ) : activeConnection ? (
-            <>
-              {detail.isError && !dirty ? (
+          <>
+            {isCdp ? (
+              <CdpConnectedRowEditor
+                key={`${rowId}:${epoch}`}
+                connection={activeConnection}
+                busy={busy}
+                onDirtyChange={setDirty}
+                onBusyChange={setBusy}
+                onSaved={refresh}
+                onCancel={() => handleToggle(rowId, false)}
+                onRequestDisconnect={() => guard.request(() => void previewDisconnect(item.name))}
+                onCancelDisconnect={() => setDisconnecting(null)}
+                onConfirmDisconnect={() => void disconnect()}
+                disconnecting={disconnecting}
+                disconnectError={disconnectError}
+              />
+            ) : activeConnection ? (
+              detail.isError && !dirty ? (
                 <div className="grid gap-3">
                   <p role="alert" className="text-copy-14 text-negative">{describeError(detail.error)}</p>
                   <Saves primaryLabel="Retry" onSave={() => { void detail.refetch() }} onCancel={() => handleToggle(rowId, false)} />
@@ -1560,35 +1584,35 @@ export function ProviderConnectionsSection({
                   onConfirmDisconnect={() => void disconnect()}
                   onRefreshImpact={() => { void previewDisconnect(item.name) }}
                 />
-              )}
-              {(gateway || service) && (
-                <ProjectChoices
-                  projects={projects}
-                  project={selectedProject}
-                  onSelect={setProjectId}
-                  connection={item}
-                  catalog={catalog}
-                  providers={settings.data?.providers ?? []}
-                  disabled={busy || dirty}
-                  readOnly={readOnly}
-                  retry={settings.refetch}
-                />
-              )}
-            </>
-          ) : (
-            <ProviderConfigForm
-              key={`${item.name}:${epoch}`}
-              providerName={item.name}
-              keyUrl={'keyUrl' in item ? item.keyUrl : entry?.keyUrl}
-              modelHint={'modelHint' in item ? item.modelHint : undefined}
-              defaultModel={item.defaultModel ?? undefined}
-              kind={kind}
-              onDirtyChange={setDirty}
-              onBusyChange={setBusy}
-              onSaved={() => { resetDraft(); void refresh() }}
-              onCancel={() => handleToggle(rowId, false)}
-            />
-          )
+              )
+            ) : (
+              <ProviderConfigForm
+                key={`${item.name}:${epoch}`}
+                providerName={item.name}
+                keyUrl={'keyUrl' in item ? item.keyUrl : entry?.keyUrl}
+                modelHint={'modelHint' in item ? item.modelHint : undefined}
+                defaultModel={item.defaultModel ?? undefined}
+                kind={kind}
+                onDirtyChange={setDirty}
+                onBusyChange={setBusy}
+                onSaved={() => { resetDraft(); void refresh() }}
+                onCancel={() => handleToggle(rowId, false)}
+              />
+            )}
+            {(gateway || service) && (
+              <ProjectChoices
+                projects={projects}
+                project={selectedProject}
+                onSelect={setProjectId}
+                connection={item}
+                catalog={catalog}
+                providers={settings.data?.providers ?? []}
+                disabled={busy || dirty}
+                readOnly={readOnly}
+                retry={settings.refetch}
+              />
+            )}
+          </>
         ) : (
           <V8ConnectEngineForm
             key={`${item.name}:${epoch}`}
@@ -1598,7 +1622,7 @@ export function ProviderConnectionsSection({
             kind={kind}
             onDirtyChange={setDirty}
             onBusyChange={setBusy}
-            onSaved={() => { resetDraft(); handleToggle(rowId, false) }}
+            onSaved={() => { resetDraft(); void refresh(); handleToggle(rowId, false, true) }}
             onCancel={() => handleToggle(rowId, false)}
           />
         )}

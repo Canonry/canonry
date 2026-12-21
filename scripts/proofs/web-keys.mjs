@@ -194,7 +194,6 @@ const keysByRead = {
   fetchQueries: ['setup', 'resume-queries', 0],
   fetchProviderConnection: ['settings', 'provider-connection', 0],
   fetchAeroPreview: ['aero-preview', 0],
-  fetchInsights: ['gbp-section-insights', 0],
   fetchAnalyticsMetrics: ['analytics-metrics', 0, 1, { extra: 'metricsFrameKey' }, { extra: 'analyticsRevision' }, 2],
   previewSchedule: ['schedule-preview', 0, { extra: 'kind' }, 1],
   fetchSentimentSettings: ['sentiment', 0, 'settings', null, null],
@@ -211,7 +210,6 @@ const callers = {
   'queries/sentiment.ts': ['fetchSentimentSettings', 'fetchSentimentJobs', 'fetchSentiment'],
   'components/project/SentimentSection.tsx': ['fetchSentimentJob', 'fetchSentimentEvidence'],
   'components/project/VisibilityTrendSection.tsx': ['fetchAnalyticsMetrics'],
-  'components/project/GbpSection.tsx': ['fetchInsights'],
   'components/project/ScheduleSection.tsx': ['previewSchedule'],
   'components/settings/ProviderConfigForm.tsx': ['fetchProviderConnection', 'fetchProviderConnection'],
   'components/setup/AiVisibilitySetupPanel.tsx': ['fetchQueries'],
@@ -272,9 +270,13 @@ function checkQuery(tree, file, callback, key, projections) {
     imported(tree, relative.startsWith('.') ? relative : './' + relative, symbol)
   }
   dependency(action, action === 'fetchAeroPreview' ? 'api-aero.ts' : 'api.ts')
-  const argRef = n => ts.isPropertyAccessExpression(n) && ts.isNonNullExpression(n.expression)
-    ? name(n.expression.expression) + '.' + name(n.name)
-    : name(n)
+  const argRef = n => {
+    if (ts.isNonNullExpression(n)) return name(n.expression)
+    if (ts.isPropertyAccessExpression(n) && ts.isNonNullExpression(n.expression)) {
+      return name(n.expression.expression) + '.' + name(n.name)
+    }
+    return name(n)
+  }
   const args = read.arguments.map(argRef)
   assert.equal(new Set(args).size, args.length)
   const slot = n => {

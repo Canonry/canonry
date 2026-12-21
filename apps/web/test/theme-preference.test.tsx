@@ -47,7 +47,20 @@ beforeEach(() => {
     removeListener: vi.fn(),
   }) as MediaQueryList
   Object.defineProperty(media, 'matches', { get: () => darkSystem })
-  vi.stubGlobal('matchMedia', vi.fn(() => media))
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => (
+    query === '(prefers-color-scheme: dark)'
+      ? media
+      : ({
+          matches: query === '(min-width: 64rem)',
+          media: query,
+          onchange: null,
+          addListener() {},
+          removeListener() {},
+          addEventListener() {},
+          removeEventListener() {},
+          dispatchEvent: () => false,
+        } as unknown as MediaQueryList)
+  )))
 })
 
 afterEach(() => {
@@ -249,10 +262,14 @@ async function renderApplication(mode: 'simple' | 'advanced', embedded = false) 
 
 test.each(['simple', 'advanced'] as const)('mounts the saved theme control in the actual %s project shell', async mode => {
   await renderApplication(mode)
-  expect(await screen.findByRole('button', { name: mode === 'advanced' ? 'Edit setup' : 'Set up advanced measurement' })).toBeTruthy()
-  const toggle = screen.getByRole('radiogroup', { name: 'Color theme' })
-  expect(toggle.closest('header')).not.toBeNull()
-  chooseTheme('light')
+  fireEvent.click(await screen.findByRole('radio', { name: 'AI checks' }))
+  fireEvent.click(await screen.findByRole('button', { name: /Properties/ }))
+  expect(await screen.findByRole('link', { name: mode === 'advanced' ? 'Edit properties' : 'Set up' })).toBeTruthy()
+  const accountMenuTrigger = screen.getByRole('button', { name: /Workspace admin/ })
+  expect(accountMenuTrigger.closest('aside')).not.toBeNull()
+  fireEvent.click(accountMenuTrigger)
+  const menu = await screen.findByRole('menu', { name: 'Account menu' })
+  fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Light' }))
   expectTheme('light')
   expect(localStorage.getItem(STORAGE_KEY)).toBe('light')
 })
@@ -262,6 +279,8 @@ test('keeps embedded hosts in control of the canvas and leaves out the standalon
   const view = await renderApplication('simple', true)
   expect(view.container.querySelector('.app-shell-embed')).not.toBeNull()
   expect(screen.queryByRole('radiogroup', { name: 'Color theme' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Workspace admin/ })).toBeNull()
+  expect(screen.queryByRole('menuitemradio', { name: 'Light' })).toBeNull()
   expectTheme('light')
   changeSystem(true)
   act(() => { window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEY, newValue: 'system', storageArea: localStorage })) })

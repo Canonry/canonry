@@ -66,6 +66,7 @@ import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../components/shared/SegmentedRadioGroup.js'
 import { Tick, Ticks } from '../components/shared/SettingRows.js'
 import { StoppedUpdates } from '../components/shared/StoppedUpdates.js'
+import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { Button } from '../components/ui/button.js'
 import {
   Sheet,
@@ -76,6 +77,9 @@ import {
 } from '../components/ui/sheet.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
+import { serviceStatusTooltip } from '../lib/health-helpers.js'
+import { toneFromService } from '../lib/tone-helpers.js'
+import { useHealth } from '../queries/use-health.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { parsePreset } from '../lib/format-helpers.js'
@@ -154,7 +158,7 @@ function isActiveStatus(status: RunStatus | null | undefined): boolean {
 }
 
 function pollInterval(runs: readonly { status: RunStatus }[] | undefined): number {
-  return runs?.some(run => isActiveStatus(run.status)) ? ACTIVE_POLL_MS : RUNS_STALE_MS
+  return Array.isArray(runs) && runs.some(run => isActiveStatus(run.status)) ? ACTIVE_POLL_MS : RUNS_STALE_MS
 }
 
 function easternYear(date: Date): string {
@@ -277,7 +281,8 @@ interface CheckGroup {
 }
 
 function groupRunsIntoChecks(runs: readonly RunDto[]): CheckGroup[] {
-  const ordered = [...runs].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+  const safeRuns: readonly RunDto[] = Array.isArray(runs) ? runs : []
+  const ordered = [...safeRuns].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   const sweeps = groupSimpleSweeps(ordered)
   const checks: CheckGroup[] = sweeps.map((members) => {
     const primaryRun = members[0]!
@@ -1613,7 +1618,10 @@ function RunCheckSheet({
 }
 
 export function RunsPage() {
-  const initialDashboard = useInitialDashboard()?.dashboard
+  const initialContext = useInitialDashboard()
+  const initialDashboard = initialContext?.dashboard
+  const healthQuery = useHealth(!initialContext?.health, initialContext?.health)
+  const health = initialContext?.health ?? healthQuery.data
   const search = useSearch({ strict: false }) as RunsSearchParams
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -1889,9 +1897,11 @@ export function RunsPage() {
   const rows = useMemo(() => {
     return projects
       .map((project, index) => {
-        const schedules = schedulesQueries.at(index)?.data ?? []
+        const rawSchedules = schedulesQueries.at(index)?.data
+        const schedules = Array.isArray(rawSchedules) ? rawSchedules : []
         const runsQuery = runsQueries.at(index)
-        const runs = runsQuery?.data ?? []
+        const rawRuns = runsQuery?.data
+        const runs = Array.isArray(rawRuns) ? rawRuns : []
         const displayName = project.displayName || project.name
         const integrations = statusByProjectName.get(project.name) ?? []
 
@@ -2062,12 +2072,12 @@ export function RunsPage() {
       <header className="mb-10 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-heading-30 text-primary">Runs</h1>
-          <p className="mt-1.5 flex flex-wrap items-center gap-2 text-copy-15 text-secondary">
+          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-copy-15 text-secondary">
             <span>
               {projects.length.toLocaleString('en-US')} {projects.length === 1 ? 'project' : 'projects'}
             </span>
             <StoppedUpdates prefix={<span aria-hidden="true">·</span>} />
-          </p>
+          </div>
         </div>
 
         {canOperate ? (
@@ -2085,6 +2095,15 @@ export function RunsPage() {
           ) : null
         ) : null}
       </header>
+
+      {health && [health.apiStatus, health.workerStatus].map(status =>
+        status.state !== 'ok' && status.state !== 'checking' && status.state !== 'disabled' && (
+          <div key={status.label} className="mb-4 flex flex-wrap items-baseline gap-2 text-copy-14 text-secondary">
+            <ToneBadge tone={toneFromService(status)} title={serviceStatusTooltip(status)}>{status.label}</ToneBadge>
+            <span className="min-w-0 whitespace-pre-line [overflow-wrap:anywhere]">{serviceStatusTooltip(status)}</span>
+          </div>
+        ),
+      )}
 
       {projects.length === 0 ? (
         <div className="grid min-h-[320px] place-items-center rounded-2xl bg-(--card) p-12 text-center">
@@ -2125,7 +2144,7 @@ export function RunsPage() {
           {allRunsFailed ? (
             <div role="alert" className="border-t border-(--line-control) py-8">
               <p className="text-copy-15-strong text-primary">Runs could not be loaded</p>
-              <p className="mt-1 text-copy-14 text-secondary">{describeError(firstRunError)}</p>
+              <p className="mt-1 text-copy-14 text-secondary">{extractApiErrorInfo(firstRunError).message || describeError(firstRunError)}</p>
               <Button
                 type="button"
                 variant="outline"

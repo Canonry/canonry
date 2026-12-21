@@ -1,9 +1,16 @@
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, render, waitFor } from '@testing-library/react'
 
-afterEach(cleanup)
+beforeEach(() => {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true, renderToken: 'embed-token' } }
+})
+
+afterEach(() => {
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+})
 
 // Same recharts stub as visibility-trend-section.test.tsx — the chart is inert
 // in jsdom and this test only cares about the query key the section mounts.

@@ -210,15 +210,19 @@ function ProjectEngineEditor({
   const openRouterAvailable = Boolean(openRouterCatalog) && configured.has('openrouter')
   const noDirectEngine = configured.size > 0 && automaticEngines.length === 0
 
+  const editingRef = useRef(editing)
+  const savingRef = useRef(saving)
+  editingRef.current = editing
+  savingRef.current = saving
   useEffect(() => {
-    if (saving || editing) return
+    if (savingRef.current || editingRef.current) return
     const next = { providers: project.providers, providerModels: copyModels(project.providerModels) }
     setSaved(next)
     setAutomatic(next.providers.length === 0)
     setSelected(next.providers)
     setAddedRoutes(next.providers.filter(isOpenRouterRoute))
     setModels(next.providerModels)
-  }, [project, saving, editing])
+  }, [project])
 
   function startEditing() {
     if (!editing) draftRevision.current = project.configRevision

@@ -554,7 +554,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
     }),
     enabled: createdProject !== null
       && activeStep === 'google'
-      && (googleConnectionsQuery.data ?? []).some(conn => conn.connectionType === 'gbp'),
+      && (Array.isArray(googleConnectionsQuery.data) && googleConnectionsQuery.data.some(conn => conn.connectionType === 'gbp')),
     retry: false,
   })
 
@@ -584,6 +584,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
   }, [emit, onboardingSessionId])
 
   useEffect(() => {
+    if (createdProject) return
     writeOnboardingDraft('platform', {
       domain,
       projectName,
@@ -593,7 +594,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
       competitorsText,
       queriesText,
     })
-  }, [domain, projectName, displayName, country, language, competitorsText, queriesText])
+  }, [createdProject, domain, projectName, displayName, country, language, competitorsText, queriesText])
 
   // Connected AI engines inventory
   const availableEngines = useMemo(() => {
@@ -622,7 +623,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
   }, [availableEngines, enginesInitialized])
 
   // Google connection tracking
-  const googleConnections = googleConnectionsQuery.data ?? []
+  const googleConnections = Array.isArray(googleConnectionsQuery.data) ? googleConnectionsQuery.data : []
   const connectedGoogleTypes = useMemo(() => {
     const set = new Set<GoogleOAuthConnectionType>()
     for (const conn of googleConnections) {
@@ -750,6 +751,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
       }
 
       setCreatedProject(project)
+      writeOnboardingDraft('platform', { domain: '', projectName: '', displayName: '', competitorsText: '', queriesText: '' })
       await queryClient.invalidateQueries({
         queryKey: getApiV1ProjectsQueryKey({ client: heyClient }),
       })

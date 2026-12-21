@@ -537,7 +537,7 @@ const MAP_PAINT_ORDER: readonly SiteGraphVisualState[] = [
 
 function mapStateColorVar(state: SiteGraphVisualState): string {
   switch (state) {
-    case 'eligible': return 'var(--ds-blue-900)'
+    case 'eligible': return 'var(--you)'
     case 'failed': return 'var(--ds-amber-900)'
     case 'hidden':
     case 'resource':
@@ -2161,7 +2161,7 @@ export function SiteHealthSection({
   }, [])
 
   // Scan again sheet defaults & submit
-  const scanShownDeadLinksDefault = crawl?.deadLinks.state === 'complete' || crawl?.deadLinks.state === 'partial'
+  const scanShownDeadLinksDefault = crawl?.deadLinks?.state === 'complete' || crawl?.deadLinks?.state === 'partial'
   const effectiveCheckDeadLinks = checkDeadLinksOverride ?? scanShownDeadLinksDefault
 
   const savedMaxPages = projectQuery.data?.siteAuditMaxPages ?? null
@@ -2226,7 +2226,7 @@ export function SiteHealthSection({
   }
 
   // Numbers row derivations (AR-3, AR-4)
-  const deadLinksState = deadLinksQuery.data?.state ?? crawl?.deadLinks.state ?? 'unavailable'
+  const deadLinksState = deadLinksQuery.data?.state ?? crawl?.deadLinks?.state ?? 'unavailable'
   const deadLinksDisabledOrUnavailable = deadLinksState === 'disabled' || deadLinksState === 'unavailable'
   const deadLinksChecked = deadLinksQuery.data && (deadLinksQuery.data.state === 'complete' || deadLinksQuery.data.state === 'partial')
     ? deadLinksQuery.data.checked
@@ -2472,7 +2472,8 @@ export function SiteHealthSection({
     )
   }
 
-  if (!score || !score.hasData) {
+  const hasScoreData = Boolean(score?.hasData)
+  if (!hasScoreData && !crawl?.hasCrawlData) {
     return (
       <div className="space-y-6">
         {scanSheet}
@@ -2492,15 +2493,19 @@ export function SiteHealthSection({
   }
 
   // Score base line (AR-3)
-  const roundedScore = Math.round(score.aggregateScore)
-  const prevRounded = score.previousScore != null ? Math.round(score.previousScore) : null
-  const scoreBase = score.deltaUnavailableReason === 'sites-changed'
-    ? 'out of 100'
-    : prevRounded === null
-      ? 'out of 100, first scan'
-      : prevRounded === roundedScore
-        ? `out of 100, same as ${formatMonDay(score.previousAuditedAt) ?? 'last scan'}`
-        : `out of 100, was ${prevRounded}`
+  const roundedScore = hasScoreData && score ? Math.round(score.aggregateScore) : null
+  const prevRounded = hasScoreData && score?.previousScore != null ? Math.round(score.previousScore) : null
+  const scoreBase = !hasScoreData || !score
+    ? ''
+    : score.deltaUnavailableReason === 'sites-changed'
+      ? 'out of 100'
+      : prevRounded === null
+        ? 'out of 100, first scan'
+        : prevRounded === roundedScore
+          ? `out of 100, same as ${formatMonDay(score.previousAuditedAt) ?? 'last scan'}`
+          : `out of 100, was ${prevRounded}`
+  const displayedPagesAudited = hasScoreData && score ? score.pagesAudited : (crawl?.counts.pagesFetched ?? 0)
+  const displayedPagesDiscovered = hasScoreData && score ? score.pagesDiscovered : (crawl?.counts.pagesDiscovered ?? 0)
 
   const pagesCheckedText = crawl?.counts.pagesFetched != null
     ? `Pages checked: ${metricValue(crawl.counts.pagesFetched)}. How many of the pages it found this scan actually loaded.`
@@ -2584,7 +2589,7 @@ export function SiteHealthSection({
                           <span title={factorRaw} className="block truncate">{factorPlain}</span>
                         </td>
                         <td className="w-[130px] py-4 pr-4 text-copy-14 tabular-nums text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
-                          {issue.affectedPages.toLocaleString('en-US')} of {score.pagesAudited.toLocaleString('en-US')}
+                          {issue.affectedPages.toLocaleString('en-US')} of {displayedPagesAudited.toLocaleString('en-US')}
                         </td>
                         <td className="py-4 text-right max-md:ml-auto max-md:py-0">
                           <button
@@ -2636,7 +2641,7 @@ export function SiteHealthSection({
 
   const renderFixedRows = () => {
     const visible = fixedIssues.slice(0, currentVisibleLimit)
-    const prevDate = formatMonDay(score.previousAuditedAt)
+    const prevDate = formatMonDay(score?.previousAuditedAt)
     return (
       <>
         {prevDate && (
@@ -2714,7 +2719,7 @@ export function SiteHealthSection({
                 {visible.map(factor => {
                   const isOpen = openRowKey === factor.id
                   const plainName = plainFactorName(factor.id, factor.name)
-                  const crossCutting = score.crossCuttingIssues.find(item => item.factorId === factor.id)
+                  const crossCutting = score?.crossCuttingIssues.find(item => item.factorId === factor.id)
                   const factorWeakPages = isOpen
                     ? factorPages
                         .flatMap(page => {
@@ -2775,7 +2780,7 @@ export function SiteHealthSection({
                               factor={factor}
                               recommendations={crossCutting?.topRecommendations ?? []}
                               weakestPages={factorWeakPages}
-                              pagesAudited={score.pagesAudited}
+                              pagesAudited={displayedPagesAudited}
                               factorIssues={factorIssues}
                               rootHost={rootHost}
                               siteHosts={crawlSiteHosts}
@@ -3199,6 +3204,15 @@ export function SiteHealthSection({
             canChangeSettings={scanControlsVisible}
           />
         )}
+        {!hasScoreData && crawl?.hasCrawlData && resolvedRunId && status === RunStatuses.completed && (
+          <ScanIssueNotice
+            projectName={projectName}
+            runId={resolvedRunId}
+            status="completed"
+            comparison={showingEarlier ? 'earlier' : undefined}
+            canChangeSettings={scanControlsVisible}
+          />
+        )}
       </div>
 
       {/* 4-number frameless row (AR-3, AR-4) */}
@@ -3230,23 +3244,30 @@ export function SiteHealthSection({
                   tabIndex={effectiveView === 'score' ? 0 : -1}
                   onClick={() => setPrimaryView('score')}
                   onKeyDown={event => handleMetricKeyDown(event, 'score')}
+                  aria-label={`Score: ${roundedScore === null ? 'No score' : `${roundedScore}, ${scoreBandLabel(roundedScore)}`}${scoreBase ? `, ${scoreBase}` : ''}`}
                   className="block w-full cursor-pointer text-left focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)"
                 >
                   <span className={cn('flex min-h-6 items-center text-copy-15 font-medium', effectiveView === 'score' ? 'text-primary' : 'text-secondary')}>
                     Score
                   </span>
                   <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline gap-x-2 min-[1400px]:gap-x-3 whitespace-nowrap">
-                    <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">{roundedScore}</span>
-                    <span
-                      className="delta text-copy-14 min-[1400px]:text-copy-15 text-secondary"
-                      title="80 and up is Good, 60 to 79 Needs work, under 60 Poor"
-                    >
-                      {scoreBandLabel(roundedScore)}
-                    </span>
+                    {roundedScore === null ? (
+                      <span className="soft text-copy-15 text-secondary">No score</span>
+                    ) : (
+                      <>
+                        <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">{roundedScore}</span>
+                        <span
+                          className="delta text-copy-14 min-[1400px]:text-copy-15 text-secondary"
+                          title="80 and up is Good, 60 to 79 Needs work, under 60 Poor"
+                        >
+                          {scoreBandLabel(roundedScore)}
+                        </span>
+                      </>
+                    )}
                   </span>
                   <span
                     className="b mt-1 block min-h-6 whitespace-nowrap text-copy-14 text-secondary"
-                    title={score.deltaUnavailableReason === 'sites-changed' ? SITES_CHANGED_HELP : undefined}
+                    title={score?.deltaUnavailableReason === 'sites-changed' ? SITES_CHANGED_HELP : undefined}
                   >
                     {scoreBase}
                   </span>
@@ -3255,17 +3276,23 @@ export function SiteHealthSection({
                 <>
                   <div className="flex min-h-6 items-center text-copy-15 font-medium text-primary">Score</div>
                   <div className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline gap-x-2 min-[1400px]:gap-x-3 whitespace-nowrap">
-                    <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">{roundedScore}</span>
-                    <span
-                      className="delta text-copy-14 min-[1400px]:text-copy-15 text-secondary"
-                      title="80 and up is Good, 60 to 79 Needs work, under 60 Poor"
-                    >
-                      {scoreBandLabel(roundedScore)}
-                    </span>
+                    {roundedScore === null ? (
+                      <span className="soft text-copy-15 text-secondary">No score</span>
+                    ) : (
+                      <>
+                        <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">{roundedScore}</span>
+                        <span
+                          className="delta text-copy-14 min-[1400px]:text-copy-15 text-secondary"
+                          title="80 and up is Good, 60 to 79 Needs work, under 60 Poor"
+                        >
+                          {scoreBandLabel(roundedScore)}
+                        </span>
+                      </>
+                    )}
                   </div>
                   <div
                     className="b mt-1 block min-h-6 whitespace-nowrap text-copy-14 text-secondary"
-                    title={score.deltaUnavailableReason === 'sites-changed' ? SITES_CHANGED_HELP : undefined}
+                    title={score?.deltaUnavailableReason === 'sites-changed' ? SITES_CHANGED_HELP : undefined}
                   >
                     {scoreBase}
                   </div>
@@ -3296,26 +3323,27 @@ export function SiteHealthSection({
                   tabIndex={effectiveView === 'pages' ? 0 : -1}
                   onClick={() => setPrimaryView('pages')}
                   onKeyDown={event => handleMetricKeyDown(event, 'pages')}
+                  aria-label={`Pages scanned: ${metricValue(displayedPagesAudited)} of ${metricValue(displayedPagesDiscovered)} found`}
                   className="block w-full cursor-pointer text-left focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)"
                 >
                   <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline whitespace-nowrap">
                     <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
-                      {metricValue(score.pagesAudited)}
+                      {metricValue(displayedPagesAudited)}
                     </span>
                   </span>
                   <span className="b mt-1 block min-h-6 whitespace-nowrap text-copy-14 text-secondary">
-                    of {metricValue(score.pagesDiscovered)} found
+                    of {metricValue(displayedPagesDiscovered)} found
                   </span>
                 </button>
               ) : (
                 <>
                   <div className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline whitespace-nowrap">
                     <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
-                      {metricValue(score.pagesAudited)}
+                      {metricValue(displayedPagesAudited)}
                     </span>
                   </div>
                   <div className="b mt-1 block min-h-6 whitespace-nowrap text-copy-14 text-secondary">
-                    of {metricValue(score.pagesDiscovered)} found
+                    of {metricValue(displayedPagesDiscovered)} found
                   </div>
                 </>
               )}
@@ -3400,7 +3428,7 @@ export function SiteHealthSection({
                 failedStatusByKey={failedStatusByKey}
               />
             )
-          ) : (
+          ) : hasScoreData && score ? (
             <TechnicalAeoSection
               projectName={projectName}
               projectId={projectId}
@@ -3409,6 +3437,8 @@ export function SiteHealthSection({
               onOpenChecksTab={() => selectListTab('checks')}
               integrated
             />
+          ) : (
+            <p className="py-8 text-copy-14 text-secondary">This scan did not produce a score.</p>
           )}
         </div>
       </div>

@@ -80,12 +80,6 @@ test('the skip link is the first stop for a keyboard, ahead of the demo banner',
 
 test.each([false, true])('agent setup and community navigation are available only outside the public demo (demo=%s)', async (demo) => {
   const config = demo ? { demo: DEMO } : {}
-  const document = await renderDemoApp(undefined, { config })
-  const sidebarLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>('.sidebar-link'))
-    .filter(link => link.textContent?.trim() === 'Agent setup')
-  expect(sidebarLinks).toHaveLength(demo ? 0 : 1)
-  expect(document.querySelectorAll('aside footer nav[aria-label="Canonry community"]')).toHaveLength(demo ? 0 : 1)
-  if (!demo) expect(sidebarLinks[0]!.getAttribute('href')).toBe('/agent-setup')
 
   // The mobile navigation is a dialog, so its links exist only once it is open.
   onTestFinished(cleanup)
@@ -97,6 +91,7 @@ test.each([false, true])('agent setup and community navigation are available onl
   expect(sidebar.queryByRole('link', { name: 'Settings' })).toBeNull()
   expect(sidebar.queryAllByRole('link', { name: 'Project settings' })).toHaveLength(demo ? 1 : 0)
   view.unmount()
+
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   const phone = render(await demoAppElement(undefined, { config, path: '/projects/project_citypoint/activity' }))
   fireEvent.click(phone.getByRole('button', { name: 'Open navigation' }))
@@ -105,12 +100,14 @@ test.each([false, true])('agent setup and community navigation are available onl
   expect(sections.getByRole('link', { name: 'Queries' })).toBeTruthy()
   expect(sections.queryAllByRole('link', { name: 'Project settings' })).toHaveLength(demo ? 1 : 0)
   expect(within(navigation).queryByRole('link', { name: 'Settings' })).toBeNull()
-  expect(within(navigation).getByRole('link', { name: 'GitHub' })).toBeTruthy()
-  expect(within(navigation).queryAllByRole('navigation', { name: 'Canonry community' })).toHaveLength(demo ? 0 : 1)
-  fireEvent.click(within(navigation).getByText('Workspace tools'))
-  const mobileLinks = within(navigation).queryAllByRole('link', { name: 'Agent setup' })
-  expect(mobileLinks).toHaveLength(demo ? 0 : 1)
-  if (!demo) expect(mobileLinks[0]!.getAttribute('href')).toBe('/agent-setup')
+  phone.unmount()
+
+  // Agents and community links live in Settings (/settings#help and Agents tab).
+  const settingsView = render(await demoAppElement(undefined, { config, path: '/settings#help' }))
+  expect(settingsView.queryAllByRole('radio', { name: 'Agents' })).toHaveLength(demo ? 0 : 1)
+  const helpRegion = await settingsView.findByRole('region', { name: /Help and community/ })
+  expect(within(helpRegion).getByRole('link', { name: 'GitHub' })).toBeTruthy()
+  expect(within(helpRegion).queryAllByRole('link', { name: 'Discord' })).toHaveLength(demo ? 0 : 1)
 })
 
 test.each([true, false])('a hosted dashboard respects showResourceLinks=%s for the release invitation', async showResourceLinks => {
@@ -121,18 +118,23 @@ test.each([true, false])('a hosted dashboard respects showResourceLinks=%s for t
   const view = render(await demoAppElement(undefined, { config: {
     build: { version: '7.117.0' },
     dashboard: { managedInstance: true, showResourceLinks },
-  } }))
+  }, path: '/settings#version' }))
+  // Managed instances suppress community links while still honouring showResourceLinks for product resources (GitHub).
+  const helpButton = view.queryByRole('button', { name: /Help and community/ })
   if (showResourceLinks) {
-    const trigger = await view.findByRole('button', { name: /What’s new/ })
-    expect(trigger.closest('header')).toBeTruthy()
-    expect(view.queryByRole('dialog', { name: 'What’s new' })).toBeNull()
-    fireEvent.click(trigger)
-    const notice = within(view.getByRole('dialog', { name: 'What’s new' }))
-    expect(notice.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['https://discord.gg/8K9yY7GywJ'])
-    expect(notice.queryByText(/7\.117|upgrade|npm/i)).toBeNull()
+    expect(helpButton?.textContent).toContain('GitHub')
+    expect(helpButton?.textContent).not.toMatch(/Discord|X|YouTube/)
   } else {
-    expect(view.queryByText('What’s new')).toBeNull()
+    expect(helpButton).toBeNull()
   }
+  fireEvent.click(await view.findByRole('button', { name: 'What’s new' }))
+  const notice = within(view.getByRole('dialog', { name: 'What’s new' }))
+  if (showResourceLinks) {
+    expect(notice.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(['https://discord.gg/8K9yY7GywJ'])
+  } else {
+    expect(notice.queryAllByRole('link')).toEqual([])
+  }
+  expect(notice.queryByText(/7\.117|upgrade|npm/i)).toBeNull()
   expect(view.queryByRole('navigation', { name: 'Canonry community' })).toBeNull()
 })
 
@@ -148,12 +150,11 @@ test('release notices follow the loaded document even when health reports anothe
 
   const oldTab = render(await demoAppElement(health, { config: { build: previous } }))
   expect(oldTab.container.querySelector('.brand-version')?.textContent).toBe('v7.116.1')
-  expect(oldTab.queryByRole('button', { name: /What’s new/ })).toBeNull()
   oldTab.unmount()
 
   health.apiStatus = { label: 'API', state: 'error', detail: 'Unavailable' }
-  const reloaded = render(await demoAppElement(health, { config: { build: current } }))
-  fireEvent.click(await reloaded.findByRole('button', { name: /What’s new/ }))
+  const reloaded = render(await demoAppElement(health, { config: { build: current }, path: '/settings#version' }))
+  fireEvent.click(await reloaded.findByRole('button', { name: 'What’s new' }))
   const notes = within(reloaded.getByRole('dialog', { name: 'What’s new' }))
   expect(notes.getByText('v7.117.0')).toBeTruthy()
   expect(notes.getByRole('link', { name: 'Join our Discord' })).toBeTruthy()
@@ -185,8 +186,6 @@ test('a demo project page offers the Aero preview to the read-only visitor', asy
   const topbar = window.document.importNode(area.querySelector('header')!, true)
   expect(within(topbar).getByRole('button', { name: `Ask Aero about ${project.displayName || project.name}…` })).toBeTruthy()
   expect(area.querySelector('footer')).toBeNull()
-  const footer = document.querySelector('aside footer')!
-  expect(footer.querySelector('a[aria-label="GitHub"]')?.getAttribute('href')).toBe('https://github.com/Canonry/canonry')
 })
 
 test('the same read-only key outside the demo gets no Aero bar', async () => {

@@ -658,9 +658,10 @@ describe('Property page', () => {
     expect((await screen.findByRole('alert')).textContent).toContain('Could not load more evidence.')
     expect(screen.getAllByRole('alert')).toHaveLength(1)
     expect(within(evidence).getByText(NEARBY_QUESTION)).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Retry more evidence' })).toBeTruthy()
+    const retryMore = screen.getByRole('button', { name: 'Show 50 more' })
+    expect(retryMore).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry more evidence' }))
+    fireEvent.click(retryMore)
     await waitFor(() => expect(within(evidence).getByText('harbour restaurants with rooms above')).toBeTruthy())
     expect(within(evidence).getByText(NEARBY_QUESTION)).toBeTruthy()
     expect(nextPageAttempts).toBe(2)

@@ -15,7 +15,7 @@ const integral = new Set(`
   sentimentBudgetRefusal aiReferralClassCounts advanceScheduleTime partialProviderRun nextGapStreak
   terminalGap pressureBand nextSentimentBoundary sentimentAttemptFits sentimentDispatchFits
   sentimentBackoffStreak seoRunCost seoBudgetFits citationGapBase trackedRunExpired rateBase
-  runListLimit isNegativeReviewRating isRedirect moverOutranks sumInfraHits countsTotal citedBase isSuccessfulSetupRun
+  runListLimit isNegativeReviewRating isRedirect moverOutranks sumInfraHits countsTotal citedBase isSuccessfulSetupRun urlVersionsFound
 `.trim().split(/\s+/))
 
 const integerLimits = new Map([

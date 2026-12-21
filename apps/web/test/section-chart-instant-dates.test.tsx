@@ -40,7 +40,8 @@ const captured: {
   data: Array<Record<string, unknown>>
   tickFormatters: Formatter[]
   labelFormatters: Formatter[]
-} = { data: [], tickFormatters: [], labelFormatters: [] }
+  tooltipContents: React.ReactElement[]
+} = { data: [], tickFormatters: [], labelFormatters: [], tooltipContents: [] }
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
@@ -56,8 +57,9 @@ vi.mock('recharts', () => {
       if (tickFormatter) captured.tickFormatters.push(tickFormatter)
       return null
     },
-    Tooltip: ({ labelFormatter }: { labelFormatter?: Formatter }) => {
+    Tooltip: ({ labelFormatter, content }: { labelFormatter?: Formatter; content?: React.ReactElement }) => {
       if (labelFormatter) captured.labelFormatters.push(labelFormatter)
+      if (content) captured.tooltipContents.push(content)
       return null
     },
     YAxis: () => null,
@@ -86,6 +88,7 @@ afterEach(() => {
   captured.data = []
   captured.tickFormatters = []
   captured.labelFormatters = []
+  captured.tooltipContents = []
 })
 
 test('the pinned timezone really is west of UTC (guards every assertion below)', () => {
@@ -94,15 +97,24 @@ test('the pinned timezone really is west of UTC (guards every assertion below)',
   expect(new Date(INSTANT).getUTCDate() - new Date(INSTANT).getDate()).toBe(1)
 })
 
-/** Every x value the chart plots, run through the formatters the chart wired up. */
-function renderedDates(dateKey = 'date') {
+function scoreChartTooltipDate(row: Record<string, unknown>): string | null {
+  expect(captured.tooltipContents.length).toBeGreaterThan(0)
+  const tooltip = React.cloneElement(
+    captured.tooltipContents[0]! as React.ReactElement<{ active?: boolean; payload?: unknown[] }>,
+    { active: true, payload: [{ payload: row }] },
+  )
+  const { container, unmount } = render(tooltip)
+  const heading = container.querySelector('p')?.textContent ?? null
+  unmount()
+  return heading
+}
+
+function renderedScoreChartDates() {
   expect(captured.tickFormatters.length).toBeGreaterThan(0)
-  expect(captured.labelFormatters.length).toBeGreaterThan(0)
   const tick = captured.tickFormatters[0]!
-  const label = captured.labelFormatters[0]!
   return captured.data.map((row) => ({
-    tick: tick(row[dateKey]),
-    label: label(row[dateKey]),
+    tick: tick(row.time),
+    label: scoreChartTooltipDate(row),
   }))
 }
 
@@ -135,14 +147,19 @@ function instantTrend(surface: TrendsResponse['surface'], groupKey: string, figu
   }
 }
 
-/** The card's dates for this viewer: the axis ticks, the chart's table rows and the span under the chart. */
-async function trendCardDates(spanText: RegExp) {
+async function scoreChartDates(rangeLabel: string) {
   await waitFor(() => expect(captured.data.length).toBe(2))
-  // Moments sit on a time scale, so uneven gaps between scans or releases keep their length.
-  expect(captured.data.map((row) => [row.date, row.at])).toEqual([[FIRST_INSTANT, Date.parse(FIRST_INSTANT)], [INSTANT, Date.parse(INSTANT)]])
+  // Moments sit on a time scale, so uneven gaps between scans keep their length.
+  expect(captured.data.map((row) => [row.timestamp, row.time])).toEqual([[FIRST_INSTANT, Date.parse(FIRST_INSTANT)], [INSTANT, Date.parse(INSTANT)]])
   const tick = captured.tickFormatters[0]!
   const rows = [...document.querySelectorAll('table tbody th[scope="row"]')].map((cell) => cell.textContent)
-  return { ticks: captured.data.map((row) => tick(row.at)), rows, span: (await screen.findByText(spanText)).textContent }
+  const img = await screen.findByRole('img', { name: `Agent Readiness score at each scan, ${rangeLabel}` })
+  return {
+    ticks: captured.data.map((row) => tick(row.time)),
+    labels: captured.data.map((row) => scoreChartTooltipDate(row)),
+    rows,
+    ariaLabel: img.getAttribute('aria-label'),
+  }
 }
 
 // ------------------------------------------------------- Agent Readiness
@@ -150,6 +167,16 @@ async function trendCardDates(spanText: RegExp) {
 function installTechnicalAeoApi() {
   const restore = mockFetch((url) => {
     const path = pathOf(url).split('?')[0]!
+    if (path === '/api/v1/projects/test-project/trends') {
+      return jsonResponse({
+        project: 'test-project',
+        surface: 'site-health',
+        window: 'all',
+        startDate: '2026-07-14',
+        endDate: '2026-07-20',
+        groups: [],
+      })
+    }
     if (path === '/api/v1/projects/test-project/agent-readiness') {
       return jsonResponse({
         project: 'test-project',
@@ -181,8 +208,8 @@ function installTechnicalAeoApi() {
         ],
       })
     }
-    if (path === '/api/v1/projects/test-project/agent-readiness/pages') {
-      return jsonResponse({ project: 'test-project', runId: 'run-2', auditedAt: INSTANT, total: 0, pages: [] })
+    if (path === '/api/v1/projects/test-project/notes') {
+      return jsonResponse({ project: 'test-project', notes: [] })
     }
     throw new Error(`Unexpected fetch: ${url}`)
   })
@@ -200,7 +227,7 @@ test('the site-score trend dates an audit by when it ran, in the viewer timezone
   )
   await waitFor(() => expect(captured.data.length).toBe(2))
 
-  const dates = renderedDates()
+  const dates = renderedScoreChartDates()
   expect(dates[1]).toEqual({ tick: 'Jul 19', label: 'Jul 19' })
   expect(dates[0]).toEqual({ tick: 'Jul 14', label: 'Jul 14' })
 
@@ -225,8 +252,8 @@ test('the Agent Readiness trend card dates a scan by when it ran, in the viewer 
         deltaScore: 4, trend: 'up', previousScore: 68, previousAuditedAt: FIRST_INSTANT, factors: [], crossCuttingIssues: [], prioritizedFixes: [],
       })
     }
-    if (path === '/api/v1/projects/test-project/agent-readiness/pages') {
-      return jsonResponse({ project: 'test-project', runId: 'run-2', auditedAt: INSTANT, total: 0, pages: [] })
+    if (path === '/api/v1/projects/test-project/notes') {
+      return jsonResponse({ project: 'test-project', notes: [] })
     }
     throw new Error(`Unexpected fetch: ${url}`)
   })
@@ -239,12 +266,12 @@ test('the Agent Readiness trend card dates a scan by when it ran, in the viewer 
   )
 
   const span = 'Jul 13 to Jul 19'
-  expect(await trendCardDates(new RegExp(`^${span}$`))).toEqual({
+  expect(await scoreChartDates(span)).toEqual({
     ticks: ['Jul 13', 'Jul 19'],
+    labels: ['Jul 13', 'Jul 19'],
     rows: ['Jul 13', 'Jul 19'],
-    span,
+    ariaLabel: `Agent Readiness score at each scan, ${span}`,
   })
-  expect(screen.getByText('since Jul 13')).not.toBeNull()
 })
 
 // ------------------------------------------------------- the date-only sites
@@ -302,11 +329,10 @@ test('the converted charts are the only remaining consumers of the raw axis valu
       <TechnicalAeoSection projectName="test-project" />
     </QueryClientProvider>,
   )
-  await screen.findByText('Agent Readiness score over time')
+  await screen.findByRole('heading', { name: 'Agent Readiness score at each scan' })
   const tick = captured.tickFormatters[0]!
-  const label = captured.labelFormatters[0]!
-  expect(tick(INSTANT)).toBe('Jul 19')
-  expect(label(INSTANT)).toBe('Jul 19')
+  expect(tick(Date.parse(INSTANT))).toBe('Jul 19')
+  expect(scoreChartTooltipDate(captured.data[1]!)).toBe('Jul 19')
 })
 
 test('a day-only chart hover names its calendar day in the one date style', async () => {

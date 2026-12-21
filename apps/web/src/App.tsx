@@ -514,17 +514,18 @@ export function RootLayout() {
     </Drawer>
   ) : null
 
+  const closeMobileNav = () => setMobileNavOpen(false)
   const navigation = (mobile: boolean) => {
     const compact = mobile ? mobileProject : sidebarProject
     return (
       <div className="sidebar-nav">
         <nav aria-label="Dashboard" className="sidebar-destinations">
           <div className="sidebar-group">
-            {isFocusedSetup && <Link to="/setup" search={location.search} className="sidebar-link sidebar-link-active" aria-current="page"><Rocket className="sidebar-icon" />Setup</Link>}
-            <Link to="/" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+            {isFocusedSetup && <Link to="/setup" search={location.search} onClick={mobile ? closeMobileNav : undefined} className="sidebar-link sidebar-link-active" aria-current="page"><Rocket className="sidebar-icon" />Setup</Link>}
+            <Link to="/" onClick={mobile ? closeMobileNav : undefined} className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
               <House className="sidebar-icon" />Overview
             </Link>
-            {!isFocusedSetup && <Link to="/runs" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
+            {!isFocusedSetup && <Link to="/runs" onClick={mobile ? closeMobileNav : undefined} className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }} activeOptions={{ exact: true, includeSearch: false }}>
               <ListChecks className="sidebar-icon" />Runs
             </Link>}
           </div>

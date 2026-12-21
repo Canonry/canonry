@@ -10,10 +10,10 @@ import { ProjectSubnav, type ProjectPageTab } from '../src/pages/ProjectPage.js'
 const { primary: items, overflow: overflowItems } = projectSectionTabs('/projects/demo', { journeys: true })
 const settingsItem = { key: 'settings' as const, label: 'Settings', href: '/projects/demo/settings' }
 const baseWidths: Record<string, number> = {
-  overview: 112, queries: 76, 'search-console': 132, 'seo-data': 56, activity: 84, 'agent-readiness': 108, journeys: 96, traffic: 132,
+  overview: 112, queries: 76, 'search-console': 132, 'seo-data': 76, activity: 84, 'agent-readiness': 108, journeys: 96, traffic: 132, competitors: 104,
   conversions: 104, local: 124, backlinks: 92, history: 128, more: 80, settings: 88,
 }
-const primaryLabels = ['AI Visibility', 'Search engines', 'SEO', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Queries']
+const primaryLabels = ['AI Visibility', 'Search engines', 'Rankings', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Competitors', 'Queries']
 const moreLabels = ['Conversions', 'Local presence', 'Backlinks', 'Change history']
 let widths = { ...baseWidths }
 let containerWidth = 1600
@@ -74,11 +74,12 @@ test('the section list leads with AI Visibility and ends with Queries, in senten
   expect(items.map(item => [item.key, item.label, item.href])).toEqual([
     ['overview', 'AI Visibility', '/projects/demo'],
     ['search-console', 'Search engines', '/projects/demo/search-console'],
-    ['seo-data', 'SEO', '/projects/demo/seo-data'],
+    ['seo-data', 'Rankings', '/projects/demo/seo-data'],
     ['activity', 'Activity', '/projects/demo/activity'],
     ['agent-readiness', 'Agent Readiness', '/projects/demo/agent-readiness'],
     ['journeys', 'Journeys', '/projects/demo/journeys'],
     ['traffic', 'Server traffic', '/projects/demo/traffic'],
+    ['competitors', 'Competitors', '/projects/demo/competitors'],
     ['queries', 'Queries', '/projects/demo/queries'],
   ])
   expect(overflowItems.map(item => [item.key, item.label, item.href])).toEqual([
@@ -95,13 +96,13 @@ test('the section list leads with AI Visibility and ends with Queries, in senten
 test('a narrow container moves the later primary sections into More, Queries first', async () => {
   const { nav } = await renderNav()
   const viewportWidth = window.innerWidth
-  // 600px fits AI Visibility, Search engines, SEO and Activity beside More and Settings.
+  // 600px fits AI Visibility, Search engines, Rankings and Activity beside More and Settings.
   act(() => { containerWidth = 600; resize?.() })
   expect(window.innerWidth).toBe(viewportWidth)
-  expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual(['AI Visibility', 'Search engines', 'SEO', 'Activity', 'Settings'])
+  expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual(['AI Visibility', 'Search engines', 'Rankings', 'Activity', 'Settings'])
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
   expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-    'Agent Readiness', 'Journeys', 'Server traffic', 'Queries', ...moreLabels,
+    'Agent Readiness', 'Journeys', 'Server traffic', 'Competitors', 'Queries', ...moreLabels,
   ])
   act(() => { containerWidth = 1600; resize?.() })
   expect(within(nav).getByRole('link', { name: 'Agent Readiness' })).toBeTruthy()
@@ -212,9 +213,9 @@ test('a long active tab remains reachable at narrow widths and other tabs return
 test('font or label width changes remeasure the available tab budget', async () => {
   containerWidth = 600
   const { nav } = await renderNav()
-  expect(within(nav).getByRole('link', { name: 'SEO' })).toBeTruthy()
+  expect(within(nav).getByRole('link', { name: 'Rankings' })).toBeTruthy()
   act(() => { widths['seo-data'] = 200; resize?.() })
-  expect(within(nav).queryByRole('link', { name: 'SEO' })).toBeNull()
+  expect(within(nav).queryByRole('link', { name: 'Rankings' })).toBeNull()
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
-  expect(within(nav).getByRole('menuitem', { name: 'SEO' })).toBeTruthy()
+  expect(within(nav).getByRole('menuitem', { name: 'Rankings' })).toBeTruthy()
 })

@@ -491,12 +491,6 @@ export const trafficRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/traffic',
   component: LazyTrafficPage,
-  beforeLoad: async ({ context }) => {
-    if (getEmbedConfig()) return
-    const projects = await context.queryClient.ensureQueryData(getApiV1ProjectsOptions({ client: heyClient })).catch(() => null)
-    const first = projects?.[0]?.name
-    if (first) throw redirect({ to: '/projects/$projectName/traffic', params: { projectName: first }, replace: true })
-  },
 })
 
 export const trafficSourceDetailRoute = createRoute({

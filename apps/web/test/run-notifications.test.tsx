@@ -317,24 +317,21 @@ test('toast CTA opens the existing run drawer via router state', async () => {
   })
 })
 
-test('renders tracked work in the global task center across the app shell', async () => {
+test('renders active AI check progress in the header job line across the app shell', async () => {
   const fixture = createDashboardFixture()
-  const activeAudit = {
+  const activeCheck = {
     ...makeRun('running'),
-    id: 'audit_1',
-    kind: 'site-audit',
+    id: 'run_active_1',
+    kind: 'answer-visibility' as const,
+    trigger: 'manual' as const,
+    answerCount: 2,
+    plannedAnswers: 6,
   }
-  trackRun({
-    id: activeAudit.id,
-    projectId: activeAudit.projectId,
-    kind: 'site-audit',
-    projectLabel: 'Citypoint Dental NYC',
-    sourceAction: 'site-audit',
-    lastAnnouncedStatus: 'queued',
-  })
+  const activeRunsKey = getApiV1RunsQueryKey({ client: heyClient, query: { kind: 'answer-visibility' } })
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
-  queryClient.setQueryData(runsCacheKey, [activeAudit])
+  queryClient.setQueryData(activeRunsKey, [activeCheck])
+  queryClient.setQueryData(runsCacheKey, [activeCheck])
   queryClient.setQueryData(projectsCacheKey, [makeProject()])
   const router = createAppRouter(queryClient, { initialEntries: ['/'] })
   await router.load()
@@ -347,10 +344,9 @@ test('renders tracked work in the global task center across the app shell', asyn
     </QueryClientProvider>,
   )
 
-  expect(screen.getByText('Active tasks')).not.toBeNull()
-  expect(screen.getAllByText('Agent Readiness audit scan').length).toBeGreaterThanOrEqual(1)
-  expect(screen.getAllByText('Running').length).toBeGreaterThanOrEqual(1)
-  expect(screen.getAllByText('Citypoint Dental NYC').length).toBeGreaterThanOrEqual(1)
+  const status = await screen.findByRole('status')
+  expect(status.textContent).toContain('AI check running, 2 of 6 answers')
+  expect(status.querySelector('button')?.textContent).toBe('Stop')
 })
 
 function TriggerRunButton() {

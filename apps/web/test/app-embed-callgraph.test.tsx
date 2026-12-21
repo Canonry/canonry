@@ -215,6 +215,7 @@ async function renderEmbedOverview(overview: typeof baselineOverview | null, pro
       if (path === '/api/v1/projects/citypoint/google/gsc/coverage') return jsonResponse(null)
       if (path === '/api/v1/projects/citypoint/bing/coverage') return jsonResponse(null)
       if (path === '/api/v1/projects/citypoint/insights') return jsonResponse([])
+      if (path === '/api/v1/projects/citypoint/notes?clientVisible=true') return jsonResponse({ notes: [] })
       if (path === '/api/v1/projects/citypoint/overview') return jsonResponse(overview)
       if (path === '/api/v1/projects/citypoint/analytics/metrics' || (overview && path === '/api/v1/projects/citypoint/analytics/metrics?queryClass=non-brand')) return jsonResponse(emptyMetrics)
       if (path === '/api/v1/projects/citypoint/analytics/competitors?window=30d&queryClass=all') return jsonResponse(landscape)

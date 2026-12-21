@@ -23,13 +23,14 @@ test('an answer whose name match sentiment judged wrong-subject reads as a diffe
   }} />)
 
   const dialog = within(screen.getByRole('dialog'))
-  // The status says why the name does not count, in the hero and beside the mention status.
-  expect(dialog.getAllByText('Different subject')).toHaveLength(2)
-  expect(dialog.getByText(REASON)).toBeTruthy()
-  expect(dialog.getByRole('button', { name: REASON })).toBeTruthy()
-  expect(dialog.getByText('Not mentioned')).toBeTruthy()
-  // The matched name stays visible as evidence.
-  expect(dialog.getByText('Acme', { selector: '.mention-chip' })).toBeTruthy()
+  // The status says why the name does not count beside the mention status, with the reason behind its tooltip trigger.
+  const trigger = dialog.getByRole('button', { name: 'Different subject' })
+  expect(dialog.getAllByText('Different subject')).toHaveLength(1)
+  fireEvent.click(trigger)
+  expect(screen.getByRole('tooltip').textContent).toBe(REASON)
+  expect(dialog.getByText('Doesn\u2019t mention you')).toBeTruthy()
+  // The matched name stays visible as evidence in the highlighted answer prose.
+  expect(dialog.getByText('Acme', { selector: 'mark.answer-highlight-brand' })).toBeTruthy()
 })
 
 
@@ -61,24 +62,23 @@ test.each([
     ],
   }} />)
   if (mode === 'historical') {
-    const history = screen.getAllByRole('button', { name: /^Check .*Mention not measured/ })
+    fireEvent.click(screen.getByRole('button', { name: /Sep 28/ }))
+    const history = screen.getAllByRole('menuitemradio', { name: /Mention not measured/ })
     expect(history).toHaveLength(2)
-    fireEvent.click(history[0]!)
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /^Sep 1(?!\d)/ }))
   }
   await screen.findByText('Recorded answer without a mention assessment.')
   const dialog = within(screen.getByRole('dialog'))
-  expect(dialog.getByText('This answer has no recorded mention assessment')).toBeTruthy()
-  expect(dialog.getByText('Mention not measured', { selector: '.mention-status-label' })).toBeTruthy()
-  expect(dialog.queryByText('Not mentioned')).toBeNull()
-  expect(dialog.queryByText('Mentioned')).toBeNull()
+  expect(dialog.getByText('Mention not measured')).toBeTruthy()
+  expect(dialog.queryByText('Doesn\u2019t mention you')).toBeNull()
+  expect(dialog.queryByText('Mentions you')).toBeNull()
   expect(dialog.queryByText('None of these appear in the answer text.')).toBeNull()
-  fireEvent.click(dialog.getByRole('button', { name: 'Sources', exact: true }))
-  expect(dialog.getByRole('link', { name: source }).getAttribute('href')).toBe(source)
+  expect(dialog.getByRole('link', { name: '/recorded-source' }).getAttribute('href')).toBe(source)
 })
 
 test.each([
-  { answerMentioned: false, visibilityState: VisibilityStates.visible, expected: 'Not mentioned', absent: 'Mentioned' },
-  { answerMentioned: true, visibilityState: VisibilityStates['not-visible'], expected: 'Mentioned', absent: 'Not mentioned' },
+  { answerMentioned: false, visibilityState: VisibilityStates.visible, expected: 'Doesn\u2019t mention you', absent: 'Mentions you' },
+  { answerMentioned: true, visibilityState: VisibilityStates['not-visible'], expected: 'Mentions you', absent: 'Doesn\u2019t mention you' },
 ])('the recorded boolean $answerMentioned wins over a stale legacy mention state', ({ answerMentioned, visibilityState, expected, absent }) => {
   const project = createDashboardFixture().dashboard.projects[0]!
   render(<EvidenceDetailModal project={project} onClose={() => {}} evidence={{

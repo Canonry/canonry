@@ -33,10 +33,8 @@ export const indexes = {
     ['PreviewClassifications', 'propertyCount:size', 'row.assignments', 'targetKey'],
   ],
   'apps/web/src/components/project/GbpSection.tsx': [
-    ['GbpSection', 'evidenceLocationNames', 'evidenceLocations', 'locationName'],
-    ['GbpSection', 'keywordLocationNames', 'trackedLocations', 'locationName'],
-    ['GbpLocationEvidenceTable', 'lodgingByLocation', 'lodging', 'locationName', '*'],
-    ['GbpLocationEvidenceTable', 'placeByLocation', 'places', 'locationName', '*'],
+    ['GbpSection', 'evidenceLocationSet', 'evidenceLocations', 'locationName'],
+    ['buildProfileRows', 'lodgingByLocation', 'lodging', 'locationName', '*'],
   ],
   'apps/web/src/components/project/GscLiveReport.tsx': [
     ['PerformanceChart', 'byDate', 'daily', 'date', '*'],

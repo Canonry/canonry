@@ -82,13 +82,13 @@ export const CHART_TOOLTIP_STYLE: {
 }
 
 /** Standard axis tick styling. */
-export const CHART_AXIS_TICK = { fill: 'var(--chart-neutral-text-dim, #a2a9b3)', fontSize: 12 } as const
+export const CHART_AXIS_TICK = { fill: 'var(--chart-neutral-text-dim, #a2a9b3)', fontSize: 13 } as const
 
 /** Standard grid line color. */
-export const CHART_GRID_STROKE = 'var(--chart-grid, #2e2e2e)'
+export const CHART_GRID_STROKE = 'var(--chart-grid, #292e35)'
 
 /** Standard axis line stroke. */
-export const CHART_AXIS_STROKE = 'var(--chart-axis, #2e2e2e)'
+export const CHART_AXIS_STROKE = 'var(--chart-axis, #292e35)'
 
 /**
  * Palette for multi-series charts (up to 8 series). Each entry bridges to the
@@ -138,7 +138,7 @@ export const CHART_NEUTRAL = {
   text: 'var(--chart-neutral-text, #a2a9b3)',
   textDim: 'var(--chart-neutral-text-dim, #a2a9b3)',
   textFaint: 'var(--chart-neutral-text-faint, #7d7d7d)',
-  surface: 'var(--chart-neutral-surface, #2e2e2e)',
+  surface: 'var(--chart-neutral-surface, #292e35)',
   trackSubtle: 'var(--chart-neutral-track-subtle, rgb(255 255 255 / 0.04))',
   gridLine: 'var(--chart-neutral-grid-line, rgb(255 255 255 / 0.06))',
 } as const

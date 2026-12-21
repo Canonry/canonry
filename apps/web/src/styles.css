@@ -48,15 +48,15 @@
   /* Gray 900 keeps axis and tooltip text legible in both themes. */
   --chart-neutral-text-dim: #a2a9b3;
   --chart-neutral-text-faint: #7d7d7d;
-  --chart-neutral-surface: #2e2e2e;
+  --chart-neutral-surface: #292e35;
   --chart-neutral-track-subtle: rgb(255 255 255 / 0.04);
   --chart-neutral-grid-line: rgb(255 255 255 / 0.06);
   --chart-tooltip-bg: #0b0e12;
-  --chart-tooltip-border: #2e2e2e;
+  --chart-tooltip-border: #292e35;
   --chart-tooltip-label: #ededed;
   --chart-tooltip-item: #a2a9b3;
-  --chart-grid: #2e2e2e;
-  --chart-axis: #2e2e2e;
+  --chart-grid: #292e35;
+  --chart-axis: #292e35;
 }
 
 /* The embed theme also switches chart identities to their light-canvas variants. */
@@ -90,11 +90,11 @@
   --chart-neutral-track-subtle: rgb(9 9 11 / 0.04);
   --chart-neutral-grid-line: rgb(9 9 11 / 0.06);
   --chart-tooltip-bg: #ffffff;
-  --chart-tooltip-border: #ebebeb;
+  --chart-tooltip-border: #ededed;
   --chart-tooltip-label: #171717;
   --chart-tooltip-item: #4d4d4d;
-  --chart-grid: #ebebeb;
-  --chart-axis: #ebebeb;
+  --chart-grid: #ededed;
+  --chart-axis: #ededed;
 }
 
 /* Provider hues are fixed identities; their canvas polarity follows the
@@ -205,7 +205,7 @@
 
 /* Dashboard titles need a little more space than standalone display headings. */
 @utility text-heading-page {
-  @apply text-heading-24;
+  @apply text-heading-30;
   letter-spacing: -0.025em;
 }
 
@@ -377,6 +377,7 @@
      the shell background + text: page content uses fixed Tailwind colors. */
   .app-shell-embed {
     @apply min-h-screen w-full;
+    --you: var(--color-link);
     background: var(--canonry-embed-bg, var(--color-bg));
     color: var(--canonry-embed-fg, inherit);
   }
@@ -416,7 +417,7 @@
   }
 
   .brand-mark {
-    @apply text-heading no-underline text-heading-20;
+    @apply text-heading no-underline text-heading-18;
   }
 
   .brand-lockup-compact .brand-mark {
@@ -805,6 +806,12 @@
     @apply min-w-0 flex-1 px-4 py-5 md:px-7 md:py-7 xl:px-14 xl:pt-6 xl:pb-28;
   }
 
+  /* The page. The side menu is 248 px wide, so 56 px here puts every title at 304 px. Never add mx-auto. */
+  .page-room {
+    max-width: 1840px;
+    padding: 24px 56px 112px;
+  }
+
   .page-shell .page-room {
     max-width: 1728px;
     padding: 0;
@@ -1185,6 +1192,11 @@
   .visibility-plot, .visibility-legend, .report-rate-bar {
     --chart-series-2: var(--ds-blue-900);
     --chart-tone-positive: var(--ds-teal-900);
+  }
+
+  .app-shell-embed :is(.visibility-plot, .visibility-legend, .report-rate-bar) {
+    --chart-series-2: var(--color-link);
+    --chart-tone-positive: var(--ds-green-900);
   }
 
   .visibility-plot:not([data-columns]) .recharts-xAxis-tick-labels > :first-child:not(:only-child) text {

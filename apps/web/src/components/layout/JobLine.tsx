@@ -90,10 +90,10 @@ export function JobLine({ projectId, runs: providedRuns, className }: JobLinePro
     ...getApiV1RunsOptions({ client: heyClient, query: { kind: RunKinds['answer-visibility'] } }),
     enabled: providedRuns === undefined,
     staleTime: RUNS_STALE_MS,
-    refetchInterval: query => (query.state.data?.some(isActiveCheckRun) ? 3000 : false),
+    refetchInterval: query => (Array.isArray(query.state.data) && query.state.data.some(isActiveCheckRun) ? 3000 : false),
   })
 
-  const runs = providedRuns ?? runsQuery.data ?? []
+  const runs = Array.isArray(providedRuns) ? providedRuns : Array.isArray(runsQuery.data) ? runsQuery.data : []
   const activeCheck = useMemo(() => selectActiveCheck(runs, projectId), [runs, projectId])
 
   const cancelMutation = useMutation({

@@ -2434,12 +2434,12 @@ function V8AiVisibilitySection({
   const prevShareBrand = prevLandscapePoint?.brands[0]
 
   const latestSovRate = newestShareBrand?.shareOfVoice
-    ?? latestCompetitors?.project.shareOfVoice
+    ?? latestCompetitors?.project?.shareOfVoice
     ?? (mode === 'simple' && !activeProvider && !activeLocation && mentionShareSummary
       ? (activeClass === 'branded' ? mentionShareSummary.branded.score : mentionShareSummary.breakdown.score)
       : null)
-  const latestSovCount = newestShareBrand?.mentionCount ?? latestCompetitors?.project.mentionCount ?? 0
-  const latestSovCredits = newestLandscapePoint?.mentionCredits ?? latestCompetitors?.evidence.mentionCredits ?? 0
+  const latestSovCount = newestShareBrand?.mentionCount ?? latestCompetitors?.project?.mentionCount ?? 0
+  const latestSovCredits = newestLandscapePoint?.mentionCredits ?? latestCompetitors?.evidence?.mentionCredits ?? 0
 
   // Resolve active chart metric (fallback to mentioned if current metric is hidden)
   const chartMetric: V8ChartMetricKey = selectedMetric === 'mentionShare' && activeClass === 'unknown'
@@ -2745,8 +2745,8 @@ function V8AiVisibilitySection({
 
     const reportCompMap = new Map((population?.competitors ?? []).map(c => [c.domain.toLowerCase(), c]))
     const landscapeCompMap = new Map((latestCompetitors?.pinned ?? []).map(c => [c.domain.toLowerCase(), c]))
-    const latestAnswered = latestCompetitors?.evidence.answeredResults ?? newestCheckAt ? (latestCompetitors?.evidence.answeredResults ?? 0) : 0
-    const latestSources = latestCompetitors?.evidence.sourceResults ?? 0
+    const latestAnswered = latestCompetitors?.evidence?.answeredResults ?? (newestCheckAt ? (latestCompetitors?.evidence?.answeredResults ?? 0) : 0)
+    const latestSources = latestCompetitors?.evidence?.sourceResults ?? 0
 
     const makeYouRow = (): BrandRow => {
       const mentionedRate = newestMentionCoverage?.rate ?? null
@@ -3511,6 +3511,7 @@ function V8AiVisibilitySection({
         population.breakdown.groups.length > 0 || population.breakdown.properties.length > 0
       ) ? (
         <ReportScopeBreakdown
+          key={`${report.selection.scope.kind}:${report.selection.scope.id}`}
           projectName={projectName}
           selection={report.selection}
           population={population}

@@ -1,6 +1,6 @@
 @layer components {
   .competitor-frame {
-    @apply grid min-w-0 divide-y divide-default rounded-xl border border-default;
+    @apply grid min-w-0 divide-y divide-default border-y border-default;
   }
 
   .competitor-trend, .competitor-period {

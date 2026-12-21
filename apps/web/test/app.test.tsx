@@ -6,10 +6,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { within } from '@testing-library/react'
 
+import { RunKinds } from '@canonry/canonry-contracts'
 import type { VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { visibilityReportResponseSchema } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameMeasurementPlanQueryKey,
+  getApiV1ProjectsByNameRunsQueryKey,
   getApiV1ProjectsByNameVisibilityReportQueryKey,
   getApiV1ProjectsQueryKey,
   getApiV1RunsByIdQueryKey,
@@ -46,6 +48,23 @@ function seedNoMeasurementPlan(queryClient: QueryClient, fixture: ReturnType<typ
 /** Pages that read the project list directly mount their content once it resolves. */
 function seedProjectList(queryClient: QueryClient, fixture: ReturnType<typeof createDashboardFixture>): void {
   queryClient.setQueryData(getApiV1ProjectsQueryKey({ client: heyClient }), fixture.dashboard.projects.map(entry => entry.project))
+}
+
+function seedProjectRuns(queryClient: QueryClient, fixture: ReturnType<typeof createDashboardFixture>): void {
+  seedProjectList(queryClient, fixture)
+  for (const { project } of fixture.dashboard.projects) {
+    const projectRuns = fixture.dashboard.runs
+      .filter(run => run.projectId === project.id && run.kind === RunKinds['answer-visibility'])
+      .map(run => ({ ...run, error: run.statusDetail }))
+    queryClient.setQueryData(
+      getApiV1ProjectsByNameRunsQueryKey({
+        client: heyClient,
+        path: { name: project.name },
+        query: { kind: RunKinds['answer-visibility'], includeProbe: 'false', limit: 40 },
+      }),
+      projectRuns,
+    )
+  }
 }
 
 function visibilityReportQuery(projectName: string, selection: VisibilitySelectionState) {
@@ -185,18 +204,19 @@ test('Overview shows project activity and keeps the title, sidebar and breadcrum
   const html = await renderApp('/')
 
   expect(html).toContain('Open navigation')
-  expect(html).toMatch(/Latest check for each project/)
+  expect(html).toMatch(/3 projects, 3 with AI checks/)
   // Every service is healthy, so Infrastructure stays out of the way.
   expect(html).not.toMatch(/Infrastructure/)
   expect(html).toMatch(/Citypoint Dental NYC/)
   expect(html).toMatch(/Harbor Legal Group/)
   expect(html).toMatch(/src="\.\/favicon\.svg"/)
   expect(html).toMatch(/Northstar Orthopedics/)
-  expect(html).toMatch(/One follow-up run is queued/)
 
   const overview = new DOMParser().parseFromString(html, 'text/html')
   const sidebar = overview.querySelector('#desktop-sidebar')!
   expect(sidebar.querySelector('a.sidebar-link[href="/"]')?.textContent).toBe('Overview')
+  expect(sidebar.querySelector('a.sidebar-link[href="/runs"]')?.textContent).toBe('Runs')
+  expect(sidebar.querySelector('a.sidebar-link[href="/settings"]')?.textContent).toBe('Settings')
   expect(overview.querySelector('h1.page-title')?.textContent).toBe('Overview')
   // On its own page the trail is the one crumb, never "Overview > Overview".
   const ownTrail = overview.querySelector('nav[aria-label="Breadcrumb"]')!
@@ -204,10 +224,10 @@ test('Overview shows project activity and keeps the title, sidebar and breadcrum
   expect(ownTrail.querySelector('a')).toBeNull()
   expect(sidebar.querySelector('a[aria-label="Canonry overview"]')?.getAttribute('href')).toBe('/')
 
-  expect(sidebar.textContent?.match(/vphase-1/g)).toEqual(['vphase-1'])
-  expect(sidebar.querySelector('.brand-version')?.textContent).toBe('vphase-1')
+  expect(sidebar.textContent).not.toMatch(/vphase-1/)
+  expect(sidebar.querySelector('.brand-version')).toBeNull()
   expect(sidebar.querySelector('.footer-version')).toBeNull()
-  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['GitHub', 'Discord', 'X', 'YouTube'])
+  expect(sidebar.querySelector('.footer')).toBeNull()
 })
 
 test('the setup breadcrumb names the page as its heading does', async () => {
@@ -241,14 +261,14 @@ test('project route renders a concise visibility summary with progressive detail
     .filter(link => !link.closest('.project-subnav-measure'))
     .map(link => link.textContent?.trim())
   expect(visibleTabs).toEqual([
-    'AI Visibility', 'Search engines', 'SEO', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Queries', 'More',
+    'AI Visibility', 'Search engines', 'Rankings', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Competitors', 'Queries', 'More',
   ])
   // The trend chart is the first card after the tabs: no Visibility card above it.
   const sidebar = doc.querySelector('#desktop-sidebar')!
   expect(sidebar.querySelector('a[href$="/settings"]:not([href="/settings"])')).toBeNull()
   expect(sidebar.querySelector('a[href="/settings"]')?.textContent).toBe('Settings')
   expect(doc.getElementById('overview-brief-title')).toBeNull()
-  const reports = ['AI answers over time', 'Query evidence', 'Competitors', 'Competitor gaps', 'By topic']
+  const reports = ['AI Visibility', 'Query evidence', 'Competitors', 'Competitor gaps', 'By topic']
   expect([...doc.querySelectorAll('h2, h3')].map(title => title.textContent).filter(title => title && reports.includes(title))).toEqual(reports)
   expect(doc.querySelector<HTMLDetailsElement>('#evidence-section')?.open).toBe(true)
   expect(doc.querySelector('section[aria-label="Competitor history"] h2')?.textContent).toBe('Competitors')
@@ -275,12 +295,14 @@ test('project route renders a concise visibility summary with progressive detail
 })
 
 test('runs route renders the operational timeline and filters', async () => {
-  const html = await renderApp('/runs')
+  const html = await renderApp('/runs', {}, undefined, {}, seedProjectRuns)
 
   expect(html).toMatch(/Runs/)
-  expect(html).toMatch(/All statuses/)
-  expect(html).toMatch(/Queued follow-up after local ranking movement/)
-  expect(html).toMatch(/Citation losses on emergency-intent prompts/)
+  expect(html).toMatch(/AI checks/)
+  expect(html).toMatch(/Agent Readiness/)
+  expect(html).toMatch(/Data updates/)
+  expect(html).toMatch(/Run a check/)
+  expect(html).toMatch(/Citypoint Dental NYC/)
   const runs = new DOMParser().parseFromString(html, 'text/html')
   const trail = runs.querySelector('nav[aria-label="Breadcrumb"]')!
   expect([...trail.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')])).toEqual([['Overview', '/']])
@@ -293,15 +315,15 @@ test('settings route loads connection details while retaining integration and se
   const html = await renderApp('/settings')
 
   expect(html).toMatch(/Settings/)
-  expect(html).toMatch(/Provider connections/)
+  expect(html).toMatch(/AI engines/)
   expect(html).toMatch(/Loading connections/)
-  expect(html).toMatch(/Service health/)
-  expect(html).toMatch(/Google OAuth/)
+  expect(await renderApp('/settings#service-health')).toMatch(/Both answered in the last minute/)
   // Settings links open the Google OAuth editor separately from host configuration.
   expect(await renderApp('/settings#google')).toMatch(/Save Google OAuth app/)
   // The config folder is named by how it is chosen, since a server can start with CANONRY_CONFIG_DIR.
   const host = await renderApp('/settings#self-hosting')
-  expect(host).toMatch(/config\.yaml in the config folder: ~\/\.canonry, or the folder CANONRY_CONFIG_DIR names/)
+  expect(host).toMatch(/Where things are stored/)
+  expect(host).toMatch(/Settings, keys and sign-ins are in config\.yaml\. Everything else is in data\.db\. Both are in the config folder, ~\/\.canonry by default/)
   expect(host).not.toMatch(/Save Google OAuth app/)
 })
 
@@ -418,16 +440,16 @@ test('setup route renders step indicator with all step labels', async () => {
 })
 
 test('runs route renders partial runs clearly', async () => {
-  const html = await renderApp('/runs', { runScenario: 'partial' })
+  const html = await renderApp('/runs?runsOpen=project_citypoint', { runScenario: 'partial' }, undefined, {}, seedProjectRuns)
 
-  expect(html).toMatch(/Partial AI Visibility check after quota cap/)
+  expect(html).toMatch(/Partly finished/)
   expect(html).toMatch(/Quota window closed mid-run/)
 })
 
 test('runs route renders failed runs clearly', async () => {
-  const html = await renderApp('/runs', { runScenario: 'failed' })
+  const html = await renderApp('/runs?runsOpen=project_citypoint', { runScenario: 'failed' }, undefined, {}, seedProjectRuns)
 
-  expect(html).toMatch(/Provider retries exhausted before results were captured/)
+  expect(html).toMatch(/Failed/)
   expect(html).toMatch(/Worker could not reach the provider after repeated retry exhaustion/)
 })
 

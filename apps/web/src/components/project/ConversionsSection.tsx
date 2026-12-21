@@ -355,7 +355,7 @@ function KeyEventsChart({
             />
             {hasPrevious ? (
               <Line
-                type="monotone"
+                type="linear"
                 dataKey="previous"
                 name={previousLabel}
                 stroke="var(--rival)"
@@ -368,7 +368,7 @@ function KeyEventsChart({
               />
             ) : null}
             <Line
-              type="monotone"
+              type="linear"
               dataKey="current"
               name="This period"
               stroke="var(--you)"

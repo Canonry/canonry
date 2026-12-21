@@ -954,16 +954,17 @@ test('tests each saved connection behind the listed engines once, and says first
 })
 
 test.each([
-  { settings: 'unchanged', tested: 'gemini-saved', revision: 'gemini-saved', badge: PROVIDER_CONNECTION_TEST_COPY.connected, stale: PROVIDER_CONNECTION_TEST_COPY.savedNotVerified },
-  { settings: 'changed elsewhere since (the CLI or another tab)', tested: 'gemini-saved', revision: 'gemini-rotated', badge: PROVIDER_CONNECTION_TEST_COPY.savedNotVerified, stale: PROVIDER_CONNECTION_TEST_COPY.connected },
+  { settings: 'unchanged', tested: 'gemini-saved', revision: 'gemini-saved', showPass: true },
+  { settings: 'changed elsewhere since (the CLI or another tab)', tested: 'gemini-saved', revision: 'gemini-rotated', showPass: false },
   // Setup's read named no revision (no connection details), so the test cannot vouch for these settings.
-  { settings: 'unknown to setup when it tested them', tested: undefined, revision: 'gemini-saved', badge: PROVIDER_CONNECTION_TEST_COPY.savedNotVerified, stale: PROVIDER_CONNECTION_TEST_COPY.connected },
-])('a pass in setup reads $badge in Settings when the saved settings are $settings', async ({ tested, revision, badge, stale }) => {
+  { settings: 'unknown to setup when it tested them', tested: undefined, revision: 'gemini-saved', showPass: false },
+])('a pass in setup is kept in Settings ($showPass) when the saved settings are $settings', async ({ tested, revision, showPass }) => {
   const { queryClient } = renderProjectSetup({
     panel: true,
     readyProviderNames: ['gemini'],
     ...(tested ? { providerRevisions: { gemini: tested } } : {}),
     providerTestResponse: name => jsonResponse({ provider: name, displayName: 'Gemini', status: 'connected', ok: true, message: 'gemini api key verified', model: 'gemini-2.5-flash', checkedAt: '2026-11-08T10:00:00.000Z', durationMs: 900 }),
+    providerResponse: () => jsonResponse(connectionFixture({ name: 'gemini', displayName: 'Gemini', revision })),
     settingsResponse: () => jsonResponse(settingsFixture([connectionFixture({ name: 'gemini', displayName: 'Gemini', revision })])),
   })
   const engines = await screen.findByRole('region', { name: 'AI engines' })
@@ -973,12 +974,17 @@ test.each([
   cleanup()
   render(<QueryClientProvider client={queryClient}><ProviderConnectionsSection projects={[]} /></QueryClientProvider>)
   const row = await waitFor(() => {
-    const found = document.getElementById('provider-gemini')
+    const found = document.getElementById('e-gemini')
     if (!found) throw new Error('No Gemini row yet')
     return found
   })
-  expect(within(row).getByText(badge)).toBeTruthy()
-  expect(within(row).queryByText(stale)).toBeNull()
+  fireEvent.click(row.querySelector('button')!)
+  await within(row).findByLabelText('API key')
+  if (showPass) {
+    expect(await within(row).findByText(PROVIDER_CONNECTION_TEST_COPY.connectedLine)).toBeTruthy()
+  } else {
+    expect(within(row).queryByText(PROVIDER_CONNECTION_TEST_COPY.connectedLine)).toBeNull()
+  }
 })
 
 test('keeps failed provider setup retryable without losing queries', async () => {

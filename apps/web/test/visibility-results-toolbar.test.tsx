@@ -11,7 +11,10 @@ import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { pinClockIn2026 } from './date-display.js'
 import { formatSweepInstant } from '../src/lib/format-helpers.js'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+})
 
 const TOOLBAR = '.visibility-results-toolbar'
 const RATE = { numerator: 3, denominator: 4, rate: 0.75 }
@@ -123,6 +126,7 @@ it.each(['simple', 'advanced'] as const)('preserves concrete OpenRouter model id
 
 /** The page's composition with a URL held in state, exactly as ProjectPage patches it. */
 function renderOverview(initialSearch: Record<string, unknown>, extra: { fallback?: ReactNode; showUnmeasuredFallback?: boolean; trackingChangedAt?: string; nextSweepDate?: string } = {}) {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true, renderToken: 'embed-token' } }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   function Harness() {

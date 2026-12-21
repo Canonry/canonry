@@ -956,8 +956,8 @@ function ActivityVisitorsReport({
   const aiListsClipped = Boolean(
     aiStart && overview?.current.startDate && aiStart > overview.current.startDate,
   )
-  const aiSessions = traffic?.channelBreakdown.ai.sessions ?? aiDaily.totalSessions
-  const aiShareDisplay = traffic?.channelBreakdown.ai.sharePctDisplay ?? '0%'
+  const aiSessions = traffic?.channelBreakdown?.ai?.sessions ?? aiDaily.totalSessions
+  const aiShareDisplay = traffic?.channelBreakdown?.ai?.sharePctDisplay ?? '0%'
   const aiDetail = aiListsClipped && aiStart
     ? `${aiShareDisplay} of visits from ${formatCalendarDay(aiStart)}`
     : `${aiShareDisplay} of visits`
@@ -1091,7 +1091,7 @@ function ActivityVisitorsReport({
       : defaultSpan
 
   const channelRows: RankedListItem[] = useMemo(() => {
-    if (!traffic) return []
+    if (!traffic?.channelBreakdown) return []
     const breakdown = traffic.channelBreakdown
     const total = traffic.totalSessions
     const entries: Array<{ key: ActivityChannelKey; sessions: number; sharePctDisplay: string }> = [

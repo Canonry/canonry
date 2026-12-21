@@ -77,7 +77,7 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
     staleTime: RUNS_STALE_MS,
     refetchInterval: (query) => {
       const runs = query.state.data
-      const hasActive = runs?.some(r => r.status === RunStatuses.running || r.status === RunStatuses.queued)
+      const hasActive = Array.isArray(runs) && runs.some(r => r.status === RunStatuses.running || r.status === RunStatuses.queued)
       return hasActive ? 3000 : RUNS_STALE_MS
     },
   })
@@ -127,7 +127,8 @@ export function useDashboardOverview(initialDashboard?: DashboardVm | null, opti
   const projects = projectsQuery.data ?? []
   const runsByProject = useMemo(() => {
     const groups = new Map<string, ProjectData['runs']>()
-    for (const run of runsQuery.data ?? []) {
+    const runs = Array.isArray(runsQuery.data) ? runsQuery.data : []
+    for (const run of runs) {
       const group = groups.get(run.projectId)
       if (group) group.push(run)
       else groups.set(run.projectId, [run])

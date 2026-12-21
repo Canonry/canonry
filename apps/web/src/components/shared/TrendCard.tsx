@@ -125,8 +125,6 @@ export interface TrendCardGroup {
 
 const SM_COLUMNS = ['', 'sm:grid-cols-1', 'sm:grid-cols-2', 'sm:grid-cols-3']
 const LG_COLUMNS = ['', 'lg:grid-cols-1', 'lg:grid-cols-2', 'lg:grid-cols-3', 'lg:grid-cols-4', 'lg:grid-cols-5', 'lg:grid-cols-6']
-/** Below this many readings a line is drawn straight between dots: a curve would invent bends. */
-const DENSE_POINTS = 14
 const LINE = CHART_SERIES_COLORS[1]!
 const SERIES = { current: 'current', previous: 'previous' } as const
 type Series = typeof SERIES[keyof typeof SERIES]
@@ -445,7 +443,7 @@ export function TrendCard({
   // With nothing to compare against, the current line is the chart and cannot be hidden.
   const showCurrent = !hasPrevious || !hidden.has(SERIES.current)
   const showPrevious = hasPrevious && !hidden.has(SERIES.previous)
-  const lineType = recorded(lead ?? { key: '', label: '', value: '' }) < DENSE_POINTS ? 'linear' : 'monotone'
+  const lineType = 'linear'
   const per = `per ${cadence}`
   const chartScope = currentLabel ? lowerFirst(currentLabel) : span
   const summary = lead ? `${lead.label} ${per}${chartScope ? `, ${chartScope}` : ''}${hasPrevious ? ' and the previous period' : ''}` : ''

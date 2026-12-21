@@ -31,43 +31,66 @@ async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewe
   onTestFinished(mockFetch(url => {
     const { pathname, searchParams } = new URL(url, 'http://localhost')
     if (pathname === '/api/v1/projects') return jsonResponse([project])
-    if (pathname === traffic + '/status') return jsonResponse({ sources: [{
-      ...sources[1], latestRun: null, totals24h: {
-        crawlerHits: 147, crawlerContentHits: 137, crawlerInfraHits: 10,
-        crawlerSegments: { content: 137, sitemap: 7, robots: 3, asset: 0, other: 0 },
-        aiUserFetchHits: 35, aiUserFetchLikelyFakeHits: 0, aiReferralHits: 50,
-        aiReferralLandedHits: 46, aiReferralRedirectedHits: 4, sampleCount: 0,
-      },
-    }] })
+    if (pathname === '/api/v1/status') return jsonResponse({ projects: [] })
+    if (pathname === `/api/v1/projects/${encodeURIComponent(project.name)}/notes`) return jsonResponse({ notes: [] })
+    if (pathname === `/api/v1/projects/${encodeURIComponent(project.name)}`) return jsonResponse(project)
+    if (pathname === traffic + '/status') {
+      if (state === 'error') return jsonResponse({ error: { message: 'Traffic sources temporarily unavailable' } }, 503)
+      if (state === 'empty') return jsonResponse({ sources: [] })
+      return jsonResponse({ sources: [{
+        ...sources[1], latestRun: null, totals24h: {
+          crawlerHits: 147, crawlerContentHits: 137, crawlerInfraHits: 10,
+          crawlerSegments: { content: 137, sitemap: 7, robots: 3, asset: 0, other: 0 },
+          aiUserFetchHits: 35, aiUserFetchLikelyFakeHits: 0, aiReferralHits: 50,
+          aiReferralLandedHits: 46, aiReferralRedirectedHits: 4, sampleCount: 0,
+        },
+      }] })
+    }
     if (pathname === traffic + '/sources') return state === 'error'
       ? jsonResponse({ error: { message: 'Traffic sources temporarily unavailable' } }, 503)
       : jsonResponse({ sources: state === 'empty' ? [] : sources })
-    const source = sources.find(item => pathname === traffic + '/sources/' + item.id
-      || (pathname === traffic + '/events' && searchParams.get('sourceId') === item.id))
-    if (source) {
-      const content = source.id === 'edge' ? 137 : 246
-      const totals = {
-        crawlerHits: content, crawlerContentHits: content, crawlerInfraHits: 0,
-        crawlerSegments: { content, sitemap: 0, robots: 0, asset: 0, other: 0 },
-        aiUserFetchHits: 0, aiUserFetchLikelyFakeHits: 0, aiReferralHits: 0,
-        aiReferralLandedHits: 0, aiReferralRedirectedHits: 0, sampleCount: 0,
-      }
-      if (pathname.endsWith('/events') && searchParams.get('granularity') === 'day') {
+    if (pathname === traffic + '/pages') {
+      return jsonResponse({ pages: [], total: 0, nextCursor: null, traffic: { aiCrawlerHits: 137, aiCrawlerVerifiedHits: 100 } })
+    }
+    const defaultTotals = {
+      crawlerHits: 137, crawlerContentHits: 137, crawlerInfraHits: 0,
+      crawlerSegments: { content: 137, sitemap: 0, robots: 0, asset: 0, other: 0 },
+      aiUserFetchHits: 0, aiUserFetchLikelyFakeHits: 0, aiReferralHits: 0,
+      aiReferralLandedHits: 0, aiReferralRedirectedHits: 0, sampleCount: 0,
+    }
+    if (pathname === traffic + '/events') {
+      if (searchParams.get('granularity') === 'day') {
         dailyReads.push(searchParams)
         const points = Array.from({ length: 31 }, (_, i) => ({
           bucket: new Date(Date.UTC(2026, 9, i + 1)).toISOString().slice(0, 10),
-          crawlerHits: i === 0 ? content : 0, crawlerContentHits: i === 0 ? content : 0,
+          crawlerHits: i === 0 ? 137 : 0, crawlerContentHits: i === 0 ? 137 : 0,
           aiUserFetchHits: 0, aiReferralHits: 0, aiReferralLandedHits: 0, measured: i < 30,
         }))
         return jsonResponse({
           windowStart: '2026-10-01T15:30:00.000Z', windowEnd: '2026-10-31T15:30:00.000Z',
-          series: { points, granularity: 'day', recordedThrough: '2026-10-31T00:00:00.000Z', partialBuckets: ['2026-10-01'] },
-          totals, eventRows: { total: 0, returned: 0, truncated: false }, events: [],
+          series: {
+            points,
+            granularity: 'day',
+            coverageStart: '2026-10-01T15:30:00.000Z',
+            recordedThrough: '2026-10-30T23:00:00.000Z',
+            partialBuckets: ['2026-10-01'],
+          },
+          totals: defaultTotals, eventRows: { total: 0, returned: 0, truncated: false }, events: [],
         })
       }
-      return pathname.endsWith('/events')
-        ? jsonResponse({ series: { points: [] }, totals, eventRows: { total: 0, returned: 0, truncated: false }, events: [] })
-        : jsonResponse({ ...source, totals24h: totals, latestRun: null })
+      return jsonResponse({
+        series: { points: [], coverageStart: '2026-10-01T15:30:00.000Z' },
+        totals: defaultTotals,
+        eventRows: { total: 0, returned: 0, truncated: false },
+        events: [],
+        groups: { entries: [], returned: 0, total: 0, truncated: false },
+      })
+    }
+    const source = sources.find(item => pathname === traffic + '/sources/' + item.id)
+    if (source) {
+      const content = source.id === 'edge' ? 137 : 246
+      const totals = { ...defaultTotals, crawlerHits: content, crawlerContentHits: content, crawlerSegments: { content, sitemap: 0, robots: 0, asset: 0, other: 0 } }
+      return jsonResponse({ ...source, totals24h: totals, latestRun: null })
     }
     return jsonResponse({ error: { message: 'Unavailable' } }, 503)
   }))
@@ -105,24 +128,14 @@ test('Traffic sources separates crawler types, excludes redirected referrals and
 
 test('Server traffic keeps partial days within the chart window and allows measured zero but not a stalled day', async () => {
   const { dailyReads } = await openTab('configured')
-  fireEvent.click(await screen.findByRole('radio', { name: '30d' }))
-  const picker = await screen.findByRole('combobox', { name: 'Filter by UTC day' })
-  const option = (name: string) => within(picker).getByRole('option', { name }) as HTMLOptionElement
-  expect(option('Oct 31 UTC · Not measured').disabled).toBe(true)
-  expect(option('Oct 2 UTC').disabled).toBe(false)
-  const first = option('Oct 1 UTC · Partial')
-  expect(first.disabled).toBe(false)
-  fireEvent.change(picker, { target: { value: first.value } })
-  await waitFor(() => expect(dailyReads.at(-1)?.get('until')).toBe('2026-10-01T23:59:59.999Z'))
-  expect(dailyReads.at(-1)?.get('since')).toBe('2026-10-01T15:30:00.000Z')
-})
-
-test('opening Server traffic shows detailed activity and switching sources changes its events', async () => {
-  await openTab('configured')
-  expect(await screen.findByText(/^137 content crawls ·/)).toBeTruthy()
+  const chartTable = await screen.findByRole('table', { name: 'Content crawls per day' })
+  expect(screen.getByRole('button', { name: 'Last 30 days' })).toBeTruthy()
   expect(screen.queryByRole('dialog')).toBeNull()
-  fireEvent.change(screen.getByRole('combobox', { name: /source/i }), { target: { value: 'origin' } })
-  expect(await screen.findByText(/^246 content crawls ·/)).toBeTruthy()
+  const valueFor = (header: string) => within(within(chartTable).getByRole('rowheader', { name: header }).closest('tr') as HTMLElement).getByRole('cell').textContent
+  expect(valueFor('Oct 1 · Partial')).toBe('137')
+  expect(valueFor('Oct 2')).toBe('0')
+  expect(valueFor('Oct 31')).toBe('Not measured')
+  expect(dailyReads.some(q => q.get('granularity') === 'day' && q.has('since') && q.has('until'))).toBe(true)
 })
 
 test('a project without sources opens setup and lets the operator dismiss it', async () => {
@@ -130,14 +143,14 @@ test('a project without sources opens setup and lets the operator dismiss it', a
   const dialog = await screen.findByRole('dialog', { name: 'Connect a traffic source' })
   fireEvent.keyDown(dialog, { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(screen.getByRole('button', { name: /connect a source/i })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Connect server logs' })).toBeTruthy()
 })
 
 test('a viewer sees the empty state without a setup prompt', async () => {
   await openTab('empty', true)
-  expect(await screen.findByText(/no traffic sources connected/i)).toBeTruthy()
+  expect(await screen.findByText(/server logs are not connected/i)).toBeTruthy()
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(screen.queryByRole('button', { name: /connect a source/i })).toBeNull()
+  expect(screen.queryByRole('button', { name: /connect server logs|connect a source/i })).toBeNull()
 })
 
 test('a failed source read reports the failure without opening setup', async () => {

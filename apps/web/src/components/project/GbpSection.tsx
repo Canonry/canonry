@@ -401,7 +401,7 @@ function LocalDaysChart({
               }}
             />
             <Line
-              type="monotone"
+              type="linear"
               dataKey="value"
               name={metricLabel}
               stroke="var(--you)"

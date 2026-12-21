@@ -83,7 +83,7 @@ export function useProjectDashboard(
     refetchOnWindowFocus: 'always',
     refetchInterval: (query) => {
       const runs = query.state.data
-      const hasActive = runs?.some(r =>
+      const hasActive = Array.isArray(runs) && runs.some(r =>
         r.projectId === projectQuery.data?.id
         && (r.status === 'running' || r.status === 'queued'),
       )
@@ -94,7 +94,7 @@ export function useProjectDashboard(
   const project = projectQuery.data ?? null
   const projectRuns = useMemo(() => {
     if (!project) return []
-    return (runsQuery.data ?? []).filter(r => r.projectId === project.id)
+    return Array.isArray(runsQuery.data) ? runsQuery.data.filter(r => r.projectId === project.id) : []
   }, [project, runsQuery.data])
 
   // Mirror the multi-location run-grouping logic from `useDashboard`:

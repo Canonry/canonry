@@ -16,7 +16,14 @@ import { createQueryClient } from '../src/queries/query-client.js'
 import { SENTIMENT_COPY, SentimentScopeProvider } from '../src/components/project/SentimentSection.js'
 import { formatSweepDay } from '../src/lib/format-helpers.js'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+})
+
+function enableEmbedOverview() {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true, renderToken: 'embed-token' } }
+}
 
 function queryTypes() {
   return within(screen.getByRole('radiogroup', { name: 'Query type' }))
@@ -201,6 +208,7 @@ describe('shared production visibility view', () => {
   })
 
   it.each(['non-brand', 'branded', 'unknown'] as const)('reuses the measured %s population across URL normalization and still refreshes after invalidation', async queryClass => {
+    enableEmbedOverview()
     const requests: URL[] = []
     let queryCount = 7
     onTestFinished(mockFetch(url => {
@@ -232,6 +240,7 @@ describe('shared production visibility view', () => {
   })
 
   it('loads legacy simple history as all classes once, then normalizes a clean URL to its saved unclassified population', async () => {
+    enableEmbedOverview()
     const requests: URL[] = []
     onTestFinished(mockFetch(url => {
       const request = new URL(url)
@@ -278,6 +287,7 @@ describe('shared production visibility view', () => {
   })
 
   it('switches the one report population through the existing query-type dropdown', async () => {
+    enableEmbedOverview()
     const requests: URL[] = []
     onTestFinished(mockFetch(url => {
       const request = new URL(url)
@@ -660,6 +670,7 @@ describe('shared production visibility view', () => {
     }
 
     it('reads the displayed sweep\'s sentiment at its own revision, never the report\'s restated one, and offers Manage sentiment once, in the Sentiment title row', async () => {
+      enableEmbedOverview()
       const sentimentReads: URL[] = []
       onTestFinished(mockFetch(url => {
         const request = new URL(url)
@@ -691,6 +702,7 @@ describe('shared production visibility view', () => {
     })
 
     it('matches sentiment to the visible sweep when query search finds a newer check', async () => {
+      enableEmbedOverview()
       const reads: URL[] = []
       let release!: () => void
       const pending = new Promise<void>(resolve => { release = resolve })
@@ -737,6 +749,7 @@ describe('shared production visibility view', () => {
     })
 
     it('keeps Manage sentiment reachable above the workspace when the report fails', async () => {
+      enableEmbedOverview()
       onTestFinished(mockFetch(url => {
         const request = new URL(url)
         if (request.pathname.endsWith('/sentiment/settings')) return jsonResponse(sentimentSettings)
@@ -806,6 +819,7 @@ describe('shared production visibility view', () => {
   })
 
   it('keeps a branded answer deep link in its branded population when the aggregate selection is all', async () => {
+    enableEmbedOverview()
     const report = reportWithAnswer('branded-query', 'Saved branded answer.')
     report.selection.queryClass = 'all'
     report.populations[0]!.queryClass = 'branded'
@@ -1252,6 +1266,7 @@ describe('shared production visibility view', () => {
   })
 
   it('keeps query management in the results toolbar without an agent copy action', async () => {
+    enableEmbedOverview()
     onTestFinished(mockFetch(() => jsonResponse(reportFixture())))
     const manageQueries = vi.fn()
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -1378,6 +1393,7 @@ describe('shared production visibility view', () => {
   })
 
   it.each([false, true])('preserves aggregate filters and the exact answer context on reload and close (filtered: %s)', async filtered => {
+    enableEmbedOverview()
     const initialSearch: Record<string, unknown> = {
       queryClass: 'all', runId: 'drawer-run', evidenceId: 'drawer-evidence',
       ...(filtered ? {
@@ -1578,6 +1594,7 @@ describe('shared production visibility view', () => {
   })
 
   it('keeps the report available when an answer request fails and retries only the detail', async () => {
+    enableEmbedOverview()
     const requests: URL[] = []
     let failEvidence = true
     const restore = mockFetch(url => {

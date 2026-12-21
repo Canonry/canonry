@@ -73,6 +73,8 @@ function dashboardFallback(urlStr: string) {
     const name = decodeURIComponent(projectMatch[1])
     return jsonResponse({ ...dashboardProject, name, displayName: name, canonicalDomain: `${name}.example` })
   }
+  if (urlStr.includes('/api/v1/status')) return jsonResponse({ projects: [] })
+  if (urlStr.includes('/ga/overview')) return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not found' } }, 404)
   if (urlStr.includes('/projects/') && urlStr.endsWith('/overview')) return jsonResponse({}, 404)
   if (urlStr.includes('/runs/attention')) return jsonResponse({ since: '2026-01-01T00:00:00.000Z', items: [] })
   if (urlStr.includes('/runs')) return jsonResponse([])
@@ -86,7 +88,7 @@ afterEach(() => {
 describe('AuthGate', () => {
   describe('initial auth state', () => {
     test('blocks embedded access to settings without asking for key metadata', async () => {
-      window.history.pushState({}, '', '/settings')
+      window.history.pushState({}, '', '/settings?report=engines')
       onTestFinished(() => { window.history.pushState({}, '', '/') })
       window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
       onTestFinished(() => { delete window.__CANONRY_CONFIG__ })

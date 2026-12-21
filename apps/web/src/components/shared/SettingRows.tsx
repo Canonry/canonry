@@ -439,7 +439,7 @@ export function Tick({
         />
       </span>
       <span className="min-w-0 flex-1 text-copy-15-strong text-primary">{label}</span>
-      {quiet ? <span className="text-copy-14 text-secondary">{quiet}</span> : null}
+      {quiet ? <>{' '}<span className="text-copy-14 text-secondary">{quiet}</span></> : null}
     </label>
   )
 }

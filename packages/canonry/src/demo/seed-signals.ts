@@ -3,7 +3,7 @@
  * domains and explicit fixture copy: they are never credentials or live provider
  * responses, and this module never starts a job or makes a network request.
  */
-import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { domainAuthorityScore, GA_OVERVIEW_WINDOWS, gaOverviewComparisonRanges, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import {
   adsAdGroups,
   adsAds,
@@ -11,6 +11,7 @@ import {
   adsConnections,
   adsInsightsDaily,
   auditLog,
+  backlinkDomainRanks,
   backlinkDomains,
   backlinkSummaries,
   bingConnections,
@@ -21,6 +22,8 @@ import {
   gaAcquisitionDaily,
   gaLeadEventsDaily,
   gaMeasurementSyncStates,
+  gaPageMetrics,
+  gaPageWindows,
   gaSearchLandingPages,
   gaSearchLandingWindows,
   gaTrafficSnapshots,
@@ -40,6 +43,7 @@ import {
   gscUrlInspections,
   healthSnapshots,
   insights,
+  projectNotes,
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -182,6 +186,7 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
   db.insert(bingUrlInspections).values({ id: `${prefix}-bing-inspection`, projectId: project.id, url: root, httpCode: 200, inIndex: true, lastCrawledDate: dates.at(-2)!, inIndexDate: dates.at(-8)!, inspectedAt: nowIso, syncRunId: bingRunId, createdAt: nowIso, documentSize: 24120, anchorCount: 18, discoveryDate: dates[0]! }).run()
   db.insert(gaMeasurementSyncStates).values({ projectId: project.id, acquisitionStatus: 'ready', acquisitionSyncedAt: nowIso, leadStatus: 'ready', leadSyncedAt: nowIso, leadAttributionScope: 'landing-page', searchLandingStatus: 'ready', searchLandingSyncedAt: nowIso, searchLandingAttemptedAt: nowIso, updatedAt: nowIso }).run()
   seedSearchLandingPages(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant })
+  seedGaPageMetrics(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant })
   db.insert(gaTrafficSummaries).values({ id: `${prefix}-ga-summary`, projectId: project.id, periodStart: dates[0]!, periodEnd: dates.at(-1)!, totalSessions: 1610, totalOrganicSessions: 980, totalUsers: 1214, syncedAt: nowIso, syncRunId: gaRunId }).run()
   db.insert(gaTrafficWindowSummaries).values({ id: `${prefix}-ga-window`, projectId: project.id, windowKey: '30d', periodStart: dates[0]!, periodEnd: dates.at(-1)!, totalSessions: 1610, totalOrganicSessions: 980, totalDirectSessions: 284, totalUsers: 1214, syncedAt: nowIso, syncRunId: gaRunId }).run()
 
@@ -204,7 +209,90 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
   db.insert(auditLog).values([
     { id: `${prefix}-audit-1`, projectId: project.id, actor: 'sample-data', action: 'demo.seeded', entityType: 'project', entityId: project.id, diff: 'Synthetic public demo signals seeded; no provider was contacted.', createdAt: nowIso },
     { id: `${prefix}-audit-2`, projectId: project.id, actor: 'sample-data', action: 'demo.site-health.snapshot', entityType: 'site-crawl', entityId: crawlRunId, diff: 'Synthetic completed crawl graph and findings stored.', createdAt: nowIso },
+    { id: `${prefix}-audit-3`, projectId: project.id, actor: 'user:demo-team', action: 'project.updated', entityType: 'project', entityId: project.id, diff: 'Updated tracked query set and weekly schedule for the sample project.', createdAt: at(day(now, -18)) },
+    { id: `${prefix}-audit-4`, projectId: project.id, actor: 'user:demo-team', action: 'competitor.added', entityType: 'competitor', entityId: project.id, diff: 'Added a synthetic competitor domain to track share of voice.', createdAt: at(day(now, -5)) },
   ]).run()
+  const noteEntries = variant === 0
+    ? [
+        { offset: -45, body: 'Published updated roof inspection checklist pages and refreshed service FAQs.', clientVisible: true },
+        { offset: -22, body: 'Aligned internal navigation links to highlight emergency repair guides.', clientVisible: false },
+        { offset: -6, body: 'Confirmed structured data markup on all regional service landing pages.', clientVisible: true },
+      ]
+    : [
+        { offset: -45, body: 'Updated seasonal package pages across coastal destinations with clearer pricing notes.', clientVisible: true },
+        { offset: -22, body: 'Reviewed comparison guide headings before the autumn content refresh.', clientVisible: false },
+        { offset: -6, body: 'Added property amenity summaries for mobile visitors and AI readers.', clientVisible: true },
+      ]
+  db.insert(projectNotes).values(noteEntries.map((note, idx) => {
+    const occurredOn = day(now, note.offset)
+    const timestamp = at(occurredOn)
+    return {
+      id: `${prefix}-note-${idx + 1}`,
+      projectId: project.id,
+      occurredOn,
+      body: note.body,
+      clientVisible: note.clientVisible,
+      authorId: 'demo-team',
+      authorName: 'Demo team',
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }
+  })).run()
+}
+
+function seedGaPageMetrics(
+  db: DatabaseClient,
+  input: { projectId: string; prefix: string; syncRunId: string; nowIso: string; now: Date; variant: number },
+): void {
+  const pages = [
+    { path: '/', sessions: 420, users: 340, views: 980, avgSeconds: 82 },
+    { path: '/services/', sessions: 265, users: 218, views: 610, avgSeconds: 94 },
+    { path: '/guides/', sessions: 190, users: 162, views: 440, avgSeconds: 126 },
+    { path: '/pricing/', sessions: 112, users: 95, views: 215, avgSeconds: 68 },
+    { path: '/about/', sessions: 68, users: 60, views: 118, avgSeconds: 51 },
+    { path: '/press/', sessions: 6, users: 5, views: 9, avgSeconds: 37 },
+  ] as const
+  const scaleByWindow = { '7d': 0.25, '30d': 1, '90d': 2.8, '180d': 5.4 } as const
+  for (const windowKey of GA_OVERVIEW_WINDOWS) {
+    const range = gaOverviewComparisonRanges(windowKey, input.now).current
+    const scale = scaleByWindow[windowKey]
+    const scaled = pages.map((page, idx) => {
+      const sessions = page.path === '/press/'
+        ? (windowKey === '7d' ? 2 : windowKey === '30d' ? 6 : 8)
+        : Math.max(12, Math.round((page.sessions + input.variant * (18 - idx * 2)) * scale))
+      const activeUsers = Math.max(1, Math.round(sessions * (page.users / page.sessions)))
+      const views = Math.max(sessions, Math.round(sessions * (page.views / page.sessions)))
+      const engagementSeconds = Math.round(sessions * page.avgSeconds)
+      return { pagePath: page.path, sessions, activeUsers, views, engagementSeconds }
+    })
+    db.insert(gaPageWindows).values({
+      id: `${input.prefix}-ga-page-window-${windowKey}`,
+      projectId: input.projectId,
+      propertyId: DEMO_GA4_PROPERTY_ID,
+      windowKey,
+      periodStart: range.startDate,
+      periodEnd: range.endDate,
+      timeZone: 'UTC',
+      totalSessions: scaled.reduce((sum, r) => sum + r.sessions, 0) + Math.round(140 * scale),
+      totalActiveUsers: scaled.reduce((sum, r) => sum + r.activeUsers, 0) + Math.round(110 * scale),
+      totalViews: scaled.reduce((sum, r) => sum + r.views, 0) + Math.round(280 * scale),
+      totalEngagementSeconds: scaled.reduce((sum, r) => sum + r.engagementSeconds, 0) + Math.round(8400 * scale),
+      reportRowCount: 18,
+      rowsCapped: true,
+      syncedAt: input.nowIso,
+      syncRunId: input.syncRunId,
+      createdAt: input.nowIso,
+    }).run()
+    db.insert(gaPageMetrics).values(scaled.map((row) => ({
+      id: `${input.prefix}-ga-page-metric-${windowKey}-${row.pagePath}`,
+      projectId: input.projectId,
+      windowKey,
+      ...row,
+      syncedAt: input.nowIso,
+      syncRunId: input.syncRunId,
+      createdAt: input.nowIso,
+    }))).run()
+  }
 }
 
 function seedLocalAndCommercialSignals(db: DatabaseClient, input: { project: DemoSeedProject; prefix: string; root: string; gbpRunId: string; adsRunId: string; campaignId: string; groupId: string; locationName: string; nowIso: string; dates: string[]; variant: number }): void {
@@ -222,6 +310,16 @@ function seedLocalAndCommercialSignals(db: DatabaseClient, input: { project: Dem
   db.insert(gbpPlaceActions).values({ id: `${prefix}-gbp-action`, projectId: project.id, locationName, placeActionLinkName: `${locationName}/placeActionLinks/demo`, placeActionType: 'APPOINTMENT', uri: `${root}contact/`, isPreferred: true, providerType: 'MERCHANT', syncRunId: gbpRunId }).run()
   db.insert(backlinkSummaries).values({ id: `${prefix}-backlinks`, projectId: project.id, source: 'commoncrawl', release: 'DEMO-2026-09', targetDomain: project.domain, totalLinkingDomains: 3, totalHosts: 12, top10HostsShare: '0.42', queriedAt: nowIso, createdAt: nowIso }).run()
   db.insert(backlinkDomains).values(['partners.demo.example', 'local-guides.demo.example', 'trade-directory.demo.example'].map((linkingDomain, i) => ({ id: `${prefix}-backlink-domain-${i}`, projectId: project.id, source: 'commoncrawl' as const, release: 'DEMO-2026-09', targetDomain: project.domain, linkingDomain, numHosts: 5 - i, createdAt: nowIso }))).run()
+  const demoRank = variant === 0 ? 142_000 : 28_500
+  const demoSites = 100_000_000
+  db.insert(backlinkDomainRanks).values({
+    domain: project.domain.toLowerCase(),
+    releaseId: 'DEMO-2026-09',
+    rank: demoRank,
+    harmonicCentrality: variant === 0 ? 0.000182 : 0.000641,
+    domainAuthority: domainAuthorityScore(demoRank, demoSites),
+    fetchedAt: nowIso,
+  }).run()
   db.insert(adsConnections).values({ id: `${prefix}-ads-connection`, projectId: project.id, adAccountId: `demo-account-${project.id}`, displayName: 'Sample Ad Account', currencyCode: 'USD', timezone: 'UTC', status: 'active', reviewStatus: 'approved', integrityReviewStatus: 'sample', integrityDecision: 'synthetic', lastSyncedAt: nowIso, conversionTrackingConfigured: true, createdAt: nowIso, updatedAt: nowIso }).run()
   db.insert(adsCampaigns).values({ id: campaignId, projectId: project.id, name: business.campaign, description: 'Sample stored campaign for the public dashboard.', status: 'ACTIVE', biddingType: 'MAXIMIZE_CONVERSIONS', dailySpendLimitMicros: 45000000, conversionEventSettingIds: ['demo-conversion-setting'], targeting: { sampleData: true }, syncRunId: adsRunId, syncedAt: nowIso }).run()
   db.insert(adsAdGroups).values({ id: groupId, projectId: project.id, campaignId, name: 'Service comparison intent', description: 'Sample stored ad group.', status: 'ACTIVE', billingEventType: 'CPC', maxBidMicros: 3200000, contextHints: ['sample service\nsample comparison'], syncRunId: adsRunId, syncedAt: nowIso }).run()

@@ -5,6 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import type { ProjectDto } from '@canonry/canonry-contracts'
 import {
+  getApiV1ProjectsByNameAgentReadinessCrawlQueryKey,
+  getApiV1ProjectsByNameAgentReadinessRunsQueryKey,
   getApiV1ProjectsByNameMeasurementPlanQueryKey,
   getApiV1ProjectsByNameSchedulesQueryKey,
   getApiV1ProjectsQueryKey,
@@ -122,6 +124,8 @@ async function renderAt(pathname: string, options: {
     if (options.schedule) {
       queryClient.setQueryData(getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path }), [options.schedule])
     }
+    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessRunsQueryKey({ client: heyClient, path, query: { limit: 20 } }), { scans: [] })
+    queryClient.setQueryData(getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({ client: heyClient, path }), { hasCrawlData: false })
   }
   if (options.seedProjectList) {
     queryClient.setQueryData(getApiV1ProjectsQueryKey({ client: heyClient }), fixture.dashboard.projects.map(entry => entry.project))
@@ -147,10 +151,6 @@ function nextSweepLabels(doc: Document): string[] {
   return [...doc.querySelectorAll('p')]
     .map(paragraph => paragraph.textContent ?? '')
     .filter(text => text.startsWith('Next AI Visibility check'))
-}
-
-function settingsRow(doc: Document, label: string): HTMLTableRowElement | null {
-  return [...doc.querySelectorAll('tr')].find(row => row.firstElementChild?.textContent === label) ?? null
 }
 
 // ── Breadcrumb ──
@@ -262,7 +262,7 @@ test.each(['Simple', 'Advanced'])('the %s project offers the check only below th
 test('Agent Readiness keeps its own scan action when an AI Visibility check is scheduled', async () => {
   const { doc } = await renderAt('/projects/project_citypoint/agent-readiness', { schedule: visibilitySchedule() })
   const page = renderedRoles(doc)
-  expect(page.getByRole('button', { name: /^(Run scan|Checking scan)$/ })).toBeTruthy()
+  expect(page.getByRole('button', { name: /^(Scan the site|Scan again|Scan running|Scan queued)$/ })).toBeTruthy()
   expect(page.queryByRole('button', { name: VISIBILITY_CHECK_ACTION })).toBeNull()
   expect(nextSweepLabels(doc)).toEqual([])
 })
@@ -286,24 +286,4 @@ test('an invalid schedule timezone renders no next-sweep label instead of "null"
   expect(checks.textContent).not.toContain('null')
 })
 
-// ── Settings ──
 
-test('project Settings lists the project tags in a read-only Tags row', async () => {
-  const { doc } = await renderAt('/projects/project_citypoint/settings')
-
-  const row = settingsRow(doc, 'Tags')
-  expect(row).not.toBeNull()
-  expect([...row!.querySelectorAll('td:last-child span')].map(tag => tag.textContent)).toEqual(['local intent', 'priority'])
-  expect(row!.querySelectorAll('button, input')).toHaveLength(0)
-})
-
-test('project Settings omits the Tags row when the project has no tags', async () => {
-  const { doc } = await renderAt('/projects/project_citypoint/settings', {
-    configureFixture(dashboard) {
-      project(dashboard, 'project_citypoint').tags = []
-    },
-  })
-
-  expect(settingsRow(doc, 'Display name')).not.toBeNull()
-  expect(settingsRow(doc, 'Tags')).toBeNull()
-})

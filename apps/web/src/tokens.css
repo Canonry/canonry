@@ -48,9 +48,6 @@
 @utility text-copy-15 { font-family: var(--font-sans); font-size: 15px; line-height: 24px; font-weight: 400; }
 @utility text-copy-15-strong { font-family: var(--font-sans); font-size: 15px; line-height: 24px; font-weight: 500; }
 
-/* The page. The side menu is 248 px wide, so 56 px here puts every title at 304 px. Never add mx-auto. */
-@utility page-room { max-width: 1840px; padding: 24px 56px 112px; }
-
 /* v8 shared semantic surface helpers */
 .ring-da { display: block; flex: none; }
 .tab .v .soft, .v8-soft { font-size: 15px; line-height: 24px; font-weight: 500; letter-spacing: 0; color: var(--ds-gray-900); }
@@ -72,7 +69,7 @@
 @utility border-secondary { border-color: var(--ds-gray-900); }
 
 /* v8 link and stepper primitives (from parts.css) */
-.link { color: var(--ds-blue-900); font-weight: 500; white-space: nowrap; }
+.link { color: var(--you); font-weight: 500; white-space: nowrap; }
 .link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .steps { max-width: 760px; margin: 0; padding: 0; list-style: none; }
 .step { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 20px; padding: 0 0 40px; position: relative; }
@@ -133,6 +130,6 @@ tr.open td.more svg { transform: rotate(90deg); }
 tr.er td { border-bottom-color: transparent; color: var(--ds-gray-900); }
 .k { display: flex; align-items: center; gap: 6px; color: var(--ds-gray-900); font-weight: 500; }
 .ring-da .track { fill: none; stroke: var(--row-fill); }
-.ring-da .arc { fill: none; stroke: var(--ds-blue-900); stroke-linecap: round; }
+.ring-da .arc { fill: none; stroke: var(--you); stroke-linecap: round; }
 .ring-da .n { font-variant-numeric: tabular-nums; }
 .mapkey { display: flex; flex-wrap: wrap; gap: 8px 20px; color: var(--ds-gray-900); }

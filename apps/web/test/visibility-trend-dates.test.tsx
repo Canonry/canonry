@@ -20,7 +20,10 @@ import { afterEach, expect, onTestFinished, test } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { vi } from 'vitest'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+})
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
@@ -167,6 +170,7 @@ function metricsDto(buckets: unknown[]) {
 }
 
 test('the rendered trend never shows a bucket boundary as a date', async () => {
+  window.__CANONRY_CONFIG__ = { embed: { enabled: true, renderToken: 'embed-token' } }
   const restore = mockFetch((url) => {
     if (url.split('?')[0]!.endsWith('/projects/test-project/analytics/metrics')) {
       return jsonResponse(metricsDto([bucket({}), POOLED_BUCKET]))

@@ -308,6 +308,11 @@ export function ScheduleSection({
   const fieldId = useId()
 
   const [localOpen, setLocalOpen] = useState<string | null>(null)
+  const [trackedProject, setTrackedProject] = useState(projectName)
+  if (trackedProject !== projectName) {
+    setTrackedProject(projectName)
+    setLocalOpen(null)
+  }
   const currentOpen = openRowId !== undefined ? openRowId : localOpen
   const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
@@ -410,7 +415,7 @@ export function ScheduleSection({
                 projectName={projectName}
                 kind={kind}
                 schedule={schedule}
-                schedulesLoading={schedulesQuery.isPending}
+                schedulesLoading={schedulesQuery.isPending || schedulesQuery.isFetching}
                 refetchSchedules={async () => {
                   const res = await schedulesQuery.refetch()
                   return res.data
@@ -710,6 +715,7 @@ function ScheduleKindRow({
 
       const updated = await saveSchedule(projectName, body)
       updateScheduleCache(updated)
+      setEditingVersion(updated.updatedAt)
       addToast({
         title: nextEnabled ? 'Schedule turned on' : 'Schedule paused',
         tone: 'positive',
@@ -759,7 +765,7 @@ function ScheduleKindRow({
         <p>Refreshes connected integrations. New individual schedules take over their jobs while active.</p>
       ) : null}
 
-      {scheduleChangedElsewhere ? (
+      {scheduleChangedElsewhere && !saving ? (
         <p role="alert" className="text-copy-14 text-caution">
           This schedule changed elsewhere. Close and reopen to load the latest version.
         </p>

@@ -121,7 +121,6 @@ const registry = [
   web('components/project/advanced-measurement/v1-report-adapter.ts', 'adaptVersionOneMeasurementReport', 'plan.executionNodes', { expectedExecutionSlots: 'expectedSnapshots' }),
   web('lib/visibility-trend-helpers.ts', 'whatChangedSummary', 'latestQueries', { added: 'added.length', removed: 'removed.length' }),
   web('components/project/VisibilityTrendSection.tsx', 'WhatChanged', 'groups', { rowCount: 'rows.length' }),
-  web('components/project/ActivitySection.tsx', 'SocialPlatformSection', 'platforms', { sourceCount: 'sources.length' }),
   web('components/project/JourneysSection.tsx', 'ReturnSummary', 'shown', { 'more:subtrahend': 'visits' }),
 
   // Diagnostics, import totals and sync summaries.

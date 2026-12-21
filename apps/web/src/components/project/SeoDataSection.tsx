@@ -477,6 +477,7 @@ function CountTabs<T extends string>({
             )}
           >
             <span>{tab.label}</span>
+            {' '}
             <em className="not-italic font-normal text-secondary tabular-nums">
               {INTEGER.format(tab.count)}
             </em>
@@ -490,7 +491,7 @@ function CountTabs<T extends string>({
 function RankingsError({ error, retry }: { error: unknown; retry: () => void }) {
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line-row) py-4 text-copy-14 text-negative">
-      <p>{describeError(error)}</p>
+      <p>{extractApiErrorInfo(error).message || describeError(error)}</p>
       <button type="button" onClick={retry} className={secondaryBtnClass}>
         Try again
       </button>

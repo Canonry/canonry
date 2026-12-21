@@ -248,7 +248,7 @@ function ReadyPageAudit({ audit, focusFactor, pageUrl }: {
             <button
               type="button"
               onClick={() => setShowAllChecks(current => !current)}
-              className="link text-copy-15-strong text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+              className="text-copy-15-strong text-primary underline decoration-(--line-control) underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
             >
               {expanded ? 'Show fewer' : `Show all ${weakFactors.length} checks`}
             </button>
@@ -258,7 +258,7 @@ function ReadyPageAudit({ audit, focusFactor, pageUrl }: {
               href={externalPageHref}
               target="_blank"
               rel="noreferrer"
-              className="link text-copy-15-strong text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+              className="text-copy-15-strong text-primary underline decoration-(--line-control) underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
             >
               Open the page
             </a>

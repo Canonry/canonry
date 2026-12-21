@@ -5,7 +5,7 @@ import { aggregateSentiment, createSentimentEvaluationDefinition, emptySentiment
 import type { SentimentEvidenceItem, SentimentOutcome, SentimentSettings, SentimentSummary, SentimentAssessmentSummary } from '@canonry/canonry-contracts'
 import { SentimentScopeProvider, SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, SentimentOverviewMetric, useSentimentResolvedSource, SENTIMENT_COPY, SENTIMENT_MIN_RATED, sentimentRatedShare, showsSentimentOverview } from '../src/components/project/SentimentSection.js'
 import { sentimentSelectionFromVisibility, sentimentSelectionForSimpleEvidence, sentimentQueryKey, sentimentSummaryRefetchInterval } from '../src/queries/sentiment.js'
-import { EvidenceTable, QueryEvidenceSummary } from '../src/components/project/EvidenceTable.js'
+import { QueryEvidenceSummary } from '../src/components/project/EvidenceTable.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 
@@ -447,8 +447,20 @@ describe('sentiment presentation', () => {
   it('keeps the branded sentiment headline with the filtered query evidence', async () => {
     const dto = summary(); const { state, reason, provisional, coverage, score } = dto
     dto.queries = [{ queryId: 'q', queryText: 'Is North Hall good?', queryClass: 'branded', sourceSnapshotIds: ['snapshot'], state, reason, provisional, coverage, score, assessments: [], locations: [] }]
-    const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
-    const page = renderScope(<EvidenceTable queryClass="branded" evidence={[{ ...seed, id: 'north', queryId: 'q', sourceSnapshotId: 'snapshot', query: 'Is North Hall good?', queryClass: 'branded' }]} />, { branded: dto })
+    const page = renderScope(
+      <QueryEvidenceSummary queryClass="branded" actions={<button type="button">Manage queries</button>}>
+        <table>
+          <thead><tr><th>Query</th><th aria-label="Sentiment">Sentiment</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><button type="button" aria-expanded="false">Is North Hall good?</button></td>
+              <td><SentimentQueryScore queryId="q" sourceSnapshotIds={['snapshot']} queryClass="branded" /></td>
+            </tr>
+          </tbody>
+        </table>
+      </QueryEvidenceSummary>,
+      { branded: dto },
+    )
     try {
       await screen.findByRole('columnheader', { name: 'Sentiment' })
       const score = await screen.findByRole('button', { name: 'View Branded sentiment evidence for Is North Hall good?' })
@@ -539,12 +551,26 @@ describe('sentiment presentation', () => {
 describe('per-engine sentiment', () => {
   it('shows opposite stored engine outcomes in expanded rows and opens only the chosen assessment', async () => {
     const dto = summaryWithAssessments([assessment(), assessment({ assessmentId: 'assessment-gemini', sourceSnapshotId: 'snapshot-gemini', provider: 'gemini', outcome: 'unfavorable' })])
-    const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
-    const items = ['openai', 'gemini'].map(provider => ({ ...seed, id: provider, provider, queryId: 'q', sourceSnapshotId: `snapshot-${provider}`, query: 'Is North Hall good?', queryClass: 'branded' as const, location: 'Chicago' }))
-    const page = renderScope(<EvidenceTable evidence={items} />, { branded: dto })
+    const page = renderScope(
+      <QueryEvidenceSummary queryClass="branded">
+        <table>
+          <thead><tr><th>Engine</th><th aria-label="Sentiment">Sentiment</th></tr></thead>
+          <tbody>
+            <tr>
+              <td>OpenAI</td>
+              <td><SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot-openai']} queryClass="branded" provider="openai" location="Chicago" /></td>
+            </tr>
+            <tr>
+              <td>Gemini</td>
+              <td><SentimentAnswerOutcome queryId="q" sourceSnapshotIds={['snapshot-gemini']} queryClass="branded" provider="gemini" location="Chicago" /></td>
+            </tr>
+          </tbody>
+        </table>
+      </QueryEvidenceSummary>,
+      { branded: dto },
+    )
     try {
       await screen.findByRole('columnheader', { name: 'Sentiment' })
-      fireEvent.click(screen.getByRole('button', { name: 'Is North Hall good?' }))
       const favorable = await screen.findByRole('button', { name: 'View OpenAI sentiment evidence for North Hall: Favorable' })
       const unfavorable = screen.getByRole('button', { name: 'View Gemini sentiment evidence for North Hall: Unfavorable' })
       expect(within(favorable.closest('tr')!).getByText('OpenAI')).toBeTruthy()
@@ -612,7 +638,20 @@ describe('per-engine sentiment', () => {
       const [provider, setProvider] = useState('')
       const evidence = [{ ...seed, provider: 'gemini', sourceRunId: 'gemini-run', queryClass: 'branded' as const }, ...(!locationEmpty ? [{ ...seed, provider: 'openai', sourceRunId: 'openai-run', queryClass: 'branded' as const }] : [])]
       const selection = sentimentSelectionForSimpleEvidence({ mode: 'advanced', scope: 'project', queryClass: 'branded', provider: 'stale-engine', model: 'stale-model', runId: 'stale-run', revision: 9 }, evidence, provider)
-      return <SentimentScopeProvider hasSourceEvidence={Boolean(selection.runId || selection.runIds?.length)} projectName="project" selection={selection}><EvidenceTable evidence={evidence} providerSelection={provider} onProviderSelectionChange={setProvider} /></SentimentScopeProvider>
+      return (
+        <SentimentScopeProvider hasSourceEvidence={Boolean(selection.runId || selection.runIds?.length)} projectName="project" selection={selection}>
+          <QueryEvidenceSummary
+            queryClass="branded"
+            filters={(
+              <select aria-label="Answer engine" value={provider} onChange={event => setProvider(event.target.value)}>
+                <option value="">All engines</option>
+                <option value="gemini">Gemini</option>
+                <option value="openai">OpenAI</option>
+              </select>
+            )}
+          />
+        </SentimentScopeProvider>
+      )
     }
     try {
       const view = render(<QueryClientProvider client={client}><View /></QueryClientProvider>)
@@ -875,10 +914,19 @@ describe('sentiment bars', () => {
 
 
   it('keeps the query editor above evidence, with Sentiment and its controls below the table', async () => {
-    const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
     // The page passes only its own actions; the Sentiment block brings Manage sentiment.
     const actions = <button type="button">Manage queries</button>
-    const page = renderScope(<EvidenceTable queryClass="branded" evidence={[{ ...seed, id: 'north', queryId: 'q', sourceSnapshotId: 'snapshot', query: 'Is North Hall good?', queryClass: 'branded' }]} actions={actions} actionPanel={<div data-testid="query-editor" />} />, { branded: branded(), nonBrand: nonBrand(), configure: true })
+    const page = renderScope(
+      <QueryEvidenceSummary
+        queryClass="branded"
+        filters={<input type="search" aria-label="Find a query" />}
+        actions={actions}
+      >
+        <div data-testid="query-editor" />
+        <table><tbody><tr><td>Is North Hall good?</td></tr></tbody></table>
+      </QueryEvidenceSummary>,
+      { branded: branded(), nonBrand: nonBrand(), configure: true },
+    )
     try {
       const scores = await screen.findByRole('group', { name: 'Favorable answer scores' })
       await screen.findByLabelText('Branded favorable share')
@@ -907,9 +955,13 @@ describe('sentiment bars', () => {
   })
 
   it('renders no actions row and no Manage sentiment when the section has no actions (an embed), keeping the legend below the bar', async () => {
-    const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
     // An administrator's settings, so only the missing actions keep Manage sentiment out.
-    const page = renderScope(<EvidenceTable queryClass="branded" evidence={[{ ...seed, id: 'north', query: 'Is North Hall good?', queryClass: 'branded' }]} />, { branded: branded(), nonBrand: nonBrand(), configure: true })
+    const page = renderScope(
+      <QueryEvidenceSummary queryClass="branded" filters={<input type="search" aria-label="Find a query" />}>
+        <table><tbody><tr><td>Is North Hall good?</td></tr></tbody></table>
+      </QueryEvidenceSummary>,
+      { branded: branded(), nonBrand: nonBrand(), configure: true },
+    )
     try {
       const scores = await screen.findByRole('group', { name: 'Favorable answer scores' })
       await screen.findByLabelText('Branded favorable share')
@@ -924,8 +976,12 @@ describe('sentiment bars', () => {
   })
 
   it('keeps the actions row when sentiment is off', async () => {
-    const seed = createDashboardFixture({}).dashboard.projects[0]!.visibilityEvidence[0]!
-    const page = renderScope(<EvidenceTable queryClass="branded" evidence={[{ ...seed, id: 'north', query: 'Is North Hall good?', queryClass: 'branded' }]} actions={<button type="button">Manage queries</button>} />, { enabled: false })
+    const page = renderScope(
+      <QueryEvidenceSummary queryClass="branded" actions={<button type="button">Manage queries</button>}>
+        <table><tbody><tr><td>Is North Hall good?</td></tr></tbody></table>
+      </QueryEvidenceSummary>,
+      { enabled: false },
+    )
     try {
       const manage = await screen.findByRole('button', { name: 'Manage queries' })
       const actions = manage.closest<HTMLElement>('.query-evidence-actions')!

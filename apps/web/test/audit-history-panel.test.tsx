@@ -2,10 +2,11 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { CitationStates, QueryClasses, RunKinds, RunStatuses, RunTriggers, VisibilityStates, type RunDto, type SnapshotDiffRow } from '@canonry/canonry-contracts'
 
+import { AccountProvider, type SignedInAccount } from '../src/contexts/account-context.js'
 import { AuditHistoryPanel } from '../src/components/shared/AuditHistoryPanel.js'
 import { ProjectHistorySection } from '../src/components/project/ProjectHistorySection.js'
+import { TeamNotes } from '../src/components/project/TeamNotes.js'
 
 afterEach(() => {
   cleanup()
@@ -13,200 +14,223 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const earlier: RunDto = { id: 'earlier', projectId: 'example', kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: '2026-11-01T10:00:00Z' }
-const later: RunDto = { ...earlier, id: 'later', status: RunStatuses.partial, createdAt: '2026-11-02T10:00:00Z' }
-
-const simple: SnapshotDiffRow = {
-  queryId: 'query-shared', query: 'best luxury resort in Coastal Maine for oceanfront pools',
-  run1State: CitationStates.cited, run2State: CitationStates.cited, changed: false,
-  run1AnswerMentioned: false, run2AnswerMentioned: false, visibilityChanged: false,
-  run1VisibilityState: VisibilityStates['not-visible'], run2VisibilityState: VisibilityStates['not-visible'],
-}
-
-function openHistory() {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
-  onTestFinished(() => { cleanup(); queryClient.clear() })
-  render(<QueryClientProvider client={queryClient}><ProjectHistorySection projectName="example" /></QueryClientProvider>)
-}
-
-test.each([false, true])('project comparison offers selectors only for two eligible checks (pair: %s)', async hasPair => {
-  const reads: URL[] = []
-  vi.stubGlobal('fetch', async (request: Request) => {
-    const url = new URL(request.url)
-    reads.push(url)
-    if (url.pathname === '/api/v1/projects/example/history') return jsonResponse([])
-    if (url.pathname === '/api/v1/projects/example/runs') return jsonResponse([
-      earlier, ...(hasPair ? [later] : []),
-      { ...later, id: 'running', status: RunStatuses.running },
-      { ...later, id: 'probe', trigger: RunTriggers.probe },
-    ])
-    if (url.pathname === '/api/v1/projects/example/snapshots/diff') return jsonResponse({ run1: earlier.id, run2: later.id, diff: [simple] })
-    if (url.pathname === '/api/v1/projects/example/health/history') return jsonResponse([])
-    throw new Error(`Unexpected project history request ${url.pathname}`)
-  })
-  openHistory()
-
-  const changes = screen.getByRole('tab', { name: 'Changes' })
-  const compare = screen.getByRole('tab', { name: 'Compare runs' })
-  expect(changes.tabIndex).toBe(0)
-  expect(compare.tabIndex).toBe(-1)
-  changes.focus()
-  fireEvent.keyDown(changes, { key: 'End' })
-  expect(document.activeElement).toBe(compare)
-  expect(screen.getByRole('tabpanel', { name: 'Compare runs' })).toBeTruthy()
-  if (hasPair) {
-    await screen.findByRole('heading', { name: 'No mention or citation changes' })
-    const earlierSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Earlier run' })
-    const laterSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Later run' })
-    expect(earlierSelect.value).toBe('earlier')
-    expect(laterSelect.value).toBe('later')
-    expect(Array.from(earlierSelect.options, option => option.value).sort()).toEqual(['earlier', 'later'])
-    expect(Array.from(laterSelect.options, option => option.value).sort()).toEqual(['earlier', 'later'])
-    expect(Array.from(earlierSelect.options).filter(option => !option.disabled).map(option => option.value)).toEqual(['earlier'])
-    expect(Array.from(laterSelect.options).filter(option => !option.disabled).map(option => option.value)).toEqual(['later'])
-    expect(Object.fromEntries(reads.find(url => url.pathname.endsWith('/snapshots/diff'))!.searchParams)).toEqual({ run1: 'earlier', run2: 'later' })
-  } else {
-    await screen.findByRole('heading', { name: 'Two checks with different start times are required' })
-    expect(screen.queryByRole('combobox', { name: 'Earlier run' })).toBeNull()
-    expect(screen.queryByRole('combobox', { name: 'Later run' })).toBeNull()
-    expect(reads.some(url => url.pathname.endsWith('/snapshots/diff'))).toBe(false)
-  }
-  expect(screen.getByRole('region', { name: 'Compare answer visibility runs', exact: true })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'See which tracked queries changed mention or citation state between two checks.' })).toBeTruthy()
-  fireEvent.keyDown(compare, { key: 'ArrowLeft' })
-  const coverage = screen.getByRole('tab', { name: 'Coverage history' })
-  expect(document.activeElement).toBe(coverage)
-  expect(coverage.tabIndex).toBe(0)
-  expect(compare.tabIndex).toBe(-1)
-  await screen.findByRole('heading', { name: 'No coverage history yet' })
-  expect(screen.getByRole('region', { name: 'Mention and citation coverage', exact: true })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Independent answer-text mentions and source citations across completed checks.' })).toBeTruthy()
-  fireEvent.keyDown(coverage, { key: 'Home' })
-  expect(document.activeElement).toBe(changes)
-  fireEvent.keyDown(changes, { key: 'ArrowLeft' })
-  expect(document.activeElement).toBe(compare)
-  fireEvent.keyDown(compare, { key: 'ArrowRight' })
-  expect(document.activeElement).toBe(changes)
-})
-
-test('keeps opposing engine results with their Property and only sends chronological run pairs', async () => {
-  const first = { ...earlier, id: 'first', createdAt: '2026-10-31T10:00:00Z' }
-  const plan = {
-    label: 'Harbor Inn', targetKey: 'harbor', queryClass: QueryClasses['non-brand'], marketKeys: ['coastal-maine'],
-    revision: 3, executionId: 'coast', executionChecksum: 'checksum', run1Unchecked: false, run2Unchecked: false,
-  }
-  const diff: SnapshotDiffRow[] = [
-    ...Array.from({ length: 8 }, (_, i) => ({
-      ...simple, queryId: `query-${i}`, query: `Where to stay near pier ${i + 1} in Portland?`,
-      run1State: CitationStates['not-cited'], changed: true,
-      measurement: {
-        ...plan, executionId: `pier-${i}`, provider: 'openai', model: 'gpt-5',
-        run1SnapshotId: `before-${i}`, run2SnapshotId: `after-${i}`,
-      },
-    })),
-    {
-      ...simple, run2AnswerMentioned: true, run2VisibilityState: VisibilityStates.visible, visibilityChanged: true,
-      run1State: CitationStates['not-cited'], changed: true,
-      measurement: { ...plan, provider: 'claude', model: 'claude-sonnet', run1SnapshotId: 'c1', run2SnapshotId: 'c2' },
-    },
-    {
-      ...simple, run1AnswerMentioned: true, run1VisibilityState: VisibilityStates.visible, visibilityChanged: true,
-      run1State: null, run2State: CitationStates['not-measured'],
-      measurement: { ...plan, provider: 'gemini', model: 'gemini-flash', run1SnapshotId: 'g1', run2SnapshotId: 'g2', run1Unchecked: true },
-    },
-  ]
-  const measurementManifest = {
-    schemaVersion: 1,
-    expectedSlots: ['claude', 'gemini'].map(provider => ({
-      executionId: plan.executionId, queryText: simple.query, provider,
-      context: { label: 'US visitors', city: 'Portland', region: 'Maine', country: 'US' },
-    })),
-  }
-  const pairs: string[][] = []
-  vi.stubGlobal('fetch', async (request: Request) => {
-    const { pathname, searchParams } = new URL(request.url)
-    if (pathname.endsWith('/history')) return jsonResponse([])
-    if (pathname.endsWith('/runs')) return jsonResponse([first, ...[earlier, later].map(run => ({ ...run, measurementPlanVersionId: 'plan-3', measurementManifest }))])
-    if (pathname.endsWith('/snapshots/diff')) {
-      const run1 = searchParams.get('run1')!
-      const run2 = searchParams.get('run2')!
-      pairs.push([run1, run2])
-      return jsonResponse({ run1, run2, diff: run1 === 'first' ? [
-        { ...simple, run2State: null, run2AnswerMentioned: null, run2VisibilityState: null },
-        { ...simple, run1State: null, run1AnswerMentioned: null, run1VisibilityState: null,
-          measurement: { ...plan, provider: 'claude', model: 'claude-sonnet', run1SnapshotId: null, run2SnapshotId: 'c2' } },
-      ] : diff })
-    }
-    throw new Error(pathname)
-  })
-  openHistory()
-  fireEvent.click(screen.getByRole('tab', { name: 'Compare runs' }))
-  const table = await screen.findByRole('table')
-  const scrollIntoView = vi.fn()
-  table.scrollIntoView = scrollIntoView
-  expect(within(table).getByText('Where to stay near pier 8 in Portland?')).toBeTruthy()
-  const next = screen.getByRole('button', { name: 'Next' })
-  next.focus()
-  fireEvent.click(next)
-  expect(document.activeElement).toBe(table)
-  expect(scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: 'start' }))
-  const group = within(table).getByRole('row', { name: /Coastal Maine.*Harbor Inn.*coastal-maine.*non-brand/ })
-  expect(group.textContent).toContain(simple.query)
-  const claude = within(screen.getByRole('row', { name: /Claude/ }))
-  expect(claude.getAllByRole('cell').map(cell => cell.textContent)).toEqual(['No → Yes', 'No → Yes'])
-  expect(claude.getByRole('button', { name: /claude-sonnet/ })).toBeTruthy()
-  expect(claude.getByText('claude-sonnet')).toBeTruthy()
-  expect(claude.getByText('US visitors · Portland · Maine · US')).toBeTruthy()
-  expect(within(screen.getByRole('row', { name: /Gemini/ })).getAllByRole('cell').map(cell => cell.textContent))
-    .toEqual(['Yes → No', 'Unchecked → Not measured'])
-
-  const laterSelect = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Later run' })
-  expect(Array.from(laterSelect.options).filter(option => option.disabled).map(option => option.value)).toEqual(['earlier', 'first'])
-  fireEvent.change(laterSelect, { target: { value: 'first' } })
-  expect(laterSelect.value).toBe('later')
-  fireEvent.change(screen.getByRole('combobox', { name: 'Earlier run' }), { target: { value: 'first' } })
-  await screen.findByRole('heading', { name: 'No comparable answers' })
-  fireEvent.click(screen.getByText('Unpaired answers'))
-  expect(screen.getByText('Across engines')).toBeTruthy()
-  expect(screen.getByText('Claude')).toBeTruthy()
-  expect(pairs).toEqual([['earlier', 'later'], ['first', 'later']])
-})
-
-test('failed coverage reads offer retry and display the all-query bases after recovery', async () => {
-  let failed = false
-  vi.stubGlobal('fetch', async (request: Request) => {
-    const { pathname } = new URL(request.url)
-    if (pathname.endsWith('/health/history')) {
-      if (!failed) {
-        failed = true
-        return new Response(JSON.stringify({ error: { code: 'INTERNAL_ERROR', message: 'History temporarily unavailable' } }), {
-          status: 500, headers: { 'content-type': 'application/json' },
-        })
-      }
-      return jsonResponse([{
-        id: 'coverage', createdAt: earlier.createdAt, mentionedPairs: 20, totalPairs: 30, overallMentionRate: 2 / 3,
-        citedPairs: 5, citationNotMeasuredPairs: 10, overallCitedRate: 0.25,
-      }])
-    }
-    return jsonResponse([])
-  })
-  openHistory()
-  fireEvent.click(screen.getByRole('tab', { name: 'Coverage history' }))
-  expect((await screen.findByRole('alert')).textContent).toContain('History temporarily unavailable')
-  expect(screen.queryByRole('heading', { name: 'No coverage history yet' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-  expect(await screen.findByRole('cell', { name: /20\/30.*66\.7%.*All query classes/ })).toBeTruthy()
-  expect(screen.getByRole('cell', { name: /5\/20.*25\.0%.*All query classes/ })).toBeTruthy()
-})
-
-function jsonResponse(body: unknown) {
+function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
-    status: 200,
+    status,
     headers: { 'content-type': 'application/json' },
   })
 }
 
-test('shows retained deleted-project evidence, client attribution, session, and field diff', async () => {
+function openHistory(account: SignedInAccount | null = null) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  onTestFinished(() => { cleanup(); queryClient.clear() })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AccountProvider account={account}>
+        <ProjectHistorySection projectName="example" />
+      </AccountProvider>
+    </QueryClientProvider>,
+  )
+}
+
+test('switches between Made by someone, Automatic daily summary, and Team notes with keyboard navigation', async () => {
+  const historyRequests: Array<{ actorClass: string | null }> = []
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    if (url.pathname === '/api/v1/projects/example/history/summary') {
+      return jsonResponse({
+        total: 27,
+        person: 1,
+        automatic: 26,
+        timeZone: 'UTC',
+        automaticDays: [
+          {
+            day: '2026-12-10',
+            total: 26,
+            kinds: [
+              { action: 'traffic.cloudflare.queue-synced', count: 24 },
+              { action: 'notification.dispatched', count: 2 },
+            ],
+          },
+        ],
+        notes: 1,
+      })
+    }
+    if (url.pathname === '/api/v1/projects/example/history') {
+      historyRequests.push({ actorClass: url.searchParams.get('actorClass') })
+      return jsonResponse([
+        {
+          id: 'audit-person-1',
+          projectId: 'example',
+          actor: 'agent',
+          action: 'project.updated',
+          entityType: 'project',
+          entityId: 'example',
+          diff: { aliases: { before: [], after: ['Acme'] } },
+          userAgent: 'canonry-mcp/1.0',
+          createdAt: '2026-12-10T14:20:00.000Z',
+        },
+      ])
+    }
+    if (url.pathname === '/api/v1/projects/example/notes') {
+      return jsonResponse({
+        notes: [
+          {
+            id: 'note-1',
+            projectId: 'example',
+            occurredOn: '2026-12-10',
+            body: 'Published pricing comparison page',
+            clientVisible: true,
+            authorId: 'user-1',
+            authorName: 'Alex',
+            createdAt: '2026-12-10T12:00:00.000Z',
+            updatedAt: '2026-12-10T12:00:00.000Z',
+          },
+        ],
+      })
+    }
+    throw new Error(`Unexpected project history request ${url.pathname}`)
+  })
+
+  openHistory()
+
+  const made = await screen.findByRole('tab', { name: /Made by someone/ })
+  const auto = screen.getByRole('tab', { name: /Automatic/ })
+  const notes = screen.getByRole('tab', { name: /Team notes/ })
+  expect(made.tabIndex).toBe(0)
+  expect(auto.tabIndex).toBe(-1)
+  expect(notes.tabIndex).toBe(-1)
+  await waitFor(() => expect(made.textContent).toContain('1'))
+  expect(auto.textContent).toContain('26')
+  expect(notes.textContent).toContain('1')
+
+  expect(await screen.findByText('Updated project settings')).toBeTruthy()
+  expect(screen.getByText('AI agent')).toBeTruthy()
+  expect(historyRequests).toContainEqual({ actorClass: 'person' })
+
+  made.focus()
+  fireEvent.keyDown(made, { key: 'End' })
+  expect(document.activeElement).toBe(notes)
+  expect(await screen.findByText('Published pricing comparison page')).toBeTruthy()
+  expect(screen.getByText('Visible to client')).toBeTruthy()
+
+  fireEvent.keyDown(notes, { key: 'ArrowLeft' })
+  expect(document.activeElement).toBe(auto)
+  expect(await screen.findByText('One row a day')).toBeTruthy()
+  expect(screen.getByText('Server logs read, 24. Alerts sent, 2')).toBeTruthy()
+  expect(screen.getByText('26', { selector: 'td' })).toBeTruthy()
+
+  fireEvent.keyDown(auto, { key: 'Home' })
+  expect(document.activeElement).toBe(made)
+})
+
+test('TeamNotes supports creating, editing, deleting with Undo restore, and hides writes from viewers', async () => {
+  type StoredNote = {
+    id: string
+    projectId: string
+    occurredOn: string
+    body: string
+    clientVisible: boolean
+    authorId: string
+    authorName: string
+    createdAt: string
+    updatedAt: string
+  }
+  let storedNotes: StoredNote[] = []
+  let seq = 0
+
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    if (url.pathname === '/api/v1/projects/example/notes' && request.method === 'GET') {
+      return jsonResponse({ notes: storedNotes })
+    }
+    if (url.pathname === '/api/v1/projects/example/notes' && request.method === 'POST') {
+      const body = await request.json() as { occurredOn: string; body: string; clientVisible?: boolean }
+      seq += 1
+      const created: StoredNote = {
+        id: `note-${seq}`,
+        projectId: 'example',
+        occurredOn: body.occurredOn,
+        body: body.body,
+        clientVisible: Boolean(body.clientVisible),
+        authorId: 'user-1',
+        authorName: 'Alex',
+        createdAt: '2026-12-10T12:00:00.000Z',
+        updatedAt: '2026-12-10T12:00:00.000Z',
+      }
+      storedNotes = [created, ...storedNotes]
+      return jsonResponse(created, 201)
+    }
+    if (url.pathname.startsWith('/api/v1/projects/example/notes/') && request.method === 'PATCH') {
+      const noteId = url.pathname.split('/').at(-1)!
+      const patch = await request.json() as { body?: string; clientVisible?: boolean; occurredOn?: string }
+      let updated!: StoredNote
+      storedNotes = storedNotes.map(item => {
+        if (item.id !== noteId) return item
+        updated = { ...item, ...patch, updatedAt: '2026-12-10T13:00:00.000Z' }
+        return updated
+      })
+      return jsonResponse(updated)
+    }
+    if (url.pathname.startsWith('/api/v1/projects/example/notes/') && request.method === 'DELETE') {
+      const noteId = url.pathname.split('/').at(-1)!
+      storedNotes = storedNotes.filter(item => item.id !== noteId)
+      return new Response(null, { status: 204 })
+    }
+    throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
+  })
+
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  onTestFinished(() => { cleanup(); queryClient.clear() })
+  render(
+    <QueryClientProvider client={queryClient}>
+      <AccountProvider account={null}>
+        <TeamNotes projectName="example" />
+      </AccountProvider>
+    </QueryClientProvider>,
+  )
+
+  expect(await screen.findByText('No team notes yet')).toBeTruthy()
+  fireEvent.click(screen.getAllByRole('button', { name: 'Add a note' })[0]!)
+  const dialog = await screen.findByRole('dialog', { name: 'Add a note' })
+  fireEvent.change(within(dialog).getByLabelText('Date'), { target: { value: '2026-12-08' } })
+  fireEvent.change(within(dialog).getByLabelText('Note'), { target: { value: 'Launched schema update' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add note' }))
+
+  expect(await screen.findByText('Launched schema update')).toBeTruthy()
+
+  // Edit in place
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+  fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Launched FAQ schema' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show in client view' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Launched FAQ schema')).toBeTruthy()
+  expect(screen.getByText('Visible to client')).toBeTruthy()
+
+  // Delete then restore via Undo
+  fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+  expect(await screen.findByText('No team notes yet')).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'Undo' }))
+  expect(await screen.findByText('Launched FAQ schema')).toBeTruthy()
+
+  // Viewer cannot add, edit, or delete notes
+  cleanup()
+  const viewerClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
+  onTestFinished(() => viewerClient.clear())
+  render(
+    <QueryClientProvider client={viewerClient}>
+      <AccountProvider account={{ name: 'viewer', role: 'viewer' }}>
+        <TeamNotes projectName="example" />
+      </AccountProvider>
+    </QueryClientProvider>,
+  )
+  expect(await screen.findByText('Launched FAQ schema')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Add a note' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull()
+})
+
+test('shows retained deleted-project attribution and formatted field diff without raw details', async () => {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = input instanceof Request ? input.url : String(input)
     if (url.includes('/api/v1/history')) {
@@ -235,15 +259,15 @@ test('shows retained deleted-project evidence, client attribution, session, and 
     </QueryClientProvider>,
   )
 
-  const action = await screen.findByText('Project updated')
+  const toggle = await screen.findByRole('button', { name: 'Updated project settings' })
   expect(screen.getByText('Dashboard')).not.toBeNull()
-  expect(action.closest('details')?.open).toBe(false)
-  fireEvent.click(action)
-  expect(action.closest('details')?.open).toBe(true)
-  await waitFor(() => expect(screen.getByText(/Deleted project · deleted-project-id/)).not.toBeNull())
-  expect(screen.getByText('Session session-123')).not.toBeNull()
-  expect(screen.getByText('Action · project.updated')).not.toBeNull()
-  expect(screen.getByText(/"before": "Old"/)).not.toBeNull()
+  await waitFor(() => expect(screen.getByText('Deleted project')).not.toBeNull())
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-expanded')).toBe('true')
+  expect(screen.getByText('Name: Old → New')).not.toBeNull()
+  expect(screen.queryByText('Session session-123')).toBeNull()
+  expect(screen.queryByText('Action · project.updated')).toBeNull()
 
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
   cleanup()

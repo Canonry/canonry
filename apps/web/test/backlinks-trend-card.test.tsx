@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { TrendsResponse } from '@canonry/canonry-contracts'
 
 // jsdom has no layout, so Recharts is stubbed; the axis tick formatter is kept
@@ -23,6 +23,7 @@ vi.mock('recharts', () => {
 })
 
 import { BacklinksSection } from '../src/components/project/BacklinksSection.js'
+import { pinClockIn2026 } from './date-display.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(cleanup)
@@ -30,8 +31,8 @@ afterEach(cleanup)
 /** Two releases as the trends read returns them: dated by the window's last month, named by the window. */
 function releaseTrend(): TrendsResponse {
   const reading = (date: string, label: string, value: number) => ({ date, observedAt: null, label, value })
-  const figure = (key: string, label: string, unit: 'count' | 'fraction', from: number, to: number) => ({
-    key, label, unit, better: unit === 'count' ? 'higher' as const : 'neither' as const, value: to, asOf: '2026-10-01',
+  const figure = (key: string, label: string, unit: 'count' | 'fraction' | 'score', from: number, to: number) => ({
+    key, label, unit, better: unit === 'count' || unit === 'score' ? 'higher' as const : 'neither' as const, value: to, asOf: '2026-10-01',
     change: { difference: to - from, ratio: (to - from) / from, tone: unit === 'count' && to < from ? 'worse' as const : 'neutral' as const,
       basis: { type: 'first-in-window' as const, date: '2026-07-01', observedAt: null, label: 'May-Jul 2026' } },
     series: [reading('2026-07-01', 'May-Jul 2026', from), reading('2026-10-01', 'Aug-Oct 2026', to)],
@@ -43,22 +44,27 @@ function releaseTrend(): TrendsResponse {
       figure('referring-domains', 'Referring domains', 'count', 19, 17),
       figure('hosts', 'Total linking hosts', 'count', 185, 93),
       figure('top-10-concentration', 'Top-10 concentration', 'fraction', 0.92973, 0.903226),
+      figure('domain-authority', 'Domain authority', 'score', 42, 54),
     ] }],
   }
 }
 
 test('the backlinks card names each release by its crawl window', async () => {
+  pinClockIn2026()
   const restore = mockFetch((url) => {
     const path = pathOf(url).split('?')[0]
     if (path === '/api/v1/backlinks/syncs/latest') return jsonResponse(null)
+    if (path === '/api/v1/backlinks/status') return jsonResponse({ duckdbInstalled: true })
+    if (path === '/api/v1/projects/test-project') return jsonResponse({ name: 'test-project', canonicalDomain: 'example.com' })
     if (path === '/api/v1/projects/test-project/runs') return jsonResponse([])
     if (path === '/api/v1/projects/test-project/trends') return jsonResponse(releaseTrend())
     if (path === '/api/v1/projects/test-project/backlinks/summary') return jsonResponse({
       projectId: 'p1', release: 'cc-main-2026-aug-sep-oct', targetDomain: 'example.com',
-      totalLinkingDomains: 17, totalHosts: 93, top10HostsShare: '0.903226', queriedAt: '2026-10-26T06:06:36.303Z', source: 'commoncrawl',
+      totalLinkingDomains: 17, totalHosts: 93, top10HostsShare: '0.903226', domainAuthority: 54,
+      queriedAt: '2026-10-26T06:06:36.303Z', source: 'commoncrawl',
     })
     if (path === '/api/v1/projects/test-project/backlinks/domains') return jsonResponse({
-      source: 'commoncrawl', summary: null, total: 1, rows: [{ linkingDomain: 'linker.com', numHosts: 3 }],
+      source: 'commoncrawl', summary: null, total: 1, rows: [{ linkingDomain: 'linker.com', numHosts: 3, source: 'commoncrawl' }],
     })
     throw new Error(`Unexpected fetch: ${path}`)
   })
@@ -66,13 +72,22 @@ test('the backlinks card names each release by its crawl window', async () => {
 
   render(<BacklinksSection projectName="test-project" />)
 
-  const tab = await screen.findByRole('tab', { name: /^Referring domains/ })
-  expect(tab.getAttribute('aria-label')).toBe('Referring domains 17, down 2 since May-Jul 2026, a decline')
-  // The group names the release every change runs from, once.
-  expect(screen.getByText('since May-Jul 2026')).toBeTruthy()
-  expect(screen.getByText('May-Jul 2026 to Aug-Oct 2026')).toBeTruthy()
-  // The axis and the chart's table name releases, never the day a window ends on.
+  // Domain authority is selected by default when 2+ readings exist.
+  const daTab = await screen.findByRole('tab', { name: 'Domain authority 54 out of 100' })
+  expect(daTab.getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByText('out of 100, was 42 in Jul')).toBeTruthy()
   expect([ticks.format?.('2026-07-01'), ticks.format?.('2026-10-01')]).toEqual(['May-Jul 2026', 'Aug-Oct 2026'])
-  const chartTable = screen.getByRole('table', { name: /^Referring domains per release/ })
-  expect(within(chartTable).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['May-Jul 2026', 'Aug-Oct 2026'])
+  const daTable = screen.getByRole('table', { name: 'Domain authority per release' })
+  expect(within(daTable).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['May-Jul 2026', 'Aug-Oct 2026'])
+  expect(within(daTable).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['42', '54'])
+
+  // Switching to Sites linking to you plots referring domains by the same crawl windows.
+  const sitesTab = screen.getByRole('tab', { name: 'Sites linking to you 17' })
+  fireEvent.click(sitesTab)
+  expect(sitesTab.getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByText('Was 19 in Jul')).toBeTruthy()
+  expect([ticks.format?.('2026-07-01'), ticks.format?.('2026-10-01')]).toEqual(['May-Jul 2026', 'Aug-Oct 2026'])
+  const sitesTable = screen.getByRole('table', { name: 'Sites linking to you per release' })
+  expect(within(sitesTable).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['May-Jul 2026', 'Aug-Oct 2026'])
+  expect(within(sitesTable).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['19', '17'])
 })
