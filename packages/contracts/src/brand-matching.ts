@@ -293,16 +293,21 @@ export function brandKeyLength(key: string): number {
   return [...key].length
 }
 
+/** Whether a raised run holds a letter: it writes a word (`ᵖʳᵒ`) or a number's suffix (`ˢᵗ`), not a footnote or a mark. */
+const HOLDS_LETTER = /\p{L}/u
+
 /**
- * `name` without the raised run that ends it and any space before it (a
- * footnote or a mark: `Shipwell¹` and `Loadfox ²` are `Shipwell` and
- * `Loadfox`), or `name` itself when no raised run ends it or the run is all
- * of it.
+ * `name` without the footnote or mark that ends it and any space before it:
+ * a raised run of digits, signs and the trademark and service mark signs
+ * (`Shipwell¹` and `Loadfox ²` are `Shipwell` and `Loadfox`). `name` itself
+ * when no such run ends it, when the run is all of it, or when the run holds
+ * a letter, so `Loadfoxᵖʳᵒ` and `Harbor 21ˢᵗ` stay as written, as
+ * `Loadfox Pro` and `Harbor 21st` would.
  */
 export function withoutTrailingRaisedRun(name: string): string {
   let last: RegExpExecArray | undefined
   for (const match of name.matchAll(RAISED_RUN)) last = match
-  if (!last || last.index + last[0].length !== name.length) return name
+  if (!last || last.index + last[0].length !== name.length || HOLDS_LETTER.test(last[0])) return name
   return name.slice(0, last.index).trimEnd() || name
 }
 
