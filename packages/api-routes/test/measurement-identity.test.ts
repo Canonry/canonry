@@ -78,6 +78,10 @@ describe('property mentions read the answer prose, not its citations', () => {
     input.observations[1]!.answerText = 'Bayside and 1 Harbor views come with every lease.'
     expect(buildMeasurementEvidence(input).answers[1]).toMatchObject({ usageEdgeId: 'edge-loft', mentioned: true })
     expect(buildMeasurementOverview(input).brandPresence).toEqual({ numerator: 2, denominator: 2, rate: 1 })
+    // A question about a name written with its mark still asks which one is meant.
+    input.targets[0]!.aliases = ['Harbor Point²']
+    input.observations[0]!.answerText = 'Which Harbor Point² do you mean?'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: null })
   })
 
   it('counts group share of voice from the prose, never from a competitor or project chip', () => {
@@ -150,6 +154,8 @@ describe('assignment-aware identity attribution', () => {
     'Tell me which Harbor Point you mean.',
     'Let me know which Harbor Point you’re asking about.',
     'Tell me which Harbor Point you are referring to.',
+    'Which Harbor Point™ do you mean? There are two.',
+    'Harbor Point¹ refers to several different communities.',
   ])('preserves explicit identity uncertainty: %s', answer => {
     const input = fixture()
     input.observations[0]!.answerText = answer

@@ -610,6 +610,16 @@ type TextWords = ReturnType<typeof measurementNameWordList>
 
 const NO_TEXT_WORDS: TextWords = { words: [], raised: new Set() }
 
+/**
+ * A text's words without the ones a raised mark wrote. The identity-question
+ * patterns read a name and an answer this way on both sides, so
+ * `Which Harbor Point™ do you mean?` asks which Harbor Point is meant, as it
+ * does without the mark.
+ */
+function wordsWithoutRaised({ words: all, raised }: TextWords): string[] {
+  return raised.size === 0 ? all : all.filter((_, index) => !raised.has(index))
+}
+
 /** The exact token identity used when deciding whether two Target aliases are ambiguous. */
 export function measurementMentionAliasKey(value: string): string {
   return measurementNameKey(value)
@@ -684,9 +694,10 @@ function mentionedTargetsForAliases(
 /** Only explicit identity uncertainty is inferred for old revisions: no guessed geography. */
 function identityAmbiguityPatterns(aliases: readonly string[]) {
   const patterns = aliases.flatMap(alias => {
-    const name = escapeRegExp(words(alias).join(' '))
+    const name = escapeRegExp(wordsWithoutRaised(measurementNameWordList(alias)).join(' '))
     if (!name) return []
-    // The input is normalized tokens joined by spaces. Space/end boundaries
+    // The input is normalized tokens, without the words a raised mark wrote,
+    // joined by spaces. Space/end boundaries
     // also support names whose final token is not an ASCII word character.
     return [{
       clarification: new RegExp(`(?:^| )which (?:specific )?${name} (?:(?:(?:do|did) )?you mean|(?:(?:are|were) you|you(?: re| are| were)?) (?:asking about|referring to|talking about))(?= |$)`, 'u'),
@@ -747,7 +758,7 @@ function resolveMentionIdentity(
     if (!state.mentioned.delete(targetId) && !state.unknown.delete(targetId)) continue
     state.wrongSubject.add(targetId)
   }
-  const normalized = textWords.words.join(' ')
+  const normalized = wordsWithoutRaised(textWords).join(' ')
   for (const target of targets) {
     if (!state.mentioned.has(target.id)) continue
     // A clarification question ("which Harbor Point do you mean?") repeats a
