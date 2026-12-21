@@ -304,18 +304,23 @@ export function brandKeyLength(key: string): number {
 /** Whether a raised run holds a letter: it writes a word (`ᵖʳᵒ`) or a number's suffix (`ˢᵗ`), not a footnote or a mark. */
 const HOLDS_LETTER = /\p{L}/u
 
+/** A raised run that spells the trademark or service mark in raised letters (`ᵀᴹ`, `ˢᴹ`), once NFKC writes it on the line. */
+const SPELLS_A_MARK = /^(?:tm|sm)$/iu
+
 /**
  * `name` without the footnote or mark that ends it and any space before it:
- * a raised run of digits, signs and the trademark and service mark signs
- * (`Shipwell¹` and `Loadfox ²` are `Shipwell` and `Loadfox`). `name` itself
- * when no such run ends it, when the run is all of it, or when the run holds
- * a letter, so `Loadfoxᵖʳᵒ` and `Harbor 21ˢᵗ` stay as written, as
+ * a raised run of digits, signs, the trademark and service mark signs, or
+ * either mark spelled in raised letters (`Shipwell¹`, `Loadfox ²` and
+ * `Loadfoxᵀᴹ` are `Shipwell`, `Loadfox` and `Loadfox`). `name` itself when
+ * no such run ends it, when the run is all of it, or when the run holds
+ * other letters, so `Loadfoxᵖʳᵒ` and `Harbor 21ˢᵗ` stay as written, as
  * `Loadfox Pro` and `Harbor 21st` would.
  */
 export function withoutTrailingRaisedRun(name: string): string {
   let last: RegExpExecArray | undefined
   for (const match of name.matchAll(RAISED_RUN)) last = match
-  if (!last || last.index + last[0].length !== name.length || HOLDS_LETTER.test(last[0])) return name
+  if (!last || last.index + last[0].length !== name.length) return name
+  if (HOLDS_LETTER.test(last[0]) && !SPELLS_A_MARK.test(last[0].normalize('NFKC'))) return name
   return name.slice(0, last.index).trimEnd() || name
 }
 

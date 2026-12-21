@@ -62,6 +62,8 @@ test('extractRecommendedCompetitors stores a name without the footnote or mark a
     // and `Harbor 21st` would be: never the project's own `Harbor 21`.
     '5. **Loadfoxᵖʳᵒ**: the same quotes for brokers.',
     '6. **Harbor 21ˢᵗ**: yard management.',
+    // A mark spelled in raised letters is still a mark: `Loadfox`, stored once.
+    '7. **Loadfoxᵀᴹ**: load boards.',
   ].join('\n')
 
   expect(
