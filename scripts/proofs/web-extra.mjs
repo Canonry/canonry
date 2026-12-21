@@ -341,7 +341,7 @@ function compile(fn) {
   }
   const queryClass = value('queryClass')
   if (id === 'visibilityReportFirstPageQuery') {
-    return prove([selection], map({ ...shared, queryClass, from: value('from'), to: value('to'), limit: atom(25) }))
+    return prove([selection], map({ ...shared, queryClass, from: value('from'), to: value('to'), limit: atom(12) }))
   }
   assert.equal(id, 'sentimentSelectionFromVisibility')
   const mode = variable('mode')
