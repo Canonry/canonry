@@ -82,6 +82,17 @@ describe('property mentions read the answer prose, not its citations', () => {
     input.targets[0]!.aliases = ['Harbor Point²']
     input.observations[0]!.answerText = 'Which Harbor Point² do you mean?'
     expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: null })
+    // A question reads the name where the matcher reads it: `Loft²` is `Loft 2`, and `TM` written out is `™`.
+    input.targets[0]!.aliases = ['Loft 2']
+    input.observations[0]!.answerText = 'Which Loft² do you mean? There are two on Bay Street.'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: null })
+    input.targets[0]!.aliases = ['Harbor Point™']
+    input.observations[0]!.answerText = 'Harbor Point TM can refer to several different places.'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: null })
+    // A name's own mark is part of it: asking which studio is meant does not ask about `Studio³`.
+    input.targets[0]!.aliases = ['Studio³']
+    input.observations[0]!.answerText = 'Studio 3 in Larkfield has lofts. Which studio do you mean?'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: true })
     // A raised mark also reads glued to its word, as NFKC writes it: `Studio³` names `Studio3`, and `Studio3` names `Studio³`.
     input.targets[1]!.aliases = ['Sail Loft']
     input.targets[0]!.aliases = ['Studio3']
@@ -99,6 +110,10 @@ describe('property mentions read the answer prose, not its citations', () => {
     }
     expect(mentioned('Studio 3 has lofts by the marina.')).toEqual([true, false])
     expect(mentioned('Studio³ has lofts by the marina.')).toEqual([false, true])
+    // Asking which Harbor Point is meant leaves `Harbor Point²`, which the answer names, named.
+    input.targets[0]!.aliases = ['Harbor Point']
+    input.targets[1]!.aliases = ['Harbor Point²']
+    expect(mentioned('Harbor Point² is the newer tower by the marina. Which Harbor Point do you mean?')).toEqual([null, true])
   })
 
   it('counts group share of voice from the prose, never from a competitor or project chip', () => {

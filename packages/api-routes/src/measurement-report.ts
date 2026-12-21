@@ -7,7 +7,7 @@
  * prevents a read from mutating or re-fetching evidence.
  */
 
-import { answerProseForMentions, escapeRegExp, measurementNameKey, measurementNameStartKeys, measurementNameWordList, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, readMeasurementName, compareText, sortedUnique, type MeasurementNameWordList, type MentionIdentity } from '@canonry/canonry-contracts'
+import { answerProseForMentions, measurementNameKey, measurementNamePattern, measurementNameStartKeys, measurementNameText, measurementNameWordList, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, readMeasurementName, compareText, sortedUnique, type MeasurementNameWordList, type MentionIdentity } from '@canonry/canonry-contracts'
 
 export type MeasurementAttributionClass =
   | 'assigned'
@@ -610,16 +610,6 @@ type TextWords = MeasurementNameWordList
 
 const NO_TEXT_WORDS: TextWords = { words: [], raised: new Set(), joined: new Set() }
 
-/**
- * A text's words without the ones a raised mark wrote. The identity-question
- * patterns read a name and an answer this way on both sides, so
- * `Which Harbor Point™ do you mean?` asks which Harbor Point is meant, as it
- * does without the mark.
- */
-function wordsWithoutRaised({ words: all, raised }: TextWords): string[] {
-  return raised.size === 0 ? all : all.filter((_, index) => !raised.has(index))
-}
-
 /** The exact token identity used when deciding whether two Target aliases are ambiguous. */
 export function measurementMentionAliasKey(value: string): string {
   return measurementNameKey(value)
@@ -700,10 +690,12 @@ function mentionedTargetsForAliases(
 /** Only explicit identity uncertainty is inferred for old revisions: no guessed geography. */
 function identityAmbiguityPatterns(aliases: readonly string[]) {
   const patterns = aliases.flatMap(alias => {
-    const name = escapeRegExp(wordsWithoutRaised(measurementNameWordList(alias)).join(' '))
+    const name = measurementNamePattern(alias)
     if (!name) return []
-    // The input is normalized tokens, without the words a raised mark wrote,
-    // joined by spaces. Space/end boundaries
+    // The input is the answer's words as `measurementNameText` joins them, and
+    // the name, with any marks after it, is read exactly where the matcher
+    // reads it, so `Which Harbor Point™ do you mean?` and `Which Loft² do
+    // you mean?` (for `Loft 2`) ask which one is meant. Space/end boundaries
     // also support names whose final token is not an ASCII word character.
     return [{
       clarification: new RegExp(`(?:^| )which (?:specific )?${name} (?:(?:(?:do|did) )?you mean|(?:(?:are|were) you|you(?: re| are| were)?) (?:asking about|referring to|talking about))(?= |$)`, 'u'),
@@ -764,7 +756,7 @@ function resolveMentionIdentity(
     if (!state.mentioned.delete(targetId) && !state.unknown.delete(targetId)) continue
     state.wrongSubject.add(targetId)
   }
-  const normalized = wordsWithoutRaised(textWords).join(' ')
+  const normalized = measurementNameText(textWords)
   for (const target of targets) {
     if (!state.mentioned.has(target.id)) continue
     // A clarification question ("which Harbor Point do you mean?") repeats a

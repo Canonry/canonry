@@ -1,9 +1,12 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   MEASUREMENT_TARGET_NAME_MIN_KEY_LENGTH,
   MeasurementTargetNameIssueCodes,
   measurementNameKey,
+  measurementNamePattern,
   measurementNameStartKeys,
+  measurementNameText,
   measurementNameWordList,
   measurementNameWords,
   measurementTargetNameIssueMessage,
@@ -27,7 +30,7 @@ describe('measurementNameWords', () => {
 })
 
 describe('readMeasurementName', () => {
-  it('reads a raised mark glued to its word or apart, never begins on it, and ends before the marks after a name', () => {
+  it('reads a raised mark glued to its word or apart, never begins on it, ends before the marks after a name, and its pattern agrees', () => {
     const read = (text: string, name: string, start = 0) => readMeasurementName(measurementNameWordList(text), start, measurementNameWordList(name))
     // Glued or apart, on either side, counting the breaks the text writes another way.
     expect(read('Studio³ has lofts', 'Studio3')).toEqual({ end: 2, rewritten: 1 })
@@ -46,6 +49,29 @@ describe('readMeasurementName', () => {
     expect(read('Bayside 1 Harbor', '1 Harbor', 1)).toEqual({ end: 3, rewritten: 0 })
     // A name can begin under its word or that word glued to the raised words written against it.
     expect(measurementNameStartKeys(measurementNameWordList('Studio³⁽¹⁾ lofts'), 0)).toEqual(['studio', 'studio3'])
+
+    // The identity questions' pattern finds a name exactly where this walk reads it.
+    const PIECES = ['studio', 'harbor', 'point', 'stu', 'dio', '3', '³', 'tm', 'TM', '™', '1', '¹', '⁽¹⁾', 'pro', 'ᵖʳᵒ', ' ', ' ', '-']
+    const OTHER_FORM: Record<string, string> = { '3': '³', '³': '3', 'TM': '™', '™': 'TM', '1': '¹', '¹': '1', '⁽¹⁾': ' 1', 'pro': 'ᵖʳᵒ', 'ᵖʳᵒ': 'pro', ' ': '' }
+    // A name cut from the answer with some pieces written the other way, or any name at all.
+    const answerAndName = fc.array(fc.constantFrom(...PIECES), { minLength: 1, maxLength: 10 }).chain(pieces => fc.tuple(
+      fc.constant(pieces.join('')),
+      fc.oneof(
+        fc.tuple(fc.nat(pieces.length - 1), fc.integer({ min: 1, max: 4 }), fc.array(fc.boolean(), { minLength: 4, maxLength: 4 }))
+          .map(([from, length, rewrite]) => pieces.slice(from, from + length).map((piece, index) => rewrite[index] ? OTHER_FORM[piece] ?? piece : piece).join('')),
+        fc.array(fc.constantFrom(...PIECES), { minLength: 1, maxLength: 4 }).map(name => name.join('')),
+      ),
+    ))
+    fc.assert(fc.property(answerAndName, ([answer, name]) => {
+      const pattern = measurementNamePattern(name)
+      fc.pre(pattern !== '')
+      const text = measurementNameWordList(answer)
+      const reads = text.words.some((_, start) => readMeasurementName(text, start, measurementNameWordList(name)) !== null)
+      expect(new RegExp(`(?:^| )${pattern}(?= |$)`, 'u').test(measurementNameText(text))).toBe(reads)
+    }), {
+      seed: 2163, numRuns: 400,
+      examples: [[['Which Loft² do you mean', 'Loft 2']], [['Which studio do you mean', 'Studio³']], [['Harbor Point⁽¹⁾ leases', 'Harbor Point1']], [['Bayside¹ Harbor', '1 Harbor']]],
+    })
   })
 })
 

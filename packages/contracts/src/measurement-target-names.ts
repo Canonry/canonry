@@ -1,5 +1,6 @@
 import { MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
 import { brandKeyFromText, compatibilityWordRuns, compileBrandAliases, matcherMatchesText } from './brand-matching.js'
+import { escapeRegExp } from './regexp.js'
 
 /**
  * A Property name as Advanced Measurement reads it: NFKC, lowercased, split into
@@ -119,6 +120,46 @@ export function measurementNameStartKeys(list: MeasurementNameWordList, start: n
   const keys = [key]
   for (let next = start + 1; list.joined.has(next); next++) keys.push(key += list.words[next]!)
   return keys
+}
+
+/** Set before a raised word in `measurementNameText`: one written against the word before it, or one kept apart. No word holds either. */
+const JOINED_BREAK = '\uFDD0'
+const APART_BREAK = '\uFDD1'
+const ANY_BREAK = `[ ${JOINED_BREAK}${APART_BREAK}]`
+
+/**
+ * A text's words joined for `measurementNamePattern`: a space before each
+ * word, and instead U+FDD0 before a raised word written against the word
+ * before it, or U+FDD1 before one kept apart.
+ */
+export function measurementNameText(list: MeasurementNameWordList): string {
+  if (list.raised.size === 0) return list.words.join(' ')
+  let text = list.words[0] ?? ''
+  for (let index = 1; index < list.words.length; index++) {
+    text += (list.joined.has(index) ? JOINED_BREAK : list.raised.has(index) ? APART_BREAK : ' ') + list.words[index]!
+  }
+  return text
+}
+
+/**
+ * A pattern source that finds a name in a `measurementNameText` exactly where
+ * `readMeasurementName` reads it, with the raised words right after it, so a
+ * pattern built around a name (`which <name> do you mean`) reads the name as
+ * the matcher does: `Which Loft² do you mean` asks about `Loft 2`, and
+ * `Which studio do you mean` does not ask about `Studio³`. The caller puts it
+ * after a space or the start of the text and before a space or the end.
+ * Empty for a name with no words.
+ */
+export function measurementNamePattern(value: string): string {
+  const name = measurementNameWordList(value)
+  if (name.words.length === 0) return ''
+  // A raised word written against a word can end it inside a name's word.
+  const letters = (word: string) => Array.from(word, escapeRegExp).join(`${JOINED_BREAK}?`)
+  let pattern = letters(name.words[0]!)
+  for (let index = 1; index < name.words.length; index++) {
+    pattern += (name.joined.has(index) ? `${ANY_BREAK}?` : ANY_BREAK) + letters(name.words[index]!)
+  }
+  return `${pattern}(?:[${JOINED_BREAK}${APART_BREAK}][\\p{L}\\p{N}]+)*`
 }
 
 /**
