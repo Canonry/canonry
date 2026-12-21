@@ -32,18 +32,20 @@ describe('measurementNameWords', () => {
 describe('readMeasurementName', () => {
   it('reads a raised mark glued to its word or apart, never begins on it, ends before the marks after a name, and its pattern agrees', () => {
     const read = (text: string, name: string, start = 0) => readMeasurementName(measurementNameWordList(text), start, measurementNameWordList(name))
-    // Glued or apart, on either side, counting the breaks the text writes another way.
-    expect(read('Studio³ has lofts', 'Studio3')).toEqual({ end: 2, rewritten: 1 })
-    expect(read('Studio3 has lofts', 'Studio³')).toEqual({ end: 1, rewritten: 1 })
+    // Glued or apart, on either side. Glued is how NFKC writes a mark against
+    // its word, so only a mark read apart, or a break read as one, is a rewrite.
+    expect(read('Studio³ has lofts', 'Studio3')).toEqual({ end: 2, rewritten: 0 })
+    expect(read('Studio3 has lofts', 'Studio³')).toEqual({ end: 1, rewritten: 0 })
     expect(read('Studio 3 has lofts', 'Studio³')).toEqual({ end: 2, rewritten: 1 })
     expect(read('Studio³ has lofts', 'Studio³')).toEqual({ end: 2, rewritten: 0 })
-    expect(read('Harbor PointTM leases', 'Harbor Point™')).toEqual({ end: 2, rewritten: 1 })
+    expect(read('Harbor PointTM leases', 'Harbor Point™')).toEqual({ end: 2, rewritten: 0 })
+    expect(read('Loft² leases', 'Loft⁽²⁾')).toEqual({ end: 2, rewritten: 1 })
     // Every other break stays a break, and a bracket keeps a raised word apart.
     // A mark anywhere in the text loosens no letter.
     expect(read('Harbor Paint™ leases', 'Harbor Point')).toBeNull()
     expect(read('Studio3 has lofts', 'Studio 3')).toBeNull()
     expect(read('Harbor Point⁽¹⁾ leases', 'Harbor Point1')).toBeNull()
-    expect(read('Harbor Point⁽¹⁾ leases', 'Harbor Point 1')).toEqual({ end: 3, rewritten: 1 })
+    expect(read('Harbor Point⁽¹⁾ leases', 'Harbor Point 1')).toEqual({ end: 3, rewritten: 0 })
     // A name ends where a word ends, before the marks after it, and never begins on one.
     expect(read('Harbor Point™ East', 'Harbor Point')).toEqual({ end: 2, rewritten: 0 })
     expect(read('Harbor Pointe East', 'Harbor Point')).toBeNull()

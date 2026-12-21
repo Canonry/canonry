@@ -110,6 +110,9 @@ describe('property mentions read the answer prose, not its citations', () => {
     }
     expect(mentioned('Studio 3 has lofts by the marina.')).toEqual([true, false])
     expect(mentioned('Studio³ has lofts by the marina.')).toEqual([false, true])
+    // Neither written as the answer writes it: NFKC glues the mark, so `Studio3` wins, as it always did.
+    input.targets[1]!.aliases = ['Studio3']
+    expect(mentioned('Studio³ has lofts by the marina.')).toEqual([false, true])
     // Asking which Harbor Point is meant leaves `Harbor Point²`, which the answer names, named.
     input.targets[0]!.aliases = ['Harbor Point']
     input.targets[1]!.aliases = ['Harbor Point²']

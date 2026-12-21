@@ -58,25 +58,23 @@ export function measurementNameKey(value: string): string {
   return (value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join('\u0000')
 }
 
-/** What sets word `index` apart from the word before it: a break, a raised word kept apart, or a raised word written against it. */
-function breakBefore(list: MeasurementNameWordList, index: number): 0 | 1 | 2 {
-  return list.joined.has(index) ? 2 : list.raised.has(index) ? 1 : 0
-}
-
 /**
  * Where `name` ends when it is read in `text` from word `start`: the index
- * after the last word of `text` it covers, and how many of its word breaks
- * the text writes another way (a matcher prefers the name written as the
- * text writes it). Null when it is not there.
+ * after the last word of `text` it covers, and how many of its breaks it
+ * reads another way than NFKC writes them, a raised word written against
+ * its word on one side read as a break on the other (a matcher prefers the
+ * name NFKC finds there, as names were always matched). Null when it is not
+ * there.
  *
  * The letters must be the same. A raised word written against the word
  * before it reads either way, on either side: glued to that word, as NFKC
- * writes it, or as a word of its own. So `Studio³` reads as `Studio3` and as
- * `Studio 3`, and `Harbor Point™` as `Harbor PointTM` and `Harbor Point TM`.
- * Every other break must be a break on both sides: `Studio 3` is not
- * `Studio3`. A name never begins on a raised word (`Bayside¹ Harbor` is not
- * `1 Harbor`), and it ends where a word of the text ends, so the raised
- * words after it (`™` in `Harbor Point™`) are not part of it.
+ * writes it, or as a word of its own, once rewritten. So `Studio³` reads as
+ * `Studio3` and as `Studio 3`, and `Harbor Point™` as `Harbor PointTM` and
+ * `Harbor Point TM`. Every other break must be a break on both sides:
+ * `Studio 3` is not `Studio3`. A name never begins on a raised word
+ * (`Bayside¹ Harbor` is not `1 Harbor`), and it ends where a word of the
+ * text ends, so the raised words after it (`™` in `Harbor Point™`) are not
+ * part of it.
  */
 export function readMeasurementName(
   text: MeasurementNameWordList,
@@ -128,20 +126,22 @@ function readAcrossRaisedWords(
     if (nameWordDone && n === last) return textWordDone ? { end: t + 1, rewritten } : null
     if (textWordDone && t + 1 === text.words.length) return null
     if (textWordDone && nameWordDone) {
-      if (breakBefore(text, t + 1) !== breakBefore(name, n + 1)) rewritten++
+      // NFKC glues a raised word written against its word and keeps every
+      // other break, so a break is read another way only when one side
+      // writes such a word there and the other does not.
+      if (text.joined.has(t + 1) !== name.joined.has(n + 1)) rewritten++
       t++
       n++
       textAt = 0
       nameAt = 0
     } else if (textWordDone) {
-      // The text's word ends inside the name's: only a raised word written against it continues it.
+      // The text's word ends inside the name's: only a raised word written
+      // against it continues it, glued as NFKC writes it.
       if (!text.joined.has(t + 1)) return null
-      rewritten++
       t++
       textAt = 0
     } else {
       if (!name.joined.has(n + 1)) return null
-      rewritten++
       n++
       nameAt = 0
     }

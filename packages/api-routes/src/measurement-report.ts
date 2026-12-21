@@ -659,8 +659,9 @@ function mentionedTargetsForAliases(
   const text = prepared ?? measurementNameWordList(answerText)
 
   for (let start = 0; start < text.words.length;) {
-    // The longest name wins, then the one written as the text writes it
-    // (`Studio 3` over `Studio³` in "Studio 3"); any tie left is ambiguous.
+    // The longest name wins, then the one NFKC reads there (`Studio 3` over
+    // `Studio³` in "Studio 3", `Studio3` over `Studio 3` in "Studio³"); any
+    // tie left is ambiguous.
     let end = -1
     let rewritten = 0
     let owners: string[] = []
