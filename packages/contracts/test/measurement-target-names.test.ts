@@ -57,6 +57,9 @@ describe('qualifiedNameIncludesName', () => {
     expect(qualifiedNameIncludesName('Elm Court™ Larkfield', ['Elm Court'])).toBe(true)
     expect(qualifiedNameIncludesName('Bayside 1 Harbor Larkfield', ['1 Harbor'])).toBe(true)
     expect(qualifiedNameIncludesName('Studio³ Larkfield', ['Studio3'])).toBe(true)
+    // The more word is counted outside the name, however the name writes its mark.
+    expect(qualifiedNameIncludesName('Harbor Point² Larkfield', ['Harbor Point 2'])).toBe(true)
+    expect(qualifiedNameIncludesName('Harbor Point™ East', ['Harbor Point™'])).toBe(true)
   })
 
   it('refuses the bare name, a partial word, and a phrase with no stored name in it', () => {
@@ -66,6 +69,7 @@ describe('qualifiedNameIncludesName', () => {
     expect(qualifiedNameIncludesName('Elm Court Larkfield', [])).toBe(false)
     // A raised mark is not the more word, and a name never begins on one, as the matcher reads them.
     expect(qualifiedNameIncludesName('Elm Court™', ['Elm Court'])).toBe(false)
+    expect(qualifiedNameIncludesName('Harbor Point TM', ['Harbor Point™'])).toBe(false)
     expect(qualifiedNameIncludesName('Bayside¹ Harbor Larkfield', ['1 Harbor'])).toBe(false)
   })
 })

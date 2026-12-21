@@ -126,16 +126,21 @@ export function measurementNameStartKeys(list: MeasurementNameWordList, start: n
  * plus at least one more word. Publishing refuses a qualified name that does
  * not: it could never confirm a mention the plain name had not already found.
  * The name is read as the matcher reads it (`readMeasurementName`), so
- * `Studio³ Larkfield` holds `Studio3`, and a raised word is not the more word
- * (`Elm Court™` adds nothing to `Elm Court`; `Elm Court™ Larkfield` does).
+ * `Studio³ Larkfield` holds `Studio3`, and the more word is a word outside it
+ * that no raised mark wrote: `Elm Court™` adds nothing to `Elm Court`, nor
+ * `Harbor Point TM` to `Harbor Point™`, while `Elm Court™ Larkfield` and
+ * `Harbor Point² Larkfield` (for `Harbor Point 2`) do.
  */
 export function qualifiedNameIncludesName(qualifiedName: string, names: readonly string[]): boolean {
   const qualified = measurementNameWordList(qualifiedName)
-  const plainWords = qualified.words.length - qualified.raised.size
+  const moreWordOutside = (start: number, end: number) =>
+    qualified.words.some((_, index) => (index < start || index >= end) && !qualified.raised.has(index))
   return names.some(value => {
     const name = measurementNameWordList(value)
-    if (name.words.length === 0 || plainWords <= name.words.length - name.raised.size) return false
-    return qualified.words.some((_, start) => readMeasurementName(qualified, start, name) !== null)
+    return qualified.words.some((_, start) => {
+      const read = readMeasurementName(qualified, start, name)
+      return read !== null && moreWordOutside(start, read.end)
+    })
   })
 }
 
