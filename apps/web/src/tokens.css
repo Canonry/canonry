@@ -1,0 +1,72 @@
+/*
+ * Sizes and colors of the Canonry dashboard, in the app's own names (Tailwind 4).
+ * Imported right after geist.css in src/styles.css and listed in test/compiled-app-css.ts.
+ */
+
+:root, [data-theme='dark'] {
+  --ds-background-100: #0b0e12;      /* the page:                    bg-bg */
+  --ds-gray-1000: #edf0f5;           /* words and numbers:           text-primary */
+  --ds-gray-900: #a2a9b3;            /* notes, dates, column names:  text-secondary */
+  --ds-blue-900: #52a8ff;            /* you, and links:              text-link */
+  --you: var(--ds-blue-900);         /* your line on a chart */
+  --ds-green-900: #4dcb97;           /* up, with an arrow:           text-positive */
+  --ds-red-900: #ff6166;             /* down, with an arrow:         text-negative */
+  --ds-amber-900: #f2a20d;           /* fix this, with a triangle:   text-caution */
+  --you-fill: rgb(82 168 255 / .2);  /* your bar in a ranked list */
+  --rival: #b4bac4;                  /* the competitor someone picked */
+  --map-gray: #b4bac4;               /* neutral site-map state fill */
+  --row-fill: rgb(237 240 245 / .07);/* every other bar in a ranked list */
+  --card: #12161b;                   /* a card */
+  --card-on: #171c22;                /* card hover */
+  --picked: #20252c;                 /* the chosen tab or menu item */
+  --line-control: #292e35;           /* the edge of a button or a field */
+  --line-row: #1c2026;               /* between rows, and under the numbers */
+}
+[data-theme='light'] {
+  --ds-background-100: #ffffff;
+  --ds-gray-1000: #171717;
+  --ds-gray-900: #4d4d4d;
+  --ds-blue-900: #0068d6;
+  --ds-green-900: #1b7e44;
+  --ds-red-900: #d01121;
+  --ds-amber-900: #a35200;
+  --you-fill: rgb(0 104 214 / .14);
+  --rival: #6b6b6b;
+  --map-gray: #4d4d4d;
+  --row-fill: rgb(23 23 23 / .06);
+  --card: #f7f7f8;
+  --card-on: #f1f1f3;
+  --picked: #ededee;
+  --line-control: #e3e3e3;
+  --line-row: #ededed;
+}
+
+@utility text-heading-36 { font-family: var(--font-sans); font-size: 36px; line-height: 44px; font-weight: 600; letter-spacing: -.045em; }
+@utility text-heading-30 { font-family: var(--font-sans); font-size: 30px; line-height: 38px; font-weight: 600; letter-spacing: -.03em; }
+@utility text-heading-28 { font-family: var(--font-sans); font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -.045em; }
+@utility text-heading-18 { font-family: var(--font-sans); font-size: 18px; line-height: 28px; font-weight: 600; letter-spacing: -.015em; }
+@utility text-copy-15 { font-family: var(--font-sans); font-size: 15px; line-height: 24px; font-weight: 400; }
+@utility text-copy-15-strong { font-family: var(--font-sans); font-size: 15px; line-height: 24px; font-weight: 500; }
+
+/* The page. The side menu is 248 px wide, so 56 px here puts every title at 304 px. Never add mx-auto. */
+@utility page-room { max-width: 1840px; padding: 24px 56px 112px; }
+
+/* v8 shared semantic surface helpers */
+.ring-da { display: block; flex: none; }
+.tab .v .soft, .v8-soft { font-size: 15px; line-height: 24px; font-weight: 500; letter-spacing: 0; color: var(--ds-gray-900); }
+.whys { list-style: none; margin: 4px 0 0; padding: 0; font-size: 14px; line-height: 22px; }
+.whys li { display: flex; gap: 12px; }
+.whys span { flex: 0 0 52px; color: var(--ds-gray-900); }
+
+/* v8 frameless numbers-as-tabs, sheet variants, and delta indicators */
+.tabs { display: flex; align-items: flex-end; border-bottom: 1px solid var(--line-row); }
+.tabset { display: flex; }
+.tab { position: relative; }
+.tab .b { display: block; height: 24px; margin-top: 4px; color: var(--ds-gray-900); white-space: nowrap; }
+.aside { max-width: 264px; margin-left: auto; padding-bottom: 24px; color: var(--ds-gray-900); text-align: right; text-wrap: balance; }
+.solo { display: grid; place-items: center; min-height: 280px; color: var(--ds-gray-900); }
+.delta { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; letter-spacing: 0; color: var(--ds-gray-900); white-space: nowrap; }
+.sheet { background: var(--ds-background-100); border-left: 1px solid var(--line-control); }
+.sheet.beside { width: min(480px, 100vw); box-shadow: -16px 0 40px rgb(0 0 0 / .28); }
+[data-theme='light'] .sheet.beside { box-shadow: -16px 0 40px rgb(0 0 0 / .08); }
+@utility border-secondary { border-color: var(--ds-gray-900); }

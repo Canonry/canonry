@@ -5,8 +5,8 @@
  * Do not use custom SVG charts, Chart.js, Highcharts, D3, or any other
  * charting library. See apps/web/AGENTS.md "Charting and graph rendering".
  */
-import { formatPercent, ownValue, RatioUnits, type RatioUnit } from '@canonry/canonry-contracts'
-import { useId, type CSSProperties } from 'react'
+import { formatPercent, ownValue, RatioUnits, type ProjectNote, type RatioUnit } from '@canonry/canonry-contracts'
+import { useId, type CSSProperties, type ReactNode } from 'react'
 import {
   Area,
   Bar,
@@ -78,11 +78,11 @@ export const CHART_TOOLTIP_STYLE: {
     fontWeight: 400,
   },
   labelStyle: { color: 'var(--chart-tooltip-label, #ededed)' },
-  itemStyle: { color: 'var(--chart-tooltip-item, #a1a1a1)' },
+  itemStyle: { color: 'var(--chart-tooltip-item, #a2a9b3)' },
 }
 
 /** Standard axis tick styling. */
-export const CHART_AXIS_TICK = { fill: 'var(--chart-neutral-text-dim, #a1a1a1)', fontSize: 12 } as const
+export const CHART_AXIS_TICK = { fill: 'var(--chart-neutral-text-dim, #a2a9b3)', fontSize: 12 } as const
 
 /** Standard grid line color. */
 export const CHART_GRID_STROKE = 'var(--chart-grid, #2e2e2e)'
@@ -135,13 +135,68 @@ export function providerSeriesColor(provider: string, fallbackIndex = 0): string
  * Mirrors the dashboard's Geist neutral ramp.
  */
 export const CHART_NEUTRAL = {
-  text: 'var(--chart-neutral-text, #a1a1a1)',
-  textDim: 'var(--chart-neutral-text-dim, #a1a1a1)',
+  text: 'var(--chart-neutral-text, #a2a9b3)',
+  textDim: 'var(--chart-neutral-text-dim, #a2a9b3)',
   textFaint: 'var(--chart-neutral-text-faint, #7d7d7d)',
   surface: 'var(--chart-neutral-surface, #2e2e2e)',
   trackSubtle: 'var(--chart-neutral-track-subtle, rgb(255 255 255 / 0.04))',
   gridLine: 'var(--chart-neutral-grid-line, rgb(255 255 255 / 0.06))',
 } as const
+
+/**
+ * Canonry v8 chart tooltip surface (`.tip` in `parts.css`):
+ * `--ds-background-100` canvas, `--line-control` hairline border, 12 px radius,
+ * Copy 14 primary text, and the menu elevation shadow.
+ */
+export const v8TooltipClassName =
+  'pointer-events-none min-w-52 max-w-[min(400px,calc(100vw-32px))] rounded-xl border border-(--line-control) bg-bg px-4 py-3.5 text-copy-14 text-primary shadow-(--ds-shadow-menu)'
+
+/** Series cadence / fit kind for v8 line-continuity rules. */
+export type ChartSeriesKind = 'per-check' | 'per-day' | 'trend-fit'
+
+/**
+ * Recharts `connectNulls` policy matching Canonry v8 chart rules:
+ * - `per-check` and `per-day` trend lines never break across internal gaps (`true`).
+ * - `trend-fit` regression overlays stop cleanly at their measured bounds (`false`).
+ */
+export function connectNullsPolicy(kind: ChartSeriesKind = 'per-check'): boolean {
+  return kind !== 'trend-fit'
+}
+
+function isSeriesValueArray(
+  input:
+    | readonly (number | null | undefined)[]
+    | { kind?: ChartSeriesKind; values?: readonly (number | null | undefined)[]; connectNulls?: boolean },
+): input is readonly (number | null | undefined)[] {
+  return Array.isArray(input)
+}
+
+/**
+ * Decide whether a series should connect across missing readings (`connectNulls`).
+ * Per-check and per-day lines connect whenever at least two measured numeric
+ * values exist (or when no values array is supplied), unless explicitly disabled
+ * or marked as a `trend-fit` segment.
+ */
+export function shouldConnectSeries(
+  input:
+    | readonly (number | null | undefined)[]
+    | { kind?: ChartSeriesKind; values?: readonly (number | null | undefined)[]; connectNulls?: boolean },
+): boolean {
+  if (isSeriesValueArray(input)) {
+    let measured = 0
+    for (const value of input) {
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        measured += 1
+        if (measured >= 2) return true
+      }
+    }
+    return false
+  }
+  if (input.connectNulls === false) return false
+  if (!connectNullsPolicy(input.kind ?? 'per-check')) return false
+  if (!input.values) return true
+  return shouldConnectSeries(input.values)
+}
 
 /**
  * Tone fills for direct categorical charts (bars, donuts).
@@ -252,6 +307,280 @@ export function observedInstantYear(instant: ObservedInstant): number {
 /** Format a real instant as a compact axis tick in the viewer's timezone ("Jul 19"). */
 export function formatObservedInstantTick(instant: ObservedInstant): string {
   return new Date(instant).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+}
+
+const EASTERN_ZONE = 'America/New_York'
+const NOTE_MAX_LABEL_CHARS = 44
+
+/** Minimal note shape accepted by chart marker and note-list primitives. */
+export type ChartTeamNote = Pick<ProjectNote, 'id' | 'occurredOn' | 'body'>
+  & Partial<Pick<ProjectNote, 'authorName' | 'clientVisible'>>
+
+export interface WhyListItem {
+  key?: string
+  /** Short left-aligned label (e.g. "Dec 12"), laid out in the 52 px `.whys` column. */
+  label: string
+  /** Explanatory detail (e.g. "Note: FAQ schema shipped" or "New AI models"). */
+  detail: ReactNode
+  /** Emphasize the row (e.g. for your own domain/series). */
+  highlight?: boolean
+}
+
+/**
+ * Narrow label + detail list (`.whys` in `tokens.css` / `parts.css`) used inside
+ * v8 chart tooltips and below charts when inline labels lack room or width < 640 px.
+ */
+export function WhyList({
+  items,
+  className,
+  ariaLabel,
+}: {
+  items: readonly WhyListItem[]
+  className?: string
+  ariaLabel?: string
+}) {
+  if (items.length === 0) return null
+  return (
+    <ul className={`whys${className ? ` ${className}` : ''}`} aria-label={ariaLabel}>
+      {items.map((item, index) => (
+        <li key={item.key ?? `${item.label}-${index}`}>
+          <span className="text-copy-14 text-secondary">{item.label}</span>
+          <div className={item.highlight ? 'min-w-0 flex-1 text-copy-14 font-medium text-primary' : 'min-w-0 flex-1 text-copy-14 text-primary'}>
+            {item.detail}
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * Noon Eastern (`America/New_York`) timestamp for a calendar `YYYY-MM-DD` date,
+ * matching TN-02 (`t = noon of notedOn`) for time-scaled charts.
+ */
+export function noteTimestampEastern(occurredOn: string): number | null {
+  const parts = calendarParts(occurredOn)
+  if (!parts) return null
+  const utcNoon = Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0)
+  const zoned = new Intl.DateTimeFormat('en-US', {
+    timeZone: EASTERN_ZONE,
+    hour12: false,
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(new Date(utcNoon))
+  const nyHour = Number(zoned.find((part) => part.type === 'hour')?.value)
+  const nyMinute = Number(zoned.find((part) => part.type === 'minute')?.value)
+  if (!Number.isFinite(nyHour) || !Number.isFinite(nyMinute)) return utcNoon
+  return utcNoon + ((12 - nyHour) * 60 - nyMinute) * 60_000
+}
+
+/** Cut inline chart note text at 44 characters with an ellipsis; full body stays in hover/WhyList. */
+export function truncateNoteText(body: string, maxChars = NOTE_MAX_LABEL_CHARS): string {
+  const trimmed = body.trim()
+  if (trimmed.length <= maxChars) return trimmed
+  if (maxChars <= 1) return '…'
+  return `${trimmed.slice(0, maxChars - 1).trimEnd()}…`
+}
+
+/** Hover/accessible callout string for a project note marker (TN-02). */
+export function formatNoteHoverTitle(note: Pick<ChartTeamNote, 'occurredOn' | 'body'>): string {
+  return `Note, ${formatChartDateLabel(note.occurredOn)}: ${note.body.trim()}`
+}
+
+/** Keep only notes dated strictly after the start and up to the end of a chart span (TN-02). */
+export function filterNotesInRange<T extends ChartTeamNote>(
+  notes: readonly T[],
+  options?: {
+    axisType?: 'time' | 'date'
+    range?: readonly [number, number] | readonly [string, string]
+  },
+): T[] {
+  const axisType = options?.axisType ?? 'date'
+  const range = options?.range
+  if (!range) return [...notes]
+  const [min, max] = range
+  return notes.filter((note) => {
+    if (axisType === 'time' && typeof min === 'number' && typeof max === 'number') {
+      const timestamp = noteTimestampEastern(note.occurredOn)
+      return timestamp !== null && timestamp > min && timestamp <= max
+    }
+    if (typeof min === 'string' && typeof max === 'string') {
+      const minDay = min.slice(0, 10)
+      const maxDay = max.slice(0, 10)
+      return note.occurredOn > minDay && note.occurredOn <= maxDay
+    }
+    return true
+  })
+}
+
+/** Convert project notes into `.whys` list items for narrow viewports or crowded charts (TN-02/TN-03). */
+export function teamNotesToWhyItems(notes: readonly ChartTeamNote[]): WhyListItem[] {
+  return notes.map((note) => ({
+    key: note.id,
+    label: formatChartDateLabel(note.occurredOn),
+    detail: `Note: ${note.body.trim()}`,
+  }))
+}
+
+export interface NoteMarkerLineProps {
+  note: ChartTeamNote
+  /** Explicit X coordinate on the active chart axis; overrides `occurredOn` derivation. */
+  x?: number | string
+  /** `'time'` converts `occurredOn` to noon Eastern epoch ms; `'date'` uses `occurredOn` directly. */
+  axisType?: 'time' | 'date'
+  xAxisId?: string | number
+  yAxisId?: string | number
+  /** Show truncated inline label beside the hairline (TN-02). */
+  showLabel?: boolean
+  maxLabelChars?: number
+  stroke?: string
+  ifOverflow?: 'discard' | 'hidden' | 'visible' | 'extendDomain'
+}
+
+/**
+ * Recharts `ReferenceLine` annotation marker at a project note's `occurredOn` date:
+ * subtle vertical dashed hairline (`.cut`) + anchor dot + native `<title>` hover callout.
+ */
+export function NoteMarkerLine({
+  note,
+  x,
+  axisType = 'date',
+  xAxisId,
+  yAxisId,
+  showLabel = false,
+  maxLabelChars = NOTE_MAX_LABEL_CHARS,
+  stroke = CHART_NEUTRAL.text,
+  ifOverflow = 'discard',
+}: NoteMarkerLineProps) {
+  const resolvedX = x ?? (axisType === 'time' ? noteTimestampEastern(note.occurredOn) : note.occurredOn)
+  if (resolvedX === null) return null
+  const hoverTitle = formatNoteHoverTitle(note)
+  const labelText = showLabel ? truncateNoteText(note.body, maxLabelChars) : null
+
+  return (
+    <ReferenceLine
+      x={resolvedX}
+      {...(xAxisId !== undefined ? { xAxisId } : {})}
+      {...(yAxisId !== undefined ? { yAxisId } : {})}
+      ifOverflow={ifOverflow}
+      shape={(lineProps: { x1?: number; y1?: number; x2?: number; y2?: number; clipPath?: string }) => {
+        const { x1, y1, x2, y2, clipPath } = lineProps
+        if (
+          typeof x1 !== 'number' || !Number.isFinite(x1)
+          || typeof y1 !== 'number' || !Number.isFinite(y1)
+          || typeof x2 !== 'number' || !Number.isFinite(x2)
+          || typeof y2 !== 'number' || !Number.isFinite(y2)
+        ) {
+          return <g />
+        }
+        const topY = Math.min(y1, y2)
+        const bottomY = Math.max(y1, y2)
+        const dotY = topY + (labelText ? 18 : 3)
+        return (
+          <g className="cursor-help" data-note-id={note.id} data-occurred-on={note.occurredOn}>
+            <title>{hoverTitle}</title>
+            <line
+              x1={x1}
+              x2={x2}
+              y1={bottomY}
+              y2={dotY}
+              clipPath={clipPath}
+              stroke={stroke}
+              strokeWidth={1}
+              strokeDasharray="2 4"
+              strokeOpacity={0.8}
+            />
+            <circle
+              cx={x2}
+              cy={dotY}
+              r={2.5}
+              fill={stroke}
+              stroke="var(--ds-background-100)"
+              strokeWidth={1.5}
+            />
+            <line
+              x1={x1}
+              x2={x2}
+              y1={bottomY}
+              y2={topY}
+              stroke="transparent"
+              strokeWidth={10}
+            />
+            {labelText ? (
+              <text
+                x={x2 + 6}
+                y={topY + 13}
+                fill={stroke}
+                fontSize={13}
+                fontWeight={500}
+                style={{
+                  paintOrder: 'stroke',
+                  stroke: 'var(--ds-background-100)',
+                  strokeWidth: 5,
+                  strokeLinejoin: 'round',
+                }}
+              >
+                {labelText}
+              </text>
+            ) : null}
+          </g>
+        )
+      }}
+    />
+  )
+}
+
+export interface TeamNoteMarkersProps {
+  notes: readonly ChartTeamNote[]
+  axisType?: 'time' | 'date'
+  /** Optional `[min, max]` domain span to keep only notes after the first check and up to the last (TN-02). */
+  range?: readonly [number, number] | readonly [string, string]
+  resolveX?: (note: ChartTeamNote) => number | string | null | undefined
+  xAxisId?: string | number
+  yAxisId?: string | number
+  showLabels?: boolean
+  maxLabelChars?: number
+  stroke?: string
+  ifOverflow?: 'discard' | 'hidden' | 'visible' | 'extendDomain'
+}
+
+/** Render vertical dashed markers with hover callouts for project notes along a Recharts axis. */
+export function TeamNoteMarkers({
+  notes,
+  axisType = 'date',
+  range,
+  resolveX,
+  xAxisId,
+  yAxisId,
+  showLabels = false,
+  maxLabelChars,
+  stroke,
+  ifOverflow,
+}: TeamNoteMarkersProps) {
+  const visible = filterNotesInRange(notes, { axisType, range })
+  if (visible.length === 0) return null
+  return (
+    <>
+      {visible.map((note) => {
+        const mappedX = resolveX ? resolveX(note) : undefined
+        if (resolveX && (mappedX === null || mappedX === undefined)) return null
+        return (
+          <NoteMarkerLine
+            key={note.id}
+            note={note}
+            x={mappedX ?? undefined}
+            axisType={axisType}
+            xAxisId={xAxisId}
+            yAxisId={yAxisId}
+            showLabel={showLabels}
+            maxLabelChars={maxLabelChars}
+            stroke={stroke}
+            ifOverflow={ifOverflow}
+          />
+        )
+      })}
+    </>
+  )
 }
 
 /**
@@ -440,6 +769,7 @@ export function MultiAxisTrendChart({
             strokeOpacity={0.55}
             dot={false}
             activeDot={false}
+            connectNulls={connectNullsPolicy('trend-fit')}
             isAnimationActive={false}
             legendType="none"
             tooltipType="none"
@@ -455,7 +785,7 @@ export function MultiAxisTrendChart({
             strokeWidth={2}
             dot={s.showPoints ? { r: 2, strokeWidth: 0, fill: s.color } : false}
             activeDot={{ r: 3 }}
-            connectNulls={s.connectNulls ?? true}
+            connectNulls={s.connectNulls ?? connectNullsPolicy('per-day')}
             isAnimationActive={false}
           />
         ))}
@@ -503,7 +833,7 @@ export function VisibilityArea({ dataKey, color }: { dataKey: string; color: str
     </defs>
     <Area type="linear" dataKey={dataKey} stroke="none" baseValue={0} fill={`url(#${id})`}
       dot={false} activeDot={false} tooltipType="none" legendType="none"
-      connectNulls isAnimationActive={false} />
+      connectNulls={connectNullsPolicy('per-check')} isAnimationActive={false} />
   </>
 }
 
@@ -524,10 +854,11 @@ export function visibilityDot(color: string | undefined, hollow = false, markers
 
 /** Each project runs at different instants. Each series is one line through
  * its own measured checks, across other projects' timestamps and setup changes. */
-export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, columns = false }: {
+export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, columns = false, notes }: {
   columns?: boolean
   unit?: RatioUnit
   label: string
+  notes?: readonly ChartTeamNote[]
   series: {
     label: string
     slot: number
@@ -620,10 +951,12 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
     }
     return (
       <Line key={key} type="linear" name={name} dataKey={key} stroke={color} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round"
-        strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls dot={visibilityDot(color, unit === RatioUnits.percent && slot !== 0, markers)} isAnimationActive={false} />
+        strokeDasharray={[undefined, '6 4', '2 4'][slot]} connectNulls={connectNullsPolicy('per-check')} dot={visibilityDot(color, unit === RatioUnits.percent && slot !== 0, markers)} isAnimationActive={false} />
     )
   })
   const data = [...instants.values()].sort((a, b) => a.time! - b.time!)
+  const firstTime = data.at(0)?.time
+  const lastTime = data.at(-1)?.time
   const hoverLabel = (value: unknown) => {
     const time = Number(value)
     const when = formatSweepInstant(new Date(time).toISOString())
@@ -635,6 +968,13 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart accessibilityLayer data={data} margin={VISIBILITY_MARGIN}>
           <VisibilityAxes unit={unit} rateTicks={rateTicks} axis={{ key: 'time', values: data.map(point => point.time!) }} />
+          {notes && notes.length > 0 && (
+            <TeamNoteMarkers
+              notes={notes}
+              axisType="time"
+              range={firstTime !== undefined && lastTime !== undefined ? [firstTime, lastTime] : undefined}
+            />
+          )}
           <RechartsTooltip {...CHART_TOOLTIP_STYLE} contentStyle={tooltipStyle} labelFormatter={hoverLabel}
             formatter={value => typeof value === 'number' ? formatPercent(value, unit) : 'Not measured'} />
           {lines}

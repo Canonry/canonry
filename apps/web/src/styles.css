@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "./geist.css";
+@import "./tokens.css";
 @import "./report-polish.css";
 @import "./check-breakdown.css";
 @import "./competitors.css";
@@ -43,9 +44,9 @@
      the genuinely hidden pages use. */
   --chart-site-health-resource: #d4d4d8;
   --chart-site-health-redirect: #9aa7b8;
-  --chart-neutral-text: #a1a1a1;
+  --chart-neutral-text: #a2a9b3;
   /* Gray 900 keeps axis and tooltip text legible in both themes. */
-  --chart-neutral-text-dim: #a1a1a1;
+  --chart-neutral-text-dim: #a2a9b3;
   --chart-neutral-text-faint: #7d7d7d;
   --chart-neutral-surface: #2e2e2e;
   --chart-neutral-track-subtle: rgb(255 255 255 / 0.04);
@@ -53,7 +54,7 @@
   --chart-tooltip-bg: #0b0e12;
   --chart-tooltip-border: #2e2e2e;
   --chart-tooltip-label: #ededed;
-  --chart-tooltip-item: #a1a1a1;
+  --chart-tooltip-item: #a2a9b3;
   --chart-grid: #2e2e2e;
   --chart-axis: #2e2e2e;
 }

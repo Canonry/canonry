@@ -230,7 +230,7 @@ function unmeasuredBands(spans: readonly BucketSpan[]) {
   return spans.filter((span) => span.from !== span.to).map((span) => (
     <ReferenceArea key={span.from} x1={span.from} x2={span.to} fill="var(--color-overlay-hover)"
                    fillOpacity={0.5} stroke="none"
-                   label={{ value: 'not measured', position: 'insideTop', fontSize: 12, fill: 'var(--chart-neutral-text-dim, #a1a1a1)' }} />
+                   label={{ value: 'not measured', position: 'insideTop', fontSize: 12, fill: 'var(--chart-neutral-text-dim, #a2a9b3)' }} />
   ))
 }
 
