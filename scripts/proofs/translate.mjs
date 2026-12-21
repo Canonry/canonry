@@ -312,6 +312,9 @@ async function extract(tree, rule, proved) {
   // Primitive returns pass through. Widen string aliases and require a complete
   // output specification, including the fallback. TypeScript checks the callers.
   const type = fn.type.getText(tree)
+  // A sign-only contract is safe only for a comparator, where any number with the right sign sorts the same.
+  assert.ok(rule.unique === undefined || (type === 'number' && fn.parameters.length === 2),
+    "unique: 'sign' is only for a sort comparator of two values that returns a number")
   const result = output ?? (['number', 'boolean'].includes(type) ? type : 'string')
   if (output && /^[A-Z]/.test(output)) {
     assert.equal(type, output, `${id} returns ${type}, not ${output}`)

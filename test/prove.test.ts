@@ -51,6 +51,7 @@ it.each([
   ['a cast that hides null', 'casts(n)', ['outcome === (n !== null && n < 300)'], {}, 'Type casts are not supported'],
   ['a contract that names the function', 'reached(n)', ['outcome === reached(n)'], {}, 'The contract uses reached, which is not a parameter'],
   ['a mistyped option', 'reached(n)', ['outcome === (n >= 50)'], { uniqe: 'sign' }, 'Unknown option uniqe'],
+  ['a sign-only contract on a non-comparator', 'tone(gained, lost)', contract, { unique: 'sign' }, "unique: 'sign' is only for a sort comparator"],
   // JavaScript's `in` tests property keys, so this is always false; the prover reads it as membership.
   ['`in` on a list', 'member(m)', ['outcome === (m === "a" || m === "b")'], {}, "uses `in`, which tests property keys in JavaScript"],
 ])('refuses %s', async (_case, signature, ensures, options, message) => {
