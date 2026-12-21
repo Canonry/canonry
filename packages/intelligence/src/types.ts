@@ -52,10 +52,9 @@ export interface RunData {
   /**
    * Location label this run targeted, or `null`/`undefined` for locationless
    * runs (projects without configured locations, or the explicit "no
-   * location" flag). Snapshots in a RunData all share this location. The
-   * intelligence service is responsible for picking previousRun with a
-   * matching location; the detectors enforce the invariant via their key
-   * composition as defense-in-depth.
+   * location" flag). A full Advanced sweep also has a null run location
+   * and can contain answers from several applied contexts. Require evidence
+   * at the same snapshot location before reporting project-wide movement.
    */
   location?: string | null
   snapshots: Snapshot[]

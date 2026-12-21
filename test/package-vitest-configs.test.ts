@@ -114,7 +114,6 @@ test('vitest started at the repository root gives every project the shared setup
     'packages/api-routes/test/doctor-other-checks.test.ts',
     'packages/canonry/test/cli-fields-list.test.ts',
     'packages/canonry/test/job-runner-shared-provider-gate.test.ts',
-    'packages/canonry/test/cli-usage-requirements.test.ts',
     'packages/canonry/test/cli-option-refusals.test.ts',
     'packages/canonry/test/discovery-native-product-reproduction.test.ts',
     'packages/canonry/test/mcp-http-modern.test.ts',

@@ -11,6 +11,11 @@ import { keywordGenerateResponseSchema, projectDefaultLocationResponseSchema, qu
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 
+const providerAdapters: ApiRoutesOptions['providerAdapters'] = [{
+  name: 'gemini', displayName: 'Gemini', mode: 'api', modelConfigurable: true,
+  defaultModel: 'gemini-2.5-flash', knownModels: [], modelValidationPattern: /^gemini-/, modelValidationHint: 'Gemini model',
+}]
+
 function buildApp(opts: Partial<Omit<ApiRoutesOptions, 'db'>> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
@@ -224,7 +229,7 @@ describe('api-routes', () => {
       canonicalDomain: 'other-query.example.com',
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: now,
       updatedAt: now,
     }).run()
@@ -292,7 +297,7 @@ describe('api-routes', () => {
 
   it('legacy /keywords routes alias the canonical query store', async () => {
     const ctx = buildApp({
-      validProviderNames: ['gemini'],
+      providerAdapters,
       onGenerateQueries: async (provider, count, project) => {
         expect(provider).toBe('gemini')
         expect(count).toBe(2)
@@ -341,7 +346,7 @@ describe('api-routes', () => {
 
   it('POST /api/v1/projects/:name/queries/generate returns provider suggestions', async () => {
     const ctx = buildApp({
-      validProviderNames: ['gemini'],
+      providerAdapters,
       onGenerateQueries: async (provider, count, project) => {
         expect(provider).toBe('gemini')
         expect(count).toBe(3)
@@ -666,7 +671,7 @@ describe('api-routes', () => {
       canonicalDomain: 'example.com',
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: now,
       updatedAt: now,
     }).run()
@@ -828,7 +833,7 @@ describe('api-routes', () => {
     db.insert(projects).values({
       id: projectId, name: 'snapshot-paging-project', displayName: 'Paging Co',
       canonicalDomain: 'paging.example', country: 'US', language: 'en',
-      providers: '[]', createdAt: t1, updatedAt: t1,
+      providers: [], createdAt: t1, updatedAt: t1,
     }).run()
     db.insert(queries).values({ id: queryId, projectId, query: 'best paging', createdAt: t1 }).run()
     db.insert(runs).values([
@@ -855,7 +860,7 @@ describe('api-routes', () => {
     expect(page2.total).toBe(3)
     expect(page2.snapshots.map(s => s.id)).toEqual(['snap-a'])
 
-    const nullLoc = (await app.inject({ method: 'GET', url: '/api/v1/projects/snapshot-paging-project/snapshots?location=' })).json() as {
+    const nullLoc = (await app.inject({ method: 'GET', url: '/api/v1/projects/snapshot-paging-project/snapshots?location=&limit=0.5&offset=1x' })).json() as {
       snapshots: Array<{ id: string; location: string | null }>; total: number
     }
     expect(nullLoc.total).toBe(1)
@@ -868,13 +873,13 @@ describe('api-routes', () => {
     expect(zeroLimit.snapshots).toEqual([])
   })
 
-  it('project timeline exposes answer visibility states and transitions', async () => {
+  it('project timeline combines runs by query but compares provider and model answers within each location', async () => {
     const projectId = crypto.randomUUID()
     const queryId = crypto.randomUUID()
     const run1Id = crypto.randomUUID()
     const run2Id = crypto.randomUUID()
-    const run1At = new Date(Date.now() + 40_000).toISOString()
-    const run2At = new Date(Date.now() + 50_000).toISOString()
+    const run1At = '2026-01-01T00:00:00.000Z'
+    const run2At = '2026-01-02T00:00:00.000Z'
 
     db.insert(projects).values({
       id: projectId,
@@ -883,7 +888,7 @@ describe('api-routes', () => {
       canonicalDomain: 'example.com',
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: run1At,
       updatedAt: run1At,
     }).run()
@@ -912,12 +917,10 @@ describe('api-routes', () => {
       },
     ]).run()
 
+    const answer = { queryId, provider: 'gemini', model: 'flash' }
     db.insert(querySnapshots).values([
       {
-        id: crypto.randomUUID(),
-        runId: run1Id,
-        queryId,
-        provider: 'gemini',
+        ...answer, id: crypto.randomUUID(), runId: run1Id,
         citationState: 'not-cited',
         answerMentioned: false,
         answerText: 'Here are several vendors to consider.',
@@ -925,13 +928,15 @@ describe('api-routes', () => {
         competitorOverlap: [],
         recommendedCompetitors: [],
         rawResponse: '{"groundingSources":[],"searchQueries":[]}',
-        createdAt: run1At,
+        // A fill can write an older sweep after the newer sweep has finished.
+        createdAt: '2026-01-03T00:00:00.000Z',
       },
       {
-        id: crypto.randomUUID(),
-        runId: run2Id,
-        queryId,
-        provider: 'gemini',
+        ...answer, id: crypto.randomUUID(), runId: run1Id, location: 'florida',
+        citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-03T00:00:01.000Z',
+      },
+      {
+        ...answer, id: crypto.randomUUID(), runId: run2Id,
         citationState: 'not-cited',
         answerMentioned: true,
         answerText: 'Example.com is one of the vendors to consider.',
@@ -941,40 +946,54 @@ describe('api-routes', () => {
         rawResponse: '{"groundingSources":[],"searchQueries":[]}',
         createdAt: run2At,
       },
+      {
+        ...answer, id: crypto.randomUUID(), runId: run2Id, location: 'michigan',
+        citationState: 'cited', citedDomains: ['example.com'], answerMentioned: true, createdAt: '2026-01-02T00:00:01.000Z',
+      },
+      {
+        ...answer, id: crypto.randomUUID(), runId: run2Id, location: 'florida',
+        citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-02T00:00:02.000Z',
+      },
+      {
+        id: crypto.randomUUID(), queryId, runId: run1Id, provider: 'cdp:chatgpt', model: null,
+        citationState: 'not-cited', answerMentioned: false, createdAt: '2026-01-03T00:00:00.000Z',
+      },
+      {
+        id: crypto.randomUUID(), queryId, runId: run2Id, provider: 'cdp:chatgpt', model: 'unknown',
+        citationState: 'not-cited', answerMentioned: false, createdAt: run2At,
+      },
     ]).run()
 
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline' })
+    const url = '/api/v1/projects/timeline-visibility-project/timeline'
+    const malformed = await app.inject({ method: 'GET', url: url + '?limit=1x' })
+    expect(malformed.statusCode).toBe(400)
+    expect(malformed.json().error.code).toBe('VALIDATION_ERROR')
+    const res = await app.inject({ method: 'GET', url })
     expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload) as Array<{
-      runs: Array<{
-        answerMentioned?: boolean
-        visibilityState?: string
-        visibilityTransition?: string
-      }>
-      providerRuns?: Record<string, Array<{
-        answerMentioned?: boolean
-        visibilityState?: string
-        visibilityTransition?: string
-      }>>
-    }>
-
-    expect(body[0]?.runs).toEqual([
-      expect.objectContaining({
-        answerMentioned: false,
-        visibilityState: 'not-visible',
-        visibilityTransition: 'new',
-      }),
-      expect.objectContaining({
-        answerMentioned: true,
-        visibilityState: 'visible',
-        visibilityTransition: 'emerging',
-      }),
-    ])
-    expect(body[0]?.providerRuns?.gemini?.[1]).toEqual(expect.objectContaining({
-      answerMentioned: true,
-      visibilityState: 'visible',
-      visibilityTransition: 'emerging',
-    }))
+    const named = encodeURIComponent(JSON.stringify(['cdp:chatgpt', 'unknown']))
+    const byLocation = [
+      { runId: run1Id, location: null, transition: 'new', mentionTransition: 'new' },
+      { runId: run1Id, location: 'florida', transition: 'new', mentionTransition: 'new' },
+      { runId: run2Id, location: null, transition: 'not-cited', mentionTransition: 'emerging', answerMentioned: true, visibilityState: 'visible', visibilityTransition: 'emerging' },
+      { runId: run2Id, location: 'michigan', transition: 'new', mentionTransition: 'new' },
+      { runId: run2Id, location: 'florida', transition: 'not-cited', mentionTransition: 'not-mentioned', visibilityTransition: 'not-visible' },
+    ]
+    expect(res.json()).toMatchObject([{
+      runs: [
+        { runId: run1Id, answerMentioned: false, visibilityState: 'not-visible', visibilityTransition: 'new', transition: 'new' },
+        { runId: run2Id, answerMentioned: true, visibilityState: 'visible', visibilityTransition: 'emerging', transition: 'emerging' },
+      ],
+      providerRuns: { gemini: byLocation },
+      modelRuns: {
+        'gemini:flash': byLocation,
+        'cdp:chatgpt:unknown': [{ runId: run1Id, transition: 'new' }],
+        [named]: [{ runId: run2Id, transition: 'new' }],
+      },
+      modelRunIdentities: {
+        'cdp:chatgpt:unknown': { provider: 'cdp:chatgpt', model: null },
+        [named]: { provider: 'cdp:chatgpt', model: 'unknown' },
+      },
+    }])
 
     const limitedRes = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-visibility-project/timeline?limit=1' })
     expect(limitedRes.statusCode).toBe(200)
@@ -997,7 +1016,7 @@ describe('api-routes', () => {
       canonicalDomain: 'example.com',
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: sharedCreatedAt,
       updatedAt: sharedCreatedAt,
     }).run()
@@ -1095,10 +1114,10 @@ describe('api-routes', () => {
       name: 'diff-visibility-project',
       displayName: 'Example',
       canonicalDomain: 'example.com',
-      ownedDomains: '[]',
+      ownedDomains: [],
       country: 'US',
       language: 'en',
-      providers: '[]',
+      providers: [],
       createdAt: run1At,
       updatedAt: run1At,
     }).run()

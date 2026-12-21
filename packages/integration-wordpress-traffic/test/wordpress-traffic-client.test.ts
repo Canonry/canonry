@@ -337,7 +337,8 @@ describe('listWordpressTrafficEvents', () => {
     expect(fetchSpy).not.toHaveBeenCalled()
   })
 
-  it('passes since/until ISO 8601 bounds through as query params on every page', async () => {
+  it('uses the same UTC millisecond bounds to request and validate every page', async () => {
+    const options = { baseUrl: 'https://example.com', username: 'u', applicationPassword: 'p' }
     const urls: string[] = []
     fetchSpy.mockImplementation(async (input) => {
       urls.push(String(input))
@@ -354,41 +355,56 @@ describe('listWordpressTrafficEvents', () => {
       }
       return new Response(JSON.stringify({
         events: [
-          { id: 2, observed_at: '2026-05-11T12:30:00.000Z', method: 'GET', host: 'x', path: '/b', query_string: null, status: 200, user_agent: 'a', remote_ip: null, referer: null },
+          { id: 2, observed_at: '2026-05-11T12:30:00.001Z', method: 'GET', host: 'x', path: '/b', query_string: null, status: 200, user_agent: 'a', remote_ip: null, referer: null },
         ],
         next_cursor: null,
         has_more: false,
       }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     })
 
-    await listWordpressTrafficEvents({
-      baseUrl: 'https://example.com',
-      username: 'u',
-      applicationPassword: 'p',
-      since: '2026-05-11T11:00:00.000Z',
-      until: '2026-05-11T13:00:00.000Z',
+    await expect.soft(listWordpressTrafficEvents({
+      ...options,
+      since: '2026-05-11T14:00:00+0200',
+      until: '2026-05-11T12:30:00.00123456789Z',
       maxPages: 5,
       pageSize: 100,
+    })).resolves.toMatchObject({ rawEntryCount: 2 })
+
+    // A nonempty interval between stored milliseconds has no matching rows.
+    const since = '2026-05-11T12:30:00.0010000000001Z'
+    const until = '2026-05-11T12:30:00.0010000000002Z'
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ events: [], next_cursor: null, has_more: false })))
+    await expect(listWordpressTrafficEvents({ ...options, since, until })).resolves.toMatchObject({ events: [], hasMore: false })
+    const empty = new URL(String(fetchSpy.mock.calls[2]![0]))
+    expect(empty.searchParams.get('since')).toBe('2026-05-11T12:30:00.002Z')
+    expect(empty.searchParams.get('until')).toBe('2026-05-11T12:30:00.002Z')
+
+    const orderError = { status: 400, message: 'since must be earlier than until' }
+    await expect(listWordpressTrafficEvents({ ...options, since: until, until: since })).rejects.toMatchObject(orderError)
+    await expect(listWordpressTrafficEvents({ ...options, since, until: '2026-05-11T14:30:00.00100000000010+02:00' })).rejects.toMatchObject(orderError)
+    await expect(listWordpressTrafficEvents({ ...options, since: '2026-02-30T12:00Z' })).rejects.toMatchObject({
+      status: 400, message: 'since must be a valid ISO 8601 timestamp',
     })
+    expect(fetchSpy).toHaveBeenCalledTimes(3)
 
     expect(urls).toHaveLength(2)
     // Both pages carry the same window bounds; cursor advances on page 2.
     const u1 = new URL(urls[0]!)
-    expect(u1.searchParams.get('since')).toBe('2026-05-11T11:00:00.000Z')
-    expect(u1.searchParams.get('until')).toBe('2026-05-11T13:00:00.000Z')
+    expect(u1.searchParams.get('since')).toBe('2026-05-11T12:00:00.000Z')
+    expect(u1.searchParams.get('until')).toBe('2026-05-11T12:30:00.002Z')
     expect(u1.searchParams.get('cursor')).toBeNull()
 
     const u2 = new URL(urls[1]!)
-    expect(u2.searchParams.get('since')).toBe('2026-05-11T11:00:00.000Z')
-    expect(u2.searchParams.get('until')).toBe('2026-05-11T13:00:00.000Z')
+    expect(u2.searchParams.get('since')).toBe('2026-05-11T12:00:00.000Z')
+    expect(u2.searchParams.get('until')).toBe('2026-05-11T12:30:00.002Z')
     expect(u2.searchParams.get('cursor')).toBe('NEXT')
   })
 
   it.each([
-    ['an event before since', '2026-05-11T10:59:59.999Z'],
-    ['an event at until', '2026-05-11T13:00:00.000Z'],
-    ['an event with an invalid timestamp', 'not-a-timestamp'],
-  ])('rejects %s when bounded sync data violates the requested window', async (_description, observedAt) => {
+    ['an event before since', '2026-05-11T10:59:59.999Z', '2026-05-11T10:59:59.9990000000001Z'],
+    ['an event at until', '2026-05-11T13:00:00.000Z', '2026-05-11T11:00Z'],
+    ['an event with an invalid timestamp', 'not-a-timestamp', '2026-05-11T11:00Z'],
+  ])('rejects %s when bounded sync data violates the requested window', async (_description, observedAt, since) => {
     fetchSpy.mockImplementation(async () => (
       new Response(JSON.stringify({
         events: [
@@ -403,8 +419,8 @@ describe('listWordpressTrafficEvents', () => {
       baseUrl: 'https://example.com',
       username: 'u',
       applicationPassword: 'p',
-      since: '2026-05-11T11:00:00.000Z',
-      until: '2026-05-11T13:00:00.000Z',
+      since,
+      until: '2026-05-11 13:00:00',
     })).rejects.toMatchObject({
       name: 'WordpressTrafficApiError',
       status: 502,

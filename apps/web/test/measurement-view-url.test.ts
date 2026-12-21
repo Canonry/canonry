@@ -2,23 +2,12 @@ import fc from 'fast-check'
 import { expect, it, test } from 'vitest'
 
 import {
-  carryVisibilitySearch,
   DEFAULT_MEASUREMENT_VIEW,
   measurementViewSearch,
   parseMeasurementViewSearch,
   parseVisibilitySelection,
   patchVisibilitySelection,
-  shouldResetMeasurementView,
 } from '../src/lib/measurement-view-url.js'
-
-test('carrying the visibility selection to another project route drops only one-shot triggers', () => {
-  const selection = { measurementScope: 'property', measurementScopeKey: 'harbor-house', measurementMarketKey: 'north', queryClass: 'branded', runId: 'drawer-run' }
-  expect(carryVisibilitySearch({
-    ...selection, onboarding: 'site-health', manageQueries: true, siteHealthRunId: 'audit-1', siteScan: 'skip', setupProject: 'citypoint',
-  })).toEqual({
-    ...selection, onboarding: undefined, manageQueries: undefined, siteHealthRunId: undefined, siteScan: undefined, setupProject: undefined,
-  })
-})
 
 test('keeps group keys intact and omits only default fields when sharing a view', () => {
   expect(DEFAULT_MEASUREMENT_VIEW).toEqual({ scope: 'all', queryClass: 'all' })
@@ -51,19 +40,6 @@ test('a malformed class degrades to the default, which is never pooled with bran
   for (const cls of ['', 'BRANDED', 'nonbrand', 'both']) {
     expect(parseMeasurementViewSearch({ class: cls }).queryClass).toBe('all')
   }
-})
-
-test('only a confirmed switch of project or revision resets a bookmarked selection', () => {
-  fc.assert(fc.property(fc.nat(100_000), fc.integer({ min: 1, max: 100_000 }), (id, revision) => {
-    const initial = `project-${id}:${revision}`
-    // Loading and reloading both pass through an unknown plan identity.
-    expect(shouldResetMeasurementView(null, null)).toBe(false)
-    expect(shouldResetMeasurementView(null, initial)).toBe(false)
-    expect(shouldResetMeasurementView(initial, null)).toBe(false)
-    expect(shouldResetMeasurementView(initial, initial)).toBe(false)
-    expect(shouldResetMeasurementView(initial, `project-${id}:${revision + 1}`)).toBe(true)
-    expect(shouldResetMeasurementView(initial, `project-${id + 1}:${revision}`)).toBe(true)
-  }), { seed: 449, numRuns: 8 })
 })
 
 test('the shared visibility workspace opens all query types for clean and malformed URLs', () => {

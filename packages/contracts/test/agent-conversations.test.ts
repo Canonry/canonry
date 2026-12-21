@@ -22,5 +22,9 @@ it('requires a stable creation ID and validates bounded archive pagination', () 
   expect(agentConversationCreateSchema.safeParse({ id: 'not-an-id' }).success).toBe(false)
   expect(agentConversationListQuerySchema.parse({})).toEqual({ limit: 50, offset: 0 })
   expect(agentConversationListQuerySchema.parse({ limit: '100', offset: '7' })).toEqual({ limit: 100, offset: 7 })
-  for (const input of [{ limit: 0 }, { limit: 101 }, { offset: -1 }, { offset: 1.5 }]) expect(agentConversationListQuerySchema.safeParse(input).success).toBe(false)
+  expect(agentConversationListQuerySchema.safeParse({ offset: 1.5 }).success).toBe(false)
+  const malformed = agentConversationListQuerySchema.safeParse({ limit: '1.0000000000000001', offset: '' })
+  expect(malformed.error?.issues.map(({ code, path }) => [code, path])).toEqual([
+    ['invalid_type', ['offset']], ['invalid_type', ['limit']],
+  ])
 })

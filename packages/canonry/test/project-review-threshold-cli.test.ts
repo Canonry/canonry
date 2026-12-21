@@ -19,27 +19,25 @@ function thresholdSent(): unknown {
 describe('project update --negative-review-max-stars', () => {
   beforeEach(() => updateProjectSettings.mockReset())
 
-  it('sets a threshold from 1 to 4', async () => {
-    await dispatchRegisteredCommand(['project', 'update', 'acme', '--negative-review-max-stars', '2'], 'human', PROJECT_CLI_COMMANDS)
-    expect(thresholdSent()).toBe(2)
-  })
-
   it('resets to the default with "default"', async () => {
-    await dispatchRegisteredCommand(['project', 'update', 'acme', '--negative-review-max-stars', 'default'], 'human', PROJECT_CLI_COMMANDS)
+    await dispatchRegisteredCommand(['project', 'update', 'acme', '--negative-review-max-stars', 'default'], 'text', PROJECT_CLI_COMMANDS)
     expect(thresholdSent()).toBeNull()
   })
 
   it('leaves the threshold alone when the flag is absent', async () => {
-    await dispatchRegisteredCommand(['project', 'update', 'acme', '--country', 'US'], 'human', PROJECT_CLI_COMMANDS)
+    await dispatchRegisteredCommand(['project', 'update', 'acme', '--country', 'US'], 'text', PROJECT_CLI_COMMANDS)
     expect(thresholdSent()).toBeUndefined()
   })
 
-  it('rejects values outside 1-4 before any request', async () => {
-    for (const value of ['0', '5', '2.5', 'three']) {
-      await expect(dispatchRegisteredCommand(
-        ['project', 'update', 'acme', '--negative-review-max-stars', value], 'human', PROJECT_CLI_COMMANDS,
-      )).rejects.toThrow('--negative-review-max-stars must be 1-4 or "default"')
+  it('only sends whole star thresholds from 1 to 4', async () => {
+    const update = (value: string) => dispatchRegisteredCommand(
+      ['project', 'update', 'acme', '--negative-review-max-stars', value], 'text', PROJECT_CLI_COMMANDS,
+    )
+    for (const value of ['0', '5', '2.5', 'three', '2.0000000000000001']) {
+      await expect(update(value)).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: '--negative-review-max-stars must be 1-4 or "default"' })
     }
     expect(updateProjectSettings).not.toHaveBeenCalled()
+    await update('2')
+    expect(thresholdSent()).toBe(2)
   })
 })

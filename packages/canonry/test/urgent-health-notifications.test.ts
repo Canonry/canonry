@@ -3,7 +3,7 @@ import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import { doctorHealthState, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
-import { Notifier, receivesHealthEvent } from '../src/notifier.js'
+import { Notifier } from '../src/notifier.js'
 
 // Health alerts reach every webhook on a project, routine warnings included,
 // so a channel people watch for emergencies filled up with advisories and
@@ -77,19 +77,6 @@ const gaSkipped = { id: 'ga.data.recent-data', status: 'skipped', code: 'ga.data
 const gscFailing = { id: 'gsc.sync.recent-failures', status: 'fail', code: 'gsc.sync.repeated-failures', summary: 'The last 3 Search Console syncs failed.', urgent: true }
 const gscOk = { id: 'gsc.sync.recent-failures', status: 'ok', code: 'gsc.sync.ok', summary: 'Search Console syncs are succeeding.' }
 const advisory = { id: 'gbp.reviews', status: 'warn', code: 'gbp.reviews.unanswered', summary: '3 reviews have no reply.' }
-
-test('the routing rule: a webhook that lists an urgent event gets only the health events it lists', () => {
-  // Every ordinary webhook keeps receiving the general events, listed or not.
-  expect(receivesHealthEvent(['run.failed'], 'health.degraded')).toBe(true)
-  expect(receivesHealthEvent(undefined, 'health.recovered')).toBe(true)
-  expect(receivesHealthEvent(['run.failed'], 'health.urgent')).toBe(false)
-  // A scoped webhook receives what it lists and nothing else about health.
-  expect(receivesHealthEvent(['health.urgent'], 'health.urgent')).toBe(true)
-  expect(receivesHealthEvent(['health.urgent'], 'health.urgent-resolved')).toBe(false)
-  expect(receivesHealthEvent(['health.urgent'], 'health.degraded')).toBe(false)
-  expect(receivesHealthEvent(['health.urgent', 'health.degraded'], 'health.degraded')).toBe(true)
-  expect(receivesHealthEvent(['health.urgent', 'health.degraded'], 'health.recovered')).toBe(false)
-})
 
 test('an urgent problem reaches the urgent webhook as urgent and the general webhook as degraded', async () => {
   const { notifier, projectId, sent, to } = harness()

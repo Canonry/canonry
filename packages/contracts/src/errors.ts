@@ -203,7 +203,7 @@ export function noProvider(projectName: string, details?: Record<string, unknown
     'NO_PROVIDER',
     `No runnable answer provider is configured for '${projectName}'. ${PROVIDER_SETUP_STEPS}`,
     503,
-    { reason: 'provider-not-configured', projectName, remediation: PROVIDER_SETUP_STEPS, ...details },
+    { ...details, reason: 'provider-not-configured', projectName, remediation: PROVIDER_SETUP_STEPS },
   )
 }
 
@@ -287,7 +287,7 @@ export function runInProgress(projectName: string, kind = 'answer-visibility', a
  * keeps what it saved before the cancel.
  */
 export function runCancelled(runId: string, message: string, details?: Record<string, unknown>): AppError {
-  return new AppError('RUN_CANCELLED', message, 409, { runId, ...details })
+  return new AppError('RUN_CANCELLED', message, 409, { ...details, runId })
 }
 
 /**

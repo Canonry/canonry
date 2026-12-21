@@ -45,7 +45,13 @@ describe('ga CLI --start / --end', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {})
   })
 
-  it('forwards an acquisition window with grouped CLI aliases and paging', async () => {
+  it('forwards grouped acquisition paging only for whole safe integers', async () => {
+    for (const value of ['10rows', '1.5', '9007199254740993', '']) {
+      await expect(dispatch(['ga', 'acquisition', 'example', '--offset=' + value])).rejects.toMatchObject({
+        code: 'CLI_USAGE_ERROR', exitCode: 1, details: { option: 'offset', value },
+      })
+    }
+    expect(mockGaAcquisition).not.toHaveBeenCalled()
     await dispatch(['ga', 'acquisition', 'example', '--window', '7d', '--channel', 'Organic Search', '--host', 'EXAMPLE.com', '--landing-page', '/pricing?plan=team', '--source', 'google', '--medium', 'organic', '--group-by', 'date,channel,host,landing-page', '--limit', '20', '--offset', '10'])
     expect(mockGaAcquisition).toHaveBeenCalledWith('example', expect.objectContaining({ window: '7d', channel: 'Organic Search', hostName: 'EXAMPLE.com', landingPage: '/pricing?plan=team', source: 'google', medium: 'organic', groupBy: 'date,channelGroup,hostName,landingPage', limit: 20, offset: 10 }))
     expect(mockGaAcquisition.mock.calls[0]![1].startDate).toBeUndefined()
@@ -76,9 +82,16 @@ describe('ga CLI --start / --end', () => {
     expect(mockGaSessionHistory).toHaveBeenCalledWith('acme', { startDate: '2026-05-01', endDate: '2026-05-31' })
   })
 
-  it('forwards a calendar month from ga traffic alongside limit', async () => {
-    await dispatch(['ga', 'traffic', 'acme', '--start', '2026-05-01', '--end', '2026-05-31', '--limit', '10'])
+  it('forwards a calendar month from ga traffic with a whole limit, including zero', async () => {
+    const args = ['ga', 'traffic', 'acme', '--start', '2026-05-01', '--end', '2026-05-31', '--limit']
+    await expect(dispatch([...args, '10rows'])).rejects.toMatchObject({
+      code: 'CLI_USAGE_ERROR', details: { command: 'ga.traffic', option: 'limit', value: '10rows' },
+    })
+    expect(mockGaTraffic).not.toHaveBeenCalled()
+    await dispatch([...args, '10'])
     expect(mockGaTraffic).toHaveBeenCalledWith('acme', { limit: '10', startDate: '2026-05-01', endDate: '2026-05-31' })
+    await dispatch(['ga', 'traffic', 'acme', '--limit', '0'])
+    expect(mockGaTraffic).toHaveBeenLastCalledWith('acme', { limit: '0' })
   })
 
   it('forwards a calendar month from ga ai-referral-history', async () => {

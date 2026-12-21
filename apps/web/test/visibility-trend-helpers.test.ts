@@ -34,7 +34,7 @@ import {
   MENTIONED_KEY,
   normalizeProviderKey,
 } from '../src/lib/visibility-trend-helpers.js'
-import { observedInstant } from '../src/components/shared/ChartPrimitives.js'
+import { observedInstant, providerSeriesColor } from '../src/components/shared/ChartPrimitives.js'
 import { AINYC_SWEEP_TIMES, ainycMetrics } from './ainyc-visibility-fixture.js'
 import { cancelledSweepBetweenMetrics, removedAndReAddedMetrics, roundTripInsidePointMetrics } from './basket-scenarios-fixture.js'
 
@@ -89,16 +89,17 @@ describe('buildSelectedTrendRows', () => {
 
   it('orders engines, plots gaps and reads the latest measured point for each signal', () => {
     const d = dto([
-      bucket('2026-04-01', { openai: provider(0.5, 0.4), gemini: provider(0.25, 0.2) }),
-      bucket('2026-04-08', { gemini: provider(0.7504, 0.5), claude: provider(1, 1) }),
+      bucket('2026-04-01', { openai: provider(0.5, 0.4), gemini: provider(0.25, 0.2), ['__proto__']: provider(0, 1) }),
+      bucket('2026-04-08', { gemini: provider(0.7504, 0.5), claude: provider(1, 1), date: provider(0.5, 0), constructor: provider(0.25, 1) }),
     ])
     const { series, rows } = buildSelectedTrendRows(d, 'cited', 'byProvider')
-    expect(series).toEqual(['claude', 'gemini', 'openai'])
-    expect(rows).toEqual([
-      { date: '2026-04-01', claude: null, gemini: 25, openai: 50 },
-      { date: '2026-04-08', claude: 100, gemini: 75, openai: null },
+    expect(series).toEqual(['__proto__', 'claude', 'constructor', 'date', 'gemini', 'openai'])
+    expect(rows.map(row => row.date)).toEqual(['2026-04-01', '2026-04-08'])
+    expect(rows.map(row => series.map(name => row[`provider:${name}`]))).toEqual([
+      [0, null, null, null, 25, 50],
+      [null, 100, 25, 50, 75, null],
     ])
-    expect(buildSelectedTrendRows(d, 'mentioned', 'byProvider').rows[0]!.gemini).toBe(20)
+    expect(buildSelectedTrendRows(d, 'mentioned', 'byProvider').rows[0]!['provider:gemini']).toBe(20)
     expect(latestProviderRate(d, 'gemini', 'cited')).toBe(0.7504)
     expect(latestProviderRate(d, 'gemini', 'mentioned')).toBe(0.5)
     expect(latestProviderRate(d, 'openai', 'cited')).toBe(0.5)
@@ -137,8 +138,8 @@ describe('buildSelectedTrendRows — cited rates that were not measured', () => 
       { ...bucket('2026-04-08', { local }), citationRate: null },
     ])
     expect(buildSelectedTrendRows(d, 'cited', 'overall').rows.map(row => row[CITED_KEY])).toEqual([50, null])
-    expect(buildSelectedTrendRows(d, 'cited', 'byProvider').rows.map(row => row.local)).toEqual([null, null])
-    expect(buildSelectedTrendRows(d, 'mentioned', 'byProvider').rows.map(row => row.local)).toEqual([50, 50])
+    expect(buildSelectedTrendRows(d, 'cited', 'byProvider').rows.map(row => row['provider:local'])).toEqual([null, null])
+    expect(buildSelectedTrendRows(d, 'mentioned', 'byProvider').rows.map(row => row['provider:local'])).toEqual([50, 50])
   })
 })
 
@@ -155,6 +156,8 @@ describe('buildSelectedTrendRows — data flags', () => {
 describe('model attribution helpers', () => {
   it('normalizes provider keys so trend series can join analytics evidence safely', () => {
     expect(normalizeProviderKey(' Gemini ')).toBe('gemini')
+    expect(providerSeriesColor('__proto__')).toEqual(expect.any(String))
+    expect(providerSeriesColor('constructor')).toEqual(expect.any(String))
   })
 
   it('formats known, unknown, and mixed evidence without pretending mixed evidence is a selected model', () => {
@@ -311,7 +314,7 @@ describe('partitionModelAttributionEvents', () => {
 
   it('separates the two kinds when a provider has both', () => {
     const partition = partitionModelAttributionEvents({
-      gemini: {
+      ['__proto__']: {
         latestObservation,
         events: [
           {
@@ -331,7 +334,7 @@ describe('partitionModelAttributionEvents', () => {
       },
     })
 
-    expect(partition.buckets.map(bucket => bucket.bucketStartDate)).toEqual(['2026-04-08'])
+    expect(partition.buckets.map(bucket => [bucket.bucketStartDate, bucket.events[0]?.provider])).toEqual([['2026-04-08', '__proto__']])
     expect(partition.beforeWindow.map(row => row.event.observedAt)).toEqual(['2026-04-02T09:00:00.000Z'])
   })
 })

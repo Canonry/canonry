@@ -158,15 +158,18 @@ test('still returns 404 when the project itself does not exist', async () => {
   expect(JSON.parse(res.body).error.code).toBe('NOT_FOUND')
 })
 
-test('aggregates healthSnapshots across the latest fan-out group when a multi-location sweep wrote one snapshot per location (#480)', async () => {
+test('selects the latest analyzed fan-out while a newer sweep awaits health and an older run was reanalyzed', async () => {
   const { runs } = await import('@canonry/canonry-db')
   const projectId = insertProject(ctx.db, 'multi-loc-health')
   const createdAt = '2026-05-13T17:23:20.060Z'
   const flRunId = '00000000-0000-0000-0000-0000000000ff'
   const miRunId = 'ffffffff-ffff-ffff-ffff-ffffffffff00'
 
-  // Two runs, one per location, same `createdAt`.
+  // Two runs, one per location, same `createdAt`. The next sweep has no
+  // analysis yet. An older sweep was reanalyzed after both locations.
   ctx.db.insert(runs).values([
+    { id: 'pending', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: '2026-05-14T10:00:00Z' },
+    { id: 'older', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: '2026-05-12T10:00:00Z' },
     { id: flRunId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'florida',  createdAt, finishedAt: createdAt },
     { id: miRunId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'michigan', createdAt, finishedAt: createdAt },
   ]).run()
@@ -174,6 +177,7 @@ test('aggregates healthSnapshots across the latest fan-out group when a multi-lo
   // florida: 6 of 10 pairs cited, 4 mentioned. michigan: 2 of 10 cited, 1 mentioned.
   // Project-level aggregate: cited 8/20 (40%), mentioned 5/20 (25%).
   ctx.db.insert(healthSnapshots).values([
+    { id: 'reanalysis', projectId, runId: 'older', overallCitedRate: '1', totalPairs: 1, citedPairs: 1, createdAt: '2026-05-14T10:30:00Z' },
     {
       id: 'snap-fl',
       projectId,
@@ -220,8 +224,7 @@ test('aggregates healthSnapshots across the latest fan-out group when a multi-lo
   expect(body.providerBreakdown.gemini?.mentioned).toBe(5)
   expect(body.providerBreakdown.gemini?.mentionRate).toBeCloseTo(0.25, 5)
 
-  // Synthesized id signals this is a group aggregate.
-  expect(body.id).toMatch(/^group:/)
+  expect(body.id).toBe(`group:${miRunId},${flRunId}`)
 })
 
 test('aggregates a fan-out group over the pairs whose sources were checked (mixed engines)', async () => {
@@ -232,9 +235,8 @@ test('aggregates a fan-out group over the pairs whose sources were checked (mixe
     { id: 'run-fl', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'florida', createdAt, finishedAt: createdAt },
     { id: 'run-mi', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'michigan', createdAt, finishedAt: createdAt },
   ]).run()
-  // Each location: Gemini 4 pairs, Local 4 pairs with no sources.
-  // florida: Gemini cites 2, mentions 1; Local mentions 3.
-  // michigan: Gemini cites 1, mentions 0; Local mentions 1.
+  // Each location has four measured and four unmeasured pairs. A stored
+  // provider name matching a prototype key must survive both aggregation steps.
   ctx.db.insert(healthSnapshots).values([
     {
       id: 'snap-fl', projectId, runId: 'run-fl', overallCitedRate: '0.5', overallMentionRate: '0.5', totalPairs: 8, citedPairs: 2, mentionedPairs: 4,
@@ -248,14 +250,14 @@ test('aggregates a fan-out group over the pairs whose sources were checked (mixe
       id: 'snap-mi', projectId, runId: 'run-mi', overallCitedRate: '0.25', overallMentionRate: '0.125', totalPairs: 8, citedPairs: 1, mentionedPairs: 1,
       providerBreakdown: {
         gemini: { citedRate: 0.25, mentionRate: 0, cited: 1, mentioned: 0, total: 4, citationNotMeasured: 0 },
-        local: { citedRate: null, mentionRate: 0.25, cited: 0, mentioned: 1, total: 4, citationNotMeasured: 4 },
+        ['__proto__']: { citedRate: null, mentionRate: 0.25, cited: 0, mentioned: 1, total: 4, citationNotMeasured: 4 },
       },
       createdAt,
     },
   ]).run()
 
   const body = JSON.parse((await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/multi-loc-local/health/latest' })).body) as HealthSnapshotDto
-  // Cited: 3 of the 8 checked pairs; the 8 Local pairs are out.
+  // Cited: 3 of the 8 checked pairs, excluding both sourceless engines.
   expect(body.totalPairs).toBe(16)
   expect(body.citedPairs).toBe(3)
   expect(body.citationNotMeasuredPairs).toBe(8)
@@ -264,5 +266,6 @@ test('aggregates a fan-out group over the pairs whose sources were checked (mixe
   expect(body.mentionedPairs).toBe(5)
   expect(body.overallMentionRate).toBe(0.3125)
   expect(body.providerBreakdown.gemini).toEqual({ citedRate: 0.375, mentionRate: 0.125, cited: 3, mentioned: 1, total: 8, citationNotMeasured: 0 })
-  expect(body.providerBreakdown.local).toEqual({ citedRate: null, mentionRate: 0.5, cited: 0, mentioned: 4, total: 8, citationNotMeasured: 8 })
+  expect(body.providerBreakdown.local).toEqual({ citedRate: null, mentionRate: 0.75, cited: 0, mentioned: 3, total: 4, citationNotMeasured: 4 })
+  expect(body.providerBreakdown['__proto__']).toEqual({ citedRate: null, mentionRate: 0.25, cited: 0, mentioned: 1, total: 4, citationNotMeasured: 4 })
 })

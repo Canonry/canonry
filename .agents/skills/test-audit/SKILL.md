@@ -28,11 +28,15 @@ Review any increase with the distinct failure it catches.
 
 Choose the cheapest check that can actually catch the failure.
 
-- State the rule independently of the implementation. For a small decision
+- State the rule independently of the implementation. Check `pnpm proof:inventory`
+  for an existing proof first. For a small decision
   over whole numbers, strings or flags, [add a proof](../../../docs/testing.md#formal-verification).
-  Retire examples the proof covers. The runner rejects a contract that allows
-  two answers, so no separate fault run is needed. Keep a runtime check at the
-  caller for fractions, invalid values and other limits of the model.
+  Retire examples the proof covers. The runner rejects a registry contract that
+  allows two answers, so it needs no separate fault run; a new or changed model
+  does. Keep a runtime check at the caller for invalid values and other limits
+  of the model.
+  For histories, SQL and JSX, bind the proof to the actual loop, emitted
+  query or rendered control: a copied function proves nothing about production.
 - For a finite domain enumerate its meaningful states. For larger domains
   prefer a seeded `fast-check` property with a small budget, realistic
   inputs, and explicit regressions. A sample is not a proof.

@@ -112,24 +112,14 @@ describe('ApiClient reliability metadata', () => {
     })
   })
 
-  it.each([400, 401, 403, 429])('preserves the existing HTTP %i user-error contract without retry headers', async (status) => {
-    vi.stubGlobal('fetch', vi.fn(async () => apiError(status)))
+  it('keeps the request ID on failed exports and omits invalid Retry-After values', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => apiError(503, { 'retry-after': '-1', 'x-request-id': 'export-503' })))
     const client = new ApiClient('https://canonry.test', 'cnry_test', { skipProbe: true })
 
-    const error = await expectCliError(() => client.listProjects())
-
-    expect(error.exitCode).toBe(EXIT_USER_ERROR)
-    expect(error.details).toEqual({ reason: 'quota', httpStatus: status })
-  })
-
-  it('preserves 5xx system errors and omits invalid Retry-After values', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => apiError(503, { 'retry-after': '-1' })))
-    const client = new ApiClient('https://canonry.test', 'cnry_test', { skipProbe: true })
-
-    const error = await expectCliError(() => client.listProjects())
+    const error = await expectCliError(() => client.downloadResultsExport('demo', { format: 'csv' }))
 
     expect(error.exitCode).toBe(EXIT_SYSTEM_ERROR)
-    expect(error.details).toEqual({ reason: 'quota', httpStatus: 503 })
+    expect(error.details).toEqual({ reason: 'quota', httpStatus: 503, requestId: 'export-503' })
   })
 
   // What the API answers for a provider's rate limit: the provider's 502, so

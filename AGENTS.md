@@ -265,7 +265,7 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 **Use [test-audit](.agents/skills/test-audit/SKILL.md) before selecting, writing, reviewing, auditing, running or removing tests.** Follow its authoring and retention rules and [docs/testing.md](docs/testing.md).
 
 - Every non-trivial product change needs coverage. Name the wrong result, invalid input, permission error or broken transition. Find and extend the strongest existing check first.
-- Prove small decisions (thresholds, labels, eligibility) by the [how-to](docs/testing.md#formal-verification). Never loosen a proof to pass. Use a seeded `fast-check` property for larger inputs. Keep distinct SQL, HTTP and UI checks.
+- Prove small decisions (thresholds, labels, eligibility) by the [how-to](docs/testing.md#formal-verification); `pnpm proof:inventory` lists existing proofs. Never loosen a proof to pass. Use a seeded `fast-check` property for larger inputs. Keep distinct SQL, HTTP and UI checks.
 - One expensive operation per scenario. Assert related fields on one result. Reuse resettable fixtures. Use `createTestDatabase` for fresh DBs and real clients for migrations, upgrades and restarts.
 - In review, explain each extra setup, request, render or fork. Never weaken isolation or skip coverage to clear a guard.
 - [Test budgets](docs/testing.md#test-budgets) count files, expanded cases and isolated files per project. Lower limits when work shrinks. Explain increases in the PR. Never hide work in a loop. Reserve mutation testing for scheduled cloud CI.

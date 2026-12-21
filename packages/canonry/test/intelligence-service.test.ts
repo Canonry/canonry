@@ -1,8 +1,8 @@
 import crypto from 'node:crypto'
 import { describe, it, expect } from 'vitest'
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import { createSchemaFixture } from '../../db/test/fixture.js'
-import { createClient, projects, runs, queries, competitors, querySnapshots, insights, healthSnapshots } from '@canonry/canonry-db'
+import { createClient, projects, runs, queries, competitors, querySnapshots, insights, healthSnapshots, measurementPlanVersions } from '@canonry/canonry-db'
 import { IntelligenceService } from '../src/intelligence-service.js'
 
 function seedProject(db: ReturnType<typeof createClient>) {
@@ -94,14 +94,14 @@ describe('IntelligenceService', () => {
       const q3 = seedQuery(db, projectId, 'roof coating')
       const q4 = seedQuery(db, projectId, 'flat roofing')
       const runId = seedRun(db, projectId, 'completed')
-      // Gemini: cited 3/4, mentioned 2/4. OpenAI: cited 0/2, mentioned 2/2.
+      // Provider keys that shadow object members must survive Drizzle's JSON column.
       // The unequal numerators make borrowing either signal observable.
-      seedSnapshot(db, runId, q1, 'gemini', 'cited', { citedDomains: ['example.com'], answerMentioned: true })
-      seedSnapshot(db, runId, q2, 'gemini', 'cited', { citedDomains: ['example.com'], answerMentioned: false })
-      seedSnapshot(db, runId, q3, 'gemini', 'not-cited', { answerMentioned: true })
-      seedSnapshot(db, runId, q4, 'gemini', 'cited', { citedDomains: ['example.com'], answerMentioned: false })
-      seedSnapshot(db, runId, q1, 'openai', 'not-cited', { answerMentioned: true })
-      seedSnapshot(db, runId, q2, 'openai', 'not-cited', { answerMentioned: true })
+      seedSnapshot(db, runId, q1, '__proto__', 'cited', { citedDomains: ['example.com'], answerMentioned: true })
+      seedSnapshot(db, runId, q2, '__proto__', 'cited', { citedDomains: ['example.com'], answerMentioned: false })
+      seedSnapshot(db, runId, q3, '__proto__', 'not-cited', { answerMentioned: true })
+      seedSnapshot(db, runId, q4, '__proto__', 'cited', { citedDomains: ['example.com'], answerMentioned: false })
+      seedSnapshot(db, runId, q1, 'constructor', 'not-cited', { answerMentioned: true })
+      seedSnapshot(db, runId, q2, 'constructor', 'not-cited', { answerMentioned: true })
 
       const result = new IntelligenceService(db).analyzeAndPersist(runId, projectId)
       expect(result).not.toBeNull()
@@ -109,8 +109,8 @@ describe('IntelligenceService', () => {
         overallCitedRate: 0.5, overallMentionRate: 2 / 3,
         totalPairs: 6, citedPairs: 3, citationNotMeasuredPairs: 0, mentionedPairs: 4,
         providerBreakdown: {
-          gemini: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
-          openai: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
+          ['__proto__']: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
+          constructor: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
         },
       })
       expect(db.select({
@@ -123,8 +123,8 @@ describe('IntelligenceService', () => {
         projectId, runId, totalPairs: 6, citedPairs: 3, mentionedPairs: 4,
         citedRate: '0.5', mentionRate: '0.6666666666666666',
         providerBreakdown: {
-          gemini: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
-          openai: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
+          ['__proto__']: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
+          constructor: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
         },
       }])
     })
@@ -260,17 +260,24 @@ describe('IntelligenceService', () => {
     it('is idempotent — reprocessing preserves dismissed and active states', () => {
       const db = createSchemaFixture()
       const projectId = seedProject(db)
-      const queryId = seedQuery(db, projectId, 'best roofing')
-      const activeQueryId = seedQuery(db, projectId, 'roof repair')
+      // The query and the route can both contain the same colon-delimited text.
+      const route = { query: 'best roofing', provider: 'openrouter:openai/gpt-5:gemini' }
+      const active = { query: 'best roofing:openrouter:openai/gpt-5', provider: 'gemini' }
+      const rivals = ['east.com', 'west.com']
+      db.insert(competitors).values(rivals.map(domain => ({
+        id: crypto.randomUUID(), projectId, domain, createdAt: '2024-01-01T00:00:00Z',
+      }))).run()
+      const queryId = seedQuery(db, projectId, route.query)
+      const activeQueryId = seedQuery(db, projectId, active.query)
       const run1 = seedRun(db, projectId, 'completed', '2024-01-01T00:00:00Z')
-      seedSnapshot(db, run1, queryId, 'gemini', 'cited', { citedDomains: ['example.com'] })
-      seedSnapshot(db, run1, activeQueryId, 'gemini', 'cited', { citedDomains: ['example.com'] })
+      seedSnapshot(db, run1, queryId, route.provider, 'cited', { citedDomains: ['example.com'] })
+      seedSnapshot(db, run1, activeQueryId, active.provider, 'cited', { citedDomains: ['example.com'] })
       const run2 = seedRun(db, projectId, 'completed', '2024-02-01T00:00:00Z')
-      seedSnapshot(db, run2, queryId, 'gemini', 'not-cited')
-      seedSnapshot(db, run2, activeQueryId, 'gemini', 'not-cited')
+      seedSnapshot(db, run2, queryId, route.provider, 'not-cited', { citedDomains: rivals })
+      seedSnapshot(db, run2, activeQueryId, active.provider, 'not-cited')
 
       const service = new IntelligenceService(db)
-      service.analyzeAndPersist(run2, projectId)
+      const original = service.analyzeAndPersist(run2, projectId)!.insights
 
       const readStates = () => db.select({
         projectId: insights.projectId,
@@ -279,19 +286,28 @@ describe('IntelligenceService', () => {
         provider: insights.provider,
         type: insights.type,
         dismissed: insights.dismissed,
-      }).from(insights).orderBy(insights.query).all()
-      const regression = { projectId, runId: run2, provider: 'gemini', type: 'regression' }
+        cause: insights.cause,
+      }).from(insights).orderBy(insights.type, insights.query, insights.cause).all()
+        .map(({ cause, ...row }) => ({ ...row, rival: cause?.competitorDomain }))
+      const regression = { projectId, runId: run2, type: 'regression' }
+      const gain = { projectId, runId: run2, query: route.query, provider: 'all', type: 'competitor-gained' }
       expect(readStates()).toEqual([
-        { ...regression, query: 'best roofing', dismissed: false },
-        { ...regression, query: 'roof repair', dismissed: false },
+        { ...gain, rival: 'east.com', dismissed: false },
+        { ...gain, rival: 'west.com', dismissed: false },
+        { ...regression, ...route, rival: 'east.com', dismissed: false },
+        { ...regression, ...active, rival: undefined, dismissed: false },
       ])
 
-      db.update(insights).set({ dismissed: true }).where(eq(insights.query, 'best roofing')).run()
+      // Dismiss one rival and the regression it caused. Each sibling must remain active.
+      const dismissed = original.filter(i => i.cause?.competitorDomain === 'east.com').map(i => i.id)
+      db.update(insights).set({ dismissed: true }).where(inArray(insights.id, dismissed)).run()
       service.analyzeAndPersist(run2, projectId)
 
       expect(readStates()).toEqual([
-        { ...regression, query: 'best roofing', dismissed: true },
-        { ...regression, query: 'roof repair', dismissed: false },
+        { ...gain, rival: 'east.com', dismissed: true },
+        { ...gain, rival: 'west.com', dismissed: false },
+        { ...regression, ...route, rival: 'east.com', dismissed: true },
+        { ...regression, ...active, rival: undefined, dismissed: false },
       ])
       expect(db.select().from(healthSnapshots).all()).toHaveLength(1)
     })
@@ -1081,45 +1097,60 @@ describe('IntelligenceService', () => {
       ])
     })
 
-    it('backfill draws baselines from sweeps only, so a reanalyze clears the false rows', () => {
-      // The reanalyze path had the same defect, so re-running it would have
-      // rewritten the same false insights it exists to clear.
+    it('ignores incomplete plans in analysis, recurrence and backfill even beyond the history window', () => {
       const db = createSchemaFixture()
       const projectId = seedProject(db)
-      const q1 = seedQuery(db, projectId, 'roof repair')
-
-      const sweepA = insertRun(db, projectId, 'answer-visibility', '2026-01-01T00:00:00Z')
-      seedSnapshot(db, sweepA, q1, 'gemini', 'cited', { citedDomains: ['example.com'] })
-      insertRun(db, projectId, 'ga-sync', '2026-01-02T00:00:00Z')
-      const sweepB = insertRun(db, projectId, 'answer-visibility', '2026-01-03T00:00:00Z')
-      seedSnapshot(db, sweepB, q1, 'gemini', 'cited', { citedDomains: ['example.com'] })
-
-      const service = new IntelligenceService(db)
-
-      // Plant the false rows a pre-fix analysis would have written, then
-      // prove the backfill removes them rather than reproducing them.
-      db.insert(insights).values({
-        id: crypto.randomUUID(),
-        projectId,
-        runId: sweepB,
-        type: 'first-citation',
-        severity: 'medium',
-        title: 'First citation for "roof repair" on gemini',
-        query: 'roof repair',
-        provider: 'gemini',
-        dismissed: false,
-        createdAt: '2026-01-03T00:00:00Z',
+      const version = 'plan-1'
+      db.insert(measurementPlanVersions).values({
+        id: version, projectId, revision: 1, canonicalJson: '{}', checksum: 'a'.repeat(64), createdAt: '2026-01-01T00:00:00Z',
       }).run()
+      const slots = ['roof repair', 'metal roofing', 'roof coating'].map((queryText, i) => ({
+        executionId: `slot-${i}`, queryText, provider: 'gemini', context: null,
+      }))
+      const sweeps = Array.from({ length: 8 }, (_, i) => {
+        const at = `2026-01-0${i + 1}T00:00:00Z`
+        return {
+          id: `sweep-${i}`, projectId, createdAt: at, finishedAt: at,
+          status: i === 0 || i === 7 ? 'completed' : 'partial',
+          measurementPlanVersionId: version, measurementManifest: { schemaVersion: 1, expectedSlots: slots },
+        }
+      })
+      db.insert(runs).values(sweeps).run()
+      db.insert(querySnapshots).values(sweeps.flatMap((run, i) => {
+        const complete = i === 0 || i === 7
+        return slots.slice(0, complete ? 3 : 2).map((slot, j) => {
+          const cited = j === 0 ? i !== 7 : complete
+          return {
+            id: crypto.randomUUID(), runId: run.id, queryText: slot.queryText, provider: slot.provider,
+            measurementExecutionId: slot.executionId, model: 'test', createdAt: run.createdAt,
+            citationState: cited ? 'cited' as const : 'not-cited' as const,
+            citedDomains: cited ? ['example.com'] : [], competitorOverlap: [],
+          }
+        })
+      })).run()
+      insertRun(db, projectId, 'ga-sync', '2026-01-07T12:00:00Z')
 
-      const result = service.backfill('test-project')
+      // Two stale receipts on unfinished sweeps cannot make the real loss recur.
+      db.insert(insights).values(sweeps.slice(5, 7).map(run => ({
+        id: crypto.randomUUID(), projectId, runId: run.id, type: 'regression', severity: 'high',
+        title: 'Lost citation', query: 'roof repair', provider: 'gemini', createdAt: run.createdAt,
+      }))).run()
+      const service = new IntelligenceService(db)
+      expect.soft(service.analyzeAndPersist('sweep-1', projectId)).toBeNull()
+      const current = service.analyzeAndPersist('sweep-7', projectId)!
+      expect.soft(current.regressions).toMatchObject([{ query: 'roof repair', previousRunId: 'sweep-0' }])
+      expect.soft(current.insights).toMatchObject([{ query: 'roof repair', type: 'regression', severity: 'low' }])
 
-      // Only the two sweeps are visited; the sync is not a target.
-      expect(result.processed).toBe(2)
-      expect(result.skipped).toBe(0)
-
-      const remaining = db.select().from(insights).all()
-      expect(remaining.filter(i => i.type === 'first-citation')).toHaveLength(0)
-      expect(remaining.filter(i => i.type === 'gain')).toHaveLength(0)
+      // Reprocessing must also clear a false gain on the final complete run.
+      db.insert(insights).values({
+        id: crypto.randomUUID(), projectId, runId: 'sweep-7', type: 'first-citation', severity: 'medium',
+        title: 'First citation', query: 'metal roofing', provider: 'gemini', createdAt: '2026-01-08T00:00:00Z',
+      }).run()
+      expect.soft(service.backfill('test-project')).toEqual({ processed: 2, skipped: 6, totalInsights: 1 })
+      expect.soft(db.select({ runId: healthSnapshots.runId }).from(healthSnapshots).orderBy(healthSnapshots.runId).all())
+        .toEqual([{ runId: 'sweep-0' }, { runId: 'sweep-7' }])
+      expect(db.select({ query: insights.query, type: insights.type, severity: insights.severity }).from(insights)
+        .where(eq(insights.runId, 'sweep-7')).all()).toEqual([{ query: 'roof repair', type: 'regression', severity: 'low' }])
     })
   })
 

@@ -183,7 +183,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
   it('withholds competitive shares for a mention-conditioned answer selection, including every model group', async () => {
     db.delete(querySnapshots).run()
     db.update(queries).set({ query: 'best homes in the city' }).run()
-    db.insert(querySnapshots).values(['Northwind and Rival are good.', 'Rival is good.'].map((answerText, index) => ({
+    db.insert(querySnapshots).values(['Northwind and Rival are good.', 'Rival is good.'].map((answerText, index): typeof querySnapshots.$inferInsert => ({
       id: `conditioned-${index}`, runId: 'run_normal', queryId: 'market-query', queryText: 'best homes in the city',
       provider: 'openai', model: 'model-one', citationState: 'not-cited', answerMentioned: index === 0,
       answerText, citedDomains: ['rival.example'], citedUrls: ['https://rival.example/listing'],
@@ -630,13 +630,14 @@ describe('GET /projects/:name/analytics/competitors', () => {
   })
 
   it('resolves runId=latest to the run the measurement reads display on a v2 project', async () => {
-    seedVersion('latest-plan', 1, marketPlan('latest-node', 'plan-rival.example', 'Plan Rival'))
+    const plan = marketPlan('latest-node', 'plan-rival.example', 'Plan Rival')
+    seedVersion('latest-plan', 1, plan)
     db.insert(measurementPlans).values({
       projectId: 'project_northwind', activeVersionId: 'latest-plan', createdAt: NOW, updatedAt: NOW,
     }).run()
     const plannedRun = (id: string, status: 'completed' | 'partial', createdAt: string) => ({
       id, projectId: 'project_northwind', kind: 'answer-visibility' as const, status, trigger: 'manual' as const,
-      measurementPlanVersionId: 'latest-plan', location: null, createdAt,
+      measurementPlanVersionId: 'latest-plan', measurementManifest: buildMeasurementPlanV2Manifest(plan), location: null, createdAt,
     })
     db.insert(runs).values([
       plannedRun('plan-older', 'completed', '2026-08-10T12:00:00.000Z'),
@@ -796,7 +797,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
 
   it('caps ranked observed and other source rows deterministically without dropping pins', async () => {
     const ranked = Array.from({ length: 101 }, (_, index) => String(index).padStart(3, '0'))
-    db.insert(domainClassifications).values(ranked.map(index => ({
+    db.insert(domainClassifications).values(ranked.map((index): typeof domainClassifications.$inferInsert => ({
       id: crypto.randomUUID(),
       projectId: 'project_northwind',
       domain: `ranked-${index}.example`,
@@ -1607,13 +1608,16 @@ describe('GET /projects/:name/analytics/competitors', () => {
   })
 
   it('splits analytics sources by the plan classes and counts the same answers as the landscape', async () => {
-    seedVersion('sources-plan', 1, marketPlan('sources-node', 'plan-rival.example', 'Plan Rival'))
+    const plan = marketPlan('sources-node', 'plan-rival.example', 'Plan Rival')
+    plan.executionNodes[0]!.context.providers = ['openai', 'gemini']
+    plan.executionNodes[0]!.expectedSnapshots = 2
+    seedVersion('sources-plan', 1, plan)
     db.insert(measurementPlans).values({
       projectId: 'project_northwind', activeVersionId: 'sources-plan', createdAt: NOW, updatedAt: NOW,
     }).run()
     db.insert(runs).values({
       id: 'sources-run', projectId: 'project_northwind', kind: 'answer-visibility', status: 'completed',
-      trigger: 'manual', measurementPlanVersionId: 'sources-plan', location: null, createdAt: NOW,
+      trigger: 'manual', measurementPlanVersionId: 'sources-plan', measurementManifest: buildMeasurementPlanV2Manifest(plan), location: null, createdAt: NOW,
     }).run()
     db.insert(querySnapshots).values([
       marketSnapshot('sources-openai', 'sources-run', 'sources-node', 'Northwind and Plan Rival.', 'plan-rival.example'),
@@ -1657,13 +1661,15 @@ describe('GET /projects/:name/analytics/competitors', () => {
     // measured its Properties, and every answer carries a frozen class.
     const plan = marketPlan('no-group-node', 'plan-rival.example', 'Plan Rival')
     plan.groups.splice(0)
+    plan.executionNodes[0]!.context.providers = ['openai', 'gemini']
+    plan.executionNodes[0]!.expectedSnapshots = 2
     seedVersion('no-group-plan', 1, plan)
     db.insert(measurementPlans).values({
       projectId: 'project_northwind', activeVersionId: 'no-group-plan', createdAt: NOW, updatedAt: NOW,
     }).run()
     db.insert(runs).values({
       id: 'no-group-run', projectId: 'project_northwind', kind: 'answer-visibility', status: 'completed',
-      trigger: 'manual', measurementPlanVersionId: 'no-group-plan', location: null, createdAt: NOW,
+      trigger: 'manual', measurementPlanVersionId: 'no-group-plan', measurementManifest: buildMeasurementPlanV2Manifest(plan), location: null, createdAt: NOW,
     }).run()
     db.insert(querySnapshots).values([
       marketSnapshot('no-group-openai', 'no-group-run', 'no-group-node', 'Northwind and Plan Rival are alternatives.', 'plan-rival.example'),
@@ -1722,7 +1728,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
     db.insert(queries).values({ id: 'second-query', projectId: 'project_northwind', query: 'apartments downtown', createdAt: NOW }).run()
     db.insert(runs).values({
       id: 'mixed-run', projectId: 'project_northwind', kind: 'answer-visibility', status: 'completed',
-      trigger: 'manual', measurementPlanVersionId: 'mixed-plan', location: null, createdAt: NOW,
+      trigger: 'manual', measurementPlanVersionId: 'mixed-plan', measurementManifest: buildMeasurementPlanV2Manifest(plan), location: null, createdAt: NOW,
     }).run()
     db.insert(querySnapshots).values([
       marketSnapshot('grouped-answer', 'mixed-run', 'grouped-node', 'Northwind and Plan Rival are alternatives.', 'plan-rival.example'),

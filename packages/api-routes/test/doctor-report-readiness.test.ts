@@ -178,10 +178,28 @@ describe('monthly report readiness (stored evidence only)', () => {
     const versionId = randomUUID()
     db.insert(measurementPlanVersions).values({ id: versionId, projectId: project.id, revision: 1, canonicalJson: canonicalMeasurementPlanJson(legacy), checksum: 'a'.repeat(64), schemaVersion: 1, createdAt: NOW }).run()
     const manifest = buildMeasurementRunManifest(legacy, ['perplexity'])
-    const runId = randomUUID()
-    db.insert(runs).values({ id: runId, projectId: project.id, kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: NOW, measurementPlanVersionId: versionId, measurementManifest: manifest }).run()
-    for (const slot of manifest.expectedSlots) db.insert(querySnapshots).values({ id: randomUUID(), runId, queryId, queryText: slot.queryText, provider: slot.provider, model: 'fast', answerText: 'Other service', answerMentioned: false, citationState: CitationStates['not-cited'], measurementExecutionId: slot.executionId, createdAt: NOW }).run()
-    expect((await report()).checks.find(c => c.id === 'report.sweeps')).toMatchObject({ status: 'ok', details: { months: [{ eligibleRunIds: [runId], runs: [{ reason: 'frozen-plan', schemaVersion: 1, complete: true, expected: 1, answered: 1 }] }] } })
+    const sweep = {
+      projectId: project.id, kind: RunKinds['answer-visibility'], status: RunStatuses.completed,
+      trigger: RunTriggers.manual, createdAt: NOW, measurementPlanVersionId: versionId, measurementManifest: manifest,
+    }
+    db.insert(runs).values([{ ...sweep, id: 'clean' }, { ...sweep, id: 'duplicate' }]).run()
+    const slot = manifest.expectedSlots[0]!
+    const answer = {
+      queryId, queryText: slot.queryText, provider: slot.provider, model: 'fast', answerText: 'Other service',
+      answerMentioned: false, citationState: CitationStates['not-cited'], measurementExecutionId: slot.executionId, createdAt: NOW,
+    }
+    // Check all stored identities before dropping answers without prose from monthly coverage.
+    db.insert(querySnapshots).values([
+      { ...answer, id: randomUUID(), runId: 'clean' },
+      { ...answer, id: randomUUID(), runId: 'duplicate' },
+      { ...answer, id: randomUUID(), runId: 'duplicate', provider: 'PERPLEXITY', answerText: null },
+    ]).run()
+    expect((await report()).checks.find(c => c.id === 'report.sweeps')).toMatchObject({
+      status: 'ok', details: { months: [{ eligibleRunIds: ['clean'], runs: [
+        { reason: 'frozen-plan', schemaVersion: 1, complete: true, expected: 1, answered: 1 },
+        { reason: 'unbound-answers', complete: false, expected: 1, answered: 1 },
+      ] }] },
+    })
   })
   it('reads model continuity without matching any answer text', async () => {
     // Every answer names the project, so a metric pass would have to walk them.

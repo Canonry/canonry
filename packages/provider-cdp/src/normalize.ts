@@ -16,14 +16,9 @@ export function extractCitedDomains(groundingSources: GroundingSource[]): string
   const domains = new Set<string>()
 
   for (const source of groundingSources) {
-    const domain = hostOf(source.uri)
-    if (domain && registrableDomain(domain)) {
-      if (!hostMatchesAnyDomain(domain, AI_ENGINE_SELF_DOMAINS.chatgpt)) domains.add(domain)
-    } else {
-      // Try extracting domain from title as fallback (similar to Gemini provider)
-      const titleDomain = extractDomainFromTitle(source.title)
-      if (titleDomain) domains.add(titleDomain)
-    }
+    const uriHost = hostOf(source.uri)
+    const domain = uriHost && registrableDomain(uriHost) ? uriHost : extractDomainFromTitle(source.title)
+    if (domain && !hostMatchesAnyDomain(domain, AI_ENGINE_SELF_DOMAINS.chatgpt)) domains.add(domain)
   }
 
   return [...domains]
@@ -32,7 +27,7 @@ export function extractCitedDomains(groundingSources: GroundingSource[]): string
 /** Try to extract a bare domain from a title string (e.g. "example.com - Page Title") */
 function extractDomainFromTitle(title: string): string | undefined {
   // Check if the title starts with what looks like a domain
-  const firstWord = title.split(/[\s\-–—|]/)[0]?.trim()
+  const firstWord = title.trim().split(/[\s–—|]/, 1)[0]
   if (!firstWord || !registrableDomain(firstWord)) return undefined
   return hostOf(firstWord) ?? undefined
 }

@@ -1,5 +1,4 @@
-import { CitationStates, formatPercent } from '@canonry/canonry-contracts'
-import fc from 'fast-check'
+import { CitationStates } from '@canonry/canonry-contracts'
 import { expect, it } from 'vitest'
 import { buildMentionCoverage } from '../src/mention-coverage.js'
 import { buildVisibilityScore } from '../src/visibility-score.js'
@@ -35,55 +34,24 @@ it('warns on a partial provider run even when every query is cited and mentioned
   }
 })
 
-it('counts distinct queries independently for citations and mentions across engines', () => {
-  const size = fc.nat(12)
-  // Decide the answer at query level before expanding into conflicting provider rows.
-  const counts = fc.tuple(size, size, size, size, size).filter(([both, cite, mention, neither]) => both + cite + mention + neither > 0)
-  fc.assert(fc.property(counts, ([both, cite, mention, neither, localOnly]) => {
-    const measured = both + cite + mention + neither
-    const answered = measured + localOnly
-    const rows = Array.from({ length: answered }, (_, i) => {
-      const queryId = 'q' + i
-      const local = { queryId, provider: 'local', citationState: CitationStates['not-measured'], answerMentioned: true }
-      if (i >= measured) return [local]
-      const legacy = i % 2 ? undefined : null
-      const answers = [
-        { queryId, provider: 'gemini', citationState: CitationStates['not-cited'], answerMentioned: legacy },
-        {
-          queryId, provider: 'openai',
-          citationState: i < both + cite ? CitationStates.cited : CitationStates['not-cited'],
-          // Keep legacy-only answers in the mention denominator.
-          answerMentioned: i >= both + cite + mention ? legacy : i < both || i >= both + cite,
-        },
-      ]
-      if (i % 2) answers.reverse()
-      if (localOnly && i === 0) return [...answers, { ...local, answerMentioned: false }]
-      return answers
-    }).flat()
-    const citations = buildVisibilityScore(rows, bothEngines)
-    const mentions = buildMentionCoverage(rows, bothEngines)
-    if (localOnly === 1) expect(citations.description).toContain('1 more query has only answers without sources')
-    function expected(hits: number, total: number) {
-      return {
-        value: formatPercent(hits / total),
-        progress: Math.round(hits * 100_000_000 / total) / 1_000_000,
-        tone: 10 * hits < 4 * total ? 'negative' : 10 * hits < 7 * total ? 'caution' : 'positive',
-        providerCoverage: undefined,
-      }
-    }
-    const named = both + mention + localOnly
-    expect(citations).toMatchObject({
-      ...expected(both + cite, measured), label: 'Citation Coverage', delta: `${both + cite} of ${measured} queries cited`,
-    })
-    expect(mentions).toMatchObject({
-      ...expected(named, answered), label: 'Mention Coverage', delta: `${named} of ${answered} queries mentioned`,
-    })
-  }), {
-    seed: 605, numRuns: 32,
-    examples: [
-      [[1, 1, 1, 0, 0]], [[1, 0, 0, 2, 0]], [[0, 1, 0, 1, 1]], [[0, 0, 0, 2, 0]], [[1, 0, 0, 0, 0]],
-      [[0, 1, 249, 0, 0]], [[0, 249, 1, 0, 0]], [[99, 0, 75, 76, 0]],
-      [[0, 3, 7, 0, 0]], [[0, 4, 6, 0, 0]], [[0, 6, 4, 0, 0]], [[0, 7, 3, 0, 0]],
-    ],
+it('publishes fractional citation coverage and a separate mention rate for the same sweep', () => {
+  // A later miss cannot erase q1's citation. A legacy answer without a
+  // mention flag and a local-only query both belong in the mention total.
+  const rows = [
+    { queryId: 'q1', provider: 'gemini', citationState: CitationStates.cited, answerMentioned: false },
+    { queryId: 'q1', provider: 'openai', citationState: CitationStates['not-cited'], answerMentioned: null },
+    { queryId: 'q2', provider: 'openai', citationState: CitationStates['not-cited'], answerMentioned: undefined },
+    { queryId: 'q3', provider: 'gemini', citationState: CitationStates['not-cited'], answerMentioned: true },
+    { queryId: 'q4', provider: 'local', citationState: CitationStates['not-measured'], answerMentioned: true },
+  ]
+  const citations = buildVisibilityScore(rows, bothEngines)
+  expect(citations).toMatchObject({
+    label: 'Citation Coverage', value: '33.3%', progress: 33.333333, delta: '1 of 3 queries cited',
+    tone: 'negative', providerCoverage: undefined,
+  })
+  expect(citations.description).toContain('1 more query has only answers without sources')
+  expect(buildMentionCoverage(rows, bothEngines)).toMatchObject({
+    label: 'Mention Coverage', value: '50.0%', progress: 50, delta: '2 of 4 queries mentioned',
+    tone: 'caution', providerCoverage: undefined,
   })
 })

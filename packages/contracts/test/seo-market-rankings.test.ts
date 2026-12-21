@@ -3,7 +3,7 @@ import {
   compareMarketRankingsBy, countMarketRankings, groupMarketRankings, marketRankingBands, marketRankingRow,
   matchesMarketRankingFilter, matchesMarketRankingText,
 } from '../src/seo-market-rankings.js'
-import type { SeoMarketRanking, SeoMarketRankingCounts, SeoMarketRankingFilter, SeoMarketRankingSort } from '../src/seo.js'
+import type { SeoMarketRanking, SeoMarketRankingCounts, SeoMarketRankingFilter } from '../src/seo.js'
 
 const target = { kind: 'domain' as const, value: 'example.com', includeSubdomains: true }
 const provenance = { provider: 'dataforseo' as const, dataset: 'serp/market-rankings', engine: 'google' as const, locationCode: 1, languageCode: 'en', device: 'mobile' as const, collectedAt: '2026-10-25T00:00:00.000Z', sourceUpdatedAt: null }
@@ -75,7 +75,10 @@ describe('countMarketRankings', () => {
 describe('market-ranking filters, text and order', () => {
   const rows = [
     row('page one', 4), row('close', 12, { competitors: [{ domain: 'rival.com', rankOrganic: 5 }] }), row('deeper', 33),
-    row('missing', null), row('missing behind a rival', null, { competitors: [{ domain: 'rival.com', rankOrganic: 2 }] }),
+    // The largest valid position must still beat a result without a rival.
+    row('missing', null), row('missing behind a rival', null, {
+      depth: Number.MAX_SAFE_INTEGER, competitors: [{ domain: 'rival.com', rankOrganic: Number.MAX_SAFE_INTEGER }],
+    }),
     row('missing past page 3', null, partial(30)), failedRow('lost'), failedRow('skipped', 'cancelled'),
   ]
   const kept = (filter: SeoMarketRankingFilter) => rows.filter(item => matchesMarketRankingFilter(item, filter)).map(item => item.queryText)
@@ -96,21 +99,10 @@ describe('market-ranking filters, text and order', () => {
     expect(matchesMarketRankingText(searched, '   ')).toBe(true)
   })
 
-  it.each([
-    // Best rank first, then a partly checked row (it may rank just past the part checked), then rows not in the
-    // top 50 with the strongest rival first, then no result.
-    ['rank', ['page one', 'close', 'deeper', 'missing past page 3', 'missing behind a rival', 'missing', 'lost', 'skipped']],
-    // Rows not in the top 50 first, then partly checked, then the worst rank; searches with no result stay last.
-    ['-rank', ['missing behind a rival', 'missing', 'missing past page 3', 'deeper', 'close', 'page one', 'lost', 'skipped']],
-    ['query', ['close', 'deeper', 'lost', 'missing', 'missing behind a rival', 'missing past page 3', 'page one', 'skipped']],
-    ['-query', ['skipped', 'page one', 'missing past page 3', 'missing behind a rival', 'missing', 'lost', 'deeper', 'close']],
-  ] as const)('orders by %s', (sort: SeoMarketRankingSort, order) => {
-    expect([...rows].reverse().sort(compareMarketRankingsBy(sort)).map(item => item.queryText)).toEqual(order)
-  })
-
-  it('orders by region, market and search text by default', () => {
-    const spread = [row('b', 1, { regionLabel: 'West', marketLabel: 'Alpha' }), row('a', 1, { regionLabel: 'East', marketLabel: 'Zulu' }), row('c', 1, { regionLabel: 'East', marketLabel: 'Bravo' }), row('d', 1, { regionLabel: null, regionKey: null, marketLabel: 'Solo' })]
-    expect(spread.sort(compareMarketRankingsBy('market')).map(item => item.queryText)).toEqual(['d', 'c', 'a', 'b'])
+  it('puts even the largest measured rival rank ahead of a missing rival', () => {
+    expect([...rows].sort(compareMarketRankingsBy('rank')).map(item => item.queryText)).toEqual([
+      'page one', 'close', 'deeper', 'missing past page 3', 'missing behind a rival', 'missing', 'lost', 'skipped',
+    ])
   })
 })
 

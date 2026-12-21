@@ -437,6 +437,9 @@ describe('project run history time and source evidence', () => {
     const until = encodeURIComponent('2026-10-01T06:00:00+02:00')
     const capped = await get<Array<{ id: string }>>(`/api/v1/projects/runs-filter/runs?since=${since}&until=${until}&kind=traffic-sync&status=failed&limit=1`)
     expect(capped.body.map(run => run.id)).toEqual(['boundary'])
+
+    const malformed = await get('/api/v1/projects/runs-filter/runs?limit=1e2')
+    expect(malformed).toMatchObject({ status: 400, body: { error: { code: 'VALIDATION_ERROR' } } })
   })
 
   it('rejects invalid time input instead of returning unbounded history', async () => {

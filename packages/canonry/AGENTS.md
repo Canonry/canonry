@@ -256,7 +256,7 @@ The exit code tells an agent whether to retry: 1 for the caller's mistake, 2 for
 
 A next step in CLI output names a command that runs as written: `test/remediation-commands.test.ts` reads the CLI package too. It finds `canonry` and `cnry` commands in backticks, in double quotes, and bare (in parentheses, after a label such as `Poll: canonry run show <id>`, or in a sentence), in templates and in strings joined with `+`. A bare command ends at a comma, semicolon, dash, full stop or closing parenthesis, so a command that prose follows with no break goes in backticks. A refusal's usage line is the command's full one, the same as `--help`.
 
-A usage line shows as required everything the command refuses to run without: `(--a <x> | --b)` for exactly one of several options, `(--a <x> | --b)...` for one or more, and one line per form when the forms require different things (`history <project>` and `history --all`). `test/cli-usage-requirements.test.ts` reads each command's refusals, including a check that every value is missing (`Object.values(changes).every(v => v === undefined)`), and checks every form of its usage line.
+A usage line shows as required everything the command refuses to run without: `(--a <x> | --b)` for exactly one of several options, `(--a <x> | --b)...` for one or more, and one line per form when the forms require different things (`history <project>` and `history --all`). `pnpm prove` checks direct option reads against parser types. `test/helpers/cli-registration.ts` reads each command's refusals, including a check that every value is missing (`Object.values(changes).every(v => v === undefined)`), and checks every form of its usage line.
 
 ### Run exit code
 
@@ -550,15 +550,19 @@ Neither is visible in a fixture-only test. A test that seeds two sweeps at one
 location never puts a foreign kind or a sibling arm in the window, which is why
 both survived a green suite for so long.
 
-Two supporting rules:
+Three supporting rules
 
 - **Eligibility is a property of the run, not of its recency.** Resolve the run
   being analyzed by id under `analyzableRunPredicates()`; never find it inside
   the window. Finding it there silently makes "is this analyzable?" depend on
   "is it one of the N newest rows?" — that coupling is what dropped fan-out
-  arms. The window is then anchored with `lte(runChronologyKey, …)` so it never
-  looks forward, which also makes re-analyzing a historical run correct instead
-  of refused.
+  arms. Anchor history strictly before the selected run in
+  `(finishedAt ?? createdAt, createdAt, id)` order.
+- **A planned sweep must fill its manifest.** Use `incompleteMeasurementRuns`
+  once per batch and page past incomplete runs until the window is full.
+  Exclude them from current analysis, baselines and severity recurrence.
+  Backfill counts them as skipped. Recheck after a fill. Planless partial
+  runs still supply measured observations.
 - **A run with no snapshots is not a comparison point.** The kind filter drops
   sync/audit runs, but an `answer-visibility` run can still measure nothing (a
   `completed` sweep with no tracked queries at sweep time) and anchor the same
@@ -637,7 +641,8 @@ GA4 and web analytics finish before replying and log `integration.refreshed`. Ot
 
 ### Backfill behavior
 
-`startup-path-repairs.ts` runs GA traffic and AI-referral path repairs once per
+Both HTTP hosts run `packages/db/src/landing-paths.ts` for GA traffic,
+referrals, acquisition, page-attributed leads and web analytics once per
 `URL_PATH_NORMALIZATION_VERSION`, with independent `data_repair_completions`
 records. Mark a version complete only after the whole pass succeeds without
 conditional-write conflicts; interrupted/failed passes retry next startup.
@@ -645,8 +650,7 @@ The explicit backfill commands always run and never mark a project-scoped
 repair as database-wide completion. Increment the contracts normalization
 version when historical paths need recalculation.
 
-Both tables share one paged repair (`repairStoredPaths` in
-`src/commands/backfill.ts`) that walks the primary-key id index. A
+The tables share one paged repair (`repairStoredPaths`) that walks the primary-key id index. A
 project-scoped pass filters with unary `+project_id`: a plain project filter
 makes SQLite sort that project's rows for every page.
 `test/path-repair-query-plan.test.ts` pins both plans. The explicit commands

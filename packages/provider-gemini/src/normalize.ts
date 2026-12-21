@@ -7,6 +7,7 @@ import {
   normalizeServedModel,
   registrableDomain,
   describeError,
+  uncachedInputTokens,
   usageCount,
 } from '@canonry/canonry-contracts'
 import type { ProviderUsage, TrackedQueryRequest } from '@canonry/canonry-contracts'
@@ -353,7 +354,7 @@ function extractUsageFromRaw(rawResponse: Record<string, unknown>): ProviderUsag
   const cachedInputTokens = usageCount(usage.cachedContentTokenCount)
   const searchQueries = extractSearchQueriesFromRaw(rawResponse)
   return {
-    inputTokens: Math.max(0, promptTokens - cachedInputTokens),
+    inputTokens: uncachedInputTokens(promptTokens, cachedInputTokens),
     cachedInputTokens,
     cacheWriteTokens: 0,
     outputTokens: usageCount(usage.candidatesTokenCount) + usageCount(usage.thoughtsTokenCount),
@@ -372,20 +373,11 @@ function extractCitedDomainsFromSources(groundingSources: GroundingSource[]): st
   const domains = new Set<string>()
 
   for (const source of groundingSources) {
-    const domain = extractDomainFromUri(source.uri)
-    if (domain) {
+    // Opaque Gemini redirects rely on the title. Apply the engine exclusion
+    // to the final host regardless of whether it was direct, decoded or titled.
+    const domain = extractDomainFromUri(source.uri) ?? (source.title ? extractDomainFromTitle(source.title) : null)
+    if (domain && domain !== VERTEX_AI_SEARCH_PROXY_DOMAIN && !hostMatchesAnyDomain(domain, AI_ENGINE_SELF_DOMAINS.gemini)) {
       domains.add(domain)
-      continue
-    }
-    // Gemini proxy URLs (vertexaisearch.cloud.google.com) use base64-encoded
-    // redirect paths, so URI extraction fails. Fall back to the title field,
-    // which reliably contains the domain name.
-    if (source.title) {
-      const titleDomain = extractDomainFromTitle(source.title)
-      if (titleDomain) {
-        domains.add(titleDomain)
-        continue
-      }
     }
   }
 
@@ -402,11 +394,6 @@ function extractDomainFromUri(uri: string): string | null {
     const url = new URL(uri)
     const hostname = hostOf(uri)
     if (!hostname || !registrableDomain(hostname)) return null
-
-    // Skip internal AI service domains
-    if (hostMatchesAnyDomain(hostname, AI_ENGINE_SELF_DOMAINS.gemini)) {
-      return null
-    }
 
     // Gemini returns grounding sources through a Google proxy:
     // vertexaisearch.cloud.google.com/grounding-api-redirect/...

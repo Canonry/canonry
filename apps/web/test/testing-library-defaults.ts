@@ -8,6 +8,10 @@ for (const [name, value] of Object.entries({ DecompressionStream, ReadableStream
   if (!(name in globalThis)) Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
 }
 
+// TanStack Router resets the viewport after navigation. jsdom has no layout
+// and its scrollTo only emits a diagnostic. Vitest discards this window per file.
+if ('jsdom' in globalThis) window.scrollTo = () => undefined
+
 /**
  * `findBy*` / `waitFor` default to giving up after 1s. Under the root
  * aggregate run (`pnpm test` / `pnpm verify`, 1,000+ files across every

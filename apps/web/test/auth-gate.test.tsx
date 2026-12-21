@@ -5,7 +5,6 @@ import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 
 import { handleAuthExpired } from '../src/api.js'
 import { AuthGate, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
-import { accountStateForApiKey } from '../src/contexts/account-context.js'
 import { mockFetch as installMockFetch, jsonResponse } from './mock-fetch.js'
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
@@ -84,21 +83,11 @@ afterEach(() => {
   cleanup()
 })
 
-test('maps API-key metadata to conservative dashboard capabilities', () => {
-  const access = (scopes: string[], projectId: string | null, readOnly: boolean) =>
-    accountStateForApiKey({ id: 'key-1', scopes, projectId, readOnly })
-
-  expect(access(['*'], null, false)).toMatchObject({ canWrite: true, isAdmin: true })
-  expect(access(['*'], 'project-1', false)).toMatchObject({ canWrite: true, isAdmin: false })
-  expect(access(['read'], null, true)).toMatchObject({ canWrite: false, isAdmin: false })
-  expect(access(['ads.write'], null, false)).toMatchObject({ canWrite: false, isAdmin: false })
-  expect(access(['write'], null, false)).toMatchObject({ canWrite: false, isAdmin: false })
-})
-
 describe('AuthGate', () => {
   describe('initial auth state', () => {
-
-    test('opens an embedded dashboard read-only without asking for key metadata', async () => {
+    test('blocks embedded access to settings without asking for key metadata', async () => {
+      window.history.pushState({}, '', '/settings')
+      onTestFinished(() => { window.history.pushState({}, '', '/') })
       window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
       onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
       const requested: string[] = []
@@ -112,13 +101,9 @@ describe('AuthGate', () => {
       })
 
       render(<AuthGate />)
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0))
-      })
+      await screen.findByText('Settings is for administrators')
       expect(screen.queryByText('Could not verify API key access')).toBeNull()
       expect(requested.some(url => url.includes('/api/v1/keys/self'))).toBe(false)
-      expect(accountStateForApiKey({ id: 'embed', scopes: ['read', 'embed'], projectId: 'embed', readOnly: true }))
-        .toEqual({ account: null, canWrite: false, isAdmin: false })
     })
 
     test('keeps password setup disabled until both fields are valid and matching', async () => {

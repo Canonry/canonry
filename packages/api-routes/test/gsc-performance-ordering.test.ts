@@ -176,6 +176,10 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
     const dates = new Set(res.json<PerformanceResponse>().rows.map((r) => r.date))
     expect(dates.size).toBe(1)
     expect([...dates][0]).toBe(DATES[0])
+
+    // The start predates year 1000. Its four digits must still sort before every stored date.
+    const wide = await context.app.inject({ method: 'GET', url: '/projects/perf/google/gsc/performance?days=400000&limit=1' })
+    expect(wide.json<PerformanceResponse>().totalMatching).toBe(NEWEST_DAY_ROWS + 80)
   })
 
   it('anchors an inclusive day span to a historical endDate and preserves the published frontier', async () => {
@@ -187,13 +191,14 @@ describe('googleRoutes: GET /projects/:name/google/gsc/performance ordering', ()
     expect(new Set(res.json<PerformanceResponse>().rows.map(row => row.date))).toEqual(new Set(['2026-01-18', '2026-01-19']))
   })
 
-  it('rejects a non-positive or non-integer ?days=', async () => {
-    for (const bad of ['0', '-3', '2.5', 'abc']) {
+  it('rejects invalid spans and partial paging numbers before selecting rows', async () => {
+    for (const bad of ['days=0', 'days=-3', 'days=2.0000000000000001', 'limit=2tail']) {
       const res = await context.app.inject({
         method: 'GET',
-        url: `/projects/perf/google/gsc/performance?days=${bad}`,
+        url: `/projects/perf/google/gsc/performance?${bad}`,
       })
-      expect(res.statusCode, `days=${bad}`).toBe(400)
+      expect(res.statusCode, bad).toBe(400)
+      expect(res.json().error.code).toBe('VALIDATION_ERROR')
     }
   })
 

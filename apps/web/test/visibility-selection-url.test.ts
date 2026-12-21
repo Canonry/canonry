@@ -36,24 +36,19 @@ describe('shared visibility selection URL', () => {
 
   it('round trips an exact answer context independently of report and drawer filters', () => {
     const answer = { queryKey: 'query-1', queryClass: 'branded', provider: 'gemini', model: null, location: null, runId: 'run-2', revision: 2 }
-    const search = { queryClass: 'all', measurementProvider: 'openai', measurementQueryKey: 'query-1', measurementAnswer: JSON.stringify(answer), runId: 'drawer' }
-    expect(parseVisibilitySelection(search)).toMatchObject({ queryClass: 'all', provider: 'openai', queryKey: 'query-1', answer })
-    expect(patchVisibilitySelection(search, { measurementQueryKey: undefined })).toMatchObject({ queryClass: 'all', measurementProvider: 'openai', measurementAnswer: undefined, runId: 'drawer' })
-    expect(patchVisibilitySelection(search, { measurementFrom: '2026-09-01T00:00:00.000Z' })).toMatchObject({ measurementQueryKey: undefined, measurementAnswer: undefined, runId: 'drawer' })
+    const search = {
+      measurementScope: 'property', measurementScopeKey: 'harbor-house', measurementMarketKey: 'coastal-maine', queryClass: 'all',
+      measurementProvider: 'openai', measurementModel: 'frozen-model', measurementLocation: 'Portland, ME',
+      measurementFrom: '2026-09-01T00:00:00.000Z', measurementTo: '2026-09-08T23:59:59.999Z', measurementRevision: '4',
+      measurementRunId: 'run-7', measurementQueryKey: 'query-1', measurementAnswer: JSON.stringify(answer), runId: 'drawer',
+    }
     const validateSearch = rootRoute.options.validateSearch
     expect(typeof validateSearch).toBe('function')
     if (typeof validateSearch !== 'function') throw new Error('Expected route search validator')
-    expect(parseVisibilitySelection(validateSearch(search))).toMatchObject({ queryClass: 'all', provider: 'openai', queryKey: 'query-1', answer })
-  })
-
-  it('retains an exact answer context when class normalization supplies it, while an ordinary class change clears it', () => {
-    const answer = { queryKey: 'query-1', queryClass: 'branded', provider: 'gemini', model: null, location: null, runId: 'run-2', revision: 2 }
-    const search = { queryClass: 'all', measurementQueryKey: 'query-1', measurementAnswer: JSON.stringify(answer) }
-    expect(patchVisibilitySelection(search, {
-      queryClass: 'branded', measurementQueryKey: 'query-1', measurementAnswer: JSON.stringify(answer),
-    })).toMatchObject({ queryClass: 'branded', measurementQueryKey: 'query-1', measurementAnswer: JSON.stringify(answer) })
-    expect(patchVisibilitySelection(search, { queryClass: 'non-brand' })).toMatchObject({
-      queryClass: 'non-brand', measurementQueryKey: undefined, measurementAnswer: undefined,
+    expect(parseVisibilitySelection(validateSearch(search))).toStrictEqual({
+      measurementScope: 'property', measurementScopeKey: 'harbor-house', marketKey: 'coastal-maine', queryClass: 'all',
+      provider: 'openai', model: 'frozen-model', location: 'Portland, ME', revision: 4,
+      from: '2026-09-01T00:00:00.000Z', to: '2026-09-08T23:59:59.999Z', measurementRunId: 'run-7', queryKey: 'query-1', answer,
     })
   })
 

@@ -101,7 +101,7 @@ function seedProject(db: ReturnType<typeof createClient>): SeededProject {
     createdAt: now,
   }).run()
 
-  // Q1: 3 competitors cited, our domain absent
+  // Q1: 2 competitors cited, 3 in the legacy overlap, our domain absent
   db.insert(querySnapshots).values({
     id: crypto.randomUUID(),
     runId: latestRunId,
@@ -161,9 +161,11 @@ function seedProject(db: ReturnType<typeof createClient>): SeededProject {
     id: crypto.randomUUID(),
     runId: latestRunId,
     queryId: queryIds.get('q3_expand')!,
-    provider: 'gemini',
+    provider: 'local',
+    // Before source measurement, Local copied domains from prose into citedDomains.
     citationState: 'not-cited',
-    answerText: 'Competitor B is a popular option for recurring revenue teams.',
+    citedDomains: ['competitor-b.com'],
+    answerText: 'Competitor B (competitor-b.com) is a popular option for recurring revenue teams.',
     competitorOverlap: ['competitor-b.com'],
     rawResponse: JSON.stringify({ groundingSources: [] }),
     createdAt: now,
@@ -269,6 +271,9 @@ describe('content routes', () => {
 
     it('ranks the three eligible targets and chooses actions from page and competitor evidence', async () => {
       const { latestRunId } = seedProject(db)
+      // Some engines supply source domains without a captured page URL.
+      db.update(querySnapshots).set({ citedDomains: ['example.com'], rawResponse: null })
+        .where(and(eq(querySnapshots.runId, latestRunId), eq(querySnapshots.citationState, 'cited'))).run()
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
       expect(res.statusCode).toBe(200)
       const { targets, contextMetrics } = contentTargetsResponseDtoSchema.parse(res.json())
@@ -284,7 +289,10 @@ describe('content routes', () => {
           query: 'best email marketing software', action: 'refresh', demandSource: 'both',
           ourBestPage: expect.objectContaining({ url: '/blog/email-marketing-comparison' }),
         }),
-        expect.objectContaining({ query: 'what is mrr', action: 'expand' }),
+        expect.objectContaining({
+          query: 'what is mrr', action: 'expand',
+          drivers: expect.arrayContaining(['1 competitor mentioned only']),
+        }),
       ]))
       const scores = targets.map(target => target.score)
       expect(scores).toEqual([...scores].sort((a, b) => b - a))
@@ -466,7 +474,9 @@ describe('content routes', () => {
         id: projectId, name: 'local-mix', displayName: 'Local Mix', canonicalDomain: 'example.com',
         country: 'US', language: 'en', createdAt: at(600), updatedAt: at(600),
       }).run()
-      db.insert(competitors).values({ id: crypto.randomUUID(), projectId, domain: 'competitor-a.com', createdAt: at(600) }).run()
+      db.insert(competitors).values(['competitor-a.com', 'competitor-b.com', 'competitor-c.com'].map(domain => ({
+        id: crypto.randomUUID(), projectId, domain, createdAt: at(600),
+      }))).run()
       const queryId = crypto.randomUUID()
       db.insert(queries).values({ id: queryId, projectId, query: 'best crm for saas', createdAt: at(600) }).run()
       const grounding = (uri: string) => JSON.stringify({ groundingSources: [{ uri, title: '' }] })
@@ -483,12 +493,23 @@ describe('content routes', () => {
       db.insert(querySnapshots).values([
         answer(older, 'gemini', 'cited', 'used', grounding('https://example.com/crm')),
         // Stored before `not-measured` existed; its retrieval status says it had no sources.
-        answer(older, 'local', 'not-cited', 'not-applicable', null),
+        { ...answer(older, 'local', 'not-cited', 'not-applicable', null), citedDomains: ['competitor-b.com'] },
       ]).run()
       const latest = sweep(60)
+      // A planned sweep counts once both bound answers arrived, including
+      // the one whose engine cannot measure citations.
+      db.update(runs).set({ measurementManifest: {
+        schemaVersion: 1,
+        expectedSlots: ['gemini', 'local'].map(provider => ({ executionId: 'crm', queryText: 'best crm for saas', provider, context: null })),
+      } }).where(eq(runs.id, latest)).run()
       db.insert(querySnapshots).values([
-        answer(latest, 'gemini', 'not-cited', 'used', grounding('https://competitor-a.com/crm')),
-        answer(latest, 'local', 'not-measured', 'not-applicable', null),
+        { ...answer(latest, 'gemini', 'not-cited', 'used', grounding('https://competitor-a.com/crm')), measurementExecutionId: 'crm' },
+        // Stale capture metadata must not add rivals to an unmeasured answer.
+        {
+          ...answer(latest, 'local', 'not-measured', 'not-applicable', grounding('https://competitor-b.com/crm')),
+          measurementExecutionId: 'crm',
+          citedUrls: ['https://competitor-c.com/crm'],
+        },
       ]).run()
       // A spot check that cites must not move the rate.
       db.insert(querySnapshots).values(answer(sweep(1, 'probe'), 'gemini', 'cited', 'used', grounding('https://example.com/crm'))).run()
@@ -503,27 +524,51 @@ describe('content routes', () => {
     })
   })
 
-  describe('regression: filters runs by kind = answer-visibility', () => {
-    it('latestRunId points to an AV run even when a newer non-AV run exists', async () => {
-      const { latestRunId: avRunId, projectId } = seedProject(db)
-
-      // Insert a newer gsc-sync run; without a kind filter this would shadow
-      // the AV run as the "latest" and make snapshot evidence empty.
-      const newerSyncRunId = crypto.randomUUID()
-      const newer = new Date(Date.now() + 60_000).toISOString()
-      db.insert(runs).values({
-        id: newerSyncRunId,
-        projectId,
-        kind: 'gsc-sync',
-        status: 'completed',
-        trigger: 'manual',
-        createdAt: newer,
-      }).run()
-
+  describe('content sweep selection', () => {
+    it('keeps both measured arms behind a window of incomplete plans, empty sweeps, syncs and spot checks', async () => {
+      const { latestRunId, projectId } = seedProject(db)
+      const { createdAt } = db.select({ createdAt: runs.createdAt }).from(runs).where(eq(runs.id, latestRunId)).get()!
+      const later = (seconds: number) => new Date(Date.parse(createdAt) + seconds * 1000).toISOString()
+      const sibling = 'z-' + latestRunId
+      const common = { projectId, kind: 'answer-visibility', trigger: 'manual' } as const
+      const queryText = 'best email marketing software'
+      const { id: queryId } = db.select({ id: queries.id }).from(queries)
+        .where(and(eq(queries.projectId, projectId), eq(queries.query, queryText))).get()!
+      const incomplete = Array.from({ length: 5 }, (_, i) => ({
+        ...common, id: crypto.randomUUID(), status: 'partial', createdAt: later(i + 1),
+        measurementManifest: {
+          schemaVersion: 1,
+          expectedSlots: ['gemini', 'openai'].map(provider => ({ executionId: 'email', queryText, provider, context: null })),
+        },
+      }))
+      const scoped = [
+        {
+          ...common, id: crypto.randomUUID(), status: 'completed', createdAt: later(40),
+          measurementScope: { groups: [], targets: ['harbor'], queries: [], resolvedTargets: ['harbor'] },
+        },
+        { ...common, id: crypto.randomUUID(), status: 'completed', queries: [queryText], createdAt: later(60) },
+      ]
+      db.insert(runs).values([
+        { ...common, id: sibling, status: 'partial', createdAt, location: 'Tempe' },
+        ...incomplete,
+        ...scoped,
+        { ...common, id: crypto.randomUUID(), status: 'completed', createdAt: later(10) },
+        { ...common, id: crypto.randomUUID(), kind: 'gsc-sync', status: 'completed', createdAt: later(30) },
+        { ...common, id: crypto.randomUUID(), status: 'queued', createdAt: later(120) },
+      ]).run()
+      // Keep a citation in each arm. Selecting either sibling alone would
+      // recommend a refresh for a query the project is already winning.
+      db.insert(querySnapshots).values([
+        { id: crypto.randomUUID(), runId: sibling, queryId, provider: 'gemini', citationState: 'cited', citedDomains: ['example.com'], createdAt },
+        ...[...incomplete, ...scoped].map(run => ({
+          id: crypto.randomUUID(), runId: run.id, queryId, provider: 'gemini', citationState: 'not-cited' as const,
+          measurementExecutionId: 'measurementManifest' in run ? 'email' : null, createdAt: run.createdAt,
+        })),
+      ]).run()
       const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      expect(body.contextMetrics.latestRunId).toBe(avRunId)
-      expect(body.targets.length).toBeGreaterThan(0)
+      const body = contentTargetsResponseDtoSchema.parse(res.json())
+      expect(body.contextMetrics.latestRunId).toBe(sibling)
+      expect(body.targets.map(row => row.query).sort()).toEqual(['best crm for saas', 'what is mrr'])
     })
   })
 
@@ -787,26 +832,6 @@ describe('content routes', () => {
       // Same intent (query + action) → same ref, regardless of which page
       // the orchestrator picked as "ourBestPage" this time.
       expect(updated.targetRef).toBe(original.targetRef)
-    })
-  })
-
-  describe('regression: filters by run status (no queued/failed runs become latest)', () => {
-    it('latestRunId points at a completed run even when a queued run is newer', async () => {
-      const { latestRunId, projectId } = seedProject(db)
-      const queuedRunId = crypto.randomUUID()
-      const later = new Date(Date.now() + 120_000).toISOString()
-      db.insert(runs).values({
-        id: queuedRunId,
-        projectId,
-        kind: 'answer-visibility',
-        status: 'queued',
-        trigger: 'manual',
-        createdAt: later,
-      }).run()
-
-      const res = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
-      const body = JSON.parse(res.payload)
-      expect(body.contextMetrics.latestRunId).toBe(latestRunId)
     })
   })
 

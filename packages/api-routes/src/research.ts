@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { measurementQueryTemplates, projects, researchRunQueries, researchRuns } from '@canonry/canonry-db'
 import { alreadyExists, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, isBrowserProvider, missingDependency, notFound, researchDailyLimitExceeded, ResearchQueryStatuses, ResearchRunStatuses, researchBatchCreateSchema, researchRunCreateSchema, UserRoles, validationError, type LocationContext, type ResearchBatchCreate, type ResearchBatchDto, type ResearchRunDetailDto, type ResearchRunListDto, type ResearchRunPrincipal, type ResearchRunQueryDto, type ResearchRunSummaryDto, type ResearchRunScope, type ResearchScopeSelection, deduplicateResearchQueries, compileQueryClassifier, expandResearchTemplate, effectiveBrandNames, type QueryTrackingTemplateProvenance, type ResearchTemplateSelection, type ResearchRunCreate } from '@canonry/canonry-contracts'
 import { canRunResearch, requireResearchGrant } from './auth.js'
-import { RESEARCH_RUN_SCOPE, WILDCARD_SCOPE, engineReturnsSources, resolveProviderModel } from '@canonry/canonry-contracts'
+import { RESEARCH_RUN_SCOPE, WILDCARD_SCOPE, engineReturnsSources, parseDecimalInteger, resolveProviderModel } from '@canonry/canonry-contracts'
 import { resolveProject, writeAuditLog } from './helpers.js'
 import { activeMeasurementPlan, type ActiveMeasurementPlan } from './measurement-overview.js'
 import type { ProviderAdapterInfo } from './settings.js'
@@ -197,8 +197,8 @@ export async function researchRoutes(app: FastifyInstance, opts: ResearchRoutesO
 
   app.get<{ Params: { name: string }; Querystring: { limit?: string; cursor?: string } }>('/projects/:name/research/runs', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const requested = Number.parseInt(request.query.limit ?? '', 10)
-    const limit = Number.isInteger(requested) && requested > 0 ? Math.min(requested, 100) : 20
+    const requested = parseDecimalInteger(request.query.limit)
+    const limit = requested !== null && requested > 0 ? Math.min(requested, 100) : 20
     const cursor = request.query.cursor ? parseResearchCursor(request.query.cursor, project.id) : null
     const rows = app.db.select().from(researchRuns).where(and(
       eq(researchRuns.projectId, project.id),

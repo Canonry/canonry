@@ -164,6 +164,7 @@ Set a dedicated schedule with `canonry schedule set <project> --kind ga-sync --p
 
 What to expect:
 
+- When GA4 returns a shorter page than requested, sync continues until it reaches the reported row count or a limit. A repeated page that leaves fewer distinct rows than GA4 reported marks the window as capped.
 - Sync reuses complete snapshots only when the GA4 property, reporting time zone, exact dates and report definition match. A failed attempt is retried. Extending to 180 days fetches GA4's full 180-day report: distinct active users cannot be added from shorter windows. Reused snapshots keep their original sync time.
 - Each window (7, 28, 90 or 180 days) ends **yesterday in the GA4 property's time zone**, exactly like GA4's own "Last N days" ranges, so the 28-day window matches the report GA4 opens on.
 - The **Total** row is GA4's own total for every page, not a sum of the rows listed.

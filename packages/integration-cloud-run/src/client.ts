@@ -56,6 +56,11 @@ async function readErrorBody(response: Response): Promise<string | undefined> {
   return text.length <= 500 ? text : `${text.slice(0, 500)}... [truncated]`
 }
 
+/** A bounded first pull must reach the newest traffic before the page budget expires. */
+function cloudRunLogOrder(explicit: string | undefined, firstSync: boolean | undefined): string {
+  return explicit ?? (firstSync === true ? 'timestamp desc' : 'timestamp asc')
+}
+
 export async function listCloudRunTrafficEvents(
   accessToken: string,
   options: ListCloudRunTrafficEventsOptions,
@@ -73,7 +78,7 @@ export async function listCloudRunTrafficEvents(
   let skippedEntryCount = 0
   const events: CloudRunTrafficEventsPage['events'] = []
 
-  const orderBy = options.orderBy ?? (options.firstSync ? 'timestamp desc' : 'timestamp asc')
+  const orderBy = cloudRunLogOrder(options.orderBy, options.firstSync)
 
   for (let page = 0; page < maxPages; page += 1) {
     const requestBody: Record<string, unknown> = {

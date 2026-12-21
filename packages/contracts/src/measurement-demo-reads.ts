@@ -54,8 +54,8 @@ const measurementDemoRecommendedNameSchema = z.string().trim().min(1)
 /**
  * Rows every portfolio-summary Property list returns when `limit` is omitted.
  * Legacy reads retain detailed rows, bounded evidence and complete market
- * rollups. Agent clients request `compact=true` for formatted byte-budgeted
- * pages with a resumable cursor over every list.
+ * rollups. Agent clients request `compact=true` for pages bounded by
+ * formatted JSON length with a resumable cursor over every list.
  */
 export const MEASUREMENT_PORTFOLIO_DEFAULT_LIMIT = 4
 /** Names and cited domains returned per weakest Property row. */

@@ -30576,7 +30576,7 @@ export type GetApiV1ProjectsByNameMeasurementOverviewData = {
     };
     query: {
         /**
-         * Byte-bounded whole-row page; omits optional heavy detail with explicit metadata. Default false for compatibility.
+         * Return whole rows within 18,000 UTF-16 code units of formatted JSON. Metadata identifies omitted details. Default false for compatibility.
          */
         compact?: boolean;
         /**
@@ -31444,7 +31444,7 @@ export type GetApiV1ProjectsByNameMeasurementPortfolioSummaryData = {
     };
     query?: {
         /**
-         * Byte-bounded whole-row page of pageList, default weakest-properties. Other initial lists are bounded summaries. Default false for compatibility.
+         * Return whole rows of pageList (default weakest-properties) within 18,000 UTF-16 code units of formatted JSON. Other initial lists are bounded summaries. Default false for compatibility.
          */
         compact?: boolean;
         /**
@@ -31480,7 +31480,7 @@ export type GetApiV1ProjectsByNameMeasurementPortfolioSummaryData = {
          */
         runId?: string;
         /**
-         * Compact selected-list page size: auto-sized up to 50 by default; the byte budget may return fewer whole rows. Raw reads default to 4 Property rows and never cap markets.
+         * Compact selected-list page size: auto-sized up to 50 by default; the formatted JSON limit may reduce the number of whole rows. Raw reads default to 4 Property rows and never cap markets.
          */
         limit?: number;
         /**
@@ -35989,6 +35989,12 @@ export type PutApiV1ProjectsByNameScheduleData = {
          * Update only this exact version; null creates only while absent. Omit for legacy unconditional behavior.
          */
         expectedUpdatedAt?: string | null;
+    };
+    headers?: {
+        /**
+         * MCP adapters that preserve explicit schedule enablement send "true" to support resuming a paused refresh.
+         */
+        'x-canonry-integration-schedules'?: string;
     };
     path: {
         /**
@@ -47708,6 +47714,10 @@ export type GetApiV1ProjectsByNameBacklinksSummaryData = {
     };
     query?: {
         /**
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
+         */
+        excludeCrawlers?: string;
+        /**
          * Release id filter.
          */
         release?: string;
@@ -47746,6 +47756,10 @@ export type GetApiV1ProjectsByNameBacklinksDomainsData = {
         name: string;
     };
     query?: {
+        /**
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
+         */
+        excludeCrawlers?: string;
         /**
          * Release id filter.
          */
@@ -47829,7 +47843,7 @@ export type GetApiV1ProjectsByNameBacklinksSourcesData = {
     };
     query?: {
         /**
-         * When "1"/"true", count linking domains excluding crawler/proxy hosts (matches the dashboard). Default off.
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
          */
         excludeCrawlers?: string;
     };

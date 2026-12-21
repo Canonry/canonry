@@ -30,7 +30,7 @@ import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 import { buildStoredMeasurementReport } from '../src/measurement-report-adapter.js'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
-import { PROJECT_OVERVIEW_QUERY_CLASS_SCOPE, projectOverviewDtoSchema, type ProjectOverviewDto, type ProjectSearchResponseDto } from '@canonry/canonry-contracts'
+import { CitationStates, PROJECT_OVERVIEW_QUERY_CLASS_SCOPE, projectOverviewDtoSchema, type CitationState, type ProjectOverviewDto, type ProjectSearchResponseDto } from '@canonry/canonry-contracts'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-composites-'))
@@ -389,9 +389,9 @@ describe('GET /api/v1/projects/:name/overview', () => {
     }).run()
     db.insert(gscUrlInspections).values([
       // First (older) inspection for /a — was indexed
-      { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'INDEXING_ALLOWED', verdict: 'PASS', coverageState: 'Submitted and indexed', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: 1, richResults: '[]', referringUrls: '[]', inspectedAt: '2026-04-15T00:00:00.000Z', createdAt: '2026-04-15T00:00:00.000Z' },
+      { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'INDEXING_ALLOWED', verdict: 'PASS', coverageState: 'Submitted and indexed', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: true, richResults: [], referringUrls: [], inspectedAt: '2026-04-15T00:00:00.000Z', createdAt: '2026-04-15T00:00:00.000Z' },
       // Latest inspection for /a — flipped to deindexed
-      { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'BLOCKED', verdict: 'FAIL', coverageState: 'Excluded by noindex tag', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: 1, richResults: '[]', referringUrls: '[]', inspectedAt: '2026-04-18T00:00:00.000Z', createdAt: '2026-04-18T00:00:00.000Z' },
+      { id: crypto.randomUUID(), projectId, url: 'https://example.com/a', indexingState: 'BLOCKED', verdict: 'FAIL', coverageState: 'Excluded by noindex tag', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: null, lastCrawlResult: null, isMobileFriendly: true, richResults: [], referringUrls: [], inspectedAt: '2026-04-18T00:00:00.000Z', createdAt: '2026-04-18T00:00:00.000Z' },
     ]).run()
     await app.ready()
 
@@ -413,7 +413,6 @@ describe('GET /api/v1/projects/:name/overview', () => {
       date: '2026-04-18',
       indexed: 6,
       notIndexed: 4,
-      reasonBreakdown: {},
       createdAt: '2026-04-18T14:25:00.000Z',
     }).run()
     await app.ready()
@@ -502,6 +501,7 @@ describe('GET /api/v1/projects/:name/overview', () => {
     // Seed has no runs with location='Boston' — every snapshot-derived metric
     // collapses to its empty form.
     expect(body.latestRun.totalRuns).toBe(0)
+    expect(body.health).toBeNull()
     expect(body.runHistory).toHaveLength(0)
     expect(body.scores.visibility.value).toBe('No data')
   })
@@ -764,9 +764,9 @@ describe('GET /api/v1/projects/:name/overview', () => {
       id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual',
       createdAt: '2026-05-01T01:00:00.000Z', finishedAt: '2026-05-01T01:01:00.000Z',
     }).run()
-    const snap = (queryId: string, citationState: string, answerMentioned: boolean) => ({
+    const snap = (queryId: string, citationState: CitationState, answerMentioned: boolean) => ({
       id: crypto.randomUUID(), runId, queryId, provider: 'gemini', citationState, answerMentioned,
-      citedDomains: citationState === 'cited' ? ['split.example'] : [],
+      citedDomains: citationState === CitationStates.cited ? ['split.example'] : [],
       competitorOverlap: [], recommendedCompetitors: [], answerText: null, createdAt: '2026-05-01T01:00:30.000Z',
     })
     db.insert(querySnapshots).values([
@@ -802,13 +802,36 @@ describe('GET /api/v1/projects/:name/overview', () => {
   // visible in queryCounts/providerScores/movementSummary and mislabeling the
   // sibling location's current run as "previous."
   it('aggregates snapshots from both fan-out locations into latestSnapshots', async () => {
-    const { app } = seedTwoLocationFanOut({ withPreviousGroup: true })
+    const { app, db, projectId, latestFlId, latestMiId } = seedTwoLocationFanOut({ withPreviousGroup: true })
+    const createdAt = '2026-05-14T17:23:20.060Z'
+    db.insert(runs).values({
+      id: 'unfilled', projectId, kind: 'answer-visibility', status: 'partial', trigger: 'manual', createdAt,
+      measurementManifest: { schemaVersion: 1, expectedSlots: [
+        { executionId: 'e1', queryText: 'polyurea roof coating', provider: 'gemini', context: null },
+      ] },
+    }).run()
+    db.insert(healthSnapshots).values([
+      { id: 'stale', projectId, runId: 'unfilled', overallCitedRate: '0', totalPairs: 1, citedPairs: 0, createdAt },
+      { id: 'fl', projectId, runId: latestFlId, overallCitedRate: '1', totalPairs: 1, citedPairs: 1, createdAt: '2026-05-13T17:24:00Z' },
+      { id: 'mi', projectId, runId: latestMiId, overallCitedRate: '0', totalPairs: 1, citedPairs: 0, createdAt: '2026-05-13T17:25:00Z' },
+    ]).run()
+    const insight = { projectId, type: 'regression', severity: 'high', title: 'Lost citation', query: 'polyurea roof coating', provider: 'gemini' }
+    db.insert(insights).values([
+      { ...insight, id: 'lost', runId: latestMiId, createdAt: '2026-05-13T17:25:00Z' },
+      { ...insight, id: 'stale', runId: 'unfilled', createdAt },
+    ]).run()
     await app.ready()
 
+    const pinned = await app.inject({ method: 'GET', url: '/api/v1/projects/acme-coatings-test/insights?runId=unfilled' })
+    expect(pinned.json()).toMatchObject([{ id: 'stale' }])
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/acme-coatings-test/overview' })
     expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.payload) as ProjectOverviewDto
 
+    expect(body.latestRun.run?.id).toBe('unfilled')
+    expect(body.topInsights.map(row => row.id)).toEqual(['lost'])
+    expect(body.attentionItems.map(item => item.id)).not.toContain('insight_stale')
+    expect(body.runHistory.map(point => point.runId)).not.toContain('unfilled')
     // 1 tracked query; cited in florida (yes), michigan (no). Project-level
     // "cited" = cited in any (provider × location), so citedQueries == 1.
     expect(body.queryCounts.totalQueries).toBe(1)
@@ -820,6 +843,7 @@ describe('GET /api/v1/projects/:name/overview', () => {
     const gemini = body.providers.find(p => p.provider === 'gemini')
     expect(gemini?.total).toBe(2)
     expect(gemini?.cited).toBe(1)
+    expect(body.health).toMatchObject({ totalPairs: 2, citedPairs: 1, overallCitedRate: 0.5 })
 
     await app.close()
   })
@@ -1723,7 +1747,7 @@ describe('GET /api/v1/projects/:name/search', () => {
     expect(cappedBody.truncated).toBe(true)
     expect(cappedBody.hits.every(h => h.kind === 'review' && h.origin === 'gbp')).toBe(true)
 
-    const allEligible = await app.inject({ method: 'GET', url: '/api/v1/projects/reviews-dedup/search?q=cobaltpump&kinds=review&limit=25' })
+    const allEligible = await app.inject({ method: 'GET', url: '/api/v1/projects/reviews-dedup/search?q=cobaltpump&kinds=review&limit=1e2' })
     expect(allEligible.statusCode).toBe(200)
     const allBody = allEligible.json() as ProjectSearchResponseDto
     expect(allBody.totalHits).toBe(12)

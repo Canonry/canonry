@@ -19,7 +19,7 @@ describe('oneSnapshotPerKey', () => {
   })
 
   it('keeps "not cited" over "not measured", and "not measured" only when no answer was checked', () => {
-    expect(oneSnapshotPerKey([answer({ cited: null, answerMentioned: null }), answer({ cited: false, answerMentioned: false })]))
+    expect(oneSnapshotPerKey([answer({ cited: null, answerMentioned: null, citedCompetitorDomains: ['stale.test'], citedDomains: ['stale.test'] }), answer({ cited: false, answerMentioned: false })]))
       .toEqual([answer({ cited: false, answerMentioned: false })])
     expect(oneSnapshotPerKey([answer({ cited: null }), answer({ cited: null })])).toEqual([answer({ cited: null })])
   })

@@ -1,6 +1,21 @@
 // How to add a proof: docs/testing.md#formal-verification.
 // The expected bands are the product contract. Write them as literals, never from the implementation.
 import { parseSignature } from './translate.mjs'
+import { metricsRules } from './metrics.mjs'
+import { locationHistoryRules } from './location-history.mjs'
+import { timelineRules } from './timeline.mjs'
+import { citationPolicyRules } from './citation-policy.mjs'
+import { integrationsRules } from './integrations.mjs'
+import { marketingRules } from './marketing.mjs'
+import { providersRules } from './providers.mjs'
+import { paginationRules } from './pagination.mjs'
+import { cliRules } from './cli.mjs'
+import { contractsRules } from './contracts.mjs'
+import { intelligenceRules } from './intelligence.mjs'
+import { databaseRules } from './database.mjs'
+import { databaseSqlRules } from './database-sql.mjs'
+import { dashboardRules } from './dashboard.mjs'
+import { httpRules } from './http.mjs'
 
 function rule(file, signature, ensures, options = {}) {
   return { file, ...parseSignature(signature), ensures, ...options }
@@ -27,6 +42,21 @@ const page = web + 'components/project/PageAuditEvidence.tsx'
 const factorBands = bands('score', 70, 40, ['pass', 'partial', 'fail'])
 
 export const rules = [
+  ...timelineRules,
+  ...citationPolicyRules,
+  ...integrationsRules,
+  ...marketingRules,
+  ...providersRules,
+  ...paginationRules,
+  ...cliRules,
+  ...contractsRules,
+  ...locationHistoryRules,
+  ...metricsRules,
+  ...intelligenceRules,
+  ...databaseRules,
+  ...databaseSqlRules,
+  ...dashboardRules,
+  ...httpRules,
   rule(intelligence + 'content-confidence.ts', 'calculateActionConfidence(input)', [
     '(outcome === "high") === (input.hasGsc && input.gscImpressions >= 100 && input.runsOfHistory >= 3)',
     '(outcome === "low") === (!input.hasGsc && !input.hasInventoryMatch)',
@@ -68,8 +98,11 @@ export const rules = [
   ], { output: 'string | null' }),
   rule(routes + 'gsc-period-comparison.ts', 'difference(trailing, prior)', [
     '(outcome === null) === (trailing === null || prior === null)',
-    'outcome !== null && prior !== null ? outcome + prior === trailing : true',
-  ], { output: 'number | null' }),
+    // CTR and position are fractional. Adding prior back may lose bits.
+    'trailing !== null && prior !== null ? outcome === trailing - prior : true',
+    'trailing !== null && prior !== null ? (outcome > 0) === (trailing > prior) : true',
+    'trailing !== null && prior !== null ? (outcome === 0) === (trailing === prior) : true',
+  ], { id: 'gscPeriodDifference', output: 'number | null' }),
   rule(routes + 'analytics.ts', 'bucketSizeForSpan(spanDays)', [
     '(outcome === 1) === (spanDays <= 14)',
     '(outcome === 7) === (spanDays > 14 && spanDays <= 60)',
@@ -116,9 +149,6 @@ export const rules = [
     'status === undefined || status === null ? true : (outcome === "3xx") === (status >= 300 && status < 400)',
     'status === undefined || status === null ? true : (outcome === "4xx") === (status >= 400 && status < 500)',
     'status === undefined || status === null ? true : (outcome === "5xx") === (status >= 500)',
-  ]),
-  rule(contracts + 'answer-service.ts', 'isRetrySafeStatus(status)', [
-    'outcome === (status === 408 || status === 429 || (status >= 500 && status < 600))',
   ]),
   rule(contracts + 'technical-aeo.ts', 'factorStatusFromScore(score)', factorBands),
   rule(contracts + 'technical-aeo.ts', 'factorStatusFromDistribution(input)', [

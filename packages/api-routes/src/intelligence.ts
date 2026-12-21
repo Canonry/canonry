@@ -1,8 +1,9 @@
-import { eq, desc, and, inArray, like } from 'drizzle-orm'
+import { eq, desc, and, inArray, like, isNull, lt, or, type SQL } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { groupRunsByCreatedAt, insights, healthSnapshots, runs } from '@canonry/canonry-db'
-import { notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
+import { groupRunsByCreatedAt, insights, healthSnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { parseDecimalInteger, notFound, validationError, RunKinds, RunStatuses, InsightActionGroups, insightActionGroupByType, insightSeveritySchema, type InsightDto, type HealthSnapshotDto } from '@canonry/canonry-contracts'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
+import { incompleteMeasurementRuns, plannedMeasurementRun } from './measurement-run-completeness.js'
 
 // Severity ordering for the insights `severity` filter (a MINIMUM-level gate:
 // `--severity high` returns high + critical). Mirrors InsightDto['severity'].
@@ -10,11 +11,12 @@ const SEVERITY_RANK: Record<InsightDto['severity'], number> = { low: 0, medium: 
 
 /** Severities at or above `min`, or throw a validation error for an unknown level. */
 function severitiesAtOrAbove(min: string): InsightDto['severity'][] {
-  const floor = SEVERITY_RANK[min as InsightDto['severity']]
-  if (floor === undefined) {
+  const minimum = insightSeveritySchema.safeParse(min)
+  if (!minimum.success) {
     throw validationError(`Invalid severity "${min}". Use one of: low, medium, high, critical.`)
   }
-  return (Object.keys(SEVERITY_RANK) as InsightDto['severity'][]).filter((s) => SEVERITY_RANK[s] >= floor)
+  const floor = SEVERITY_RANK[minimum.data]
+  return insightSeveritySchema.options.filter(s => SEVERITY_RANK[s] >= floor)
 }
 
 /**
@@ -51,7 +53,7 @@ function emptyHealthSnapshot(projectId: string): HealthSnapshotDto {
   }
 }
 
-function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
+export function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
   return {
     id: r.id,
     projectId: r.projectId,
@@ -79,7 +81,7 @@ function mapInsightRow(r: typeof insights.$inferSelect): InsightDto {
 function coalesceProviderBreakdown(
   breakdown: Record<string, { citedRate: number | null; mentionRate?: number; cited: number; mentioned?: number; total: number; citationNotMeasured?: number }>,
 ): HealthSnapshotDto['providerBreakdown'] {
-  const out: HealthSnapshotDto['providerBreakdown'] = {}
+  const out = Object.create(null) as HealthSnapshotDto['providerBreakdown']
   for (const [provider, entry] of Object.entries(breakdown)) {
     out[provider] = {
       citedRate: entry.citedRate,
@@ -103,7 +105,7 @@ function citationNotMeasuredPairsOf(breakdown: HealthSnapshotDto['providerBreakd
  * a snapshot none of whose pairs carried sources stored 0; it reads as null
  * (not measured), because its breakdown counts every pair as not measured.
  */
-export function mapHealthSnapshotRow(r: typeof healthSnapshots.$inferSelect): HealthSnapshotDto {
+function mapHealthSnapshotRow(r: typeof healthSnapshots.$inferSelect): HealthSnapshotDto {
   const providerBreakdown = coalesceProviderBreakdown(r.providerBreakdown)
   const citationNotMeasuredPairs = citationNotMeasuredPairsOf(providerBreakdown)
   return {
@@ -143,7 +145,7 @@ function aggregateHealthSnapshots(
   let totalPairs = 0
   let citedPairs = 0
   let mentionedPairs = 0
-  const mergedProviders: HealthSnapshotDto['providerBreakdown'] = {}
+  const mergedProviders = Object.create(null) as HealthSnapshotDto['providerBreakdown']
   let newestCreatedAt = ''
   const runIds: string[] = []
 
@@ -195,6 +197,120 @@ function aggregateHealthSnapshots(
   }
 }
 
+const healthColumns = { row: healthSnapshots, planned: plannedMeasurementRun }
+
+// Stored analysis may predate the coordinator's check for missing plan slots.
+function measuredRows<T extends { row: { runId: string | null }; planned: number }>(db: DatabaseClient, rows: T[]): T[] {
+  const plannedIds = new Set<string>()
+  for (const { planned, row } of rows) {
+    if (planned && row.runId !== null) plannedIds.add(row.runId)
+  }
+  if (!plannedIds.size) return rows
+  const incomplete = incompleteMeasurementRuns(db, [...plannedIds])
+  return rows.filter(({ row }) => row.runId === null || !incomplete.has(row.runId))
+}
+
+// Apply the history limit after exclusions. Legacy rows with no run stay readable.
+function readHealthHistory(db: DatabaseClient, projectId: string, limit: number): HealthSnapshotDto[] {
+  const result: HealthSnapshotDto[] = []
+  for (let offset = 0; result.length < limit;) {
+    const size = offset === 0 ? limit : Math.max(limit - result.length, 16)
+    const rows = db.select(healthColumns)
+      .from(healthSnapshots)
+      .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
+      .where(and(
+        eq(healthSnapshots.projectId, projectId),
+        notScopedRun(),
+        or(isNull(healthSnapshots.runId), notProbeRun()),
+      ))
+      .orderBy(desc(healthSnapshots.createdAt), desc(healthSnapshots.id))
+      .limit(size).offset(offset)
+      .all()
+    for (const { row } of measuredRows(db, rows)) {
+      result.push(mapHealthSnapshotRow(row))
+      if (result.length === limit) break
+    }
+    if (rows.length < size) break
+    offset += size
+  }
+  return result
+}
+
+// Order by the sweep, not the time its analysis last ran. Selecting the
+// timestamp first retains every analyzed location without loading history.
+function latestProjectHealth(db: DatabaseClient, projectId: string): HealthSnapshotDto | null {
+  const eligible = and(
+    eq(runs.projectId, projectId),
+    eq(healthSnapshots.projectId, projectId),
+    eq(runs.kind, RunKinds['answer-visibility']),
+    inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
+    notProbeRun(),
+    notScopedRun(),
+  )
+  // Fetch one timestamp on the common path. Page back by whole fan-outs if
+  // the newest analysis belongs to an incomplete plan.
+  let before: string | undefined
+  for (;;) {
+    const sweepDates = db.selectDistinct({ createdAt: runs.createdAt })
+      .from(runs)
+      .innerJoin(healthSnapshots, eq(runs.id, healthSnapshots.runId))
+      .where(and(eligible, before === undefined ? undefined : lt(runs.createdAt, before)))
+      .orderBy(desc(runs.createdAt))
+      .limit(before === undefined ? 1 : 16)
+    const rows = db.select({ ...healthColumns, createdAt: runs.createdAt })
+      .from(runs)
+      .innerJoin(healthSnapshots, eq(runs.id, healthSnapshots.runId))
+      .where(and(eligible, inArray(runs.createdAt, sweepDates)))
+      .orderBy(desc(runs.createdAt), desc(runs.id))
+      .all()
+    if (rows.length === 0) break
+    const group = groupRunsByCreatedAt(measuredRows(db, rows)).at(0)
+    if (group) return aggregateHealthSnapshots(projectId, group.map(({ row }) => row))
+    before = rows[rows.length - 1]!.createdAt
+  }
+
+  // Only snapshots predating run references have no sweep to match.
+  const legacy = db.select().from(healthSnapshots)
+    .where(and(eq(healthSnapshots.projectId, projectId), isNull(healthSnapshots.runId)))
+    .orderBy(desc(healthSnapshots.createdAt))
+    .limit(1)
+    .get()
+  return legacy ? mapHealthSnapshotRow(legacy) : null
+}
+
+// Overview already selected its latest, possibly narrowed, non-probe sweep.
+export function readLatestHealth(
+  db: DatabaseClient, projectId: string, latestGroup: readonly { id: string }[], allowProjectFallback: boolean,
+): HealthSnapshotDto | null {
+  if (latestGroup.length > 0) {
+    const rows = db.select().from(healthSnapshots)
+      .where(and(
+        eq(healthSnapshots.projectId, projectId),
+        inArray(healthSnapshots.runId, latestGroup.map(run => run.id)),
+      ))
+      .orderBy(desc(healthSnapshots.runId))
+      .all()
+    if (rows.length > 0) return aggregateHealthSnapshots(projectId, rows)
+  }
+  return allowProjectFallback ? latestProjectHealth(db, projectId) : null
+}
+
+// An explicit run read can inspect even a diagnostic probe or incomplete plan.
+export function readInsightRows(db: DatabaseClient, projectId: string, runId?: string, filters: SQL[] = [], showDismissed = false) {
+  const rows = db.select({ row: insights, planned: plannedMeasurementRun })
+    .from(insights)
+    .leftJoin(runs, eq(runs.id, insights.runId))
+    .where(and(
+      eq(insights.projectId, projectId),
+      showDismissed ? undefined : eq(insights.dismissed, false),
+      runId ? eq(insights.runId, runId) : or(isNull(insights.runId), notProbeRun()),
+      ...filters,
+    ))
+    .orderBy(desc(insights.createdAt))
+    .all()
+  return (runId ? rows : measuredRows(db, rows)).map(({ row }) => row)
+}
+
 export async function intelligenceRoutes(app: FastifyInstance) {
   // GET /projects/:name/insights — list insights for a project.
   // Filters (all optional, AND-combined): `type` matches an exact insight type
@@ -207,10 +323,7 @@ export async function intelligenceRoutes(app: FastifyInstance) {
   }>('/projects/:name/insights', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    const conditions = [eq(insights.projectId, project.id)]
-    if (request.query.runId) {
-      conditions.push(eq(insights.runId, request.query.runId))
-    }
+    const conditions: SQL[] = []
     const typeFilter = request.query.type?.trim()
     if (typeFilter) {
       // Insight types are a server-controlled enum of safe identifiers (no LIKE
@@ -228,24 +341,16 @@ export async function intelligenceRoutes(app: FastifyInstance) {
 
     let limit: number | undefined
     if (request.query.limit !== undefined) {
-      const parsed = Number(request.query.limit)
-      if (!Number.isInteger(parsed) || parsed < 1) {
+      const parsed = parseDecimalInteger(request.query.limit)
+      if (parsed === null || parsed < 1) {
         throw validationError(`Invalid limit "${request.query.limit}". Use a positive integer.`)
       }
       limit = parsed
     }
 
-    const rows = app.db
-      .select()
-      .from(insights)
-      .where(conditions.length === 1 ? conditions[0]! : and(...conditions))
-      .orderBy(desc(insights.createdAt))
-      .all()
-
-    const showDismissed = request.query.dismissed === 'true'
+    const rows = readInsightRows(app.db, project.id, request.query.runId, conditions, request.query.dismissed === 'true')
 
     let result: InsightDto[] = rows
-      .filter(r => showDismissed || !r.dismissed)
       .map(mapInsightRow)
       .sort(compareInsightsForTriage)
     if (limit !== undefined) result = result.slice(0, limit)
@@ -303,63 +408,7 @@ export async function intelligenceRoutes(app: FastifyInstance) {
   }>('/projects/:name/health/latest', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    // Multi-location `--all-locations` sweeps write one healthSnapshot per
-    // run. Picking the single newest row would return one location's stats
-    // arbitrarily. Aggregate across the latest fan-out group instead so the
-    // "current project health" headline reflects all configured locations.
-    // See #480.
-    const projectVisRuns = app.db
-      .select({ id: runs.id, createdAt: runs.createdAt })
-      .from(runs)
-      .where(and(
-        eq(runs.projectId, project.id),
-        eq(runs.kind, RunKinds['answer-visibility']),
-        inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
-        // Health-latest is the dashboard headline; probe runs and spot
-        // checks must not displace the most recent real visibility sweep.
-        notProbeRun(),
-        notScopedRun(),
-      ))
-      .orderBy(desc(runs.createdAt), desc(runs.id))
-      .all()
-    const latestGroup = groupRunsByCreatedAt(projectVisRuns)[0] ?? []
-    const latestGroupRunIds = latestGroup.map(r => r.id)
-
-    // Try the group-aware aggregation first. Two fallback layers:
-    //   (a) Runs exist but no snapshot was written for the latest group
-    //       yet (intelligence service hasn't run for them) — use the
-    //       most recent healthSnapshot regardless of group.
-    //   (b) No completed visibility runs exist at all — also fall back to
-    //       the most recent healthSnapshot. Handles legacy rows written
-    //       without a runId reference and "snapshot inserted manually" cases.
-    if (latestGroupRunIds.length > 0) {
-      const groupRows = app.db
-        .select()
-        .from(healthSnapshots)
-        .where(and(
-          eq(healthSnapshots.projectId, project.id),
-          inArray(healthSnapshots.runId, latestGroupRunIds),
-        ))
-        .all()
-      if (groupRows.length > 0) {
-        return reply.send(aggregateHealthSnapshots(project.id, groupRows))
-      }
-    }
-
-    // A spot check's health row describes its slice, never the project. A
-    // legacy row with no run joins nulls and passes.
-    const fallback = app.db
-      .select({ health: healthSnapshots })
-      .from(healthSnapshots)
-      .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
-      .where(and(eq(healthSnapshots.projectId, project.id), notScopedRun()))
-      .orderBy(desc(healthSnapshots.createdAt))
-      .limit(1)
-      .get()?.health
-    if (!fallback) {
-      return reply.send(emptyHealthSnapshot(project.id))
-    }
-    return reply.send(mapHealthSnapshotRow(fallback))
+    return reply.send(latestProjectHealth(app.db, project.id) ?? emptyHealthSnapshot(project.id))
   })
 
   // GET /projects/:name/health/history — health snapshot history
@@ -368,20 +417,8 @@ export async function intelligenceRoutes(app: FastifyInstance) {
     Querystring: { limit?: string }
   }>('/projects/:name/health/history', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
-    const parsed = request.query.limit ? parseInt(request.query.limit, 10) : NaN
-    const limit = Number.isNaN(parsed) ? 30 : Math.min(Math.max(parsed, 1), 100)
+    const limit = Math.min(Math.max(parseDecimalInteger(request.query.limit) ?? 30, 1), 100)
 
-    // A series of the project's health: a spot check's row would plot its
-    // slice as a whole-project point.
-    const rows = app.db
-      .select({ health: healthSnapshots })
-      .from(healthSnapshots)
-      .leftJoin(runs, eq(runs.id, healthSnapshots.runId))
-      .where(and(eq(healthSnapshots.projectId, project.id), notScopedRun()))
-      .orderBy(desc(healthSnapshots.createdAt))
-      .limit(limit)
-      .all()
-
-    return reply.send(rows.map(row => mapHealthSnapshotRow(row.health)))
+    return reply.send(readHealthHistory(app.db, project.id, limit))
   })
 }

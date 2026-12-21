@@ -11,16 +11,13 @@ const unstaged = diff()
 const staged = diff('--cached')
 const changed = [...unstaged, ...staged, ...git('ls-files', '--others', '--exclude-standard', '-z')]
 
-// The proof code, the reviewed count, the translator version, and contracts, which hold the shared constants.
-const isInput = file => /^(?:scripts\/prove|scripts\/proofs\/|test-setup\/test-budget\.json$|pnpm-lock\.yaml$|packages\/contracts\/src\/)/.test(file)
+// The proof code, the reviewed counts, the translator version, and production code.
+// The models scan routes, CLI commands, dashboard bindings, SQL and the WordPress
+// plugin across the workspace, so any source change can affect them.
+const isInput = file => /^(?:scripts\/prove|scripts\/proofs\/|test-setup\/test-budget\.json$|pnpm-lock\.yaml$|(?:packages|apps)\/[^/]+\/src\/|plugins\/|packages\/canonry\/test\/helpers\/cli-registration\.ts$)/.test(file)
 
 async function affected() {
-  const inputs = changed.filter(isInput)
-  // Load the registry only for source changes, so documentation checks need no dependencies.
-  if (inputs.length || !changed.some(file => /^(?:packages|apps)\/[^/]+\/src\//.test(file))) return inputs
-  const { rules } = await import('./proofs/rules.mjs')
-  const proved = new Set(rules.map(rule => rule.file))
-  return changed.filter(file => proved.has(file))
+  return changed.filter(isInput)
 }
 
 const files = await affected()

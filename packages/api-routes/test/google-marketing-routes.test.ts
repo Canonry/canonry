@@ -1,4 +1,4 @@
-import Fastify from 'fastify'
+import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -32,7 +32,7 @@ const NOW = '2026-08-14T12:00:00.000Z'
 const SHA = 'a'.repeat(64)
 
 interface TestContext {
-  app: ReturnType<typeof Fastify>
+  app: FastifyInstance
   db: ReturnType<typeof createClient>
   credentials: Map<string, GoogleMarketingStoredCredential>
   credentialWrites: GoogleMarketingStoredCredential[]
@@ -57,7 +57,7 @@ function credentialKey(projectId: string, provider: string): string {
   return `${projectId}:${provider}`
 }
 
-function oauthBindingCookie(response: { headers: Record<string, string | string[] | undefined> }): string {
+function oauthBindingCookie(response: LightMyRequestResponse): string {
   const raw = response.headers['set-cookie']
   const cookies = Array.isArray(raw) ? raw : raw ? [raw] : []
   const binding = cookies.find(cookie => cookie.startsWith('canonry_google_marketing_oauth_'))
@@ -923,7 +923,11 @@ describe('Google Marketing routes', () => {
     expect(connected.json()).toMatchObject({
       connected: true, status: 'connected', selectedCustomer: { customerId: '1234567890' },
     })
-    const list = await context.app.inject({ method: 'GET', url: '/projects/acme/google-ads/snapshots?limit=1' })
+    const page = (limit: string) => context.app.inject({ method: 'GET', url: '/projects/acme/google-ads/snapshots?limit=' + limit })
+    const rounded = await page('1.0000000000000001')
+    expect(rounded.statusCode).toBe(400)
+    expect(rounded.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    const list = await page('1')
     expect(list.statusCode).toBe(200)
     expect(list.json()).toMatchObject({ total: 1, snapshots: [{ id: 'ads-snapshot-1' }] })
     const snapshot = await context.app.inject({ method: 'GET', url: '/projects/acme/google-ads/snapshots/ads-snapshot-1' })

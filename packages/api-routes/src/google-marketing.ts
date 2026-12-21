@@ -14,7 +14,7 @@ import {
 } from '@canonry/canonry-db'
 import {
   GOOGLE_MARKETING_LIVE_READ_SCOPE,
-  GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX,
+  googleMarketingSnapshotPageQuerySchema,
   GOOGLE_MARKETING_WRITE_SCOPE,
   GoogleAdsConnectionStates,
   GoogleAdsSnapshotKinds,
@@ -198,11 +198,6 @@ export interface GoogleMarketingRoutesOptions {
   /** API route prefix (default: `/api/v1`). */
   routePrefix?: string
 }
-
-const snapshotPageQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(GOOGLE_MARKETING_STORED_SNAPSHOT_PAGE_MAX).optional(),
-  cursor: z.string().min(1).optional(),
-}).strict()
 
 const oauthStateSchema = z.object({
   projectId: z.string().min(1),
@@ -2103,7 +2098,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     Querystring: { limit?: string; cursor?: string }
   }>('/projects/:name/google-ads/snapshots', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const query = parseBody(snapshotPageQuerySchema, request.query, 'Google Ads snapshot page')
+    const query = parseBody(googleMarketingSnapshotPageQuerySchema, request.query, 'Google Ads snapshot page')
     const cursor = decodeSnapshotCursor(query.cursor)
     const conditions: SQL[] = [eq(googleAdsRawSnapshots.projectId, project.id)]
     if (cursor) {
@@ -2145,7 +2140,7 @@ export async function googleMarketingRoutes(app: FastifyInstance, opts: GoogleMa
     Querystring: { limit?: string; cursor?: string }
   }>('/projects/:name/gtm/snapshots', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const query = parseBody(snapshotPageQuerySchema, request.query, 'GTM snapshot page')
+    const query = parseBody(googleMarketingSnapshotPageQuerySchema, request.query, 'GTM snapshot page')
     const cursor = decodeSnapshotCursor(query.cursor)
     const conditions: SQL[] = [eq(gtmRawSnapshots.projectId, project.id)]
     if (cursor) {

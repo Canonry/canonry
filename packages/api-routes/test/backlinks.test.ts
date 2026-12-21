@@ -15,6 +15,7 @@ import {
   runs,
 } from '@canonry/canonry-db'
 import { backlinksRoutes, type BacklinksRoutesOptions } from '../src/backlinks.js'
+import { errorResponseFor } from '../src/error-response.js'
 import { BACKLINKS_CHECKS } from '../src/doctor/checks/backlinks.js'
 import type { BacklinkSource, BacklinkSourcesResponseDto } from '@canonry/canonry-contracts'
 import { createOutcomeEmitter, type OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
@@ -29,13 +30,9 @@ function buildApp(overrides: Partial<BacklinksRoutesOptions> = {}) {
   app.decorate('db', db)
   const outcomes: OutcomeTelemetryEvent[] = []
   app.decorate('emitOutcome', createOutcomeEmitter(event => { outcomes.push(event) }))
-  app.setErrorHandler((error, _request, reply) => {
-    const statusCode = (error as { statusCode?: number }).statusCode ?? 500
-    const code = (error as { code?: string }).code
-    if (code) {
-      return reply.status(statusCode).send({ error: { code, message: error.message } })
-    }
-    return reply.status(statusCode).send({ error: { message: error.message } })
+  app.setErrorHandler((error: Error, _request, reply) => {
+    const response = errorResponseFor(error)
+    return reply.status(response.statusCode).send(response.body)
   })
   const defaults: BacklinksRoutesOptions = {
     getBacklinksStatus: () => ({
@@ -60,7 +57,7 @@ function insertProject(db: ReturnType<typeof createClient>, id: string, name: st
   const now = new Date().toISOString()
   db.insert(projects).values({
     id, name, displayName: name, canonicalDomain: domain,
-    country: 'US', language: 'en', providers: '[]',
+    country: 'US', language: 'en', providers: [],
     createdAt: now, updatedAt: now,
   }).run()
 }
@@ -669,7 +666,7 @@ describe('Backlinks routes', () => {
 
       const res = await app.inject({
         method: 'GET',
-        url: '/projects/roots/backlinks/domains?limit=10&excludeCrawlers=1',
+        url: '/projects/roots/backlinks/domains?limit=1.5&offset=1x&excludeCrawlers=1',
       })
       const body = res.json() as {
         total: number

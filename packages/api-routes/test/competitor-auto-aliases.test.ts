@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { useSharedRouteFixture } from './route-fixture.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
@@ -8,11 +8,12 @@ import { auditLog, competitors, marketCompetitorNames, measurementPlans, measure
 import {
   canonicalMeasurementPlanV2Json,
   CitationStates,
+  competitorAutoAliasDetectionDtoSchema,
+  competitorDtoSchema,
   competitorLandscapeResponseSchema,
   measurementPlanV2Schema,
   type AnchoredAnswerSpan,
   type CompetitorAutoAliasDetectionDto,
-  type CompetitorDto,
 } from '@canonry/canonry-contracts'
 import { apiRoutes, createRunCompetitorResolver, readMarketCompetitorNames } from '../src/index.js'
 
@@ -30,8 +31,8 @@ async function startApp(anchors?: (provider: string, rawResponse: string | null)
   app.register(apiRoutes, {
     db,
     skipAuth: true,
-    onCompetitorAliasesChanged: (_id, name) => namesChanged.push(name),
-    onCompetitorAutoAliasRescan: (_id, name) => rescans.push(name),
+    onCompetitorAliasesChanged: (_id: string, name: string) => namesChanged.push(name),
+    onCompetitorAutoAliasRescan: (_id: string, name: string) => rescans.push(name),
     ...(anchors ? { competitorAnswerAnchors: anchors } : {}),
   })
   await app.ready()
@@ -165,12 +166,21 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
     expect(rows.map(row => row.actor)).toEqual(['system'])
     expect(namesChanged).toEqual(['rotorwise'])
 
-    const again = await detect('POST')
+    // A legacy record without lift or casing is valid. A sibling with a
+    // name alone cannot supply counts or timestamps for a stored candidate.
+    db.update(competitors).set({
+      autoAliases: sql`json_insert(json_remove(${competitors.autoAliases}, '$[0].lift', '$[0].nameCasedAnswers'),
+        '$[#]', json('{"name":"Gear Loft","firstSeen":"2026-09-01"}'))`,
+    }).where(eq(competitors.projectId, projectId)).run()
+    const list = await app.inject({ method: 'GET', url: '/api/v1/projects/rotorwise/competitors' })
+    const [listed] = competitorDtoSchema.array().parse(list.json())
+    expect(listed).toMatchObject({ domain: 'spoketuneworks.example', aliases: [], autoAliases: [{ name: 'TuneSpoke' }], blockedAliases: [] })
+
+    const again = competitorAutoAliasDetectionDtoSchema.parse(await detect('POST'))
     expect(again.changed).toBe(false)
+    expect(again.competitors[0]!.candidates.map(candidate => candidate.name)).toEqual(['TuneSpoke'])
     expect(audits(projectId, 'competitors.auto-aliases-updated')).toHaveLength(1)
     expect(namesChanged).toEqual(['rotorwise'])
-    const listed = (await app.inject({ method: 'GET', url: '/api/v1/projects/rotorwise/competitors' })).json() as CompetitorDto[]
-    expect(listed[0]).toMatchObject({ domain: 'spoketuneworks.example', aliases: [], autoAliases: [{ name: 'TuneSpoke' }], blockedAliases: [] })
     // The overview carries the names only, under its own field name.
     const overview = (await app.inject({ method: 'GET', url: '/api/v1/projects/rotorwise/overview' })).json() as { competitors: Record<string, unknown>[] }
     expect(overview.competitors[0]).toMatchObject({ domain: 'spoketuneworks.example', autoAliasNames: ['TuneSpoke'] })
@@ -249,8 +259,8 @@ describe('GET and POST /projects/:name/competitor-auto-aliases', () => {
     app.register(apiRoutes, {
       db,
       skipAuth: true,
-      onCompetitorAliasesChanged: (_id, name) => namesChanged.push(name),
-      runCompetitorAutoAliasPass: async (projectId) => {
+      onCompetitorAliasesChanged: (_id: string, name: string) => namesChanged.push(name),
+      runCompetitorAutoAliasPass: async (projectId: string) => {
         hostCalls.push(projectId)
         const { applyCompetitorAutoAliases } = await import('../src/competitor-auto-aliases.js')
         return applyCompetitorAutoAliases(db, projectId)
@@ -359,8 +369,16 @@ describe('curated identity wins over auto names', () => {
     return projectId
   }
 
+  // Bad array elements in an older row must not hide its valid sibling or
+  // prevent a curated write, block or delete. Inject them as stored JSON.
+  function mixMalformedRecords(projectId: string) {
+    db.update(competitors).set({ autoAliases: sql`json_insert(${competitors.autoAliases}, '$[#]', null, '$[#]', json('{"name":42}'))` })
+      .where(and(eq(competitors.projectId, projectId), eq(competitors.domain, 'spoketuneworks.example'))).run()
+  }
+
   it('drops the auto name when the same competitor curates it, and audits the drop', async () => {
     const projectId = await withAutoTuneSpoke()
+    mixMalformedRecords(projectId)
     const res = await app.inject({ method: 'PUT', url: '/api/v1/projects/rotorwise/competitors/spoketuneworks.example/aliases', payload: { aliases: ['Tune Spoke'] } })
     expect(res.statusCode, res.body).toBe(200)
     expect(res.json()).toMatchObject({ aliases: ['Tune Spoke'], autoAliases: [] })
@@ -393,6 +411,7 @@ describe('curated identity wins over auto names', () => {
   it('records discarded auto and blocked names when a competitor is deleted', async () => {
     const projectId = await withAutoTuneSpoke()
     await block('spoketuneworks.example', ['Spoke Crew'])
+    mixMalformedRecords(projectId)
     const res = await app.inject({ method: 'DELETE', url: '/api/v1/projects/rotorwise/competitors', payload: { competitors: ['spoketuneworks.example'] } })
     expect(res.statusCode).toBe(200)
     expect(JSON.parse(audits(projectId, 'competitors.deleted')[0]!.diff!)).toMatchObject({
@@ -534,6 +553,9 @@ describe('a competitor an Advanced market pins without tracking it project-wide'
     const projectId = await createProject()
     seedMarketSweeps(projectId, seedMarkets(projectId))
     await detect('POST')
+    db.update(marketCompetitorNames).set({
+      autoAliases: sql`json_insert(${marketCompetitorNames.autoAliases}, '$[#]', null, '$[#]', json('{"name":"Gear Loft"}'))`,
+    }).where(eq(marketCompetitorNames.projectId, projectId)).run()
     namesChanged = []
 
     const blocked = await block('spoketuneworks.example', ['TuneSpoke'])

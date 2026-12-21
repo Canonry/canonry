@@ -44,8 +44,9 @@ it('distinguishes throttles, server faults and refusals across Bing HTTP 400 err
     [4, THROTTLE_USER_BODY], [5, THROTTLE_HOST_BODY],
     [7, '{"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}'],
   ])
-  const published = Array.from({ length: 17 }, (_, index) => index)
-  for (const code of [null, ...published, 999]) {
+  // The proof covers numeric classification. Keep the message-based retry
+  // check for real bodies, absent codes and numeric-only errors.
+  for (const code of [null, 0, 1, 2, 4, 5, 7, 999]) {
     const error = new BingApiError(`Bing API error (400): ${code == null ? '' : bodies.get(code) ?? code}`, 400, code)
     const throttle = code === 4 || code === 5
     expect(error, String(code)).toMatchObject({ isThrottle: throttle, isServerFault: code === 1 || code === 2 })

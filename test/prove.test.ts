@@ -17,6 +17,11 @@ export function tone(gained: number, lost: number): string { return gained > los
 export function reached(n: number): boolean { return n >= LIMIT }
 export function calls(n: number): boolean { return helper(n) }
 export function casts(n: number | null): boolean { return (n as number) < 300 }
+export function narrows(s: string): boolean { return (s as 'a' | 'b') === 'a' }
+export function first(n: number): boolean { return second(n) }
+export function second(n: number): boolean { return first(n) }
+export function member(m: string): boolean { return m in ['a', 'b'] }
+export function listed(m: string): boolean { return ['a', 'b'].includes(m) }
 `)
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -46,12 +51,27 @@ it.each([
   ['a cast that hides null', 'casts(n)', ['outcome === (n !== null && n < 300)'], {}, 'Type casts are not supported'],
   ['a contract that names the function', 'reached(n)', ['outcome === reached(n)'], {}, 'The contract uses reached, which is not a parameter'],
   ['a mistyped option', 'reached(n)', ['outcome === (n >= 50)'], { uniqe: 'sign' }, 'Unknown option uniqe'],
+  ['a sign-only contract on a non-comparator', 'tone(gained, lost)', contract, { unique: 'sign' }, "unique: 'sign' is only for a sort comparator"],
+  // JavaScript's `in` tests property keys, so this is always false; the prover reads it as membership.
+  ['`in` on a list', 'member(m)', ['outcome === (m === "a" || m === "b")'], {}, "uses `in`, which tests property keys in JavaScript"],
 ])('refuses %s', async (_case, signature, ensures, options, message) => {
   await expect(translate([entry(signature, ensures, options)])).rejects.toThrow(`${file}#${parseSignature(signature).name}: ${message}`)
 })
 
-it('refuses a registry whose size differs from the reviewed count', () => {
-  expect(countProblem(51, 51)).toBeUndefined()
-  expect(countProblem(50, 51)).toMatch(/^PROOF_COUNT_CHANGED: .* lists 51 proofs, the registry has 50\. Restore the missing proof/)
-  expect(countProblem(52, 51)).toMatch(/^PROOF_COUNT_CHANGED: .* Raise "proofs" to 52\.$/)
+it('reads another proved function only when the contracts do not depend on each other in a circle', async () => {
+  const helper = entry('helper(n)', ['outcome === (n > 1)'])
+  // Controls: a proved helper may be called and named; a cast of a value that cannot be null is kept.
+  await expect(translate([helper, entry('calls(n)', ['outcome === helper(n)']), entry('narrows(s)', ['outcome === (s === "a")'])])).resolves.toContain('function calls(')
+  // Control for the `in` refusal: the same membership written with includes translates.
+  await expect(translate([entry('listed(m)', ['outcome === (m === "a" || m === "b")'])])).resolves.toContain('function listed(')
+  await expect(translate([entry('first(n)', ['outcome === second(n)']), entry('second(n)', ['outcome === first(n)'])]))
+    .rejects.toThrow(`${file}#first: The contracts of first -> second -> first read each other in a circle`)
+  await expect(translate([entry('helper(n)', ['outcome === (n > 1)'], { unique: 'sign' }), entry('calls(n)', ['outcome === helper(n)'])]))
+    .rejects.toThrow(`${file}#calls: The contract uses helper, which is not a parameter`)
+})
+
+it('refuses proof counts that differ from the reviewed budget', () => {
+  expect(countProblem('rules', 307, 307)).toBeUndefined()
+  expect(countProblem('rules', 306, 307)).toMatch(/^PROOF_COUNT_CHANGED: .* lists 307 rules, the proofs have 306\. Restore the missing proof, or lower "rules"/)
+  expect(countProblem('lemmas', 169, 168)).toMatch(/^PROOF_COUNT_CHANGED: .* Raise "lemmas" to 169\.$/)
 })

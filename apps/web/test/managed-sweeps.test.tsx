@@ -2,13 +2,11 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { waitForState } from './wait-for-state.js'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { isDashboardManagedRunKind, isDashboardManagedSweeps } from '../src/api.js'
 import { ManagedSweepStatus, MANAGED_SWEEPS_UNAVAILABLE_COPY, MANAGED_SWEEPS_NEXT_LABEL, MANAGED_SCANS_COPY } from '../src/components/project/ManagedSweepStatus.js'
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
-  delete window.__CANONRY_CONFIG__
 })
 
 const schedule = {
@@ -53,23 +51,6 @@ test.each([
   expect(request).toHaveBeenCalledTimes(1)
   expect(screen.getByRole('status').textContent).toBe(MANAGED_SWEEPS_UNAVAILABLE_COPY)
   expect(container.querySelector('time')).toBeNull()
-})
-
-test('managed sweeps require opt-in and explicit run kinds override the legacy switch', () => {
-  expect(isDashboardManagedSweeps()).toBe(false)
-  window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: false } }
-  expect(isDashboardManagedSweeps()).toBe(false)
-  window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
-  expect(isDashboardManagedSweeps()).toBe(true)
-  expect(isDashboardManagedRunKind('site-audit')).toBe(false)
-  window.__CANONRY_CONFIG__.dashboard!.managedRunKinds = ['site-audit']
-  expect(isDashboardManagedRunKind('site-audit')).toBe(true)
-  expect(isDashboardManagedSweeps()).toBe(false)
-  window.__CANONRY_CONFIG__.dashboard!.managedRunKinds = ['answer-visibility']
-  expect(isDashboardManagedSweeps()).toBe(true)
-  window.__CANONRY_CONFIG__.dashboard!.managedRunKinds = []
-  expect(isDashboardManagedSweeps()).toBe(false)
-  expect(isDashboardManagedRunKind('site-audit')).toBe(false)
 })
 
 test('managed scans read the site-audit schedule and show its actual nextRunAt in UTC', async () => {

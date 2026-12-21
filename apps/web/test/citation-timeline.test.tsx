@@ -65,7 +65,7 @@ test('a mid-history model change never reads as the current run', () => {
       history={[
         { runId: 'run-1', citationState: 'cited', createdAt: '2026-07-20T12:00:00.000Z', model: 'old-model' },
         { runId: 'run-2', citationState: 'cited', createdAt: '2026-07-29T17:23:00.000Z', model: 'new-model' },
-        { runId: 'run-3', citationState: 'cited', createdAt: '2026-07-29T17:39:00.000Z', model: 'new-model' },
+        { runId: 'run-3', location: 'London', citationState: 'cited', createdAt: '2026-07-29T17:39:00.000Z', model: 'local-model' },
         { runId: 'run-4', citationState: 'cited', createdAt: '2026-07-29T17:51:00.000Z', model: 'new-model' },
       ]}
     />,
@@ -78,6 +78,7 @@ test('a mid-history model change never reads as the current run', () => {
   // The model-changed ring stays where the model actually changed...
   expect(dots[1]!.getAttribute('title')).toContain('model changed')
   expect(dots[1]!.className).not.toContain('outline-mono-400')
+  expect(dots[2]!.getAttribute('title')).not.toContain('model changed')
   // ...and the newest run is marked independently of it.
   expect(dots[3]!.getAttribute('title')).toContain('latest run')
   expect(dots[3]!.getAttribute('title')).not.toContain('model changed')
@@ -87,8 +88,10 @@ test('a mid-history model change never reads as the current run', () => {
 test('a run that is both newest and a model change shows both markers', () => {
   const { container } = render(
     <CitationTimeline
+      maxDots={2}
       history={[
         { runId: 'run-1', citationState: 'cited', createdAt: '2026-07-20T12:00:00.000Z', model: 'old-model' },
+        { runId: 'run-1', location: 'Paris', citationState: 'cited', createdAt: '2026-07-20T12:00:00.000Z', model: 'new-model' },
         { runId: 'run-2', citationState: 'cited', createdAt: '2026-07-29T17:23:00.000Z', model: 'new-model' },
       ]}
     />,
@@ -96,6 +99,7 @@ test('a run that is both newest and a model change shows both markers', () => {
 
   const dots = [...container.querySelectorAll('[title]')].filter(el => el.getAttribute('title')?.includes('·'))
   const newest = dots[dots.length - 1]!
+  expect(screen.getByRole('img').getAttribute('aria-label')).toContain('model changed from old-model to new-model')
   expect(newest.getAttribute('title')).toContain('model changed')
   expect(newest.getAttribute('title')).toContain('latest run')
   // Distinct CSS properties, so neither marker suppresses the other.
@@ -133,11 +137,11 @@ function engineRow(provider: string, states: Array<RunHistoryPoint['citationStat
   }
 }
 
-test('a merged run is not measured only when no engine answered with sources', () => {
+test('a pending engine never changes an observed run or turns an unanswered run into a miss', () => {
   const merged = mergeProviderHistories([
     engineRow('local', ['not-measured', 'not-measured', 'not-measured']),
     engineRow('gemini', ['not-cited', 'cited']),
+    engineRow('claude', ['pending', 'pending', 'pending', 'pending']),
   ])
-  // Run 1: Gemini checked and missed; run 2: Gemini cited; run 3: only Local answered.
-  expect(merged.map(point => point.citationState)).toEqual(['not-cited', 'cited', 'not-measured'])
+  expect(merged.map(point => point.citationState)).toEqual(['not-cited', 'cited', 'not-measured', 'pending'])
 })

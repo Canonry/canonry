@@ -85,8 +85,8 @@ final class WindowFilterTest extends TestCase {
         $this->seed();
         $req = new \WP_REST_Request('GET', [
             'limit' => 10,
-            'since' => '2026-05-11T12:00:01.000Z',
-            'until' => '2026-05-11T12:00:04.000Z',
+            'since' => '2026-05-11T14:00:01+02:00',
+            'until' => '2026-05-11T12:00:04Z',
         ], []);
         $resp = \Canonry\TrafficLogger\Rest::handleList($req);
         $body = $resp->get_data();
@@ -96,16 +96,25 @@ final class WindowFilterTest extends TestCase {
         $this->assertSame('/p/1', $body['events'][0]['path']);
         $this->assertSame('/p/2', $body['events'][1]['path']);
         $this->assertSame('/p/3', $body['events'][2]['path']);
+
+        // A fractional boundary just after a stored millisecond excludes it
+        // at the lower end and includes it at the upper end.
+        $fractional = \Canonry\TrafficLogger\Rest::handleList(new \WP_REST_Request('GET', [
+            'since' => '2026-05-11T12:00:01.0001Z',
+            'until' => '2026-05-11T12:00:02.0001Z',
+        ], []));
+        $this->assertSame(['/p/2'], array_column($fractional->get_data()['events'], 'path'));
     }
 
     public function test_invalid_since_returns_400(): void {
         $this->seed();
         $req = new \WP_REST_Request('GET', [
             'limit' => 10,
-            'since' => 'not-a-timestamp',
+            'since' => '2026-02-30T12:00:01Z',
         ], []);
         $result = \Canonry\TrafficLogger\Rest::handleList($req);
         $this->assertTrue($result instanceof \WP_Error);
+        $this->assertSame('invalid_since', $result->get_error_code());
         $this->assertSame(400, $result->get_error_data()['status'] ?? null);
     }
 
@@ -113,10 +122,11 @@ final class WindowFilterTest extends TestCase {
         $this->seed();
         $req = new \WP_REST_Request('GET', [
             'limit' => 10,
-            'until' => 'definitely-not-iso',
+            'until' => 'yesterday',
         ], []);
         $result = \Canonry\TrafficLogger\Rest::handleList($req);
         $this->assertTrue($result instanceof \WP_Error);
+        $this->assertSame('invalid_until', $result->get_error_code());
         $this->assertSame(400, $result->get_error_data()['status'] ?? null);
     }
 

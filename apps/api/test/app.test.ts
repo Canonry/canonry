@@ -6,9 +6,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { getPlatformEnv } from '@canonry/canonry-config'
-import { isSweepProvider, PROVIDER_NAMES } from '@canonry/canonry-contracts'
+import { isSweepProvider, PROVIDER_NAMES, URL_PATH_NORMALIZATION_VERSION } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../../packages/db/test/fixture.js'
-import { createClient, migrate, MIGRATION_VERSIONS, apiKeys, queries, runs } from '@canonry/canonry-db'
+import { createClient, dataRepairCompletions, landingPathRepairNames, migrate, MIGRATION_VERSIONS, apiKeys, queries, runs } from '@canonry/canonry-db'
 
 import { buildApp } from '../src/app.js'
 import { loadApiEnv } from '../src/plugins/env.js'
@@ -94,7 +94,7 @@ function registeredAdapterNames(): string[] {
   })
 }
 
-test('buildApp refuses to start when CANONRY_TRUST_PROXY is not set', () => {
+test('buildApp refuses to start when CANONRY_TRUST_PROXY is not set', async () => {
   // A cloud deployment always sits behind at least one load balancer, so
   // leaving this unset does not mean "no proxy" — it means every caller
   // resolves to the load balancer's own address and every per-caller
@@ -102,7 +102,7 @@ test('buildApp refuses to start when CANONRY_TRUST_PROXY is not set', () => {
   // an explicit operator decision, not a silent default.
   delete process.env.CANONRY_TRUST_PROXY
   const env = getPlatformEnv({})
-  expect(() => buildApp(env)).toThrow(/CANONRY_TRUST_PROXY/)
+  await expect(buildApp(env)).rejects.toThrow(/CANONRY_TRUST_PROXY/)
 })
 
 test('cloud REST host exposes durable redacted runtime logs without weakening access control', async () => {
@@ -117,7 +117,7 @@ test('cloud REST host exposes durable redacted runtime logs without weakening ac
   }).run()
   db.$client.close()
   const env = getPlatformEnv({ DATABASE_URL: dbPath, API_PORT: '3000', GOOGLE_STATE_SECRET: 'test-only-google-state-secret-32b' })
-  const app = buildApp(env)
+  const { app } = await buildApp(env)
   onTestFinished(async () => { await app.close(); fs.rmSync(tmpDir, { recursive: true, force: true }) })
   await app.ready()
   app.log.error({ runId: 'cloud-runtime-fixture', password: 'never-expose-this' }, 'Cloud worker failed')
@@ -139,11 +139,14 @@ test.each(['fresh', 'upgrade'] as const)('cloud boot prepares runtime storage on
     previous.$client.close()
   }
   const env = getPlatformEnv({ DATABASE_URL: dbPath, API_PORT: '3000', GOOGLE_STATE_SECRET: 'test-only-google-state-secret-32b' })
-  const app = buildApp(env)
+  const { app } = await buildApp(env)
   onTestFinished(async () => { await app.close(); fs.rmSync(tmpDir, { recursive: true, force: true }) })
-  await app.ready()
   const verified = createClient(dbPath)
   try {
+    // Repairs must finish before Fastify starts its plugin timeout.
+    const versions = new Map(verified.select().from(dataRepairCompletions).all().map(row => [row.name, row.version]))
+    for (const table of landingPathRepairNames) expect(versions.get(table)).toBe(URL_PATH_NORMALIZATION_VERSION)
+    await app.ready()
     expect(verified.$client.prepare("SELECT name FROM sqlite_master WHERE name = 'runtime_logs'").get()).toEqual({ name: 'runtime_logs' })
     expect(verified.$client.prepare('PRAGMA table_info(audit_log)').all()).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'credential_id' })]))
   } finally { verified.$client.close() }
@@ -165,7 +168,7 @@ test('buildApp registers health and API routes', async () => {
     API_PORT: '3000',
     GOOGLE_STATE_SECRET: 'test-only-google-state-secret-32b',
   })
-  const app = buildApp(env)
+  const { app } = await buildApp(env)
 
   onTestFinished(async () => {
     await app.close()
@@ -244,7 +247,7 @@ test('cloud accepts every registered provider name', async () => {
     createdAt: new Date().toISOString(),
   }).run()
 
-  const app = buildApp(getPlatformEnv({
+  const { app } = await buildApp(getPlatformEnv({
     DATABASE_URL: dbPath,
     API_PORT: '3000',
     GOOGLE_STATE_SECRET: 'test-only-google-state-secret-32b',
@@ -367,7 +370,7 @@ test('a plan-pinned run queued on Cloud freezes the inherited provider model int
     createdAt: new Date().toISOString(),
   }).run()
 
-  const app = buildApp(getPlatformEnv({
+  const { app } = await buildApp(getPlatformEnv({
     DATABASE_URL: dbPath,
     API_PORT: '3000',
     GOOGLE_STATE_SECRET: 'test-only-google-state-secret-32b',

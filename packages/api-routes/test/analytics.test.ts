@@ -2,9 +2,10 @@ import { describe, it, beforeAll, beforeEach, afterAll, expect } from 'vitest'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { createClient, projects, queries, runs, querySnapshots, competitors, domainClassifications } from '@canonry/canonry-db'
-import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
-import { apiRoutes } from '../src/index.js'
+import { createClient, projects, queries, runs, querySnapshots, competitors, domainClassifications, measurementPlanVersions, queryTopicMembers, queryTopics } from '@canonry/canonry-db'
+import { brandMetricsDtoSchema, canonicalMeasurementPlanV2Json, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList, type TimeBucket } from '@canonry/canonry-contracts'
+import { apiRoutes, ensureCurrentQueryBasketRevision } from '../src/index.js'
+import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
 function buildApp() {
   const db = createTestDatabase()
@@ -309,23 +310,32 @@ describe('analytics routes', () => {
         updatedAt: anchorAt.toISOString(),
       }).run()
       const queryId = crypto.randomUUID()
-      db.insert(queries).values({
-        id: queryId,
-        projectId: attributionProjectId,
-        query: 'model attribution query',
-        createdAt: anchorAt.toISOString(),
+      const base = { projectId: attributionProjectId, createdAt: anchorAt.toISOString() }
+      const query = 'homes near harbor'
+      db.insert(queries).values([
+        { ...base, id: queryId, query },
+        { ...base, id: 'branded', query: 'Model Attribution reviews' },
+        { ...base, id: 'other', query: 'best mortgage rates' },
+      ]).run()
+      ensureCurrentQueryBasketRevision(db, attributionProjectId)
+      db.insert(queryTopics).values({ ...base, id: 'loans', name: 'Loans', nameKey: 'loans', updatedAt: base.createdAt }).run()
+      db.insert(queryTopicMembers).values({ ...base, queryKey: 'best mortgage rates', topicId: 'loans' }).run()
+      const plan = measurementPlanV2Fixture()
+      db.insert(measurementPlanVersions).values({
+        ...base, id: 'old-plan', revision: 1, schemaVersion: 2, compiledChecksum: plan.compiledChecksum,
+        canonicalJson: canonicalMeasurementPlanV2Json(plan), checksum: 'c'.repeat(64),
       }).run()
 
       const insertRun = (
         createdAt: string,
         location: string | null,
-        kind: 'answer-visibility' | 'traffic-sync' = 'answer-visibility',
+        options: Pick<typeof runs.$inferInsert, 'kind' | 'queries' | 'measurementPlanVersionId'> = {},
       ) => {
         const id = crypto.randomUUID()
         db.insert(runs).values({
           id,
           projectId: attributionProjectId,
-          kind,
+          ...options,
           status: 'completed',
           trigger: 'manual',
           location,
@@ -336,13 +346,15 @@ describe('analytics routes', () => {
         }).run()
         return id
       }
-      const insertSnapshot = (runId: string, model: string | null) => {
+      const insertSnapshot = (runId: string, model: string | null, trackedId: string | null = queryId) => {
         db.insert(querySnapshots).values({
           id: crypto.randomUUID(),
           runId,
-          queryId,
+          queryId: trackedId,
+          queryText: trackedId === null ? query : null,
           provider: 'claude',
           model,
+          servedModel: model,
           citationState: 'not-cited',
           answerText: '',
           citedDomains: [],
@@ -355,23 +367,36 @@ describe('analytics routes', () => {
         }).run()
       }
 
-      insertSnapshot(insertRun(anchorAt.toISOString(), null), 'claude-opus-5')
+      // The re-added query keeps its old history by text. The other class and
+      // topic in that sweep, a later spot check and a lost manifest stay out.
+      const anchor = insertRun(anchorAt.toISOString(), null)
+      insertSnapshot(anchor, 'claude-opus-5', null)
+      insertSnapshot(anchor, 'other-class', 'branded')
+      insertSnapshot(anchor, 'other-topic', 'other')
+      const beforeWindow = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
+      insertSnapshot(insertRun(beforeWindow(9), null, { queries: [query] }), 'spot-check')
+      insertSnapshot(insertRun(beforeWindow(8), null, { measurementPlanVersionId: 'old-plan' }), 'lost-manifest')
       const mixedFirstRun = insertRun(mixedAt.toISOString(), 'US')
       const mixedSecondRun = insertRun(mixedAt.toISOString(), 'EU')
       insertSnapshot(mixedFirstRun, 'claude-sonnet-5')
       insertSnapshot(mixedSecondRun, null)
       insertSnapshot(insertRun(knownAt.toISOString(), null), 'claude-sonnet-5')
       // Non-answer runs are operational activity, not answer-engine evidence.
-      insertSnapshot(insertRun(now.toISOString(), null, 'traffic-sync'), 'claude-ignored')
+      insertSnapshot(insertRun(now.toISOString(), null, { kind: 'traffic-sync' }), 'claude-ignored')
 
       const res = await app.inject({
         method: 'GET',
-        url: '/api/v1/projects/model-attribution-project/analytics/metrics?window=7d',
+        url: '/api/v1/projects/model-attribution-project/analytics/metrics?window=7d&queryClass=non-brand&topic=Unassigned',
       })
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
 
       expect(body.window).toBe('7d')
+      expect.soft(body.servedModelAttribution.claude.events).toMatchObject([{
+        anchorObservedAt: anchorAt.toISOString(),
+        from: { status: 'known', model: 'claude-opus-5' },
+        to: { status: 'known', model: 'claude-sonnet-5' },
+      }])
       expect(body.modelAttribution.claude.latestObservation).toEqual({
         observedAt: knownAt.toISOString(),
         state: { status: 'known', model: 'claude-sonnet-5' },
@@ -414,7 +439,7 @@ describe('analytics routes', () => {
     const seedServedProject = (
       name: string,
       provider: string,
-      sweeps: ReadonlyArray<{ daysAgo: number; model: string | null; servedModel: string | null }>,
+      sweeps: ReadonlyArray<{ daysAgo: number; provider?: string; model: string | null; servedModel: string | null }>,
     ) => {
       const projectId = crypto.randomUUID()
       const now = new Date()
@@ -431,7 +456,7 @@ describe('analytics routes', () => {
         language: 'en',
         tags: '[]',
         labels: '{}',
-        providers: JSON.stringify([provider]),
+        providers: [...new Set(sweeps.map(sweep => sweep.provider ?? provider))],
         locations: '[]',
         defaultLocation: null,
         configSource: 'api',
@@ -461,7 +486,7 @@ describe('analytics routes', () => {
           id: crypto.randomUUID(),
           runId,
           queryId,
-          provider,
+          provider: sweep.provider ?? provider,
           model: sweep.model,
           servedModel: sweep.servedModel,
           citationState: 'not-cited',
@@ -530,10 +555,14 @@ describe('analytics routes', () => {
       expect(body.modelAttribution.openai.events).toEqual([])
     })
 
-    it('reports a real served swap and the substitution, leaving the configured series silent', async () => {
+    it('reports a served substitution only when the latest observations come from the same sweep', async () => {
       const { at } = seedServedProject('served-swap-project', 'openai', [
         { daysAgo: 6, model: 'gpt-5.6', servedModel: 'gpt-5.6' },
+        { daysAgo: 5, provider: 'gemini', model: 'gemini-2.5-flash', servedModel: 'gemini-2.5-flash' },
         { daysAgo: 2, model: 'gpt-5.6', servedModel: 'gpt-5.6-sol' },
+        { daysAgo: 1, provider: 'gemini', model: 'gemini-2.5-pro', servedModel: null },
+        { daysAgo: 3, provider: '__proto__', model: 'custom-a', servedModel: 'custom-b' },
+        { daysAgo: 4, provider: 'constructor', model: 'custom-c', servedModel: 'custom-c' },
       ])
 
       const body = await metricsFor('served-swap-project', '30d')
@@ -551,6 +580,22 @@ describe('analytics routes', () => {
         observedAt: at(2),
         configured: { status: 'known', model: 'gpt-5.6' },
         served: { status: 'known', model: 'gpt-5.6-sol' },
+      })
+      // Gemini last disclosed a served model before the configuration changed.
+      expect(body.modelAttribution.gemini.latestObservation.observedAt).toBe(at(1))
+      expect(body.servedModelAttribution.gemini.latestObservation.observedAt).toBe(at(5))
+      expect(body.modelServiceMismatch.gemini).toBeUndefined()
+      // Custom provider IDs must neither disappear nor inherit a phantom anchor.
+      const custom = '__proto__'
+      expect(Object.hasOwn(body.byProvider, custom)).toBe(true)
+      const bucket = body.buckets.find((point: TimeBucket) => Object.hasOwn(point.byProvider, custom))
+      expect(bucket.modelEvidenceByProvider[custom]).toEqual({ status: 'known', model: 'custom-a' })
+      expect(body.modelAttribution.constructor.events).toEqual([])
+      expect(body.servedModelAttribution[custom].events).toEqual([])
+      expect(body.modelServiceMismatch[custom]).toEqual({
+        observedAt: at(3),
+        configured: { status: 'known', model: 'custom-a' },
+        served: { status: 'known', model: 'custom-b' },
       })
     })
 
@@ -1715,7 +1760,7 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
     const nonBrandQ = crypto.randomUUID()
     db.insert(queries).values([
       { id: brandedQ, projectId, query: 'harbor homes reviews', createdAt: iso(20) },
-      { id: nonBrandQ, projectId, query: 'apartments near the waterfront', createdAt: iso(20) },
+      { id: nonBrandQ, projectId, query: '__proto__', createdAt: iso(20) },
     ]).run()
     db.insert(runs).values([
       { id: RUN_OLD, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: null, createdAt: iso(10) },
@@ -1787,7 +1832,9 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
 
   it('sums the per-query breakdown over every answer to the query', async () => {
     const { body } = await get()
-    const rows = body.byQuery['apartments near the waterfront'] as Array<{ topDomains: Array<{ domain: string; count: number }> }>
+    const query = '__proto__'
+    expect(Object.hasOwn(body.byQuery, query)).toBe(true)
+    const rows = body.byQuery[query] as Array<{ topDomains: Array<{ domain: string; count: number }> }>
     const listings = rows.flatMap(row => row.topDomains).find(d => d.domain === 'listings.example')
     // gemini and openai both cite it; the last-read answer no longer wins.
     expect(listings?.count).toBe(2)
@@ -2296,7 +2343,10 @@ describe('analytics metrics — model changes we cannot see in the response', ()
       { at: BEFORE_CHANGE, provider: 'openai', model: 'chat-latest', servedModel: 'chat-latest' },
       { at: AFTER_CHANGE, provider: 'openai', model: 'chat-latest', servedModel: 'chat-latest' },
     ])
-    const changes = await pointerChangesFor('pointer-spans-one')
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/pointer-spans-one/analytics/metrics?window=all' })
+    expect(res.statusCode).toBe(200)
+    const body = JSON.parse(res.payload)
+    const changes = body.modelPointerChanges
     expect(Object.keys(changes)).toEqual(['openai'])
     expect(changes.openai!.changeCount).toBe(1)
     expect(changes.openai!.modelIds).toEqual(['chat-latest'])
@@ -2305,14 +2355,8 @@ describe('analytics metrics — model changes we cannot see in the response', ()
     // The wire carries no prose. The sentence a reader sees is built from these
     // fields by `buildModelChangeNotice`, and is pinned in the contracts suite.
     expect(changes.openai!).not.toHaveProperty('summary')
-  })
-
-  it('the served id is identical on both sides, which is why the date has to come from elsewhere', async () => {
-    // Guards the premise: #818 capture cannot detect this. If served capture
-    // ever DID differ across a re-point, this test tells the next maintainer
-    // the disclosure lane may be redundant.
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/pointer-spans-one/analytics/metrics?window=all' })
-    const body = JSON.parse(res.payload)
+    // The provider re-pointed the same ID. The registry is the only source
+    // of a change here, as the sweep evidence in this response attests.
     expect(body.servedModelAttribution.openai.events).toEqual([])
     expect(body.servedModelAttribution.openai.latestObservation.state).toEqual({ status: 'known', model: 'chat-latest' })
     expect(body.modelServiceMismatch).toEqual({})

@@ -8,10 +8,8 @@ import {
   normalizeTemplateAnchorText,
   observeTemplateLinkEdges,
   classifyTemplateLinkEdge,
-  isAnchorLinkRelation,
   isPlacementTemplateDetection,
   isTemplateDetectionApplied,
-  placementLinkDecision,
   createTemplateLinkDetectionTally,
   observeTemplateLinkDetection,
   templateLinkDetection,
@@ -369,7 +367,6 @@ describe('link placement classification', () => {
     // The other 19 rows stay chrome under both rules: nothing is un-hidden that
     // was not really there.
     expect(result.edges.filter((edge) => edge.isTemplate === false)).toHaveLength(1)
-    expect(placementLinkDecision(placement(9, 1, 4))).toBe('content')
   })
 
   it('policy b: an all-navigation link is a template link', () => {
@@ -384,7 +381,6 @@ describe('link placement classification', () => {
     expect(classificationOf(result, 'nav')).toEqual({
       edgeKey: 'nav', isTemplate: true, templateRatio: null, source: 'placement',
     })
-    expect(placementLinkDecision(placement(1, 0, 0))).toBe('navigation')
   })
 
   it('policy c: an all-unknown link falls back to ubiquity, and says so', () => {
@@ -412,10 +408,6 @@ describe('link placement classification', () => {
       edgeKey: 'silent', isTemplate: true, templateRatio: 1, source: 'ubiquity',
     })
     expect(classificationOf(result, 'nav:0')).toMatchObject({ source: 'placement', templateRatio: null })
-    expect(placementLinkDecision(placement(0, 0, 9))).toBeNull()
-    // A link with no placement observation at all takes the same path.
-    expect(placementLinkDecision(null)).toBeNull()
-    expect(placementLinkDecision(undefined)).toBeNull()
   })
 
   it('policy d: navigation plus unknown, with no content, is chrome', () => {
@@ -434,7 +426,6 @@ describe('link placement classification', () => {
       edgeKey: 'mixed', isTemplate: true, templateRatio: null, source: 'placement',
     })
     expect(result.detection).toBe('applied-placement')
-    expect(placementLinkDecision(placement(1, 0, 100))).toBe('navigation')
   })
 
   it('placement has no page floor, because where a link sits is a fact about one page', () => {
@@ -495,21 +486,7 @@ describe('link placement classification', () => {
     expect(templateLinkPlacementAvailable(RULESET)).toBe(true)
   })
 
-  it('reports every rule mix as its own state, and mixes nothing silently', () => {
-    const tally = (usedUbiquityFallback: boolean, leftUnmeasuredAnchor: boolean) =>
-      ({ usedUbiquityFallback, leftUnmeasuredAnchor })
-    const cases: Array<[Parameters<typeof templateLinkDetection>[0], SiteHealthTemplateDetection]> = [
-      [{ placementAvailable: false, ubiquityAvailable: true, tally: tally(true, false) }, 'applied'],
-      [{ placementAvailable: false, ubiquityAvailable: false, tally: tally(false, true) }, 'unavailable-too-few-pages'],
-      [{ placementAvailable: true, ubiquityAvailable: true, tally: tally(false, false) }, 'applied-placement'],
-      [{ placementAvailable: true, ubiquityAvailable: true, tally: tally(true, false) }, 'applied-placement-with-ubiquity'],
-      [{ placementAvailable: true, ubiquityAvailable: false, tally: tally(false, true) }, 'applied-placement-partial'],
-      [{ placementAvailable: true, ubiquityAvailable: false, tally: tally(false, false) }, 'applied-placement'],
-    ]
-    for (const [input, expected] of cases) expect(templateLinkDetection(input)).toBe(expected)
-
-    // Every state the union admits is decided, in both directions, so a new
-    // value cannot slip through as neither applied nor unavailable.
+  it('distinguishes applied and placement detection from unavailable scans', () => {
     const applied: SiteHealthTemplateDetection[] = [
       'applied', 'applied-placement', 'applied-placement-with-ubiquity', 'applied-placement-partial',
     ]
@@ -653,10 +630,6 @@ describe('link placement classification', () => {
       ],
     })
     expect(result.detection).toBe('applied-placement')
-    expect(isAnchorLinkRelation('anchor')).toBe(true)
-    for (const relation of ['redirect', 'canonical', 'link', 'something-new']) {
-      expect(isAnchorLinkRelation(relation)).toBe(false)
-    }
 
     // One real anchor link the DOM was silent about IS enough to flip it.
     const withSilentAnchor = classifyTemplateLinks({

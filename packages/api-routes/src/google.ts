@@ -4,6 +4,7 @@ import { eq, and, desc, sql, inArray } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { gscSearchData, gscUrlInspections, gscCoverageSnapshots, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, readNegativeReviewMaxStars, runs, projects, type DatabaseClient } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   validationError, googleOAuthNotConfigured, integrationNotConnected, notConnectedRefusal, connectSteps, shellQuote, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, providerRateLimited, isRateLimitError, escapeLikePattern, AppError,
   isSitemapOwnedByProperty, normalizeHostname, searchSiteUrl,
@@ -1115,8 +1116,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     // explicit bounds, which the route honours over its own anchor — so the
     // relative window skipped the anchoring entirely, could end a Pacific day
     // in the future, and covered N+1 inclusive dates.
-    const daysParam = request.query.days === undefined ? null : Number(request.query.days)
-    if (daysParam !== null && (!Number.isInteger(daysParam) || daysParam < 1)) {
+    const daysParam = request.query.days === undefined ? null : parseDecimalInteger(request.query.days)
+    if (request.query.days !== undefined && (daysParam === null || daysParam < 1)) {
       throw validationError('"days" must be a positive integer')
     }
     const latestDataDate = readLatestGscDataDate(app.db, project.id)
@@ -1138,8 +1139,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     if (query) conditions.push(sql`${gscSearchData.query} LIKE ${'%' + escapeLikePattern(query) + '%'} ESCAPE '\\'`)
     if (page) conditions.push(sql`${gscSearchData.page} LIKE ${'%' + escapeLikePattern(page) + '%'} ESCAPE '\\'`)
 
-    const limitVal = Math.max(parseInt(limit ?? '500', 10) || 0, 1)
-    const offsetVal = Math.max(parseInt(offset ?? '0', 10) || 0, 0)
+    const limitVal = Math.max(gscPageInteger(limit, 'limit', 500), 1)
+    const offsetVal = Math.max(gscPageInteger(offset, 'offset', 0), 0)
 
     // Every ordering carries `date` as a tiebreaker so a page boundary is
     // stable across calls when the metric ties (it ties constantly: most rows
@@ -1468,7 +1469,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     else if (cutoffDate) conditions.push(sql`${gscSearchData.date} >= ${cutoffDate}`)
     if (endDate) conditions.push(sql`${gscSearchData.date} <= ${endDate}`)
 
-    const limitVal = Math.max(parseInt(limit ?? '50', 10) || 0, 1)
+    const limitVal = Math.max(gscPageInteger(limit, 'limit', 50), 1)
 
     const rows = app.db
       .select({
@@ -1563,8 +1564,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       endDate,
     )
 
-    const limitVal = Math.max(parseInt(limit ?? '500', 10) || 0, 1)
-    const offsetVal = Math.max(parseInt(offset ?? '0', 10) || 0, 0)
+    const limitVal = Math.max(gscPageInteger(limit, 'limit', 500), 1)
+    const offsetVal = Math.max(gscPageInteger(offset, 'offset', 0), 0)
     // Merged, aggregated, ordered and paged in SQLite, so a page reads only its
     // own rows. Ties break on the query by code point, so a page boundary never
     // moves between calls and never depends on the server's locale.
@@ -1678,6 +1679,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     const { url, limit } = request.query
 
+    const pageSize = gscPageInteger(limit, 'limit', 100)
+    if (pageSize < 0) throw validationError('"limit" must be a non-negative integer')
     const conditions = [eq(gscUrlInspections.projectId, project.id)]
     if (url) conditions.push(eq(gscUrlInspections.url, url))
 
@@ -1686,7 +1689,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       .from(gscUrlInspections)
       .where(and(...conditions))
       .orderBy(desc(gscUrlInspections.inspectedAt))
-      .limit(parseInt(limit ?? '100', 10))
+      .limit(pageSize)
       .all()
 
     return rows.map((r) => ({
@@ -1909,8 +1912,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     Querystring: { limit?: string }
   }>('/projects/:name/google/gsc/coverage/history', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const parsed = parseInt(request.query.limit ?? '90', 10)
-    const limit = Number.isNaN(parsed) || parsed <= 0 ? 90 : parsed
+    const parsed = parseDecimalInteger(request.query.limit)
+    const limit = parsed === null || parsed <= 0 ? 90 : parsed
 
     const rows = app.db
       .select()
@@ -2992,6 +2995,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     const { locationName } = request.query
     const negativeOnly = parseReviewNegativeFlag(request.query.negative)
+    if (negativeOnly === null) throw validationError('"negative" must be "true" or "false"')
     const limit = parseReviewLimit(request.query.limit)
     const negativeMaxStars = resolveNegativeReviewMaxStars(readNegativeReviewMaxStars(app.db, project.id))
 
@@ -3135,10 +3139,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 const REVIEW_LIST_DEFAULT_LIMIT = 50
 const REVIEW_LIST_MAX_LIMIT = 500
 
-function parseReviewNegativeFlag(value: string | undefined): boolean {
+function parseReviewNegativeFlag(value: string | undefined): boolean | null {
   if (value === undefined || value === '' || value === 'false' || value === '0') return false
   if (value === 'true' || value === '1') return true
-  throw validationError('"negative" must be "true" or "false"')
+  return null
 }
 
 /**
@@ -3210,10 +3214,22 @@ function reviewIdentity(review: { locationName: string; reviewerName: string | n
   return `${review.locationName}\n${reviewer}\n${Math.floor(created / 1000)}`
 }
 
+/** Large decimal page bounds mean all rows or a page beyond the end. */
+function gscPageInteger(raw: string | undefined, key: 'limit' | 'offset', fallback: number): number {
+  if (raw === undefined) return fallback
+  const parsed = parseDecimalInteger(raw)
+  if (parsed !== null) return parsed
+  // The query totals API accepts bounds even wider than SQLite integers.
+  if (typeof raw === 'string' && /^\+?\d+$/.test(raw.trim())) return Number.MAX_SAFE_INTEGER
+  // Invalid GSC offsets have always selected the first page.
+  if (key === 'offset') return 0
+  throw validationError('"limit" must be an integer')
+}
+
 function parseReviewLimit(value: string | undefined): number {
   if (value === undefined || value === '') return REVIEW_LIST_DEFAULT_LIMIT
-  const parsed = Number(value)
-  if (!Number.isInteger(parsed) || parsed < 1 || parsed > REVIEW_LIST_MAX_LIMIT) {
+  const parsed = parseDecimalInteger(value)
+  if (parsed === null || parsed < 1 || parsed > REVIEW_LIST_MAX_LIMIT) {
     throw validationError(`"limit" must be an integer from 1 to ${REVIEW_LIST_MAX_LIMIT}`)
   }
   return parsed

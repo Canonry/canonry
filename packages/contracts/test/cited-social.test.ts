@@ -3,45 +3,32 @@ import {
   cleanCitedSourceText,
   cleanCitedSourceTitle,
   isWholeSocialPlatformPattern,
-  matchSourceOwner,
   normalizeSourceOwnerPattern,
   parseCitedSocialUrl,
   redditThreadLinkTitle,
   resolveCitedSocialOwner,
-  sourceOwnerPatternCovers,
 } from '../src/cited-social.js'
 
 describe('parseCitedSocialUrl', () => {
-  // Link shapes as engines store them in `cited_urls`.
-  const cases: Array<[string, { platform: string; kind: string; url?: string; community?: string; account?: string; ownerKeys?: string[] }]> = [
+  // URL canonicalization, reserved handles and key spelling as stored.
+  // social-identity proves the path and ownership decisions for all segments.
+  const cases: Array<[string, { platform: string; kind: string; url?: string; community?: string; account?: string; name?: string; ownerKeys?: string[] }]> = [
     ['https://www.reddit.com/r/CampingGear/comments/1abc2d/best_four_season_tent/?utm_source=openai', {
-      platform: 'reddit', kind: 'thread', url: 'https://reddit.com/r/campinggear/comments/1abc2d', community: 'reddit.com/r/campinggear', ownerKeys: ['reddit.com/r/campinggear'],
+      platform: 'reddit', kind: 'thread', url: 'https://reddit.com/r/campinggear/comments/1abc2d', community: 'reddit.com/r/campinggear', name: 'r/campinggear', ownerKeys: ['reddit.com/r/campinggear'],
     }],
-    ['https://www.reddit.com/r/CampingGear/', { platform: 'reddit', kind: 'community', community: 'reddit.com/r/campinggear', ownerKeys: ['reddit.com/r/campinggear'] }],
-    ['https://www.reddit.com/user/TrailJane/comments/9zzz1/my_review/', { platform: 'reddit', kind: 'thread', account: 'reddit.com/user/trailjane', ownerKeys: ['reddit.com/user/trailjane'] }],
     // A video link names no channel; only a lookup can.
     ['https://youtu.be/mxqBK5TdsmA?t=42', { platform: 'youtube', kind: 'video', url: 'https://youtube.com/watch?v=mxqBK5TdsmA', ownerKeys: [] }],
     ['https://www.youtube.com/shorts/mxqBK5TdsmA', { platform: 'youtube', kind: 'video', url: 'https://youtube.com/watch?v=mxqBK5TdsmA', ownerKeys: [] }],
     ['https://www.youtube.com/@NorthwindOutfitters/videos', { platform: 'youtube', kind: 'account', account: 'youtube.com/@northwindoutfitters', ownerKeys: ['youtube.com/@northwindoutfitters'] }],
-    ['https://www.youtube.com/channel/UCabcdefghijklmnopqrstuv?utm_source=openai', { platform: 'youtube', kind: 'account', account: 'youtube.com/channel/ucabcdefghijklmnopqrstuv' }],
-    ['https://www.youtube.com/hashtag/camping', { platform: 'youtube', kind: 'page', ownerKeys: [] }],
-    ['https://www.tiktok.com/@summitgear/video/7301234567890123456', { platform: 'tiktok', kind: 'video', account: 'tiktok.com/@summitgear', ownerKeys: ['tiktok.com/@summitgear'] }],
-    ['https://www.tiktok.com/discover/winter-tents', { platform: 'tiktok', kind: 'page', ownerKeys: [] }],
     // twitter.com and x.com are one account.
-    ['https://twitter.com/SummitGear/status/1790000000000000000', { platform: 'x', kind: 'post', account: 'x.com/summitgear', ownerKeys: ['x.com/summitgear'] }],
+    ['https://twitter.com/SummitGear/status/1790000000000000000', { platform: 'x', kind: 'post', account: 'x.com/summitgear', name: '@SummitGear', ownerKeys: ['x.com/summitgear'] }],
     ['https://x.com/search?q=tents', { platform: 'x', kind: 'page', ownerKeys: [] }],
     ['https://www.threads.net/@summitgear/post/C8abcDEF', { platform: 'threads', kind: 'post', account: 'threads.com/@summitgear' }],
     ['https://www.instagram.com/reel/C8abcDEF123/', { platform: 'instagram', kind: 'video', ownerKeys: [] }],
     ['https://www.instagram.com/northwind.outfitters/', { platform: 'instagram', kind: 'account', account: 'instagram.com/northwind.outfitters' }],
     ['https://www.facebook.com/groups/123456789/posts/987654321/', { platform: 'facebook', kind: 'post', community: 'facebook.com/groups/123456789', ownerKeys: ['facebook.com/groups/123456789'] }],
     ['https://www.facebook.com/SummitGear/videos/winter-setup/1122334455/', { platform: 'facebook', kind: 'video', account: 'facebook.com/summitgear' }],
-    ['https://www.facebook.com/people/Trail-Jane/100012345678901/', { platform: 'facebook', kind: 'account', account: 'facebook.com/people/trail-jane/100012345678901' }],
-    ['https://www.linkedin.com/company/northwind-outfitters', { platform: 'linkedin', kind: 'account', account: 'linkedin.com/company/northwind-outfitters' }],
-    // A post link opens with its author's slug, a company page or a member profile.
-    ['https://www.linkedin.com/posts/northwind-outfitters_winter-camping-activity-7200000000000000000-AbCd', {
-      platform: 'linkedin', kind: 'post', ownerKeys: ['linkedin.com/company/northwind-outfitters', 'linkedin.com/in/northwind-outfitters'],
-    }],
-    ['https://www.linkedin.com/pulse/how-pick-tent-trail-jane', { platform: 'linkedin', kind: 'post', ownerKeys: [] }],
+    ['https://www.facebook.com/SummitGear/constructor/1122334455/', { platform: 'facebook', kind: 'account', account: 'facebook.com/summitgear' }],
     ['https://uk.linkedin.com/in/trail-jane', { platform: 'linkedin', kind: 'account', account: 'linkedin.com/in/trail-jane' }],
     // A platform's other hosts are not profile pages.
     ['https://developers.facebook.com/docs/graph-api', { platform: 'facebook', kind: 'page', ownerKeys: [] }],
@@ -55,24 +42,13 @@ describe('parseCitedSocialUrl', () => {
     if (expected.url !== undefined) expect(ref!.url).toBe(expected.url)
     expect(ref!.community?.key ?? null).toBe(expected.community ?? null)
     expect(ref!.account?.key ?? null).toBe(expected.account ?? null)
+    if (expected.name !== undefined) expect((ref!.community ?? ref!.account)?.name).toBe(expected.name)
     if (expected.ownerKeys !== undefined) expect(ref!.ownerKeys).toEqual(expected.ownerKeys)
   })
 
   it('returns null for a link on any other site, and for a value that is not a link', () => {
-    expect(parseCitedSocialUrl('https://northwind-outfitters.example/tents')).toBeNull()
     expect(parseCitedSocialUrl('https://notreddit.com/r/campinggear')).toBeNull()
     expect(parseCitedSocialUrl('reddit.com/r/campinggear')).toBeNull()
-  })
-
-  // X wraps every outbound link in t.co and LinkedIn in lnkd.in, so a cited
-  // one leads to a page on another site.
-  it.each(['https://t.co/AbCdEf1234', 'https://lnkd.in/gAbCdEfG'])('does not read the outbound short link %s as a post', (link) => {
-    expect(parseCitedSocialUrl(link)).toBeNull()
-  })
-
-  it('names a community and an account the way the platform writes them', () => {
-    expect(parseCitedSocialUrl('https://www.reddit.com/r/CampingGear/comments/1abc2d/x/')!.community).toEqual({ key: 'reddit.com/r/campinggear', name: 'r/campinggear' })
-    expect(parseCitedSocialUrl('https://twitter.com/SummitGear')!.account).toEqual({ key: 'x.com/summitgear', name: '@SummitGear' })
   })
 })
 
@@ -107,42 +83,18 @@ describe('normalizeSourceOwnerPattern', () => {
 })
 
 describe('source owner matching', () => {
-  it.each([
-    ['reddit.com/r/northwind', 'reddit.com/r/northwind', true],
-    ['reddit.com/r/northwind', 'reddit.com/r/northwind/comments/1abc2d', true],
-    // A path boundary, never a name prefix.
-    ['reddit.com/r/northwind', 'reddit.com/r/northwindfans', false],
-    ['x.com/summitgear', 'x.com/summitgear?lang=en', true],
-    // A pattern with a query names one link.
-    ['youtube.com/watch?v=mxqbk5tdsm', 'youtube.com/watch?v=mxqbk5tdsma', false],
-    // Version 7.141.0 stored a one-video pattern all in lowercase: it still covers its video.
-    ['youtube.com/watch?v=mxqbk5tdsma', 'youtube.com/watch?v=mxqBK5TdsmA', true],
-  ])('%s covers %s: %s', (pattern, key, expected) => {
-    expect(sourceOwnerPatternCovers(pattern, key)).toBe(expected)
-  })
-
-  it('picks the longest pattern that covers any key', () => {
-    // One thread in a competitor's community, claimed apart from the community.
-    const rules = [{ pattern: 'reddit.com/r/summitgear' }, { pattern: 'reddit.com/r/summitgear/comments/1abc2d' }, { pattern: 'youtube.com/@northwindoutfitters' }]
-    expect(matchSourceOwner(rules, ['reddit.com/r/summitgear/comments/1abc2d', 'reddit.com/r/summitgear'])?.pattern).toBe('reddit.com/r/summitgear/comments/1abc2d')
-    expect(matchSourceOwner(rules, ['reddit.com/r/summitgear/comments/9zzz1', 'reddit.com/r/summitgear'])?.pattern).toBe('reddit.com/r/summitgear')
-    expect(matchSourceOwner(rules, ['youtube.com/watch?v=mxqbk5tdsma'])).toBeNull()
-  })
-
   const rules = [
     { pattern: 'youtube.com/@northwindoutfitters', owner: 'own' as const },
-    { pattern: 'tiktok.com/@summitgear', owner: 'competitor' as const },
     { pattern: 'linkedin.com/company/northwind-outfitters', owner: 'own' as const },
   ]
 
-  it('places a link by the account or community it names', () => {
-    expect(resolveCitedSocialOwner(parseCitedSocialUrl('https://www.tiktok.com/@summitgear/video/7301234567890123456')!, rules))
-      .toEqual({ owner: 'competitor', rule: rules[1] })
-    expect(resolveCitedSocialOwner(parseCitedSocialUrl('https://www.linkedin.com/posts/northwind-outfitters_winter-activity-72-AbCd')!, rules))
-      .toEqual({ owner: 'own', rule: rules[2] })
-    // The link names its subreddit and no rule covers it: someone else's.
-    expect(resolveCitedSocialOwner(parseCitedSocialUrl('https://www.reddit.com/r/CampingGear/comments/1abc2d/x/')!, rules))
-      .toEqual({ owner: 'other', rule: null })
+  it('matches a company rule to a LinkedIn post with an ambiguous author', () => {
+    const post = parseCitedSocialUrl('https://www.linkedin.com/posts/northwind-outfitters_winter-camping-activity-7200000000000000000-AbCd')!
+    expect(post).toMatchObject({
+      platform: 'linkedin', kind: 'post', account: null, community: null,
+      ownerKeys: ['linkedin.com/company/northwind-outfitters', 'linkedin.com/in/northwind-outfitters'],
+    })
+    expect(resolveCitedSocialOwner(post, rules)).toEqual({ owner: 'own', rule: rules[1] })
   })
 
   it('reads a video as unknown until a lookup names its channel', () => {
@@ -156,7 +108,11 @@ describe('source owner matching', () => {
     // The owner as the API stores it for a pasted link to one video.
     const rule = { pattern: normalizeSourceOwnerPattern('https://youtu.be/mxqBK5TdsmA?t=42')!, owner: 'own' as const }
     expect(rule.pattern).toBe('youtube.com/watch?v=mxqBK5TdsmA')
-    expect(resolveCitedSocialOwner(parseCitedSocialUrl('https://www.youtube.com/watch?v=mxqBK5TdsmA')!, [rule])).toEqual({ owner: 'own', rule })
+    const video = parseCitedSocialUrl('https://www.youtube.com/watch?v=mxqBK5TdsmA')!
+    expect(resolveCitedSocialOwner(video, [rule])).toEqual({ owner: 'own', rule })
+    // A stored 7.141.0 pattern retains its case-insensitive fallback.
+    const legacy = { ...rule, pattern: 'youtube.com/watch?v=mxqbk5tdsma' }
+    expect(resolveCitedSocialOwner(video, [legacy])).toEqual({ owner: 'own', rule: legacy })
     expect(resolveCitedSocialOwner(parseCitedSocialUrl('https://www.youtube.com/watch?v=MXQbk5tDSMa')!, [rule])).toEqual({ owner: 'unknown', rule: null })
   })
 })

@@ -111,7 +111,8 @@ the affected cases when validating a new shared fixture.
 ### Formal verification
 
 A proof checks a business rule for every input, not a few examples.
-`pnpm prove` runs them all in about 3 seconds.
+`pnpm prove` runs them all in about 35 seconds: the rule registry, the models
+below and the Z3 equivalences. `pnpm proof:inventory` lists what is proved.
 
 **When to use one.** Use a proof for a decision in one small function: a
 threshold, label, status, eligibility rule or null case. Use a test or a
@@ -121,11 +122,12 @@ threshold, label, status, eligibility rule or null case. Use a test or a
 
 1. Write down what the business rule says. Do not copy conditions from the
    function, because a copy repeats its mistakes.
-2. Add an entry to [the proof registry](../scripts/proofs/rules.mjs): the file,
+2. Add an entry to [the proof registry](../scripts/proofs/rules.mjs), or the
+   module it imports for that area (`dashboard.mjs`, `http.mjs`, ...): the file,
    the function with its parameters in order, and the postconditions. In these,
    use the parameter names, and `outcome` for the return value. Write cutoffs
    and labels as literals. Cover null inputs and ties.
-3. Raise `proofs` in [test-budget.json](../test-setup/test-budget.json).
+3. Raise `proofs.rules` in [test-budget.json](../test-setup/test-budget.json).
 4. Run `pnpm prove`.
 5. Keep one test of a caller that uses the result. Remove test cases that only
    repeat the rule, and keep cases that also check something else.
@@ -143,9 +145,12 @@ The postconditions must leave one possible answer for every input. With only
 the first line above, a function that swaps "negative" and "neutral" would
 pass, so the runner rejects it.
 
-The runner reads constants from the production file and its
-`@canonry/canonry-contracts` imports. Some functions need an option in a last
-argument:
+The runner reads constants from the production file, its relative imports and
+`@canonry/canonry-contracts`. A contract may name another proved function, such
+as `isRefreshKind(kind)`, because that function is pinned to its own contract.
+Contracts that name each other in a circle, and comparators, are refused. A
+quantifier binds its own variable: `exists(s: string, s in scopes && !(s in held))`.
+Some functions need an option in a last argument:
 
 | Option | Use it for | Example |
 |---|---|---|
@@ -157,14 +162,18 @@ argument:
 
 **Limits**
 
-- Numbers are whole. The prover cannot tell `score >= 70` from `score > 69`.
-  If real values have fractions, keep a test at and just below each cutoff.
-  `NaN`, infinity and overflow also need tests.
+- Dafny treats numbers as whole. The [JavaScript checker](#numbers) rechecks
+  numeric decisions over every finite double, so `score > 69` fails where
+  `score >= 70` is the rule, unless the function is listed as integral there.
+  `NaN`, infinity and overflow need the numeric registry or a test.
 - The function must be a top-level `function` with a return type, no generics
   and no destructured parameters.
-- The body can use `const`, `if`, conditional expressions and comparisons.
-  `switch`, loops, `%`, `throw`, `Number.isFinite`, type casts, reassigned
-  variables and calls to your own functions are not supported.
+- The body can use `const`, `if`, `switch`, conditional expressions,
+  comparisons and calls to other proved functions. Loops, `%`, `throw`,
+  `Number.isFinite`, reassigned variables and casts that could hide `null`
+  (anything but `as const` or a cast of a non-null value) are not supported.
+  Neither is `in`: JavaScript reads `x in list` as a property-key test, which
+  the prover would read as membership. Use `.includes()` or `.has()`.
 - A proof covers the function, not its callers or the stored data.
 
 If a function does not fit, keep ordinary tests. Change it only when the result
@@ -179,20 +188,446 @@ is also clearer production code.
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
 | `cannot be modelled`, `not supported` | Check the limits above. |
+| `the proof model X in <file> does not verify` | A [model](#models-beyond-the-registry) no longer holds for the code it binds. Read its lemma in that file, then the production code its extractor names. |
+| `<file>:<line> no longer matches the production code it reads` | A model's extractor no longer recognises the code. Read that line, then update the code or the model together. The other proofs still run. |
 
 Never loosen a contract or delete a proof to get a passing run.
 
 **When it runs.** `pnpm check` runs the proofs if an uncommitted change touches
-a file with a proved function, `packages/contracts/src` or the proof code.
+any `src/` folder under `packages/` or `apps/`, `plugins/`, the proof code or the
+budget, because models read routes, CLI commands and SQL across the codebase.
 `pnpm verify` and contributor CI always run them. The pre-commit hook does not,
 so run `pnpm prove` at final validation. To see whether a function is proved,
-search for its name in the registry.
+run `pnpm proof:inventory` or search for its name under `scripts/proofs`.
+
+Z3 runs beside LemmaScript and Dafny on hosts with four or more CPUs; smaller
+hosts run them in sequence. Dafny uses at most two workers.
 
 `pnpm install` pins LemmaScript 0.6.23, which translates the production code.
 That translation is trusted. The first run downloads Dafny 4.11.0 with its
 solver, checks its SHA-256 and unpacks it into `node_modules/.cache`. This works
 on macOS arm64/x64, Linux x64 and Windows x64. Elsewhere or offline, set
-`DAFNY_PATH` to an installed Dafny 4.11.0 executable.
+`DAFNY_PATH` to an installed Dafny 4.11.0 executable, and `Z3_PATH` to Z3
+4.14.1 if its `z3/bin` folder lacks the bundled solver.
+
+#### Numbers
+
+Dafny checks mathematical integers, strings, booleans, records, collections and
+optional values. The same extracted bodies with numeric scalar or flat record
+inputs also pass through the [JavaScript checker](../scripts/proofs/ecmascript.mjs).
+It rechecks postconditions over all finite binary64 inputs by default, including
+fractions and both zeros. For explicitly listed integral decisions, inputs are
+integers of magnitude at most 2^49 (2^39 for SERP and 2^46 for Labs cost inputs).
+It proves each reached arithmetic intermediate fits the JS safe-integer range.
+These limits are assumptions on callers. The checker distinguishes omitted
+values from null, respects short-circuit control flow and rejects an unguarded
+numeric operation on a missing value. An integer decision needs an integral
+business domain. Never use that setting to bypass a fractional counterexample.
+
+The [numeric registry](../scripts/proofs/numbers.mjs) checks
+selected production decisions separately with Z3 over every binary64 input,
+including infinities, signed zero and NaN. Division, `Math.round`, conversion
+through `toFixed(6)` and the call to percent-unit wire rounding are arbitrary
+fixed functions of their operands. This checks the guards, operands, scale
+and order of operations. It assumes the same primitive on both sides.
+The wire rounding implementation has its own scale and operation-order check.
+Translation is trusted. Keep executable checks for JS arithmetic outside
+that model, coercion, unsupported types, callers and persisted or transported
+data. Replace equivalent examples once the invariant covers them.
+
+#### Models beyond the registry
+
+A model is a hand-written Dafny lemma or Z3 claim that an extractor binds to
+the production loop, query or call chain. The one-answer check does not apply
+to it. When you add or change a model or its extractor, break the production
+code it binds once on purpose and check that `pnpm prove` fails. The number of
+inductive lemmas is budgeted as `proofs.lemmas` in
+[test-budget.json](../test-setup/test-budget.json).
+
+For GA acquisition the [grouping proof](../scripts/proofs/ga-grouping.dfy)
+checks dimension selection, deduplication, projection, and conservation of
+sessions over every finite filtered input, before paging. It binds the
+selected columns, sum, grouping and tie-breaks to the production query.
+The SQL check keeps repeated keys, fallback paths, filters and pagination.
+It binds the project scope and each query filter to its own column as written.
+The proof assumes SQLite groups equal keys together and sums exactly.
+
+The [alias proofs](../scripts/proofs/alias-conflict.dfy) cover adjacent
+word matching, stored claims, collision handling, first spelling, blocked
+names and curated precedence. [Automatic detection](../scripts/proofs/auto-alias.mjs)
+checks evidence counts, unrounded admission and retention, business and
+place predicates and selection order. Text segmentation, domain extraction,
+affinity, case folding, message formatting and output caps remain runtime
+inputs. [Social attribution](../scripts/proofs/social-identity.dfy) checks
+platform and path selection, account comparisons and precedence of the
+longest matching source. URL parsing, regex matches and the reserved name
+lists are trusted inputs.
+
+The [spot-check proof](../scripts/proofs/plan-identity.dfy) derives v1
+target and query slices from frozen indexes, including shared targets,
+overlapping groups, unknown keys and empty selections. It trusts query
+normalization and the parsed scope. The [competitor landscape proof](../scripts/proofs/landscape.dfy)
+checks evidence counts by snapshot, pinned and observed domains, inherited
+zero rows, withheld shares and percentage operands. Matching, source
+normalization, unique domain inputs and final rounding remain assumptions.
+
+For [traffic rollups](../scripts/proofs/traffic-rollup.mjs) the solver
+checks merge precedence, paid attribution and hourly counter updates for
+each session. Classification, session identity, time windows and database
+writes need runtime checks.
+
+The [input language check](../scripts/proofs/language.mjs) compares minimal
+automata for whole-string validators and their specified formats. For
+example, it enumerates legal clock fields and calendar months independently
+of the production patterns. A mismatch reports a string accepted by only one
+side. It checks the regex and declared string length bounds on the named
+Zod fields. Optionality, preprocessing, cross-field rules and the engines
+that execute the regexes remain runtime assumptions.
+
+For [numeric CLI inputs](../scripts/proofs/cli-numbers.mjs) the language
+check covers signed integers, unsigned paging flags and decimal discovery
+thresholds. Z3 checks the resulting limit, offset, positive integer and
+threshold decisions, including out-of-range binary64 values. It takes the
+option reader, whitespace trimming, numeric conversion, safe integer
+predicate and Zod execution as given. The [integer parameter model](../scripts/proofs/integer-params.mjs)
+checks the actual preprocessing step, defaults and numeric bounds of shared
+paging, reporting and revision fields. Keep dispatch and I/O checks.
+
+The [cron grammar](../scripts/proofs/cron.mjs) checks each field's legal
+values, ranges, steps and modifiers. Scheduler feasibility and state
+changes need runtime checks. Calendar proofs cover inclusive counts on day
+indices and shifted dates bounded by years 0000 and 9999. The
+[Amplitude partition](../scripts/proofs/amplitude.dfy) covers every
+requested day exactly once. Date parsing, UTC conversion and label
+formatting are runtime assumptions.
+
+The [CLI resolver](../scripts/proofs/cli-match.dfy) selects the longest
+registered prefix, taking the first entry on a tie. The [registration
+check](../packages/canonry/test/helpers/cli-registration.ts) resolves each
+shipped command, checks literal option reads on its input against the
+parser's scalar, array and boolean types, and compares recognized
+unconditional refusals with every usage form. The latter follows four
+calls and cannot infer schema checks or arbitrary dynamic flag names.
+The [Unicode model](../scripts/proofs/alias-unicode.dfy) checks character
+subsequences and the abbreviation fallback after earlier affinity rules.
+
+The [route check](../scripts/proofs/route-params.mjs) binds documented
+operations to server path-parameter reads. It checks the names read when
+a handler runs. HTTP registration, reachability and subsequent use remain
+runtime boundaries, so a check that a row read by id belongs to the project
+needs a route test with the exact refusal code and a control. The [web cache checks](../scripts/proofs/web-keys.mjs)
+compare the dashboard predicates with the GET catalog over project and
+profile scope cases. They also check that project detail keys name the
+project id second, and request closures. Refetch timing and mounted subscriptions still need UI checks.
+
+The [ownership proofs](../scripts/proofs/url-ownership.dfy) check raw
+domain and page comparisons in reports, measurement, attribution and
+integrations. A subdomain must end on a dot boundary and a descendant
+path must start on a slash boundary. The numeric sitemap comparison
+requires two resolved hosts. The proofs start after URL parsing, host
+normalization and operand selection and cover the named comparisons only.
+
+The [landing repair proof](../scripts/proofs/landing-repair.dfy) checks
+table and project scope, page progress within an ordered snapshot, guarded
+writes, accounting, conflict handling and version ordering across restarts.
+It assumes deterministic normalization, exact counters and SQLite query,
+transaction and persistence semantics. Concurrent ordinary writes and
+older binaries unaware of repair versions fall outside that protocol.
+
+The [query projection](../scripts/proofs/url-query.dfy) proves that both URL
+policies preserve the count and relative order of retained pairs for each
+key. Landing queries also sort by raw key. A second projection is a no-op.
+The extractor checks the actual tracking vocabulary, flags, slicing and
+encoding against these rules. URL parsing, percent decoding, case folding,
+slug cleanup and the stable sort primitive rely on the runtime. Stored-path
+version vectors and database repair checks cover those boundaries.
+
+The [history lemmas](../scripts/proofs/aggregation.dfy) use induction over
+arbitrary sequences of normalized answers and runs, including empty sequences,
+duplicates, missing measurements and unrelated queries. They connect production
+loops to citation rollups, coverage, competitor-only gaps and consecutive
+misses. For a positive integer gap threshold the published streak matches
+the trailing measured misses for each nonempty query, including when
+other queries fill an otherwise missing run. The citation fold distinguishes an empty input from an unmeasured
+one and proves that any hit wins, followed by a measured miss, for every
+finite ordering. The lemmas assume typed observations, standard maps, correct grouping and
+one visit per row. The reductions check distinct key counts, empty and
+unmeasured states, and the operands supplied to percentage and display
+functions. Rounding, formatting, source unions and ordering before grouping
+remain outside this proof.
+
+For visibility scores and gaps the same model verifies provider counts,
+partial-coverage warnings, tone and delta selection. Keep the wire-format
+and singular/plural text checks at the publication boundary.
+
+The [transition proofs](../scripts/proofs/transitions.dfy) fold every prior
+answer at both query and provider granularity. They check each current row's
+gain, loss, first citation, pickup, last URL and deduplication update. Location
+must match at both run and snapshot level. A citation moving between
+applied locations in one run stays present. Project insights report each change
+once per query and provider. These keys do not identify plan market memberships.
+Keys assume standard JSON tuple encoding. The regression fixture exercises real strings containing colons.
+
+The [competitor proofs](../scripts/proofs/rivals.dfy) require a tracked rival,
+an observed query at the same location on both sides, and source evidence
+on only one side. A prior rival citation at any applied location vetoes a gain.
+Each query and rival appear once across all matching locations within a run, in either
+direction. JS insertion order stays a runtime check.
+
+The [movement proofs](../scripts/proofs/movement.dfy) compare the gained
+and lost query sets with the measured intersection, including changed baskets
+and missing labels. A first sweep has no losses. Mention movement can include
+sourceless answers. Native sorting and route selection stay in runtime checks.
+
+The [content scorer](../scripts/proofs/content.mjs) checks the arithmetic
+and action weights, the attribution of demand, and each driver. The caller
+check starts at the resolved page and competitor lists. It distinguishes
+cited domains from the additional mention-only domains and rejects ranks
+without GSC data. It assumes standard set membership and fixed functions
+for logarithms, division, rounding and formatting. Route tests cover evidence
+selection and examples retain the native logarithm and percent output.
+
+The [health proofs](../scripts/proofs/health.dfy) partition answers by provider,
+compare the measured and total populations, and check the final two rates
+used for each trend. They check division and subtraction operands and order.
+The wire test covers JSON keys and the displayed percentages.
+
+The [query and run proofs](../scripts/proofs/metrics.dfy) count distinct
+queries, keep branded, non-brand and unclassified populations separate, and
+check both denominators. A query's classification must stay fixed for a read.
+The [timeline](../scripts/proofs/location-history.dfy) and
+[model history](../scripts/proofs/model-history.dfy) proofs compare each
+point with a backwards scan of the same location. Missing models interrupt
+comparison. The literal model name `unknown` is an ordinary name.
+[Streaks](../scripts/proofs/streak.dfy) count the maximal matching suffix
+of the selected series. [Sweep ordering](../scripts/proofs/sweep-order.mjs)
+checks both window queries and the comparator that places late fills back
+in their original sweep, and binds their filter to this project's non-probe
+visibility runs. It assumes canonical UTC stamps and standard SQLite
+ordering. Keep route and dashboard coverage for selection, merging and the
+displayed precision.
+
+The [Mention Share proofs](../scripts/proofs/mention.dfy) partition answers
+by query class, count each named subject once per answer, and check headline
+and ranking denominators. They assume distinct tracked domains, exact counts
+within the JS safe integer range and an observed match set per answer.
+The actual prose matcher, native tie sorting and display text have runtime checks.
+
+The [provider proofs](../scripts/proofs/provider-totals.dfy) count measured
+answers per provider and model for the headline and distinct measured queries
+per run for the trend. For a selected history, absence gives a zero point
+and unmeasured answers alone give a null point. Native sorting, truncation
+and percentage rounding are covered in JavaScript.
+
+The [measurement proofs](../scripts/proofs/slots.dfy) check slot identity
+after normalization. For any valid manifest and any sequence of snapshot
+keys, recorded and missing slots partition the manifest. A complete planned
+run has exactly one row per expected key. A duplicate, unexpected key or
+unbound row disqualifies it even if every expected key is present.
+The [plan presence check](../scripts/proofs/plan-presence.mjs) compares the SQL
+predicate with the runner's first branches. Only a run with both fields null
+can use the live query set. One field alone fails before the manifest parser.
+These checks trust SQL null preservation, standard string normalization,
+JSON tuples and Map/Set semantics. SQLite reads, damaged manifests and fill jobs keep runtime tests.
+
+The [batch dispatch checks](../scripts/proofs/dispatch.mjs) project the
+normalized roster onto any one provider. They verify explicit mode and
+scheduled preferences, run-level refusal priority, availability and the
+requirement for a nonempty group of slots with a frozen model on every slot.
+They assume standard string, array and Set behavior. Keep the queue checks
+for actual admission, persisted modes and provider calls.
+
+The [provider lookup check](../scripts/proofs/dictionary.mjs) distinguishes
+stored values from inherited properties and absent records. It covers
+display names, model notices and location handling. It assumes stable data
+properties and ordinary JS built-ins. Check the actual catalog values and
+JSON round trips at runtime.
+
+The [model evidence proofs](../scripts/proofs/model-evidence.dfy) check
+known, missing and mixed observations, equality and monthly continuity. IDs
+have ranks in default JavaScript string order after trimming. The
+[attribution proof](../scripts/proofs/attribution.dfy) starts with grouped,
+ordered sweeps. It checks which provider observations to compare, the first
+transition from an anchor, the latest state, the exact retained suffix of
+changes and the full count. It takes classification, equality and bucket
+assignment as inputs. [Substitution checks](../scripts/proofs/model-mismatch.mjs)
+require both observations to be known and from the same sweep. They check
+the month and day bounds after a native suffix match. Route checks still
+cover grouping, query scope, stored timestamps and raw served IDs.
+
+The [model key checks](../scripts/proofs/model-key.mjs) follow the provider
+and nullable model into scores, trends and timeline groups. They check the
+legacy label owner and collision fallback, assuming standard JSON tuple
+serialization, URI encoding and nonempty groups. The [ordering checks](../scripts/proofs/order.mjs)
+compare SEO sort callbacks to independent ordered field lists. They use
+finite numbers, UTF-16 ordering and separate order ranks for lowercased
+text. Market observations must have a rank exactly for ranked outcomes.
+
+The [sort laws](../scripts/proofs/lexical.dfy) also cover mirrored field
+comparisons across packages. The checker extracts the keys from each
+callback and proves its sign agrees with lexicographic order. Equal keys
+compare equal, swapping operands reverses the sign and ties are transitive.
+This assumes finite numeric keys, stable projections and a fixed ordering
+for the active locale. Check the choice of keys and their directions against
+the business rule separately. The JSON inventory shows each extracted order.
+
+The [array proofs](../scripts/proofs/array-folds.dfy) assume dense arrays,
+stable records and ordinary JS built-ins. [Count predicates](../scripts/proofs/count-sites.mjs)
+are checked over partitions of their typed inputs. Each matching position
+contributes once, even for duplicate values. [Sum checks](../scripts/proofs/sum-sites.mjs)
+bind the named population, metric projection, fallback and operand order to
+the source. Each reduction keeps the original left-to-right order. Z3 checks
+binary64 representability for safe integer addition. Exact mathematical totals
+require safe integer inputs and **every** prefix sum to stay safe. Fractional
+totals retain JS rounding. Test the actual selection of rows, missing data
+and publication of results at their owners.
+
+The [index contracts](../scripts/proofs/index-contracts.mjs) bind the source,
+key and projected field to each named lookup, count or ordered list.
+[The proof](../scripts/proofs/indexes.dfy) establishes membership, distinct
+cardinality, first appearance order and the last value for duplicate keys
+under JS `SameValueZero` equality. It does not establish that a source has
+unique keys or that a last-write policy suits every report.
+
+The [response size check](../scripts/proofs/stream-size.mjs) counts bytes in
+chunks returned by the JSON and event stream readers, including framing and
+partial UTF-8 data on interrupted streams. The read limit is 8 MiB. Raw data
+over 1 MiB gets a marker with the byte count. These bounds apply to received
+payloads. The stored JSON can have a different encoded size. Retry, decoding,
+provider behavior and storage still need runtime coverage.
+
+The [dashboard proofs](../scripts/proofs/dom.mjs) follow the rendered JSX
+disabled conditions through account and API-key permissions, the shared
+write button and the native button. [Configuration checks](../scripts/proofs/dashboard-mode.mjs)
+cover optional browser settings, viewer capabilities, managed runs and embed
+mode. Unexpanded inputs are independent observations at render time. Native browser
+behavior, click handlers, re-render timing and server authorization remain
+separate concerns.
+
+The [contract checks](../scripts/proofs/domains.mjs) compare selected Zod
+string vocabularies, constant maps, defaults, subsets and discriminator
+partitions. They assume Zod's literal and enum membership semantics. They
+do not establish acceptance of a whole payload.
+
+The [checked-answer proofs](../scripts/proofs/contracts-extra.mjs) cover
+integer validation, the exclusion fold, zero denominators and which counts
+are divided. Arithmetic assumes array-sized populations. Native division and
+serialization have separate runtime checks. The [dashboard scope proofs](../scripts/proofs/web-extra.mjs)
+check tab access, tracking scope, filter updates and which fields reach
+visibility and sentiment queries for ordinary data records and dense arrays.
+
+The [HTTP catalog check](../scripts/proofs/catalog.mjs) enumerates every
+OpenAPI operation, checks its SDK method and route template (excluding event
+streams), and verifies that overlapping templates agree on access. It assumes
+a parameter occupies exactly one nonempty segment. The [client check](../scripts/proofs/client.mjs)
+follows positional arguments into the primary SDK callback. The
+[input checks](../scripts/proofs/client-inputs.mjs) also follow body, query
+and header bindings, including optional fields and their guards. The
+[dashboard checks](../scripts/proofs/web-client.mjs) bind `invokeWeb`
+callers to HTTP operations, URL parameters and selected payload fields.
+They assume ordinary typed data and successful parsing. The [MCP check](../scripts/proofs/mcp.mjs)
+links direct calls to those methods, the declared operations and the input
+fields for project and resource IDs. It checks the visibility preflight
+separately and verifies that deprecated aliases reuse their canonical handler.
+This is a finite check of the actual dispatch sites, given ordinary typed
+inputs. It trusts the GTM normalizers and the resolved notification row.
+Keep runtime checks for indirect protocols, defaults, payloads, errors,
+fallbacks, reachability, URL encoding, server registration and transport.
+
+The [generated helper checks](../scripts/proofs/sdk-cache.mjs) follow cache
+keys and dispatch from React Query into each SDK operation. A URL filter
+named `page` must survive pagination. They assume plain options and a nonempty
+override URL when supplied. Cache hashing, session boundaries and network
+behavior still require runtime checks.
+
+The SQL gate checks the predicates emitted by Drizzle. It asks Z3 for any
+row on which the query and the contract disagree. AI and social arrivals
+exclude redirect hops and asset paths. The underscore in `/_next/static/`
+is literal. The proof covers arbitrary integer statuses and ASCII-folded
+paths without embedded NUL, assuming non-null schema columns and SQLite's
+default `LIKE` semantics. For traffic path filters the gate checks the SQL
+and bindings emitted for the root and a representative page with and without
+a trailing slash. It proves the resulting prefix law over arbitrary byte
+sequences after normalization. SQLite slices the stored bytes, preserving
+supplementary characters and embedded NUL.
+The gate also checks probe and spot-check exclusion, site audit scope
+and status, and case-folded crawler domain exclusions on the emitted queries.
+For each ordered pair of traffic tables it checks the generated cursor
+predicate against the read order for every combination of key comparisons.
+The keys must be non-null and unique per project. This assumes well-typed
+cursor values and SQLite ordering. Unsupported SQL or an inconclusive solver
+fails the gate. The [database rules](../scripts/proofs/database-sql.mjs) also
+check job settlement, write guards, retry eligibility and cursor advances by
+translating the supported query fragments into predicates over typed values.
+The route tests still check persistence and aggregation in SQLite.
+
+The [schema check](../scripts/proofs/relations.mjs) enumerates Drizzle tables,
+unique targets and foreign keys, then follows required links to a project
+for every non-null `project_id` except the runtime log correlation label.
+It checks declared types and nullability. It cannot prove that unrelated
+links agree on project identity or that historical rows are well formed.
+The migration test compares actual key tuples, update and delete actions,
+unique index predicates and required project links. It checks foreign-key
+enforcement on the migrated connection. Other connections and pre-existing
+rows require separate checks.
+
+[Search Console checks](../scripts/proofs/api-windows.mjs) follow the emitted
+queries for query-day selection, legacy fallback, aggregation operands,
+ordering and page boundaries. They assume canonical dates, SQLite binary
+order and integer pagination. SQL rounding, returned rows and response
+mapping stay covered by stored-data checks.
+
+The [error contracts](../scripts/proofs/error-contract.mjs) follow parameters
+through error factories, constructors and JSON envelopes. They check message
+inputs and detail precedence, treating wording and remediation helpers as
+opaque. The [HTTP classifier](../scripts/proofs/error-response.mjs) checks
+local limits, upstream throttling, unexpected error masking and the reply
+for integer statuses or absent fields. It takes the provider marker as input.
+[CLI checks](../scripts/proofs/cli-exits.mjs) bind HTTP status to the retry
+decision for JSON, streams, exports and local errors. They also verify the
+404/405 fallback and prove batch severity for any finite failure list.
+[MCP result checks](../scripts/proofs/mcp-results.mjs) follow successful
+and rejected calls to structured output and the corresponding text payload.
+The [dashboard decoder](../scripts/proofs/web-errors.mjs) checks which
+message, code and details survive a failed request. The [record
+proof](../scripts/proofs/dictionary.mjs) distinguishes arrays, null and
+non-objects from records including error instances.
+These checks assume ordinary JSON data, valid Zod issues, unmodified classes
+and built-ins. Exercise provider detection, fetch, headers, command dispatch
+and serialization at runtime.
+
+The [transaction check](../scripts/proofs/transactions.mjs) follows direct
+SQLite calls and their callback arguments. It checks for suspension,
+deferred work, promises and escaped handles in the supported call shapes.
+It trusts static types, synchronous helpers and plain row data. Indirect
+dispatch, helper side effects, persistence and rollback still need runtime
+coverage.
+
+The [WordPress checks](../scripts/proofs/wordpress.mjs) parse the plugin with
+`php-parser` and follow the inputs to its SQL, row projection and cursor.
+They verify all eight combinations of cursor and date bounds, including tied
+timestamps, and check rounding on the UTC millisecond grid, lookahead,
+the last emitted key, recording eligibility, retention and strict pruning.
+They assume successful PHP conversions, date parsing, a stable ordered
+snapshot, canonical stored timestamps, representable IDs and the documented
+WordPress database operations. The PHP job covers the runtime boundaries.
+The local proof command needs no PHP interpreter.
+For the pull client, [decimal proofs](../scripts/proofs/wordpress-window.dfy)
+show that trimming fractional zeros preserves the exact instant, compare
+arbitrary-length digit sequences and check both bounds against the stored
+millisecond grid. They start after parsing the UTC floor and fraction.
+
+#### Finding proofs
+
+Use `pnpm proof:inventory` to find gaps by package. Run
+`pnpm --silent proof:inventory --json` for file, line, name, model and numeric bounds. This
+counts registered JS/TS function bodies once each, including private decisions,
+and lists unregistered bodies including methods, callbacks and generated code
+under app and package `src`, `bin` and `plugin` directories. PHP is listed
+separately under `php` with method, function and closure counts. A registered function has specific obligations, with no implication
+for other behavior, its callers or I/O. SQL predicate proofs do not mark a
+whole containing function as covered. The inventory extracts the bindings
+without running the solvers.
 
 ## Test Runner
 
@@ -355,7 +790,7 @@ Include the tested SHA, exact commands, test totals, and results before submissi
 Failed or unrun required checks block submission without an explicit maintainer exception.
 Docs/comment-only and configuration changes use the applicable checks under [Before Merging](#before-merging).
 
-`pnpm verify` includes generated-file drift, workspace tests, typechecks, proofs and lint. It reports elapsed seconds per command. With at least eight available CPUs and 24 GiB of memory, drift checks run alongside the workspace typecheck, followed by the source typecheck alongside lint and proofs. Smaller machines run the checks serially. Vitest starts only after all six checks pass.
+`pnpm verify` includes generated-file drift, workspace tests, typechecks, proofs and lint. It reports elapsed seconds per command. With at least eight available CPUs and 24 GiB of memory, lint starts alongside the typechecks and drift checks. The two typechecks run in sequence. Proofs start when both drift checks pass. Smaller machines run the checks serially. Vitest starts only after all six checks pass.
 Contributor CI also checks that each package has an `AGENTS.md` with `bash scripts/check-docs.sh`.
 It stops at the first failure. Report only checks that actually ran.
 For owner (`arberx`) changes, `pnpm verify` remains optional locally, not a per-commit or per-push requirement.

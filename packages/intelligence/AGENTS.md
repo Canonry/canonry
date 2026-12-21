@@ -9,8 +9,7 @@ Pure analysis library for computing intelligence insights from run data. Takes r
 | File | Role |
 |------|------|
 | `src/analyzer.ts` | `analyzeRuns()` — main entry point, orchestrates all analysis |
-| `src/regressions.ts` | Detects queries that lost citation between runs |
-| `src/gains.ts` | Detects queries that gained citation between runs |
+| `src/citation-changes.ts` | Shares one measured baseline across gains, regressions, first citations and pickups |
 | `src/health.ts` | Computes overall and per-provider citation health metrics |
 | `src/causes.ts` | Root cause analysis for regressions (competitor displacement, etc.) |
 | `src/insights.ts` | Transforms raw analysis into user-facing insight objects |

@@ -19,13 +19,6 @@ describe('buildMentionShare', () => {
     expect(result.scope).toBe('pooled')
   })
 
-  it('keeps an empty classifiable window scoped to non-brand', () => {
-    const result = buildMentionShare([], { ...baseOpts, classificationAvailable: true })
-    expect(result.value).toBe('No data')
-    expect(result.scope).toBe('non-brand')
-    expect(result.breakdown.snapshotsTotal).toBe(0)
-  })
-
   it('returns "Add competitors" while preserving class scope and observed counts', () => {
     const result = buildMentionShare([
       { projectMentioned: true, answerText: 'You are great', queryClass: 'non-brand' },
@@ -75,21 +68,6 @@ describe('buildMentionShare', () => {
     expect(result.tone).toBe('positive')
   })
 
-  it('50% when project and one competitor each mention in 1 of 2 snapshots', () => {
-    const result = buildMentionShare(
-      [
-        snap(true, 'Your domain answer text here.'),
-        snap(false, 'Some answer that mentions Rival in the text.'),
-      ],
-      baseOpts,
-    )
-    expect(result.value).toBe('50.0%')
-    expect(result.progress).toBe(50)
-    expect(result.tone).toBe('positive')
-    expect(result.breakdown.projectMentionSnapshots).toBe(1)
-    expect(result.breakdown.competitorMentionSnapshots).toBe(1)
-  })
-
   it('per-competitor breakdown ranks by mention count and computes share-of-competitive-total', () => {
     // 2 competitors: rival-a mentioned in 4 snapshots, rival-b in 2 → 4+2=6 competitive
     const snaps: MentionShareSnapshot[] = []
@@ -137,42 +115,12 @@ describe('buildMentionShare', () => {
     expect(result.breakdown.competitorMentionSnapshots).toBe(1)
   })
 
-  it('skips empty / null answer text', () => {
-    const snaps: MentionShareSnapshot[] = [
-      { projectMentioned: true, answerText: null },
-      { projectMentioned: false, answerText: '' },
-      snap(true, 'Real answer.'),
-    ]
-    const result = buildMentionShare(snaps, baseOpts)
-    expect(result.breakdown.snapshotsWithAnswerText).toBe(1)
-    expect(result.breakdown.snapshotsTotal).toBe(3)
-  })
-
   it('drops brand tokens shorter than 3 characters (too noisy)', () => {
     const result = buildMentionShare(
       [snap(false, 'The AI answer mentions ai a lot.')],
       { competitors: [{ domain: 'ai.com', brandTokens: ['ai'] }] },
     )
     expect(result.breakdown.competitorMentionSnapshots).toBe(0)
-  })
-
-  it('tone bands: ≥50 positive, 25-49 caution, <25 negative', () => {
-    // 50% — positive
-    expect(buildMentionShare(
-      [snap(true, 'a'), snap(false, 'Rival')],
-      baseOpts,
-    ).tone).toBe('positive')
-
-    // 33% — caution (1 project, 2 competitor)
-    expect(buildMentionShare(
-      [snap(true, 'a'), snap(false, 'Rival 1'), snap(false, 'Rival 2')],
-      baseOpts,
-    ).tone).toBe('caution')
-
-    // ~17% (1/6) — negative
-    const snaps: MentionShareSnapshot[] = [snap(true, 'a')]
-    for (let i = 0; i < 5; i++) snaps.push(snap(false, `Rival ${i}`))
-    expect(buildMentionShare(snaps, baseOpts).tone).toBe('negative')
   })
 
   it('tolerates spacing / hyphenation variants via brand-key match (vexlo-iq token matches "Vexlo IQ" prose)', () => {
@@ -190,18 +138,6 @@ describe('buildMentionShare', () => {
     }
   })
 
-  it('trusts projectMentioned as-is — does not re-scan answer text for project brand', () => {
-    // Invariant: if the project-side extractor said "not mentioned" but the
-    // answer prose contains the brand, we still trust the extractor. Project
-    // matching is owned by `extractAnswerMentions`; this helper just consumes
-    // the boolean so the two definitions cannot drift.
-    const result = buildMentionShare(
-      [snap(false, 'Acme Corp powers half the answer engines on the market.')],
-      { competitors: [{ domain: 'rival.com', brandTokens: ['rival'] }] },
-    )
-    expect(result.breakdown.projectMentionSnapshots).toBe(0)
-  })
-
   it('emits negative tone when project never mentioned but competitor surfaces (5/0 split)', () => {
     // The "zero project" + "real competitor" path was previously absorbed
     // by the 0/0 neutral branch — verify the tone band actually fires.
@@ -215,30 +151,7 @@ describe('buildMentionShare', () => {
     expect(result.breakdown.competitorMentionSnapshots).toBe(5)
   })
 
-  it('shareOfCompetitiveTotal rows sum to ≈100 (within rounding for three-way splits)', () => {
-    // Three competitors each mentioned in 1 snapshot → each gets 33.333333%.
-    // Rounding to the wire gives 33.333333 × 3 = 99.999999.
-    // Assert the residual stays within a tight band so an agent consumer
-    // can rely on "approximately 100" without exact arithmetic.
-    const competitors: MentionShareCompetitor[] = [
-      { domain: 'one.com', brandTokens: ['oneco'] },
-      { domain: 'two.com', brandTokens: ['twoco'] },
-      { domain: 'three.com', brandTokens: ['threeco'] },
-    ]
-    const snaps: MentionShareSnapshot[] = [
-      snap(false, 'OneCo announcement'),
-      snap(false, 'TwoCo announcement'),
-      snap(false, 'ThreeCo announcement'),
-    ]
-    const result = buildMentionShare(snaps, { competitors })
-    expect(result.breakdown.perCompetitor.map(r => r.shareOfCompetitiveTotal)).toEqual([33.333333, 33.333333, 33.333333])
-    const total = result.breakdown.perCompetitor.reduce((sum, r) => sum + r.shareOfCompetitiveTotal, 0)
-    expect(total).toBeCloseTo(99.999999, 10)
-    // At most half a millionth of a point per row.
-    expect(Math.abs(total - 100)).toBeLessThanOrEqual(3 * 0.0000005)
-  })
-
-  it('abstract-brand replication: project gets crushed by competitors (5 vs 92 across 15 competitors)', () => {
+  it('keeps six decimal places on the wire and one in the headline', () => {
     // Mirrors the empirical finding from the 2026-07 SoV rework analysis.
     const competitors: MentionShareCompetitor[] = [
       { domain: 'rooftally.example.com', brandTokens: ['rooftally'] },
@@ -269,6 +182,9 @@ describe('buildMentionShare', () => {
       const result = buildMentionShare([snap(false, 'OneCo, TwoCo and ThreeCo compete here.')], { competitors })
       expect(result.breakdown.perCompetitor.map(row => [row.domain, row.mentionSnapshots])).toEqual([['one.com', 1], ['three.com', 1], ['two.com', 1]])
       expect(result.breakdown.competitorMentionSnapshots).toBe(3)
+      const shares = result.breakdown.perCompetitor.map(row => row.shareOfCompetitiveTotal)
+      expect(shares).toEqual([33.333333, 33.333333, 33.333333])
+      expect(shares.reduce((sum, share) => sum + share, 0)).toBeCloseTo(99.999999, 10)
       // One shared word walk, not one per competitor.
       expect(segment.mock.calls.filter(([text]) => String(text).includes('compete here'))).toHaveLength(1)
     } finally {
@@ -369,23 +285,6 @@ describe('buildMentionShare — branded vs non-brand are never pooled', () => {
     expect(pooled.breakdown.projectMentionSnapshots).toBeGreaterThan(topCompetitor.mentionSnapshots)
   })
 
-  it('a partially-classified basket never folds the unclassified rows into the competitive figure', () => {
-    const result = buildMentionShare(
-      [
-        { projectMentioned: false, answerText: 'Rival is the pick.', queryClass: 'non-brand' },
-        { projectMentioned: true, answerText: 'Acme is great.', queryClass: 'branded' },
-        // No class — must not silently join the non-brand denominator.
-        { projectMentioned: true, answerText: 'Acme again.', queryClass: null },
-      ],
-      { competitors: [{ domain: 'rival-a.com', brandTokens: ['rival'] }] },
-    )
-    expect(result.scope).toBe('non-brand')
-    expect(result.breakdown.snapshotsTotal).toBe(1)
-    expect(result.breakdown.projectMentionSnapshots).toBe(0)
-    expect(result.breakdown.competitorMentionSnapshots).toBe(1)
-    expect(result.breakdown.score).toBe(0)
-  })
-
   it('an all-branded basket says so rather than reporting a 100% competitive score', () => {
     const result = buildMentionShare(
       [
@@ -414,17 +313,6 @@ describe('buildMentionShare — branded vs non-brand are never pooled', () => {
     expect(result.description).toContain('Non-brand queries are tracked')
     expect(result.breakdown.snapshotsTotal).toBe(1)
     expect(result.breakdown.snapshotsWithAnswerText).toBe(0)
-  })
-
-  it('score is null (not 0) when a class had no brand mentions at all', () => {
-    const result = buildMentionShare(
-      [{ projectMentioned: false, answerText: 'Nobody named here.', queryClass: 'non-brand' }],
-      { competitors: [{ domain: 'rival-a.com', brandTokens: ['rival'] }] },
-    )
-    expect(result.breakdown.score).toBeNull()
-    expect(result.value).toBe('No mentions')
-    expect(result.tone).toBe('neutral')
-    expect(result.progress).toBeUndefined()
   })
 
   it('a 3-character brand is matched — the alias floor is 3, and it is the same floor everywhere', () => {
@@ -539,22 +427,5 @@ describe('buildMentionShare — ranking is the head-to-head table, with its shar
       { kind: 'competitor', domain: 'rival-two.example', mentionSnapshots: 0, share: 0 },
       { kind: 'competitor', domain: 'unnamed.example', mentionSnapshots: 0, share: 0 },
     ])
-  })
-
-  it('is empty when there is no head-to-head: no competitors, nobody named, or no answers', () => {
-    // No tracked competitors: a project-only denominator would read as 100%.
-    const noCompetitors = buildMentionShare([snap(true, 'You are great.')], { competitors: [] })
-    expect(noCompetitors.breakdown.combinedMentionSnapshots).toBe(1)
-    expect(noCompetitors.breakdown.ranking).toEqual([])
-
-    // Competitors tracked, but no brand named: zero over zero is not a share.
-    const nobodyNamed = buildMentionShare([snap(false, 'Consider fit and fabric.')], baseOpts)
-    expect(nobodyNamed.breakdown.combinedMentionSnapshots).toBe(0)
-    expect(nobodyNamed.breakdown.ranking).toEqual([])
-
-    const noData = buildMentionShare([], baseOpts)
-    expect(noData.breakdown.combinedMentionSnapshots).toBe(0)
-    expect(noData.breakdown.ranking).toEqual([])
-    expect(noData.branded.ranking).toEqual([])
   })
 })

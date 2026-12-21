@@ -62,6 +62,17 @@ function coveredByOtherTimer(owner: Timer, other: Timer | undefined, kind: Refre
   return true
 }
 
+/** A later tick can reuse a pending receipt only for an unchanged timer and selection. */
+function canCoalesceRefresh(
+  receipt: { scheduleId: string; scheduleVersion: string; revision: string; finishedAt: string | null },
+  id: string,
+  version: string,
+  revision: string,
+): boolean {
+  return (receipt.finishedAt === null || receipt.finishedAt === '') && receipt.scheduleId === id
+    && receipt.scheduleVersion === version && receipt.revision === revision
+}
+
 /** Called inside the same write transaction that advances the schedule. A receipt
  * outlives its schedule so changing owners cannot dispatch a slot a second time. */
 export function reserveRefreshes(
@@ -98,8 +109,7 @@ export function reserveRefreshes(
       continue
     }
     const currentRevision = revision?.(projectId, kind, domain) ?? ''
-    if (previous && !previous.finishedAt && previous.scheduleId === schedule.id
-      && previous.scheduleVersion === schedule.updatedAt && previous.revision === currentRevision) continue
+    if (previous && canCoalesceRefresh(previous, schedule.id, schedule.updatedAt, currentRevision)) continue
     // Dedicated GBP and OpenAI Ads already hand off a real run in this transaction.
     const direct = directRunId ? schedule.lastRunAt : null
     const receipt = {

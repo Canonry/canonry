@@ -182,6 +182,7 @@ describe('buildContentTargetRows', () => {
       }),
     )
     expect(rows).toHaveLength(1)
+    expect(rows[0]!.drivers).toEqual(['1 competitor mentioned only', 'no existing page'])
     expect(rows[0]!.query).toBe('best crm for saas')
   })
 
@@ -322,6 +323,7 @@ describe('buildContentTargetRows', () => {
     )
     expect(rows).toHaveLength(1)
     expect(rows[0].ourBestPage?.url).toBe('/blog/payment-processor-guide')
+    expect(rows[0].drivers).toEqual(['1 competitor cited', 'missed in 100% of measured answers'])
     // Inventory match has no GSC ranking — gscAvgPosition is null so the
     // DTO doesn't masquerade as a #1 ranking on the way out.
     expect(rows[0].ourBestPage?.gscAvgPosition).toBeNull()

@@ -11,6 +11,8 @@ import {
   queries as queriesTable,
   competitors,
   runs,
+  healthSnapshots,
+  insights,
   querySnapshots,
   siteAuditSnapshots,
   siteCrawlSnapshots,
@@ -333,13 +335,30 @@ describe('probe runs are excluded from dashboard / analytics aggregates', () => 
     expect(body.pages.map((page) => [page.path, page.citedAnswers])).toEqual([['/pricing', { nonBrand: 1, branded: 0, unclassified: 0 }]])
   })
 
-  it('overview composite returns the real run as latest answer-visibility run', async () => {
-    const { body } = await get<{ latestRun: { run: { id: string } | null } | null }>(
-      `/api/v1/projects/probe-excl/overview`,
-    )
-    // latestRun.run is the absolute-latest run of any kind. We only have
-    // answer-visibility runs here, so the real run should win — not the probe.
-    expect(body.latestRun?.run?.id).toBe(ctx.realRunId)
+  it('keeps stored probes out of overview intelligence and health fallback without hiding legacy data', async () => {
+    // The writer skips probes today. Older rows can outlive that policy,
+    // including data from before health snapshots had a run reference.
+    const { db, projectId, realRunId, probeRunId } = ctx
+    const older = '2026-01-01T00:00:00.000Z'
+    const newer = '2026-01-02T00:00:00.000Z'
+    db.insert(healthSnapshots).values([
+      { id: 'legacy', projectId, runId: null, totalPairs: 1, citedPairs: 1, overallCitedRate: '1', createdAt: older },
+      { id: 'probe', projectId, runId: probeRunId, totalPairs: 1, citedPairs: 0, overallCitedRate: '0', createdAt: newer },
+    ]).run()
+    const insight = { projectId, type: 'regression', severity: 'high', title: 'Lost citation', query: 'best AEO platform', provider: 'openai' }
+    db.insert(insights).values([
+      { ...insight, id: 'real', runId: realRunId, createdAt: older },
+      { ...insight, id: 'probe', runId: probeRunId, createdAt: newer },
+    ]).run()
+    const { body } = await get<ProjectOverviewDto>('/api/v1/projects/probe-excl/overview')
+    expect(body.latestRun.run?.id).toBe(realRunId)
+    expect({
+      health: body.health?.id,
+      insights: body.topInsights.map(row => row.id),
+      attention: body.attentionItems.map(item => item.id),
+    }).toEqual({ health: 'legacy', insights: ['real'], attention: ['insight_real'] })
+    const pinned = await get<Array<{ id: string }>>(`/api/v1/projects/probe-excl/insights?runId=${probeRunId}`)
+    expect(pinned.body.map(row => row.id)).toEqual(['probe'])
   })
 
   it.each(['overview', 'overview-summary'])('%s whatChanged reads the real run as the latest check, and no probe is lost or in progress', async endpoint => {

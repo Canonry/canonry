@@ -290,6 +290,14 @@ export const BING_THROTTLE_ERROR_CODES = new Set<number>([BingErrorCodes.Throttl
  */
 export const BING_SERVER_FAULT_ERROR_CODES = new Set<number>([BingErrorCodes.InternalError, BingErrorCodes.UnknownError])
 
+function isBingThrottle(status: number, code: number | null): boolean {
+  return status === 429 || (code !== null && BING_THROTTLE_ERROR_CODES.has(code))
+}
+
+function isBingServerFault(status: number, code: number | null): boolean {
+  return status >= 500 || (code !== null && BING_SERVER_FAULT_ERROR_CODES.has(code))
+}
+
 export class BingApiError extends Error {
   public status: number
   /** Bing's own `ErrorCode` from the response body, when it sent one. */
@@ -320,7 +328,7 @@ export class BingApiError extends Error {
     this.bingErrorCode = bingErrorCode
     this.headers = retryAfter == null ? undefined : { 'retry-after': retryAfter }
     // 429 is rate limiting by definition; Bing's own codes cover the 400 form.
-    this.isThrottle = status === 429 || (bingErrorCode != null && BING_THROTTLE_ERROR_CODES.has(bingErrorCode))
-    this.isServerFault = status >= 500 || (bingErrorCode != null && BING_SERVER_FAULT_ERROR_CODES.has(bingErrorCode))
+    this.isThrottle = isBingThrottle(status, bingErrorCode)
+    this.isServerFault = isBingServerFault(status, bingErrorCode)
   }
 }

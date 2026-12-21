@@ -1,0 +1,148 @@
+// Decisions made by the actual request handlers after transport decoding.
+// Include every refusal and default, even when the input arrays are empty.
+import { parseSignature } from './translate.mjs'
+
+function route(file, name, ensures, options = {}) {
+  return { file: 'packages/api-routes/src/' + file, ...parseSignature(name), ensures, ...options }
+}
+
+const queryFlag = [
+  '(outcome === true) === (value === "1" || value === "true")',
+  '(outcome === false) === (value === undefined || value === "" || value === "0" || value === "false")',
+]
+
+const declaredGrant = '(declared !== undefined && declared !== "" && declared in scopes)'
+const operatorAllowed = '(!operatorOnly || operatorAccess)'
+const adsGrant = '("ads.activate" in scopes || "ads.approve" in scopes || "ads.write" in scopes)'
+const sitemapErrors = '(row.errors !== null && row.errors > 0)'
+const sitemapWarnings = '(row.warnings !== null && row.warnings > 0)'
+
+export const httpRules = [
+  route('measurement-run-completeness.ts', 'isCompleteMeasurement(planned, readable, missingSlots, hasUnboundSnapshot)', [
+    '!planned ==> outcome',
+    'planned && (!readable || hasUnboundSnapshot || missingSlots !== 0) ==> !outcome',
+    'planned && readable && !hasUnboundSnapshot && missingSlots === 0 ==> outcome',
+  ]),
+  route('same-origin.ts', 'isWriteMethod(method)', [
+    'outcome === (method in ["DELETE", "PATCH", "POST", "PUT"])',
+  ]),
+  route('auth.ts', 'isOverviewRead(rest)', [
+    'outcome === (rest !== null && rest in ["overview", "overview-summary", "visibility-report", "queries", "timeline", "competitors", "competitor-suggestions", "analytics/competitors", "analytics/metrics", "insights", "citations/visibility", "google/gsc/coverage", "bing/coverage"])',
+  ]),
+  route('auth.ts', 'instanceAccess(role, projectBound, scopes)', [
+    '(outcome === "viewer") === (role !== undefined && role !== "admin")',
+    '(outcome === "admin") === ((role === undefined || role === "admin") && !projectBound && "*" in scopes)',
+    'outcome === "admin" || outcome === "viewer" || outcome === "narrow"',
+  ], { strings: ['UserRole'] }),
+  route('auth.ts', 'operatorKeyAllowed(approved, viaCookie, projectBound, delegated)', [
+    '!outcome === (viaCookie || projectBound || delegated || !approved)',
+  ]),
+  route('auth.ts', 'grantsPaidRead(scopes, allowedScopes)', [
+    'outcome === ("*" in scopes || exists(s:string, s in allowedScopes && s in scopes))',
+  ], ),
+  route('auth.ts', 'grantsAccountAccess(scopes)', [
+    'outcome === ("*" in scopes || "users.read" in scopes || "users.write" in scopes)',
+  ], ),
+  route('auth.ts', 'restrictedWriteDecision(scopes, declared, operatorOnly, operatorAccess)', [
+    '(outcome === "operator-required") === (operatorOnly && !operatorAccess)',
+    `(outcome === "declared") === (${operatorAllowed} && ${declaredGrant})`,
+    `(outcome === "check-ads-route") === (${operatorAllowed} && !${declaredGrant} && ${adsGrant})`,
+    `(outcome === "denied") === (${operatorAllowed} && !${declaredGrant} && !${adsGrant})`,
+  ], ),
+  route('auth.ts', 'researchAccess(viewerSession, allowViewers, scopes)', [
+    '(outcome === "viewer-disabled") === (viewerSession && !allowViewers)',
+    '(outcome === "allowed") === ((!viewerSession || allowViewers) && ("*" in scopes || "research.run" in scopes))',
+    'outcome === "allowed" || outcome === "viewer-disabled" || outcome === "missing-grant"',
+  ], ),
+  route('keys.ts', 'keyProjectAllowed(bound, target)', [
+    'bound !== null ? (outcome === (target === bound)) : outcome',
+  ]),
+  route('keys.ts', 'keyScopeDecision(held, target, issuing)', [
+    // A narrow issuer may never default to wildcard. An already empty target can be revoked.
+    '(outcome === "explicit-scopes-required") === (issuing && target.length === 0 && !("*" in held))',
+    '(outcome === "broader") === (!("*" in held) && exists(s:string, s in target && !(s in held)))',
+    '(outcome === "allowed") === ("*" in held || ((!issuing || target.length > 0) && forall(s:string, s in target ==> s in held)))',
+  ], ),
+
+  route('error-response.ts', 'clientErrorCode(status)', [
+    '(outcome === null) === (status < 400 || status >= 500)',
+    '(outcome === "AUTH_INVALID") === (status === 401)',
+    '(outcome === "FORBIDDEN") === (status === 403)',
+    '(outcome === "NOT_FOUND") === (status === 404)',
+    '(outcome === "QUOTA_EXCEEDED") === (status === 429)',
+    '(outcome === "VALIDATION_ERROR") === (status >= 400 && status < 500 && !(status in [401, 403, 404, 429]))',
+  ], { output: 'string | null' }),
+  route('connection-telemetry.ts', 'webhookResponseReason(result)', [
+    '(outcome === undefined) === (result.status >= 200 && result.status < 300)',
+    '(outcome === "TIMEOUT") === (result.status === 0 && result.timedOut === true)',
+    '(outcome === "NETWORK") === (result.status === 0 && result.timedOut !== true)',
+    '(outcome === "HTTP_4XX") === (result.status >= 400 && result.status < 500)',
+    '(outcome === "HTTP_5XX") === (result.status >= 500)',
+    '(outcome === "UNSUPPORTED") === ((result.status !== 0 && result.status < 200) || (result.status >= 300 && result.status < 400))',
+  ], { output: 'string | undefined' }),
+  route('runs.ts', 'runListLimit(parsed)', [
+    '(outcome === null) === (parsed === null || (parsed !== undefined && parsed !== null && parsed <= 0))',
+    'parsed === undefined ? outcome === 500 : true',
+    'parsed !== undefined && parsed !== null && parsed > 0 ? (parsed >= 5000 ? outcome === 5000 : outcome === parsed) : true',
+  ], { output: 'number | null' }),
+  route('results-export.ts', 'parseFormat(value)', [
+    '(outcome === "json") === (value === undefined || value === "" || value === "json")',
+    '(outcome === "csv") === (value === "csv")',
+    'outcome === null || outcome === "json" || outcome === "csv"',
+  ], { id: 'exportFormat', output: 'string | null' }),
+  route('results-export.ts', 'parseIncludeProbes(value)', queryFlag, { output: 'boolean | null' }),
+  route('google.ts', 'parseReviewNegativeFlag(value)', queryFlag, { output: 'boolean | null' }),
+
+  route('sitemap-coverage.ts', 'googleSitemapState(row)', [
+    '(outcome.state === "pending" && outcome.statusLabel === "Processing") === row.isPending',
+    `(outcome.state === "errors" && outcome.statusLabel === "Errors") === (!row.isPending && ${sitemapErrors})`,
+    `(outcome.state === "warnings" && outcome.statusLabel === "Warnings") === (!row.isPending && !${sitemapErrors} && ${sitemapWarnings})`,
+    `(outcome.state === "ok" && outcome.statusLabel === "Success") === (!row.isPending && !${sitemapErrors} && !${sitemapWarnings})`,
+  ], { output: 'SitemapVerdict', strings: ['SitemapState'] }),
+  route('measurement-overview.ts', 'displayedState(status)', [
+    '(outcome === "complete") === (status === "completed")',
+    '(outcome === "partial") === (status === "partial")',
+    '(outcome === "running") === (status === "running")',
+    '(outcome === "queued") === (status === "queued")',
+    '(outcome === "failed") === !(status in ["completed", "partial", "running", "queued"])',
+  ], ),
+  route('measurement-portfolio-reads.ts', 'metricReason(reason)', [
+    '(outcome === "identity_ambiguous") === (reason === "identity-ambiguous")',
+    '(outcome === "no_population") === (reason === "no-population")',
+    '(outcome === "not_applicable") === (reason in ["aliasless", "no-competitors", "no-project-aliases"])',
+    '(outcome === "citation_not_measured") === (reason === "citation-not-measured")',
+    '(outcome === "evidence_incomplete") === !(reason in ["identity-ambiguous", "no-population", "aliasless", "no-competitors", "no-project-aliases", "citation-not-measured"])',
+  ], { id: 'portfolioMetricReason', strings: ['MeasurementMetricReason'] }),
+  route('analytics.ts', 'rateBase(rateKey, total, citationNotMeasured)', [
+    'rateKey === "citationRate" ? outcome + citationNotMeasured === total : outcome === total',
+  ]),
+  route('project-setup.ts', 'isActive(state)', [
+    'outcome === (state in ["running", "queued"])',
+  ], { id: 'setupIsActive', strings: ['SetupTrackState'] }),
+  route('project-setup.ts', 'hasResult(state)', [
+    'outcome === (state in ["partial", "completed"])',
+  ], { id: 'setupHasResult', strings: ['SetupTrackState'] }),
+  route('ga-ai-referral-aggregation.ts', 'normalizeAiTrafficClass(value)', [
+    '(outcome === "organic") === (value !== "paid")',
+    '(outcome === "paid") === (value === "paid")',
+  ], ),
+  route('ga-ai-referral-aggregation.ts', 'pickWinningAttributionDimension(sessionsByDimension)', [
+    '(outcome === "session") === ("session" in sessionsByDimension)',
+    '(outcome === undefined) === !("session" in sessionsByDimension)',
+  ], { output: 'string | undefined' }),
+  route('ga-referral-groups.ts', 'isPaidSocialChannel(channelGroup)', [
+    'outcome === (channelGroup === "Paid Social")',
+  ], ),
+  route('ga-source-mover.ts', 'moverOutranks(current, prior, incumbent)', [
+    // A candidate must clear both ends of the incumbent's interval, in either direction.
+    'incumbent === null ? (outcome === (current !== prior)) : (outcome === ((current > prior + incumbent && current > prior - incumbent) || (current < prior + incumbent && current < prior - incumbent)))',
+  ]),
+  route('ga-measurement-analysis.ts', 'windowDays(window)', [
+    '(outcome === 30) === (window === "30d")',
+    '(outcome === 60) === (window === "60d")',
+    'outcome === 30 || outcome === 60 || outcome === 90',
+  ], { id: 'gaMeasurementWindowDays', strings: ['GaMeasurementAnalysisWindow'], output: 'number' }),
+  route('content.ts', 'winnabilityClassRank(winnabilityClass)', [
+    'winnabilityClass !== "ownable" ? outcome === 1 : outcome === 0',
+  ], { strings: ['WinnabilityClass'], output: 'number' }),
+]

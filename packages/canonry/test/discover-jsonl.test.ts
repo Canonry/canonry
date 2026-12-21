@@ -193,9 +193,27 @@ describe('discoverRun (no-wait) — jsonl degrades to the json document', () => 
     mockTriggerDiscoveryRun.mockResolvedValue(start)
   })
 
-  it('emits the same document for JSON and JSONL', async () => {
-    const jsonOut = await captureLog(() => discoverRun('demo', { icp: 'crm buyers', format: 'json' }))
-    const jsonlOut = await captureLog(() => discoverRun('demo', { icp: 'crm buyers', format: 'jsonl' }))
+  it('starts discovery only for valid thresholds and emits the same JSON and JSONL document', async () => {
+    const { DISCOVER_CLI_COMMANDS } = await import('../src/cli-commands/discover.js')
+    const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
+    async function startDiscovery(command: string, threshold: string, format: string) {
+      await dispatchRegisteredCommand([
+        'discover', command, 'demo', '--icp', 'crm buyers', '--dedup-threshold=' + threshold, '--format', format,
+      ], 'json', DISCOVER_CLI_COMMANDS)
+    }
+    for (const value of ['0.95junk', '', '0x1', '1e999', '1.1']) {
+      await expect(startDiscovery('run', value, 'json')).rejects.toMatchObject({
+        code: 'CLI_USAGE_ERROR', exitCode: 1, details: { command: 'discover.run', option: 'dedup-threshold', value },
+      })
+    }
+    await expect(startDiscovery('seed', 'Infinity', 'jsonl')).rejects.toMatchObject({
+      code: 'CLI_USAGE_ERROR', details: { command: 'discover.seed', option: 'dedup-threshold', value: 'Infinity' },
+    })
+    expect(mockTriggerDiscoveryRun).not.toHaveBeenCalled()
+    const jsonOut = await captureLog(() => startDiscovery('run', '95e-2', 'json'))
+    const jsonlOut = await captureLog(() => startDiscovery('seed', '0', 'jsonl'))
+    expect(mockTriggerDiscoveryRun).toHaveBeenNthCalledWith(1, 'demo', { icpDescription: 'crm buyers', dedupThreshold: 0.95 })
+    expect(mockTriggerDiscoveryRun).toHaveBeenNthCalledWith(2, 'demo', { icpDescription: 'crm buyers', dedupThreshold: 0 })
 
     expect(jsonlOut).toBe(jsonOut)
     expect(JSON.parse(jsonlOut)).toEqual(start)

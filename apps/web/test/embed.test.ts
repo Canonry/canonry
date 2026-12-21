@@ -1,6 +1,6 @@
 // @vitest-environment node
 
-import { describe, it, expect, afterEach, vi } from 'vitest'
+import { describe, it, expect } from 'vitest'
 import {
   effectiveEmbedProjectTabs,
   embedQueryLimit,
@@ -14,7 +14,6 @@ import {
   resolveEmbedProjectTab,
   resolveProjectPageTab,
 } from '../src/embed.js'
-import { getEmbedConfig, isDashboardManagedSweeps, isDashboardManagedRunKind } from '../src/api.js'
 
 describe('embedViewIdForPath', () => {
   it('maps known route prefixes to coarse view ids', () => {
@@ -63,25 +62,6 @@ describe('embedThemeMode', () => {
     expect(embedThemeMode({ mode: 'sepia' })).toBeUndefined()
     expect(embedThemeMode({})).toBeUndefined()
     expect(embedThemeMode(undefined)).toBeUndefined()
-  })
-})
-
-describe('getEmbedConfig', () => {
-  afterEach(() => { vi.unstubAllGlobals() })
-
-  it('disables embedding and managed runs outside the browser', () => {
-    expect(getEmbedConfig()).toBeNull()
-    expect(isDashboardManagedSweeps()).toBe(false)
-    expect(isDashboardManagedRunKind('site-audit')).toBe(false)
-  })
-
-  it('accepts only an explicitly enabled embed block in the browser', () => {
-    vi.stubGlobal('window', { __CANONRY_CONFIG__: {} })
-    expect(getEmbedConfig()).toBeNull()
-    vi.stubGlobal('window', { __CANONRY_CONFIG__: { embed: { enabled: false } } })
-    expect(getEmbedConfig()).toBeNull()
-    vi.stubGlobal('window', { __CANONRY_CONFIG__: { embed: { enabled: true, views: ['overview'] } } })
-    expect(getEmbedConfig()).toEqual({ enabled: true, views: ['overview'] })
   })
 })
 

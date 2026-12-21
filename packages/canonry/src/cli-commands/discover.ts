@@ -1,6 +1,7 @@
 import {
   discoveryBucketSchema,
   discoveryCompetitorTypeSchema,
+  discoveryRunRequestSchema,
   type DiscoveryBucket,
   type DiscoveryCompetitorType,
 } from '@canonry/canonry-contracts'
@@ -17,17 +18,16 @@ import {
 } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 
-function parseFloatOption(values: Record<string, unknown>, key: string, usage: string): number | undefined {
-  const raw = values[key]
-  if (typeof raw !== 'string' || raw.length === 0) return undefined
-  const parsed = Number.parseFloat(raw)
-  if (Number.isNaN(parsed)) {
-    throw usageError(`Error: --${key} must be a number\nUsage: ${usage}`, {
-      message: `--${key} must be a number`,
-      details: { command: 'discover', usage, option: key, value: raw },
-    })
-  }
-  return parsed
+function parseDedupThreshold(raw: string | undefined, command: string, usage: string): number | undefined {
+  if (raw === undefined) return undefined
+  const decimal = raw.trim()
+  const parsed = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal)
+    ? discoveryRunRequestSchema.shape.dedupThreshold.safeParse(Number(decimal))
+    : undefined
+  if (parsed?.success) return parsed.data
+  throw usageError('Error: --dedup-threshold must be a number between 0 and 1\nUsage: ' + usage, {
+    details: { command, usage, option: 'dedup-threshold', value: raw },
+  })
 }
 
 function parseLocationsOption(values: CliValues): string[] | undefined {
@@ -133,7 +133,7 @@ export const DISCOVER_CLI_COMMANDS: readonly CliCommandSpec[] = [
         seedProviders: getStringArray(input.values, 'seed-provider'),
         icpAngles: getStringArray(input.values, 'icp-angle'),
         locations: parseLocationsOption(input.values),
-        dedupThreshold: parseFloatOption(input.values, 'dedup-threshold', usage),
+        dedupThreshold: parseDedupThreshold(getString(input.values, 'dedup-threshold'), 'discover.run', usage),
         maxProbes: parseIntegerOption(input, 'max-probes', {
           command: 'discover.run',
           usage,
@@ -210,7 +210,7 @@ export const DISCOVER_CLI_COMMANDS: readonly CliCommandSpec[] = [
         seedProviders: getStringArray(input.values, 'seed-provider'),
         icpAngles: getStringArray(input.values, 'icp-angle'),
         locations: parseLocationsOption(input.values),
-        dedupThreshold: parseFloatOption(input.values, 'dedup-threshold', usage),
+        dedupThreshold: parseDedupThreshold(getString(input.values, 'dedup-threshold'), 'discover.seed', usage),
         maxProbes: parseIntegerOption(input, 'max-probes', {
           command: 'discover.seed',
           usage,

@@ -62,23 +62,28 @@ describe('apiFetch auth expiry', () => {
 
   // A proxied provider 403 cannot be fixed by logging back in.
   test.each([
-    [403, { error: { code: 'FORBIDDEN', message: 'Forbidden' } }],
+    [403, { error: { code: 'FORBIDDEN', message: 'Forbidden', details: ['invalid'] } }],
     [404, { error: 'Not found' }],
     [500, { error: 'Internal error' }],
   ] as const)('preserves HTTP %i without expiring the session', async (status, body) => {
     mockFetch(status, body)
     const handler = vi.fn()
     setOnAuthExpired(handler)
-    await expect(fetchProjects()).rejects.toMatchObject({ name: 'ApiError', statusCode: status })
+    await expect(fetchProjects()).rejects.toMatchObject({
+      name: 'ApiError', statusCode: status, details: undefined,
+      code: status === 403 ? 'FORBIDDEN' : 'UNKNOWN',
+    })
     expect(handler).not.toHaveBeenCalled()
   })
 
   test('does NOT call auth expired handler on 401 from /session (wrong password)', async () => {
-    mockFetch(401, { error: { code: 'AUTH_INVALID', message: 'Incorrect password' } })
+    mockFetch(401, { error: { code: 'AUTH_INVALID', message: '' } })
     const handler = vi.fn()
     setOnAuthExpired(handler)
 
-    await expect(loginWithPassword('wrong')).rejects.toMatchObject({ statusCode: 401, code: 'AUTH_INVALID' })
+    await expect(loginWithPassword('wrong')).rejects.toMatchObject({
+      statusCode: 401, code: 'AUTH_INVALID', message: expect.stringContaining('API 401'),
+    })
     expect(handler).not.toHaveBeenCalled()
   })
 

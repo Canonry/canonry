@@ -79,7 +79,7 @@ describe('cited social posts and source owners', () => {
     db.insert(querySnapshots).values({
       // An answer keeps its query's text, and loses the id once the query is removed from tracking.
       id: crypto.randomUUID(), runId, queryId: queryIds[query] ?? null, queryText: query, provider,
-      citationState: 'not-cited', retrievalStatus: 'retrieved',
+      citationState: 'not-cited', retrievalStatus: 'used',
       citedDomains: [], citedUrls, captureStatus: 'complete',
       answerMentioned: named,
       answerText: named === null ? null : named ? NAMED : NOT_NAMED,

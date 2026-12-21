@@ -25,7 +25,7 @@ describe('canonry citations social and source-owners', () => {
       const runId = crypto.randomUUID()
       db.insert(runs).values({ id: runId, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt, finishedAt: createdAt }).run()
       db.insert(querySnapshots).values({
-        id: crypto.randomUUID(), runId, queryId, provider: 'openai', citationState: 'not-cited', retrievalStatus: 'retrieved',
+        id: crypto.randomUUID(), runId, queryId, provider: 'openai', citationState: 'not-cited', retrievalStatus: 'used',
         citedDomains: [], citedUrls, captureStatus: 'complete', answerMentioned: true, answerText: 'Northwind Outfitters makes a sturdy tent.',
         rawResponse: JSON.stringify({ model: 'test-model', groundingSources: citedUrls.map((uri) => ({ uri, title: uri.includes('reddit') ? 'Is the Northwind tent worth it? : r/northwind' : '' })), searchQueries: [], apiResponse: {} }),
         createdAt,

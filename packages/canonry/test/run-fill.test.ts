@@ -241,8 +241,15 @@ describe('filling a partial run in place', () => {
   })
 
   it('yields to a newer sweep instead of writing behind it', async () => {
-    const { db, projectId, runId } = await partialSweep(3)
-    const admitted = queueRunFill(db, runId)
+    const { db, projectId } = seed(3, { ...MODELS, constructor: 'custom-a', __PROTO__: 'custom-b' },
+      ['openai', 'gemini', 'constructor', '__proto__'])
+    const runId = storedPartial(db, projectId)
+    expect(readRunCompleteness(db, runRow(db, runId)).missingByProvider).toEqual({
+      openai: 3, constructor: 3, ['__proto__']: 3,
+    })
+    const previous = { message: 'Unavailable', raw: { status: 503 } }
+    db.update(runs).set({ error: JSON.stringify({ providers: { constructor: previous } }) }).where(eq(runs.id, runId)).run()
+    const admitted = queueRunFill(db, runId, { providers: ['openai'] })
     if (admitted.kind !== 'queued') throw new Error(admitted.kind)
     db.insert(runs).values({
       id: crypto.randomUUID(), projectId, kind: 'answer-visibility', status: 'completed', trigger: 'scheduled',
@@ -253,6 +260,8 @@ describe('filling a partial run in place', () => {
     await new JobRunner(db, registry([adapter('openai', calls), adapter('gemini', calls)])).executeRunFill(admitted.fill.id)
     expect(calls).toHaveLength(0)
     expect(runRow(db, runId).status).toBe('partial')
+    const gap = { message: 'Expected measurements not run yet: 3.' }
+    expect(parseRunError(runRow(db, runId).error)?.providers).toEqual({ openai: gap, constructor: previous, ['__proto__']: gap })
     expect(db.select().from(runFills).where(eq(runFills.id, admitted.fill.id)).get()?.error).toMatch(/newer sweep/)
   })
 

@@ -1,6 +1,7 @@
 import fc from 'fast-check'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
 import {
+  calendarDateRange,
   compactDateToIso,
   deltaPercent,
   deltaTone,
@@ -23,6 +24,7 @@ import {
   isIsoInstant,
   parseInclusiveEndMs,
   relativeChangeRatio,
+  shiftIsoCalendarDate,
   startOfDayHourInTimeZone,
   startOfNextDayHourInTimeZone,
 } from '../src/formatting.js'
@@ -590,11 +592,22 @@ describe('inclusiveDayCount', () => {
     expect(inclusiveDayCount('2026-01-01', '2026-03-30')).toBe(89)
   })
 
-  test('crosses months and years', () => {
-    expect(inclusiveDayCount('2026-02-27', '2026-03-02')).toBe(4)
-    expect(inclusiveDayCount('2025-12-30', '2026-01-02')).toBe(4)
-    // 2024 is a leap year: February contributes 29 days.
-    expect(inclusiveDayCount('2024-02-01', '2024-03-01')).toBe(30)
+  test('keeps calendar shifts, labels and inclusive counts aligned across the four-digit calendar', () => {
+    fc.assert(fc.property(fc.integer({ min: 0, max: 3_652_424 }), fc.integer({ min: 0, max: 45 }), (index, distance) => {
+      const start = shiftIsoCalendarDate('0000-01-01', index)
+      const end = shiftIsoCalendarDate(start, distance)
+      const dates = calendarDateRange(start, end)
+      const width = Math.min(distance, 3_652_424 - index) + 1
+      expect(inclusiveDayCount(start, end)).toBe(width)
+      expect(dates).toHaveLength(width)
+      expect(dates[0]).toBe(start)
+      expect(dates.at(-1)).toBe(end)
+      expect(shiftIsoCalendarDate(end, 1 - width)).toBe(start)
+    }), { seed: 202603, numRuns: 16, examples: [[0, 1], [3_652_423, 5]] })
+    expect(shiftIsoCalendarDate('0099-12-31', 1)).toBe('0100-01-01')
+    expect(calendarDateRange('0000-02-28', '0000-03-01')).toEqual(['0000-02-28', '0000-02-29', '0000-03-01'])
+    expect(shiftIsoCalendarDate('2026-02-29', 1)).toBe('2026-02-29')
+    expect(shiftIsoCalendarDate('2026-03-01', -Number.MAX_SAFE_INTEGER)).toBe('0000-01-01')
   })
 
   test('spans a daylight-saving transition without drifting', () => {

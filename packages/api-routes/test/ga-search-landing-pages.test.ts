@@ -383,7 +383,7 @@ describe('GA4 Search Console landing pages', () => {
         } else if (reason === 'property') {
           ctx.credentials.set(PROJECT, { ...ctx.credentials.get(PROJECT)!, propertyId: '654321' })
         } else if (reason === 'definition') {
-          ctx.db.update(gaSearchLandingWindows).set({ reportDefinition: null }).where(eq(gaSearchLandingWindows.projectId, ctx.projectId)).run()
+          ctx.db.update(gaSearchLandingWindows).set({ reportDefinition: 'search-landing-v1' }).where(eq(gaSearchLandingWindows.projectId, ctx.projectId)).run()
         } else if (reason === 'prior-failure') {
           ctx.db.update(gaMeasurementSyncStates).set({ searchLandingStatus: 'error', searchLandingError: 'previous provider failure' }).where(eq(gaMeasurementSyncStates.projectId, ctx.projectId)).run()
         }
@@ -787,7 +787,7 @@ describe('GA4 Search Console landing pages', () => {
     ['?window=30d', 'Invalid window "30d". Must be one of: 7d, 28d, 90d, 180d.'],
     ['?limit=0', '"limit" must be an integer between 1 and 1000'],
     ['?limit=1001', '"limit" must be an integer between 1 and 1000'],
-    ['?limit=2.5', '"limit" must be an integer between 1 and 1000'],
+    ['?limit=2.0000000000000001', '"limit" must be an integer between 1 and 1000'],
     ['?offset=-1', '"offset" must be a non-negative integer'],
   ])('rejects %s', async (query, message) => {
     const response = await read(ctx, query)

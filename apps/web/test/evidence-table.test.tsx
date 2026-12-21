@@ -321,47 +321,64 @@ test('filters engine evidence before grouping, including counts, history, both s
   expect(screen.getByText('Gemini only')).toBeTruthy()
 })
 
-test('an engine that returns no sources reads Not measured and stays out of the cited count', () => {
+test('only measured engines count toward each signal and a pending check cannot gain or lose it', () => {
+  const before = { runId: 'run-0', createdAt: '2026-08-31T12:00:00Z' }
   const run = { runId: 'run-1', createdAt: '2026-09-01T12:00:00Z' }
   render(<EvidenceTable evidence={[
     evidence('Best widgets', 'local', {
-      citationState: 'not-measured', answerMentioned: true, visibilityState: 'visible',
+      citationState: 'not-measured', answerMentioned: undefined, visibilityState: 'visible',
       runHistory: [{ ...run, citationState: 'not-measured', answerMentioned: true }],
     }),
     evidence('Best widgets', 'gemini', {
       citationState: 'cited', answerMentioned: false, visibilityState: 'not-visible',
       runHistory: [{ ...run, citationState: 'cited', answerMentioned: false }],
     }),
+    evidence('Best widgets', 'claude', {
+      citationState: 'pending', answerMentioned: undefined, visibilityState: 'pending',
+      runHistory: [{ ...run, citationState: 'pending' }],
+    }),
+    evidence('Awaiting assessment', 'gemini', {
+      citationState: 'cited', answerMentioned: undefined,
+      runHistory: [{ ...before, citationState: 'cited', answerMentioned: true }, { ...run, citationState: 'cited' }],
+    }),
     evidence('Local only', 'local', {
-      citationState: 'not-measured', answerMentioned: false, visibilityState: 'not-visible',
+      citationState: 'not-measured', answerMentioned: undefined, visibilityState: 'not-visible',
       runHistory: [{ ...run, citationState: 'not-measured', answerMentioned: false }],
     }),
+    // Current answers and history must agree with the detail view even with stale legacy states.
     evidence('Neither signal', 'gemini', {
-      citationState: 'not-cited', answerMentioned: false, visibilityState: 'not-visible',
-      runHistory: [{ ...run, citationState: 'not-cited', answerMentioned: false }],
+      citationState: 'not-cited', answerMentioned: false, visibilityState: 'visible',
+      runHistory: [{ ...run, citationState: 'not-cited', answerMentioned: false, mentionState: 'mentioned' }],
     }),
     evidence('Both signals', 'gemini', {
-      citationState: 'cited', answerMentioned: true, visibilityState: 'visible',
-      runHistory: [{ ...run, citationState: 'cited', answerMentioned: true }],
+      citationState: 'cited', answerMentioned: true, visibilityState: 'pending',
+      runHistory: [{ ...before, citationState: 'pending' }, { ...run, citationState: 'cited', mentionState: 'mentioned' }],
     }),
   ]} />)
+  const awaiting = within(screen.getByText('Awaiting assessment').closest('tr')!)
+  expect.soft(awaiting.getByRole('img').getAttribute('aria-label')).toMatch(/Latest run, .*: mention pending$/)
+  expect.soft(awaiting.queryByText('Mention pending')).toBeTruthy()
+  expect(awaiting.getByText('Still cited')).toBeTruthy()
+  expect(awaiting.queryByTitle(/engines mentioned/)).toBeNull()
   const both = within(screen.getByText('Both signals').closest('tr')!)
-  expect(both.getByText('First mention')).toBeTruthy()
-  expect(both.getByText('First citation')).toBeTruthy()
+  expect(both.getByTitle('1 of 1 engines mentioned').textContent).toBe('1/1')
+  expect.soft(both.queryByText('First mention')).toBeTruthy()
+  expect.soft(both.queryByText('First citation')).toBeTruthy()
   expect(both.queryByText('new query')).toBeNull()
   const neither = within(screen.getByText('Neither signal').closest('tr')!)
   expect(neither.getByText('Not mentioned')).toBeTruthy()
+  expect(neither.getByText('No mention')).toBeTruthy()
   const mixed = screen.getByText('Best widgets').closest('tr')!
   const localOnly = screen.getByText('Local only').closest('tr')!
-  // Mentions keep every engine in their base.
-  expect(within(mixed).getByTitle('1 of 2 engines mentioned').textContent).toBe('1/2')
+  // Local can still mention the brand. The pending engine counts toward neither signal.
+  expect.soft(within(mixed).queryByTitle('1 of 2 engines mentioned')?.textContent).toBe('1/2')
   expect(within(localOnly).getByTitle('0 of 1 engines mentioned').textContent).toBe('0/1')
 
   fireEvent.click(screen.getByRole('tab', { name: 'Citations' }))
   expect(neither.getByText('Not cited')).toBeTruthy()
   expect(neither.getByTitle('0 of 1 engines cited').textContent).toBe('0/1')
   expect(within(mixed).getByText('Cited')).toBeTruthy()
-  expect(within(mixed).getByTitle('1 of 1 engines cited, 1 not measured').textContent).toBe('1/1')
+  expect.soft(within(mixed).queryByTitle('1 of 1 engines cited, 1 not measured')?.textContent).toBe('1/1')
   // No engine's answer had sources: no base to count over, never "0/1 Not Cited",
   // and the badge is not toned as a miss.
   const badge = within(localOnly).getByText(CITATION_NOT_MEASURED.label)
@@ -484,6 +501,10 @@ test('each engine shows only its own recorded sources and distinguishes missing 
       ...answer, citedDomains: ['research.example'], groundingSources: [{ uri: groundingUrl, title: 'Grounding evidence' }],
     }),
     evidence(query, 'openai', { ...answer, citationState: 'cited', citedDomains: ['northwind.example'] }),
+    evidence(query, 'muse', {
+      ...answer, citationState: 'cited',
+      mergedSources: [{ snapshotId: 'other', domains: ['other.northwind.example'], links: [] }],
+    }),
     evidence(query, 'perplexity', answer),
     evidence(query, 'local', { ...answer, citationState: 'not-measured' }),
   ]} />)
@@ -507,6 +528,10 @@ test('each engine shows only its own recorded sources and distinguishes missing 
   expect(grounded.getByRole('link', { name: groundingUrl }).getAttribute('href')).toBe(groundingUrl)
   expect(grounded.getByText('Grounding evidence')).toBeTruthy()
   const domain = within(preview('OpenAI')).getByText('northwind.example')
+  const merged = within(preview('Muse'))
+  expect(merged.getByText(/another answer to this merged query/)).toBeTruthy()
+  expect(merged.getByText('other.northwind.example')).toBeTruthy()
+  expect(merged.queryByText('No cited sources captured for this run.')).toBeNull()
   expect(domain.closest('a')).toBeNull()
   expect(domain.closest('details')).toBeNull()
 

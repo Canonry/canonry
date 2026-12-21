@@ -7,7 +7,6 @@ import {
 
 import {
   notFound,
-  validationError,
   projectConfigSchema,
   projectConfigExportSchema,
   resolveConfigSpecQueries,
@@ -20,7 +19,6 @@ import {
   citationStateSchema,
   computedTransitionSchema,
   extractAnswerMentions,
-  mentionStateFromAnswerMentioned,
   querySnapshotDtoSchema,
   auditLogEntrySchema,
   notificationDtoSchema,
@@ -452,13 +450,6 @@ test('querySnapshotDtoSchema preserves the mention state, location and custom pr
   }
 })
 
-test('mentionStateFromAnswerMentioned mirrors the legacy visibility helper with the new vocabulary', () => {
-  expect(mentionStateFromAnswerMentioned(true)).toBe('mentioned')
-  expect(mentionStateFromAnswerMentioned(false)).toBe('not-mentioned')
-  expect(mentionStateFromAnswerMentioned(null)).toBe('not-mentioned')
-  expect(mentionStateFromAnswerMentioned(undefined)).toBe('not-mentioned')
-})
-
 test('auditLogEntrySchema validates log entries', () => {
   const entry = auditLogEntrySchema.parse({
     id: 'log_1', actor: 'cli', action: 'project.created', entityType: 'project',
@@ -494,14 +485,6 @@ test('AppError serializes to JSON with code and message', () => {
   expect(err.statusCode).toBe(404)
   expect(err.toJSON()).toEqual({
     error: { code: 'NOT_FOUND', message: "Project 'my-project' not found" },
-  })
-})
-
-test('validationError includes details in JSON output', () => {
-  const err = validationError('Invalid config', { field: 'name' })
-  expect(err.statusCode).toBe(400)
-  expect(err.toJSON()).toEqual({
-    error: { code: 'VALIDATION_ERROR', message: 'Invalid config', details: { field: 'name' } },
   })
 })
 

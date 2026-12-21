@@ -81,11 +81,11 @@ describe('analyzeRuns', () => {
 
   it('keeps regression causes separate by query and provider and prefers the first tracked rival across locations', () => {
     const query = 'roof repair phoenix'
-    const other = 'roof coating phoenix'
+    const other = query + ':openrouter:openai/gpt-5'
     const prev = makeRun({
       runId: 'run_001',
       snapshots: [
-        { query, provider: 'chatgpt', cited: true, location: 'Phoenix' },
+        { query, provider: 'openrouter:openai/gpt-5:chatgpt', cited: true, location: 'Phoenix' },
         { query, provider: 'gemini', cited: true },
         { query: other, provider: 'chatgpt', cited: true },
       ],
@@ -93,11 +93,11 @@ describe('analyzeRuns', () => {
     const curr = makeRun({
       runId: 'run_002',
       snapshots: [
-        { query, provider: 'chatgpt', cited: false, location: 'Phoenix', citedDomains: ['phoenix.gov'] },
+        { query, provider: 'openrouter:openai/gpt-5:chatgpt', cited: false, location: 'Phoenix', citedDomains: ['phoenix.gov'] },
         { query, provider: 'gemini', cited: false, citedDomains: ['angi.com'] },
         { query: other, provider: 'chatgpt', cited: false },
-        { query, provider: 'chatgpt', cited: false, location: 'Tempe', citedCompetitorDomains: ['rival.com'] },
-        { query, provider: 'chatgpt', cited: false, location: 'Mesa', citedCompetitorDomains: ['second.com'] },
+        { query, provider: 'openrouter:openai/gpt-5:chatgpt', cited: false, location: 'Tempe', citedCompetitorDomains: ['rival.com'] },
+        { query, provider: 'openrouter:openai/gpt-5:chatgpt', cited: false, location: 'Mesa', citedCompetitorDomains: ['second.com'] },
       ],
     })
 

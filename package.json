@@ -1,7 +1,7 @@
 {
   "name": "canonry",
   "private": true,
-  "version": "7.200.4",
+  "version": "7.201.0",
   "type": "module",
   "packageManager": "pnpm@12.14.0",
   "scripts": {
@@ -14,6 +14,7 @@
     "typecheck:source": "node scripts/typecheck.mjs --source",
     "test": "vitest run",
     "prove": "node --import tsx scripts/prove.mjs",
+    "proof:inventory": "node --import tsx scripts/proofs/inventory.mjs",
     "test:tooling": "vitest run --config vitest.package.config.ts",
     "check": "node scripts/lint-changed.mjs && node scripts/prove-changed.mjs",
     "lint:changed": "node scripts/lint-changed.mjs",
@@ -42,6 +43,8 @@
     "lemmascript": "0.6.23",
     "oxlint": "1.89.0",
     "oxlint-tsgolint": "7.0.2004",
+    "php-parser": "3.7.0",
+    "refa": "0.12.1",
     "tsx": "^4.23.15",
     "typescript": "7.1.2",
     "vitest": "^5.0.5",

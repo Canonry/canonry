@@ -6,7 +6,7 @@ import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { AdsOperationKinds, AdsOperationStates, AppError, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
-import type { AdsDeliveryDiagnosticsDto, AdsUnresolvedOperationListResponse } from '@canonry/canonry-contracts'
+import type { AdsCampaignListResponse, AdsDeliveryDiagnosticsDto, AdsUnresolvedOperationListResponse } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   projects,
@@ -677,10 +677,14 @@ describe('ads routes', () => {
       integrityDecision: 'allowed',
     })
 
-    const geo = await ctx.app.inject({
+    const search = (limit: string) => ctx.app.inject({
       method: 'GET',
-      url: '/projects/acme/ads/geo/search?q=San%20Francisco&limit=7',
+      url: '/projects/acme/ads/geo/search?q=San%20Francisco&limit=' + limit,
     })
+    const invalid = await search('7.0000000000000001')
+    expect(invalid.statusCode).toBe(400)
+    expect(invalid.json().error.code).toBe('VALIDATION_ERROR')
+    const geo = await search('7')
     expect(geo.statusCode).toBe(200)
     expect(JSON.parse(geo.body)).toMatchObject({
       count: 1,
@@ -2789,7 +2793,7 @@ describe('ads routes', () => {
 
     const res = await ctx.app.inject({ method: 'GET', url: '/projects/acme/ads/campaigns' })
     expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.body) as { campaigns: Array<Record<string, unknown>> }
+    const body = res.json<AdsCampaignListResponse>()
     expect(body.campaigns.length).toBe(1)
     const campaign = body.campaigns[0]!
     expect(campaign.biddingType).toBe('clicks')
@@ -2801,8 +2805,8 @@ describe('ads routes', () => {
     expect(campaign.adGroups[0].billingEventType).toBe('click')
     expect(campaign.adGroups[0].upstreamUpdatedAt).toBe(124)
     expect(campaign.adGroups[0].contextHints).toEqual(['how much does a new deck cost', 'measure my yard'])
-    expect(campaign.adGroups[0].ads[0].creative.targetUrl).toBe('https://lp.example/x')
-    expect(campaign.adGroups[0].ads[0].creative.fileId).toBe('file_eee')
+    expect(campaign.adGroups[0].ads[0].creative?.targetUrl).toBe('https://lp.example/x')
+    expect(campaign.adGroups[0].ads[0].creative?.fileId).toBe('file_eee')
     expect(campaign.adGroups[0].ads[0].upstreamUpdatedAt).toBe(125)
 
     ctx.db.update(adsCampaigns).set({ biddingType: 'future_provider_value' })
@@ -2810,9 +2814,7 @@ describe('ads routes', () => {
     ctx.db.update(adsAdGroups).set({ billingEventType: 'future_provider_value' })
       .where(eq(adsAdGroups.id, 'adgrp_ddd')).run()
     const drifted = await ctx.app.inject({ method: 'GET', url: '/projects/acme/ads/campaigns' })
-    const driftedCampaign = (JSON.parse(drifted.body) as {
-      campaigns: Array<{ biddingType: string | null; adGroups: Array<{ billingEventType: string | null }> }>
-    }).campaigns[0]!
+    const driftedCampaign = drifted.json<AdsCampaignListResponse>().campaigns[0]!
     expect(driftedCampaign.biddingType).toBeNull()
     expect(driftedCampaign.adGroups[0]?.billingEventType).toBeNull()
   })
@@ -2988,7 +2990,7 @@ describe('ads outcome telemetry', () => {
     method: 'POST' as const, url: `/projects/acme/ads/operations/${encodeURIComponent(operationKey)}/reconcile`,
   })
   const of = (operation: string) => ctx.outcomes
-    .filter((event) => event.properties.operation === operation)
+    .filter((event) => event.event === 'feature.completed' && event.properties.operation === operation)
     .map((event) => event.properties)
 
   it('reports a mutation once, nothing for its replay, and a reused key with another payload as a validation refusal', async () => {

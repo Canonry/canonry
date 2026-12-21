@@ -70,7 +70,7 @@ import type { ProjectSetupDto, RunCompletenessDto, RunFillRequest, RunFillRespon
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { detectAgentRuntime, normalizeAgentSlug, USAGE_TELEMETRY_HEADERS, type OutcomeSurface } from '@canonry/canonry-contracts'
-import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, parseCliInput } from './cli-error.js'
+import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, httpExitCode, parseCliInput } from './cli-error.js'
 import { loadConfig } from './config.js'
 import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redactRequestTarget } from './client-reliability.js'
 import type { FailedRunSummary } from './data-refresh.js'
@@ -1421,11 +1421,10 @@ export class ApiClient {
         ? String(errorObj.message)
         : `HTTP ${result.response.status}: ${result.response.statusText}`
       const code = errorObj?.code ? String(errorObj.code) : 'API_ERROR'
-      const exitCode = result.response.status >= 500 ? EXIT_SYSTEM_ERROR : EXIT_USER_ERROR
       throw new CliError({
         code,
         message: msg,
-        exitCode,
+        exitCode: httpExitCode(result.response.status),
         details: httpErrorDetails(errorObj?.details, result.response),
       })
     }
@@ -1568,8 +1567,7 @@ export class ApiClient {
           : null
       const msg = errorObj?.message ? String(errorObj.message) : `HTTP ${res.status}: ${res.statusText}`
       const code = errorObj?.code ? String(errorObj.code) : 'API_ERROR'
-      const exitCode = res.status >= 500 ? EXIT_SYSTEM_ERROR : EXIT_USER_ERROR
-      throw new CliError({ code, message: msg, exitCode, details: httpErrorDetails(errorObj?.details, res) })
+      throw new CliError({ code, message: msg, exitCode: httpExitCode(res.status), details: httpErrorDetails(errorObj?.details, res) })
     }
 
     return res
@@ -1773,8 +1771,8 @@ export class ApiClient {
       throw new CliError({
         code: error?.code ?? 'API_ERROR',
         message: error?.message ?? `HTTP ${res.status}: ${res.statusText}`,
-        exitCode: res.status >= 500 ? EXIT_SYSTEM_ERROR : EXIT_USER_ERROR,
-        details: { ...(error?.details ?? {}), httpStatus: res.status },
+        exitCode: httpExitCode(res.status),
+        details: httpErrorDetails(error?.details, res),
       })
     }
 
@@ -6340,7 +6338,7 @@ export class ApiClient {
       getApiV1ProjectsByNameVisibilityCompare({
         client: this.heyClient,
         path: { name: project },
-        query: { from, to, ...selection },
+        query: { ...selection, from, to },
       }),
     )
   }
@@ -6403,7 +6401,7 @@ export class ApiClient {
       getApiV1ProjectsByNameBacklinksSources({
         client: this.heyClient,
         path: { name: project },
-        query: { excludeCrawlers: opts.excludeCrawlers ? '1' : undefined } as never,
+        query: { excludeCrawlers: opts.excludeCrawlers ? '1' : undefined },
       }),
     )
   }
@@ -6420,7 +6418,7 @@ export class ApiClient {
           release: opts.release,
           excludeCrawlers: opts.excludeCrawlers ? '1' : undefined,
           source: opts.source,
-        } as never,
+        },
       }),
     )
   }
@@ -6434,12 +6432,12 @@ export class ApiClient {
         client: this.heyClient,
         path: { name: project },
         query: {
-          limit: opts.limit,
-          offset: opts.offset,
+          limit: opts.limit?.toString(),
+          offset: opts.offset?.toString(),
           release: opts.release,
           excludeCrawlers: opts.excludeCrawlers ? '1' : undefined,
           source: opts.source,
-        } as never,
+        },
       }),
     )
   }

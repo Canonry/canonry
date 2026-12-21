@@ -132,9 +132,18 @@ describe('analytics output', () => {
   beforeAll(prepareCliReadFixture)
 
   it('keeps model history, time bounds, truncation and substitutions local to each provider', async () => {
+    const custom = {
+      latestObservation: {
+        observedAt: '2026-07-15T12:00:00.000Z',
+        state: { status: 'known' as const, model: 'custom-v1' },
+      },
+      events: [],
+      eventTotal: 0,
+    }
     const metricsSpy = vi.spyOn(ApiClient.prototype, 'getAnalyticsMetrics').mockResolvedValue({
       ...metricsWith(),
       modelAttribution: {
+        constructor: custom,
         claude: {
           latestObservation: {
             observedAt: '2026-07-14T12:00:00.000Z',
@@ -189,6 +198,7 @@ describe('analytics output', () => {
         },
       },
       servedModelAttribution: {
+        constructor: { ...custom, latestServedModelIds: ['custom-v1'] },
         openai: {
           latestObservation: {
             observedAt: '2026-07-15T12:00:00.000Z',
@@ -235,6 +245,7 @@ describe('analytics output', () => {
       ])
       // The served lane, in plain language.
       expect(stdout).toContain('What the Engines Answered With:')
+      expect(lines).toContain('constructor: custom-v1 at 2026-07-15T12:00:00.000Z')
       expect(stdout).toContain('openai: gpt-5.6-sol at 2026-07-15T12:00:00.000Z (not the known gpt-5.6 you selected)')
     } finally {
       metricsSpy.mockRestore()
@@ -428,7 +439,7 @@ describe('analytics output', () => {
           dataStartDate: '2026-05-15T19:38:00.000Z', dataEndDate: '2026-05-15T19:38:00.000Z', sweepCount: 1,
           citationRate: 0.25, cited: 1, total: 4, citationNotMeasured: 0, queryCount: 4, mentionRate: 0.5, mentionedCount: 2,
           mentionShare: { scope: 'non-brand', rate: null, projectMentionSnapshots: 0, competitorMentionSnapshots: 0 },
-          byProvider: { gemini: { citationRate: 0.25, cited: 1, total: 4, citationNotMeasured: 0, mentionRate: 0.5, mentionedCount: 2 } },
+          byProvider: { ['__proto__']: { citationRate: 0.25, cited: 1, total: 4, citationNotMeasured: 0, mentionRate: 0.5, mentionedCount: 2 } },
           modelEvidenceByProvider: {}, basketRevision: null,
         },
         {
@@ -454,6 +465,8 @@ describe('analytics output', () => {
       // than letting the reader assume local time.
       expect(stdout).toContain('Timeline (dates in UTC):')
       expect(stdout).toContain('By Provider Timeline (dates in UTC):')
+      // Each engine has one real reading. The later bucket has no __proto__ entry.
+      expect(stdout).toMatch(/__proto__:\n +2026-05-15 +25\.0% +█+\n +gemini:/)
 
       // Real sweep dates, and pooling is stated instead of hidden.
       expect(stdout).toContain('2026-05-15')

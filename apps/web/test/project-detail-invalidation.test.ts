@@ -1,44 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
-import { isProjectDetailQuery } from '../src/queries/mutations.js'
 import {
   patchProjectDashboardCache,
 } from '../src/pages/ProjectPage.js'
 import type { ApiProject } from '../src/api.js'
-
-/**
- * Regression test for the project-page-stops-refreshing bug fixed in this
- * change. The `useAppendQueries` mutation uses
- * `isProjectDetailQuery` to invalidate the composite dashboard cache after
- * a write. When `useProjectDashboard` was split out of the legacy
- * `useDashboard` hook, it changed its cache-key prefix from `'projects'`
- * to `'project-dashboard-full'` but the predicate wasn't updated — so
- * newly-added queries / competitors stayed invisible on the project page
- * until a 30-minute staleTime expired.
- *
- * Locking both prefixes in here so a future key rename can't silently
- * resurrect the same bug.
- */
-describe('isProjectDetailQuery', () => {
-  function q(key: readonly unknown[]) {
-    return { queryKey: key }
-  }
-
-  it('invalidates current and legacy details without invalidating lists, overviews or SDK queries', () => {
-    const details = [
-      ['project-dashboard-full', 'project-id', 'run-ids-key'],
-      ['project-dashboard-full', 'project-id', 'run-ids-key', 'overview'],
-      ['project-dashboard-full', 'project-id', 'run-ids-key', 'evidence'],
-      ['project-dashboard-full', null, 'none'],
-      ['projects', 'project-id', 'run-ids-key'],
-    ]
-    const cache = [
-      ...details, ['projects'], ['project-overview-slim', 'project-id', 'cache-bust'],
-      [{ _id: 'getApiV1ProjectsByName' }, { name: 'p' }], ['runs', 'run-id'], [],
-    ]
-    expect(cache.filter(key => isProjectDetailQuery(q(key)))).toEqual(details)
-  })
-})
 
 /**
  * Regression test for the cross-project cache corruption in

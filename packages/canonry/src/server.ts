@@ -390,7 +390,7 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
  * measurement series instead of quietly changing what its rows mean.
  */
 function effectiveProviderModels(registry: ProviderRegistry): Record<string, string> {
-  const models: Record<string, string> = {};
+  const models = Object.create(null) as Record<string, string>;
   for (const provider of registry.getAll()) {
     const model = provider.config.model ?? provider.adapter.modelRegistry.defaultModel;
     if (model) models[provider.adapter.name] = model;

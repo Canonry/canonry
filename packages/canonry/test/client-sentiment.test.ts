@@ -7,7 +7,6 @@ import * as clientModule from '../src/client.js'
 import { ApiClient } from '../src/client.js'
 import { SENTIMENT_CLI_COMMANDS } from '../src/cli-commands/sentiment.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
-import { CliError } from '../src/cli-error.js'
 import { createCanonryMcpServerWithCatalog } from '../src/mcp/server.js'
 
 afterEach(() => {
@@ -127,12 +126,12 @@ describe('sentiment generated SDK client', () => {
       expect(await received.json()).toEqual(request)
     }
   })
-  it.each([403, 500])('retains HTTP %s error status and CLI exit classification', async status => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: { code: status === 403 ? 'FORBIDDEN' : 'INTERNAL_ERROR', message: 'Safe failure' } }), { status, headers: { 'content-type': 'application/json' } })))
+  it('passes a refusal through the tolerant sentiment reader without parsing it as a report', async () => {
+    const error = { code: 'FORBIDDEN', message: 'Missing project scope' }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error }, { status: 403 })))
     const client = new ApiClient('https://canonry.test/prefix', 'cnry_test', { skipProbe: true })
-    try { await client.getSentiment('demo'); throw new Error('Expected failure') } catch (error) {
-      expect(error).toBeInstanceOf(CliError)
-      expect(error).toMatchObject({ code: status === 403 ? 'FORBIDDEN' : 'INTERNAL_ERROR', exitCode: status === 403 ? 1 : 2 })
-    }
+    await expect(client.getSentiment('demo')).rejects.toMatchObject({
+      ...error, exitCode: 1, details: { httpStatus: 403 },
+    })
   })
 })

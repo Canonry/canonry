@@ -70,17 +70,19 @@ function mappingOutcome(
   tag: GtmTagDto | undefined,
   variables: readonly GtmVariableDto[],
 ): ConversionTrackingFindingOutcome {
-  if (mapping.source === 'literal') {
-    return ConversionTrackingFindingOutcomes.pass
-  }
-  if (mapping.source === 'variable-ref') {
+  return mappingPresence(mapping.source, resolvedVariableReference(mapping, tag, variables))
+}
+
+function mappingPresence(source: GtmGoogleAdsTagFieldMappingDto['source'], resolved: boolean): ConversionTrackingFindingOutcome {
+  if (source === 'literal') return ConversionTrackingFindingOutcomes.pass
+  if (source === 'variable-ref') {
     // GTM built-ins are not necessarily returned in the user-variable list.
     // An unresolved reference is therefore unproven, never a static pass.
-    return resolvedVariableReference(mapping, tag, variables)
+    return resolved
       ? ConversionTrackingFindingOutcomes.pass
       : ConversionTrackingFindingOutcomes.unknown
   }
-  return mapping.source === 'absent'
+  return source === 'absent'
     ? ConversionTrackingFindingOutcomes.fail
     : ConversionTrackingFindingOutcomes.unknown
 }
@@ -89,14 +91,22 @@ function expectedMappingOutcome(
   mapping: GtmGoogleAdsTagFieldMappingDto,
   expected: string,
 ): ConversionTrackingFindingOutcome {
-  if (mapping.source === 'literal') {
-    return mapping.literal === expected
+  return mappingMatch(mapping.source, mapping.literal, expected)
+}
+
+function mappingMatch(
+  source: GtmGoogleAdsTagFieldMappingDto['source'],
+  literal: string | null,
+  expected: string,
+): ConversionTrackingFindingOutcome {
+  if (source === 'literal') {
+    return literal === expected
       ? ConversionTrackingFindingOutcomes.pass
       : ConversionTrackingFindingOutcomes.fail
   }
   // A variable reference may resolve correctly at runtime, but a static API
   // graph does not expose that runtime value. Never infer it as a match.
-  return mapping.source === 'absent'
+  return source === 'absent'
     ? ConversionTrackingFindingOutcomes.fail
     : ConversionTrackingFindingOutcomes.unknown
 }
@@ -123,6 +133,16 @@ function logicalOr(
     return ConversionTrackingFindingOutcomes.unknown
   }
   return ConversionTrackingFindingOutcomes.fail
+}
+
+// A blocker can prevent an otherwise matching path from firing. A mismatch
+// remains decisive regardless of the blocker.
+function withBlockingTriggers(
+  findingResult: ConversionTrackingFindingOutcome,
+  blocked: boolean,
+): ConversionTrackingFindingOutcome {
+  if (blocked && findingResult === ConversionTrackingFindingOutcomes.pass) return ConversionTrackingFindingOutcomes.unknown
+  return findingResult
 }
 
 function hostnameOf(value: string): string | null {
@@ -378,12 +398,10 @@ function gtmFindings(input: ConversionTrackingIntegrityInput): PendingFinding[] 
   const triggerPredicates = [...firingTriggerIds].map(id => triggerPredicateById.get(id))
   const eventOutcomes = triggerPredicates.map(predicate =>
     firingEventOutcome(predicate, contract.eventName))
-  let eventOutcome = eventOutcomes.length > 0
-    ? logicalAnd(eventOutcomes)
+  const blocked = (tag?.blockingTriggerIds.length ?? 0) > 0
+  const eventOutcome = eventOutcomes.length > 0
+    ? withBlockingTriggers(logicalAnd(eventOutcomes), blocked)
     : ConversionTrackingFindingOutcomes.fail
-  if (tag?.blockingTriggerIds.length && eventOutcome === ConversionTrackingFindingOutcomes.pass) {
-    eventOutcome = ConversionTrackingFindingOutcomes.unknown
-  }
   findings.push(finding(
     ConversionTrackingFindingCodes['gtm-event-mismatch'],
     `tag:${contract.gtm.tagId}/event:${contract.eventName}`,
@@ -397,11 +415,7 @@ function gtmFindings(input: ConversionTrackingIntegrityInput): PendingFinding[] 
       if (!hostname) return ConversionTrackingFindingOutcomes.unknown
       const outcomes = triggerPredicates.map(predicate =>
         firingHostOutcome(predicate, contract.eventName, hostname))
-      let outcome = logicalOr(outcomes)
-      if (tag?.blockingTriggerIds.length && outcome === ConversionTrackingFindingOutcomes.pass) {
-        outcome = ConversionTrackingFindingOutcomes.unknown
-      }
-      return outcome
+      return withBlockingTriggers(logicalOr(outcomes), blocked)
     })
     const firingPathOutcomes = triggerPredicates.map((predicate) => {
       const outcomes = contract.runtime.productionHosts.map((host) => {
@@ -463,6 +477,12 @@ function gtmFindings(input: ConversionTrackingIntegrityInput): PendingFinding[] 
   return findings
 }
 
+function runtimeFinding(observation: ConversionTrackingRuntimeObservation): ConversionTrackingFindingOutcome {
+  return observation === ConversionTrackingRuntimeObservations.observed
+    ? ConversionTrackingFindingOutcomes.pass
+    : ConversionTrackingFindingOutcomes.unknown
+}
+
 /**
  * Deterministically evaluates a declared conversion against stored provider
  * evidence. This function never performs I/O and never upgrades static API
@@ -489,23 +509,17 @@ export function assessConversionTrackingIntegrity(
         finding(
           ConversionTrackingFindingCodes['runtime-event-not-observed'],
           `event:${input.contract.eventName}`,
-          runtimeObservation === ConversionTrackingRuntimeObservations.observed
-            ? ConversionTrackingFindingOutcomes.pass
-            : ConversionTrackingFindingOutcomes.unknown,
+          runtimeFinding(runtimeObservation),
         ),
         finding(
           ConversionTrackingFindingCodes['runtime-gtm-not-observed'],
           `tag:${input.contract.gtm.tagId}`,
-          runtimeObservation === ConversionTrackingRuntimeObservations.observed
-            ? ConversionTrackingFindingOutcomes.pass
-            : ConversionTrackingFindingOutcomes.unknown,
+          runtimeFinding(runtimeObservation),
         ),
         finding(
           ConversionTrackingFindingCodes['runtime-ads-not-observed'],
           `conversion-action:${input.contract.googleAds.conversionActionId}`,
-          runtimeObservation === ConversionTrackingRuntimeObservations.observed
-            ? ConversionTrackingFindingOutcomes.pass
-            : ConversionTrackingFindingOutcomes.unknown,
+          runtimeFinding(runtimeObservation),
         ),
       ]
     : []

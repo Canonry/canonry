@@ -50,7 +50,7 @@ async function seedCloud() {
     createdAt: new Date().toISOString(),
   }).run()
 
-  const app = buildApp(getPlatformEnv({
+  const { app } = await buildApp(getPlatformEnv({
     DATABASE_URL: dbPath,
     API_PORT: '3000',
     GOOGLE_STATE_SECRET: 'test-only-google-state-secret-32b',

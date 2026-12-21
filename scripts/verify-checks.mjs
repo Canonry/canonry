@@ -8,10 +8,13 @@ import { enforceBudget } from './test-budget.mjs'
 
 const memory = process.constrainedMemory() || totalmem()
 const parallel = availableParallelism() >= 8 && memory >= 24 * 1024 ** 3
-const stages = [
-  ['gen:check', 'plugin:check', 'typecheck'],
-  ['typecheck:source', 'lint', 'prove'],
-]
+// Start the longest independent check immediately. Keep the two typechecks
+// serial and limit concurrency to three commands, even with a cold cache.
+const drift = ['plugin:check', 'gen:check']
+const types = ['typecheck', 'typecheck:source']
+const lanes = parallel
+  ? [['lint'], types, [...drift, 'prove']]
+  : [[...drift, ...types, 'lint', 'prove']]
 
 function check(name, env = process.env) {
   return new Promise(resolve => {
@@ -26,13 +29,13 @@ function check(name, env = process.env) {
   })
 }
 
-for (const stage of parallel ? stages : stages.flat().map(name => [name])) {
-  const results = await Promise.all(stage.map(name => check(name)))
-  if (!results.every(Boolean)) {
-    process.exitCode = 1
-    break
+// On failure drain running commands, but do not start any more work.
+await Promise.all(lanes.map(async lane => {
+  for (const name of lane) {
+    if (process.exitCode) return
+    if (!await check(name)) process.exitCode = 1
   }
-}
+}))
 
 // A private report path prevents a stale or concurrent run from passing this gate.
 if (!process.exitCode) {

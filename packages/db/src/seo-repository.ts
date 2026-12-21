@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm'
-import { RunKinds, RunStatuses, RunTriggers, SeoAdapterOutcomes, SeoRunStatuses, seoBudgetExhausted, seoEstimateUnusable, seoReconciliationRequired, validationError, type RunTrigger, type SeoAdapterResult, type SeoProfileInput, emptySeoResults } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, SeoAdapterOutcomes, SeoRunStatuses, seoBudgetExhausted, seoEstimateUnusable, seoReconciliationRequired, validationError, type RunStatus, type RunTrigger, type SeoAdapterResult, type SeoProfileInput, type SeoRunStatus, emptySeoResults } from '@canonry/canonry-contracts'
 import type { DatabaseClient } from './client.js'
 import { measurementPlans, runs } from './schema.js'
 import { seoBudgets, seoJobs, seoProfiles, seoTasks, type SeoBudgetBucket } from './seo-schema.js'
@@ -19,14 +19,25 @@ export interface SeoDispatchPolicy {
 export type SeoRetryPolicy = Omit<SeoDispatchPolicy, 'accountKey'>
 type SeoTransaction = Parameters<Parameters<DatabaseClient['transaction']>[0]>[0]
 
+function countsSeoTask(status: SeoRunStatus, retry: boolean, replaced: boolean): boolean {
+  return retry ? status !== SeoRunStatuses.cancelled : !replaced
+}
+
+function eligibleForSeoRetry(status: SeoRunStatus, retryable: boolean, cancelled: boolean, retry: boolean): boolean {
+  return status === SeoRunStatuses.failed && retryable && !cancelled && !retry
+}
+
 /**
  * A refresh's tasks as they stand. A retry replaces the first attempt it repeats, so each search
  * counts once; a retry that never ran (cancelled) leaves the first attempt standing.
  * `currentSeoTaskCondition` is the same rule for SQL aggregates: change both together.
  */
 export function currentSeoTasks<T extends Pick<SeoTaskRow, 'id' | 'status' | 'retryOf'>>(tasks: readonly T[]): T[] {
-  const replaced = new Set(tasks.flatMap(task => (task.retryOf && task.status !== SeoRunStatuses.cancelled ? [task.retryOf] : [])))
-  return tasks.filter(task => (task.retryOf ? task.status !== SeoRunStatuses.cancelled : !replaced.has(task.id)))
+  const replaced = new Set<string>()
+  for (const task of tasks) {
+    if (task.retryOf && countsSeoTask(task.status, true, false)) replaced.add(task.retryOf)
+  }
+  return tasks.filter(task => countsSeoTask(task.status, Boolean(task.retryOf), replaced.has(task.id)))
 }
 
 /** `currentSeoTasks` as a condition on `seo_tasks`, for reads that count tasks in SQL. */
@@ -41,6 +52,70 @@ function bucketLimits(job: SeoJobRow, policy: SeoRetryPolicy): Map<string, numbe
     [`account-month:${job.accountKey}`, policy.accountMonthlyLimitMicros],
     [`project-month:${job.projectKey}`, policy.projectMonthlyLimitMicros],
   ])
+}
+
+function seoRunCost(sum: number, task: { actualMicros: number | null; reservedMicros: number }): number {
+  return sum + (task.actualMicros ?? task.reservedMicros)
+}
+
+function seoBudgetFits(spent: number, held: number, additional: number, limit: number): boolean {
+  return spent + held + additional <= limit
+}
+
+/** An ordinary claim already owns its hold. A retry must reserve another one. */
+function bucketHasRoom(tx: SeoTransaction, { scope, period, limit }: SeoBudgetBucket, additional: number): boolean {
+  const current = tx.select({ spentMicros: seoBudgets.spentMicros }).from(seoBudgets)
+    .where(and(eq(seoBudgets.scope, scope), eq(seoBudgets.period, period))).get()
+  const held = tx.select({ total: sql<number>`coalesce(sum(${seoBudgets.reservedMicros}),0)` })
+    .from(seoBudgets).where(eq(seoBudgets.scope, scope)).get()!.total
+  return seoBudgetFits(current?.spentMicros ?? 0, held, additional, limit)
+}
+
+/** Recovery preserves the original lease until the operator or its owner settles. */
+function acceptsSeoReceipt(status: SeoRunStatus, leaseOwner: string | null, owner: string, reconciled: boolean): boolean {
+  return !reconciled && leaseOwner === owner && (status === SeoRunStatuses.running || status === SeoRunStatuses['reconciliation-required'])
+}
+
+interface SeoSettlement {
+  status: SeoRunStatus
+  postCharge: boolean
+}
+
+/**
+ * Known charges settle their hold immediately, including overages. Operator
+ * reconciliation must post only missing charges and cannot invent results.
+ */
+function seoSettlement(
+  collected: SeoAdapterResult['outcome'] | null, actual: number | null, reserved: number,
+  reconciliation: 'automatic' | 'completed' | 'failed',
+): SeoSettlement {
+  const postCharge = reconciliation === 'automatic'
+    ? actual !== null && collected !== SeoAdapterOutcomes.unknown
+    : actual === null
+  if (reconciliation === 'automatic' && (!postCharge || actual === null || !(actual <= reserved))) {
+    return { status: SeoRunStatuses['reconciliation-required'], postCharge }
+  }
+  if (reconciliation === SeoAdapterOutcomes.failed) return { status: SeoRunStatuses.failed, postCharge }
+  if (collected === SeoAdapterOutcomes.completed) return { status: SeoRunStatuses.completed, postCharge }
+  if (collected === SeoAdapterOutcomes.partial) return { status: SeoRunStatuses.partial, postCharge }
+  return { status: SeoRunStatuses.failed, postCharge }
+}
+
+function seoJobStatus(input: {
+  unknown: boolean; pending: boolean; allComplete: boolean; hasResults: boolean; cancelRequested: boolean
+}): SeoRunStatus {
+  if (input.unknown) return SeoRunStatuses['reconciliation-required']
+  if (input.pending) return SeoRunStatuses.running
+  if (input.allComplete) return SeoRunStatuses.completed
+  if (input.hasResults) return SeoRunStatuses.partial
+  return input.cancelRequested ? SeoRunStatuses.cancelled : SeoRunStatuses.failed
+}
+
+/** Public runs report available results independently of private billing holds. */
+function seoPublicStatus(status: SeoRunStatus, pending: boolean, hasResults: boolean): RunStatus {
+  if (pending) return RunStatuses.running
+  if (status === SeoRunStatuses['reconciliation-required']) return hasResults ? RunStatuses.partial : RunStatuses.failed
+  return status
 }
 
 export interface SeoAdmission {
@@ -116,12 +191,8 @@ export class SeoRepository {
       const outstanding = allTasks.filter(row => row.status === SeoRunStatuses.queued).reduce((sum, row) => sum + row.reservedMicros, 0)
       const limits = bucketLimits(job, policy)
       const buckets = job.buckets.map(bucket => ({ ...bucket, limit: limits.get(bucket.scope) ?? 0, period: now.slice(0, bucket.scope.startsWith('account-day:') ? 10 : 7) }))
-      const runMaximum = allTasks.reduce((sum, row) => sum + (row.actualMicros ?? row.reservedMicros), 0)
-      const allowed = runMaximum <= policy.maxRunCostMicros && buckets.every(bucket => {
-        const current = tx.select().from(seoBudgets).where(and(eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period))).get()
-        const held = tx.select({ total: sql<number>`coalesce(sum(${seoBudgets.reservedMicros}),0)` }).from(seoBudgets).where(eq(seoBudgets.scope, bucket.scope)).get()!.total
-        return (current?.spentMicros ?? 0) + held <= bucket.limit
-      })
+      const runMaximum = allTasks.reduce(seoRunCost, 0)
+      const allowed = runMaximum <= policy.maxRunCostMicros && buckets.every(bucket => bucketHasRoom(tx, bucket, 0))
       if (!allowed) { this.cancel(jobId); return null }
       for (const [index, bucket] of buckets.entries()) {
         const old = job.buckets[index]!
@@ -152,16 +223,17 @@ export class SeoRepository {
   settle(taskId: string, result: SeoAdapterResult, owner: string, retryPolicy?: SeoRetryPolicy): boolean {
     return this.db.transaction(tx => {
       const task = tx.select().from(seoTasks).where(eq(seoTasks.id, taskId)).get()
-      if (!task || task.leaseOwner !== owner || task.reconciliation || (task.status !== SeoRunStatuses.running && task.status !== SeoRunStatuses['reconciliation-required'])) return false
+      if (!task || !acceptsSeoReceipt(task.status, task.leaseOwner, owner, Boolean(task.reconciliation))) return false
       const job = tx.select().from(seoJobs).where(eq(seoJobs.id, task.jobId)).get()!
       const costs = result.tasks.map(receipt => receipt.costMicros)
       const actual = costs.length > 0 && costs.every(cost => cost !== null && Number.isSafeInteger(cost) && cost >= 0) ? costs.reduce<number>((sum, cost) => sum + (cost ?? 0), 0) : null
-      const known = actual !== null && Number.isSafeInteger(actual) && result.outcome !== SeoAdapterOutcomes.unknown
-      const status = known && actual <= task.reservedMicros ? result.outcome === SeoAdapterOutcomes.completed ? SeoRunStatuses.completed : result.outcome === SeoAdapterOutcomes.partial ? SeoRunStatuses.partial : SeoRunStatuses.failed : SeoRunStatuses['reconciliation-required']
-      if (known) for (const bucket of job.buckets) tx.update(seoBudgets).set({ reservedMicros: sql`${seoBudgets.reservedMicros} - ${task.reservedMicros}`, spentMicros: sql`${seoBudgets.spentMicros} + ${actual}` }).where(and(eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period))).run()
+      const { status, postCharge } = seoSettlement(result.outcome, Number.isSafeInteger(actual) ? actual : null, task.reservedMicros, 'automatic')
+      if (postCharge) for (const bucket of job.buckets) tx.update(seoBudgets).set({ reservedMicros: sql`${seoBudgets.reservedMicros} - ${task.reservedMicros}`, spentMicros: sql`${seoBudgets.spentMicros} + ${actual}` }).where(and(eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period))).run()
       const error = status === SeoRunStatuses['reconciliation-required'] ? 'The upstream outcome needs operator reconciliation. This request will not be retried.' : status === SeoRunStatuses.failed ? 'The SEO provider could not complete this task.' : null
-      tx.update(seoTasks).set({ status, collectionOutcome: result.outcome, actualMicros: known ? actual : null, receipts: result.tasks, results: result.results, error, leaseOwner: null, leaseUntil: null, finishedAt: new Date().toISOString() }).where(eq(seoTasks.id, taskId)).run()
-      if (status === SeoRunStatuses.failed && result.retryable === true && retryPolicy) this.queueRetry(tx, task, job, retryPolicy)
+      tx.update(seoTasks).set({ status, collectionOutcome: result.outcome, actualMicros: postCharge ? actual : null, receipts: result.tasks, results: result.results, error, leaseOwner: null, leaseUntil: null, finishedAt: new Date().toISOString() }).where(eq(seoTasks.id, taskId)).run()
+      if (retryPolicy && eligibleForSeoRetry(status, result.retryable === true, job.cancelRequested, Boolean(task.retryOf))) {
+        this.queueRetry(tx, task, job, retryPolicy)
+      }
       this.finish(job.id)
       return true
     }, { behavior: 'immediate' })
@@ -174,18 +246,14 @@ export class SeoRepository {
    * would pass a limit is not queued, leaving the search failed.
    */
   private queueRetry(tx: SeoTransaction, task: SeoTaskRow, job: SeoJobRow, policy: SeoRetryPolicy): void {
-    if (job.cancelRequested || task.retryOf || tx.select({ id: seoTasks.id }).from(seoTasks).where(eq(seoTasks.retryOf, task.id)).get()) return
+    if (tx.select({ id: seoTasks.id }).from(seoTasks).where(eq(seoTasks.retryOf, task.id)).get()) return
     const amount = task.reservedMicros
     // The run's ceiling counts every paid attempt, this task's settled cost included.
     const runCost = tx.select({ actualMicros: seoTasks.actualMicros, reservedMicros: seoTasks.reservedMicros }).from(seoTasks).where(eq(seoTasks.jobId, job.id)).all()
-      .reduce((sum, row) => sum + (row.actualMicros ?? row.reservedMicros), 0)
+      .reduce(seoRunCost, 0)
     if (runCost + amount > policy.maxRunCostMicros) return
     const limits = bucketLimits(job, policy)
-    const fits = job.buckets.every(bucket => {
-      const current = tx.select({ spentMicros: seoBudgets.spentMicros }).from(seoBudgets).where(and(eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period))).get()
-      const held = tx.select({ total: sql<number>`coalesce(sum(${seoBudgets.reservedMicros}),0)` }).from(seoBudgets).where(eq(seoBudgets.scope, bucket.scope)).get()!.total
-      return (current?.spentMicros ?? 0) + held + amount <= (limits.get(bucket.scope) ?? 0)
-    })
+    const fits = job.buckets.every(bucket => bucketHasRoom(tx, { ...bucket, limit: limits.get(bucket.scope) ?? 0 }, amount))
     if (!fits) return
     for (const bucket of job.buckets) {
       tx.insert(seoBudgets).values({ scope: bucket.scope, period: bucket.period }).onConflictDoNothing().run()
@@ -223,8 +291,8 @@ export class SeoRepository {
       const knownRemote = task.receipts.find(receipt => receipt.remoteTaskId)?.remoteTaskId
       if (knownRemote && knownRemote !== input.remoteTaskId) throw validationError('Reconciliation must identify the recorded upstream task.')
       const job = tx.select().from(seoJobs).where(eq(seoJobs.id, task.jobId)).get()!
-      if (task.actualMicros === null) for (const bucket of job.buckets) tx.update(seoBudgets).set({ reservedMicros: sql`${seoBudgets.reservedMicros} - ${task.reservedMicros}`, spentMicros: sql`${seoBudgets.spentMicros} + ${input.actualCostMicros}` }).where(and(eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period))).run()
-      const status = input.outcome === SeoAdapterOutcomes.failed ? SeoRunStatuses.failed : task.collectionOutcome === SeoAdapterOutcomes.completed ? SeoRunStatuses.completed : task.collectionOutcome === SeoAdapterOutcomes.partial ? SeoRunStatuses.partial : SeoRunStatuses.failed
+      const { status, postCharge } = seoSettlement(task.collectionOutcome, task.actualMicros, task.reservedMicros, input.outcome)
+      if (postCharge) for (const bucket of job.buckets) tx.update(seoBudgets).set({ reservedMicros: sql`${seoBudgets.reservedMicros} - ${task.reservedMicros}`, spentMicros: sql`${seoBudgets.spentMicros} + ${input.actualCostMicros}` }).where(and(eq(seoBudgets.scope, bucket.scope), eq(seoBudgets.period, bucket.period))).run()
       const error = input.outcome === SeoAdapterOutcomes.failed ? 'The upstream task was reconciled as failed.' : status === SeoRunStatuses.failed ? 'Upstream billing was reconciled, but results were not collected.' : null
       tx.update(seoTasks).set({ status, actualMicros: input.actualCostMicros, reconciliation: input, error }).where(eq(seoTasks.id, taskId)).run()
       this.finish(job.id)
@@ -249,10 +317,13 @@ export class SeoRepository {
     const pending = tasks.some(task => task.status === SeoRunStatuses.queued || task.status === SeoRunStatuses.running)
     const unknown = tasks.some(task => task.status === SeoRunStatuses['reconciliation-required'])
     const completed = tasks.some(task => task.status === SeoRunStatuses.completed || task.status === SeoRunStatuses.partial)
-    const status = unknown ? SeoRunStatuses['reconciliation-required'] : pending ? SeoRunStatuses.running : tasks.every(task => task.status === SeoRunStatuses.completed) ? SeoRunStatuses.completed : completed ? SeoRunStatuses.partial : job.cancelRequested ? SeoRunStatuses.cancelled : SeoRunStatuses.failed
+    const status = seoJobStatus({
+      unknown, pending, hasResults: completed, cancelRequested: job.cancelRequested,
+      allComplete: tasks.every(task => task.status === SeoRunStatuses.completed),
+    })
     const error = unknown ? 'An upstream request needs operator reconciliation.' : null
     const finishedAt = pending ? null : job.finishedAt ?? new Date().toISOString()
     this.db.update(seoJobs).set({ status, finishedAt, error }).where(eq(seoJobs.id, jobId)).run()
-    if (job.runId) this.db.update(runs).set({ status: pending ? RunStatuses.running : status === SeoRunStatuses['reconciliation-required'] ? completed ? RunStatuses.partial : RunStatuses.failed : status, finishedAt, error }).where(eq(runs.id, job.runId)).run()
+    if (job.runId) this.db.update(runs).set({ status: seoPublicStatus(status, pending, completed), finishedAt, error }).where(eq(runs.id, job.runId)).run()
   }
 }

@@ -6,7 +6,6 @@ import {
   findOwnedUrlPrefix,
   normalizeOwnedUrlPrefix,
   hostMatchesAnyDomain,
-  hostMatchesDomain,
   hostOf,
   normalizeUrlPath,
   stripTrackingUrlQuery,
@@ -91,19 +90,11 @@ describe('domain identity', () => {
     expect(competitorLabelFromDomain('10.0.0.1')).toBe('10.0.0.1')
   })
 
-  it('matches only the same host or a real subdomain', () => {
-    expect(hostMatchesDomain('https://docs.example.com/x', 'example.com')).toBe(true)
-    expect(hostMatchesDomain('notexample.com', 'example.com')).toBe(false)
-    expect(hostMatchesDomain('example.com.evil.test', 'example.com')).toBe(false)
-  })
-
-  it('matches any configured domain, normalizing URLs on both sides', () => {
-    expect(hostMatchesAnyDomain('example.com', ['example.com'])).toBe(true)
+  it('normalizes configured hosts on either side before testing domain membership', () => {
     expect(hostMatchesAnyDomain('https://www.example.com', ['example.com'])).toBe(true)
     expect(hostMatchesAnyDomain('example.com', ['https://www.example.com'])).toBe(true)
     expect(hostMatchesAnyDomain('shop.alt.com', ['example.com', 'alt.com'])).toBe(true)
-    expect(hostMatchesAnyDomain('competitor.com', ['example.com'])).toBe(false)
-    expect(hostMatchesAnyDomain('example.com', ['shop.example.com'])).toBe(false)
+    expect(hostMatchesAnyDomain('https://example.com.evil.test', ['https://www.example.com/'])).toBe(false)
     expect(hostMatchesAnyDomain('example.com', [])).toBe(false)
   })
 })
@@ -132,13 +123,9 @@ describe('owned URL prefixes', () => {
     expect(findOwnedUrlPrefix('https://example.com/école%2Fprogramme', [prefix])).toBeUndefined()
   })
 
-  it.each([
-    'github.com/Canonry', 'github.com/Canonry/agent-readiness', 'github.com/Canonry/aeo-audit/blob/main/README.md',
-    'github.com/Canonry/canonry-fork', 'github.com/Canonryx/canonry', 'github.com/AINYC/canonry',
-    'gist.github.com/Canonry/canonry', 'github.com/Canonry/canonry/../aeo-audit',
-    'npmjs.com/package/@canonry/canonry-contracts', 'github.com/Canonry/canonry%2Ffork',
-  ])('does not claim https://%s', path => {
-    expect(findOwnedUrlPrefix('https://' + path, [repo, npm])).toBeUndefined()
+  it('retains the full host and resolves dot segments before applying the boundary', () => {
+    expect(findOwnedUrlPrefix('https://gist.github.com/Canonry/canonry', [repo, npm])).toBeUndefined()
+    expect(findOwnedUrlPrefix('https://github.com/Canonry/canonry/../aeo-audit', [repo, npm])).toBeUndefined()
   })
 })
 
@@ -178,75 +165,13 @@ describe('normalizeUrlPath', () => {
     expect(normalizeUrlPath('https://example.com/')).toBe('/')
   })
 
-  it('strips debug and tracking parameters on root', () => {
-    expect(normalizeUrlPath('/?gtm_latency=1')).toBe('/')
-    expect(normalizeUrlPath('/?fbclid=IwY2xjawSyntheticExampleClickIdv8iXGhBK8VYQNpKFzf9Hq5as1avpNMRSoDLZah3mGqWKAum6o0oS1BWF5Cbe_aem_lK6tKx62Ur3ZU-gepvfpTN')).toBe('/')
-    expect(normalizeUrlPath('/?fbclid=foo&utm_source=newsletter')).toBe('/')
-  })
-
-  describe('strip-list policy', () => {
-    it('strips the v= cache-buster and versioning noise', () => {
-      // trailing slash collapses regardless of query; v= now stripped
-      expect(normalizeUrlPath('/service-area/?v=3')).toBe('/service-area')
-    })
-
-    it('strips the click ID and the v= param', () => {
-      expect(normalizeUrlPath('/service-area/?fbclid=foo&v=3')).toBe('/service-area')
-    })
-
-    it('strips all utm_* keys', () => {
-      expect(
-        normalizeUrlPath('/page?utm_source=x&utm_medium=y&utm_campaign=z&keep=ok'),
-      ).toBe('/page?keep=ok')
-    })
-
-    it('strips Google Analytics linker keys', () => {
-      expect(normalizeUrlPath('/page?_ga=2.1.x&_gl=foo&keep=1')).toBe('/page?keep=1')
-    })
-
-    it('strips Mailchimp keys', () => {
-      expect(normalizeUrlPath('/page?mc_cid=a&mc_eid=b&keep=1')).toBe('/page?keep=1')
-    })
-
-    it('strips all duplicate occurrences of a stripped key', () => {
-      expect(normalizeUrlPath('/?fbclid=A&fbclid=B')).toBe('/')
-    })
-
-    it('strips every documented click-ID flavor', () => {
-      const stripped =
-        '/page?fbclid=a&gclid=b&msclkid=c&ttclid=d&li_fat_id=e&igshid=f' +
-        '&yclid=g&dclid=h&gbraid=i&wbraid=j&keep=ok'
-      expect(normalizeUrlPath(stripped)).toBe('/page?keep=ok')
-    })
-  })
-
-  it('sorts by key and preserves insertion order for repeated non-tracking keys', () => {
-    expect(normalizeUrlPath('/page?tag=b&tag=a&keep=1')).toBe('/page?keep=1&tag=b&tag=a')
-  })
-
-  describe('parameters with no value', () => {
-    it('preserves a flag-style parameter with no value', () => {
-      expect(normalizeUrlPath('/page?flag')).toBe('/page?flag')
-    })
-
-    it('strips a stripped key even when valueless', () => {
-      expect(normalizeUrlPath('/page?fbclid&keep=1')).toBe('/page?keep=1')
-    })
-  })
-
-  describe('malformed artifacts', () => {
-    it('strips common trailing garbage from GA/referrals', () => {
-      expect(normalizeUrlPath('/aeo-methodology)')).toBe('/aeo-methodology')
-      expect(normalizeUrlPath('/)&nbsp;open')).toBe('/')
-      expect(normalizeUrlPath('/path.&nbsp;')).toBe('/path')
-      expect(normalizeUrlPath('/path...')).toBe('/path')
-    })
-
-    it('strips CMS and versioning noise (WordPress-style examples)', () => {
-      expect(normalizeUrlPath('/roof-coatings?preview=true&preview_id=1234&preview_nonce=abc')).toBe('/roof-coatings')
-      expect(normalizeUrlPath('/service-area?v=3')).toBe('/service-area')
-      expect(normalizeUrlPath('/path?ver=1.2.3')).toBe('/path')
-    })
+  // The query model proves all key classes and duplicate ordering. Keep
+  // the URL decoding and slug cleanup boundaries in the stored vectors.
+  it('strips common trailing garbage from GA/referrals', () => {
+    expect(normalizeUrlPath('/aeo-methodology)')).toBe('/aeo-methodology')
+    expect(normalizeUrlPath('/)&nbsp;open')).toBe('/')
+    expect(normalizeUrlPath('/path.&nbsp;')).toBe('/path')
+    expect(normalizeUrlPath('/path...')).toBe('/path')
   })
 })
 
@@ -255,32 +180,56 @@ describe('URL_PATH_NORMALIZATION_VERSION', () => {
   // repairs them again when this version increases. A change to any output
   // below needs a version bump: record the new outputs under the new version
   // and leave earlier versions' rows unchanged.
+  const original = [
+    ['', null],
+    ['   ', null],
+    ['/', '/'],
+    ['(not set)', null],
+    ['/index.html', '/'],
+    ['/index.php', '/'],
+    ['/about/', '/about'],
+    ['/Blog/Post/', '/Blog/Post'],
+    ['/docs//', '/docs'],
+    ['/pricing?utm_source=chatgpt&utm_medium=referral', '/pricing'],
+    ['/?fbclid=A', '/'],
+    ['/?gclid=B&msclkid=C', '/'],
+    ['/search?q=shoes&page=2', '/search?page=2&q=shoes'],
+    ['/search?page=2&q=shoes', '/search?page=2&q=shoes'],
+    ['/landing?ref&b=2&a=1', '/landing?a=1&b=2&ref'],
+    ['/guide#section-2', '/guide'],
+    ['/guide/?utm_campaign=x#top', '/guide'],
+    ['https://www.example.com/Store/?b=2&a=1&utm_content=y', '/Store?a=1&b=2'],
+    ['https://example.com', '/'],
+    ['/blog/post).', '/blog/post'],
+    ['/) open', '/'],
+    ['/features&nbsp;page', '/features'],
+    ['  /contact  ', '/contact'],
+    ['http://[bad', null],
+  ] as const
+  const queryIdentity = [
+    ...original,
+    ['///', '/'],
+    ['/docs/?preview_id=123&v=3&V=2&fbclid', '/docs?V=2'],
+    ['/index.html/', '/'],
+    ['/p?tag=b&&tag=a&flag&flag=&a=one=two', '/p?a=one=two&flag&flag=&tag=b&tag=a'],
+    ['/contact/?plan=team.&utm_source=qa', '/contact?plan=team.'],
+    ['https://site.com/a?name=Research(UK)', '/a?name=Research(UK)'],
+    ['/news?%75TM_medium=ref&keep=A%2BB', '/news?keep=A%2BB'],
+  ] as const
+  const balancedSlugs = [
+    ...queryIdentity,
+    ['/wiki/Paris_(Texas)?ref=abc', '/wiki/Paris_(Texas)?ref=abc'],
+    ['/wiki/Paris_(Texas))/', '/wiki/Paris_(Texas)'],
+    ['/a(b(c)).', '/a(b(c))'],
+    ['https://example.org/)foo?x=3', '/)foo?x=3'],
+  ] as const
   const NORMALIZED_PATHS_BY_VERSION: Record<number, ReadonlyArray<readonly [string, string | null]>> = {
-    1: [
-      ['', null],
-      ['   ', null],
-      ['/', '/'],
-      ['(not set)', null],
-      ['/index.html', '/'],
-      ['/index.php', '/'],
-      ['/about/', '/about'],
-      ['/Blog/Post/', '/Blog/Post'],
-      ['/docs//', '/docs'],
-      ['/pricing?utm_source=chatgpt&utm_medium=referral', '/pricing'],
-      ['/?fbclid=A', '/'],
-      ['/?gclid=B&msclkid=C', '/'],
-      ['/search?q=shoes&page=2', '/search?page=2&q=shoes'],
-      ['/search?page=2&q=shoes', '/search?page=2&q=shoes'],
-      ['/landing?ref&b=2&a=1', '/landing?a=1&b=2&ref'],
-      ['/guide#section-2', '/guide'],
-      ['/guide/?utm_campaign=x#top', '/guide'],
-      ['https://www.example.com/Store/?b=2&a=1&utm_content=y', '/Store?a=1&b=2'],
-      ['https://example.com', '/'],
-      ['/blog/post).', '/blog/post'],
-      ['/) open', '/'],
-      ['/features&nbsp;page', '/features'],
-      ['  /contact  ', '/contact'],
-      ['http://[bad', null],
+    1: original,
+    2: queryIdentity,
+    3: balancedSlugs,
+    4: [
+      ...balancedSlugs,
+      ['/p?nbsp;=3&a=4', '/p?a=4&nbsp;=3'],
     ],
   }
 
@@ -291,12 +240,14 @@ describe('URL_PATH_NORMALIZATION_VERSION', () => {
       golden!.map(([input]) => [input, normalizeUrlPath(input)]),
       'normalizeUrlPath output changed: bump URL_PATH_NORMALIZATION_VERSION so startup repairs stored GA paths',
     ).toEqual(golden)
+    for (const [, stored] of golden!) expect(normalizeUrlPath(stored)).toBe(stored)
   })
 })
 
 it('strips escaped tracking keys and empty segments while preserving meaningful raw query bytes', () => {
   const query = (search: string) => stripTrackingUrlQuery(new URL('https://example.com/' + search))
   expect(query('?&utm_source=x&&')).toBe('')
+  expect(query('?v=1&preview_id=123')).toBe('?v=1&preview_id=123')
   expect(query('?utm%5Fsource=x&ref%20id=a%2Bb&&x&x=&%75TM_medium=s')).toBe('?ref%20id=a%2Bb&x&x=')
   expect(query('?bad%=50%&utm_source=x')).toBe('?bad%=50%')
 })

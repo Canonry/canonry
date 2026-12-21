@@ -1,4 +1,5 @@
 import { CitationStates, isCitationStateMeasured, percentOf, type CitationState, type ProjectOverviewProviderScoreDto } from '@canonry/canonry-contracts'
+import { providerKey } from './provider-trends.js'
 
 export interface ProviderScoreSnapshot {
   provider: string
@@ -23,7 +24,7 @@ export function buildProviderScores(
   for (const snap of snapshots) {
     const provider = snap.provider
     const model = snap.model ?? null
-    const key = `${provider}::${model ?? 'unknown'}`
+    const key = providerKey(provider, model)
     const group = modelGroups.get(key) ?? { provider, model, cited: 0, total: 0, citationNotMeasured: 0 }
     group.total++
     if (snap.citationState === CitationStates.cited) group.cited++
