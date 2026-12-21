@@ -612,8 +612,8 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     const signature = crypto.createHmac('sha256', intentSecret).update(payload).digest('base64url')
     // A scope can leave configured mappings unused. Show only the searches in this signed plan.
     const locations = new Map<number, string>()
-    for (const { request } of planned.planned) {
-      if (request.search) locations.set(request.locationCode, request.search.locationLabel)
+    for (const { request: taskRequest } of planned.planned) {
+      if (taskRequest.search) locations.set(taskRequest.locationCode, taskRequest.search.locationLabel)
     }
     return {
       token: `${payload}.${signature}`, expiresAt, profileId: saved.id, profileRevision: saved.revision,
