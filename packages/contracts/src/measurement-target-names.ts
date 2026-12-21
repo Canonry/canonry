@@ -208,6 +208,22 @@ export function measurementNamePattern(value: string): string {
 }
 
 /**
+ * Where a `measurementNamePattern` match spanning `from` to `to` of a
+ * `measurementNameText` begins, as a word index, and whether it reads
+ * through a raised word of the text: one inside the name, or among the
+ * marks after it.
+ */
+export function measurementNameTextMatch(text: string, from: number, to: number): { start: number; throughRaised: boolean } {
+  let start = 0
+  for (let at = 0; at < from; at++) {
+    const code = text.charCodeAt(at)
+    if (code === 0x20 || code === 0xfdd0 || code === 0xfdd1) start++
+  }
+  const span = text.slice(from, to)
+  return { start, throughRaised: span.includes(JOINED_BREAK) || span.includes(APART_BREAK) }
+}
+
+/**
  * Whether a qualified name contains one of the Property's names as whole words
  * plus at least one more word. Publishing refuses a qualified name that does
  * not: it could never confirm a mention the plain name had not already found.

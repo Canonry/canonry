@@ -117,6 +117,27 @@ describe('property mentions read the answer prose, not its citations', () => {
     input.targets[0]!.aliases = ['Harbor Point']
     input.targets[1]!.aliases = ['Harbor Point²']
     expect(mentioned('Harbor Point² is the newer tower by the marina. Which Harbor Point do you mean?')).toEqual([null, true])
+    // And a question the matcher reads as the other name, through its mark, leaves the first named.
+    expect(mentioned('Harbor Point is the older tower. Which Harbor Point² do you mean?')).toEqual([true, null])
+    expect(mentioned('Harbor Point is the older tower. Harbor Point² can refer to several different places.')).toEqual([true, null])
+    // A mark earlier in the answer does not move where the question's name is read.
+    expect(mentioned('Harbor Point² is the newer tower. Which Harbor Point² do you mean?')).toEqual([false, null])
+    // A question about one name still counts after one about the other.
+    expect(mentioned('Which Harbor Point² do you mean, and which Harbor Point do you mean?')).toEqual([null, null])
+    // A plain name in plain words keeps its old reading, a mark elsewhere in the
+    // answer or not: its question counts wherever it is found, even inside a longer name.
+    input.targets[1]!.aliases = ['Harbor Point East']
+    expect(mentioned('Harbor Point™ is the older tower. There are several places called Harbor Point East.')).toEqual([null, null])
+    input.targets[0]!.aliases = ['Studio 3']
+    input.targets[1]!.aliases = ['Studio³']
+    expect(mentioned('Studio 3 has lofts by the marina. Which Studio³ do you mean?')).toEqual([true, null])
+    expect(mentioned('Studio³ has lofts by the marina. Which Studio 3 do you mean?')).toEqual([null, true])
+    // A question about words two Properties' names tie on asks about both, also one the answer names elsewhere.
+    input.targets[0]!.aliases = ['Loft 2']
+    input.targets[1]!.aliases = ['Loft⁽²⁾', 'Bayside']
+    expect(mentioned('Bayside is on Bay Street. Which Loft 2 do you mean?')).toEqual([null, null])
+    input.targets[1]!.aliases = ['Loft²']
+    expect(mentioned('Loft 2 is on Bay Street. Which Loft² do you mean?')).toEqual([true, null])
   })
 
   it('counts group share of voice from the prose, never from a competitor or project chip', () => {

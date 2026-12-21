@@ -7,7 +7,7 @@
  * prevents a read from mutating or re-fetching evidence.
  */
 
-import { answerProseForMentions, measurementNameKey, measurementNamePattern, measurementNameStartKeys, measurementNameText, measurementNameWordList, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, readMeasurementName, compareText, sortedUnique, type MeasurementNameWordList, type MentionIdentity } from '@canonry/canonry-contracts'
+import { answerProseForMentions, measurementNameKey, measurementNamePattern, measurementNameStartKeys, measurementNameText, measurementNameTextMatch, measurementNameWordList, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, readMeasurementName, compareText, sortedUnique, type MeasurementNameWordList, type MentionIdentity } from '@canonry/canonry-contracts'
 
 export type MeasurementAttributionClass =
   | 'assigned'
@@ -648,10 +648,12 @@ function indexMentionAliases(aliases: readonly MentionAlias[]): ReadonlyMap<stri
   return byStartKey
 }
 
+/** `ownersByStart`, when given, gets the Properties each name the matcher reads was credited to, by its first word. */
 function mentionedTargetsForAliases(
   answerText: string | null,
   aliases: ReadonlyMap<string, readonly MentionAlias[]>,
   prepared?: TextWords,
+  ownersByStart?: Map<number, readonly string[]>,
 ): { mentioned: Set<string>; unknown: Set<string> } {
   const result = new Set<string>()
   const unknown = new Set<string>()
@@ -680,6 +682,7 @@ function mentionedTargetsForAliases(
       continue
     }
     owners = sortedUnique(owners)
+    ownersByStart?.set(start, owners)
     if (owners.length === 1) result.add(owners[0]!)
     else for (const owner of owners) unknown.add(owner)
     start = end
@@ -688,27 +691,64 @@ function mentionedTargetsForAliases(
   return { mentioned: result, unknown }
 }
 
+/** A question built around a name, over `measurementNameText`, with the name and the marks after it as group 1. */
+interface IdentityFrame {
+  readonly pattern: RegExp
+  /** The Property name has a raised word of its own, so the frame reads it through a mark wherever it finds it. */
+  readonly markedName: boolean
+}
+
 /** Only explicit identity uncertainty is inferred for old revisions: no guessed geography. */
 function identityAmbiguityPatterns(aliases: readonly string[]) {
   const patterns = aliases.flatMap(alias => {
     const name = measurementNamePattern(alias)
     if (!name) return []
+    const markedName = measurementNameWordList(alias).raised.size > 0
+    const frame = (source: string): IdentityFrame => ({ pattern: new RegExp(source, 'dgu'), markedName })
     // The input is the answer's words as `measurementNameText` joins them, and
-    // the name, with any marks after it, is read exactly where the matcher
-    // reads it, so `Which Harbor Point™ do you mean?` and `Which Loft² do
-    // you mean?` (for `Loft 2`) ask which one is meant. Space/end boundaries
-    // also support names whose final token is not an ASCII word character.
+    // the name, with any marks after it, is found where the matcher could
+    // read it, so `Which Harbor Point™ do you mean?` and `Which Loft² do you
+    // mean?` (for `Loft 2`) ask which one is meant. Space/end boundaries also
+    // support names whose final token is not an ASCII word character.
     return [{
-      clarification: new RegExp(`(?:^| )which (?:specific )?${name} (?:(?:(?:do|did) )?you mean|(?:(?:are|were) you|you(?: re| are| were)?) (?:asking about|referring to|talking about))(?= |$)`, 'u'),
-      multipleEntities: [new RegExp(`(?:^| )${name} (?:turns out to |can |could |may )?refers? to (?:a )?(?:few |several |multiple |different )`, 'u'),
-      new RegExp(`(?:^| )${name} is (?:a |the )?name shared by(?= |$)`, 'u'),
-      new RegExp(`(?:^| )(?:several|multiple|different) (?:places|properties|businesses|communities|entities) (?:called|named) ${name}(?= |$)`, 'u')],
+      clarification: frame(`(?:^| )which (?:specific )?(${name}) (?:(?:(?:do|did) )?you mean|(?:(?:are|were) you|you(?: re| are| were)?) (?:asking about|referring to|talking about))(?= |$)`),
+      multipleEntities: [frame(`(?:^| )(${name}) (?:turns out to |can |could |may )?refers? to (?:a )?(?:few |several |multiple |different )`),
+        frame(`(?:^| )(${name}) is (?:a |the )?name shared by(?= |$)`),
+        frame(`(?:^| )(?:several|multiple|different) (?:places|properties|businesses|communities|entities) (?:called|named) (${name})(?= |$)`)],
     }]
   })
   return {
     clarification: patterns.map(pattern => pattern.clarification),
     multipleEntities: patterns.flatMap(pattern => pattern.multipleEntities),
   }
+}
+
+/**
+ * Whether `frame` finds its name in the answer where the name is this
+ * Property's. A name read through a mark, the Property's own or one the
+ * answer writes in or after the name, is this Property's only where the
+ * matcher credits it (`ownersByStart`), so `Which Harbor Point² do you
+ * mean?` asks about `Harbor Point²` and not also about `Harbor Point`. A
+ * plain name in plain words counts wherever the frame finds it, as it
+ * always did.
+ */
+function frameFindsTarget(
+  frame: IdentityFrame,
+  normalized: string,
+  targetId: string,
+  ownersByStart: ReadonlyMap<number, readonly string[]>,
+): boolean {
+  const { pattern } = frame
+  pattern.lastIndex = 0
+  // Each search goes on from the end of the last match, which is never
+  // empty, so it ends; a frame never overlaps another of the same name.
+  for (let match = pattern.exec(normalized); match !== null; match = pattern.exec(normalized)) {
+    const [from, to] = match.indices![1]!
+    const { start, throughRaised } = measurementNameTextMatch(normalized, from, to)
+    if (!frame.markedName && !throughRaised) return true
+    if (ownersByStart.get(start)?.includes(targetId)) return true
+  }
+  return false
 }
 
 type IdentityPatterns = ReturnType<typeof identityAmbiguityPatterns>
@@ -767,7 +807,8 @@ function resolveMentionIdentity(
   wrongSubjectTargetIds: ReadonlySet<string> = NO_TARGETS,
 ): { mentioned: Set<string>; unknown: Set<string>; wrongSubject: Set<string> } {
   const textWords = text === null ? NO_TEXT_WORDS : measurementNameWordList(text)
-  const state = { ...mentionedTargetsForAliases(text, aliases, textWords), wrongSubject: new Set<string>() }
+  const ownersByStart = new Map<number, readonly string[]>()
+  const state = { ...mentionedTargetsForAliases(text, aliases, textWords, ownersByStart), wrongSubject: new Set<string>() }
   if (text === null) return state
   for (const targetId of wrongSubjectTargetIds) {
     if (!state.mentioned.delete(targetId) && !state.unknown.delete(targetId)) continue
@@ -787,9 +828,9 @@ function resolveMentionIdentity(
     const qualified = cited
       || ((target.identityAliases?.length ?? 0) > 0 && containsAnyAlias(text, target.identityAliases!))
     const clarified = cited || queryNamed.has(target.id)
-    const unresolved = (!clarified && patterns.clarification.some(pattern => pattern.test(normalized)))
-      || (!qualified && (patterns.multipleEntities.some(pattern => pattern.test(normalized))
-        || (target.identityAliases?.length ?? 0) > 0))
+    const finds = (frame: IdentityFrame) => frameFindsTarget(frame, normalized, target.id, ownersByStart)
+    const unresolved = (!clarified && patterns.clarification.some(finds))
+      || (!qualified && (patterns.multipleEntities.some(finds) || (target.identityAliases?.length ?? 0) > 0))
     if (unresolved) { state.mentioned.delete(target.id); state.unknown.add(target.id) }
   }
   return state
