@@ -347,8 +347,8 @@ function Breakdown({ project, website, filters, properties, initial, dimension, 
               <thead role="rowgroup"><tr role="row">
                 <th role="columnheader" scope="col">Property</th>
                 <th role="columnheader" scope="col" className="text-right">Clicks</th>
-                <th role="columnheader" scope="col" className="text-right">Impressions</th>
-                <th role="columnheader" scope="col" className="text-right">CTR</th>
+                <th role="columnheader" scope="col" className="text-right" title="Impressions in Search Console">Times shown</th>
+                <th role="columnheader" scope="col" className="text-right" title="CTR: clicks out of times shown">Click rate</th>
               </tr></thead>
               <tbody role="rowgroup">{properties.map(property => <ComparisonRow key={property.id} property={property} project={project}
                 website={website} filters={filters} dashboard={initial.dashboard} />)}</tbody>
@@ -427,8 +427,8 @@ function LiveRows({ project, website, filters, initial, dimension }: BreakdownPr
 function MetricCells({ values }: { values: NonNullable<Dashboard['totals']> }) {
   return <>
     <td role="cell" data-label="Clicks" className="text-right">{values.clicks.toLocaleString()}</td>
-    <td role="cell" data-label="Impressions" className="text-right">{values.impressions.toLocaleString()}</td>
-    <td role="cell" data-label="CTR" className="text-right">{formatPercent(values.ctr, 'fraction')}</td>
+    <td role="cell" data-label="Times shown" className="text-right">{values.impressions.toLocaleString()}</td>
+    <td role="cell" data-label="Click rate" className="text-right">{formatPercent(values.ctr, 'fraction')}</td>
   </>
 }
 

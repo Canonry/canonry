@@ -1,12 +1,11 @@
-import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type ComponentProps } from 'react'
+import { useContext, useEffect, useId, useState, type ReactNode, type ComponentProps } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import * as Dialog from '@radix-ui/react-dialog'
-import { ArrowLeft, ArrowUpRight, Bot, Check, ChevronDown, ChevronRight, Globe, Network, Search, Server, type LucideIcon } from 'lucide-react'
+import { ArrowUpRight, Bot, ChevronDown, Globe, Monitor, Network, Server, type LucideIcon } from 'lucide-react'
 import { describeError, isOpenRouterRoute, ProviderConnectionsUnavailableReasons, ProviderKinds, ProviderNames, ProviderQuotaFields, type ProjectDto, type ProviderCatalogEntryDto, type ProviderConnectionSettingsDto, type ProviderConnectionsUnavailableReason, type ProviderQuotaField, type ProviderSettingsUpdateRequest, type SettingsDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
-import { disconnectProvider, fetchProviderConnection, fetchSettings, isEmbed, isPublicDemo, reloadProviderConnections, updateProviderConfig } from '../../api.js'
+import { configureCdp, disconnectProvider, fetchCdpStatus, fetchProviderConnection, fetchSettings, isEmbed, isPublicDemo, reloadProviderConnections, updateProviderConfig } from '../../api.js'
 import { useUnsavedChanges } from '../../hooks/use-unsaved-changes.js'
 import { OpenRouterProjectModels, type EngineProjectChoice } from '../shared/OpenRouterModelPicker.js'
 import { WorkspaceProjectName } from '../../contexts/dashboard-context.js'
@@ -18,7 +17,8 @@ import { asyncHandler } from '../../lib/async-handler.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { forgetProviderConnectionTests, isConnectedRecord, useProviderConnectionTestRecords, useProviderConnectionTests, type ProviderConnectionTestRecord, type ProviderConnectionTestTarget } from '../../queries/provider-connection-tests.js'
+import { Field, Fields, Saves, SettingRow, SettingSection, Tick } from '../shared/SettingRows.js'
+import { forgetProviderConnectionTests, isFailedRecord, useProviderConnectionTestRecords, useProviderConnectionTests, type ProviderConnectionTestRecord, type ProviderConnectionTestTarget } from '../../queries/provider-connection-tests.js'
 import { ConnectionMark } from './ConnectionMark.js'
 import { PROVIDER_CONNECTION_TEST_COPY, ProviderConnectionTestLine, connectionUsesProviderAccount, providerConnectionStatus } from './ProviderConnectionTest.js'
 
@@ -526,37 +526,43 @@ function unavailableView(reason: ProviderConnectionsUnavailableReason): { title:
   }
 }
 
-function usageSummary(usage: ProviderConnectionSettingsDto['usage']): string {
-  return [
-    usage.projectCount > 0 ? `Used by ${usage.projectCount} ${usage.projectCount === 1 ? 'project' : 'projects'}` : '',
-    usage.unknown ? PROVIDER_CONNECTIONS_COPY.usageUnknown(usage.unknown.projectCount) : '',
-  ].filter(part => part !== '').join(' · ')
+const ENGINE_GIVES: Record<string, string> = {
+  local: 'A model on your own server',
+  openrouter: 'Many models with one key',
+  exa: 'Answers from Exa',
+  parallel: 'Answers from Parallel',
+  cloro: 'What a logged-out visitor sees in ChatGPT, Gemini and others',
+  'cdp:chatgpt': 'ChatGPT answers read in a Chrome window',
+  openai: 'Answers from OpenAI',
+  gemini: 'Answers from Gemini',
+  claude: 'Answers from Claude',
+  perplexity: 'Answers from Perplexity',
+  muse: 'Answers from Muse',
+}
+
+const V8_QUOTA_FIELDS: { key: ProviderQuotaField; label: string }[] = [
+  { key: ProviderQuotaFields.maxConcurrency, label: 'Answers at once' },
+  { key: ProviderQuotaFields.maxRequestsPerMinute, label: 'Answers a minute' },
+  { key: ProviderQuotaFields.maxRequestsPerDay, label: 'Answers a day' },
+]
+
+function parseCdpAddress(input: string): { host: string; port: number } | null {
+  const trimmed = input.trim()
+  if (!trimmed) return null
+  try {
+    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
+    const parsed = new URL(withScheme)
+    const port = parsed.port ? Number(parsed.port) : 9222
+    if (!parsed.hostname || !Number.isInteger(port) || port < 1 || port > 65535) return null
+    return { host: parsed.hostname, port }
+  } catch {
+    return null
+  }
 }
 
 function ConnectionStatusBadge({ result }: { result: ProviderConnectionTestRecord | undefined }) {
   const status = providerConnectionStatus([result])
   return <ToneBadge tone={status.tone}>{status.label}</ToneBadge>
-}
-
-function OtherProviders({ reveal, children }: { reveal: boolean; children: ReactNode }) {
-  return (
-    <details className="group px-1" open={reveal || undefined}>
-      <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-sm py-2 text-label-13 text-secondary hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400 [&::-webkit-details-marker]:hidden">
-        <ChevronRight className="size-3.5 shrink-0 group-open:rotate-90" aria-hidden="true" />
-        Other providers
-      </summary>
-      <div className="divide-y divide-default">{children}</div>
-    </details>
-  )
-}
-
-type EditorControls = {
-  setDirty: (dirty: boolean) => void
-  setBusy: (busy: boolean) => void
-  request: (action: () => void) => void
-  close: () => void
-  reload: ReactNode
-  readOnly: boolean
 }
 
 export interface SettingsDestination {
@@ -566,10 +572,18 @@ export interface SettingsDestination {
   icon: LucideIcon
   keywords?: string
   status?: string
-  render: (controls: EditorControls) => ReactNode
+  render: (controls: {
+    setDirty: (dirty: boolean) => void
+    setBusy: (busy: boolean) => void
+    request: (action: () => void) => void
+    close: () => void
+    reload: ReactNode
+    readOnly: boolean
+  }) => ReactNode
 }
 
 function providerIcon(name: string, kind?: ProviderConnectionSettingsDto['kind']): LucideIcon {
+  if (name === ProviderNames.cdpChatgpt) return Monitor
   if (kind === ProviderKinds['model-gateway'] || name === ProviderNames.openrouter) return Network
   if (kind === ProviderKinds['answer-service']) return Globe
   return name === ProviderNames.local ? Server : Bot
@@ -581,24 +595,20 @@ function projectChoiceLabel(project: ConnectionProject) {
   return project.displayName && project.displayName !== project.name ? `${project.displayName} · ${project.name}` : project.name
 }
 
-function usageDetails(connection: ProviderConnectionSettingsDto, catalog: ProviderCatalogEntryDto[], projects: ConnectionProject[]) {
-  const { usage } = connection
-  if (!usage.projects.length && !usage.unknown) return null
-  const domains = new Map(projects.map(project => [project.name, project.canonicalDomain]))
-  return <div className="mt-4">
-    <h3 className="text-label-14-strong text-heading">Affected projects</h3>
-    <ul className="mt-2 divide-y divide-default">
-      {usage.projects.map(project => {
-        const direct = project.providers.length === 1 && project.providers[0] === connection.name
-        const domain = direct ? domains.get(project.name) : undefined
-        return <li key={project.name} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3 text-copy-14">
-          <span className="text-primary">{project.displayName}</span>
-          <span className="text-copy-13 text-secondary">{domain || project.providers.map(route => providerDisplayName(route, catalog)).join(' · ')}</span>
-        </li>
-      })}
-      {usage.unknown?.projects.map(project => <li key={project.name} className="flex flex-wrap justify-between gap-2 py-3 text-copy-14"><span>{project.displayName}</span><span className="text-caution">Usage unknown</span></li>)}
-    </ul>
-  </div>
+function formatUsedByList(connection: ProviderConnectionSettingsDto): string | null {
+  const { projects, unknown } = connection.usage
+  if (!projects.length && !unknown) return null
+  const parts: string[] = []
+  if (projects.length > 0) {
+    const head = projects.slice(0, 5).map(project => project.displayName)
+    const rest = projects.length - head.length
+    const names = rest > 0 ? `${head.join(', ')} and ${rest} more` : head.join(', ')
+    parts.push(`Used by ${names}`)
+  }
+  if (unknown) {
+    parts.push(PROVIDER_CONNECTIONS_COPY.usageUnknown(unknown.projectCount))
+  }
+  return parts.join(' · ')
 }
 
 function ProjectChoices({ projects, project, onSelect, connection, catalog, providers, disabled, readOnly, retry }: {
@@ -618,56 +628,737 @@ function ProjectChoices({ projects, project, onSelect, connection, catalog, prov
   const gateway = connection.name === ProviderNames.openrouter
   const saved = project?.providers.filter(provider => gateway ? isOpenRouterRoute(provider) : profiles.some(profile => profile.route === provider)) ?? []
   const selectable = !service || profiles.some(profile => catalog.some(item => item.name === profile.route && isAnswerServiceRouteFor(item, SWEEP_WORKFLOW)))
-  return <section className="mt-6 border-t border-default pt-5">
+  return <div className="grid gap-3 border-t border-(--line-row) pt-4">
     <div className="flex flex-wrap items-center justify-between gap-3">
-      <h3 className="text-heading-16 text-heading">{service ? 'Project profiles' : 'Project models'}</h3>
-      {projects.length > 0 && <label className="flex min-w-0 items-center gap-2 text-label-14 text-secondary">
-        <span className="sr-only">Project</span>
-        <select className="setup-input min-w-0 max-w-64" value={project?.name ?? ''} onChange={event => {
-          const next = projects.find(item => item.name === event.target.value)
-          if (next) onSelect(next.id)
-        }}>
-          {!project && <option value="" disabled>Choose a project</option>}
-          {projects.map(item => <option key={item.id} value={item.name}>{projectChoiceLabel(item)}</option>)}
-        </select>
-      </label>}
+      <h3 className="text-copy-15-strong text-primary">{service ? 'Project profiles' : 'Project models'}</h3>
+      {projects.length > 0 && (
+        <label className="flex min-w-0 items-center gap-2 text-copy-14 text-secondary">
+          <span className="sr-only">Project</span>
+          <select
+            className="h-10 min-w-0 max-w-64 rounded-lg border border-(--line-control) bg-bg px-3 text-copy-14 text-primary focus:border-(--you) focus:outline-none focus:ring-1 focus:ring-(--you)"
+            value={project?.name ?? ''}
+            onChange={event => {
+              const next = projects.find(item => item.name === event.target.value)
+              if (next) onSelect(next.id)
+            }}
+          >
+            {!project && <option value="" disabled>Choose a project</option>}
+            {projects.map(item => <option key={item.id} value={item.name}>{projectChoiceLabel(item)}</option>)}
+          </select>
+        </label>
+      )}
     </div>
     {project ? <>
       {saved.length > 0
-        ? <ul className="mt-3 divide-y divide-default border-y border-default">{saved.map(route => <li key={route} className="py-3 text-copy-14 text-primary">{providerDisplayName(route, catalog)}</li>)}</ul>
-        : <p className="my-3 text-copy-14 text-secondary">{service ? 'No profiles selected' : 'No models selected'}</p>}
-      {!selectable && <p className="my-3 text-copy-14 text-secondary">No profiles available for AI Visibility checks.</p>}
-      <div className="mt-4 flex flex-wrap items-center gap-3">
+        ? <ul className="divide-y divide-(--line-row) border-y border-(--line-row)">{saved.map(route => <li key={route} className="py-2.5 text-copy-14 text-primary">{providerDisplayName(route, catalog)}</li>)}</ul>
+        : <p className="text-copy-14 text-secondary">{service ? 'No profiles selected' : 'No models selected'}</p>}
+      {!selectable && <p className="text-copy-14 text-secondary">No profiles available for AI Visibility checks.</p>}
+      <div className="flex flex-wrap items-center gap-3">
         {gateway && entry && !readOnly && <OpenRouterProjectModels key={project.id} project={project} projectLabel={projectChoiceLabel(project)} catalog={entry} providers={providers} entries={catalog} disabled={disabled} retry={retry} />}
-        <Link className="inline-flex items-center gap-1 text-label-14 text-link hover:underline" to="/projects/$projectName/settings" params={{ projectName: project.name }} hash="answer-engines">
+        <Link className="inline-flex items-center gap-1 text-copy-14 text-link hover:underline" to="/projects/$projectName/settings" params={{ projectName: project.name }} hash="answer-engines">
           Project settings <ArrowUpRight aria-hidden="true" className="size-4" />
         </Link>
       </div>
-      <p className="mt-3 text-copy-13 text-secondary">Project defaults apply to future checks. Published portfolio assignments stay unchanged.</p>
-    </> : projects.length === 0 && !readOnly && <Link className="mt-3 inline-block text-label-14 text-link" to="/setup">Create a project</Link>}
-  </section>
+      <p className="text-copy-13 text-secondary">Project defaults apply to future checks. Published portfolio assignments stay unchanged.</p>
+    </> : projects.length === 0 && !readOnly && <Link className="inline-block text-copy-14 text-link hover:underline" to="/setup">Create a project</Link>}
+  </div>
 }
 
-export function ProviderConnectionsSection({ projects, destinations = [], hash, navigate }: {
+function V8ConnectedEngineEditor({
+  connection,
+  catalog,
+  disconnecting,
+  disconnectError,
+  busy,
+  onDirtyChange,
+  onBusyChange,
+  onSaved,
+  onCancel,
+  onRequestDisconnect,
+  onCancelDisconnect,
+  onConfirmDisconnect,
+  onRefreshImpact,
+}: {
+  connection: ProviderConnectionSettingsDto
+  catalog?: ProviderCatalogEntryDto
+  disconnecting: ProviderConnectionSettingsDto | null
+  disconnectError: string | null
+  busy: boolean
+  onDirtyChange: (dirty: boolean) => void
+  onBusyChange: (busy: boolean) => void
+  onSaved: () => Promise<void>
+  onCancel: () => void
+  onRequestDisconnect: () => void
+  onCancelDisconnect: () => void
+  onConfirmDisconnect: () => void
+  onRefreshImpact: () => void
+}) {
+  const id = useId()
+  const [apiKey, setApiKey] = useState('')
+  const [clearKey, setClearKey] = useState(false)
+  const [baseUrl, setBaseUrl] = useState(connection.baseUrl ?? '')
+  const [inheritEndpoint, setInheritEndpoint] = useState(connection.capabilities.resetBaseUrl && connection.baseUrl === null)
+  const [model, setModel] = useState(connection.model ?? '')
+  const [inheritModel, setInheritModel] = useState(connection.model === null)
+  const [quota, setQuota] = useState(() => Object.fromEntries(V8_QUOTA_FIELDS.map(({ key }) => [key, String(connection.quota.overrides[key] ?? connection.quota.defaults[key])])))
+  const [inherited, setInherited] = useState(() => new Set(V8_QUOTA_FIELDS.filter(({ key }) => connection.quota.overrides[key] === undefined).map(({ key }) => key)))
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const capabilities = connection.capabilities
+  const batchPending = connection.blockers.some(blocker => blocker.code === 'outstanding-batches')
+  const connectionTest = useProviderConnectionTests([{ name: connection.name, revision: connection.revision, lastTest: connection.lastTest }])
+  const testSendsRequest = connection.configured && connection.mode !== 'browser' && connection.kind !== ProviderKinds['answer-service']
+  const testRecord = connectionTest.records[0]
+
+  const dirty = apiKey.trim() !== '' || clearKey
+    || (inheritEndpoint ? connection.baseUrl !== null : baseUrl.trim() !== (connection.baseUrl ?? ''))
+    || (inheritModel ? connection.model !== null : model.trim() !== (connection.model ?? '') || connection.model === null)
+    || V8_QUOTA_FIELDS.some(({ key }) => inherited.has(key) ? connection.quota.overrides[key] !== undefined : Number(quota[key]) !== connection.quota.overrides[key])
+
+  useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
+
+  async function save() {
+    if (!dirty || saving || connectionTest.testing) return
+    const body: ProviderSettingsUpdateRequest = { expectedRevision: connection.revision }
+    const reset: NonNullable<ProviderSettingsUpdateRequest['reset']> = {}
+    if (capabilities.apiKey && apiKey.trim()) body.apiKey = apiKey.trim()
+    if (capabilities.clearApiKey && clearKey) reset.apiKey = true
+    if (capabilities.resetBaseUrl && inheritEndpoint && connection.baseUrl !== null) reset.baseUrl = true
+    else if (capabilities.baseUrl && !inheritEndpoint && baseUrl.trim() !== (connection.baseUrl ?? '')) body.baseUrl = baseUrl.trim()
+    if (capabilities.model) {
+      if (inheritModel && connection.model !== null) reset.model = true
+      else if (!inheritModel && model.trim() !== connection.model) body.model = model.trim()
+    }
+    if (capabilities.quota) {
+      const changes: NonNullable<ProviderSettingsUpdateRequest['quota']> = {}
+      const resets: ProviderQuotaField[] = []
+      for (const { key } of V8_QUOTA_FIELDS) {
+        if (inherited.has(key)) { if (connection.quota.overrides[key] !== undefined) resets.push(key) }
+        else if (Number(quota[key]) !== connection.quota.overrides[key]) changes[key] = Number(quota[key])
+      }
+      if (Object.keys(changes).length) body.quota = changes
+      if (resets.length) reset.quota = resets
+    }
+    if (Object.keys(reset).length) body.reset = reset
+    setSaving(true)
+    onBusyChange(true)
+    setError(null)
+    try {
+      await updateProviderConfig(connection.name, body)
+      setApiKey('')
+      onDirtyChange(false)
+      await onSaved()
+    } catch (cause) {
+      setError(describeError(cause))
+    } finally {
+      setSaving(false)
+      onBusyChange(false)
+    }
+  }
+
+  const gateway = connection.kind === ProviderKinds['model-gateway']
+  const modelHelp = [
+    gateway ? 'Used by text generation features that inherit the connection model.' : 'Projects use this model unless they pick their own',
+    catalog?.modelValidationHint,
+  ].filter(Boolean).join(' ')
+  const usedByLine = formatUsedByList(connection)
+
+  if (disconnecting && disconnecting.name === connection.name) {
+    const blocked = disconnecting.blockers.some(blocker => blocker.code === 'outstanding-batches')
+    return (
+      <div className="grid gap-4">
+        <p className="max-w-[640px] text-copy-15 text-primary">
+          Removes {disconnecting.displayName}’s saved configuration. Project selections and recorded history remain. This can’t be undone.
+        </p>
+        <div className="grid gap-2 text-copy-14 text-secondary">
+          <p>{disconnecting.usage.projectCount} {disconnecting.usage.projectCount === 1 ? 'project references' : 'projects reference'} this connection.</p>
+          {disconnecting.usage.projects.length > 0 && (
+            <ul className="grid gap-1.5">
+              {disconnecting.usage.projects.map(project => (
+                <li key={project.name}>
+                  <span className="text-primary">{project.displayName}</span>
+                  {' · '}
+                  <span>{project.providers.map(provider => providerDisplayName(provider, catalog ? [catalog] : undefined)).join(', ')} · {project.sources.join(', ')}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {disconnecting.usage.unknown && (
+            <p className="text-caution">{PROVIDER_CONNECTIONS_COPY.usageUnknownDetail(disconnecting.usage.unknown.projectCount)}</p>
+          )}
+          {disconnecting.hostUses.map(use => <p key={use}>Host usage: {use}</p>)}
+          {disconnecting.blockers.map(blocker => <p key={blocker.code} role="status" className="text-caution">{blocker.message}</p>)}
+          {!disconnecting.capabilities.disconnect && <p className="text-caution">This connection must be removed on the host.</p>}
+        </div>
+        {disconnectError ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-copy-14 text-negative">{disconnectError}</p>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onRefreshImpact}>Refresh impact</Button>
+          </div>
+        ) : null}
+        <Saves
+          primary={
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCancelDisconnect}
+              className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50"
+            >
+              Keep it
+            </button>
+          }
+          cancel={
+            <button
+              type="button"
+              disabled={busy || !disconnecting.capabilities.disconnect || blocked}
+              onClick={onConfirmDisconnect}
+              className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-negative transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50"
+            >
+              {busy ? 'Disconnecting…' : 'Disconnect'}
+            </button>
+          }
+        />
+      </div>
+    )
+  }
+
+  return (
+    <form className="grid gap-6" aria-label={`${connection.displayName} connection settings`} aria-busy={saving} onSubmit={event => { event.preventDefault(); void save() }}>
+      {connection.blockers.map(blocker => <p key={blocker.code} role="status" className="text-copy-14 text-caution">{blocker.message}</p>)}
+      <fieldset disabled={saving} className="grid gap-5">
+        <Fields>
+          {capabilities.model && (
+            <Field label={gateway ? 'Text generation model' : 'Model'} help={modelHelp} htmlFor={`${id}-model`}>
+              <input
+                id={`${id}-model`}
+                list={`${id}-models`}
+                value={inheritModel ? '' : model}
+                required={!inheritModel}
+                disabled={batchPending || inheritModel}
+                onChange={event => { setModel(event.target.value); setInheritModel(false) }}
+                placeholder={connection.defaultModel ?? 'The maker’s default'}
+              />
+              <datalist id={`${id}-models`}>{catalog?.knownModels.map(item => <option key={item.id} value={item.id}>{item.displayName}</option>)}</datalist>
+              <div className="pt-1">
+                <Tick
+                  label={`Use the maker’s default${connection.defaultModel ? `: ${connection.defaultModel}` : ''}`}
+                  checked={inheritModel}
+                  disabled={batchPending}
+                  onChange={checked => setInheritModel(checked)}
+                />
+              </div>
+            </Field>
+          )}
+          {(capabilities.apiKey || connection.apiKeyConfigured) && (
+            <Field
+              label="API key"
+              htmlFor={`${id}-key`}
+              help={
+                <>
+                  {connection.apiKeyConfigured ? 'Saved. Leave empty to keep it' : 'No API key is saved.'}
+                  {catalog?.keyUrl ? <> <a className="text-link hover:underline" href={catalog.keyUrl} target="_blank" rel="noreferrer">Get an API key</a></> : null}
+                </>
+              }
+            >
+              {capabilities.apiKey ? (
+                <input
+                  id={`${id}-key`}
+                  type="password"
+                  autoComplete="new-password"
+                  value={apiKey}
+                  disabled={clearKey || batchPending}
+                  onChange={event => setApiKey(event.target.value)}
+                  placeholder={connection.apiKeyConfigured ? 'Saved. Leave empty to keep it' : 'Enter API key'}
+                />
+              ) : (
+                <p className="text-copy-14 text-secondary">Managed on the host.</p>
+              )}
+              {capabilities.clearApiKey && connection.apiKeyConfigured && (
+                <div className="pt-1">
+                  <Tick
+                    label="Remove the saved API key"
+                    checked={clearKey}
+                    disabled={batchPending}
+                    onChange={checked => { setClearKey(checked); setApiKey('') }}
+                  />
+                </div>
+              )}
+            </Field>
+          )}
+        </Fields>
+
+        {(capabilities.baseUrl || connection.baseUrl) && (
+          <Fields>
+            <Field
+              size="wide"
+              label="Server address"
+              htmlFor={`${id}-endpoint`}
+              help={connection.name === ProviderNames.local ? 'Use the OpenAI-compatible base URL, including its API path. A key is optional for a local endpoint.' : 'Override only when this AI engine uses a custom server address.'}
+            >
+              <input
+                id={`${id}-endpoint`}
+                type="url"
+                value={inheritEndpoint ? '' : baseUrl}
+                required={!inheritEndpoint}
+                disabled={!capabilities.baseUrl || batchPending || inheritEndpoint}
+                onChange={event => { setBaseUrl(event.target.value); setInheritEndpoint(false) }}
+                placeholder={connection.name === ProviderNames.local ? 'http://localhost:11434/v1' : 'https://openrouter.ai/api/v1'}
+              />
+              {capabilities.resetBaseUrl && (
+                <div className="pt-1">
+                  <Tick
+                    label="Use default server address"
+                    checked={inheritEndpoint}
+                    disabled={batchPending}
+                    onChange={checked => setInheritEndpoint(checked)}
+                  />
+                </div>
+              )}
+            </Field>
+          </Fields>
+        )}
+
+        {capabilities.quota && (
+          <Fields>
+            {V8_QUOTA_FIELDS.map(({ key, label }) => {
+              const isDefault = inherited.has(key)
+              return (
+                <Field key={key} size="third" label={label} htmlFor={`${id}-${key}`}>
+                  <input
+                    id={`${id}-${key}`}
+                    type="number"
+                    min="1"
+                    step="1"
+                    required={!isDefault}
+                    disabled={isDefault}
+                    placeholder={String(connection.quota.defaults[key])}
+                    value={isDefault ? '' : quota[key]}
+                    onChange={event => setQuota(current => ({ ...current, [key]: event.target.value }))}
+                  />
+                  <div className="pt-1">
+                    <Tick
+                      label={`Default (${connection.quota.defaults[key]})`}
+                      checked={isDefault}
+                      onChange={checked => setInherited(current => {
+                        const next = new Set(current)
+                        if (checked) next.add(key)
+                        else next.delete(key)
+                        return next
+                      })}
+                    />
+                  </div>
+                </Field>
+              )
+            })}
+          </Fields>
+        )}
+
+        {(connection.hostManaged.vertex || connection.hostManaged.batch || connection.hostManaged.pricing || connection.hostUses.length > 0) && (
+          <details className="border-t border-(--line-row) pt-3">
+            <summary className="cursor-pointer text-copy-14 text-secondary hover:text-primary">Managed on the host</summary>
+            <p className="mt-2 text-copy-14 text-secondary">Update these settings in the host configuration, then read the file again on System.</p>
+            <dl className="definition-list mt-3">
+              {connection.hostManaged.vertex && <><div><dt>Vertex project</dt><dd>{connection.hostManaged.vertex.project}</dd></div><div><dt>Region</dt><dd>{connection.hostManaged.vertex.region ?? 'Provider default'}</dd></div><div><dt>Credentials</dt><dd>{connection.hostManaged.vertex.credentialsConfigured ? 'Configured' : 'Application default credentials'}</dd></div></>}
+              {connection.hostManaged.batch && <><div><dt>Batch processing</dt><dd>{connection.hostManaged.batch.enabled ? 'Enabled' : 'Disabled'}</dd></div>{connection.hostManaged.batch.maxRequestsPerBatch && <div><dt>Requests per batch</dt><dd>{connection.hostManaged.batch.maxRequestsPerBatch}</dd></div>}{connection.hostManaged.batch.deadlineHours && <div><dt>Batch deadline</dt><dd>{connection.hostManaged.batch.deadlineHours} hours</dd></div>}</>}
+              {connection.hostUses.map(use => <div key={use}><dt>Host usage</dt><dd>{use}</dd></div>)}
+            </dl>
+            {connection.hostManaged.pricing && <details className="mt-3"><summary className="cursor-pointer text-label-14 text-secondary">Model pricing overrides</summary><pre className="mt-2 overflow-auto text-label-12-mono text-secondary">{JSON.stringify(connection.hostManaged.pricing, null, 2)}</pre></details>}
+          </details>
+        )}
+
+        {usedByLine && <p className="text-copy-14 text-secondary">{usedByLine}</p>}
+
+        {testSendsRequest && (
+          <p className="text-copy-13 text-secondary">
+            {PROVIDER_CONNECTION_TEST_COPY.sends([{ label: connection.displayName, usesAccount: connectionUsesProviderAccount(connection.name) }])}
+            {gateway && <InfoTooltip text="This checks the saved connection. Each route still depends on model availability and account credit." />}
+          </p>
+        )}
+
+        {connection.configured && (
+          <div role="status" className="empty:hidden">
+            {dirty
+              ? <p className="text-copy-14 text-secondary">{PROVIDER_CONNECTION_TEST_COPY.saveFirst}</p>
+              : testRecord && <ProviderConnectionTestLine record={testRecord} />}
+          </div>
+        )}
+
+        {error && <p role="alert" className="text-copy-14 text-negative">{error}</p>}
+
+        <Saves
+          primaryLabel={saving ? 'Saving…' : 'Save'}
+          primaryType="submit"
+          saving={saving}
+          disabled={!dirty || connectionTest.testing}
+          onCancel={onCancel}
+          extras={
+            <>
+              {connection.configured && (
+                <button
+                  type="button"
+                  disabled={saving || dirty || connectionTest.testing}
+                  onClick={connectionTest.test}
+                  className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50"
+                >
+                  {connectionTest.testing ? PROVIDER_CONNECTION_TEST_COPY.testing : 'Test it'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={busy || !connection.capabilities.disconnect}
+                onClick={onRequestDisconnect}
+                className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-negative transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50"
+              >
+                Disconnect
+              </button>
+            </>
+          }
+        />
+      </fieldset>
+    </form>
+  )
+}
+
+function V8ConnectEngineForm({
+  providerName,
+  keyUrl,
+  defaultModel,
+  kind,
+  onSaved,
+  onCancel,
+  onDirtyChange,
+  onBusyChange,
+}: {
+  providerName: string
+  keyUrl?: string
+  defaultModel?: string
+  kind?: 'answer-engine' | 'model-gateway' | 'answer-service'
+  onSaved: () => void
+  onCancel: () => void
+  onDirtyChange: (dirty: boolean) => void
+  onBusyChange: (busy: boolean) => void
+}) {
+  const queryClient = useQueryClient()
+  const isLocal = providerName.toLowerCase() === ProviderNames.local
+  const isCdp = providerName.toLowerCase() === ProviderNames.cdpChatgpt
+  const isOpenRouter = providerName.toLowerCase() === ProviderNames.openrouter
+  const routedConnection = isOpenRouter || kind === ProviderKinds['model-gateway'] || kind === ProviderKinds['answer-service']
+  const [apiKey, setApiKey] = useState('')
+  const [baseUrl, setBaseUrl] = useState('')
+  const [chromeAddress, setChromeAddress] = useState('http://localhost:9222')
+  const [model, setModel] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const canSave = isCdp
+    ? parseCdpAddress(chromeAddress) !== null
+    : isLocal
+      ? baseUrl.trim().length > 0
+      : apiKey.trim().length > 0
+
+  const dirty = isCdp
+    ? chromeAddress.trim() !== 'http://localhost:9222'
+    : Boolean(apiKey || baseUrl || model)
+
+  useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
+
+  async function handleConnect() {
+    if (!canSave || saving) return
+    setSaving(true)
+    onBusyChange(true)
+    setError(null)
+    try {
+      if (isCdp) {
+        const parsed = parseCdpAddress(chromeAddress)
+        if (!parsed) throw new Error('Enter a valid Chrome address, such as http://localhost:9222.')
+        await configureCdp(parsed.host, parsed.port)
+        forgetProviderConnectionTests(queryClient, ProviderNames.cdpChatgpt)
+      } else {
+        await updateProviderConfig(providerName.toLowerCase(), {
+          ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
+          ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
+          ...(model.trim() ? { model: model.trim() } : {}),
+        })
+        forgetProviderConnectionTests(queryClient, providerName.toLowerCase())
+      }
+      setApiKey('')
+      setBaseUrl('')
+      setModel('')
+      onDirtyChange(false)
+      void invalidateProjectQueryDomain(queryClient, 'runAdmission')
+      await queryClient.invalidateQueries({ queryKey: ['settings'] })
+      addToast({
+        title: `${providerDisplayName(providerName)} connected`,
+        tone: 'positive',
+        dedupeKey: `settings:provider:${providerName}`,
+        dedupeMode: 'replace',
+      })
+      onSaved()
+    } catch (cause) {
+      setError(describeError(cause))
+    } finally {
+      setSaving(false)
+      onBusyChange(false)
+    }
+  }
+
+  return (
+    <form className="grid gap-6" onSubmit={asyncHandler(async event => { event.preventDefault(); await handleConnect() })}>
+      <Fields>
+        {isCdp ? (
+          <Field
+            size="wide"
+            label="Chrome address"
+            help="Launch Chrome with --remote-debugging-port=9222 and a separate --user-data-dir."
+          >
+            <input
+              type="text"
+              placeholder="http://localhost:9222"
+              value={chromeAddress}
+              disabled={saving}
+              onChange={event => setChromeAddress(event.target.value)}
+            />
+          </Field>
+        ) : isLocal ? (
+          <>
+            <Field label="Server address" help="Use any OpenAI-compatible endpoint, such as Ollama or vLLM.">
+              <input
+                type="text"
+                placeholder="http://localhost:11434/v1"
+                value={baseUrl}
+                disabled={saving}
+                onChange={event => setBaseUrl(event.target.value)}
+              />
+            </Field>
+            <Field label="API key (optional)">
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder="Optional"
+                value={apiKey}
+                disabled={saving}
+                onChange={event => setApiKey(event.target.value)}
+              />
+            </Field>
+          </>
+        ) : (
+          <>
+            <Field
+              label="API key"
+              help={keyUrl ? <a href={keyUrl} target="_blank" rel="noopener noreferrer" className="text-link hover:underline">Get API key ↗</a> : undefined}
+            >
+              <input
+                type="password"
+                autoComplete="new-password"
+                placeholder={`Enter ${providerDisplayName(providerName)} API key`}
+                value={apiKey}
+                disabled={saving}
+                onChange={event => setApiKey(event.target.value)}
+              />
+            </Field>
+            {!routedConnection && (
+              <Field label="Model (optional)" help={defaultModel ? `Default: ${defaultModel}` : 'Leave empty to use the maker’s default.'}>
+                <input
+                  type="text"
+                  placeholder={defaultModel ?? 'The maker’s default'}
+                  value={model}
+                  disabled={saving}
+                  onChange={event => setModel(event.target.value)}
+                />
+              </Field>
+            )}
+          </>
+        )}
+      </Fields>
+      {error && <p role="alert" className="text-copy-14 text-negative">{error}</p>}
+      <Saves
+        primaryLabel={saving ? 'Connecting…' : 'Connect'}
+        primaryType="submit"
+        saving={saving}
+        disabled={!canSave}
+        onCancel={onCancel}
+      />
+    </form>
+  )
+}
+
+function CdpConnectedRowEditor({
+  connection,
+  busy,
+  onDirtyChange,
+  onBusyChange,
+  onSaved,
+  onCancel,
+  onRequestDisconnect,
+  onCancelDisconnect,
+  onConfirmDisconnect,
+  disconnecting,
+  disconnectError,
+}: {
+  connection?: ProviderConnectionSettingsDto
+  busy: boolean
+  onDirtyChange: (dirty: boolean) => void
+  onBusyChange: (busy: boolean) => void
+  onSaved: () => Promise<void>
+  onCancel: () => void
+  onRequestDisconnect: () => void
+  onCancelDisconnect: () => void
+  onConfirmDisconnect: () => void
+  disconnecting: ProviderConnectionSettingsDto | null
+  disconnectError: string | null
+}) {
+  const queryClient = useQueryClient()
+  const cdpQuery = useQuery({
+    queryKey: ['settings', 'cdp-status'],
+    queryFn: fetchCdpStatus,
+    retry: false,
+  })
+  const initialEndpoint = cdpQuery.data?.endpoint ?? connection?.baseUrl ?? 'http://localhost:9222'
+  const [address, setAddress] = useState(initialEndpoint)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (cdpQuery.data?.endpoint) setAddress(cdpQuery.data.endpoint)
+  }, [cdpQuery.data?.endpoint])
+
+  const dirty = address.trim() !== initialEndpoint.trim()
+  useEffect(() => { onDirtyChange(dirty) }, [dirty, onDirtyChange])
+
+  if (disconnecting?.name === ProviderNames.cdpChatgpt) {
+    return (
+      <div className="grid gap-4">
+        <p className="max-w-[640px] text-copy-15 text-primary">
+          Removes ChatGPT in Chrome’s saved configuration. This can’t be undone.
+        </p>
+        {disconnectError ? <p role="alert" className="text-copy-14 text-negative">{disconnectError}</p> : null}
+        <Saves
+          primary={
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onCancelDisconnect}
+              className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50"
+            >
+              Keep it
+            </button>
+          }
+          cancel={
+            <button
+              type="button"
+              disabled={busy || !disconnecting.capabilities.disconnect}
+              onClick={onConfirmDisconnect}
+              className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-negative transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50"
+            >
+              {busy ? 'Disconnecting…' : 'Disconnect'}
+            </button>
+          }
+        />
+      </div>
+    )
+  }
+
+  async function saveCdp() {
+    const parsed = parseCdpAddress(address)
+    if (!parsed || saving) {
+      setError('Enter a valid Chrome address, such as http://localhost:9222.')
+      return
+    }
+    setSaving(true)
+    onBusyChange(true)
+    setError(null)
+    try {
+      await configureCdp(parsed.host, parsed.port)
+      forgetProviderConnectionTests(queryClient, ProviderNames.cdpChatgpt)
+      await cdpQuery.refetch()
+      onDirtyChange(false)
+      addToast({ title: 'ChatGPT in Chrome updated', tone: 'positive' })
+      await onSaved()
+    } catch (cause) {
+      setError(describeError(cause))
+    } finally {
+      setSaving(false)
+      onBusyChange(false)
+    }
+  }
+
+  const cdpStatus = cdpQuery.data
+  return (
+    <form className="grid gap-6" onSubmit={asyncHandler(async event => { event.preventDefault(); await saveCdp() })}>
+      {cdpStatus?.browserVersion && (
+        <p className="text-copy-14 text-secondary">
+          {cdpStatus.connected ? `Connected · ${cdpStatus.browserVersion}` : `Not connected · ${cdpStatus.browserVersion}`}
+        </p>
+      )}
+      <Fields>
+        <Field size="wide" label="Chrome address" help="Launch Chrome with --remote-debugging-port=9222 and a separate --user-data-dir.">
+          <input
+            type="text"
+            placeholder="http://localhost:9222"
+            value={address}
+            disabled={saving}
+            onChange={event => setAddress(event.target.value)}
+          />
+        </Field>
+      </Fields>
+      {error && <p role="alert" className="text-copy-14 text-negative">{error}</p>}
+      <Saves
+        primaryLabel={saving ? 'Saving…' : 'Save'}
+        primaryType="submit"
+        saving={saving}
+        disabled={!dirty}
+        onCancel={onCancel}
+        extras={connection?.capabilities.disconnect ? (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onRequestDisconnect}
+            className="inline-flex h-10 items-center justify-center whitespace-nowrap rounded-lg border border-(--line-control) bg-transparent px-4 text-copy-15-strong text-negative transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50"
+          >
+            Disconnect
+          </button>
+        ) : undefined}
+      />
+    </form>
+  )
+}
+
+function legacyHashToRowId(hash?: string): string | null {
+  if (!hash) return null
+  if (hash === 'browser-connection') return `e-${ProviderNames.cdpChatgpt}`
+  if (hash.startsWith('provider-')) return `e-${hash.slice('provider-'.length)}`
+  return null
+}
+
+export function ProviderConnectionsSection({
+  projects,
+  openRow,
+  onToggleRow,
+  registerButtonRef,
+  hash,
+  navigate,
+}: {
   projects: ConnectionProject[]
   destinations?: SettingsDestination[]
   hash?: string
   navigate?: (id: string) => void
+  openRow?: string | null
+  onToggleRow?: (id: string, nextOpen: boolean) => void
+  registerButtonRef?: (id: string, el: HTMLButtonElement | null) => void
 }) {
   const { canWrite } = useAccount()
   const readOnly = !canWrite || isPublicDemo() || isEmbed()
   const queryClient = useQueryClient()
   const settings = useQuery<SettingsDto>({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000 })
   const workspaceProject = useContext(WorkspaceProjectName)
-  // Keep the explicit selection above the editor, which remounts after a save.
   const [projectId, setProjectId] = useState<string>()
   const selectedProject = projectId === undefined
     ? projects.find(item => item.name === workspaceProject) ?? projects.at(0)
     : projects.find(item => item.id === projectId)
-  const [localSelection, setLocalSelection] = useState('')
-  const selected = hash ?? localSelection
-  const [search, setSearch] = useState('')
-  const [draft, setDraft] = useState<ProviderConnectionSettingsDto | null>(null)
+
+  const [localOpen, setLocalOpen] = useState<string | null>(() => legacyHashToRowId(hash))
+  const activeRow = openRow !== undefined ? openRow : localOpen
+
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [epoch, setEpoch] = useState(0)
@@ -675,104 +1366,58 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
   const [disconnecting, setDisconnecting] = useState<ProviderConnectionSettingsDto | null>(null)
   const [disconnectError, setDisconnectError] = useState<string | null>(null)
   const guard = useUnsavedChanges(dirty, busy)
+
   const connections = settings.data?.providerConnections
   const catalog = settings.data?.providerCatalog ?? []
   const unavailable = settings.data?.providerConnectionsUnavailable
   const unavailableState = unavailable ? { ...unavailableView(unavailable.reason), message: unavailable.message } : null
   const configuredOnServer = settings.data?.providers.filter(provider => provider.configured) ?? []
-  const providers = (connections ?? (unavailable ? [] : settings.data?.providers ?? []))
-    .filter(provider => provider.name !== ProviderNames.cdpChatgpt && !('mode' in provider && provider.mode === 'browser'))
-  const first = providers.find(provider => provider.configured) ?? providers.find(provider => provider.kind !== ProviderKinds['answer-service'])
-  const chosen = selected === 'provider-' + ProviderNames.cdpChatgpt ? 'browser-connection' : selected
-  const active = chosen || (draft ? 'provider-' + draft.name : first ? 'provider-' + first.name : '')
-  const currentProvider = providers.find(provider => 'provider-' + provider.name === active)
-  const current = destinations.find(destination => destination.id === active)
-  const connection = connections?.find(item => item.name === currentProvider?.name)
+  const providers = connections ?? (unavailable ? [] : settings.data?.providers ?? [])
+
+  const openProviderName = activeRow?.startsWith('e-') ? activeRow.slice(2) : null
+  const openConnection = connections?.find(item => item.name === openProviderName)
   const detail = useQuery({
-    queryKey: ['settings', 'provider-connection', connection?.name],
-    queryFn: () => fetchProviderConnection(connection!.name),
-    enabled: Boolean(chosen && connection && !dirty && !busy),
+    queryKey: ['settings', 'provider-connection', openConnection?.name],
+    queryFn: () => fetchProviderConnection(openConnection!.name),
+    enabled: Boolean(openConnection && openConnection.configured && !dirty && !busy),
     retry: false,
     staleTime: 0,
   })
-  // A background read may change the revision. Preserve the operator's base
-  // until save or discard so a stale write receives the server's conflict.
-  const fresh = chosen && connection && detail.data && detail.dataUpdatedAt >= settings.dataUpdatedAt ? detail.data : connection
-  const editing = draft && active === 'provider-' + draft.name ? draft : fresh
+
   const testTargets: ProviderConnectionTestTarget[] = connections
-    ? connections.map(item => editing && item.name === editing.name ? editing : item).filter(connection => connection.configured && connection.mode !== 'browser').map(connection => ({ name: connection.name, revision: connection.revision, lastTest: connection.lastTest }))
+    ? connections.filter(connection => connection.configured && connection.mode !== 'browser').map(connection => ({ name: connection.name, revision: connection.revision, lastTest: connection.lastTest }))
     : configuredOnServer.map(provider => ({ name: provider.name }))
   const tested = useProviderConnectionTestRecords(testTargets)
   const testIndex = (name: string) => testTargets.findIndex(target => target.name === name)
   const testResult = (name: string) => tested.results[testIndex(name)]
-  const testRecord = (name: string) => tested.records[testIndex(name)]
-  const index = useRef<HTMLElement>(null)
-  const searchBox = useRef<HTMLInputElement>(null)
-  const inspector = useRef<HTMLDivElement>(null)
-  const opener = useRef<HTMLElement | null>(null)
-  const scroll = useRef(0)
-  const previous = useRef(selected)
 
-  function reset() {
-    setDraft(null)
+  function resetDraft() {
     setDirty(false)
+    setDisconnecting(null)
+    setDisconnectError(null)
     setEpoch(value => value + 1)
     setError(null)
   }
 
-  function focusEditor() {
-    const panel = inspector.current
-    if (!panel) return
-    panel.focus({ preventScroll: true })
-    // Align only a hidden top edge. Scrolling the entire editor into view can
-    // hide the connection name behind the sticky top bar on long forms.
-    if (panel.getBoundingClientRect().top < parseFloat(getComputedStyle(panel).scrollMarginTop)) {
-      if (typeof panel.scrollIntoView === 'function') panel.scrollIntoView({ block: 'start' })
-    }
-  }
-
-  useLayoutEffect(() => {
-    if (selected === previous.current) return
-    previous.current = selected
-    reset()
-    if (selected) {
-      focusEditor()
-    } else {
-      if (index.current) index.current.scrollTop = scroll.current
-      const target = opener.current?.isConnected ? opener.current : searchBox.current
-      target?.focus({ preventScroll: true })
-      target?.scrollIntoView?.({ block: 'nearest' })
-      opener.current = null
-    }
-  }, [selected])
-
-  function choose(id: string, trigger?: HTMLElement) {
+  function handleToggle(rowId: string, nextOpen: boolean) {
     if (busy) return
-    if (trigger) {
-      opener.current = trigger
-      scroll.current = index.current?.scrollTop ?? 0
-    }
-    if (id === selected) {
-      if (id) focusEditor()
-      else guard.request(() => { reset(); searchBox.current?.focus() })
-    } else if (navigate) {
-      // The same router blocker handles a new hash, Back, and leaving Settings.
-      navigate(id)
-    } else guard.request(() => setLocalSelection(id))
+    guard.request(() => {
+      resetDraft()
+      const target = nextOpen ? rowId : null
+      if (openRow === undefined) setLocalOpen(target)
+      onToggleRow?.(rowId, nextOpen)
+      if (navigate) {
+        navigate(nextOpen ? (rowId === `e-${ProviderNames.cdpChatgpt}` ? 'browser-connection' : `provider-${rowId.slice(2)}`) : '')
+      }
+    })
   }
-
-  function closeEditor() { choose('') }
 
   async function refresh() {
-    // Both the index (including the default editor without a hash) and the
-    // detail cache can hold a passing test for the previous revision. Drop
-    // both snapshots until a successful read establishes the saved revision.
     await queryClient.resetQueries({ queryKey: ['settings'] })
     void invalidateProjectQueryDomain(queryClient, 'runAdmission')
   }
 
   async function previewDisconnect(name: string) {
-    reset()
     setBusy(true)
     setDisconnectError(null)
     try { setDisconnecting(await fetchProviderConnection(name)) }
@@ -787,7 +1432,10 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
     try {
       await disconnectProvider(disconnecting.name, disconnecting.impactRevision)
       forgetProviderConnectionTests(queryClient, disconnecting.name)
+      const rowId = `e-${disconnecting.name}`
       setDisconnecting(null)
+      resetDraft()
+      handleToggle(rowId, false)
       addToast('Connection removed. Project selections and history are retained.', 'positive')
       await refresh()
     } catch (cause) { setDisconnectError(describeError(cause)) }
@@ -795,7 +1443,7 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
   }
 
   async function reload() {
-    reset()
+    resetDraft()
     setBusy(true)
     try {
       await reloadProviderConnections()
@@ -806,205 +1454,216 @@ export function ProviderConnectionsSection({ projects, destinations = [], hash, 
     finally { setBusy(false) }
   }
 
-  const reloadControl = !readOnly && (unavailable || connections?.some(item => item.capabilities.reload)) && <span className="inline-flex items-center">
-    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => guard.request(() => void reload())}>Reload from config file</Button>
-    <InfoTooltip text="Re-read provider keys, models and quotas from this server's config file, for example after editing it. Makes no provider calls." />
-  </span>
-
-  const query = search.trim().toLowerCase()
-  const matches = (text: string) => text.toLowerCase().includes(query)
-  const matching = providers.filter(item => matches([item.name, connectionTitle(item), item.kind, item.defaultModel, item.model, item.kind === ProviderKinds['model-gateway'] ? 'Model gateways' : 'AI providers'].join(' ')))
-  const ai = matching.filter(item => item.kind !== ProviderKinds['model-gateway'] && (item.kind !== ProviderKinds['answer-service'] || item.configured))
-  const gateways = matching.filter(item => item.kind === ProviderKinds['model-gateway'])
-  const other = matching.filter(item => item.kind === ProviderKinds['answer-service'] && !item.configured)
-  const extras = destinations.filter(item => matches([item.title, item.group, item.keywords].join(' ')))
-  const browser = connections?.find(item => item.mode === 'browser')
-  const noneConfigured = connections !== undefined && !connections.some(item => item.configured)
-
   function connectionTitle(item: (typeof providers)[number]) {
     const title = item.displayName?.trim()
-    if (title && title !== item.name) return title
-    const listed = providerDisplayName(item.name, catalog)
-    return listed === item.name ? providerDisplayName(item.name) : listed
+    const raw = title && title !== item.name ? title : providerDisplayName(item.name, catalog)
+    return (raw === item.name ? providerDisplayName(item.name) : raw).replace(' (Browser)', ' in Chrome')
   }
 
-  function indexRow(id: string, title: string, Icon: LucideIcon, status?: string, label?: string) {
-    const verified = status === PROVIDER_CONNECTION_TEST_COPY.connected || status === 'Configured'
-    const className = 'flex min-h-9 w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-label-14 text-primary hover:bg-surface-inset-hover aria-pressed:bg-surface-active aria-[current=true]:bg-surface-active focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-mono-400 disabled:opacity-50 pointer-coarse:min-h-11'
-    const content = <>
-      <ConnectionMark id={id} fallback={Icon} />
-      <span className={`min-w-0 flex-1 break-words ${active === id ? 'text-label-14-strong text-heading' : ''}`}>{title}</span>
-      {status && <span title={status} className="shrink-0">
-        {verified && <Check aria-hidden="true" className="size-4 text-positive" />}
-        <span className="sr-only" id={id + '-status'}>{status}</span>
-      </span>}
-    </>
-    return <div key={id} id={id.startsWith('provider-') ? id : undefined} className="scroll-mt-24">
-      {id === 'browser-connection'
-        ? <Link className={className} to="/settings" hash="browser-connection" resetScroll={false} aria-label="Browser settings" aria-current={active === id ? 'true' : undefined} onClick={event => { opener.current = event.currentTarget; scroll.current = index.current?.scrollTop ?? 0 }}>{content}</Link>
-        : <button type="button" className={className} aria-label={label ?? title} aria-describedby={status ? id + '-status' : undefined} aria-pressed={active === id} disabled={busy} onClick={event => choose(id, event.currentTarget)}>{content}</button>}
-    </div>
-  }
+  const connected = providers.filter(item => item.configured)
+  const notConnected = providers.filter(item => !item.configured)
+  const noneConfigured = connections !== undefined && connected.length === 0
 
-  function providerRow(item: (typeof providers)[number]) {
-    const title = connectionTitle(item)
-    const status = item.configured ? providerConnectionStatus([testResult(item.name)]).label : 'Not configured'
-    const record = testRecord(item.name)
-    return <div key={item.name}>
-      {indexRow('provider-' + item.name, title, providerIcon(item.name, item.kind), status, readOnly ? title : (item.configured ? 'Manage ' : 'Configure ') + title)}
-      {record && !isConnectedRecord(record) && active !== 'provider-' + item.name && <div className="px-2 pb-2"><ProviderConnectionTestLine record={record} /></div>}
-    </div>
-  }
-
-  const itemHeading = 'mb-1.5 px-2.5 text-label-13 text-secondary'
-  const controls: EditorControls = { setDirty, setBusy, request: guard.request, close: closeEditor, reload: reloadControl, readOnly }
-  const provider = editing ?? currentProvider
-
-  function connectionPanel(item: NonNullable<typeof provider>) {
-    const name = item.name
-    const entry = catalog.find(row => row.name === name)
+  function renderRow(item: (typeof providers)[number]) {
+    const rowId = `e-${item.name}`
+    const isOpen = activeRow === rowId
+    const entry = catalog.find(row => row.name === item.name)
     const kind = item.kind ?? entry?.kind
-    const gateway = kind === ProviderKinds['model-gateway'] || name === ProviderNames.openrouter
+    const Icon = providerIcon(item.name, kind)
+    const mark = <ConnectionMark id={item.name === ProviderNames.cdpChatgpt ? 'browser-connection' : `provider-${item.name}`} fallback={Icon} />
+    const title = connectionTitle(item)
+    const gateway = kind === ProviderKinds['model-gateway'] || item.name === ProviderNames.openrouter
     const service = kind === ProviderKinds['answer-service']
-    const Icon = providerIcon(name, kind)
-    const status = item.configured ? providerConnectionStatus([testResult(name)]) : { tone: 'neutral' as const, label: 'Not configured' }
-    const legacy = !('revision' in item)
-    const activeRecord = testRecord(name)
-    const heading = <div className="min-w-0 flex-1 basis-56">
-      <div className="flex items-center gap-4">
-        <ConnectionMark id={'provider-' + name} fallback={Icon} large />
-        <div className="min-w-0 space-y-1">
-          <h2 className="text-heading-20 text-heading">{connectionTitle(item)}</h2>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {status.tone === 'caution' ? <ToneBadge tone={status.tone}>{status.label}</ToneBadge> : (
-              <span className={`inline-flex items-center gap-2 text-copy-13 ${status.tone === 'positive' ? 'text-positive' : 'text-secondary'}`}>
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />{status.label}
-              </span>
-            )}
-            {editing && !editing.capabilities.apiKey && !editing.capabilities.baseUrl && <span className="text-label-13 text-secondary">Host managed</span>}
-            {editing && <span className="text-copy-13 text-secondary">{usageSummary(editing.usage) || 'No projects yet'}</span>}
+    const isCdp = item.name === ProviderNames.cdpChatgpt || ('mode' in item && item.mode === 'browser')
+    const usageCount = 'usage' in item ? item.usage.projectCount : 0
+    const unknownCount = 'usage' in item ? item.usage.unknown?.projectCount : undefined
+    const failedTest = item.configured && isFailedRecord(testResult(item.name))
+
+    const valueNode = item.configured
+      ? isCdp
+        ? (('baseUrl' in item && item.baseUrl) ? item.baseUrl : 'Chrome')
+        : (item.model || 'The maker’s default')
+      : undefined
+    const quietParts: string[] = []
+    if (item.configured) {
+      if (usageCount > 0) quietParts.push(`${usageCount} ${usageCount === 1 ? 'project' : 'projects'}`)
+      if (unknownCount) quietParts.push(PROVIDER_CONNECTIONS_COPY.usageUnknown(unknownCount))
+      if (failedTest) quietParts.push('Test failed')
+    } else if (ENGINE_GIVES[item.name]) {
+      quietParts.push(ENGINE_GIVES[item.name]!)
+    }
+
+    const activeConnection = isOpen && item.configured && 'revision' in item
+      ? (detail.data && detail.data.name === item.name ? detail.data : item)
+      : undefined
+
+    return (
+      <SettingRow
+        key={item.name}
+        id={rowId}
+        name={title}
+        mark={mark}
+        value={valueNode}
+        quiet={quietParts.length > 0 ? quietParts.join(' · ') : undefined}
+        open={isOpen}
+        onToggle={next => handleToggle(rowId, next)}
+        buttonRef={el => registerButtonRef?.(rowId, el)}
+      >
+        {readOnly ? (
+          <div className="grid gap-2 text-copy-14 text-secondary">
+            {activeConnection?.effectiveModel && <p>Default model · {activeConnection.effectiveModel}</p>}
+            {activeConnection?.baseUrl && <p>Server address · {activeConnection.baseUrl}</p>}
+            <p>View only</p>
           </div>
-        </div>
-      </div>
-      {gateway && <p className="mt-3 text-copy-13 text-secondary">One API key and shared request limits cover all routed models across projects.</p>}
-      {service && <p className="mt-3 text-copy-13 text-secondary">This account supplies search answers through the profiles you choose in each project.</p>}
-    </div>
-    return <>
-      {(readOnly || !editing || (detail.isError && !draft)) && heading}
-      {readOnly ? <div className="mt-4 space-y-2 text-copy-14 text-secondary">
-        {activeRecord && !isConnectedRecord(activeRecord) && <ProviderConnectionTestLine record={activeRecord} />}
-        {editing?.effectiveModel && <p>Default model · {editing.effectiveModel}</p>}
-        {editing?.baseUrl && <p>Endpoint · {editing.baseUrl}</p>}
-        <p>View only</p>
-      </div> : editing ? <>
-        {detail.isError && !draft ? <div className="mt-4 space-y-2">
-          <p role="alert" className="text-copy-14 text-negative">{describeError(detail.error)}</p>
-          <Button type="button" size="sm" variant="outline" onClick={() => { void detail.refetch() }}>Retry loading connection</Button>
-        </div> : <ProviderConnectionEditor key={editing.name + ':' + editing.revision + ':' + epoch}
-          connection={editing} catalog={entry} heading={heading} onDirtyChange={next => { setDirty(next); setDraft(next ? editing : null) }} onBusyChange={setBusy}
-          onCancel={closeEditor} onSaved={async () => {
-            forgetProviderConnectionTests(queryClient, name)
-            reset()
-            await refresh()
-            addToast('Connection saved', 'positive')
-          }} />}
-      </> : legacy && <>
-        <p className="mt-4 text-copy-14 text-secondary">This host supports connection setup only. Use the host configuration to reset or disconnect a provider.</p>
-        <ProviderConfigForm key={name + epoch} providerName={name} keyUrl={item.keyUrl} modelHint={item.modelHint} defaultModel={item.defaultModel} kind={kind} onDirtyChange={setDirty} onBusyChange={setBusy} onSaved={() => { reset(); void refresh() }} />
-      </>}
-      {item.configured && (gateway || service) && <ProjectChoices projects={projects} project={selectedProject} onSelect={setProjectId} connection={item} catalog={catalog} providers={settings.data?.providers ?? []} disabled={busy || dirty} readOnly={readOnly} retry={settings.refetch} />}
-      {editing && (gateway || service) && (editing.usage.projects.length > 0 || editing.usage.unknown) && <details className="group/connection mt-5">
-        <ConnectionSummary>Shared account usage</ConnectionSummary>
-        {usageDetails(editing, catalog, projects)}
-      </details>}
-      {editing && !gateway && !service && usageDetails(editing, catalog, projects)}
-      {editing?.configured && !readOnly && <div className="mt-5 border-t border-default pt-3">
-        <Button type="button" variant="ghost" size="sm" disabled={busy || !editing.capabilities.disconnect} onClick={() => guard.request(() => void previewDisconnect(name))}>Disconnect {editing.displayName}</Button>
-        {!editing.capabilities.disconnect && <p className="mt-1 text-copy-14 text-secondary">This connection must be removed on the host.</p>}
-      </div>}
-    </>
+        ) : item.configured ? (
+          isCdp ? (
+            <CdpConnectedRowEditor
+              key={`${rowId}:${epoch}`}
+              connection={activeConnection}
+              busy={busy}
+              onDirtyChange={setDirty}
+              onBusyChange={setBusy}
+              onSaved={refresh}
+              onCancel={() => handleToggle(rowId, false)}
+              onRequestDisconnect={() => guard.request(() => void previewDisconnect(item.name))}
+              onCancelDisconnect={() => setDisconnecting(null)}
+              onConfirmDisconnect={() => void disconnect()}
+              disconnecting={disconnecting}
+              disconnectError={disconnectError}
+            />
+          ) : activeConnection ? (
+            <>
+              {detail.isError && !dirty ? (
+                <div className="grid gap-3">
+                  <p role="alert" className="text-copy-14 text-negative">{describeError(detail.error)}</p>
+                  <Saves primaryLabel="Retry" onSave={() => { void detail.refetch() }} onCancel={() => handleToggle(rowId, false)} />
+                </div>
+              ) : (
+                <V8ConnectedEngineEditor
+                  key={`${activeConnection.name}:${activeConnection.revision}:${epoch}`}
+                  connection={activeConnection}
+                  catalog={entry}
+                  disconnecting={disconnecting}
+                  disconnectError={disconnectError}
+                  busy={busy}
+                  onDirtyChange={setDirty}
+                  onBusyChange={setBusy}
+                  onCancel={() => handleToggle(rowId, false)}
+                  onSaved={async () => {
+                    forgetProviderConnectionTests(queryClient, item.name)
+                    resetDraft()
+                    await refresh()
+                    addToast('Saved', 'positive')
+                  }}
+                  onRequestDisconnect={() => guard.request(() => void previewDisconnect(item.name))}
+                  onCancelDisconnect={() => setDisconnecting(null)}
+                  onConfirmDisconnect={() => void disconnect()}
+                  onRefreshImpact={() => { void previewDisconnect(item.name) }}
+                />
+              )}
+              {(gateway || service) && (
+                <ProjectChoices
+                  projects={projects}
+                  project={selectedProject}
+                  onSelect={setProjectId}
+                  connection={item}
+                  catalog={catalog}
+                  providers={settings.data?.providers ?? []}
+                  disabled={busy || dirty}
+                  readOnly={readOnly}
+                  retry={settings.refetch}
+                />
+              )}
+            </>
+          ) : (
+            <ProviderConfigForm
+              key={`${item.name}:${epoch}`}
+              providerName={item.name}
+              keyUrl={'keyUrl' in item ? item.keyUrl : entry?.keyUrl}
+              modelHint={'modelHint' in item ? item.modelHint : undefined}
+              defaultModel={item.defaultModel ?? undefined}
+              kind={kind}
+              onDirtyChange={setDirty}
+              onBusyChange={setBusy}
+              onSaved={() => { resetDraft(); void refresh() }}
+              onCancel={() => handleToggle(rowId, false)}
+            />
+          )
+        ) : (
+          <V8ConnectEngineForm
+            key={`${item.name}:${epoch}`}
+            providerName={item.name}
+            keyUrl={'keyUrl' in item ? item.keyUrl : entry?.keyUrl}
+            defaultModel={item.defaultModel ?? undefined}
+            kind={kind}
+            onDirtyChange={setDirty}
+            onBusyChange={setBusy}
+            onSaved={() => { resetDraft(); handleToggle(rowId, false) }}
+            onCancel={() => handleToggle(rowId, false)}
+          />
+        )}
+      </SettingRow>
+    )
   }
 
-  return <section aria-label="Provider connections" className="@container/settings" aria-busy={busy || settings.isLoading}>
-    {(settings.isError || error) && <div className="mb-4 space-y-2"><p role="alert" className="text-copy-14 text-negative">{error ?? 'Could not load provider connections.'}</p><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { setError(null); void settings.refetch() }}>Retry</Button></div>}
-    {unavailableState && <div className="mb-6 space-y-4">
-      <div role="alert" className="space-y-1">
-        <p className="text-copy-14-strong text-heading">{unavailableState.title}</p>
-        <p className="text-copy-14 text-secondary">{unavailableState.message}</p>
-      </div>
-      {unavailableState.retry && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { void settings.refetch() }}>Retry</Button>}
-      {reloadControl}
-      {configuredOnServer.length > 0 && <div>
-        <h3 className="text-label-13 text-secondary">{PROVIDER_CONNECTIONS_COPY.configuredOnServer}</h3>
-        <div className="mt-1 divide-y divide-default">{configuredOnServer.map(item => <div key={item.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <div className="min-w-0"><p className="text-copy-14-strong text-heading">{connectionTitle(item)}</p>{(item.model ?? item.defaultModel) && <p className="break-words text-copy-14 text-secondary">{item.model ?? item.defaultModel}</p>}</div>
-          <ConnectionStatusBadge result={testResult(item.name)} />
-        </div>)}</div>
-      </div>}
-    </div>}
-    {noneConfigured && <p className="mb-4 text-copy-14 text-secondary">{PROVIDER_CONNECTIONS_COPY.noneConnected}</p>}
-    <div className="material-base grid min-w-0 grid-cols-1 @[730px]/settings:grid-cols-[clamp(250px,25%,305px)_minmax(0,1fr)]">
-      <nav ref={index} aria-label="Settings index" className={`min-w-0 space-y-4.5 rounded-md bg-[color-mix(in_srgb,var(--color-bg),var(--color-surface-inset))] px-3.5 py-4.5 @[730px]/settings:block @[730px]/settings:max-h-[max(36rem,calc(100dvh-6rem))] @[730px]/settings:overflow-y-auto @[730px]/settings:rounded-r-none @[730px]/settings:border-r @[730px]/settings:border-default ${chosen ? 'hidden' : ''}`}>
-        <label className="relative block">
-          <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-secondary" />
-          <input ref={searchBox} type="search" aria-label="Search connections" placeholder="Search connections" className="setup-input w-full pl-9" value={search} onChange={event => setSearch(event.target.value)} />
-        </label>
-        {(ai.length > 0 || other.length > 0) && <div>
-          <h3 className={itemHeading}>AI providers</h3>
-          {ai.map(providerRow)}
-          {other.length > 0 && <OtherProviders reveal={Boolean(query) || other.some(item => active === 'provider-' + item.name)}>{other.map(providerRow)}</OtherProviders>}
-        </div>}
-        {gateways.length > 0 && <div><h3 className={itemHeading}>Model gateways</h3>{gateways.map(providerRow)}</div>}
-        {(['SEO sources', 'Search and browser', 'System'] as const).map(group => {
-          const items = extras.filter(item => item.group === group)
-          if (!items.length && !(group === 'Search and browser' && browser && matches(browser.displayName))) return null
-          return <div key={group}>
-            <h3 className={itemHeading}>{group}</h3>
-            {items.map(item => indexRow(item.id, item.title, item.icon, item.id === 'browser-connection' && browser?.configured ? 'Configured' : item.status))}
-            {group === 'Search and browser' && browser && !destinations.some(item => item.id === 'browser-connection') && indexRow('browser-connection', browser.displayName, Globe, browser.configured ? 'Configured' : undefined)}
-          </div>
-        })}
-        {query && !matching.length && !extras.length && <div className="space-y-2 px-2">
-          <p className="text-copy-14 text-secondary">No matching connections.</p>
-          <Button size="sm" type="button" variant="outline" onClick={() => { setSearch(''); searchBox.current?.focus() }}>Clear search</Button>
-        </div>}
-      </nav>
-      <div ref={inspector} role="region" aria-label="Selected setting" tabIndex={-1}
-        onKeyDown={event => {
-          if (event.key !== 'Escape' || event.defaultPrevented || !(event.target instanceof Element)) return
-          if (event.target.closest('[role=dialog], [role=tooltip]') || event.currentTarget.querySelector('.info-tooltip-trigger[aria-expanded=true]') || document.querySelector('[role=tooltip]')) return
-          event.preventDefault()
-          closeEditor()
-        }}
-        className={`min-w-0 scroll-mt-20 break-words p-5 focus:outline-none @[730px]/settings:block @[730px]/settings:px-[clamp(1.5rem,4.8cqw,3.5rem)] @[730px]/settings:py-10 ${chosen ? '' : 'hidden'}`}>
-        <Button type="button" variant="ghost" size="sm" className="-ml-3 mb-4 @[730px]/settings:hidden" disabled={busy} onClick={closeEditor}><ArrowLeft className="size-4" />All settings</Button>
-        <div key={active + ':' + epoch}>
-          {current ? current.render(controls) : provider ? connectionPanel(provider)
-            : settings.isLoading ? <p role="status" className="text-copy-14 text-secondary">Loading connections…</p>
-            : <p className="text-copy-14 text-secondary">{chosen ? 'This setting is unavailable.' : 'Choose a setting to see its details.'}</p>}
+  return (
+    <div aria-busy={busy || settings.isLoading} className="grid gap-6">
+      {(settings.isError || error) && (
+        <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-copy-14 text-negative">{error ?? 'Could not load AI engines.'}</p>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { setError(null); void settings.refetch() }}>Retry</Button>
         </div>
-      </div>
+      )}
+
+      {unavailableState && (
+        <div className="grid gap-4">
+          <div role="alert" className="grid gap-1">
+            <p className="text-copy-15-strong text-primary">{unavailableState.title}</p>
+            <p className="max-w-[640px] text-copy-14 text-secondary">{unavailableState.message}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {unavailableState.retry && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { void settings.refetch() }}>Retry</Button>}
+            {!readOnly && <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => guard.request(() => void reload())}>Read the file again</Button>}
+          </div>
+          {configuredOnServer.length > 0 && (
+            <div>
+              <h3 className="mb-2 text-copy-14 text-secondary">{PROVIDER_CONNECTIONS_COPY.configuredOnServer}</h3>
+              <div className="divide-y divide-(--line-row) border-y border-(--line-row)">
+                {configuredOnServer.map(item => (
+                  <div key={item.name} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                    <div className="min-w-0">
+                      <p className="text-copy-15-strong text-primary">{connectionTitle(item)}</p>
+                      {(item.model ?? item.defaultModel) && <p className="text-copy-14 text-secondary">{item.model ?? item.defaultModel}</p>}
+                    </div>
+                    <ConnectionStatusBadge result={testResult(item.name)} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {noneConfigured && <p className="text-copy-14 text-secondary">{PROVIDER_CONNECTIONS_COPY.noneConnected}</p>}
+
+      {settings.isLoading && providers.length === 0 ? (
+        <p role="status" className="text-copy-14 text-secondary">Loading connections…</p>
+      ) : (
+        <>
+          {connected.length > 0 && (
+            <SettingSection title="Connected">
+              {connected.map(renderRow)}
+            </SettingSection>
+          )}
+          {notConnected.length > 0 && (
+            <SettingSection title="Not connected">
+              {notConnected.map(renderRow)}
+            </SettingSection>
+          )}
+        </>
+      )}
+
+      {guard.dialog}
     </div>
-    {guard.dialog}
-    <Dialog.Root open={disconnecting !== null} onOpenChange={open => { if (!open && !busy) setDisconnecting(null) }}><Dialog.Portal>
-      <Dialog.Overlay className="fixed inset-0 z-50 bg-overlay-scrim/80" />
-      <Dialog.Content className="material-modal fixed left-1/2 top-1/2 z-50 max-h-[calc(100%_-_2rem)] w-[calc(100%_-_2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-auto p-6" onEscapeKeyDown={event => { if (busy) event.preventDefault() }} onPointerDownOutside={event => { if (busy) event.preventDefault() }}>
-        <Dialog.Title className="text-heading-16 text-heading">Disconnect {disconnecting?.displayName}?</Dialog.Title>
-        <Dialog.Description className="mt-2 text-copy-14 text-secondary">Remove this connection's saved configuration. Project selections and recorded history remain. Selected engines using it will be unavailable until it is configured again.</Dialog.Description>
-        {disconnecting && <div className="mt-4 space-y-3 text-copy-14 text-secondary">
-          <p>{disconnecting.usage.projectCount} {disconnecting.usage.projectCount === 1 ? 'project references' : 'projects reference'} this connection.</p>
-          {disconnecting.usage.projects.length > 0 && <ul className="space-y-2">{disconnecting.usage.projects.map(project => <li key={project.name}><span className="text-heading">{project.displayName}</span><span className="block break-words text-label-12">{project.providers.map(provider => providerDisplayName(provider, settings.data?.providerCatalog)).join(', ')} · {project.sources.join(', ')}</span></li>)}</ul>}
-          {disconnecting.usage.unknown && <div role="status" className="space-y-2">
-            <p className="text-caution-400">{PROVIDER_CONNECTIONS_COPY.usageUnknownDetail(disconnecting.usage.unknown.projectCount)}</p>
-            <ul className="space-y-2">{disconnecting.usage.unknown.projects.map(project => <li key={project.name}><span className="text-heading">{project.displayName}</span><span className="block break-words text-label-12">Unreadable: {project.sources.join(', ')}</span></li>)}</ul>
-          </div>}
-          {disconnecting.hostUses.map(use => <p key={use}>Host usage: {use}</p>)}
-          {disconnecting.blockers.map(blocker => <p key={blocker.code} role="status" className="text-caution-400">{blocker.message}</p>)}
-          {!disconnecting.capabilities.disconnect && <p className="text-caution-400">This connection cannot be disconnected here.</p>}
-        </div>}
-        {disconnectError && <div className="mt-3 space-y-2"><p role="alert" className="text-copy-14 text-negative-400">{disconnectError}</p><Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => { if (disconnecting) void previewDisconnect(disconnecting.name) }}>Refresh impact</Button></div>}
-        <div className="mt-5 flex flex-wrap justify-end gap-2"><Button type="button" variant="outline" disabled={busy} onClick={() => setDisconnecting(null)}>Keep connection</Button><Button type="button" variant="destructive" disabled={busy || !disconnecting?.capabilities.disconnect || disconnecting.blockers.some(blocker => blocker.code === 'outstanding-batches')} onClick={() => void disconnect()}>{busy ? 'Disconnecting…' : 'Disconnect'}</Button></div>
-      </Dialog.Content>
-    </Dialog.Portal></Dialog.Root>
-  </section>
+  )
 }

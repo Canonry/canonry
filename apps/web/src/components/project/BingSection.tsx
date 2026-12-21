@@ -91,13 +91,15 @@ const BING_CHART_METRICS = [
   },
   {
     key: 'impressions' as const,
-    label: 'Impressions',
+    label: 'Times shown',
+    title: 'Impressions in Bing Webmaster Tools',
     color: CHART_SERIES_COLORS[4],
     format: (v: number) => v.toLocaleString(),
   },
   {
     key: 'ctr' as const,
-    label: 'CTR',
+    label: 'Click rate',
+    title: 'CTR: clicks out of times shown',
     color: CHART_TONE.caution,
     format: (v: number) => formatPercent(v),
   },
@@ -541,7 +543,7 @@ function BingWorkspace({
           {site.data?.syncedAt && (
             <>
               <span aria-hidden="true">·</span>
-              <span>Synced {formatTimestamp(site.data.syncedAt)}</span>
+              <span>Updated {formatTimestamp(site.data.syncedAt)}</span>
             </>
           )}
           {blocked > 0 && (
@@ -1036,8 +1038,8 @@ function BingSearchTable({ projectName, siteUrl, range }: { projectName: string;
                 </th>
                 <th className="text-left">{noun}</th>
                 <th className="text-right">Clicks</th>
-                <th className="text-right">Impressions</th>
-                <th className="text-right">CTR</th>
+                <th className="text-right" title="Impressions in Bing Webmaster Tools">Times shown</th>
+                <th className="text-right" title="CTR: clicks out of times shown">Click rate</th>
                 <th className="text-right">Position</th>
               </tr>
             </thead>

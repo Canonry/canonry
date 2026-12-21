@@ -21,13 +21,15 @@ export const GSC_CHART_METRICS = [
   },
   {
     key: 'impressions' as const,
-    label: 'Impressions',
+    label: 'Times shown',
+    title: 'Impressions in Search Console',
     color: CHART_SERIES_COLORS[4],
     format: (v: number) => v.toLocaleString(),
   },
   {
     key: 'ctr' as const,
-    label: 'CTR',
+    label: 'Click rate',
+    title: 'CTR: clicks out of times shown',
     color: CHART_TONE.caution,
     format: (v: number) => formatPercent(v, 'fraction'),
   },

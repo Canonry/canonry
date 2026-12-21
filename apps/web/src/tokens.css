@@ -70,3 +70,20 @@
 .sheet.beside { width: min(480px, 100vw); box-shadow: -16px 0 40px rgb(0 0 0 / .28); }
 [data-theme='light'] .sheet.beside { box-shadow: -16px 0 40px rgb(0 0 0 / .08); }
 @utility border-secondary { border-color: var(--ds-gray-900); }
+
+/* v8 link and stepper primitives (from parts.css) */
+.link { color: var(--ds-blue-900); font-weight: 500; white-space: nowrap; }
+.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+.steps { max-width: 760px; margin: 0; padding: 0; list-style: none; }
+.step { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 20px; padding: 0 0 40px; position: relative; }
+.step:not(:last-child)::before { content: ''; position: absolute; left: 15.5px; top: 40px; bottom: 8px; width: 1px; background: var(--line-control); }
+.step > .mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line-control); color: var(--ds-gray-900); font-weight: 500; }
+.step.now > .mark { background: var(--ds-gray-1000); color: var(--ds-background-100); border-color: transparent; }
+.step.done > .mark { color: var(--ds-green-900); }
+.step h2 { line-height: 32px; }
+.step > div > p { color: var(--ds-gray-900); }
+.step:not(.now):not(.done) h2 { color: var(--ds-gray-900); }
+.step.now > div { display: grid; gap: 24px; }
+.step.now > div > p { margin-top: -20px; }
+.step.now h3 { margin-bottom: -16px; }
+.step > .link { height: 32px; }

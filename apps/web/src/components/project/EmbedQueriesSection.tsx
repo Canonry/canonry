@@ -13,13 +13,14 @@ import {
 } from '@canonry/canonry-api-client'
 import { getApiV1ProjectsByNameQueryTrackingOptions } from '@canonry/canonry-api-client/react-query'
 import { ApiError, heyClient, invokeWeb } from '../../api.js'
+import { formatSweepDay } from '../../lib/format-helpers.js'
 import { invalidateQueryTrackingPublication } from '../../queries/query-invalidation.js'
 import { DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { Button } from '../ui/button.js'
 
 export const EMBED_QUERIES_COPY = {
   heading: 'Queries',
-  count: (count: number, limit: number) => `${count} of ${limit} ${count === 1 ? 'query' : 'queries'}`,
+  count: (count: number, limit: number) => `${count} of ${limit} ${count === 1 ? 'query' : 'queries'} in your plan`,
   nextCheck: 'New queries show results after the next check',
   inputLabel: 'Add a query',
   placeholder: 'Add a query customers would ask',
@@ -67,6 +68,13 @@ function writeDraft(projectName: string, value: string): void {
   } catch {
     // Storage is unavailable: the draft just does not survive a reload.
   }
+}
+
+function nextCheckLine(nextCheckAt: string | null | undefined): string {
+  if (!nextCheckAt) return EMBED_QUERIES_COPY.nextCheck
+  const parsed = new Date(nextCheckAt)
+  if (Number.isNaN(parsed.getTime())) return EMBED_QUERIES_COPY.nextCheck
+  return `${EMBED_QUERIES_COPY.nextCheck}, ${formatSweepDay(nextCheckAt)}`
 }
 
 function sameQuery(a: string, b: string): boolean {
@@ -235,7 +243,7 @@ export function EmbedQueriesSection({ projectName, limit }: { projectName: strin
           <p className="mt-1 text-copy-14 text-secondary">
             <span className="text-copy-14-strong text-strong">{EMBED_QUERIES_COPY.count(tracked.length, limit)}</span>
             {' · '}
-            {editable ? EMBED_QUERIES_COPY.nextCheck : EMBED_QUERIES_COPY.agencyManaged}
+            {editable ? nextCheckLine(workspaceQuery.data.nextCheckAt) : EMBED_QUERIES_COPY.agencyManaged}
           </p>
         </div>
       </header>
