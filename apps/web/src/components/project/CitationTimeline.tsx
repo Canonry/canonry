@@ -1,5 +1,5 @@
-import { formatModelName } from '@canonry/canonry-contracts'
-import type { CitationInsightVm, RunHistoryPoint } from '../../view-models.js'
+import { changedModels, CitationStates, ComputedTransitions, formatModelName } from '@canonry/canonry-contracts'
+import type { CitationInsightVm, CitationState, RunHistoryPoint } from '../../view-models.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 
@@ -33,14 +33,21 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
     emerging: 'rounded-full',
   }
 
+  const changes = changedModels(history).slice(-maxDots)
   const lastIndex = dots.length - 1
   const firstDate = formatSweepDay(dots[0].createdAt)
   const lastDate = formatSweepDay(dots[lastIndex].createdAt)
   const runCountLabel = `${dots.length} ${dots.length === 1 ? 'run' : 'runs'}`
+  const modelName = (id: string) => id.includes('/') ? formatModelName(id) : id
+  const modelLabels = dots.map(({ model }, i) => {
+    if (!model) return null
+    const prior = changes[i]
+    return prior ? `model changed from ${modelName(prior)} to ${modelName(model)}` : `model ${modelName(model)}`
+  })
   const timelineLabel = dots.map((dot, i) => {
     const date = formatSweepDay(dot.createdAt)
     const prefix = i === lastIndex ? 'Latest run, ' : ''
-    return `${prefix}${date}: ${stateLabels[dot.citationState] ?? dot.citationState}${dot.model ? `, model ${dot.model.includes('/') ? formatModelName(dot.model) : dot.model}` : ''}`
+    return `${prefix}${date}: ${stateLabels[dot.citationState] ?? dot.citationState}${modelLabels[i] ? ', ' + modelLabels[i] : ''}`
   }).join('; ')
 
   return (
@@ -53,19 +60,18 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
           // whose model changed mid-history reads as if an older run were the
           // current one. The two markers use different CSS properties
           // (box-shadow vs outline) so a run that is both still shows both.
-          const modelChanged = Boolean(d.model && i > 0 && dots[i - 1]?.model && dots[i - 1]!.model !== d.model)
+          const modelChanged = Boolean(changes[i])
           const isLatest = i === lastIndex
           return (
             <span
-              key={`${d.runId}:${d.createdAt}`}
+              key={JSON.stringify([d.runId, d.location ?? null, d.createdAt])}
               className={`h-2.5 w-2.5 shrink-0 ${shapeMap[d.citationState] ?? 'rounded-sm'} ${colorMap[d.citationState] ?? 'bg-mono-700'} ${
                 modelChanged ? 'ring-1 ring-caution-300/80 ring-offset-1 ring-offset-bg' : ''
               } ${isLatest ? 'outline outline-1 outline-offset-2 outline-mono-400' : ''}`}
               title={[
                 stateLabels[d.citationState] ?? d.citationState,
                 formatSweepDay(d.createdAt),
-                d.model ? `model ${d.model.includes('/') ? formatModelName(d.model) : d.model}` : null,
-                modelChanged ? 'model changed' : null,
+                modelLabels[i],
                 isLatest ? 'latest run' : null,
               ].filter(Boolean).join(' · ')}
             />
@@ -79,7 +85,17 @@ export function CitationTimeline({ history, maxDots = 12, signal = 'citations' }
   )
 }
 
-/** Aggregate citation timeline from multiple provider histories into a single merged timeline. */
+/** Pending engines contribute no observation. A provider's loss is a miss
+ * for that run, while the change for the query depends on its own history. */
+function mergedTimelineState(states: readonly string[]): CitationState {
+  if (states.includes(CitationStates.cited)) return CitationStates.cited
+  if (states.includes(ComputedTransitions.emerging)) return ComputedTransitions.emerging
+  if (states.includes(CitationStates['not-cited']) || states.includes(ComputedTransitions.lost)) return CitationStates['not-cited']
+  if (states.includes(CitationStates['not-measured'])) return CitationStates['not-measured']
+  return 'pending'
+}
+
+/** Aggregate the selected signal from all providers into one timeline. */
 export function mergeProviderHistories(items: CitationInsightVm[]): RunHistoryPoint[] {
   // Collect all states + runId per run timestamp across providers.
   const byRun = new Map<string, { states: string[]; runId: string }>()
@@ -90,16 +106,10 @@ export function mergeProviderHistories(items: CitationInsightVm[]): RunHistoryPo
       else byRun.set(h.createdAt, { states: [h.citationState], runId: h.runId })
     }
   }
-  // For each run, pick the best state: cited > emerging > not-cited. A run is
-  // not measured only when no engine's answer carried sources; otherwise the
-  // engines without sources say nothing about it.
   const sorted = [...byRun.entries()].sort(([a], [b]) => a.localeCompare(b))
   return sorted.map(([createdAt, { states, runId }]) => ({
     runId,
     createdAt,
-    citationState: states.includes('cited') ? 'cited'
-      : states.includes('emerging') ? 'emerging'
-      : states.every(state => state === 'not-measured') ? 'not-measured'
-      : 'not-cited',
+    citationState: mergedTimelineState(states),
   }))
 }

@@ -6,12 +6,10 @@ import { RouterProvider } from '@tanstack/react-router'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadSetupShell } from './preload-setup-shell.js'
 import { mockFetch } from './mock-fetch.js'
 
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
+beforeAll(preloadSetupShell)
 
 const originalLocalStorageDescriptor = Object.getOwnPropertyDescriptor(window, 'localStorage')
 const storedValues = new Map<string, string>()
@@ -410,12 +408,6 @@ test('keeps useful navigation while a cold setup load resolves readiness without
   openSetupNavigation(getByRole)
 })
 
-test('keeps setup navigation and reveals the tracked project after onboarding creates it', async () => {
-  const { getByRole, rerenderDashboard } = await renderRoute('/setup', { emptyPortfolio: true })
-  rerenderDashboard()
-  expect(within(openSetupNavigation(getByRole)).getByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeDefined()
-})
-
 test.each([
   '/setup?project=project_citypoint&onboarding=first-run',
   '/setup?onboarding=site-health&setupProject=project_citypoint&siteHealthRunId=run_site_health',
@@ -442,6 +434,7 @@ test('restores full navigation after leaving first-run setup and keeps it on an 
   const { getByRole, router, rerenderDashboard } = await renderRoute('/setup', { emptyPortfolio: true })
   rerenderDashboard()
   const menu = openSetupNavigation(getByRole)
+  expect(within(menu).getByRole('link', { name: 'Citypoint Dental NYC', exact: true })).toBeDefined()
   fireEvent.click(within(menu).getByRole('button', { name: 'Close navigation' }))
 
   await router.navigate({ to: '/projects' })

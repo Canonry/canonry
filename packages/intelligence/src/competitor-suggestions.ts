@@ -77,11 +77,25 @@ interface MutableCandidate {
 function candidateReason(candidate: MutableCandidate, options: BuildCompetitorSuggestionsOptions): CompetitorSuggestionReason | null {
   if (candidate.tracked) return null
   if (candidate.reason) return candidate.reason
-  if (options.claimedCompetitorAdds.has(candidate.domain)) return CompetitorSuggestionReasons['claimed-by-alias']
-  if (candidate.hostForms.size > 1) return CompetitorSuggestionReasons['shared-host']
-  if (candidate.surfaceClass !== 'unknown' && candidate.surfaceClass !== 'direct-competitor') return CompetitorSuggestionReasons['non-competitor-surface']
-  if (candidate.naming.size < options.minAnswers) return candidate.naming.size === 0 ? CompetitorSuggestionReasons['not-named'] : CompetitorSuggestionReasons['below-min-answers']
-  if (candidate.paired.size === 0 && candidate.surfaceClass !== 'direct-competitor') return CompetitorSuggestionReasons['unpaired-name']
+  return evidenceExclusion(
+    options.claimedCompetitorAdds.has(candidate.domain), candidate.hostForms.size,
+    candidate.surfaceClass, candidate.naming.size, candidate.paired.size, options.minAnswers,
+  )
+}
+
+function evidenceExclusion(
+  claimed: boolean,
+  hosts: number,
+  surface: CompetitorSuggestion['surfaceClass'],
+  named: number,
+  paired: number,
+  minAnswers: number,
+): CompetitorSuggestionReason | null {
+  if (claimed) return CompetitorSuggestionReasons['claimed-by-alias']
+  if (hosts > 1) return CompetitorSuggestionReasons['shared-host']
+  if (surface !== 'unknown' && surface !== 'direct-competitor') return CompetitorSuggestionReasons['non-competitor-surface']
+  if (named < minAnswers) return named === 0 ? CompetitorSuggestionReasons['not-named'] : CompetitorSuggestionReasons['below-min-answers']
+  if (paired === 0 && surface !== 'direct-competitor') return CompetitorSuggestionReasons['unpaired-name']
   return null
 }
 

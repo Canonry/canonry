@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 // These commands are NOT collection streams — they emit a single JSON document.
@@ -12,16 +13,14 @@ const mockBingDisconnect = vi.fn()
 const mockBingInspectUrl = vi.fn()
 const mockBingRequestIndexing = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    bingStatus: mockBingStatus,
-    bingCoverage: mockBingCoverage,
-    bingConnect: mockBingConnect,
-    bingSetSite: mockBingSetSite,
-    bingDisconnect: mockBingDisconnect,
-    bingInspectUrl: mockBingInspectUrl,
-    bingRequestIndexing: mockBingRequestIndexing,
-  }),
+mockApiClient(() => ({
+  bingStatus: mockBingStatus,
+  bingCoverage: mockBingCoverage,
+  bingConnect: mockBingConnect,
+  bingSetSite: mockBingSetSite,
+  bingDisconnect: mockBingDisconnect,
+  bingInspectUrl: mockBingInspectUrl,
+  bingRequestIndexing: mockBingRequestIndexing,
 }))
 
 /** Capture `console.log`, returning each call joined as one string. */

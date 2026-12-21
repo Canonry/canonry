@@ -181,38 +181,37 @@ function tile(label: string): HTMLButtonElement {
   return screen.getByRole('button', { name: new RegExp(`^${label}`) }) as HTMLButtonElement
 }
 
-test('renders all four Search Console metrics as tiles, with clicks charted alone', async () => {
+test('Search Console tiles report totals, selected metrics and prior-period changes', async () => {
   renderSection()
 
-  await waitFor(() => expect(tile('Clicks')).not.toBeNull())
-  expect(tile('Clicks').getAttribute('aria-pressed')).toBe('true')
-  expect(tile('Impressions').getAttribute('aria-pressed')).toBe('false')
-  expect(tile('CTR').getAttribute('aria-pressed')).toBe('false')
-  expect(tile('Avg position').getAttribute('aria-pressed')).toBe('false')
+  const clicks = await waitFor(() => tile('Clicks'))
+  const impressions = tile('Impressions')
+  const position = tile('Avg position')
+  const ctr = tile('CTR')
+  expect(clicks.getAttribute('aria-pressed')).toBe('true')
+  // Clicks chart alone until another figure is chosen.
+  expect(impressions.getAttribute('aria-pressed')).toBe('false')
+  expect(ctr.getAttribute('aria-pressed')).toBe('false')
+  expect(position.getAttribute('aria-pressed')).toBe('false')
 
   // Window totals, formatted per metric.
-  expect(tile('Clicks').textContent).toContain('50')
-  expect(tile('Impressions').textContent).toContain('2,800')
-  expect(tile('CTR').textContent).toContain('1.8%')
-  expect(tile('Avg position').textContent).toContain('10.5')
-})
-
-test('compares the trailing period against the prior equal period', async () => {
-  renderSection()
-  await waitFor(() => expect(tile('Clicks')).not.toBeNull())
+  expect(clicks.textContent).toContain('50')
+  expect(impressions.textContent).toContain('2,800')
+  expect(ctr.textContent).toContain('1.8%')
+  expect(position.textContent).toContain('10.5')
 
   // The group names the comparison once; every figure's spoken change carries it.
   expect(screen.getByText('vs prior 2 days')).not.toBeNull()
   // Clicks and impressions move as a percentage of real recorded totals;
   // nothing is read off the fitted line.
-  expect(tile('Clicks').getAttribute('aria-label')).toBe('Clicks 50, up 133.3% vs prior 2 days, an improvement')
-  expect(tile('Impressions').getAttribute('aria-label')).toBe('Impressions 2,800, down 44.4% vs prior 2 days, a decline')
+  expect(clicks.getAttribute('aria-label')).toBe('Clicks 50, up 133.3% vs prior 2 days, an improvement')
+  expect(impressions.getAttribute('aria-label')).toBe('Impressions 2,800, down 44.4% vs prior 2 days, a decline')
   // A rate moves in points and a rank in places: a ratio of either says little.
-  expect(tile('CTR').getAttribute('aria-label')).toBe('CTR 1.8%, up 2.7 pts vs prior 2 days, an improvement')
+  expect(ctr.getAttribute('aria-label')).toBe('CTR 1.8%, up 2.7 pts vs prior 2 days, an improvement')
   // Position FALLING is good news, the case a naive arrow gets backwards: the
   // arrow follows the number down, and the words and colour call it better.
-  expect(tile('Avg position').getAttribute('aria-label')).toBe('Avg position 10.5, down 2.0 vs prior 2 days, an improvement')
-  expect(within(tile('Avg position')).getByText('2.0').className).toContain('text-positive')
+  expect(position.getAttribute('aria-label')).toBe('Avg position 10.5, down 2.0 vs prior 2 days, an improvement')
+  expect(within(position).getByText('2.0').className).toContain('text-positive')
 })
 
 test('renders a flat period as no change, and a zero baseline as new rather than a percentage', async () => {
@@ -274,6 +273,9 @@ test('says so plainly when the server predates the comparison field', async () =
   // a flat reading that implies the metric did not move.
   expect(tile('Clicks').textContent).toContain('No comparison period')
   expect(tile('Clicks').textContent).not.toMatch(/Infinity|NaN|0%/)
+  const label = screen.getByRole('button', { name: /case-insensitive substrings/ }).getAttribute('aria-label')
+  expect(label).toMatch(/compare the selected window with the equal-length period before it/)
+  expect(label).toMatch(/Click any day to filter/)
 })
 
 test('preserves tiny movement and marks a rising average position as worse', async () => {
@@ -402,7 +404,7 @@ test('disables the position tile and explains the gap when no property sync has 
   expect(screen.getByText(/Average position needs a property-level sync/)).not.toBeNull()
 })
 
-test('drops the fitted lines when the trend toggle is cleared', async () => {
+test('the tooltip explains filters and the comparison survives hiding fitted trend lines', async () => {
   renderSection()
   const toggle = await waitFor(() => screen.getByRole('checkbox', { name: /Trend line/ }) as HTMLInputElement)
 
@@ -602,13 +604,4 @@ test('the tooltip explains a split window instead of leaving the halved length u
   // Then the part the dates alone cannot say: this is half a window, and why.
   expect(label).toMatch(/trailing half of the selected window against its own earlier half/)
   expect(label).toMatch(/no equal-length period before the window with synced data/)
-})
-
-test('the tooltip still names the periods when the comparison is absent', async () => {
-  renderSection(performanceDaily({ periodComparison: undefined }))
-  await waitFor(() => expect(tile('Clicks')).not.toBeNull())
-
-  const label = screen.getByRole('button', { name: /case-insensitive substrings/ }).getAttribute('aria-label')
-  expect(label).toMatch(/compare the selected window with the equal-length period before it/)
-  expect(label).toMatch(/Click any day to filter/)
 })

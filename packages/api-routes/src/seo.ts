@@ -4,7 +4,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { SeoRepository, competitors, currentSeoTaskCondition, currentSeoTasks, projects, queries, runs, seoJobs, seoProfiles, seoTasks, type DatabaseClient, type SeoJobRow, type SeoTaskRow } from '@canonry/canonry-db'
 import {
   AppError, RunKinds, RunStatuses, RunTriggers, SEO_MARKET_RANKING_MAX_SEARCHES, SEO_PROJECT_MARKET_KEY, SEO_RUN_SCOPE, SEO_WRITE_SCOPE, SeoAdapterOutcomes, SeoAvailability, SeoCapabilities, SeoKeywordGapKinds, SeoKeywordGapModes, SeoMarketRankingSearchStatuses, SeoMarketRankingSorts, SeoRankedKeywordBands, SeoRankedKeywordSorts, SeoRunStatuses, SeoScopeKinds, SeoSearchTexts, SeoTargetKinds, UserRoles,
-  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, conflict, countMarketRankings, countSeoKeywordGaps, countSeoRankedKeywordBands, domainBeyond20, effectiveDomains, groupMarketRankings, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoEstimateUnusable, seoNothingToFetch, seoPlanRevisionStale, seoRunCostCapExceeded, seoSearchTextForQuery, summarizeSeoRankedKeywordPages, validationError,
+  compareSeoCompetitorsBy, compareSeoKeywordGapsBy, compareSeoRankedKeywordsBy, compareMarketRankingsBy, compareText, conflict, countMarketRankings, countSeoKeywordGaps, countSeoRankedKeywordBands, domainBeyond20, effectiveDomains, groupMarketRankings, integerInput, marketRankingRow, matchesMarketRankingFilter, matchesMarketRankingText, matchesMeasurementTargetUrl, matchesSeoKeywordGapText, matchesSeoRankedKeywordBand, matchesSeoRankedKeywordText, normalizeHostname, normalizeQueryText, missingDependency, notFound, queryClassSchema, registrableDomain, seoEstimateUnusable, seoNothingToFetch, seoPlanRevisionStale, seoRunCostCapExceeded, seoSearchTextForQuery, summarizeSeoRankedKeywordPages, validationError,
   seoProfileWriteSchema, seoSyncInputSchema, seoRefreshIntentInputSchema, seoEvidenceQuerySchema, seoCompetitorQuerySchema, seoKeywordGapQuerySchema, seoRankedKeywordQuerySchema, seoMarketRankingQuerySchema, seoMarketRankingSummaryQuerySchema, seoReconcileInputSchema, seoTrendsQuerySchema,
   type MeasurementPlanV2, type SeoAdapter, type SeoAdapterRequest, type SeoCapability, type SeoCompetitorList, type SeoCompetitorQuery, type SeoContext, type SeoEvidenceQuery, type SeoKeywordGapList, type SeoKeywordGapQuery, type SeoMarketRanking, type SeoMarketRankingContext, type SeoMarketRankingList, type SeoMarketRankingQuery, type SeoMarketRankingSearchMarket, type SeoMarketRankingSummary, type SeoMarketRankingSummaryQuery, type SeoOverview, type SeoProfile, type SeoProfileInput, type SeoQuote, type SeoRankedKeyword, type SeoRankedKeywordList, type SeoRankedKeywordPreview, type SeoRankedKeywordQuery, type SeoResults, type SeoRun, type SeoRunDetail, type SeoRunStatus, type SeoScopeSelection, type SeoStatus, type SeoOperatorTask, type SeoReconcileResult,
 } from '@canonry/canonry-contracts'
@@ -519,9 +519,13 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     }
     return app.db.select().from(seoJobs).where(and(eq(seoJobs.projectId, projectId), isNotNull(seoJobs.runId), query.profileId ? eq(seoJobs.profileId, query.profileId) : undefined, evidenceOnly ? inArray(seoJobs.status, [SeoRunStatuses.completed, SeoRunStatuses.partial]) : undefined)).orderBy(desc(seoJobs.createdAt), sql`seo_jobs.rowid DESC`).get() ?? null
   }
-  const queryInput = (value: unknown): SeoEvidenceQuery => {
-    const raw = (value ?? {}) as Record<string, unknown>
-    const parsed = seoEvidenceQuerySchema.safeParse({ ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }), ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }) })
+  const evidenceInput = (raw: Record<string, unknown>) => ({
+    ...raw,
+    ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }),
+    ...(raw.offset === undefined ? {} : { offset: integerInput(raw.offset) }),
+  })
+  const queryInput = (raw: Record<string, unknown>): SeoEvidenceQuery => {
+    const parsed = seoEvidenceQuerySchema.safeParse(evidenceInput(raw))
     if (!parsed.success) throw validationError('Invalid SEO evidence selection.')
     return parsed.data
   }
@@ -687,7 +691,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
   })
   app.get<{ Params: Params; Querystring: { profileId?: string; days?: string; keyword?: string } }>('/projects/:name/seo/trends', async request => {
     const query = request.query
-    const parsed = seoTrendsQuerySchema.safeParse({ ...query, days: query.days === undefined ? undefined : Number(query.days) })
+    const parsed = seoTrendsQuerySchema.safeParse({ ...query, days: integerInput(query.days) })
     if (!parsed.success) throw validationError('Select an SEO profile, a trend window of 30, 90 or 180 days, and an optional keyword of up to 512 characters.')
     const project = resolveProject(app.db, request.params.name)
     const saved = profile(project.id, parsed.data.profileId)
@@ -701,9 +705,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
   app.get<{ Params: Params; Querystring: SeoRankedKeywordQuery }>('/projects/:name/seo/ranked-keywords', async request => {
     const raw = (request.query ?? {}) as Record<string, unknown>
     const parsed = seoRankedKeywordQuerySchema.safeParse({
-      ...raw,
-      ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }),
-      ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }),
+      ...evidenceInput(raw),
       ...(raw.includePages === undefined ? {} : { includePages: raw.includePages === true || raw.includePages === 'true' }),
     })
     if (!parsed.success) throw validationError('Invalid SEO ranked-keyword selection.')
@@ -730,8 +732,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     } satisfies SeoRankedKeywordList
   })
   app.get<{ Params: Params; Querystring: SeoCompetitorQuery }>('/projects/:name/seo/competitors', async request => {
-    const raw = request.query as Record<string, unknown>
-    const parsed = seoCompetitorQuerySchema.safeParse({ ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }), ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }) })
+    const parsed = seoCompetitorQuerySchema.safeParse(evidenceInput(request.query))
     if (!parsed.success) throw validationError('Invalid SEO competitor selection.')
     const query = parsed.data; const row = selected(resolveProject(app.db, request.params.name).id, query, true)
     const items = row ? resultRows(tasks(row.id)).competitors : []
@@ -740,8 +741,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     return { runId: row?.id ?? null, items: items.slice(offset, offset + limit), total: items.length, limit, offset } satisfies SeoCompetitorList
   })
   app.get<{ Params: Params; Querystring: SeoKeywordGapQuery }>('/projects/:name/seo/keyword-gaps', async request => {
-    const raw = request.query as Record<string, unknown>
-    const parsed = seoKeywordGapQuerySchema.safeParse({ ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }), ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }) })
+    const parsed = seoKeywordGapQuerySchema.safeParse(evidenceInput(request.query))
     if (!parsed.success) throw validationError('Invalid SEO keyword-gap selection.')
     const query = parsed.data; const row = selected(resolveProject(app.db, request.params.name).id, query, true)
     const items = (row ? resultRows(tasks(row.id)).keywordGaps : []).filter(item =>
@@ -753,8 +753,7 @@ export async function seoRoutes(app: FastifyInstance, opts: SeoRoutesOptions) {
     return { runId: row?.id ?? null, items: items.slice(offset, offset + limit), total: items.length, limit, offset } satisfies SeoKeywordGapList
   })
   app.get<{ Params: Params; Querystring: SeoMarketRankingQuery }>('/projects/:name/seo/market-rankings', async request => {
-    const raw = (request.query ?? {}) as Record<string, unknown>
-    const parsed = seoMarketRankingQuerySchema.safeParse({ ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }), ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }) })
+    const parsed = seoMarketRankingQuerySchema.safeParse(evidenceInput(request.query))
     if (!parsed.success) throw validationError('Invalid SEO evidence selection.')
     const query = parsed.data; const row = selected(resolveProject(app.db, request.params.name).id, query, true)
     const items = (row ? resultRows(tasks(row.id)).marketRankings.map(marketRankingRow) : [])

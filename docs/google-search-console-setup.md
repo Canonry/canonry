@@ -266,6 +266,10 @@ The **Search Console** tab on each project page provides:
 
 ### CLI
 
+A sync can read up to 1,000,000 rows per Search Analytics request series.
+At that limit Canonry checks for one more row. If there is one, the read
+fails before replacing that dataset. Retry with a shorter date range.
+
 For a separate Search Console cadence, use `canonry schedule set <project> --kind gsc-sync --preset daily`. While enabled, it takes over the Search Console sync from the combined `data-refresh`.
 
 ```bash

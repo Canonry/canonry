@@ -1,13 +1,11 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
   competitors,
   createClient,
   discoverySessions,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -17,16 +15,10 @@ import {
 } from '../src/discovery-run.js'
 import { nativeDiscoveryFixture } from './discovery-native-fixture.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
-beforeEach(() => trackEvent.mockReset())
+const trackEvent = captureTelemetryEvents()
 
 function setup(): { db: ReturnType<typeof createClient>; projectId: string; sessionId: string; runId: string } {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-disc-run-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createSchemaFixture()
 
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()

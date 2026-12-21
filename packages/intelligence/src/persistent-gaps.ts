@@ -2,6 +2,18 @@ import type { RunData, PersistentGap } from './types.js'
 
 export const PERSISTENT_GAP_THRESHOLD = 3
 
+// Count a run once. Any citation wins, regardless of provider order.
+function nextGapStreak(lastMeasured: number, streak: number, index: number, cited: boolean): number {
+  if (cited) return 0
+  if (lastMeasured === index) return streak
+  return lastMeasured === index - 1 ? streak + 1 : 1
+}
+
+function terminalGap(lastMeasured: number, streak: number, runCount: number, threshold: number): number | null {
+  const current = lastMeasured === runCount - 1 ? streak : 0
+  return current >= threshold ? current : null
+}
+
 /**
  * A persistent-gap is a query that has had **no cited provider** for at least
  * `threshold` consecutive runs ending with the most recent run.
@@ -27,19 +39,15 @@ export function detectPersistentGaps(
       }
       if (cited === null) continue
 
-      // Count a run once. Any citation wins, regardless of provider order.
-      if (cited === true) state.streak = 0
-      else if (state.lastMeasured !== index) {
-        state.streak = state.lastMeasured === index - 1 ? state.streak + 1 : 1
-      }
+      state.streak = nextGapStreak(state.lastMeasured, state.streak, index, cited)
       state.lastMeasured = index
     }
   }
 
   const result: PersistentGap[] = []
   for (const [query, state] of queries) {
-    const streak = state.lastMeasured === runs.length - 1 ? state.streak : 0
-    if (streak >= threshold) {
+    const streak = terminalGap(state.lastMeasured, state.streak, runs.length, threshold)
+    if (streak !== null) {
       result.push({ query, streak, threshold })
     }
   }

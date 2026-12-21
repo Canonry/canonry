@@ -479,7 +479,7 @@ export function parseRunError(raw: string | null | undefined): RunErrorDto | nul
     return parsed as RunErrorDto
   }
   // Legacy: { providerName: "[provider-X] msg..." }
-  const providers: Record<string, RunProviderErrorDto> = {}
+  const providers = Object.create(null) as Record<string, RunProviderErrorDto>
   for (const [name, val] of Object.entries(obj)) {
     providers[name] = parseProviderErrorMessage(typeof val === 'string' ? val : JSON.stringify(val))
   }
@@ -488,7 +488,7 @@ export function parseRunError(raw: string | null | undefined): RunErrorDto | nul
 
 /** Build a `RunErrorDto` from a map of provider → raw error message (the writer-side shape used in the job runner). */
 export function buildRunErrorFromMessages(messages: Iterable<readonly [string, string]>): RunErrorDto {
-  const providers: Record<string, RunProviderErrorDto> = {}
+  const providers = Object.create(null) as Record<string, RunProviderErrorDto>
   for (const [name, msg] of messages) {
     providers[name] = parseProviderErrorMessage(msg)
   }
@@ -503,7 +503,7 @@ export function buildRunErrorFromMessages(messages: Iterable<readonly [string, s
  * account, so the code has to be decided here rather than read back later.
  */
 export function buildProviderRunError(messages: Iterable<readonly [string, string]>): RunErrorDto {
-  const providers: Record<string, RunProviderErrorDto> = {}
+  const providers = Object.create(null) as Record<string, RunProviderErrorDto>
   for (const [name, msg] of messages) {
     providers[name] = { ...parseProviderErrorMessage(msg), code: classifyProviderErrorMessage(msg) }
   }

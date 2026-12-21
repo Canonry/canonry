@@ -34,6 +34,9 @@ packages:
 verifyDepsBeforeRun: error
 
 overrides:
+  # Only lsc gen is used. Its optional CLIs pull in AI clients and a second compiler.
+  "lemmascript@0.6.23>lemmascript-claimcheck": "-"
+  "lemmascript@0.6.23>lemmascript-guard": "-"
   js-yaml@>=4.0.0 <4.3.2: ^4.3.2
   body-parser@>=2.0.0 <2.4.0: ^2.4.0
   "@hono/node-server@>=2.0.0 <2.1.6": ^2.1.6

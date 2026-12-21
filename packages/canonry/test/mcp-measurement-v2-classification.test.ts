@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { expect, it } from 'vitest'
 import { MCP_OPENAPI_OPERATION_CLASSIFICATIONS } from '../src/mcp/openapi-classification.js'
 
 const advancedMeasurementV2Operations = [
@@ -71,19 +71,11 @@ function isAdvancedMeasurementV2Operation(operation: string): boolean {
     || operation.includes('/measurement-query-templates')
 }
 
-describe('Advanced Measurement v2 MCP OpenAPI classification', () => {
-  it('lists every exposed operation', () => {
-    expect(advancedMeasurementV2Operations).toHaveLength(51)
+it('includes every Advanced Measurement v2 operation in MCP', () => {
+  const classifications = Object.entries(MCP_OPENAPI_OPERATION_CLASSIFICATIONS)
+    .filter(([operation]) => isAdvancedMeasurementV2Operation(operation))
 
-    const classifiedOperations = Object.keys(MCP_OPENAPI_OPERATION_CLASSIFICATIONS)
-      .filter(isAdvancedMeasurementV2Operation)
-      .sort()
-
-    expect(classifiedOperations).toEqual([...advancedMeasurementV2Operations].sort())
-  })
-
-  it.each(advancedMeasurementV2Operations)('%s is included', operation => {
-    expect(MCP_OPENAPI_OPERATION_CLASSIFICATIONS[operation]).toBe('included')
-  })
-
+  expect(Object.fromEntries(classifications)).toEqual(
+    Object.fromEntries(advancedMeasurementV2Operations.map(operation => [operation, 'included'])),
+  )
 })

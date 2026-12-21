@@ -7,6 +7,7 @@ import {
   buildContentGapRows,
 } from '@canonry/canonry-intelligence'
 import {
+  parseDecimalInteger,
   AppError,
   contentTargetDismissRequestSchema,
   notFound,
@@ -704,8 +705,8 @@ function lookupCachedBrief(
 
 function parseLimitParam(raw: string | undefined): number | undefined {
   if (raw === undefined) return undefined
-  const parsed = Number(raw)
-  if (!Number.isFinite(parsed) || parsed < 0 || !Number.isInteger(parsed)) {
+  const parsed = parseDecimalInteger(raw)
+  if (parsed === null || parsed < 0) {
     throw validationError('"limit" must be a non-negative integer')
   }
   return parsed

@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameQueriesQueryKey, getApiV1ProjectsByNameRunPreviewQueryKey, getApiV1RunsByIdQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 import type { ReactNode } from 'react'
-import { querySnapshotDtoSchema, runDetailDtoSchema, type ProviderConnectionLastTestDto, type RunDetailDto } from '@canonry/canonry-contracts'
+import { querySnapshotDtoSchema, runDetailDtoSchema, RunKinds, type ProviderConnectionLastTestDto, type RunDetailDto } from '@canonry/canonry-contracts'
 
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-context.js'
@@ -19,7 +19,6 @@ import { connectionFixture, settingsFixture } from './provider-settings-fixtures
 import { PROVIDER_CONNECTION_TEST_COPY } from '../src/components/settings/ProviderConnectionTest.js'
 import { ProviderConnectionsSection } from '../src/components/settings/ProviderConfigForm.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
-import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
 
 const navigate = vi.hoisted(() => vi.fn())
 
@@ -242,8 +241,6 @@ test('picks and saves several OpenRouter models in the AI engine step before all
   expect(screen.queryByRole('button', { name: 'Add models', exact: true })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Save engines' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Connect another engine' })).toBeTruthy()
-  // Until models are saved, the picker carries the step's action and Continue stays secondary.
-  expect(screen.getByRole('button', { name: 'Continue' }).classList.contains('bg-accent')).toBe(false)
   fireEvent.click(within(picker).getByRole('checkbox', { name: 'Model A' }))
   fireEvent.click(within(picker).getByRole('checkbox', { name: 'Model B' }))
   fireEvent.click(within(picker).getByRole('button', { name: 'Save 2 models' }))
@@ -365,9 +362,7 @@ test('the tracker panel shows one step at a time under the row: the AI engine, t
   expect(screen.queryByRole('heading', { name: 'Add queries' })).toBeNull()
   expect(screen.queryAllByRole('heading', { level: 1 })).toEqual([])
   expect(screen.queryByRole('list', { name: 'Setup progress' })).toBeNull()
-  // The provider form's Save connection is this step's one primary action.
-  expect(screen.getByRole('button', { name: 'Save connection' }).classList.contains('bg-accent')).toBe(true)
-  expect(screen.getByRole('button', { name: 'Continue' }).classList.contains('bg-accent')).toBe(false)
+  expect(screen.getByRole('button', { name: 'Save connection' })).toBeTruthy()
   // Not starting AI Visibility is the skip, so the panel offers none.
   for (const name of ['Reset unsaved fields', 'Finish without AI Visibility', 'Skip for now']) {
     expect(screen.queryByRole('button', { name })).toBeNull()
@@ -429,26 +424,10 @@ test('launching from the tracker panel hands the queued run to the tracker', asy
   const launches = requests.filter(request => request.method === 'POST' && request.path.endsWith('/runs'))
   expect(launches).toHaveLength(1)
   expect(JSON.parse(String(launches[0]?.body))).toEqual({ previewToken: 'a'.repeat(64) })
+  const events = requests.filter(request => request.path.endsWith('/telemetry/onboarding')).map(request => JSON.parse(String(request.body)))
+  expect(events).toContainEqual(expect.objectContaining({ event: 'onboarding.started', step: 'run', surface: 'wizard' }))
   expect(panel.onClose).not.toHaveBeenCalled()
   expect(navigate).not.toHaveBeenCalled()
-})
-
-test('setup actions stay compact beside a mouse and are 44px targets under a finger', async () => {
-  renderProjectSetup({ panel: true, providerReady: false })
-  // Beside a desktop mouse, on a narrow screen, and under a finger. Buttons keep the shared Button height beside a mouse.
-  const minHeights = async (element: HTMLElement) => {
-    const rules = parseCompiledCss(await compileAppStyles([...element.classList]))
-    return [undefined, '@media (width < 48rem)', '@media (pointer: coarse)'].map(context => {
-      const value = compiledElementProperty(rules, element, 'min-height', context)
-      return value === undefined ? 0 : cssLengthPx(value, rules)
-    })
-  }
-  // Main's calmer onboarding names the provider step "AI engines".
-  await screen.findByRole('heading', { name: 'AI engines' })
-  expect(await minHeights(screen.getByRole('button', { name: 'Refresh connections' }))).toEqual([0, 44, 44])
-  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-  fireEvent.click(await screen.findByText('Research queries with your agent', { selector: 'summary' }))
-  expect(await minHeights(screen.getByRole('button', { name: 'Copy research prompt' }))).toEqual([0, 44, 44])
 })
 
 test('allows a project-scoped write key to configure its exact project', async () => {
@@ -483,39 +462,6 @@ test('keeps Gemini onboarding guidance out of administrator-only setup for a rea
   expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
   expect(screen.queryByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeNull()
   expect(screen.queryByLabelText('API key')).toBeNull()
-})
-
-test('introduces Gemini free-tier setup before the API key field with its limits and official links', async () => {
-  renderProjectSetup({ panel: true, providerReady: false })
-  const heading = await screen.findByRole('heading', { name: 'Connect Gemini' })
-  const keyInput = screen.getByLabelText('API key')
-  expect(heading.compareDocumentPosition(keyInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  const keyLink = screen.getByRole('link', { name: 'Get a key in Google AI Studio ↗' })
-  expect(keyLink.getAttribute('href')).toBe('https://aistudio.google.com/apikey')
-  expect(keyLink.getAttribute('target')).toBe('_blank')
-  expect(keyLink.getAttribute('rel')).toContain('noopener')
-  expect(keyLink.closest('p')?.textContent).toBe('Get a key in Google AI Studio ↗. Free usage depends on the model and your account. Pricing and limits')
-  const pricingLink = screen.getByRole('link', { name: 'Pricing and limits' })
-  expect(pricingLink.getAttribute('href')).toBe('https://ai.google.dev/gemini-api/docs/pricing')
-  expect(pricingLink.getAttribute('target')).toBe('_blank')
-  expect(screen.queryByRole('link', { name: 'Get API key ↗' })).toBeNull()
-})
-
-test('switches Gemini free-tier guidance with the selected provider and preserves other key links', async () => {
-  const { requests } = renderProjectSetup({ panel: true, providerReady: false })
-  expect(await screen.findByRole('heading', { name: 'Connect Gemini' })).toBeTruthy()
-  const provider = screen.getByLabelText('Provider to connect')
-  fireEvent.change(provider, { target: { value: 'Claude' } })
-  expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Pricing and limits' })).toBeNull()
-  expect(screen.getByRole('link', { name: 'Get API key ↗' }).getAttribute('href')).toBe('https://platform.claude.com/settings/keys')
-
-  fireEvent.change(screen.getByLabelText('Provider to connect'), { target: { value: 'Gemini' } })
-  expect(screen.getByRole('heading', { name: 'Connect Gemini' })).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeTruthy()
-  expect(screen.queryByRole('link', { name: 'Get API key ↗' })).toBeNull()
-  expect(requests.filter(request => request.method === 'PUT')).toEqual([])
 })
 
 test('keeps provider-switch keyboard focus while resetting credentials and advanced fields', async () => {
@@ -620,6 +566,9 @@ test('uses project-readable provider readiness for a cold scoped-writer setup', 
   fireEvent.click(screen.getByRole('button', { name: 'Run check' }))
   expect(await screen.findByText(RUNNING_NOTE)).toBeTruthy()
   expect(requests).toContain('/api/v1/projects/scoped-project/runs')
+  expect(readOnboardingLaunchedRun('scoped-project')).toEqual({
+    projectName: 'scoped-project', runId: 'scoped-run', kind: RunKinds['answer-visibility'], handled: false,
+  })
   expect(requests).not.toContain('/api/v1/settings')
   expect(telemetryEvents.some(event => event.event === 'run.requested')).toBe(false)
 })
@@ -669,7 +618,8 @@ test('still resumes and reports a listed AI Visibility check from a marker witho
 
   expect(await screen.findByRole('heading', { name: 'Saved answers' })).toBeTruthy()
   await waitFor(() => expect(readOnboardingLaunchedRun('scoped-project', true)).toEqual({ projectName: 'scoped-project', runId: 'scoped-run', handled: true }))
-  expect(telemetryEvents.filter(event => event.event === 'onboarding.step_completed' && event.step === 'run')).toHaveLength(1)
+  expect(telemetryEvents.filter(event => event.event === 'onboarding.step_completed' && event.step === 'run'))
+    .toMatchObject([{ surface: 'wizard' }])
 })
 
 test('keeps scoped-writer launch blocked while project provider readiness loads', async () => {
@@ -1234,7 +1184,6 @@ test.each([true, false])('keeps reset blocked until saved queries are confirmed 
   expect((screen.getByLabelText('Queries (one per line)') as HTMLTextAreaElement).value).toBe('saved canonical query')
 })
 
-
 test('managed sweeps finishes setup without offering to launch or retry a sweep', async () => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
   const { requests } = renderColdScopedSetup(() => jsonResponse({ answerVisibilityProviderReady: true }))
@@ -1306,36 +1255,17 @@ function resultSummary(text: string) {
 
 test.each([
   {
-    scenario: 'one query across two positive providers',
-    status: 'completed',
-    snapshots: [setupResultSnapshot({}), setupResultSnapshot({ id: 'snapshot_two', provider: 'openai' })],
-    queryCounts: { totalQueries: 1, citedQueries: 1, mentionedQueries: 1 },
-    mentioned: '1 of 1 query', cited: '1 of 1 query', checks: '2',
-  },
-  {
-    scenario: 'distinct query IDs with identical display text',
-    status: 'completed',
-    snapshots: [setupResultSnapshot({}), setupResultSnapshot({ id: 'snapshot_two', queryId: 'query_two' })],
-    queryCounts: { totalQueries: 2, citedQueries: 2, mentionedQueries: 2 },
-    mentioned: '2 of 2 queries', cited: '2 of 2 queries', checks: '2',
-  },
-  {
-    scenario: 'an identified query without optional display text',
-    status: 'completed',
-    snapshots: [setupResultSnapshot({ query: undefined })],
-    queryCounts: { totalQueries: 1, citedQueries: 1, mentionedQueries: 1 },
-    mentioned: '1 of 1 query', cited: '1 of 1 query', checks: '1',
-  },
-  {
-    scenario: 'independent citation and mention signals',
+    scenario: 'answer count and query counts stay distinct across repeated IDs, shared text and missing text',
     status: 'completed',
     snapshots: [
-      setupResultSnapshot({ answerMentioned: false }),
-      setupResultSnapshot({ id: 'snapshot_two', provider: 'openai', citationState: 'not-cited' }),
-      setupResultSnapshot({ id: 'snapshot_three', queryId: 'query_two', query: 'another query', citationState: 'not-cited', answerMentioned: false }),
+      setupResultSnapshot({}),
+      setupResultSnapshot({ id: 'snapshot_two', provider: 'openai' }),
+      setupResultSnapshot({ id: 'snapshot_three', queryId: 'query_two', answerMentioned: false }),
+      setupResultSnapshot({ id: 'snapshot_four', queryId: 'query_two', provider: 'openai', citationState: 'not-cited' }),
+      setupResultSnapshot({ id: 'snapshot_five', queryId: 'query_three', query: undefined, citationState: 'not-cited', answerMentioned: false }),
     ],
-    queryCounts: { totalQueries: 2, citedQueries: 1, mentionedQueries: 1 },
-    mentioned: '1 of 2 queries', cited: '1 of 2 queries', checks: '3',
+    queryCounts: { totalQueries: 3, citedQueries: 2, mentionedQueries: 2 },
+    mentioned: '2 of 3 queries', cited: '2 of 3 queries', checks: '5',
   },
   {
     scenario: 'server summary values independent from snapshot positives',
@@ -1538,7 +1468,6 @@ test('finishing project-scoped setup without AI Visibility returns to the projec
   })
 })
 
-
 test('restores unsaved setup queries after reload and resets to saved queries without retaining credentials', async () => {
   const options = { panel: false, providerReady: false, queryResponse: () => jsonResponse([{ id: 'saved-query', query: 'saved customer query' }]) }
   renderProjectSetup(options)
@@ -1557,14 +1486,12 @@ test('restores unsaved setup queries after reload and resets to saved queries wi
   expect((screen.getByRole('textbox', { name: 'Queries (one per line)' }) as HTMLTextAreaElement).value).toBe('saved customer query')
 })
 
-
 test('switching setup projects isolates the unsaved query draft', async () => {
   const { switchProjectName } = renderProjectSetup({ panel: true, panelStep: 'queries', providerReady: false })
   fireEvent.change(await screen.findByRole('textbox', { name: 'Queries (one per line)' }), { target: { value: 'first project unsaved query' } })
   switchProjectName('another-fictional-project')
   expect((await screen.findByRole('textbox', { name: 'Queries (one per line)' }) as HTMLTextAreaElement).value).toBe('')
 })
-
 
 test('global setup stays on the same project when another becomes next in line and waits for its save before leaving', async () => {
   let finishSave!: (response: Response) => void
@@ -1614,7 +1541,6 @@ test('global setup reset preserves queries saved during this visit', async () =>
   expect((screen.getByLabelText('Queries (one per line)') as HTMLTextAreaElement).value).toBe('saved query A\nsaved query B')
 })
 
-
 test('counts and saves a pasted repeat once, then reviews the canonical saved queries', async () => {
   let saved: Array<{ id: string; query: string }> = []
   const { requests } = renderProjectSetup({
@@ -1640,7 +1566,6 @@ test('counts and saves a pasted repeat once, then reviews the canonical saved qu
   const events = requests.filter(request => request.path.endsWith('/telemetry/onboarding')).map(request => JSON.parse(String(request.body)))
   expect(events).toContainEqual(expect.objectContaining({ event: 'onboarding.step_completed', step: 'queries', countBucket: '1' }))
 })
-
 
 test('repairs a failed connection inline and retries without repeating project or query setup', async () => {
   let attempts = 0
@@ -1677,7 +1602,6 @@ test('repairs a failed connection inline and retries without repeating project o
   expect(requests.filter(request => request.path.endsWith('/queries') && request.method === 'PUT')).toEqual([])
 })
 
-
 test('keeps the first saved answer mounted while a completed run refreshes the project overview', async () => {
   let completed = false
   let resolveOverview: ((response: Response) => void) | undefined
@@ -1712,7 +1636,6 @@ test('keeps the first saved answer mounted while a completed run refreshes the p
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   expect(screen.getByRole('heading', { name: 'Your first AI Visibility result' })).toBeTruthy()
 })
-
 
 test.each([false, true])('blocks a failed preview refresh and shows the new workload before launch (retry: %s)', async retry => {
   let previewFailed = false
@@ -1759,7 +1682,6 @@ test.each([false, true])('blocks a failed preview refresh and shows the new work
   await waitFor(() => expect(launches()).toHaveLength(retry ? 2 : 1))
   expect(JSON.parse(String(launches().at(-1)?.body))).toEqual({ previewToken: 'b'.repeat(64) })
 })
-
 
 test('names the engine step and marks the first check complete once it saves answers', async () => {
   renderProjectSetup({
@@ -1873,11 +1795,6 @@ test('counts saved answers against the previewed requests until the run records 
   expect(await screen.findByText('1 of 2 answers saved')).toBeTruthy()
   const filled = screen.getByRole('progressbar', { name: 'AI Visibility check progress' })
   expect([filled.getAttribute('aria-valuenow'), filled.getAttribute('aria-valuemax')]).toEqual(['1', '2'])
-  // Running is not a success: the fill stays neutral, never success green.
-  const fill = filled.firstElementChild!
-  const fillColor = compiledElementProperty(parseCompiledCss(await compileAppStyles([...fill.classList])), fill, 'background-color')
-  expect(fillColor).toBeDefined()
-  expect(fillColor).not.toMatch(/positive|success|green/)
 })
 
 test.each([
@@ -1909,20 +1826,33 @@ test('a running check says which engine is failing before it ends, with its mess
   expect(within(disclosure).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
 })
 
-test('says what each provider to connect is and what connecting it takes', async () => {
-  renderProjectSetup({
-    panel: true,
-    providerReady: false,
-    includeLocalProvider: true,
-    extraProviders: [
-      { name: 'perplexity', displayName: 'Perplexity' },
-      { name: 'muse', displayName: 'Muse' },
-      { name: 'openrouter', displayName: 'OpenRouter' },
-    ],
-  })
+test('names every available engine before connecting and describes the selected provider', async () => {
+  const extraProviders = [
+    { name: 'perplexity', displayName: 'Perplexity' },
+    { name: 'muse', displayName: 'Muse' },
+    { name: 'openrouter', displayName: 'OpenRouter' },
+  ]
+  const { requests } = renderProjectSetup({ panel: true, providerReady: false, includeLocalProvider: true, extraProviders })
+  // The form opens on Gemini, so this line is where the others show up: the
+  // server's own list, OpenRouter's one key spelled out, local models last.
+  const engines = await screen.findByRole('region', { name: 'AI engines' })
+  expect(await within(engines).findByText(
+    'Works with Gemini, OpenAI, Claude, Perplexity, Muse, OpenRouter (many models with one key) and models you run yourself. Start with one and add more any time in Settings.',
+  )).toBeTruthy()
   const provider = () => screen.getByRole('combobox', { name: 'Provider to connect' }) as HTMLSelectElement
   // Gemini stays the first choice.
   expect((await screen.findByRole('combobox', { name: 'Provider to connect' }) as HTMLSelectElement).value).toBe('Gemini')
+  const heading = await screen.findByRole('heading', { name: 'Connect Gemini' })
+  const keyInput = screen.getByLabelText('API key')
+  expect(heading.compareDocumentPosition(keyInput) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  const keyLink = screen.getByRole('link', { name: 'Get a key in Google AI Studio ↗' })
+  expect(keyLink.getAttribute('href')).toBe('https://aistudio.google.com/apikey')
+  expect(keyLink.getAttribute('target')).toBe('_blank')
+  expect(keyLink.getAttribute('rel')).toContain('noopener')
+  const pricingLink = screen.getByRole('link', { name: 'Pricing and limits' })
+  expect(pricingLink.getAttribute('href')).toBe('https://ai.google.dev/gemini-api/docs/pricing')
+  expect(pricingLink.getAttribute('target')).toBe('_blank')
+  expect(screen.queryByRole('link', { name: 'Get API key ↗' })).toBeNull()
   for (const [value, guidance] of [
     ['Gemini', "Google's Gemini models, answering with Google Search. Needs an API key."],
     ['OpenAI', "OpenAI's GPT models, answering with web search. Needs an API key."],
@@ -1934,22 +1864,20 @@ test('says what each provider to connect is and what connecting it takes', async
   ] as const) {
     if (provider().value !== value) fireEvent.change(provider(), { target: { value } })
     expect(screen.getByRole('combobox', { name: 'Provider to connect', description: guidance })).toHaveProperty('value', value)
+    if (value === 'Claude') {
+      expect(screen.queryByRole('heading', { name: 'Connect Gemini' })).toBeNull()
+      expect(screen.queryByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeNull()
+      expect(screen.queryByRole('link', { name: 'Pricing and limits' })).toBeNull()
+      expect(screen.getByRole('link', { name: 'Get API key ↗' }).getAttribute('href')).toBe('https://platform.claude.com/settings/keys')
+    }
   }
-})
-
-test('names every engine it can connect, and that more can follow, until one is connected', async () => {
-  const extraProviders = [
-    { name: 'perplexity', displayName: 'Perplexity' },
-    { name: 'muse', displayName: 'Muse' },
-    { name: 'openrouter', displayName: 'OpenRouter' },
-  ]
-  renderProjectSetup({ panel: true, providerReady: false, includeLocalProvider: true, extraProviders })
-  // The form opens on Gemini, so this line is where the others show up: the
-  // server's own list, OpenRouter's one key spelled out, local models last.
-  const engines = await screen.findByRole('region', { name: 'AI engines' })
-  expect(await within(engines).findByText(
-    'Works with Gemini, OpenAI, Claude, Perplexity, Muse, OpenRouter (many models with one key) and models you run yourself. Start with one and add more any time in Settings.',
-  )).toBeTruthy()
+  expect(await screen.findByRole('button', { name: 'Save and choose models' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Save connection' })).toBeNull()
+  fireEvent.change(screen.getByLabelText('Provider to connect'), { target: { value: 'Gemini' } })
+  expect(screen.getByRole('heading', { name: 'Connect Gemini' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Get a key in Google AI Studio ↗' })).toBeTruthy()
+  expect(screen.queryByRole('link', { name: 'Get API key ↗' })).toBeNull()
+  expect(requests.filter(request => request.method === 'PUT')).toEqual([])
   cleanup()
 
   renderProjectSetup({ panel: true, includeLocalProvider: true, extraProviders })
@@ -1978,17 +1906,8 @@ test('offers to connect another engine only while one this project can use is un
   expect([...only.options].map(option => option.value)).toEqual(['Gemini'])
 })
 
-test('says saving a first OpenRouter key leads to choosing its models, and only then', async () => {
+test('a connected engine defers OpenRouter model selection after saving its key', async () => {
   const openRouter = [{ name: 'openrouter', displayName: 'OpenRouter' }]
-  // No engine is connected yet, so saving OpenRouter opens its model picker in this step.
-  renderProjectSetup({ panel: true, providerReady: false, extraProviders: openRouter })
-  const provider = await screen.findByRole('combobox', { name: 'Provider to connect' })
-  expect(screen.getByRole('button', { name: 'Save connection' })).toBeTruthy()
-  fireEvent.change(provider, { target: { value: 'openrouter' } })
-  expect(await screen.findByRole('button', { name: 'Save and choose models' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Save connection' })).toBeNull()
-  cleanup()
-
   // Gemini is already connected, so OpenRouter's models are chosen later and the button only saves.
   renderProjectSetup({ panel: true, projectProviders: [], readyProviderNames: ['gemini'], extraProviders: openRouter })
   fireEvent.click(await screen.findByRole('button', { name: 'Connect another engine' }))

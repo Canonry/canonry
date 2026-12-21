@@ -985,7 +985,8 @@ Keep queued/running signals, baseline results, and failure details visible.
 Settings keeps schedule reads but hides create/edit/pause/resume/delete controls.
 Aero blocks typed `/run-sweep` at submission and uses `read-only` scope in
 managed mode, regardless of a saved write preference; hide its scope toggle.
-Test Simple and Advanced behavior through `ProjectPage`: it does not supply
+Use the existing `ProjectPage` scenarios for Simple and Advanced. Check
+the controls together in each mode. `ProjectPage` does not supply
 `AdvancedMeasurementOverview.onRunMeasurement`.
 
 ### Read-only embed mode (#716)
@@ -1021,7 +1022,7 @@ import { CHART_TOOLTIP_STYLE, CHART_AXIS_TICK, CHART_SERIES_COLORS } from '../sh
   library.
 - Use `CHART_TOOLTIP_STYLE`, `CHART_AXIS_TICK`, `CHART_GRID_STROKE`,
   `CHART_AXIS_STROKE`, and `CHART_SERIES_COLORS` for consistent styling.
-- Chart CSS variables (`--chart-series-*`, `--chart-tone-*`, `--chart-neutral-*`, `--chart-tooltip-*`, `--chart-grid`, `--chart-axis`) are registered in `styles.css` and consumed by `ChartPrimitives.tsx`: every Recharts color constant is `var(--chart-*, <hex fallback>)`, so the default dark render is unchanged and a theme can override the ramp at runtime. `test/chart-primitives.test.ts` locks each JS fallback to its CSS default (no two-source drift). Gauges/sparklines share the same `--chart-tone-*` / `--chart-neutral-grid-line` tokens so they can't drift from the charts. `PROVIDER_SERIES_COLORS` stays literal — it encodes engine identity, not tone. Never do string math (slice/alpha-concat) on these constants; a `var()` string would break.
+- Chart CSS variables (`--chart-series-*`, `--chart-tone-*`, `--chart-neutral-*`, `--chart-tooltip-*`, `--chart-grid`, `--chart-axis`) live in `styles.css`. In `ChartPrimitives.tsx`, use `var(--chart-*, <fallback>)` with the default dark value so themes can override it. Gauges and sparklines share `--chart-tone-*` and `--chart-neutral-grid-line`. Keep `PROVIDER_SERIES_COLORS` literal for engine identity. Slicing or appending alpha to a `var()` string breaks it.
 - **Pick the date formatter by what the value MEANS, not by where it renders.** `formatChartDateLabel` (tooltips) and `formatChartDateTick` (axis ticks) are CALENDAR-DATE formatters: they read the `YYYY-MM-DD` prefix and apply no timezone conversion, so a day-stamped value can never shift. A real moment (a sweep timestamp) is an `ObservedInstant` — build it with `observedInstant(iso)` and render it through `formatObservedInstantLabel` / `formatObservedInstantTick`, which localize to the viewer. The branded type is what keeps the two apart; they are indistinguishable at runtime.
 - **One date style everywhere: "Dec 12", or "Dec 12, 2025" in another year, and a time without seconds ("Dec 12, 6:01 AM").** Ticks are "Dec 12" too, never "12/12". Use the shared helpers (`formatChartDate*`, `formatObservedInstant*`, `formatSweepDay`, `formatSweepInstant`, `formatTimestamp`, and `formatZonedInstant` for a time that must name its zone, such as a UTC server day), never `toLocaleString()` or `toLocaleDateString()` on a date: those print the browser's numeric format. A test that checks a displayed day calls `pinClockIn2026()` (`test/date-display.ts`) first and expects the literal text ("Oct 27", "Dec 28, 2025"). The pinned clock keeps the test failing on an always-year date after New Year, and expected text built from today's year would not. Match a date with its whole line or the text after it: "Oct 27" is also the start of "Oct 27, 2026".
 - **Never render a synthetic grouping key as a date.** An analytics bucket's `startDate` / `endDate` are boundaries anchored to the window's earliest run — nothing happened at them, and they sit days away from the sweeps inside. Label buckets with `formatBucketDateLabel` / `formatBucketDateTick` (`lib/visibility-trend-helpers.ts`), which read the bucket's real `dataStartDate` / `dataEndDate` / `sweepCount`. The boundary stays the x-axis key only.
@@ -1101,11 +1102,8 @@ gate. Keep chart fallback values synchronized with their CSS defaults.
 
 Validation owns different risks:
 
-- `test/design-tokens.test.ts` compiles Tailwind output to check theme variables,
-  readable typography, and material behavior. jsdom cannot reliably calculate
-  Tailwind v4 layers, properties, or color mixing.
-- `test/dashboard-class-baseline.test.tsx` checks representative route markup.
-  Inspect changed class baselines before accepting them.
+- `test/design-tokens.test.ts` compiles Tailwind once to check text contrast
+  and focus visibility. Check typography and layout in the browser.
 - Browser checks prioritize complete desktop pages in both themes, including
   empty, zero, failed, and expanded states, with actual bundled fonts. Inspect
   hierarchy, repeated copy and adjacent borders as well as task completion;
@@ -1159,7 +1157,7 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 - Tracked projects (`components/layout/TrackedProjects.tsx`) filters by display name, project name and domain. The topbar search and project breadcrumb focus the sidebar picker. The project name on mobile opens the menu directly to project search. Escape restores its opener. Remember the mobile disclosure separately from sidebar privacy. Only results scroll unless height is limited. Mark the selected project with a check and describe the cached citation status dot. A failed load offers Retry.
 - The self-hosted sidebar and mobile footer link to GitHub, Discord, X, and YouTube.
 - **What’s new notes** live in `src/lib/release-notes.ts`, newest first, keyed by the stable `x.y.0` version that ships them. The root `AGENTS.md` → "Versioning" makes adding one every change's call.
-  - **When.** Add a note when the change alters what a user sees or can do — a feature worth trying, significant new functionality (including Aero, agent/MCP, or CLI capabilities), a noticeable performance improvement, or a control that moved or was removed (say where it went). Skip routine bug fixes, internal refactors, and changes no user would notice. The badge features only `x.y.0` notes, so a note needs a minor or major release; patch installs carry earlier notes forward without a new unread dot. Update `test/release-notes.test.ts` when adding a viewer-visible release.
+  - **When.** Add a note when the change alters what a user sees or can do — a feature worth trying, significant new functionality (including Aero, agent/MCP, or CLI capabilities), a noticeable performance improvement, or a control that moved or was removed (say where it went). Skip routine bug fixes, internal refactors, and changes no user would notice. The badge features only `x.y.0` notes, so a note needs a minor or major release; patch installs carry earlier notes forward without a new unread dot. Test new audience or version rules only when that logic changes.
   - The top-bar **What’s new** control (`components/layout/ReleaseNotesBadge.tsx`) opens on request. Opening it marks the displayed releases as read per dashboard and account. Keep other tabs’ unread releases intact. First visits surface the latest applicable note for the loaded HTML build and carry missed releases through upgrades, including patches; when multiple releases exist for the build, users can switch to **All** or search across all applicable releases (`filterReleaseNotes`, excluding version strings when `whatsNewOnly` is true) inside the scrollable list. Hosted engine dashboards omit versions, upgrade actions, and the pinned **Full changelog on GitHub** footer link (gated on `!whatsNewOnly && showResourceLinks`). Keep What’s new, theme controls, and navigation reachable at narrow widths.
   - **Audience.** Each release returns its highlights from a `ReleaseAudience`; show a note only to people who can act on it. `whatsNewOnly` dashboards (hosted engines) get customer highlights, never CLI or self-hosting steps. Gate community invitations on `showResourceLinks` (hosted dashboards keep them, though their footer hides community links), anything that needs write authority (sending feedback, changing settings) on `canWrite`, and any pointer to feedback on `showFeedback` (the operator's `dashboard.showFeedback`). A release with nothing for this audience returns no highlights and adds no unread dot.
   - **Wording & formatting.** A short title naming the change, then one plain sentence (`text`) on what changed and what to do now. For multi-part features, keep `text` to a one-line summary and put 2–3 short scannable items in `bullets` instead of a long paragraph. Put a terminal command in `command`, not in `text` or `bullets`. No version numbers, release jargon or marketing claims.
@@ -1315,6 +1313,10 @@ also retired; replacement reads are documented in `docs/report-retirement.md`.
 
 Use semantic selectors and exported UI copy constants for text assertions.
 Keep fixture dates and behavior checks independent of display wording.
+Reuse one render for displayed data, interactions and the resulting states.
+A new `it` needs an input, state, permission or transition the existing
+scenario cannot reach. Avoid snapshots of wording, utility classes and source
+text or repeating a shared component check on every tab.
 
 ## Common Mistakes
 
@@ -1325,7 +1327,7 @@ Keep fixture dates and behavior checks independent of display wording.
 - **Adding decorative gradients or glow effects** — the design system is clean and flat.
 - **Hero grids with large descriptive text blocks on the project page** — keep headers compact.
 - **Multi-sentence explanatory prose inline in a data view** — move it to an `InfoTooltip` on the heading or row title (empty / onboarding states are the exception).
-- **Putting `sr-only` on a `<table>`** — a table box never shrinks below its content, so the 1px `sr-only` width does not apply, and its `nowrap` rows push the page sideways (the Simple trend data table made the overview 1,812px wide at 375px). Hide it through a wrapper: `<div className="sr-only"><table>…</table></div>`. A `table` / `inline-table` display class does the same. `test/sr-only-table.test.tsx` parses every `.tsx` file in `src` and `styles.css` and fails on either form.
+- **Putting `sr-only` on a `<table>`** — a table box never shrinks below its content, so the 1px `sr-only` width does not apply, and its `nowrap` rows push the page sideways (the Simple trend data table made the overview 1,812px wide at 375px). Hide it through a wrapper: `<div className="sr-only"><table>…</table></div>`. A `table` / `inline-table` display class does the same. The trend table test checks the wrapper and rendered bucket rows.
 
 ## See Also
 

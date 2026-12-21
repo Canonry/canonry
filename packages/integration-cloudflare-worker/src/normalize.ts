@@ -17,6 +17,12 @@ function maybeLabel(value: string | number | boolean | null): string | undefined
   return String(value)
 }
 
+function cloudflareRequestUrl(host: string | null, path: string, query: string | null): string | null {
+  if (host === null) return null
+  const url = 'https://' + host + path
+  return query === null ? url : url + '?' + query
+}
+
 function buildProviderLabels(cf: CloudflareEdgeEvent['cf']): Record<string, string> {
   if (!cf) return {}
   const candidates: Record<string, string | undefined> = {
@@ -59,9 +65,7 @@ export function normalizeCloudflareEdgeEvent(
   const host = emptyToNull(event.host)
   const path = event.path
   const queryString = emptyToNull(event.queryString)
-  const requestUrl = host
-    ? `https://${host}${path}${queryString ? `?${queryString}` : ''}`
-    : null
+  const requestUrl = cloudflareRequestUrl(host, path, queryString)
 
   return {
     sourceType: TrafficSourceTypes.cloudflare,

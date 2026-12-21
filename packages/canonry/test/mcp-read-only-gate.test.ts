@@ -5,7 +5,8 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { EMBED_QUERIES_WRITE_SCOPE, readOnlyKeyMaySend } from '@canonry/canonry-contracts'
-import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
 import { registerAgentRoutes } from '../src/agent/agent-routes.js'
 import { SessionRegistry } from '../src/agent/session-registry.js'
@@ -33,8 +34,7 @@ describe('read-only MCP catalog and the server read-only gate', () => {
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-mcp-read-only-gate-'))
-    const db = createClient(path.join(dir, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(dir, 'test.db'))
     const now = new Date().toISOString()
     db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'reader', keyHash: hashApiKey(TOKEN), keyPrefix: TOKEN.slice(0, 9), scopes: ['read'], createdAt: now }).run()
     db.insert(apiKeys).values({ id: crypto.randomUUID(), name: 'narrow', keyHash: hashApiKey(NARROW_TOKEN), keyPrefix: NARROW_TOKEN.slice(0, 9), scopes: NARROW_SCOPES, createdAt: now }).run()

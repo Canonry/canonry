@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { asc, eq } from 'drizzle-orm'
-import { createClient, journeyEvents, journeyVisitors, journeyVisits, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, journeyEvents, journeyVisitors, journeyVisits, projects, trafficSources } from '@canonry/canonry-db'
 import { TrafficSourceTypes } from '@canonry/canonry-contracts'
 import { correctBackgroundCallJourneys } from '../src/journey-corrections.js'
 
@@ -36,8 +37,7 @@ describe('correctBackgroundCallJourneys', () => {
   const visitorOf = (visitorKey: string) => db.select().from(journeyVisitors).where(eq(journeyVisitors.visitorKey, visitorKey)).get()
 
   beforeEach(() => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'https://example.com', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
     db.insert(trafficSources).values({ id: 'source', projectId: 'project', sourceType: TrafficSourceTypes.cloudflare, displayName: 'source', status: 'connected', createdAt: NOW, updatedAt: NOW }).run()
 

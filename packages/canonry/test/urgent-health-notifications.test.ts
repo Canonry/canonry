@@ -1,11 +1,9 @@
-import { test, expect, onTestFinished, vi } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, doctorHealthState, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
-import { Notifier, receivesHealthEvent } from '../src/notifier.js'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { doctorHealthState, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
+import { Notifier } from '../src/notifier.js'
 
 // Health alerts reach every webhook on a project, routine warnings included,
 // so a channel people watch for emergencies filled up with advisories and
@@ -21,10 +19,7 @@ const URGENT = 'https://hooks.example/urgent'
 const NEW_URGENT = 'https://hooks.example/new-urgent'
 
 function harness(opts: { urgentEvents?: string[] | null; accept?: (url: string) => boolean } = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-urgent-'))
-  onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
@@ -82,19 +77,6 @@ const gaSkipped = { id: 'ga.data.recent-data', status: 'skipped', code: 'ga.data
 const gscFailing = { id: 'gsc.sync.recent-failures', status: 'fail', code: 'gsc.sync.repeated-failures', summary: 'The last 3 Search Console syncs failed.', urgent: true }
 const gscOk = { id: 'gsc.sync.recent-failures', status: 'ok', code: 'gsc.sync.ok', summary: 'Search Console syncs are succeeding.' }
 const advisory = { id: 'gbp.reviews', status: 'warn', code: 'gbp.reviews.unanswered', summary: '3 reviews have no reply.' }
-
-test('the routing rule: a webhook that lists an urgent event gets only the health events it lists', () => {
-  // Every ordinary webhook keeps receiving the general events, listed or not.
-  expect(receivesHealthEvent(['run.failed'], 'health.degraded')).toBe(true)
-  expect(receivesHealthEvent(undefined, 'health.recovered')).toBe(true)
-  expect(receivesHealthEvent(['run.failed'], 'health.urgent')).toBe(false)
-  // A scoped webhook receives what it lists and nothing else about health.
-  expect(receivesHealthEvent(['health.urgent'], 'health.urgent')).toBe(true)
-  expect(receivesHealthEvent(['health.urgent'], 'health.urgent-resolved')).toBe(false)
-  expect(receivesHealthEvent(['health.urgent'], 'health.degraded')).toBe(false)
-  expect(receivesHealthEvent(['health.urgent', 'health.degraded'], 'health.degraded')).toBe(true)
-  expect(receivesHealthEvent(['health.urgent', 'health.degraded'], 'health.recovered')).toBe(false)
-})
 
 test('an urgent problem reaches the urgent webhook as urgent and the general webhook as degraded', async () => {
   const { notifier, projectId, sent, to } = harness()

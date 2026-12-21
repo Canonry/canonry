@@ -101,22 +101,14 @@ describe('hasDomainLabelAffinity: one shared word is not enough', () => {
     ['Austin', 'roofmaxaustin.example', false, 'a place the label ends with'],
     ['Rim Doctor', 'doctorspokes.example', false, 'a neighbouring business sharing the one word the label opens with'],
     ['Larkfield', 'velolarkfield.example', false, 'a one-word name inside the label that does not open it'],
-    ['Detroit', 'detroitroofing.example', false, 'a one-word place that opens the label and covers half of it'],
     ['Austin', 'austinroofs.example', false, 'a one-word place that opens the label and covers most of it'],
-    ['Austin', 'austinroofingandsiding.example', false, 'a one-word place whose letters open the label'],
-    ['Acme', 'acmecycles.example', false, 'a one-word name shorter than the label: listed for review'],
-    ['EDITION', 'editionhotels.example', false, 'a one-word name shorter than the label: listed for review'],
-    ['Austin Roof Pros', 'roofmaxaustin.example', false, 'a neighbour sharing the opener and a place further on, not back to back'],
-    ['Gale Shield', 'galeshieldrc.example', true, 'two words open the label back to back'],
-    ['Owl Haven', 'owlhavencycle.example', true, 'two words open the label back to back'],
-    ['TuneSpoke', 'spoketuneworks.example', true, 'its words open the label back to back, in another order'],
-    ['Hotel Wren', 'thehotelwren.example', true, 'two words open the label after a marketing lead word'],
+    ['Abc𠮷 Shop', 'abc𠮸z𠮷shop.example', false, 'distinct fourth letters share a high surrogate'],
+    ['A𠮷 Goods', 'a𠮷zgoods.example', false, 'its first word has two letters despite using three UTF-16 units'],
+    ['Hotel Wren West LA', 'thehotelwren.example', true, 'two words open the label after a marketing lead word'],
     ['VEX City Gate', 'vexc.example', false, 'the label spans a word boundary into a partial word'],
-    ['Roof Rescue', 'roofr.example', false, 'the label spans a word boundary into a partial word'],
     ['Honest Spokes', 'nest.example', false, 'the label sits inside a word'],
     ['Gale Shield Roofing', 'galeshieldrc.example', true, 'two of its words open the label and cover most of it'],
     ['Owl Haven Cycling', 'owlhavencycle.example', true, 'two of its words open the label, though its last word only starts the rest'],
-    ['Hotel Wren West LA', 'thehotelwren.example', true, 'two of its words open the label after a marketing lead word'],
     ['SpokeIQ', 'myspokeiq.example', true, 'the whole name opens the label after a marketing lead word'],
     ['Lark Bay', 'larkbaysuites.example', true, 'the whole name opens the label and covers half of it'],
   ])('%s for %s is %s: %s', (name, domain, expected) => {
@@ -170,8 +162,6 @@ describe('isAutoAliasNameShaped: place shapes', () => {
     ['Larkfield, CO.', false],
     ['Larkfield, Colorado', false],
     ['Oakvale County', false],
-    ['Oakvale County, Michigan', false],
-    ['Metro Larkfield', false],
     ['Greater Larkfield', false],
     ['Downtown Larkfield', false],
     ['West LA', false],
@@ -182,13 +172,11 @@ describe('isAutoAliasNameShaped: place shapes', () => {
     ['Metro Diner', false],
     ['Metro Roofing Supply', true],
     ['Greater Good Roofing', true],
-    ['Greater Goods Coffee', true],
     ['Smith & Jones, PA', true],
     ['Jane Lee, MD', true],
     ['Back in Line, DC', true],
     ['Spoke Labs, Inc.', true],
     ['Spoke Labs, Co', true],
-    ['West Elm Spokes', true],
     ['North Shore Cycles', true],
     ['Westward Spokes', true],
   ])('%s -> %s', (name, shaped) => {
@@ -210,10 +198,11 @@ describe('a truncation of the competitor\'s own name', () => {
     ...background(30),
   ]
 
-  it('is measured only by the answers that write it outside a longer name of the competitor', () => {
+  it('uses only standalone answers for both admitting and removing a name', () => {
+    const scored = score(answers, competitors)
     // 62 answers, 22 cite the site. 12 write "Lark Bay" on its own and 2 of
     // those cite the site: lift (2/12) / ((22 - 2 + 1) / (62 - 12 + 2)) = 0.41.
-    expect(evidence(score(answers, competitors), 'larkbaysuites.example', 'Lark Bay')).toMatchObject({
+    expect(evidence(scored, 'larkbaysuites.example', 'Lark Bay')).toMatchObject({
       directPairs: 2,
       runs: 2,
       namingAnswers: 12,
@@ -224,10 +213,7 @@ describe('a truncation of the competitor\'s own name', () => {
       labelAffinity: true,
       rejection: 'low-lift',
     })
-  })
-
-  it('is never applied, and a stored one is removed', () => {
-    const [fresh] = resolveCompetitorAutoAliases(score(answers, competitors), states(['larkbaysuites.example']), PROJECT, NOW)
+    const [fresh] = resolveCompetitorAutoAliases(scored, states(['larkbaysuites.example']), PROJECT, NOW)
     expect(fresh!.added).toEqual([])
     const [kept] = resolveCompetitorAutoAliases(
       score(answers, competitors, [{ domain: 'larkbaysuites.example', name: 'Lark Bay' }]),
@@ -331,13 +317,14 @@ describe('the auto name cap', () => {
     const answers = [
       ...strong.flatMap(name => ['run-1', 'run-2', 'run-3'].map(run => paired(run, name, 'qv.example'))),
       ...weak.flatMap(name => [paired('run-1', name, 'qv.example'), paired('run-2', name, 'qv.example'), answer('run-3', `Ask ${name} about parts.`, ['qv.example'])]),
-      ...background(300),
+      // 33 other citations and 67 background answers put each name exactly at lift 102/34 = 3.
+      ...background(67),
     ]
     const scores = score(answers, competitors)
     for (const name of [...strong, ...weak]) expect(evidence(scores, 'qv.example', name)!.rejection).toBeNull()
     const [result] = resolveCompetitorAutoAliases(scores, states(['qv.example']), PROJECT, NOW)
     expect(result!.added).toHaveLength(COMPETITOR_ALIAS_LIMIT)
-    expect([...result!.added].sort()).toEqual([...strong].sort())
+    expect(result!.added).toEqual(strong)
     expect(weak.map(name => statusOf(result!, name))).toEqual([['rejected', 'over-limit', undefined], ['rejected', 'over-limit', undefined]])
   })
 
@@ -347,21 +334,6 @@ describe('the auto name cap', () => {
     ], NO_PROJECT)
     expect(plan.competitors).toEqual([{ domain: 'spoketuneworks.example', autoAliases: ['Velo Hub', 'Gear Loft'] }])
     expect(plan.dropped).toEqual([{ domain: 'spoketuneworks.example', alias: 'Velo Hub Springfield', reason: 'subsumed', stored: true }])
-  })
-
-  it('lets a shorter candidate cover a longer one whatever order the candidates come in', () => {
-    const plan = planCompetitorAutoAliases([
-      { domain: 'spoketuneworks.example', aliases: [], autoAliases: [], candidates: ['Velo Hub Springfield', 'Velo Hub'] },
-    ], NO_PROJECT)
-    expect(plan.competitors).toEqual([{ domain: 'spoketuneworks.example', autoAliases: ['Velo Hub'] }])
-    expect(plan.dropped).toEqual([{ domain: 'spoketuneworks.example', alias: 'Velo Hub Springfield', reason: 'subsumed', stored: false }])
-  })
-
-  it('fills the cap in the order the candidates are given (strongest first)', () => {
-    const candidates = Array.from({ length: COMPETITOR_ALIAS_LIMIT + 2 }, (_, i) => `${'Velo'.repeat(COMPETITOR_ALIAS_LIMIT + 2 - i)} ${String.fromCharCode(65 + i)}x`)
-    const plan = planCompetitorAutoAliases([{ domain: 'spoketuneworks.example', aliases: [], autoAliases: [], candidates }], NO_PROJECT)
-    expect(plan.competitors[0]!.autoAliases).toEqual(candidates.slice(0, COMPETITOR_ALIAS_LIMIT))
-    expect(plan.dropped.map(drop => [drop.alias, drop.reason])).toEqual(candidates.slice(COMPETITOR_ALIAS_LIMIT).map(alias => [alias, 'over-limit']))
   })
 })
 

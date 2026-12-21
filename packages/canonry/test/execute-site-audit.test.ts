@@ -3,11 +3,11 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
+  type DatabaseClient,
   measurementPlanVersions,
-  migrate,
   projects,
   runs,
   siteAuditPages,
@@ -202,19 +202,20 @@ describe('clampSiteAuditLimit', () => {
 })
 
 describe('executeSiteAudit', () => {
-  let tmpDir: string
-  let db: ReturnType<typeof createClient>
-  let projectId: string
+  let db: DatabaseClient
+  const projectId = crypto.randomUUID()
 
-  beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-exec-site-audit-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
-    projectId = crypto.randomUUID()
+  beforeAll(() => {
+    db = createTestDatabase()
     db.insert(projects).values({
       id: projectId, name: 'p', displayName: 'P', canonicalDomain: 'example.com', country: 'US', language: 'en', providers: [], locations: [],
       createdAt: NOW, updatedAt: NOW,
     }).run()
+  })
+  afterAll(() => { db.$client.close() })
+
+  beforeEach(() => {
+    db.$client.exec('SAVEPOINT audit_case')
     vi.mocked(runSiteCrawl).mockReset()
     vi.mocked(resolveSiteAuditRootUrl).mockReset()
     vi.mocked(resolveSiteAuditRootUrl).mockImplementation(async (url) => {
@@ -225,7 +226,8 @@ describe('executeSiteAudit', () => {
 
   afterEach(() => {
     vi.useRealTimers()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    vi.restoreAllMocks()
+    db.$client.exec('ROLLBACK TO audit_case; RELEASE audit_case')
   })
 
   function seedRun(): string {
@@ -1058,9 +1060,7 @@ describe('executeSiteAudit', () => {
 
     const urls = db.select({ url: siteCrawlPages.url }).from(siteCrawlPages)
       .where(eq(siteCrawlPages.runId, runId)).all().map(row => row.url)
-    expect(urls.some(url => url.endsWith('/hero.jpg'))).toBe(false)
-    expect(urls.some(url => url.endsWith('/brochure.pdf'))).toBe(true)
-    expect(urls.some(url => url === 'https://example.com/')).toBe(true)
+    expect(urls.sort()).toEqual(['https://example.com/', 'https://example.com/brochure.pdf'])
   })
 
   it('publishes a zero-audit terminated crawl as an inspectable partial graph', async () => {
@@ -1335,11 +1335,14 @@ describe('executeSiteAudit', () => {
       db.update(runs).set({ status: 'cancelled', finishedAt: NOW }).where(eq(runs.id, runId)).run()
       return result
     })
-    vi.spyOn(db, 'delete').mockImplementationOnce(() => {
+    const cleanup = vi.spyOn(db, 'delete').mockImplementationOnce(() => {
       throw new Error('graph cleanup storage failed')
     })
 
-    await expect(executeSiteAudit(db, runId, projectId)).rejects.toThrow(/cancelled before publication/i)
+    await expect(executeSiteAudit(db, runId, projectId)).rejects.toMatchObject({
+      name: 'SiteAuditCancelledError', message: expect.stringMatching(/cancelled before publication/i),
+    })
+    expect(cleanup).toHaveBeenCalledWith(siteCrawlGraphLayouts)
     expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.status).toBe('cancelled')
   })
 
@@ -1582,34 +1585,16 @@ describe('executeSiteAudit', () => {
 describe('isNonPageMedia', () => {
   const at = (requestedUrl: string, contentType: string | null = null) => ({ requestedUrl, contentType })
 
-  it('excludes the image tree that flooded a real crawl', () => {
-    // 1,518 of these came from one /assets/images/ directory: 13% of the nodes.
-    expect(isNonPageMedia(at('https://example.com/assets/images/004-Model-LR.jpg'))).toBe(true)
-    expect(isNonPageMedia(at('https://example.com/assets/images/006_dsc01166-new_993.JPG'))).toBe(true)
-  })
-
-  it('keeps a PDF and a text file, which an answer engine can read', () => {
-    expect(isNonPageMedia(at('https://example.com/brochure.pdf'))).toBe(false)
+  it('uses the path extension, ignoring media-like query values and preserving text pages', () => {
+    expect(isNonPageMedia(at('https://example.com/assets/images/006_dsc01166-new_993.JPG?v=2'))).toBe(true)
+    expect(isNonPageMedia(at('https://example.com/gallery?utm_content=hero.png'))).toBe(false)
     expect(isNonPageMedia(at('https://example.com/robots.txt'))).toBe(false)
-  })
-
-  it('keeps ordinary pages, including deep and trailing-slash paths', () => {
-    expect(isNonPageMedia(at('https://example.com/'))).toBe(false)
     expect(isNonPageMedia(at('https://example.com/apartments/atlanta-metro/dunwoody-apts/'))).toBe(false)
   })
 
   it('catches an extensionless media URL by content type', () => {
     expect(isNonPageMedia(at('https://cdn.example.com/media/12345', 'image/webp'))).toBe(true)
     expect(isNonPageMedia(at('https://example.com/video/9', 'video/mp4; codecs=avc1'))).toBe(true)
-  })
-
-  it('does not let a query value masquerade as an extension', () => {
-    // The PATH decides. A page tagged with an image-looking param is a page.
-    expect(isNonPageMedia(at('https://example.com/gallery?utm_content=hero.png'))).toBe(false)
-  })
-
-  it('excludes media whose URL carries a query string', () => {
-    expect(isNonPageMedia(at('https://example.com/assets/images/hero.jpg?v=2'))).toBe(true)
   })
 
   it('falls back to the raw string when the URL will not parse', () => {

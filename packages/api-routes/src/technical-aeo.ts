@@ -39,6 +39,7 @@ import {
   missingDependency,
   notFound,
   operationInProgress,
+  parseDecimalInteger,
   parseRunError,
   siteAuditPageFactorSchema,
   siteAuditRequestIdentity,
@@ -207,9 +208,9 @@ function emptyScore(projectName: string): SiteAuditScoreDto {
 }
 
 function parsePositiveInt(value: unknown, fallback: number, max: number): number {
-  const n = typeof value === 'string' ? Number.parseInt(value, 10) : typeof value === 'number' ? value : NaN
-  if (!Number.isFinite(n) || n < 0) return fallback
-  return Math.min(max, Math.floor(n))
+  const n = typeof value === 'number' ? value : parseDecimalInteger(value)
+  if (n === null || !Number.isSafeInteger(n) || n < 0) return fallback
+  return Math.min(max, n)
 }
 
 function parseBoundedLimit(value: unknown, fallback: number, max: number): number {

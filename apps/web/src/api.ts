@@ -5,6 +5,7 @@ import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
 import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, RunKinds } from '@canonry/canonry-contracts'
+import { extractApiErrorInfo } from './lib/extract-error-message.js'
 import type { InstalledBuild } from './lib/installed-update.js'
 import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
 import { recordUiApiResult, trackUiAction } from './lib/ui-telemetry.js'
@@ -190,15 +191,12 @@ export class ApiError extends Error {
  * is `undefined`; callers validate the details they expect.
  */
 export function apiErrorDetails(error: unknown): Record<string, unknown> | undefined {
-  if (error instanceof ApiError) return error.details
-  if (typeof error !== 'object' || error === null) return undefined
-  const envelope = (error as { error?: unknown }).error
-  const details = typeof envelope === 'object' && envelope !== null
-    ? (envelope as { details?: unknown }).details
-    : (error as { details?: unknown }).details
-  return typeof details === 'object' && details !== null && !Array.isArray(details)
-    ? details as Record<string, unknown>
-    : undefined
+  return extractApiErrorInfo(error, 'Request failed').details
+}
+
+function responseError(response: Response, body: unknown): ApiError {
+  const info = extractApiErrorInfo(body, `API ${response.status}: ${response.statusText}`)
+  return new ApiError(info.message, response.status, info.code as ErrorCode | undefined, info.details)
 }
 
 declare global {
@@ -654,29 +652,7 @@ export async function invokeWeb<T>(call: () => Promise<SdkResult>): Promise<T> {
     throw result.error ?? new Error('API request failed before receiving a response')
   }
   if (result.error !== undefined && result.error !== null) {
-    const status = result.response.status
-    let message = `API ${status}: ${result.response.statusText}`
-    let code: ErrorCode | undefined
-    let details: Record<string, unknown> | undefined
-    if (typeof result.error === 'object' && result.error !== null) {
-      const inner = (result.error as { error?: unknown }).error
-      if (typeof inner === 'string') {
-        message = inner
-      } else if (inner && typeof inner === 'object') {
-        const obj = inner as { message?: string; code?: string; details?: Record<string, unknown> }
-        if (obj.message) message = obj.message
-        if (obj.code) code = obj.code as ErrorCode
-        if (obj.details) details = obj.details
-      } else {
-        const flat = result.error as { message?: string; code?: string; details?: Record<string, unknown> }
-        if (flat.message) message = flat.message
-        if (flat.code) code = flat.code as ErrorCode
-        if (flat.details) details = flat.details
-      }
-    } else if (typeof result.error === 'string') {
-      message = result.error
-    }
-    throw new ApiError(message, status, code, details)
+    throw responseError(result.response, result.error)
   }
   if (result.response.status === 204) return undefined as T
   return result.data as T
@@ -702,26 +678,12 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const bodyText = await res.text()
-    let message = `API ${res.status}: ${res.statusText}`
-    let code: ErrorCode | undefined
-    let details: Record<string, unknown> | undefined
+    let body: unknown
     if (bodyText) {
       try {
-        const parsed = JSON.parse(bodyText) as {
-          error?: string | { message?: string; code?: string; details?: Record<string, unknown> }
-          message?: string
-        }
-        if (typeof parsed.error === 'string') {
-          message = parsed.error
-        } else if (parsed.error?.message) {
-          message = parsed.error.message
-          code = parsed.error.code as ErrorCode | undefined
-          details = parsed.error.details
-        } else if (parsed.message) {
-          message = parsed.message
-        }
+        body = JSON.parse(bodyText)
       } catch {
-        message = bodyText
+        body = bodyText
       }
     }
     // Only 401 forces logout — see the heyClient interceptor above for the full
@@ -731,7 +693,7 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     if (res.status === 401 && !path.startsWith('/session') && !path.startsWith('/auth/')) {
       handleAuthExpired()
     }
-    throw new ApiError(message, res.status, code, details)
+    throw responseError(res, body)
   }
   if (res.status === 204) {
     return undefined as T
@@ -832,6 +794,8 @@ export interface ApiTimelineEntry {
   runs: ApiTimelineRunEntry[]
   providerRuns?: Record<string, ApiTimelineRunEntry[]>
   modelRuns?: Record<string, ApiTimelineRunEntry[]>
+  /** Exact identities for ambiguous modelRuns keys, including a model literally named "unknown". */
+  modelRunIdentities?: Record<string, { provider: string; model: string | null }>
 }
 
 export function fetchProjects(): Promise<ApiProject[]> {

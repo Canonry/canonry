@@ -5,7 +5,7 @@
  * Do not use custom SVG charts, Chart.js, Highcharts, D3, or any other
  * charting library. See apps/web/AGENTS.md "Charting and graph rendering".
  */
-import { formatPercent, RatioUnits, type RatioUnit } from '@canonry/canonry-contracts'
+import { formatPercent, ownValue, RatioUnits, type RatioUnit } from '@canonry/canonry-contracts'
 import { useId, type CSSProperties } from 'react'
 import {
   Area,
@@ -127,7 +127,7 @@ export const PROVIDER_SERIES_COLORS: Record<string, string> = {
 
 /** Color for an engine's line/legend swatch — stable map first, palette fallback. */
 export function providerSeriesColor(provider: string, fallbackIndex = 0): string {
-  return PROVIDER_SERIES_COLORS[provider] ?? CHART_SERIES_COLORS[fallbackIndex % CHART_SERIES_COLORS.length]!
+  return ownValue(PROVIDER_SERIES_COLORS, provider) ?? CHART_SERIES_COLORS[fallbackIndex % CHART_SERIES_COLORS.length]!
 }
 
 /**
@@ -367,7 +367,7 @@ export function MultiAxisTrendChart({
         margin={{ top: 8, right: 8, bottom: 4, left: 0 }}
         // Recharts reports the active row on the CHART, not per-dot, so a click
         // anywhere in a day's column selects it — a 2px dot is not a target.
-        onClick={onSelectX ? (state: { activeLabel?: string | number }) => {
+        onClick={onSelectX ? (state?: { activeLabel?: string | number } | null) => {
           if (state?.activeLabel !== undefined) onSelectX(String(state.activeLabel))
         } : undefined}
         style={onSelectX ? { cursor: 'pointer' } : undefined}

@@ -1,6 +1,6 @@
 import { schedulableRunKindSchema } from '@canonry/canonry-contracts'
 import type { CliCommandSpec } from '../cli-dispatch.js'
-import { getBoolean, getString, getStringArray, multiStringOption, requireProject, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
+import { getBoolean, getString, getStringArray, multiStringOption, positiveIntegerFlag, requireProject, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 
 const scheduleKinds = schedulableRunKindSchema.options.join('|')
@@ -29,7 +29,10 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         preset: getString(input.values, 'preset'),
         cron: getString(input.values, 'cron'),
         timezone: getString(input.values, 'timezone'),
-        ...([everyDays, startDate, at].some(value => value !== undefined) ? { recurrence: { everyDays: Number(everyDays), startDate: startDate ?? '', time: at ?? '' } } : {}),
+        ...([everyDays, startDate, at].some(value => value !== undefined) ? { recurrence: {
+          everyDays: positiveIntegerFlag(everyDays ?? '', 'Error: --every-days must be a positive integer'),
+          startDate: startDate ?? '', time: at ?? '',
+        } } : {}),
       }, input.format)
     },
   },

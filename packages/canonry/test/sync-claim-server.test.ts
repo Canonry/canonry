@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { adsConnections, apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { adsConnections, apiKeys, projects } from '@canonry/canonry-db'
 import * as adsSync from '../src/ads-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 import * as coverage from '../src/coverage-refresh.js'
@@ -23,8 +24,7 @@ afterEach(() => {
 async function host() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sync-claim-server-'))
   const database = path.join(tmp, 'test.db')
-  const db = createClient(database)
-  migrate(db)
+  const db = createTestDatabase(database)
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: DOMAIN, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   db.insert(apiKeys).values({ id: 'key', name: 'test', keyHash: crypto.createHash('sha256').update(API_KEY).digest('hex'), keyPrefix: 'cnry_', scopes: ['*'], createdAt: now }).run()

@@ -2,56 +2,21 @@ import { describe, it, expect } from 'vitest'
 import { validateConfig, normalizeResult, reparseStoredResult } from '../src/normalize.js'
 import type { PerplexityRawResult } from '../src/types.js'
 
-describe('validateConfig', () => {
-  it('returns ok for valid config', () => {
-    const result = validateConfig({
-      apiKey: 'pplx-test-key',
-      quotaPolicy: { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
-    })
-    expect(result.ok).toBe(true)
-    expect(result.provider).toBe('perplexity')
-    expect(result.model).toBe('fast')
+it('requires a key and reports the resolved preset or model slug', () => {
+  const quotaPolicy = { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 }
+  expect(validateConfig({ quotaPolicy, apiKey: '' })).toEqual({
+    ok: false, provider: 'perplexity', message: 'missing api key',
   })
-
-  it('returns not ok for missing api key', () => {
-    const result = validateConfig({
-      apiKey: '',
-      quotaPolicy: { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
-    })
-    expect(result.ok).toBe(false)
-    expect(result.message).toContain('missing api key')
-  })
-
-  it('uses custom model when provided', () => {
-    const result = validateConfig({
-      apiKey: 'pplx-test-key',
-      model: 'perplexity/sonar',
-      quotaPolicy: { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
-    })
-    expect(result.model).toBe('perplexity/sonar')
-  })
-
-  it('reports the preset a retired Sonar model now runs as', () => {
-    const result = validateConfig({
-      apiKey: 'pplx-test-key',
-      model: 'sonar-pro',
-      quotaPolicy: { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
-    })
-    expect(result.model).toBe('low')
-  })
-
-  it('falls back to the default for a blank model', () => {
-    const result = validateConfig({
-      apiKey: 'pplx-test-key',
-      model: '  ',
-      quotaPolicy: { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 },
-    })
-    expect(result.model).toBe('fast')
-  })
+  const config = { quotaPolicy, apiKey: 'pplx-test-key' }
+  const valid = { ok: true, provider: 'perplexity', message: 'config valid' }
+  expect(validateConfig(config)).toEqual({ ...valid, model: 'fast' })
+  expect(validateConfig({ ...config, model: '  ' })).toEqual({ ...valid, model: 'fast' })
+  expect(validateConfig({ ...config, model: 'sonar-pro' })).toEqual({ ...valid, model: 'low' })
+  expect(validateConfig({ ...config, model: 'perplexity/sonar' })).toEqual({ ...valid, model: 'perplexity/sonar' })
 })
 
 describe('normalizeResult (Sonar history)', () => {
-  it("extracts answer text and cited domains from raw result", () => {
+  it('prefers direct Sonar citations, then nested citations, then stored evidence', () => {
     const raw: PerplexityRawResult = {
       provider: 'perplexity',
       rawResponse: {
@@ -74,34 +39,28 @@ describe('normalizeResult (Sonar history)', () => {
     const empty = { provider: 'perplexity', answerText: '', citedDomains: [], groundingSources: [], searchQueries: [], retrievalStatus: 'unknown' } satisfies import('../src/types.js').PerplexityNormalizedResult
     const base: PerplexityRawResult = { provider: 'perplexity', model: 'sonar', rawResponse: {}, groundingSources: [], searchQueries: [] }
     const rows: Array<{ name: string; raw: PerplexityRawResult; expected: import('../src/types.js').PerplexityNormalizedResult }> = [
-      { name: 'original complete Sonar normalization', raw, expected: { provider: 'perplexity', answerText: 'Perplexity is an AI search engine.', citedDomains: ['example.com'], groundingSources: [{ uri: 'https://perplexity.ai', title: '' }, { uri: 'https://www.example.com/article', title: '' }], searchQueries: [], retrievalStatus: 'unknown' } },
-      { name: 'original direct string citations', raw: { ...base, rawResponse: { citations: ['https://example.com/page1', 'https://foo.bar.com/article', 'https://www.test.org'] } }, expected: { ...empty, groundingSources: [{ uri: 'https://example.com/page1', title: '' }, { uri: 'https://foo.bar.com/article', title: '' }, { uri: 'https://www.test.org', title: '' }], citedDomains: ['example.com', 'foo.bar.com', 'test.org'] } },
-      { name: 'original absent citations', raw: base, expected: empty },
-      { name: 'original null citations', raw: { ...base, rawResponse: { citations: null } }, expected: empty },
-      { name: 'original mixed non-string citations', raw: { ...base, rawResponse: { citations: ['https://example.com', 123, null, 'https://other.com'] } }, expected: { ...empty, groundingSources: [{ uri: 'https://example.com', title: '' }, { uri: 'https://other.com', title: '' }], citedDomains: ['example.com', 'other.com'] } },
-      { name: 'original nested stored Sonar citations', raw: { ...base, rawResponse: { model: 'sonar', groundingSources: [{ uri: 'https://example.com', title: '' }], searchQueries: ['AEO agency NYC'], apiResponse: { id: 'abc123', model: 'sonar', choices: [{ message: { content: 'answer text' } }], citations: ['https://example.com/page1', 'https://ainyc.ai/services'] } } }, expected: { ...empty, answerText: 'answer text', groundingSources: [{ uri: 'https://example.com/page1', title: '' }, { uri: 'https://ainyc.ai/services', title: '' }], citedDomains: ['example.com', 'ainyc.ai'] } },
-      { name: 'original direct citations take precedence', raw: { ...base, rawResponse: { citations: ['https://direct.com'], apiResponse: { citations: ['https://nested.com'] } } }, expected: { ...empty, groundingSources: [{ uri: 'https://direct.com', title: '' }], citedDomains: ['direct.com'] } },
-      { name: 'original nested response without citations', raw: { ...base, rawResponse: { model: 'sonar', groundingSources: [], apiResponse: { id: 'abc', choices: [] } } }, expected: empty },
-      { name: 'original fallback duplicate source hosts', raw: { ...base, groundingSources: [{ uri: 'https://example.com/page1', title: '' }, { uri: 'https://www.example.com/page2', title: '' }, { uri: 'https://other.com/path', title: '' }] }, expected: { ...empty, groundingSources: [{ uri: 'https://example.com/page1', title: '' }, { uri: 'https://www.example.com/page2', title: '' }, { uri: 'https://other.com/path', title: '' }], citedDomains: ['example.com', 'other.com'] } },
-      { name: 'original fallback www host', raw: { ...base, groundingSources: [{ uri: 'https://www.mysite.com', title: '' }] }, expected: { ...empty, groundingSources: [{ uri: 'https://www.mysite.com', title: '' }], citedDomains: ['mysite.com'] } },
-      { name: 'original fallback invalid URI', raw: { ...base, groundingSources: [{ uri: 'not-a-url', title: '' }, { uri: 'https://valid.com', title: '' }] }, expected: { ...empty, groundingSources: [{ uri: 'not-a-url', title: '' }, { uri: 'https://valid.com', title: '' }], citedDomains: ['valid.com'] } },
-      { name: 'original empty sources', raw: { ...base, groundingSources: [] }, expected: empty },
+      { name: 'complete Sonar normalization', raw, expected: { provider: 'perplexity', answerText: 'Perplexity is an AI search engine.', citedDomains: ['example.com'], groundingSources: [{ uri: 'https://perplexity.ai', title: '' }, { uri: 'https://www.example.com/article', title: '' }], searchQueries: [], retrievalStatus: 'unknown' } },
+      { name: 'direct string citations', raw: { ...base, rawResponse: { citations: ['https://example.com/page1', 'https://foo.bar.com/article', 'https://www.test.org'] } }, expected: { ...empty, groundingSources: [{ uri: 'https://example.com/page1', title: '' }, { uri: 'https://foo.bar.com/article', title: '' }, { uri: 'https://www.test.org', title: '' }], citedDomains: ['example.com', 'foo.bar.com', 'test.org'] } },
+      { name: 'absent citations', raw: base, expected: empty },
+      { name: 'empty choices', raw: { ...base, rawResponse: { choices: [] } }, expected: empty },
+      { name: 'null citations', raw: { ...base, rawResponse: { citations: null } }, expected: empty },
+      { name: 'mixed non-string citations', raw: { ...base, rawResponse: { citations: ['https://example.com', 123, null, 'https://other.com'] } }, expected: { ...empty, groundingSources: [{ uri: 'https://example.com', title: '' }, { uri: 'https://other.com', title: '' }], citedDomains: ['example.com', 'other.com'] } },
+      { name: 'nested stored Sonar citations', raw: { ...base, rawResponse: { model: 'sonar', groundingSources: [{ uri: 'https://example.com', title: '' }], searchQueries: ['AEO agency NYC'], apiResponse: { id: 'abc123', model: 'sonar', choices: [{ message: { content: 'answer text' } }], citations: ['https://example.com/page1', 'https://ainyc.ai/services'] } } }, expected: { ...empty, answerText: 'answer text', groundingSources: [{ uri: 'https://example.com/page1', title: '' }, { uri: 'https://ainyc.ai/services', title: '' }], citedDomains: ['example.com', 'ainyc.ai'] } },
+      { name: 'direct citations take precedence', raw: { ...base, rawResponse: { citations: ['https://direct.com'], apiResponse: { citations: ['https://nested.com'] } } }, expected: { ...empty, groundingSources: [{ uri: 'https://direct.com', title: '' }], citedDomains: ['direct.com'] } },
+      { name: 'nested response without citations', raw: { ...base, rawResponse: { model: 'sonar', groundingSources: [], apiResponse: { id: 'abc', choices: [] } } }, expected: empty },
+      {
+        name: 'fallback keeps distinct pages while dropping invalid and repeated hosts from cited domains',
+        raw: { ...base, groundingSources: [
+          { uri: 'https://example.com/page1', title: '' }, { uri: 'https://www.example.com/page2', title: '' },
+          { uri: 'not-a-url', title: '' }, { uri: 'https://www.other.com/path', title: '' },
+        ] },
+        expected: { ...empty, citedDomains: ['example.com', 'other.com'], groundingSources: [
+          { uri: 'https://example.com/page1', title: '' }, { uri: 'https://www.example.com/page2', title: '' },
+          { uri: 'not-a-url', title: '' }, { uri: 'https://www.other.com/path', title: '' },
+        ] },
+      },
     ]
     for (const row of rows) expect(normalizeResult(row.raw), row.name).toEqual(row.expected)
-  })
-
-  it('handles empty response', () => {
-    const raw: PerplexityRawResult = {
-      provider: 'perplexity',
-      rawResponse: { choices: [] },
-      model: 'sonar',
-      groundingSources: [],
-      searchQueries: [],
-    }
-
-    const result = normalizeResult(raw)
-    expect(result.answerText).toBe('')
-    expect(result.citedDomains).toEqual([])
   })
 
   it('prefers reparsed provider fields over stale extracted fields when response content is present', () => {

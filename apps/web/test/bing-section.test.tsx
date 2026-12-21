@@ -199,8 +199,14 @@ test('the search figures show the API totals and its comparison, position from t
   expect(await screen.findByRole('button', { name: 'Avg position 7.4, down 0.6 vs prior 30 days, an improvement' })).not.toBeNull()
   expect(requests.find((r) => r.path.endsWith('/bing/traffic'))!.search.get('window')).toBe('30d')
   expect(requests.some((r) => r.path.endsWith('/bing/queries') && r.search.get('groupBy') === 'week')).toBe(true)
+  expect(screen.getAllByText('vs prior 30 days')).toHaveLength(1)
   // Nothing on mount asks Bing live.
   expect(requests.some((r) => r.path.endsWith('/bing/query-pages') || r.path.endsWith('/bing/page-queries'))).toBe(false)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Show details for garage heater' }))
+  fireEvent.click(await screen.findByRole('button', { name: /Load pages from Bing/ }))
+  expect(await screen.findByText('from Bing, by week')).not.toBeNull()
+  expect(screen.getAllByTitle(`${SITE}pricing/`).length).toBeGreaterThan(0)
 })
 
 test('each figure keeps its own basis when position was compared over a different period', async () => {
@@ -209,12 +215,6 @@ test('each figure keeps its own basis when position was compared over a differen
   // No shared label: clicks, impressions and CTR name their 15 days, position its 30.
   expect(screen.getAllByText('vs prior 15 days')).toHaveLength(3)
   expect(screen.getByText('vs prior 30 days')).not.toBeNull()
-})
-
-test('a shared basis is printed once when every figure used the same period', async () => {
-  mountBing()
-  await screen.findByRole('button', { name: 'Avg position 7.4, down 0.6 vs prior 30 days, an improvement' })
-  expect(screen.getAllByText('vs prior 30 days')).toHaveLength(1)
 })
 
 test('a failed load says so instead of claiming there is no data yet', async () => {
@@ -239,14 +239,6 @@ test('a row opens on its own stored weeks and asks Bing only on request', async 
   expect(screen.getByText('Bing refused this read')).not.toBeNull()
   expect(requests.filter((r) => r.path.endsWith('/bing/query-pages'))).toHaveLength(1)
   expect(screen.getByRole('button', { name: /Retry/ })).not.toBeNull()
-})
-
-test('a loaded drill-down lists Bing rows as sent', async () => {
-  mountBing()
-  fireEvent.click(await screen.findByRole('button', { name: 'Show details for garage heater' }))
-  fireEvent.click(await screen.findByRole('button', { name: /Load pages from Bing/ }))
-  expect(await screen.findByText('from Bing, by week')).not.toBeNull()
-  expect(screen.getAllByTitle(`${SITE}pricing/`).length).toBeGreaterThan(0)
 })
 
 test('before the first sync the tab offers a sync and keeps index coverage', async () => {

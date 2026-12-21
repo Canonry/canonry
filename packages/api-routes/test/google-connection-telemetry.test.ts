@@ -1,21 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, gbpLocations, migrate, projects } from '@canonry/canonry-db'
+import * as google from '@canonry/canonry-integration-google'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gbpLocations, projects } from '@canonry/canonry-db'
 import { exchangeCode, GoogleAuthError } from '@canonry/canonry-integration-google'
 import { googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 import { buildSignedGoogleOAuthState, GOOGLE_OAUTH_STATE_MAX_AGE_MS } from '../src/google-oauth-state.js'
 import { connectionOutcomes, outcomeApp } from './outcome-capture.js'
 
-vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@canonry/canonry-integration-google')>(),
-  exchangeCode: vi.fn(),
-}))
-
 const STATE_SECRET = 'test-secret-32-bytes-long-enough!'
 const NOW = '2026-10-09T00:00:00.000Z'
 
 async function harness() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: 'proj-1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
   }).run()
@@ -57,11 +53,12 @@ async function harness() {
 
 let current: Awaited<ReturnType<typeof harness>> | undefined
 beforeEach(() => {
-  vi.mocked(exchangeCode).mockReset().mockResolvedValue({
+  vi.spyOn(google, 'exchangeCode').mockResolvedValue({
     access_token: 'access', refresh_token: 'refresh', expires_in: 3600, scope: 'scope-a', token_type: 'Bearer',
   })
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   await current?.app.close()
   current?.db.$client.close()
   current = undefined

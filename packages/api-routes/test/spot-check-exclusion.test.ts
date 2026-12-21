@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   CitationStates,
   RunKinds,
@@ -16,7 +14,8 @@ import {
   type TrafficPagesResponse,
   type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
-import { competitors, createClient, healthSnapshots, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, createClient, healthSnapshots, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -44,7 +43,6 @@ const B = 'aeo monitoring tools'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   previousSweep: { id: string; createdAt: string; finishedAt: string }
   latestSweep: { id: string; createdAt: string; finishedAt: string }
   spotBetween: string
@@ -52,9 +50,7 @@ interface Ctx {
 }
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-spot-check-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
@@ -141,16 +137,13 @@ function buildCtx(): Ctx {
   answer(spotAfter.id, queryA, spotAfter.createdAt, false)
   health(spotAfter.id, spotAfter.finishedAt, 1, 0)
 
-  return { app, db, tmpDir, previousSweep, latestSweep, spotBetween: spotBetween.id, spotAfter: spotAfter.id }
+  return { app, db, previousSweep, latestSweep, spotBetween: spotBetween.id, spotAfter: spotAfter.id }
 }
 
 let ctx: Ctx
 
-beforeEach(() => { ctx = buildCtx() })
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+beforeAll(() => { ctx = buildCtx() })
+useSharedRouteFixture(() => ctx)
 
 async function get<T>(url: string): Promise<{ status: number; body: T }> {
   const res = await ctx.app.inject({ method: 'GET', url })
@@ -158,7 +151,7 @@ async function get<T>(url: string): Promise<{ status: number; body: T }> {
 }
 
 describe('spot checks stay out of sweep series and latest-sweep picks', () => {
-  it('overview trends plot the two sweeps only', async () => {
+  it('overview trends, headline and movement use just the two full sweeps', async () => {
     const { body } = await get<ProjectOverviewDto>('/api/v1/projects/spot/overview')
     expect(body.runHistory.map(point => ({
       runId: point.runId,
@@ -176,36 +169,45 @@ describe('spot checks stay out of sweep series and latest-sweep picks', () => {
     expect(body.providerScores.map(score => ({ provider: score.provider, trend: score.trend }))).toEqual([
       { provider: 'openai', trend: [50, 100] },
     ])
-  })
-
-  it('overview headline and movement read the latest sweep against the sweep before it', async () => {
-    const { body } = await get<ProjectOverviewDto>('/api/v1/projects/spot/overview')
     // The newest run of any kind is still the spot check, and it still counts.
     expect(body.latestRun.run?.id).toBe(ctx.spotAfter)
     expect(body.latestRun.totalRuns).toBe(4)
     // If the 11:30 spot check were the latest, this would be 0 of 1.
     expect(body.queryCounts).toMatchObject({ totalQueries: 2, citedQueries: 2, mentionedQueries: 2 })
-    expect(body.mentionCoverage.selection.run).toEqual({ id: ctx.latestSweep.id, explicit: false })
+    expect(body.mentionCoverage?.selection.run).toEqual({ id: ctx.latestSweep.id, explicit: false })
     // If the 10:30 spot check were the previous sweep, B would already be
     // cited and the gain would disappear.
     expect(body.transitions.since).toBe(ctx.previousSweep.createdAt)
     expect(body.movementSummary).toMatchObject({ gained: 1, lost: 0, gainedQueries: [B] })
     expect(body.mentionMovement).toMatchObject({ gained: 1, lost: 0, gainedQueries: [B] })
     expect(body.movementComparison).toMatchObject({ previousRunAt: ctx.previousSweep.createdAt, comparable: true })
-    expect(body.whatChanged.latestCheck?.runIds).toEqual([ctx.latestSweep.id])
+    expect(body.whatChanged?.latestCheck?.runIds).toEqual([ctx.latestSweep.id])
     // The spot check's own health row (1 pair, 0 cited) is not the headline.
     expect(body.health).toMatchObject({ runId: ctx.latestSweep.id, totalPairs: 2, citedPairs: 2 })
   })
 
-  it('health latest and history skip the spot checks', async () => {
+  it('health latest and history skip scoped and unfilled runs before applying the limit', async () => {
+    // Reuse the newest one-answer health row as an incomplete two-slot plan.
+    // The preceding Simple sweep is partial but has no frozen denominator.
+    ctx.db.update(runs).set({
+      queries: null,
+      measurementManifest: { schemaVersion: 1, expectedSlots: [
+        { executionId: 'e1', queryText: A, provider: 'openai', context: null },
+        { executionId: 'e2', queryText: B, provider: 'openai', context: null },
+      ] },
+    }).where(eq(runs.id, ctx.spotAfter)).run()
+    ctx.db.update(querySnapshots).set({ measurementExecutionId: 'e1' }).where(eq(querySnapshots.runId, ctx.spotAfter)).run()
+    ctx.db.update(runs).set({ status: RunStatuses.partial }).where(eq(runs.id, ctx.latestSweep.id)).run()
     const latest = await get<HealthSnapshotDto>('/api/v1/projects/spot/health/latest')
-    expect(latest.body).toMatchObject({ runId: ctx.latestSweep.id, totalPairs: 2, citedPairs: 2, status: 'ready' })
+    expect.soft(latest.body).toMatchObject({ runId: ctx.latestSweep.id, totalPairs: 2, citedPairs: 2, status: 'ready' })
 
-    const history = await get<HealthSnapshotDto[]>('/api/v1/projects/spot/health/history')
+    const history = await get<HealthSnapshotDto[]>('/api/v1/projects/spot/health/history?limit=2')
     expect(history.body.map(row => ({ runId: row.runId, totalPairs: row.totalPairs, citedPairs: row.citedPairs }))).toEqual([
       { runId: ctx.latestSweep.id, totalPairs: 2, citedPairs: 2 },
       { runId: ctx.previousSweep.id, totalPairs: 2, citedPairs: 1 },
     ])
+    const fallback = await get<HealthSnapshotDto[]>('/api/v1/projects/spot/health/history?limit=1foo')
+    expect(fallback.body.map(row => row.runId)).toEqual([ctx.latestSweep.id, ctx.previousSweep.id])
   })
 
   it('visibility report selects the latest sweep and charts the two sweeps', async () => {

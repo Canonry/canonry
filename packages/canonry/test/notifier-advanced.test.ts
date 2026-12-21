@@ -1,24 +1,14 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { mockWebhookDelivery } from './helpers/mock-webhook-delivery.js'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
 import type { WebhookPayload } from '@canonry/canonry-contracts'
-import { createClient, migrate, notifications, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { notifications, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep, type PlanV2Answer } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { Notifier } from '../src/notifier.js'
 
-vi.mock('@canonry/canonry-api-routes', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
-  return {
-    ...actual,
-    resolveWebhookTarget: vi.fn(async (url: string) => ({
-      ok: true, target: { url: new URL(url), address: '203.0.113.1', family: 4 },
-    })),
-    deliverWebhook: vi.fn(),
-  }
-})
+mockWebhookDelivery()
 
 /**
  * Change webhooks on a custom portfolio: each transition is one Property's
@@ -32,14 +22,10 @@ const PROJECT_ID = 'proj_northstar'
 const HARBOR_URL = 'https://northstar.example/locations/harbor/details'
 const NOTHING_NAMED: PlanV2Answer = { answerText: 'No property names are supplied.' }
 
-let directory: string
 let db: DatabaseClient
 
 beforeEach(() => {
-  vi.mocked(deliverWebhook).mockReset().mockResolvedValue({ status: 204, error: null })
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-notifier-advanced-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   db.insert(projects).values({
     id: PROJECT_ID, name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',
     country: 'US', language: 'en', createdAt: FIRST, updatedAt: FIRST,
@@ -57,7 +43,6 @@ beforeEach(() => {
 
 afterEach(() => {
   db.$client.close()
-  fs.rmSync(directory, { recursive: true, force: true })
 })
 
 /**

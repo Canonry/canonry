@@ -67,14 +67,6 @@ const REASON_ORDER: readonly AgentTrustReason[] = [
   AgentTrustReasons['no-published-list'],
   AgentTrustReasons['documented-user-agent'],
 ]
-// An IP missing from a published list is never on its own evidence of a fake:
-// some operators publish rotating snapshots of single addresses, and every
-// vendored list lags the operator's real egress.
-const FAKE_REASONS: ReadonlySet<AgentTrustReason> = new Set([
-  AgentTrustReasons['scanner-path'],
-  AgentTrustReasons['scanner-burst'],
-  AgentTrustReasons['unusual-user-agent'],
-])
 
 export interface AgentTrustAssessment {
   trust: AgentTrust
@@ -197,12 +189,16 @@ export function assessAgentTrust(input: AgentTrustInput): AgentTrustAssessment {
       : AgentTrustReasons['unusual-user-agent'])
   }
   if (isScannerPath(input.path, { browser: input.rule.browser === true })) reasons.add(AgentTrustReasons['scanner-path'])
-  return { trust: trustFor(reasons), trustReasons: sortAgentTrustReasons(reasons) }
+  const trustReasons = sortAgentTrustReasons(reasons)
+  return { trust: trustFor(trustReasons), trustReasons }
 }
 
-function trustFor(reasons: ReadonlySet<AgentTrustReason>): AgentTrust {
-  if (reasons.has(AgentTrustReasons['ip-in-published-list'])) return AgentTrustLevels.verified
-  for (const reason of reasons) if (FAKE_REASONS.has(reason)) return AgentTrustLevels.likely_fake
-  const unchecked = reasons.has(AgentTrustReasons['no-ip']) || reasons.has(AgentTrustReasons['no-published-list'])
-  return unchecked && reasons.has(AgentTrustReasons['documented-user-agent']) ? AgentTrustLevels.likely_real : AgentTrustLevels.unknown
+function trustFor(reasons: readonly AgentTrustReason[]): AgentTrust {
+  if (reasons.includes(AgentTrustReasons['ip-in-published-list'])) return AgentTrustLevels.verified
+  // An IP missing from a published list is never on its own evidence of a fake:
+  // operator snapshots rotate, and a vendored list can lag real egress.
+  if (reasons.includes(AgentTrustReasons['scanner-path']) || reasons.includes(AgentTrustReasons['scanner-burst'])
+    || reasons.includes(AgentTrustReasons['unusual-user-agent'])) return AgentTrustLevels.likely_fake
+  const unchecked = reasons.includes(AgentTrustReasons['no-ip']) || reasons.includes(AgentTrustReasons['no-published-list'])
+  return unchecked && reasons.includes(AgentTrustReasons['documented-user-agent']) ? AgentTrustLevels.likely_real : AgentTrustLevels.unknown
 }

@@ -21,6 +21,7 @@ import {
   countsAsMention,
   effectiveBrandNames,
   frozenSimpleQueryResolver,
+  integerInput,
   isCitationStateMeasured,
   matcherMatchesText,
   measurementV2UsageEdgeKey,
@@ -49,6 +50,7 @@ import {
 } from '@canonry/canonry-db'
 import { isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
+import { incompleteMeasurementRuns } from './measurement-run-completeness.js'
 import {
   buildMeasurementPlanV2Manifest,
   buildMeasurementPlanV2ReportInput,
@@ -86,8 +88,8 @@ function observedCompetitorNames(values: readonly string[] | null | undefined): 
 function parseQuery(raw: Record<string, unknown>): VisibilityReportQuery {
   const candidate = {
     ...raw,
-    ...(raw.revision === undefined ? {} : { revision: Number(raw.revision) }),
-    ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }),
+    ...(raw.revision === undefined ? {} : { revision: integerInput(raw.revision) }),
+    ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }),
   }
   const parsed = visibilityReportQuerySchema.safeParse(candidate)
   if (!parsed.success) {
@@ -684,13 +686,19 @@ function unsupportedAdvancedResponse(query: VisibilityReportQuery, active: NonNu
   })
 }
 
+function firstMeasuredOnPage(db: DatabaseClient, page: readonly { id: string }[]) {
+  const incomplete = incompleteMeasurementRuns(db, page.map(row => row.id))
+  return page.find(row => !incomplete.has(row.id))
+}
+
 function completedVisibilityRuns(
   db: DatabaseClient,
   projectId: string,
   planless: boolean,
   query: Pick<VisibilityReportQuery, 'from' | 'to' | 'runId'>,
+  overview?: { versions: ReadonlyMap<string, ParsedV2Version>; comparable: ReadonlySet<string> },
 ) {
-  return db.select().from(runs).where(and(
+  const eligible = and(
     eq(runs.projectId, projectId),
     eq(runs.kind, RunKinds['answer-visibility']),
     inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
@@ -702,33 +710,70 @@ function completedVisibilityRuns(
     query.runId === undefined ? undefined : eq(runs.id, query.runId),
     query.from === undefined ? undefined : gte(runs.createdAt, query.from),
     query.to === undefined ? undefined : lte(runs.createdAt, query.to),
-  )).orderBy(desc(runs.createdAt), desc(runs.id)).limit(VISIBILITY_REPORT_MAX_RUNS).all()
+  )
+  const order = [desc(runs.createdAt), desc(runs.id)]
+  if (!overview || query.runId !== undefined) {
+    return db.select().from(runs).where(eligible).orderBy(...order).limit(VISIBILITY_REPORT_MAX_RUNS).all()
+  }
+
+  // Prefer the active revision chain, then fall back to older v2 evidence.
+  const candidates = db.select({ id: runs.id, version: runs.measurementPlanVersionId }).from(runs)
+    .where(and(eligible, isNotNull(runs.measurementManifest))).orderBy(...order).all()
+  function firstMeasured(rows: typeof candidates) {
+    for (let start = 0; start < rows.length;) {
+      const page = rows.slice(start, start + (start === 0 ? 1 : 16))
+      const match = firstMeasuredOnPage(db, page)
+      if (match) return match
+      start += page.length
+    }
+    return undefined
+  }
+  const v2 = candidates.filter(row => row.version !== null && overview.versions.has(row.version))
+  const compatible = (row: typeof candidates[number]) => row.version !== null && overview.comparable.has(row.version)
+  const current = firstMeasured(v2.filter(compatible)) ?? firstMeasured(v2.filter(row => !compatible(row)))
+  if (!current) return []
+  return db.select().from(runs).where(and(eligible, eq(runs.id, current.id))).all()
 }
 
 /**
- * The eligible whole-project sweep immediately before `selected`. Unlike the
- * report's run list, it ignores the date window, run pin, and revision: a
- * change compares against the sweep that actually came before, which can
- * predate the charted window.
+ * A report compares with the immediately preceding sweep, even before its
+ * chart window. Overview and change webhooks share the preceding measured
+ * sweep, within the overview's optional window. Both keep revision breaks.
  */
 function previousEligibleVisibilityRun(
   db: DatabaseClient,
   projectId: string,
-  planless: boolean,
   selected: Pick<typeof runs.$inferSelect, 'id' | 'createdAt'>,
+  overview?: Pick<VisibilityReportQuery, 'from'>,
 ) {
-  return db.select().from(runs).where(and(
+  const eligible = and(
     eq(runs.projectId, projectId),
     eq(runs.kind, RunKinds['answer-visibility']),
     inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
     notProbeRun(),
-    planless ? isNull(runs.measurementPlanVersionId) : isNotNull(runs.measurementPlanVersionId),
+    isNotNull(runs.measurementPlanVersionId),
     notScopedRun(),
-    or(
-      lt(runs.createdAt, selected.createdAt),
-      and(eq(runs.createdAt, selected.createdAt), lt(runs.id, selected.id)),
-    ),
-  )).orderBy(desc(runs.createdAt), desc(runs.id)).limit(1).get()
+    overview?.from === undefined ? undefined : gte(runs.createdAt, overview.from),
+  )
+  const earlier = (cursor: typeof selected) => or(
+    lt(runs.createdAt, cursor.createdAt),
+    and(eq(runs.createdAt, cursor.createdAt), lt(runs.id, cursor.id)),
+  )
+  const order = [desc(runs.createdAt), desc(runs.id)]
+  if (!overview) return db.select().from(runs).where(and(eligible, earlier(selected))).orderBy(...order).limit(1).get()
+
+  // Check only the nearest sweep first. Page past gaps without loading
+  // answer bodies or walking the project's full history on every webhook.
+  let cursor = selected
+  for (;;) {
+    const size = cursor === selected ? 1 : 16
+    const page = db.select({ id: runs.id, createdAt: runs.createdAt }).from(runs)
+      .where(and(eligible, isNotNull(runs.measurementManifest), earlier(cursor))).orderBy(...order).limit(size).all()
+    const match = firstMeasuredOnPage(db, page)
+    if (match) return db.select().from(runs).where(and(eligible, eq(runs.id, match.id))).get()
+    if (page.length < size) return undefined
+    cursor = page[page.length - 1]!
+  }
 }
 
 /**
@@ -828,12 +873,11 @@ function advancedReaderInput(
   projectId: string,
   active: NonNullable<ReturnType<typeof activeMeasurementPlan>>,
   query: VisibilityReportQuery,
-  includeHistory: boolean,
-  /** Read the predecessor even without history: the overview compares it for What changed. */
-  includePrevious = includeHistory,
-  /** Reconstruct the selected run's evidence (answer bodies, sources); a reader that only compares signals skips it. */
-  selectedEvidence = true,
+  options: { includeHistory: boolean; overview: boolean },
 ): VisibilityReportReaderInput {
+  const { includeHistory } = options
+  const includePrevious = includeHistory || options.overview
+  const selectedEvidence = !options.overview
   if (active.plan.schemaVersion !== MEASUREMENT_PLAN_V2_SCHEMA_VERSION) throw new Error('Expected a v2 active plan')
   const allVersionRows = db.select().from(measurementPlanVersions)
     .where(eq(measurementPlanVersions.projectId, projectId)).all()
@@ -851,7 +895,9 @@ function advancedReaderInput(
   }
   const presentationComparableIds = new Set(comparableVersionIds(allVersionRowsById, presentationVersion.id))
   const activeComparableIds = new Set(comparableVersionIds(allVersionRowsById, active.version.id))
-  const sourceRuns = completedVisibilityRuns(db, projectId, false, query)
+  const overview = options.overview && query.runId === undefined
+  const sourceRuns = completedVisibilityRuns(db, projectId, false, query,
+    overview ? { versions, comparable: activeComparableIds } : undefined)
   // Decide which run supplies details before reconstructing historical
   // evidence. A trend needs attribution signals, never answer bodies, source
   // drawers or competitor rows from every previous sweep.
@@ -898,7 +944,7 @@ function advancedReaderInput(
     // first), so it needs no predecessor read.
     if (!includePrevious || selectedSource === undefined || isScopedRun(selectedSource.run)) return null
     return readPreviousSweep(() => {
-      const predecessor = previousEligibleVisibilityRun(db, projectId, false, selectedSource.run)
+      const predecessor = previousEligibleVisibilityRun(db, projectId, selectedSource.run, options.overview ? query : undefined)
       if (predecessor === undefined) return null
       const loaded = candidates.find(candidate => candidate.id === predecessor.id)
       if (loaded !== undefined) return { run: loaded }
@@ -946,9 +992,9 @@ function simpleRunInput(
  * the change since the previous sweep still line up.
  */
 function mergeSimpleSweep(members: ReadonlyArray<{ run: typeof runs.$inferSelect; input: VisibilityReportRunInput }>): VisibilityReportRunInput {
-  const [first, ...rest] = members
+  const first = members.at(0)
   if (first === undefined) throw new Error('A Simple sweep has at least one run.')
-  if (rest.length === 0) return first.input
+  if (members.length === 1) return first.input
   const scoped = (id: string, run: typeof runs.$inferSelect) => `${id}@${run.location ?? ''}`
   const definitionIds = members.map(member => member.input.definitionId)
   const fingerprints = members.map(member => member.input.modelFingerprint)
@@ -1064,7 +1110,7 @@ function simpleReaderInput(
       const location: VisibilityReportQuery['location'] = !pinned ? query.location
         : selectedRun.location === null ? { kind: 'none' } : { kind: 'exact', value: selectedRun.location }
       const predecessor = previousSimpleSweep(db, project.id, selectedSweep?.at(-1) ?? selectedRun, location)
-      const representative = predecessor[0]
+      const representative = predecessor.at(0)
       if (representative === undefined) return null
       const loaded = candidates.find(candidate => candidate.id === representative.id)
       if (loaded !== undefined) return { run: loaded }
@@ -1155,7 +1201,7 @@ export function readAdvancedSweepPair(
   if (active === null) return null
   if (active.plan.schemaVersion !== MEASUREMENT_PLAN_V2_SCHEMA_VERSION) return { plan: 'legacy' }
   // Signals only: the comparison reads observations, never answer bodies or sources.
-  const input = advancedReaderInput(db, projectId, active, parseQuery({ mode: 'advanced', runId }), false, true, false)
+  const input = advancedReaderInput(db, projectId, active, parseQuery({ mode: 'advanced', runId }), { includeHistory: false, overview: true })
   return { plan: 'v2', current: input.runs.find(run => run.id === runId) ?? null, previous: input.previous ?? null }
 }
 
@@ -1175,7 +1221,7 @@ function readReport(
       if (active.plan.schemaVersion !== MEASUREMENT_PLAN_V2_SCHEMA_VERSION) {
         return { report: unsupportedAdvancedResponse(query, active), advanced: { plan: 'legacy' } }
       }
-      const input = advancedReaderInput(db, project.id, active, query, includeHistory, includeHistory || options.overview, !options.overview)
+      const input = advancedReaderInput(db, project.id, active, query, options)
       const report = buildVisibilityReport(input)
       const current = input.runs.find(run => run.id === report.selection.run.id) ?? null
       return { report, advanced: { plan: 'v2', current, previous: input.previous ?? null } }

@@ -17,8 +17,9 @@ afterEach(cleanup)
 
 const profile = 'sc-creator-profile:youtube.com/channel/UCp7zTHG59gZpQ5'
 
-function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'listed', failedSync = false, report, respond, client = new QueryClient() }: {
+function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'listed', failedSync = false, report, performance, respond, client = new QueryClient() }: {
   propertyId?: string | null
+  performance?: (query: URLSearchParams) => Response
   report?: (query: URLSearchParams) => Response | Promise<Response>
   respond?: (path: string, response: Response) => Response | Promise<Response>
   client?: QueryClient
@@ -62,6 +63,7 @@ function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'lis
     })
     if (path.endsWith('/google/gsc/performance/daily')) return jsonResponse({ totals: { clicks: 0, impressions: 0, ctr: 0 }, daily: [] })
     if (path.endsWith('/google/gsc/performance')) {
+      if (performance) return performance(new URL(url).searchParams)
       const rows = propertyId === 'sc-domain:previous.example' ? [{
         date: '2026-11-02', query: 'previous site query', page: 'https://previous.example/guide',
         clicks: 20, impressions: 500, ctr: 0.04, position: 6,
@@ -96,6 +98,27 @@ test('connected mount reads the stored sitemap list, never Google live', async (
   fireEvent.click(screen.getByRole('button', { name: 'Resubmit all' }))
   expect((screen.getByRole('menuitem', { name: /^Resubmit all files/ }) as HTMLButtonElement).disabled).toBe(false)
   expect((screen.getByRole('menuitem', { name: /^Resubmit all sitemaps/ }) as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('the last Search Console row remains reachable when just one row spills onto a second page', async () => {
+  const rows = Array.from({ length: 26 }, (_, i) => ({
+    date: '2026-11-02', query: `roof repair district ${i + 1}`, page: 'https://example.com/guide',
+    clicks: 20, impressions: 500, ctr: 0.04, position: 6,
+  }))
+  const pages: number[][] = []
+  mountSection({ performance: query => {
+    const offset = Number(query.get('offset'))
+    const limit = Number(query.get('limit'))
+    pages.push([offset, limit])
+    return jsonResponse({ rows: rows.slice(offset, offset + limit), totalMatching: rows.length, truncated: offset + limit < rows.length, latestAvailableDate: '2026-11-02' })
+  } })
+
+  await screen.findByText('roof repair district 25')
+  expect(screen.queryByText('roof repair district 26')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  await screen.findByText('roof repair district 26')
+  expect(pages).toEqual([[0, 25], [25, 25]])
+  expect((screen.getByRole('button', { name: 'Next' }) as HTMLButtonElement).disabled).toBe(true)
 })
 
 test('an embedded dashboard never offers live AI reports even with an admin session', async () => {

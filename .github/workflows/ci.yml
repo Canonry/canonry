@@ -44,6 +44,9 @@ jobs:
           fi
       - run: pnpm run typecheck
       - run: pnpm run typecheck:source
+      # This job is required by validate. Prove the source once for all Node versions.
+      - name: Prove business rules with LemmaScript and Dafny
+        run: pnpm run prove
       - name: Collect TypeScript incremental state
         shell: bash
         run: |
@@ -71,9 +74,6 @@ jobs:
       #
       # The pairing is the point: better-sqlite3 is a NATIVE module, so a major
       # is only "supported" if its prebuilt binary resolves and loads.
-      # `node-support-range.test.ts` asserts this matrix covers the highest
-      # supported major, so the claim cannot drift from its evidence the way it
-      # did while the guard sat at 25 for months.
       matrix:
         include:
           - { node: '22.23.4', shard: '1/6' }
@@ -123,6 +123,14 @@ jobs:
       - run: pnpm run test --shard=${{ matrix.shard }} --fsModuleCache --fsModuleCachePath="$GITHUB_WORKSPACE/.tmp/ci/test-compilation/vitest"
         env:
           NODE_COMPILE_CACHE: ${{ github.workspace }}/.tmp/ci/test-compilation/node
+          CANONRY_TEST_BUDGET_REPORT: ${{ runner.temp }}/test-budget-report.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-budget-${{ matrix.node }}-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/test-budget-report.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 2
 
   test:
     name: test
@@ -141,6 +149,16 @@ jobs:
             exit 1
           fi
           echo "All test shards passed"
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: test-budget-*
+          path: ${{ runner.temp }}/test-reports
+      # Keep the three versions independent. A missing or duplicate shard fails.
+      - name: Check complete test budgets
+        run: node scripts/test-budget.mjs "$RUNNER_TEMP/test-reports" 6 22.23.4 24.22.1 26.12.1
 
   lint:
     needs: policy

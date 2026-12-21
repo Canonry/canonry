@@ -1449,6 +1449,29 @@ export async function buildManualSchemaUpdate(
   }
 }
 
+interface WordpressAuditFlags {
+  noindex: boolean
+  thinContent: boolean
+  missingTitle: boolean
+  missingDescription: boolean
+  missingSchema: boolean
+}
+
+function wordpressAuditFlags(
+  status: string,
+  seo: { noindex: boolean | null; title: string | null; description: string | null },
+  words: number,
+  schemas: number,
+): WordpressAuditFlags {
+  return {
+    noindex: status === 'publish' && seo.noindex === true,
+    thinContent: words < THIN_CONTENT_WORD_COUNT,
+    missingTitle: seo.title === null || seo.title === '',
+    missingDescription: seo.description === null || seo.description === '',
+    missingSchema: schemas === 0,
+  }
+}
+
 export async function runAudit(
   connection: WordpressClientConnection,
   env?: WordpressEnv,
@@ -1461,9 +1484,10 @@ export async function runAudit(
   for await (const page of scanPageDetails(connection, site, plugins)) {
     const issues: WordpressAuditIssueDto[] = []
     const wordCount = computeWordCount(page.content)
-    const schemaPresent = page.schemaBlocks.length > 0
+    const issuesFound = wordpressAuditFlags(page.status, page.seo, wordCount, page.schemaBlocks.length)
+    const schemaPresent = !issuesFound.missingSchema
 
-    if (page.status === 'publish' && page.seo.noindex === true) {
+    if (issuesFound.noindex) {
       issues.push({
         slug: page.slug,
         severity: 'high',
@@ -1471,7 +1495,7 @@ export async function runAudit(
         message: 'Published page is marked noindex.',
       })
     }
-    if (!page.seo.title) {
+    if (issuesFound.missingTitle) {
       issues.push({
         slug: page.slug,
         severity: 'medium',
@@ -1479,7 +1503,7 @@ export async function runAudit(
         message: 'Rendered page title is missing.',
       })
     }
-    if (!page.seo.description) {
+    if (issuesFound.missingDescription) {
       issues.push({
         slug: page.slug,
         severity: 'medium',
@@ -1487,7 +1511,7 @@ export async function runAudit(
         message: 'Rendered meta description is missing.',
       })
     }
-    if (!schemaPresent) {
+    if (issuesFound.missingSchema) {
       issues.push({
         slug: page.slug,
         severity: 'medium',
@@ -1495,7 +1519,7 @@ export async function runAudit(
         message: 'No JSON-LD schema was detected on the rendered page.',
       })
     }
-    if (wordCount < THIN_CONTENT_WORD_COUNT) {
+    if (issuesFound.thinContent) {
       issues.push({
         slug: page.slug,
         severity: 'low',

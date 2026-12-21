@@ -77,7 +77,6 @@ import { previewUsesProviderAccount } from '../components/setup/FirstCheckReview
 import { RunAdmissionNoticeView, RunPreviewSummary, useRunAdmission, useRunPreview } from '../components/project/RunAdmissionNotice.js'
 import { providerDisplayName } from '../lib/visibility-trend-helpers.js'
 import {
-  fetchTimeline,
   deleteProject as apiDeleteProject,
   appendQueries as apiAppendQueries,
   removeQueries as apiRemoveQueries,
@@ -133,9 +132,13 @@ import {
   resolveAiVisibilityProviderReadiness,
 } from '../lib/ai-visibility-provider-readiness.js'
 import { evidenceByLocation } from '../build-dashboard.js'
-import type { ProjectCommandCenterVm, RunHistoryPoint } from '../view-models.js'
+import type { ProjectCommandCenterVm } from '../view-models.js'
 
 export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
+
+function sweepPreviewAllowsStart(canStart: boolean | undefined, pending: boolean, failed: boolean): boolean {
+  return !pending && !failed && canStart === true
+}
 
 export function ProjectSweepConfirmation({ open, projectName, projectLabel, onOpenChange, onConfirm, onClosed, disabled, leftOut = [], preview, previewPending = false, previewFailed = false, onRetryPreview = () => {} }: {
   open: boolean
@@ -169,7 +172,7 @@ export function ProjectSweepConfirmation({ open, projectName, projectLabel, onOp
       <p className="mt-4 text-copy-13 text-secondary">Runs once. Your schedule stays unchanged.</p>
       <div className="mt-6 flex flex-wrap gap-3">
         <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-        <WriteButton disabled={disabled || previewPending || previewFailed || preview?.canStart !== true} onClick={onConfirm}>Run project-wide check</WriteButton>
+        <WriteButton disabled={disabled || !sweepPreviewAllowsStart(preview?.canStart, previewPending, previewFailed)} onClick={onConfirm}>Run project-wide check</WriteButton>
       </div>
     </Dialog.Content>
   </Dialog.Portal></Dialog.Root>
@@ -526,7 +529,7 @@ function SearchConsoleSection({
  * The queries Citation gaps counts out of: those with an answer whose sources
  * were checked. The API's gap score uses the same population.
  */
-function citationGapBase(queryCounts: ProjectCommandCenterVm['queryCounts']): number {
+function citationGapBase(queryCounts: { total: number; citationNotMeasured: number }): number {
   return queryCounts.total - queryCounts.citationNotMeasured
 }
 
@@ -1160,6 +1163,41 @@ function SettingsIndex({ projectName }: { projectName: string }) {
   </nav>
 }
 
+function awaitingMeasurementMode(hasSetup: boolean, hasPlan: boolean, loadingSetup: boolean, loadingPlan: boolean): boolean {
+  return !hasSetup && !hasPlan && (loadingPlan || loadingSetup)
+}
+
+/** Failed reads offer retry. Pending reads must not send a writer to setup. */
+function sweepReadiness(input: {
+  canWrite: boolean
+  hasInputs: boolean
+  loadingInputs: boolean
+  refreshing: boolean
+  readError: boolean
+  providerReady: boolean | undefined
+  draftRequiresPublication: boolean
+}): 'failed' | 'pending' | 'ready' | 'setup' {
+  if (input.canWrite && input.readError && !input.refreshing) return 'failed'
+  if (input.canWrite && (input.refreshing || input.providerReady === undefined || (!input.hasInputs && input.loadingInputs))) return 'pending'
+  if (input.hasInputs && !input.draftRequiresPublication && input.providerReady === true) return 'ready'
+  return 'setup'
+}
+
+function canConfirmProjectSweep(input: {
+  confirmationProject: string | null
+  projectName: string
+  canWrite: boolean
+  showVisibilityChecks: boolean
+  managed: boolean
+  pending: boolean
+  active: boolean
+  onHold: boolean
+  ready: boolean
+}): boolean {
+  if (input.confirmationProject !== input.projectName || !input.canWrite || !input.showVisibilityChecks || input.managed) return false
+  return input.ready && !input.pending && !input.active && !input.onHold
+}
+
 function ProjectPageContent({
   tab: requestedTab,
   model,
@@ -1496,10 +1534,12 @@ function ProjectPageContent({
    * cold load and never again. Once both have settled — data or error — `null`
    * means what it says, and the legacy overview is the right answer.
    */
-  const isMeasurementModeUnresolved =
-    measurementSetupQuery.data === undefined
-    && activeMeasurementPlanQuery.data === undefined
-    && (activeMeasurementPlanQuery.isLoading || measurementSetupQuery.isLoading)
+  const isMeasurementModeUnresolved = awaitingMeasurementMode(
+    measurementSetupQuery.data !== undefined,
+    hasCachedMeasurementPlan,
+    measurementSetupQuery.isLoading,
+    activeMeasurementPlanQuery.isLoading,
+  )
   useEffect(() => {
     if (tab === 'overview' && isSimpleOverview && !isMeasurementModeUnresolved) onRequestOverview()
   }, [isMeasurementModeUnresolved, isSimpleOverview, onRequestOverview, tab])
@@ -1799,22 +1839,29 @@ function ProjectPageContent({
   const draftRequiresPublication = measurementSetupQuery.data?.requiresPublication === true
   const hasMeasurementPlanQueries = activeMeasurementPlan !== null
   const hasVisibilityInputs = hasTrackedQueries || hasMeasurementPlanQueries
-  const visibilityInputsPending = canWrite
-    && !hasVisibilityInputs
-    && ((activeMeasurementPlanQuery.data === undefined && activeMeasurementPlanQuery.isPending)
-      || (needsSimpleEvidence && evidenceDashboard.evidenceLoading))
-  const providerReadinessFailed = canWrite && measurementSetupQuery.isError && !measurementSetupQuery.isFetching
-  const sweepReadinessPending = canWrite
-    && !providerReadinessFailed
-    && (visibilityInputsPending
-      || providerReady === undefined
-      || measurementSetupQuery.isFetching)
-  const sweepPrerequisitesReady = !sweepReadinessPending
-    && !providerReadinessFailed
-    && hasVisibilityInputs
-    && !draftRequiresPublication
-    && providerReady === true
-  const sweepSetupRequired = canWrite && !sweepReadinessPending && !sweepPrerequisitesReady
+  const readiness = sweepReadiness({
+    canWrite,
+    hasInputs: hasVisibilityInputs,
+    loadingInputs: isActiveMeasurementPlanLoading || (needsSimpleEvidence && evidenceDashboard.evidenceLoading),
+    refreshing: measurementSetupQuery.isFetching,
+    readError: measurementSetupQuery.isError,
+    providerReady,
+    draftRequiresPublication,
+  })
+  const providerReadinessFailed = readiness === 'failed'
+  const sweepReadinessPending = readiness === 'pending'
+  const sweepSetupRequired = canWrite && (readiness === 'setup' || providerReadinessFailed)
+  const confirmationAllowed = canConfirmProjectSweep({
+    confirmationProject: sweepConfirmationProject,
+    projectName,
+    canWrite,
+    showVisibilityChecks,
+    managed: managedSweeps,
+    pending: triggerRunMutation.isPending,
+    active: hasActiveVisibilitySweep,
+    onHold: sweepsOnHold,
+    ready: readiness === 'ready',
+  })
   // "Check Agent Readiness" invites the operator to do something not done yet,
   // so it needs the one fact the sweep-readiness flags never carry: whether
   // this project already has an Agent Readiness audit scan.
@@ -1875,62 +1922,12 @@ function ProjectPageContent({
     return configuredLocationLabels
   }, [locationLabelsInEvidence, configuredLocationLabels])
 
-  // A late read for a previous location or completed sweep belongs only
-  // to that cache entry. Until it settles the snapshot history is already
-  // scoped to each row's location by buildProjectCommandCenter.
-  const timelineLocation = needsSimpleEvidence && projectName ? locationFilter || undefined : undefined
-  const { data: locationTimeline } = useQuery({
-    queryKey: ['project-dashboard-full', model.project.id, latestVisibilityRevision, 'location-timeline', timelineLocation],
-    queryFn: () => fetchTimeline(projectName, timelineLocation, 20),
-    enabled: Boolean(timelineLocation),
-    retry: false,
-  })
-
-  // Build a runHistory override map keyed by query::provider from the location-scoped timeline
-  const locationRunHistoryMap = useMemo<Map<string, RunHistoryPoint[]> | null>(() => {
-    if (!locationTimeline) return null
-    const map = new Map<string, RunHistoryPoint[]>()
-    for (const entry of locationTimeline) {
-      for (const [provider, runs] of Object.entries(entry.providerRuns ?? {})) {
-        map.set(`${entry.query}::${provider}`, runs.map(r => ({
-          runId: r.runId,
-          citationState: r.citationState,
-          createdAt: r.createdAt,
-          answerMentioned: r.answerMentioned,
-          visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
-          visibilityTransition: r.visibilityTransition,
-          mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
-          mentionTransition: r.mentionTransition,
-        })))
-      }
-      // Fallback: query-level history when no per-provider data
-      if (!entry.providerRuns || Object.keys(entry.providerRuns).length === 0) {
-        map.set(`${entry.query}::`, entry.runs.map(r => ({
-          runId: r.runId,
-          citationState: r.citationState,
-          createdAt: r.createdAt,
-          answerMentioned: r.answerMentioned,
-          visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
-          visibilityTransition: r.visibilityTransition,
-          mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
-          mentionTransition: r.mentionTransition,
-        })))
-      }
-    }
-    return map
-  }, [locationTimeline])
-
-  const filteredEvidence = useMemo(() => {
-    const filtered = locationFilter !== undefined
-      ? locationEvidence.filter(e => (e.location ?? '') === locationFilter)
-      : compareLocations ? locationEvidence : visibilityEvidence
-    if (!locationRunHistoryMap) return filtered
-    return filtered.map(item => {
-      const history = locationRunHistoryMap.get(`${item.query}::${item.provider}`)
-        ?? locationRunHistoryMap.get(`${item.query}::`)
-      return history ? { ...item, runHistory: history } : item
-    })
-  }, [visibilityEvidence, locationEvidence, compareLocations, locationFilter, locationRunHistoryMap])
+  // The dashboard already scopes each history to its engine and location.
+  // Filtering those rows keeps the answer and timeline on the same refresh.
+  const filteredEvidence = useMemo(() => locationFilter !== undefined
+    ? locationEvidence.filter(row => (row.location ?? '') === locationFilter)
+    : compareLocations ? locationEvidence : visibilityEvidence,
+  [visibilityEvidence, locationEvidence, compareLocations, locationFilter])
 
   // `if (!model)` branch removed — the wrapper guarantees `model` is set
   // by the time we render `ProjectPageContent`. The wrapper also owns the
@@ -1938,10 +1935,11 @@ function ProjectPageContent({
   // resolved but neither matched the URL's identifier).
 
   async function handleTriggerRun() {
-    if (runPreview.isError || runPreview.isFetching || runPreview.data?.canStart !== true || sweepConfirmationProject !== projectName || !canWrite || !showVisibilityChecks || managedSweeps || triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady) return
+    const preview = runPreview.data
+    if (!preview || !confirmationAllowed || !sweepPreviewAllowsStart(preview.canStart, runPreview.isFetching, runPreview.isError)) return
     try {
       await triggerRunMutation.mutateAsync({
-        opts: { previewToken: runPreview.data.previewToken },
+        opts: { previewToken: preview.previewToken },
         projectName,
         projectLabel,
         sourceAction: 'project-run',
@@ -2424,7 +2422,7 @@ function ProjectPageContent({
             onOpenChange={open => setSweepConfirmationProject(open ? projectName : null)}
             onConfirm={asyncHandler(handleTriggerRun)}
             onClosed={() => sweepOpener.current?.focus()}
-            disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady}
+            disabled={!confirmationAllowed}
             leftOut={sweepLeavesOut}
             preview={runPreview.data}
             previewPending={runPreview.isFetching}

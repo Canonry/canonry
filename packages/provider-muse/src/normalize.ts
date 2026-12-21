@@ -9,6 +9,7 @@ import {
   normalizeServedModel,
   registrableDomain,
   retryAfterDelayMs,
+  uncachedInputTokens,
   usageCount,
   withRetry,
   type GroundingSource,
@@ -179,7 +180,7 @@ function extractUsage(rawResponse: Record<string, unknown>): ProviderUsage | und
   const cachedInputTokens = usageCount(asRecord(usage.input_tokens_details)?.cached_tokens)
   const output = Array.isArray(rawResponse.output) ? rawResponse.output : []
   return {
-    inputTokens: Math.max(0, inputTokens - cachedInputTokens),
+    inputTokens: uncachedInputTokens(inputTokens, cachedInputTokens),
     cachedInputTokens,
     cacheWriteTokens: 0,
     outputTokens: usageCount(usage.output_tokens),
@@ -286,11 +287,6 @@ function parseResponse(rawResponse: Record<string, unknown>): MuseNormalizedResu
   }
 
   const answerText = messageTexts.join('\n\n')
-  let retrievalStatus: RetrievalStatus = 'unknown'
-  if (answerText) {
-    if (completedSearch) retrievalStatus = 'used'
-    else if (!failedSearch) retrievalStatus = 'not-used'
-  }
   return {
     provider: 'muse',
     answerText,
@@ -298,8 +294,14 @@ function parseResponse(rawResponse: Record<string, unknown>): MuseNormalizedResu
     groundingSources,
     searchQueries: [...searchQueries],
     retrievedSources: retrievalReported ? retrievedSources : null,
-    retrievalStatus,
+    retrievalStatus: museRetrieval(answerText.length > 0, completedSearch, failedSearch),
   }
+}
+
+function museRetrieval(answered: boolean, completedSearch: boolean, failedSearch: boolean): RetrievalStatus {
+  if (!answered) return 'unknown'
+  if (completedSearch) return 'used'
+  return failedSearch ? 'unknown' : 'not-used'
 }
 
 /**

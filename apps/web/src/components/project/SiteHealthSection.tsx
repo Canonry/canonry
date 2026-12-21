@@ -1500,13 +1500,6 @@ function ScanPhaseBar({ phase, pagesChecked }: {
   )
 }
 
-function shouldPollSiteAuditProgress(phase: SiteAuditProgressSnapshot['phase'] | undefined): boolean {
-  return phase !== 'completed'
-    && phase !== 'partial'
-    && phase !== 'failed'
-    && phase !== 'cancelled'
-}
-
 function isActiveSiteAuditPhase(phase: SiteAuditProgressSnapshot['phase'] | undefined): boolean {
   return phase === 'queued'
     || phase === 'discovering'
@@ -1519,6 +1512,16 @@ function isTerminalSiteAuditPhase(phase: SiteAuditProgressSnapshot['phase'] | un
     || phase === 'partial'
     || phase === 'failed'
     || phase === 'cancelled'
+}
+
+function deferScanEvidence(input: {
+  unpublished: boolean
+  active: boolean
+  pending: boolean
+  needsAuthority: boolean
+  failedRead: boolean
+}): boolean {
+  return input.unpublished || input.active || input.pending || (input.needsAuthority && input.failedRead)
 }
 
 function queryErrorCode(error: unknown): string | null {
@@ -1849,7 +1852,7 @@ export function SiteHealthSection({
       path: { name: projectName, runId: exactProgressRunId ?? '' },
     }),
     enabled: Boolean(exactProgressRunId),
-    refetchInterval: (query) => queryErrorCode(query.state.error) !== 'NOT_FOUND' && shouldPollSiteAuditProgress(query.state.data?.phase) ? 3_000 : false,
+    refetchInterval: (query) => queryErrorCode(query.state.error) !== 'NOT_FOUND' && !isTerminalSiteAuditPhase(query.state.data?.phase) ? 3_000 : false,
     // react-query suspends interval refetches while the window is unfocused or
     // occluded. A scan runs for minutes, so the operator often looks away;
     // without this the counters freeze on whatever they read at mount.
@@ -1866,13 +1869,15 @@ export function SiteHealthSection({
   const activeRunWithoutPublishedMap = exactProgressTerminal ? null : activeRequestedRun
   const exactProgressPending = Boolean(exactProgressRunId && activeProgressQuery.isPending)
   const exactProgressNeedsAuthority = Boolean(isInitialRunSelection && !requestedAuditRun)
-  const exactProgressUnavailable = missingPin || Boolean(exactProgressNeedsAuthority && activeProgressQuery.isError && !activeProgressQuery.data)
-  const deferTerminalEvidence = Boolean(
-    activeRunWithoutPublishedMap
-    || exactProgressActive
-    || exactProgressPending
-    || exactProgressUnavailable,
-  )
+  const exactProgressFailedRead = activeProgressQuery.isError && !activeProgressQuery.data
+  const exactProgressUnavailable = missingPin || (exactProgressNeedsAuthority && exactProgressFailedRead)
+  const deferTerminalEvidence = missingPin || deferScanEvidence({
+    unpublished: Boolean(activeRunWithoutPublishedMap),
+    active: exactProgressActive,
+    pending: exactProgressPending,
+    needsAuthority: exactProgressNeedsAuthority,
+    failedRead: exactProgressFailedRead,
+  })
   const recoveryPhase = activeProgressQuery.data?.phase === 'failed' || activeProgressQuery.data?.phase === 'cancelled'
     ? activeProgressQuery.data.phase
     : unsuccessfulStatus

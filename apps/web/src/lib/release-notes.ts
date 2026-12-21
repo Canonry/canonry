@@ -53,6 +53,19 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     }],
   },
   {
+    version: '7.201.0',
+    highlights: ({ whatsNewOnly }) => [
+      {
+        title: 'Portfolio figures from finished checks only',
+        text: 'Advanced portfolio overview, health and history figures now leave out a check that is still running or stopped early, so a partial check no longer lowers them.',
+      },
+      ...(whatsNewOnly ? [] : [{
+        title: 'Whole numbers for limits and counts',
+        text: 'The CLI and API now refuse a value such as 2.5, 2.0 or 10abc for a limit, page size or count instead of rounding or cutting it. Pass a whole number.',
+      }]),
+    ],
+  },
+  {
     version: '7.200.0',
     highlights: ({ canWrite }) => [
       ...(canWrite ? [{

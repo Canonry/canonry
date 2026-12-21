@@ -3,7 +3,7 @@ import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, conflict, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, conflict, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -16,7 +16,7 @@ import { buildAiReferralDailySeries, normalizeAiTrafficClass, pickWinningAttribu
 import { groupAiEngines, groupSocialPlatforms, paidSocialSummary, socialPlatformDailySeries } from './ga-referral-groups.js'
 import { loadSocialPlatformPerformance } from './ga-social-platform-performance.js'
 import { type Ga4Project, clearGaDataOnPropertyChange, clearGaPropertyData, resolveCurrentGa4PropertyId, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
-import { planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
+import { GA_PAGED_DEFINITION, planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
 import { keptGaWindows, settleGaWindows } from './ga-sync-windows.js'
 import { persistSearchLandingFailure, persistSearchLandingSnapshot, searchLandingWindowsToFetch } from './ga-search-landing-pages.js'
 import {
@@ -1213,7 +1213,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       }
       const keptWindows = keptGaWindows(WINDOW_KEYS, failedWindows)
       const requested = { startDate: summary.periodStart, endDate: summary.periodEnd }
-      const definition = JSON.stringify(['v1', reportTimeZone ?? 'UTC'])
+      const definition = JSON.stringify([GA_PAGED_DEFINITION, reportTimeZone ?? 'UTC'])
       const planInput = { projectId: project.id, propertyId, requested, definition }
       const trafficPlan = planGaSyncCoverage(app.db, { ...planInput, component: 'traffic' }, startedAt)
       const aiPlan = planGaSyncCoverage(app.db, { ...planInput, component: 'ai' }, startedAt)
@@ -1224,7 +1224,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const longestWindow = windowMetrics.find(metric => metric.windowKey === longestWindowKey)
         ?? gaOverviewComparisonRanges(longestWindowKey, windowsRequestedAt, reportTimeZone ?? 'UTC')
       const dailyPlan = planGaSyncCoverage(app.db, {
-        ...planInput, component: 'daily',
+        ...planInput, component: 'daily', definition: JSON.stringify(['v1', reportTimeZone ?? 'UTC']),
         requested: { startDate: longestWindow.previous.startDate, endDate: shiftIsoCalendarDate(longestWindow.current.endDate, 1) },
       }, startedAt)
       const acquisitionPlan = planGaSyncCoverage(app.db, {
@@ -1743,7 +1743,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const project = resolveProject(app.db, request.params.name)
     requireGa4Connection(opts, project.name, project.canonicalDomain)
 
-    const limit = Math.max(1, Math.min(parseInt(request.query.limit ?? '50', 10) || 50, 500))
+    const limit = Math.max(1, Math.min(parseDecimalInteger(request.query.limit) || 50, 500))
     const range = resolveDateRange(request.query, WINDOW_SETS.gaTraffic)
 
     // When filtering by window, prefer the per-window summary row populated by
@@ -1776,19 +1776,21 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
           .get()
       : null
 
-    const projectSummaryRow = app.db
-      .select({
-        periodStart: gaTrafficSummaries.periodStart,
-        periodEnd: gaTrafficSummaries.periodEnd,
-        totalSessions: gaTrafficSummaries.totalSessions,
-        totalOrganicSessions: gaTrafficSummaries.totalOrganicSessions,
-        totalUsers: gaTrafficSummaries.totalUsers,
-      })
-      .from(gaTrafficSummaries)
-      .where(eq(gaTrafficSummaries.projectId, project.id))
-      .get()
+    const projectSummaryRow = range.window === 'all' && !range.explicitDates
+      ? app.db
+          .select({
+            periodStart: gaTrafficSummaries.periodStart,
+            periodEnd: gaTrafficSummaries.periodEnd,
+            totalSessions: gaTrafficSummaries.totalSessions,
+            totalOrganicSessions: gaTrafficSummaries.totalOrganicSessions,
+            totalUsers: gaTrafficSummaries.totalUsers,
+          })
+          .from(gaTrafficSummaries)
+          .where(eq(gaTrafficSummaries.projectId, project.id))
+          .get()
+      : null
 
-    const retainedBounds = [
+    const retainedBounds = projectSummaryRow ? [
       app.db
         .select({ min: sql<string | null>`MIN(${gaTrafficSnapshots.date})`, max: sql<string | null>`MAX(${gaTrafficSnapshots.date})` })
         .from(gaTrafficSnapshots)
@@ -1804,7 +1806,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         .from(gaSocialReferrals)
         .where(eq(gaSocialReferrals.projectId, project.id))
         .get(),
-    ]
+    ] : []
     const retainedDates = retainedBounds.flatMap(bound => [bound?.min, bound?.max]).filter((date): date is string => Boolean(date))
     const projectSummaryCoversAll = Boolean(
       projectSummaryRow?.periodStart
@@ -1833,10 +1835,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // Only an exact rolling-window aggregate can supply an un-dimensioned
     // denominator. `all` (including an omitted window) means full retained
     // history, so the latest sync summary must not silently narrow that read.
-    // Dates alone also resolve to `all`, but they name a calendar range, so
-    // like the window summary above they never take the summary's period.
-    const denominatorRow = windowSummaryRow
-      ?? (range.window === 'all' && !range.explicitDates && projectSummaryCoversAll ? projectSummaryRow : null)
+    const denominatorRow = windowSummaryRow ?? (projectSummaryCoversAll ? projectSummaryRow : null)
     const denominatorPeriod = denominatorRow?.periodStart && denominatorRow.periodEnd
       ? { startDate: denominatorRow.periodStart, endDate: denominatorRow.periodEnd }
       : null

@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { createClient, migrate, projects, runs, schedules, trafficEventReceipts, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, schedules, trafficEventReceipts, trafficSources } from '@canonry/canonry-db'
 import { RunStatuses, SchedulableRunKinds, TrafficSourceStatuses, TrafficSourceTypes } from '@canonry/canonry-contracts'
 import { CloudflareQueueApiError } from '@canonry/canonry-integration-cloudflare-queue'
 import { apiRoutes } from '../src/index.js'
@@ -35,8 +36,7 @@ async function harness(options: {
 } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-cloudflare-queue-'))
   directories.push(directory)
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const credentials = new Map<string, CloudflareTrafficCredentialRecord>()
   const store: CloudflareTrafficCredentialStore = {
     getConnection: projectName => [...credentials.values()].find(record => record.projectName === projectName),

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, onTestFinished, test, vi } from 'vitest'
-import { act, waitFor, renderHook } from '@testing-library/react'
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { waitForState } from './wait-for-state.js'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createElement, type ReactNode } from 'react'
 import { RunKinds, RunStatuses, RunTriggers, type RunDto } from '@canonry/canonry-contracts'
@@ -43,6 +44,7 @@ const metadataProject = {
 }
 
 afterEach(() => {
+  cleanup()
   delete window.__CANONRY_CONFIG__
 })
 
@@ -69,7 +71,7 @@ describe('useDashboardOverview', () => {
     const { result } = renderHook(() => useDashboardOverview(null, { includeSettings: false }), {
       wrapper: ({ children }) => createElement(QueryClientProvider, { client }, children),
     })
-    await waitFor(() => expect(result.current.dashboard?.projects[0]?.project.displayName).toBe('Alpha'))
+    await waitForState(() => expect(result.current.dashboard?.projects[0]?.project.displayName).toBe('Alpha'))
     expect(overviewReads).toBe(1)
 
     currentProject = { ...metadataProject, displayName: 'Alpha renamed', canonicalDomain: 'renamed.example' }
@@ -77,7 +79,7 @@ describe('useDashboardOverview', () => {
       await client.invalidateQueries({ queryKey: getApiV1ProjectsQueryKey({ client: heyClient }) })
     })
 
-    await waitFor(() => expect(result.current.dashboard?.projects[0]?.project.displayName).toBe('Alpha renamed'))
+    await waitForState(() => expect(result.current.dashboard?.projects[0]?.project.displayName).toBe('Alpha renamed'))
     expect(result.current.dashboard?.projects[0]?.project.canonicalDomain).toBe('renamed.example')
     expect(result.current.dashboard?.portfolioOverview.projects[0]?.project.displayName).toBe('Alpha renamed')
     expect(overviewReads).toBe(1)
@@ -117,7 +119,7 @@ describe('useDashboardOverview', () => {
 
     const { result } = renderHook(() => useDashboardOverview(null, { includeSettings: false }), { wrapper })
 
-    await waitFor(() => expect(result.current.dashboard?.portfolioOverview.recentRuns.map(item => [
+    await waitForState(() => expect(result.current.dashboard?.portfolioOverview.recentRuns.map(item => [
       item.id, item.projectName, item.status,
     ])).toEqual([
       ['failed-sweep', 'Alpha', RunStatuses.failed],
@@ -157,18 +159,18 @@ describe('useDashboardOverview', () => {
     onTestFinished(restoreFetch)
 
     const { result } = renderHook(() => useDashboardOverview(null, { includeSettings: false }), { wrapper })
-    await waitFor(() => expect(result.current.dashboard?.portfolioOverview.recentRuns.map(item => item.id)).toEqual(['saved-audit']))
+    await waitForState(() => expect(result.current.dashboard?.portfolioOverview.recentRuns.map(item => item.id)).toEqual(['saved-audit']))
 
     failActivity = true
     await result.current.refetch()
-    await waitFor(() => expect(result.current.activityError).toBe(true))
+    await waitForState(() => expect(result.current.activityError).toBe(true))
     expect(result.current.isError).toBe(false)
     expect(result.current.dashboard?.projects[0]?.visibilitySweeps.map(item => item.id)).toEqual(['saved-sweep'])
 
     failActivity = false
     audit.id = 'refreshed-audit'
     await result.current.refetch()
-    await waitFor(() => {
+    await waitForState(() => {
       expect(result.current.activityError).toBe(false)
       expect(result.current.dashboard?.portfolioOverview.recentRuns.map(item => item.id)).toEqual(['refreshed-audit'])
     })
@@ -180,8 +182,10 @@ describe('useDashboardOverview', () => {
     const onError = (event: ErrorEvent) => { errors.push(event.error) }
     window.addEventListener('error', onError)
     onTestFinished(() => window.removeEventListener('error', onError))
+    const paths: string[] = []
     let activityReads = 0
     const restoreFetch = mockFetch((path) => {
+      paths.push(path)
       const url = new URL(path, 'http://localhost')
       if (/\/projects\/[^/]+\/overview-summary$/.test(url.pathname)) return jsonResponse(null)
       if (url.pathname === '/api/v1/projects') return jsonResponse([metadataProject])
@@ -196,33 +200,12 @@ describe('useDashboardOverview', () => {
 
     const { result } = renderHook(() => useDashboardOverview(null, { includeSettings: false }), { wrapper })
 
-    await waitFor(() => expect(activityReads).toBe(1))
-    await waitFor(() => expect(result.current.dashboard?.portfolioOverview.recentRuns).toEqual([]))
-    expect(errors).toEqual([])
-  })
-
-  test('can skip the global settings read for embed rendering', async () => {
-    const paths: string[] = []
-    const restoreFetch = mockFetch((path) => {
-      paths.push(path)
-      if (path.startsWith('/api/v1/projects')) return jsonResponse([])
-      if (path.startsWith('/api/v1/runs/attention')) return jsonResponse(emptyActivity)
-      if (path.startsWith('/api/v1/runs')) return jsonResponse([])
-      if (path.startsWith('/api/v1/settings')) return jsonResponse({ error: 'settings should not be fetched' }, 500)
-      return jsonResponse({})
-    })
-    onTestFinished(restoreFetch)
-
-    renderHook(
-      () => useDashboardOverview(null, { includeSettings: false }),
-      { wrapper },
-    )
-
-    await waitFor(() => {
-      expect(paths.some(path => path.startsWith('/api/v1/projects'))).toBe(true)
-      expect(paths.some(path => path.startsWith('/api/v1/runs'))).toBe(true)
-    })
+    await waitForState(() => expect(activityReads).toBe(1))
+    await waitForState(() => expect(result.current.dashboard?.portfolioOverview.recentRuns).toEqual([]))
+    expect(paths.some(path => path.startsWith('/api/v1/projects'))).toBe(true)
+    expect(paths.some(path => path.startsWith('/api/v1/runs'))).toBe(true)
     expect(paths.some(path => path.startsWith('/api/v1/settings'))).toBe(false)
+    expect(errors).toEqual([])
   })
 
   test('does not poll the empty project list while focused setup owns creation', async () => {
@@ -264,11 +247,11 @@ describe('useDashboardOverview', () => {
     })
     onTestFinished(restoreFetch)
     const { result } = renderHook(() => useDashboardOverview(null, { includeSettings: false, setup: {} }), { wrapper })
-    await waitFor(() => expect(result.current.setupFailed).toBe(true))
+    await waitForState(() => expect(result.current.setupFailed).toBe(true))
     expect(result.current.dashboard).toBeNull()
     recovered = true
     await act(async () => { await result.current.refetch() })
-    await waitFor(() => expect(result.current.dashboard?.projects[0]?.competitors.map(row => row.domain)).toEqual(['saved-rival.example']))
+    await waitForState(() => expect(result.current.dashboard?.projects[0]?.competitors.map(row => row.domain)).toEqual(['saved-rival.example']))
   })
 
   test('refreshes run history by project in the metadata dashboard without loading overviews', async () => {
@@ -288,7 +271,7 @@ describe('useDashboardOverview', () => {
       { wrapper },
     )
 
-    await waitFor(() => expect(result.current.dashboard?.projects.map(project => project.project.name)).toEqual(['alpha', 'beta']))
+    await waitForState(() => expect(result.current.dashboard?.projects.map(project => project.project.name)).toEqual(['alpha', 'beta']))
     expect(paths.some(path => /\/overview(?:-summary)?(?:\?|$)/.test(path))).toBe(false)
     expect(paths.filter(path => path.startsWith('/api/v1/runs')).every(path =>
       new URL(path, 'http://localhost').searchParams.get('kind') === RunKinds['answer-visibility'])).toBe(true)
@@ -300,7 +283,7 @@ describe('useDashboardOverview', () => {
     // Runs in one multi-location sweep share a timestamp. Keep their server order.
     sweeps = [first, { ...first, id: 'beta-only', projectId: beta.id }, { ...first, id: 'alpha-east' }]
     await result.current.refetch()
-    await waitFor(() => expect(result.current.dashboard?.projects.map(project => [
+    await waitForState(() => expect(result.current.dashboard?.projects.map(project => [
       project.project.name, project.recentRuns.map(run => run.id),
     ])).toEqual([
       ['alpha', ['alpha-west', 'alpha-east']],
@@ -326,7 +309,7 @@ describe('useDashboardOverview', () => {
     onTestFinished(restoreFetch)
 
     const { result } = renderHook(() => useDashboardOverview(null, { includeSettings: false }), { wrapper })
-    await waitFor(() => expect(result.current.dashboard).not.toBeNull())
+    await waitForState(() => expect(result.current.dashboard).not.toBeNull())
     await result.current.refetch()
     expect(kinds).toEqual([RunKinds['answer-visibility'], RunKinds['answer-visibility']])
   })

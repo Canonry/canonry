@@ -1,30 +1,30 @@
+import * as contracts from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SentimentOutcome } from '@canonry/canonry-contracts'
-import { createClient, dataRepairCompletions, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, dataRepairCompletions, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { repairSentimentMentionIdentityOnStartup } from '../src/startup-sentiment-mention-identity.js'
 import { storeAdvancedRun } from './helpers/advanced-plan.js'
 import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 
 // The repair scores each answer of a chunk after reading the chunk and before
 // writing it. `whileScoring` acts at that moment, as another process can.
-const whileScoring = vi.hoisted(() => ({ answerText: null as string | null, act: null as (() => void) | null }))
-vi.mock('@canonry/canonry-contracts', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
-  return {
-    ...actual,
-    determineAnswerMentioned: (...args: Parameters<typeof actual.determineAnswerMentioned>) => {
-      const act = whileScoring.act
-      if (act && args[0] === whileScoring.answerText) {
-        whileScoring.act = null
-        act()
-      }
-      return actual.determineAnswerMentioned(...args)
-    },
-  }
+const whileScoring = { answerText: null as string | null, act: null as (() => void) | null }
+beforeEach(() => {
+  const score = contracts.determineAnswerMentioned
+  const spy = vi.spyOn(contracts, 'determineAnswerMentioned').mockImplementation((...args) => {
+    const act = whileScoring.act
+    if (act && args[0] === whileScoring.answerText) {
+      whileScoring.act = null
+      act()
+    }
+    return score(...args)
+  })
+  return () => { spy.mockRestore() }
 })
 
 const NOW = '2026-12-01T00:00:00.000Z'
@@ -43,8 +43,7 @@ let backfill: DatabaseClient | undefined
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-startup-repair-'))
   dbPath = path.join(tmpDir, 'canonry.db')
-  db = createClient(dbPath)
-  migrate(db)
+  db = createTestDatabase(dbPath)
   db.insert(projects).values({ id: 'p', name: 'canonry', displayName: 'Canonry', canonicalDomain: 'canonry.ai', ownedDomains: [], country: 'US', language: 'en', providers: ['openai'], createdAt: NOW, updatedAt: NOW }).run()
   db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', createdAt: NOW }).run()
   // Completed at version 1, before the backfill race was repaired.

@@ -3,9 +3,10 @@ import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { filterTrackedSnapshots, groupRunsByCreatedAt, pickGroupRepresentative, projects, querySnapshots, runs, queries, queryBasketVersions, competitors, domainClassifications, type DatabaseClient } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   AI_PROVIDER_INFRA_DOMAINS, categorizeSource, categoryLabel, CitationStates, CitedUrlCaptureStatuses, combineCitationStates, findOwnedUrlPrefix,
   isCitationStateMeasured, readCitationState,
-  classifySurfaceFromCategory, ownedUrlEvidenceByHost, SurfaceClasses, surfaceClassFromCompetitorType, surfaceClassLabel,
+  classifySurfaceFromCategory, ownedUrlEvidenceByHost, ownValue, SurfaceClasses, surfaceClassFromCompetitorType, surfaceClassLabel,
   effectiveDomains, emptyGapAnalysis, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
   RunTriggers, windowCutoff, validationError, notFound, compileBrandAliases, hostMatchesAnyDomain, hostMatchesDomain,
   hostOf, matcherMatchesText, normalizeQueryText, queryClassFilterSchema, sourceBreakdownQuerySchema, answerProseForMentions,
@@ -24,12 +25,12 @@ import { mentionShareCompetitors as mentionShareCompetitorsFor, projectQueryClas
 import { latestSweepRuns, planQueryClassesByRun, pooledRunIds, readCompetitorIdentityChangedAt, readCompetitorSetChangedAt } from './competitor-landscape.js'
 import { assertTopicsSupported, EMPTY_TOPIC_MESSAGE, readQueryTopicMembership, readQueryTopicScope, type QueryTopicScope } from './query-topics.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
-import { compileSnapshotMentionResolver, isScopedRun, notProbeRun, resolveProject } from './helpers.js'
+import { compileSnapshotMentionResolver, isScopedRun, notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { buildModelAttribution, buildServedModelAttribution } from './analytics-model-attribution.js'
 import {
   classifyModelEvidence, classifyServedModelEvidence, modelEvidenceMismatched, type ModelEvidenceValue,
 } from './model-evidence.js'
-import { measurementRunCompleteness } from './measurement-run-completeness.js'
+import { incompleteMeasurementRuns, measurementRunCompleteness, plannedMeasurementRun } from './measurement-run-completeness.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 
@@ -61,10 +62,10 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const window = parseWindow(request.query.window)
     const cutoff = windowCutoff(window)
     const cache = new Map<string, boolean>()
-    function whole(run: Parameters<typeof measuredWhole>[1]) {
+    function whole(run: typeof runs.$inferSelect) {
       // These queries already select the manifest. Simple sweeps have no
       // frozen execution slots, so they need no per-run completeness query.
-      if ('measurementManifest' in run && run.measurementManifest === null) return !isScopedRun(run)
+      if (run.measurementPlanVersionId === null && run.measurementManifest === null) return !isScopedRun(run)
       const known = cache.get(run.id)
       if (known !== undefined) return known
       const complete = measuredWhole(app.db, run)
@@ -231,49 +232,37 @@ export async function analyticsRoutes(app: FastifyInstance) {
       .from(querySnapshots)
       .where(inArray(querySnapshots.runId, runIds))
       .all()
-    // Deleting a query nulls `query_id` on its historical snapshots (post-v58,
-    // see schema.ts), and this route used to drop those rows outright — so
-    // removing a query erased its past from the chart even after the same
-    // question was re-added. With a recorded basket the snapshot's own
-    // `query_text` is enough identity to rejoin: if the text is a member of the
-    // set being measured NOW, its history belongs on the trend, whatever
-    // happened to the row id in between. Orphans whose text is not in the
-    // basket stay out — that query was deliberately dropped from measurement.
-    //
-    // Without a basket there is no membership to test against, so orphans are
-    // dropped exactly as before; the deploy changes nothing until a revision is
-    // recorded.
-    const rawSnapshots = referenceBasket
-      ? loadedSnapshots.filter(s =>
-          s.queryId !== null ||
-          (s.queryText !== null && referenceBasket.has(normalizeQueryText(s.queryText))),
-        )
-      : filterTrackedSnapshots(loadedSnapshots)
+
+    // Both sides of a model change must describe the same query population.
+    // Deleting a query nulls query_id. Its old answers rejoin by normalized
+    // text only when the current recorded basket contains that query again.
+    function snapshotScope({ queryId, queryText }: Pick<typeof querySnapshots.$inferSelect, 'queryId' | 'queryText'>) {
+      const trackedText = queryId ? queryTextById.get(queryId) : undefined
+      const basketKey = normalizeQueryText(queryText ?? trackedText ?? '') || queryId || ''
+      if (queryId === null && (queryText === null || !referenceBasket?.has(basketKey))) return null
+      const classification = classifyQuery ? classifyQuery(trackedText ?? queryText) : null
+      if (queryClass !== 'all' && classification !== queryClass) return null
+      if (topicScope && !(queryId !== null ? topicScope.queryIds.has(queryId) : topicScope.hasKey(basketKey))) return null
+      return { queryClass: classification, basketKey }
+    }
 
     // Resolve answerMentioned for each snapshot (handles null/legacy data)
     const mentionResolver = compileSnapshotMentionResolver(project)
     const runCreatedAt = new Map(projectRuns.map(run => [run.id, run.createdAt]))
     const runBasketRevision = new Map(projectRuns.map(run => [run.id, run.queryBasketRevision ?? null]))
-    const allSnapshots = rawSnapshots.map(s => ({
-      ...s,
-      // An answer whose engine returns no sources reads `not-measured`, stored
-      // as such or (an older row) as `not-cited` beside retrieval `not-applicable`.
-      citationState: readCitationState(s),
-      runCreatedAt: runCreatedAt.get(s.runId)!,
-      resolvedMentioned: mentionResolver.mentioned(s),
-      queryClass: classifyQuery
-        ? classifyQuery((s.queryId ? queryTextById.get(s.queryId) : undefined) ?? s.queryText ?? null)
-        : null,
-      // Falls back to the id if no text resolves, so two distinct queries can
-      // never collapse into one member on an empty key. (An orphan only gets
-      // this far when its text matched the basket, so its key is never empty.)
-      basketKey:
-        normalizeQueryText(s.queryText ?? (s.queryId ? queryTextById.get(s.queryId) ?? '' : '')) ||
-        s.queryId || '',
-      runBasketRevision: runBasketRevision.get(s.runId) ?? null,
-    }))
-      .filter(s => queryClass === 'all' || s.queryClass === queryClass)
-      .filter(s => !topicScope || (s.queryId !== null ? topicScope.queryIds.has(s.queryId) : topicScope.hasKey(s.basketKey)))
+    const allSnapshots = loadedSnapshots.flatMap(s => {
+      const scope = snapshotScope(s)
+      if (!scope) return []
+      return [{
+        ...s,
+        ...scope,
+        // Engines with no sources include legacy rows stored as not-cited.
+        citationState: readCitationState(s),
+        runCreatedAt: runCreatedAt.get(s.runId)!,
+        resolvedMentioned: mentionResolver.mentioned(s),
+        runBasketRevision: runBasketRevision.get(s.runId) ?? null,
+      }]
+    })
     const mentionShareCompetitors = mentionShareCompetitorsFor(
       app.db
         .select(competitorIdentityColumns)
@@ -287,7 +276,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     const overall = computeProviderMetric(allSnapshots)
 
     // Per-provider metrics
-    const byProvider: Record<string, ProviderMetric> = {}
+    const byProvider = Object.create(null) as Record<string, ProviderMetric>
     const providers = new Set(allSnapshots.map(s => s.provider))
     for (const p of providers) {
       byProvider[p] = computeProviderMetric(allSnapshots.filter(s => s.provider === p))
@@ -315,17 +304,16 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // and an anchor-derived transition is reported with the anchor's own
     // observation time so a consumer dates it to the range between the two
     // sweeps instead of claiming it happened inside the window.
-    const anchors: Record<string, ModelEvidenceState> = {}
-    const anchorObservedAt: Record<string, string> = {}
+    const anchors = Object.create(null) as Record<string, ModelEvidenceState>
+    const anchorObservedAt = Object.create(null) as Record<string, string>
     const anchorUnavailable = new Set<string>()
     // The served series anchors independently: a pre-window sweep can observe a
     // provider while carrying no served id at all (it predates capture), and
     // that is an absent observation, not an anchor.
-    const servedAnchors: Record<string, ModelEvidenceState> = {}
-    const servedAnchorObservedAt: Record<string, string> = {}
+    const servedAnchors = Object.create(null) as Record<string, ModelEvidenceState>
+    const servedAnchorObservedAt = Object.create(null) as Record<string, string>
     const servedAnchorUnavailable = new Set<string>()
-    const windowProviders = new Set(allSnapshots.map(snapshot => snapshot.provider))
-    if (cutoff && windowProviders.size > 0) {
+    if (cutoff && providers.size > 0) {
       // Narrow to this project's runs FIRST (`idx_runs_project`), then read
       // snapshots by run id (`idx_snapshots_run`). Selecting snapshots by
       // provider instead makes SQLite scan the whole `idx_snapshots_provider_model`
@@ -338,6 +326,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
         eq(runs.kind, RunKinds['answer-visibility']),
         inArray(runs.status, [RunStatuses.completed, RunStatuses.partial]),
         notProbeRun(),
+        notScopedRun(),
         lt(runs.createdAt, cutoff),
       )
       // Walk pre-window logical sweeps newest-first and stop as soon as every
@@ -362,20 +351,20 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
       if (anchorSweepTimes.length > 0) {
         const anchorRuns = app.db
-          .select({ id: runs.id, createdAt: runs.createdAt })
+          .select({ id: runs.id, createdAt: runs.createdAt, planned: plannedMeasurementRun })
           .from(runs)
           .where(and(anchorRunPredicate, gte(runs.createdAt, anchorSweepTimes[anchorSweepTimes.length - 1]!)))
           .all()
         // Same-timestamp `--all-locations` runs collapse into one logical sweep.
-        const runIdsBySweep = new Map<string, string[]>()
+        const runsBySweep = new Map<string, typeof anchorRuns>()
         for (const run of anchorRuns) {
-          const ids = runIdsBySweep.get(run.createdAt) ?? []
-          ids.push(run.id)
-          runIdsBySweep.set(run.createdAt, ids)
+          const group = runsBySweep.get(run.createdAt) ?? []
+          group.push(run)
+          runsBySweep.set(run.createdAt, group)
         }
 
-        const pending = new Set(windowProviders)
-        const servedPending = new Set(windowProviders)
+        const pending = new Set(providers)
+        const servedPending = new Set(providers)
         // The served anchor rides the sweeps the configured search already
         // visits — it never extends the scan. Widening the walk until every
         // provider has a SERVED anchor would make each request read all
@@ -386,21 +375,26 @@ export async function analyticsRoutes(app: FastifyInstance) {
         for (const observedAt of anchorSweepTimes) {
           if (pending.size === 0) break
           visitedSweeps += 1
-          const runIds = runIdsBySweep.get(observedAt)
-          if (!runIds || runIds.length === 0) continue
+          const group = runsBySweep.get(observedAt) ?? []
+          // Check frozen slots only for sweeps the search actually visits.
+          const incomplete = incompleteMeasurementRuns(app.db, group.filter(run => run.planned).map(run => run.id))
+          const runIds = group.filter(run => !incomplete.has(run.id)).map(run => run.id)
+          if (!runIds.length) continue
 
           const modelsByProvider = new Map<string, ModelEvidenceValue[]>()
           const servedByProvider = new Map<string, string[]>()
-          for (const snapshot of filterTrackedSnapshots(app.db
+          for (const snapshot of app.db
             .select({
               queryId: querySnapshots.queryId,
+              queryText: querySnapshots.queryText,
               provider: querySnapshots.provider,
               model: querySnapshots.model,
               servedModel: querySnapshots.servedModel,
             })
             .from(querySnapshots)
             .where(inArray(querySnapshots.runId, runIds))
-            .all())) {
+            .all()) {
+            if (!snapshotScope(snapshot)) continue
             if (pending.has(snapshot.provider)) {
               const models = modelsByProvider.get(snapshot.provider) ?? []
               models.push(snapshot.model)
@@ -474,14 +468,12 @@ export async function analyticsRoutes(app: FastifyInstance) {
       bucketStartFor: observedAt => bucketStartDateFor(observedAt, earliest, bucketSize),
     })
 
-    // Where both series have a known latest state and they name different
-    // top-level models, the provider substituted something else for what the
-    // project configured. A dated snapshot of the configured model is
-    // agreement and never lands here.
-    const modelServiceMismatch: Record<string, ModelServiceMismatch> = {}
+    // A provider can stop reporting served IDs. Compare only the same sweep,
+    // since a later configuration may have changed in the meantime.
+    const modelServiceMismatch = Object.create(null) as Record<string, ModelServiceMismatch>
     for (const [provider, served] of Object.entries(servedModelAttribution)) {
-      const configured = modelAttribution[provider]?.latestObservation
-      if (!configured) continue
+      const configured = ownValue(modelAttribution, provider)?.latestObservation
+      if (!configured || configured.observedAt !== served.latestObservation.observedAt) continue
       if (!modelEvidenceMismatched(configured.state, served.latestObservation.state)) continue
       modelServiceMismatch[provider] = {
         observedAt: served.latestObservation.observedAt,
@@ -506,7 +498,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // with "the period" would caveat a project for a change to an id it had
     // already stopped running, and stay silent for the mirror case — a project
     // is only affected by a change that happened while it was on that id.
-    const modelPointerChanges: Record<string, ModelPointerChangeDisclosure> = {}
+    const modelPointerChanges = Object.create(null) as Record<string, ModelPointerChangeDisclosure>
     interface PointerScope { exposures: Map<string, ModelExposureWindow>; start: string; end: string }
     const pointerScopeByProvider = new Map<string, PointerScope>()
     for (const snapshot of allSnapshots) {
@@ -839,8 +831,8 @@ export async function analyticsRoutes(app: FastifyInstance) {
   function sources({ project, filters: options, window, cutoff, whole, windowRuns: readWindowRuns }: Selection): SourceBreakdownDto {
     let limit: number | null = null
     if (options.limit !== undefined) {
-      const n = Number(options.limit)
-      if (!Number.isInteger(n) || n <= 0) throw validationError('"limit" must be a positive integer')
+      const n = parseDecimalInteger(options.limit)
+      if (n === null || n <= 0) throw validationError('"limit" must be a positive integer')
       limit = n
     }
 
@@ -1122,7 +1114,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     const answerTotal = snapshots.length - citationNotMeasuredAnswers
     const ranked = buildRankedList(overallDomains, limit, offset, answerTotal, answersWithSources, overallCategoryAnswers)
-    const byProvider: Record<string, RankedSourceList> = {}
+    const byProvider = Object.create(null) as Record<string, RankedSourceList>
     for (const [provider, domains] of providerDomains) {
       const answers = answersByProvider.get(provider)!
       byProvider[provider] = buildRankedList(
@@ -1140,7 +1132,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
 
     let byQuery: Record<string, SourceCategoryCount[]> | undefined
     if (includeByQuery) {
-      byQuery = {}
+      byQuery = Object.create(null) as Record<string, SourceCategoryCount[]>
       for (const [query, counts] of queryCounts) byQuery[query] = buildCategoryCounts(counts)
     }
 
@@ -1267,12 +1259,13 @@ function computeProviderMetric(snapshots: SnapshotLike[]): ProviderMetric {
   const cited = snapshots.filter(s => s.citationState === CitationStates.cited).length
   const citationNotMeasured = snapshots.filter(s => !isCitationStateMeasured(s.citationState)).length
   const mentionedCount = snapshots.filter(s => s.resolvedMentioned).length
+  const citedTotal = rateBase('citationRate', total, citationNotMeasured)
   return {
-    citationRate: citationRateOf(cited, total, citationNotMeasured),
+    citationRate: citationRateOf(cited, total, citedTotal),
     cited,
     total,
     citationNotMeasured,
-    citedTotal: total - citationNotMeasured,
+    citedTotal,
     mentionRate: total > 0 ? Math.round((mentionedCount / total) * 10000) / 10000 : 0,
     mentionedCount,
   }
@@ -1283,15 +1276,14 @@ function computeProviderMetric(snapshots: SnapshotLike[]): ProviderMetric {
  * returns no sources are outside the base: with only those the rate is null
  * (not measured), never 0. With no answers at all it stays 0, as before.
  */
-function citationRateOf(cited: number, total: number, citationNotMeasured: number): number | null {
-  const base = total - citationNotMeasured
+function citationRateOf(cited: number, total: number, base: number): number | null {
   if (base > 0) return Math.round((cited / base) * 10000) / 10000
   return total === 0 ? 0 : null
 }
 
-/** A bucket's citation base: its answers whose sources were checked. */
-function citationBase(bucket: Pick<TimeBucket, 'total' | 'citationNotMeasured'>): number {
-  return bucket.total - bucket.citationNotMeasured
+/** Mentions count every answer. Only citations exclude answers without checked sources. */
+function rateBase(rateKey: 'citationRate' | 'mentionRate', total: number, citationNotMeasured: number): number {
+  return rateKey === 'citationRate' ? total - citationNotMeasured : total
 }
 
 function computeBuckets(
@@ -1365,8 +1357,8 @@ function computeBuckets(
       // dashboard can plot a line per provider over time. Reusing
       // computeProviderMetric inherits the wire rounding and probe exclusion,
       // so a provider line can never drift from the bucket overall.
-      const byProvider: Record<string, ProviderMetric> = {}
-      const modelEvidenceByProvider: TimeBucket['modelEvidenceByProvider'] = {}
+      const byProvider = Object.create(null) as Record<string, ProviderMetric>
+      const modelEvidenceByProvider = Object.create(null) as TimeBucket['modelEvidenceByProvider']
       for (const provider of new Set(usable.map(s => s.provider))) {
         const providerSnapshots = usable.filter(s => s.provider === provider)
         byProvider[provider] = computeProviderMetric(providerSnapshots)
@@ -1491,13 +1483,13 @@ export function pooledRate(buckets: TimeBucket[], rateKey: 'citationRate' | 'men
   let denominator = 0
   for (const bucket of buckets) {
     numerator += rateKey === 'citationRate' ? bucket.cited : bucket.mentionedCount
-    denominator += rateKey === 'citationRate' ? citationBase(bucket) : bucket.total
+    denominator += rateBase(rateKey, bucket.total, bucket.citationNotMeasured)
   }
   return denominator > 0 ? numerator / denominator : 0
 }
 
 function windowRateChange(rates: readonly number[]): WindowRateChange | null {
-  const first = rates[0]
+  const first = rates.at(0)
   const latest = rates.at(-1)
   if (rates.length < 2 || first === undefined || latest === undefined) return null
   return { first, latest, delta: roundRatio(latest - first, RatioUnits.fraction) }
@@ -1525,7 +1517,7 @@ export function computeWindowChange(buckets: readonly TimeBucket[]): WindowChang
 export function computeTrend(buckets: TimeBucket[], rateKey: 'citationRate' | 'mentionRate'): TrendDirection {
   // Only buckets that measured this signal: a bucket whose answers all lack
   // sources says nothing about the citation trend.
-  const nonEmpty = buckets.filter(b => (rateKey === 'citationRate' ? citationBase(b) : b.total) > 0)
+  const nonEmpty = buckets.filter(b => rateBase(rateKey, b.total, b.citationNotMeasured) > 0)
   if (nonEmpty.length < 2) return 'stable'
 
   const mid = Math.floor(nonEmpty.length / 2)

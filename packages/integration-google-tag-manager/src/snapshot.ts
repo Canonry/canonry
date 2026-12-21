@@ -186,11 +186,23 @@ export function buildWorkspaceSnapshot(
 }
 
 function fingerprintMatches(
-  live: GtmSnapshotEntity | undefined,
-  draft: GtmSnapshotEntity | undefined,
+  live: string | null | undefined,
+  draft: string | null | undefined,
 ): boolean | null {
-  if (!live?.fingerprint || !draft?.fingerprint) return null
-  return live.fingerprint === draft.fingerprint
+  if (!live || !draft) return null
+  return live === draft
+}
+
+function entityChangeStatus(live: boolean, draft: boolean, contentMatches: boolean): GtmEntityChange['status'] {
+  if (!live) return 'added'
+  if (!draft) return 'removed'
+  return contentMatches ? 'unchanged' : 'changed'
+}
+
+function comparisonState(conflicts: number, pending: number, changed: boolean): GtmContainerComparison['state'] {
+  if (conflicts > 0) return 'conflicted'
+  if (pending > 0 || changed) return 'unpublished-changes'
+  return 'in-sync'
 }
 
 export function compareContainerSnapshots(
@@ -220,13 +232,7 @@ export function compareContainerSnapshots(
     const contentMatches = Boolean(
       liveEntity && draftEntity && liveEntity.contentChecksum === draftEntity.contentChecksum,
     )
-    const status = !liveEntity
-      ? 'added'
-      : !draftEntity
-        ? 'removed'
-        : contentMatches
-          ? 'unchanged'
-          : 'changed'
+    const status = entityChangeStatus(Boolean(liveEntity), Boolean(draftEntity), contentMatches)
 
     const entity = draftEntity ?? liveEntity
     if (!entity) throw new Error('Entity comparison invariant failed')
@@ -236,7 +242,7 @@ export function compareContainerSnapshots(
       name: entity.name,
       status,
       contentMatches,
-      providerFingerprintMatches: fingerprintMatches(liveEntity, draftEntity),
+      providerFingerprintMatches: fingerprintMatches(liveEntity?.fingerprint, draftEntity?.fingerprint),
       live: liveEntity ?? null,
       draft: draftEntity ?? null,
     }
@@ -245,15 +251,17 @@ export function compareContainerSnapshots(
   const workspaceStatus = draft.raw.workspaceStatus ?? {}
   const workspaceChanges = workspaceStatus.workspaceChange ?? []
   const mergeConflicts = workspaceStatus.mergeConflict ?? []
-  const hasConflicts = mergeConflicts.length > 0
-  const hasUnpublishedChanges = hasConflicts || workspaceChanges.length > 0 ||
-    changes.some((change) => change.status !== 'unchanged')
+  const state = comparisonState(
+    mergeConflicts.length,
+    workspaceChanges.length,
+    changes.some((change) => change.status !== 'unchanged'),
+  )
 
   return {
     schemaVersion: GTM_COMPARISON_SCHEMA_VERSION,
-    state: hasConflicts ? 'conflicted' : hasUnpublishedChanges ? 'unpublished-changes' : 'in-sync',
-    hasUnpublishedChanges,
-    hasConflicts,
+    state,
+    hasUnpublishedChanges: state !== 'in-sync',
+    hasConflicts: state === 'conflicted',
     liveChecksum: live.checksum,
     draftChecksum: draft.checksum,
     changes,

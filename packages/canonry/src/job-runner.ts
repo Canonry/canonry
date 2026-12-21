@@ -7,7 +7,7 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } fr
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { recordSentimentCompletion, parseJsonColumn, providerBatches, providerBatchRequests, runFills, runs, queries, competitors, projects, querySnapshots, siteCrawlAttempts, usageCounters } from '@canonry/canonry-db'
 import type { PricingTier, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchResultLine, ProviderBatchStatus, ProviderBatchSubmitResult, ProviderDispatchMode, ProviderErrorCode, ProviderName, LocationContext, MeasurementRunManifestV1, RawQueryResult, RunCompletionOrigin, RunFillStatus, RunProviderErrorDto, RunStatus, TrackedQueryRequest } from '@canonry/canonry-contracts'
-import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
+import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RunFillStatuses, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, ownValue, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
 import { CITED_URL_CAPTURE_VERSION, ONBOARDING_FLOW_VERSION, RunKinds, RunStatuses, RunTriggers, competitorIdentityAliases, competitorLabelFromDomain, computeCompetitorOverlap, extractRecommendedCompetitors, type CompetitorIdentityInput, bucketOnboardingCount, buildSimpleMeasurementDefinition, classifyProviderErrorMessage, mostActionableProviderErrorCode, withSkippedProviders, buildProviderRunError, buildRunErrorFromMessages, determineAnswerMentioned, isSearchLocationIgnored, isBrowserProvider, normalizeMeasurementExecutionQueryText, parseMeasurementRunManifestV1, providerSupportsLocationContext, serializeRunError, describeError } from '@canonry/canonry-contracts'
 import { answerIdentityChanged, answerIdentityFrom, backfillProjectAnswerMentions, captureSimpleMeasurementDefinition, createRunCompetitorResolver, measurementRunSlotState, measurementSlotKey, newerFullSweep, readAnswerIdentity, readMarketCompetitorNames, type AnswerIdentityFingerprint, type RunCompetitors } from '@canonry/canonry-api-routes'
 import type { ProviderRegistry, RegisteredProvider } from './provider-registry.js'
@@ -40,7 +40,7 @@ export async function runWithConcurrency<T>(
   const cap = Math.max(1, Math.min(limit, items.length))
   let cursor = 0
   const next = async (): Promise<void> => {
-    while (true) {
+    for (;;) {
       const idx = cursor++
       if (idx >= items.length) return
       await worker(items[idx]!)
@@ -306,6 +306,10 @@ function tallyBatchLedger(db: DatabaseClient, batchId: string): BatchLedgerTally
   }
 }
 
+function releasableBatchQuota(unbilled: number, reserved: number, released: number): number {
+  return Math.max(0, Math.min(unbilled, reserved) - released)
+}
+
 /**
  * Give back the reservation of a batch's unbilled lines: never more than the
  * row reserved, and never what was already given back. Returns the count
@@ -317,7 +321,7 @@ function releaseUnbilledBatchQuota(
   batch: Pick<typeof providerBatches.$inferSelect, 'quotaScope' | 'quotaPeriod' | 'quotaReserved' | 'quotaReleased'>,
   unbilled: number,
 ): number {
-  const released = Math.max(0, Math.min(unbilled, batch.quotaReserved) - batch.quotaReleased)
+  const released = releasableBatchQuota(unbilled, batch.quotaReserved, batch.quotaReleased)
   releaseDailyQueryQuota(db, { scope: batch.quotaScope, period: batch.quotaPeriod, count: released })
   return released
 }
@@ -343,6 +347,13 @@ const LEDGER_INSERT_ROWS = 1_000
 /** `{"requests":[` and `]}`: what one submission adds around its lines. */
 const BATCH_ENVELOPE_BYTES = 15
 
+/** A fresh submission drops the comma that an appended line would need. */
+function batchPlacement(count: number, bytes: number, lineBytes: number, maxRequests: number, maxBytes: number): 'sync' | 'split' | 'append' {
+  if (BATCH_ENVELOPE_BYTES + lineBytes > maxBytes) return 'sync'
+  if (count > 0 && (count >= maxRequests || bytes + lineBytes + 1 > maxBytes)) return 'split'
+  return 'append'
+}
+
 /**
  * Split one model's lines into submissions no larger than the request and
  * byte limits. A line too large for any submission cannot be batched at all;
@@ -354,13 +365,12 @@ function chunkBatchLines(lines: readonly BatchLine[], maxRequests: number, maxBy
   let current: BatchLine[] = []
   let currentBytes = BATCH_ENVELOPE_BYTES
   for (const line of lines) {
-    if (BATCH_ENVELOPE_BYTES + line.bytes > maxBytes) {
+    const placement = batchPlacement(current.length, currentBytes, line.bytes, maxRequests, maxBytes)
+    if (placement === 'sync') {
       oversized.push(line)
       continue
     }
-    // Lines after the first are joined by a comma.
-    const added = line.bytes + (current.length > 0 ? 1 : 0)
-    if (current.length > 0 && (current.length >= maxRequests || currentBytes + added > maxBytes)) {
+    if (placement === 'split') {
       chunks.push(current)
       current = []
       currentBytes = BATCH_ENVELOPE_BYTES
@@ -401,7 +411,18 @@ type SkippedProviders = Readonly<Record<string, ProviderAccountStreak>>
  * count) is not a failure of its own; its skip says why instead.
  */
 function calledProviderErrors(providerErrors: ReadonlyMap<ProviderName, string>, skipped: SkippedProviders): Map<ProviderName, string> {
-  return new Map([...providerErrors].filter(([provider]) => !(provider in skipped)))
+  return new Map([...providerErrors].filter(([provider]) => !Object.hasOwn(skipped, provider)))
+}
+
+function sweepFinalStatus(inserted: number, failed: number, shortfall: number, skipped: number): FinalRunStatus {
+  if (failed > 0 || shortfall > 0 || skipped > 0) return inserted === 0 ? RunStatuses.failed : RunStatuses.partial
+  return RunStatuses.completed
+}
+
+/** A fill can finish its parent only with a readable plan, no missing slots and no unbound snapshots. */
+function fillFinalStatus(planned: boolean, readable: boolean, missing: number, unbound: boolean, filled: number): RunFillStatus {
+  if (planned && readable && missing === 0 && !unbound) return RunFillStatuses.completed
+  return filled > 0 ? RunFillStatuses.partial : RunFillStatuses.failed
 }
 
 /**
@@ -417,11 +438,10 @@ function runOutcome(
   skipped: SkippedProviders,
 ): { status: FinalRunStatus; error: string | null } {
   const errors = calledProviderErrors(providerErrors, skipped)
-  const someFailed = errors.size > 0 || planShortfall > 0 || Object.keys(skipped).length > 0
-  const allFailed = inserted === 0 && someFailed
+  const status = sweepFinalStatus(inserted, errors.size, planShortfall, Object.keys(skipped).length)
   return {
-    status: allFailed ? RunStatuses.failed : someFailed ? RunStatuses.partial : RunStatuses.completed,
-    error: someFailed ? serializeRunError(withSkippedProviders(buildProviderRunError(errors), skipped)) : null,
+    status,
+    error: status === RunStatuses.completed ? null : serializeRunError(withSkippedProviders(buildProviderRunError(errors), skipped)),
   }
 }
 
@@ -497,7 +517,11 @@ function resolvePlanExecution(
   run: RunState,
   projectQueries: readonly typeof queries.$inferSelect[],
 ): PlanExecution | null {
-  if (!run.measurementPlanVersionId || !run.measurementManifest) return null
+  if (run.measurementPlanVersionId === null && run.measurementManifest === null) return null
+  // Never spend against the current project basket for a damaged frozen run.
+  if (run.measurementPlanVersionId === null || run.measurementManifest === null) {
+    throw new Error('MEASUREMENT_PLAN_INCOMPLETE: missing run revision or manifest')
+  }
   const manifest = parseMeasurementRunManifestV1(run.measurementManifest)
   const queryIdByText = new Map<string, string>()
   for (const row of projectQueries) {
@@ -896,7 +920,7 @@ export class JobRunner {
       if (!existingRun) {
         throw new Error(`Run ${runId} not found`)
       }
-      runTrigger = existingRun.trigger ?? undefined
+      runTrigger = existingRun.trigger
       // A running run that already reached a provider batch is past (or in)
       // its sweep. Running it again would resubmit batches already paid for.
       if (
@@ -999,7 +1023,7 @@ export class JobRunner {
       } else {
         const projectProviders = providerOverride ?? (project.providers as ProviderName[])
         activeProviders = this.registry.getForProject(projectProviders).map((entry) => {
-          const override = project.providerModels[entry.adapter.name]
+          const override = ownValue(project.providerModels, entry.adapter.name)
           // An override stored before its model was retired resolves to the id
           // that answers now, matching what the registry holds for config.yaml.
           const model = override === undefined ? undefined : resolveProviderModel(entry.adapter.name, override)
@@ -1020,7 +1044,7 @@ export class JobRunner {
       // telemetry), but nothing is dispatched to them and each is recorded as
       // skipped. A probe or a forced run skips none.
       const skipped: SkippedProviders = existingRun.skippedProviders ?? {}
-      const calledProviders = activeProviders.filter(provider => !(provider.adapter.name in skipped))
+      const calledProviders = activeProviders.filter(provider => !Object.hasOwn(skipped, provider.adapter.name))
 
       log.info('run.dispatch', {
         runId,
@@ -1129,9 +1153,8 @@ export class JobRunner {
       const batchProviders = new Set<ProviderName>()
       if (planExecution) {
         // Queued dispatch modes stay frozen; an unsupported adapter falls back to sync.
-        const frozenModes = existingRun.providerDispatchModes ?? {}
         for (const provider of apiProviders) {
-          if (frozenModes[providerKey(provider)] !== ProviderDispatchModes.batch) continue
+          if (ownValue(existingRun.providerDispatchModes, providerKey(provider)) !== ProviderDispatchModes.batch) continue
           if (adapterSupportsBatch(provider.adapter)) batchProviders.add(provider.adapter.name)
           else log.warn('run.batch-unsupported', { runId, provider: provider.adapter.name })
         }
@@ -1472,7 +1495,7 @@ export class JobRunner {
           const providerName = provider as ProviderName
           const dispatched = providerDispatchCounts.get(providerName) ?? 0
           // A skipped provider's slots stay missing on purpose; its skip says why.
-          if (dispatched >= units.length || providerErrors.has(providerName) || providerName in skipped) continue
+          if (dispatched >= units.length || providerErrors.has(providerName) || Object.hasOwn(skipped, providerName)) continue
           providerErrors.set(
             providerName,
             planIneligibleProviders.has(providerName)
@@ -1899,7 +1922,7 @@ export class JobRunner {
             .where(and(eq(providerBatchRequests.batchId, batch.id), inArray(providerBatchRequests.outcome, [...UNRECORDED_OUTCOMES])))
             .orderBy(asc(providerBatchRequests.executionId))
             .all()
-          const first = unrecorded[0]
+          const first = unrecorded.at(0)
           if (first) {
             add(batch.provider, `Batch answers not recorded: ${unrecorded.length} of ${batch.requestCount}. First: ${first.error ?? first.outcome}`)
           }
@@ -2774,7 +2797,8 @@ export class JobRunner {
       const superseded = input.superseded
         || (parent !== undefined && newerFullSweep(txDb, { id: input.runId, projectId: parent.projectId, createdAt: parent.createdAt }) !== undefined)
       const state = measurementRunSlotState(txDb, input.runId)
-      const complete = state.planned && state.readable && state.missing.length === 0 && !state.hasUnboundSnapshot
+      const status = fillFinalStatus(state.planned, state.readable, state.missing.length, state.hasUnboundSnapshot, input.filled)
+      const complete = status === RunFillStatuses.completed
       let justCompleted = false
       if (complete) {
         justCompleted = txDb.update(runs)
@@ -2786,21 +2810,20 @@ export class JobRunner {
         // The run's error names only providers that still have gaps. A
         // provider this fill tried carries its new reason; any other keeps
         // its original entry untouched, raw detail included.
-        const previous = parseRunError(parent?.error)?.providers ?? {}
-        const fresh = buildProviderRunError(input.providerErrors).providers ?? {}
+        const previous = parseRunError(parent?.error)?.providers
+        const fresh = buildProviderRunError(input.providerErrors).providers
         const remaining = new Map<string, number>()
         for (const slot of state.missing) remaining.set(slot.provider, (remaining.get(slot.provider) ?? 0) + 1)
-        const providers: Record<string, RunProviderErrorDto> = {}
-        for (const [provider, count] of remaining) {
-          providers[provider] = fresh[provider] ?? previous[provider] ?? { message: `Expected measurements not run yet: ${count}.` }
-        }
+        const providers = Object.fromEntries<RunProviderErrorDto>([...remaining].map(([provider, count]) => [
+          provider,
+          ownValue(fresh, provider) ?? ownValue(previous, provider) ?? { message: `Expected measurements not run yet: ${count}.` },
+        ]))
         txDb.update(runs)
           .set({ error: serializeRunError({ providers }) })
           .where(and(eq(runs.id, input.runId), eq(runs.status, 'partial')))
           .run()
       }
 
-      const status: RunFillStatus = complete ? 'completed' : input.filled > 0 ? 'partial' : 'failed'
       const reason = input.fatal
         ?? (superseded ? 'Stopped because a newer sweep started; no answers were added behind it.' : null)
         ?? (input.providerErrors.size > 0 ? formatRunErrorOneLine(buildRunErrorFromMessages(input.providerErrors)) : null)

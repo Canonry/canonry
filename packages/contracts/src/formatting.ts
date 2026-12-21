@@ -243,28 +243,45 @@ export function formatIsoDateInTimeZone(iso: string, timeZone: string): string {
   }
 }
 
+// Ordinals in the four-digit ISO calendar. UTC midnight has no DST gaps.
+// Date.UTC(year, ...) remaps years 0..99 to the twentieth century.
+const DAY_MS = 86_400_000
+const EPOCH_DAY = 719528 // 1970-01-01, counting from 0000-01-01
+const LAST_DAY = 3652424 // 9999-12-31
+
+function calendarDay(isoDate: string): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) return null
+  const ms = Date.parse(isoDate + 'T00:00:00.000Z')
+  // Parsing can normalize impossible dates, such as February 30.
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== isoDate) return null
+  return ms / DAY_MS + EPOCH_DAY
+}
+
+function dayLabel(day: number): string {
+  return new Date((day - EPOCH_DAY) * DAY_MS).toISOString().slice(0, 10)
+}
+
+function calendarSpan(first: number | null, last: number | null): number | null {
+  if (first === null || last === null || first > last) return null
+  return last - first + 1
+}
+
+function shiftedDay(day: number, delta: number): number {
+  const next = day + delta
+  if (next < 0) return 0
+  return next > LAST_DAY ? LAST_DAY : next
+}
+
 /**
- * The calendar date `days` days after `isoDate`, both plain `YYYY-MM-DD`.
- *
- * Step a `YYYY-MM-DD` calendar date by `days`, forward or back.
- *
- * Pure calendar arithmetic. `Date.UTC` is only a convenient month/year rollover
- * engine here: UTC has no daylight saving, so adding to its day field cannot
- * gain or lose an hour and cannot land on a different date than a paper
- * calendar would. Doing the same step in milliseconds against a ZONED instant
- * is what produces the off-by-one this exists to prevent, which is why
- * `isoDateDaysBeforeInTimeZone` converts to a calendar date FIRST and steps
- * second.
- *
- * Use this directly when the input is ALREADY a calendar date with no instant
- * behind it — a GSC reporting day, a rollup's `tsHour` date. Those have no
- * clock reading, so there is no zone to resolve and
- * `isoDateDaysBeforeInTimeZone` would be asking a question the value cannot
- * answer.
- *
- * A value that is not a calendar date comes back untouched, so a degraded
- * upstream reading degrades once rather than turning into a wrong date.
+ * Shift a plain reporting date, saturating at the four-digit ISO endpoints.
+ * Invalid inputs remain unchanged. Convert instants to the reporting zone first.
  */
+export function shiftIsoCalendarDate(isoDate: string, days: number): string {
+  const day = calendarDay(isoDate)
+  if (day === null || !Number.isFinite(days)) return isoDate
+  return dayLabel(shiftedDay(day, Math.trunc(days)))
+}
+
 /**
  * Every `YYYY-MM-DD` from `startDate` to `endDate`, inclusive.
  *
@@ -280,13 +297,10 @@ export function formatIsoDateInTimeZone(iso: string, timeZone: string): string {
  * range returns empty, since it names no days.
  */
 export function calendarDateRange(startDate: string, endDate: string, cap = 800): string[] {
-  const dates: string[] = []
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return dates
-  for (let cursor = startDate; cursor <= endDate; cursor = shiftIsoCalendarDate(cursor, 1)) {
-    dates.push(cursor)
-    if (dates.length >= cap) break
-  }
-  return dates
+  const first = calendarDay(startDate)
+  const count = calendarSpan(first, calendarDay(endDate))
+  if (first === null || count === null) return []
+  return Array.from({ length: Math.min(cap, count) }, (_, i) => dayLabel(first + i))
 }
 
 /**
@@ -302,32 +316,7 @@ export function calendarDateRange(startDate: string, endDate: string, cap = 800)
  * would read as a real, empty one.
  */
 export function inclusiveDayCount(startDate: string, endDate: string): number | null {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(startDate) || !/^\d{4}-\d{2}-\d{2}$/.test(endDate)) return null
-  const startMs = Date.parse(`${startDate}T00:00:00.000Z`)
-  const endMs = Date.parse(`${endDate}T00:00:00.000Z`)
-  if (Number.isNaN(startMs) || Number.isNaN(endMs)) return null
-  // Date.parse normalizes impossible dates (`2026-02-30` -> March 2). A
-  // round-trip keeps a well-shaped but invalid boundary from naming a window.
-  if (new Date(startMs).toISOString().slice(0, 10) !== startDate) return null
-  if (new Date(endMs).toISOString().slice(0, 10) !== endDate) return null
-  if (endMs < startMs) return null
-  return Math.round((endMs - startMs) / 86_400_000) + 1
-}
-
-export function shiftIsoCalendarDate(isoDate: string, days: number): string {
-  if (!Number.isFinite(days)) return isoDate
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate)
-  if (!match?.[1] || !match[2] || !match[3]) return isoDate
-  const shifted = new Date(Date.UTC(
-    Number(match[1]),
-    Number(match[2]) - 1,
-    Number(match[3]) + Math.trunc(days),
-  ))
-  if (Number.isNaN(shifted.getTime())) return isoDate
-  const yyyy = shifted.getUTCFullYear()
-  const mm = String(shifted.getUTCMonth() + 1).padStart(2, '0')
-  const dd = String(shifted.getUTCDate()).padStart(2, '0')
-  return `${yyyy}-${mm}-${dd}`
+  return calendarSpan(calendarDay(startDate), calendarDay(endDate))
 }
 
 /**

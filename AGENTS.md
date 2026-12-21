@@ -38,8 +38,8 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
 
 ## Local validation and merging (Critical)
 
-- During local iteration, do not run tests, test watchers, or `pnpm verify`. Run tests only after changes are finalized and ready for push or review.
-- At final validation, run `pnpm check`, affected package **tests, typechecks, and type-aware lint**. Include dependent packages for shared runtime, contract, dependency, DB, or auth changes. Reuse passing results while their inputs remain unchanged. For owner changes, `pnpm verify` is optional locally, not a per-push requirement.
+- **FINAL commit only.** During iteration use `pnpm check` and diff review. No tests, watchers or long checks. Finish edits, integrate upstream and review the diff first. Reserve `pnpm verify`, full suites, workspace lint/typechecks and full builds for the final commit intended for upstream push. One agent runs them once. If the commit changes, rerun affected checks on the new final commit. For local-only work, run focused checks on the finished change.
+- Run `pnpm check` before committing. At final validation run `pnpm prove` and affected package **tests, typechecks, and type-aware lint**. Include dependent packages for shared runtime, contract, dependency, DB, or auth changes. Reuse passing results while their inputs remain unchanged. For owner changes, `pnpm verify` is optional locally, not a per-push requirement.
 - Before opening an outside code PR (including drafts), run `pnpm check` and `pnpm verify`. Follow [CONTRIBUTING.md](CONTRIBUTING.md#before-submitting-a-pr) and the [PR template](.github/pull_request_template.md). Missing or failed required checks block submission without an explicit maintainer exception.
 - Build and smoke affected CLI/API/MCP/UI surfaces; smoke installed tarballs for packaging changes. Check SDK/plugin drift; fix its source.
 - Fetch and integrate the latest target, resolve conflicts, and review the full PR diff. Recheck release versions against the target tip and npm.
@@ -52,10 +52,10 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
 
 - **Small, isolated PRs.** Keep agent PRs to small vertical slices (~500–1,500 lines) rather than one multi-thousand-line drop. Ship refactors or fixes to shared production code in standalone PRs — never mix shared-code changes into a new subsystem PR. Fix review blockers as one focused commit per issue with a failing-first test, not one bulk sweep across dozens of files.
 - **State and seam contract before coding.** Before writing or revising stateful workflows, daemons, collectors, or cross-module boundaries, write a compact transition table in the plan or PR description covering `(current state, incoming event, coverage/freshness, revision match) → next state + side effects`, episode vs per-poll identity keys, and in-flight concurrency behavior.
-- **Production-shaped, non-hollow tests.** Keep tests minimal and focused on concrete wrong-data risks, but ban toy-only fixtures:
-  - Test stateful loops, collectors, and coordinators across multiple ticks (initial failure → work → subsequent re-poll → unrelated sibling write → mid-flight recovery → crash/restart reconciliation).
-  - Test parsers, redactors, and prompt/payload budgets against realistic repo-shaped inputs (real multi-KB diffs/payloads, normal English prose, JSON/JSONL, and over-limit log tails), not single-line synthetic strings.
-  - Every security, scope, or guard refusal test must assert the exact error/refusal code and include a control case proving the same input succeeds when allowed (a test that still passes when the guard is deleted is invalid).
+- **Cover each risk in one realistic scenario, table or property.** A new `it` needs an input, state, permission or transition the existing test cannot reach.
+  - For loops, collectors and coordinators, follow one history across ticks from initial failure through work, re-poll, an unrelated sibling write, mid-flight recovery and crash/restart reconciliation.
+  - For parsers, redactors and prompt/payload limits, combine normal prose, JSON/JSONL and over-limit log tails in realistic multi-KB diffs or payloads.
+  - Pair every security, scope or guard refusal with success for the same input when allowed. Assert the exact refusal code in that scenario. Removing the guard must break the assertion.
 - **Features ship with their docs.** A PR that changes what users or agents can do also updates the CLI handbook, the feature's docs.canonry.ai page and every other page whose commands or output change. `docs/DOC_UPDATE.md` lists the files.
 - **Separate builder from breaker before handoff.** Before marking a PR ready or reporting fixes complete, run an independent fresh-context adversarial review (no shared builder context) that checks: (a) existing callers of every modified shared file, (b) multi-tick and concurrent state transitions, (c) regexes and redactors against normal prose and JSON, and (d) whether each new test actually fails if its guard is broken.
 
@@ -64,7 +64,7 @@ Key types, scope gates, read-only keys, `keys.write`, and what a multi-tenant mi
 ```bash
 ./canonry-install.sh            # one-command dev setup: install deps, build all packages, install canonry globally
 pnpm install
-pnpm check                      # fast lint of staged, unstaged, and untracked JS/TS files
+pnpm check                      # lint uncommitted files; prove changed business rules
 pnpm lint:staged                # fast lint of the exact staged JS/TS content
 pnpm verify                     # full check; required before outside code PRs
 pnpm build:cli:dev              # Local CLI/server JavaScript and agent assets only
@@ -170,13 +170,11 @@ Everything the dashboard shows must be readable through the API and CLI, with th
 
 ### Calculation Testing (Critical)
 
-Every derived number — percentage, trend, score, rank, bucket, residual, roll-up, dedupe, classification — is tested against the business invariant it claims to represent.
+Check every derived percentage, trend, score, rank, bucket, residual, roll-up, dedupe and classification against its business invariant.
 
-1. Assert exact expected math, not shape (`toBeGreaterThanOrEqual(0)`, `typeof`, "renders without crashing").
-2. Test the invariant: buckets sum to the total; disjoint metrics don't double-count seeded overlap; a rate asserts numerator, denominator, rounded value, and display value.
-3. Cover zero totals, missing/partial data, duplicates, overlapping categories, rounding boundaries (`<1%`, `0%`, `100%`), clamping, and stale/legacy rows.
-4. The canonical calculation lives and is tested in the API/shared layer; UI tests check the UI renders API values without recomputing.
-5. Test the machine-readable contract (CLI JSON, reports, MCP/API) as well as any display string.
+1. Assert exact math on one result. Buckets must sum to the total. Seed overlap and verify disjoint metrics count each row once. For a rate, check the numerator, denominator, rounded value and display string together.
+2. Use one seeded history, table or property for zero totals, missing or partial data, duplicates, overlapping categories, rounding boundaries (`<1%`, `0%`, `100%`), clamping and stale or legacy rows.
+3. Test the calculation once in the API or shared layer. Extend existing CLI JSON, report and MCP/API checks for machine-readable values. Verify that the UI displays the supplied values without recomputing them.
 
 ### Agent & automation design principles
 
@@ -241,7 +239,7 @@ All endpoints live under `/api/v1/` with `Authorization: Bearer cnry_...`; the f
 
 A **probe run** (`runs.trigger = 'probe'`, `RunTriggers.probe`; `canonry run --probe`) writes a snapshot for operator/agent inspection but MUST NOT influence the dashboard, analytics, intelligence, reports, or notifications.
 
-1. Aggregate reads (dashboard, analytics, report, timeline, intelligence) AND-in `notProbeRun()` from `packages/api-routes/src/helpers.ts`, including recent-runs windows. Add a case to `packages/api-routes/test/probe-exclusion.test.ts` for every new aggregate endpoint.
+1. Aggregate reads (dashboard, analytics, report, timeline, intelligence) AND-in `notProbeRun()` from `packages/api-routes/src/helpers.ts`, including recent-runs windows. Extend the shared history in `packages/api-routes/test/probe-exclusion.test.ts` to check every new aggregate endpoint.
 2. `RunCoordinator` (`packages/canonry/src/run-coordinator.ts`) returns early for probes — no intelligence, webhooks, or Aero wake. New post-run subscribers keep that check.
 
 Which reads include probes, and which triggers callers may send: `packages/api-routes/AGENTS.md` → "Probe runs".
@@ -264,11 +262,15 @@ Canonry can run behind a reverse proxy sub-path (e.g. `/canonry/`); code that ig
 
 ## Testing
 
-**Use the repository [test-audit skill](.agents/skills/test-audit/SKILL.md) whenever writing, changing, reviewing, running, or auditing tests.** Read it before selecting or editing tests. Apply its authoring gate to new or changed tests; for routine runs, check the affected tests' observable contract and credible failure mode without starting a full-suite audit. Follow its evidence and retention bars before removing coverage. Canonry validation commands, test conventions and workflow details live in [docs/testing.md](docs/testing.md).
+**Use [test-audit](.agents/skills/test-audit/SKILL.md) before selecting, writing, reviewing, auditing, running or removing tests.** Follow its authoring and retention rules and [docs/testing.md](docs/testing.md).
 
-**Every non-trivial change ships with tests** — features, bug fixes, and refactors. Typo, comment, and config-only changes are exempt.
-
-- Test the public API of each module, not internals. Cover the happy path plus meaningful edge cases (invalid input, env var overrides, error handling).
+- Every non-trivial product change needs coverage. Name the wrong result, invalid input, permission error or broken transition. Find and extend the strongest existing check first.
+- Prove small decisions (thresholds, labels, eligibility) by the [how-to](docs/testing.md#formal-verification); `pnpm proof:inventory` lists existing proofs. Never loosen a proof to pass. Use a seeded `fast-check` property for larger inputs. Keep distinct SQL, HTTP and UI checks.
+- One expensive operation per scenario. Assert related fields on one result. Reuse resettable fixtures. Use `createTestDatabase` for fresh DBs and real clients for migrations, upgrades and restarts.
+- In review, explain each extra setup, request, render or fork. Never weaken isolation or skip coverage to clear a guard.
+- [Test budgets](docs/testing.md#test-budgets) count files, expanded cases and isolated files per project. Lower limits when work shrinks. Explain increases in the PR. Never hide work in a loop. Reserve mutation testing for scheduled cloud CI.
+- Keep Git, package managers, builds, linters and simulated CI or release failures out of product tests. Infrastructure checks belong in their workflows.
+- Exercise the public API. Group the happy path and meaningful edge cases (invalid input, env var overrides, errors) by the rule they protect.
 - **Test boundary matchers with data as STORED, not idealized.** Check how a column is actually populated before matching on it (project upsert/apply store `canonicalDomain` raw — full URLs and mixed case included) and use the canonical helpers (`hostOf`, `normalizeQueryText`). A clean-fixture-only suite passes while production values miss the match.
 - **Test default-value propagation end-to-end.** When a stored default (e.g. a project's `defaultLocation`) feeds another feature (run creation), exercise the full path with no explicit override — not just "the default is stored" and "the consumer accepts a value".
 

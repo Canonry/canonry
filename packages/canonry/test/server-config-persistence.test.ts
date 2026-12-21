@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parse, stringify } from 'yaml'
-import { apiKeys, createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, type DatabaseClient } from '@canonry/canonry-db'
 import { getConfigPath, loadConfig, saveConfig, saveConfigPatch, type CanonryConfig } from '../src/config.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 
@@ -71,8 +72,7 @@ describe('createServer config persistence', () => {
    */
   async function startDashboard(source: { configPath?: string, loadFrom?: string, readOnly?: boolean, dashboard?: CanonryConfig['dashboard'], wordpress?: CanonryConfig['wordpress'] } = {}) {
     const database = path.join(root, 'scratch.db')
-    db = createClient(database)
-    migrate(db)
+    db = createTestDatabase(database)
     const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: ROOT_KEY_ID, name: 'default',

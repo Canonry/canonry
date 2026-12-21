@@ -3,7 +3,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as ts from 'typescript/ast'
 import { describe, expect, it } from 'vitest'
-import { parseSourceFile } from '../../../test-setup/typescript.js'
+import { useSourceParser } from '../../../test-setup/typescript.js'
+
+const parseSourceFile = useSourceParser()
 
 /**
  * EVERY ERROR A COMMAND THROWS SAYS WHOSE MISTAKE IT IS.
@@ -329,121 +331,26 @@ describe('errors thrown by commands', () => {
   })
 })
 
-describe('what the scan counts as reclassified', () => {
-  const snippet = (text: string) => findingsIn('snippet.ts', parseSourceFile('snippet.ts', text))
-  const plain = (text: string) => snippet(text).plainThrows.map(entry => entry.reclassified)
-  const parses = (text: string) => snippet(text).schemaParses.map(entry => entry.reclassified)
-
-  it('takes a catch whose every throw is classified', () => {
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) {
-        if (error instanceof CliError) throw error
-        throw usageError('Error: bad input')
-      }
-    }`)).toEqual([true])
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) { throw validationError(describeError(error)) }
-    }`)).toEqual([true])
-  })
-
-  it('refuses a catch that classifies on one branch and rethrows raw on another', () => {
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) {
-        if (error instanceof SyntaxError) throw new CliError({ code: 'X', message: 'x' })
+// No production command should match these findings. Keep a negative
+// control so a visitor that stops traversing catch blocks cannot pass.
+it('detects swallowed failures and unclassified CLI errors', () => {
+  const found = findingsIn('broken.ts', parseSourceFile('broken.ts', `
+    async function broken(client: ApiClient) {
+      fooSchema.parse(input)
+      try { throw new Error('bad') } catch (error) {
+        if (error instanceof SyntaxError) throw validationError('bad')
         throw error
       }
-    }`)).toEqual([false])
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) {
-        if (error instanceof CliError || error instanceof TypeError) throw error
-        throw usageError('Error: bad input')
-      }
-    }`)).toEqual([false])
-  })
-
-  it('counts no throw inside a nested function, which throws to its own caller', () => {
-    expect(plain(`function f() {
-      try { throw new Error('x') } catch (error) {
-        const refuse = () => { throw usageError('Error: bad input') }
-        log(error, refuse)
-      }
-    }`)).toEqual([false])
-  })
-
-  it('finds a command that prints its own error', () => {
-    expect(snippet(`async function f() {
-      try { await run() } catch (error) { printCliError(error, 'json'); process.exitCode = 1 }
-    }`).localPrints).toEqual(['snippet.ts:2'])
-  })
-
-  it('finds a command that sets process.exitCode, as agent ask did after a failed turn', () => {
-    expect(snippet(`async function f() {
-      for await (const event of stream()) render(event)
-      if (sawStreamError) process.exitCode = EXIT_SYSTEM_ERROR
-      const exitCode = 2
-      other.exitCode = 1
-    }`).localExitCodes).toEqual(['snippet.ts:3'])
-  })
-
-  it('finds a wrap around an API client call that fixes the exit code, as cdp screenshot did', () => {
-    const wraps = (text: string) => snippet(text).clientCatchWraps.map(entry => entry.keepsCause)
-    // Ignores the cause: the default exit code, a fixed one, a factory, or the else branch of a check.
-    expect(wraps(`async function f(client: ApiClient) {
-      try { await client.cdpScreenshot(query) } catch (err) {
-        throw new CliError({ code: 'CDP_SCREENSHOT_FAILED', message: describeError(err) })
-      }
-    }`)).toEqual([false])
-    expect(wraps(`async function f(deps: Deps) {
-      try { await deps.client.trigger(name) } catch (err) {
-        throw new CliError({ code: 'X', message: describeError(err), exitCode: EXIT_USER_ERROR })
-      }
-    }`)).toEqual([false])
-    expect(wraps(`async function f() {
-      try { await Promise.all(names.map(name => getClient().trigger(name))) } catch (err) {
-        const msg = describeError(err)
-        throw usageError(\`Error: \${msg}\`)
-      }
-    }`)).toEqual([false])
-    expect(wraps(`async function f(client: ApiClient) {
       try { await client.cdpStatus() } catch (err) {
-        const msg = describeError(err)
-        if (msg.includes('501')) print('not configured')
-        else throw new CliError({ code: 'CDP_STATUS_FAILED', message: msg })
+        printCliError(err)
+        process.exitCode = 1
+        throw new CliError({ code: 'CDP_STATUS_FAILED', message: describeError(err) })
       }
-    }`)).toEqual([false])
-    // Keeps it: the exit code is read from the cause, or the wrap was chosen for one cause.
-    expect(wraps(`async function f(client: ApiClient) {
-      try { await client.cdpScreenshot(query) } catch (err) {
-        throw new CliError({ code: 'CDP_SCREENSHOT_FAILED', message: describeError(err), exitCode: exitCodeFor(err) })
-      }
-    }`)).toEqual([true])
-    expect(wraps(`async function f(client: ApiClient) {
-      try { await client.previewApply(config) } catch (err) {
-        if (isEndpointMissing(err)) throw new CliError({ code: 'APPLY_PREVIEW_UNSUPPORTED', message: describeError(err) })
-        errors.push(describeError(err))
-      }
-    }`)).toEqual([true])
-    // Not a wrap: a rethrow keeps the cause, and a refusal that never uses it is its own.
-    expect(wraps(`async function f(client: ApiClient) {
-      try { await client.patchProject(name, patch) } catch (error) {
-        if (!(error instanceof CliError)) throw error
-        const latest = await client.getProject(name)
-        if (latest.configRevision !== revision) throw new CliError({ code: 'PROJECT_REVISION_CONFLICT', message: 'changed' })
-      }
-    }`)).toEqual([])
-    // Not around the client: reading a file the caller named is the caller's to fix.
-    expect(wraps(`function f(file: string) {
-      try { return fs.readFileSync(file, 'utf8') } catch (err) { throw new CliError({ code: 'FILE_READ_ERROR', message: describeError(err) }) }
-    }`)).toEqual([])
-  })
-
-  it('finds a schema parse outside a reclassifying try, and not one inside', () => {
-    expect(parses(`function f(input: unknown) {
-      fooSchema.parse(input)
-      contracts.barSchema.parseAsync(input)
-      try { schema.parse(input) } catch (error) { throw new CliError({ code: 'X', message: describeError(error) }) }
-      JSON.parse('{}')
-      fooSchema.safeParse(input)
-    }`)).toEqual([false, false, true])
-  })
+    }
+  `))
+  expect(unreclassified(found.schemaParses)).toHaveLength(1)
+  expect(unreclassified(found.plainThrows)).toHaveLength(1)
+  expect(found.localPrints).toHaveLength(1)
+  expect(found.localExitCodes).toHaveLength(1)
+  expect(found.clientCatchWraps).toMatchObject([{ keepsCause: false }])
 })

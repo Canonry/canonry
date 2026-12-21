@@ -133,8 +133,15 @@ export type EvidenceHistoryScope = 'query' | 'model' | 'provider'
 export interface ModelTransitionVm {
   runId: string
   createdAt: string
-  fromModel: string | null
-  toModel: string | null
+  location?: string | null
+  fromModel: string
+  toModel: string
+}
+
+export interface MergedAnswerSources {
+  snapshotId: string
+  domains: string[]
+  links: { uri: string; title?: string | null }[]
 }
 
 /**
@@ -145,6 +152,7 @@ export interface ModelTransitionVm {
 export type PendingReason = 'no-check-yet' | 'not-asked-yet' | 'not-in-latest-check'
 
 export interface CitationInsightVm {
+  mergedSources?: MergedAnswerSources[]
   queryId?: string | null
   sourceSnapshotId?: string | null
   sourceRunId?: string | null
@@ -158,6 +166,7 @@ export interface CitationInsightVm {
   location: string | null
   citationState: CitationState
   answerMentioned?: boolean
+  mentionState?: MentionState
   visibilityState?: VisibilityState
   visibilityChangeLabel?: string
   changeLabel: string

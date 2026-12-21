@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,9 +15,7 @@ const mocks = vi.hoisted(() => ({
   wordpressSchemaDeploy: vi.fn(),
 }))
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => mocks,
-}))
+mockApiClient(() => mocks)
 
 let dir: string
 let profilePath: string

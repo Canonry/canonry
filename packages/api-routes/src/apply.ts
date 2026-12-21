@@ -16,7 +16,7 @@ import { marketNameChanges, readMarketCompetitorNames } from './market-competito
 import { assertProviderModelScope, requireQualifiedAliases } from './projects.js'
 import { assertQueryReplacementAllowed, replaceProjectQueries } from './query-replace.js'
 import { activeRevisionProviders } from './run-queue.js'
-import { assertSchedulerRunsCron, nextRunFromSchedule, resolvePreset, validateCron, isValidTimezone } from './schedule-utils.js'
+import { assertScheduleCron, nextRunFromSchedule, resolvePreset, isValidTimezone } from './schedule-utils.js'
 import { resolveWebhookTarget } from './webhooks.js'
 import { notificationAuditDiff, planNotificationSet, syncNotificationSet, type NotificationSetPlan } from './notification-writes.js'
 import { readProjectConfigState } from './project-config-state.js'
@@ -107,7 +107,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     })
     const competitorWrites = competitorWritesFromEntries(config.spec.competitors)
 
-    // Validate schedule before entering transaction
+    // Cron syntax depends on whether the transaction retains a paused expression.
     let resolvedSchedule: { cronExpr: string; preset: string | null; recurrence: import('@canonry/canonry-contracts').CalendarRecurrence | null; timezone: string } | null = null
     let deleteSchedule = false
     if (config.spec.schedule) {
@@ -126,7 +126,6 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         }
       } else if (schedSpec.cron) {
         cronExpr = schedSpec.cron
-        if (!validateCron(cronExpr)) throw validationError(`Invalid cron expression in schedule: ${cronExpr}`)
       }
 
       const timezone = schedSpec.timezone ?? 'UTC'
@@ -464,7 +463,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         const effectiveEnabled = specEnabled ?? existingSched?.enabled ?? true
         // Like the schedule route: a paused schedule may keep a cron the
         // scheduler cannot run, and an enabled one must have a cron it can.
-        if (effectiveEnabled && !resolvedSchedule.recurrence) assertSchedulerRunsCron(resolvedSchedule.cronExpr, resolvedSchedule.timezone)
+        if (!resolvedSchedule.recurrence) assertScheduleCron(resolvedSchedule.cronExpr, resolvedSchedule.timezone, effectiveEnabled, existingSched?.cronExpr)
         const nextRunAt = effectiveEnabled
           ? nextRunFromSchedule(resolvedSchedule)
           : null

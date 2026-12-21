@@ -566,7 +566,7 @@ set `list` to `strongest-mentions`, `weakest-mentions`, `excluded-mentions`,
 `markets`, `observed-names` or `cited-domains`. Selected-list mode omits sibling
 row lists while retaining complete totals and `detailsOmitted`. Keep list and
 filters unchanged across cursors; page size may change. Without `limit`, pages
-auto-size up to 50 rows; the byte budget may return fewer. A null cursor completes
+auto-size up to 50 rows; the formatted JSON limit may return fewer. A null cursor completes
 only `pageList`. `weakestMarkets` supplies the bounded full-rate weakest metro
 headline; compact rows omit per-Property answer evidence and tie-cohort details,
 available on drill-down tools or a raw `compact: false` read.

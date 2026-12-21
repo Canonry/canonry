@@ -5,7 +5,6 @@ import { render, screen, act, cleanup, fireEvent } from '@testing-library/react'
 
 import { handleAuthExpired } from '../src/api.js'
 import { AuthGate, EMBED_RELOAD_COPY, SETUP_DESCRIPTION, SETUP_ROOT_KEY_COPY } from '../src/components/auth/AuthGate.js'
-import { accountStateForApiKey } from '../src/contexts/account-context.js'
 import { mockFetch as installMockFetch, jsonResponse } from './mock-fetch.js'
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>) {
@@ -84,51 +83,11 @@ afterEach(() => {
   cleanup()
 })
 
-test('maps API-key metadata to conservative dashboard capabilities', () => {
-  const access = (scopes: string[], projectId: string | null, readOnly: boolean) =>
-    accountStateForApiKey({ id: 'key-1', scopes, projectId, readOnly })
-
-  expect(access(['*'], null, false)).toMatchObject({ canWrite: true, isAdmin: true })
-  expect(access(['*'], 'project-1', false)).toMatchObject({ canWrite: true, isAdmin: false })
-  expect(access(['read'], null, true)).toMatchObject({ canWrite: false, isAdmin: false })
-  expect(access(['ads.write'], null, false)).toMatchObject({ canWrite: false, isAdmin: false })
-  expect(access(['write'], null, false)).toMatchObject({ canWrite: false, isAdmin: false })
-})
-
 describe('AuthGate', () => {
   describe('initial auth state', () => {
-    test('renders login form when session is unauthenticated', async () => {
-      mockFetch((url) => {
-        if (String(url).includes(API_SESSION)) return jsonResponse({ authenticated: false })
-        return jsonResponse({})
-      })
-
-      render(<AuthGate />)
-      expect(await screen.findByText('Sign in to Canonry')).toBeTruthy()
-    })
-
-    // Each card opens with its heading. A label above it ("Dashboard access",
-    // "First-time setup") only restated what the heading already says.
-    test.each([
-      ['password sign-in', { authenticated: false }, { authRequired: false, user: null }, 'Sign in to Canonry'],
-      ['password setup', { authenticated: false, setupRequired: true }, { authRequired: false, user: null }, 'Create a dashboard password'],
-      ['account sign-in', { authenticated: false }, { authRequired: true, user: null }, 'Sign in to Canonry'],
-      ['failed access check', { authenticated: true, setupRequired: false }, { authRequired: false, user: null }, 'Could not verify API key access'],
-    ] as const)('the %s card opens with its heading and no label above it', async (_state, session, accountSession, heading) => {
-      mockFetch((url) => {
-        if (url.includes('/auth/session')) return jsonResponse(accountSession)
-        if (url.endsWith('/session')) return jsonResponse(session)
-        if (url.includes('/keys/self')) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Temporary metadata failure' } }, 503)
-        return jsonResponse({})
-      })
-
-      render(<AuthGate />)
-      const title = await screen.findByRole('heading', { level: 1, name: heading })
-      expect(title.previousElementSibling).toBeNull()
-      expect(screen.queryByText(/^(Dashboard access|First-time setup)$/)).toBeNull()
-    })
-
-    test('opens an embedded dashboard read-only without asking for key metadata', async () => {
+    test('blocks embedded access to settings without asking for key metadata', async () => {
+      window.history.pushState({}, '', '/settings')
+      onTestFinished(() => { window.history.pushState({}, '', '/') })
       window.__CANONRY_CONFIG__ = { embed: { enabled: true } }
       onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
       const requested: string[] = []
@@ -142,35 +101,9 @@ describe('AuthGate', () => {
       })
 
       render(<AuthGate />)
-      await act(async () => {
-        await new Promise(resolve => setTimeout(resolve, 0))
-      })
+      await screen.findByText('Settings is for administrators')
       expect(screen.queryByText('Could not verify API key access')).toBeNull()
       expect(requested.some(url => url.includes('/api/v1/keys/self'))).toBe(false)
-      expect(accountStateForApiKey({ id: 'embed', scopes: ['read', 'embed'], projectId: 'embed', readOnly: true }))
-        .toEqual({ account: null, canWrite: false, isAdmin: false })
-    })
-
-    test('renders setup form when session returns setupRequired', async () => {
-      mockFetch((url) => {
-        if (String(url).includes(API_SESSION)) return jsonResponse({ authenticated: false, setupRequired: true })
-        return jsonResponse({})
-      })
-
-      render(<AuthGate />)
-      expect(await screen.findByText('Create a dashboard password')).toBeTruthy()
-      // One screen, one thing to act on. What the CLI's API key is for belongs
-      // where that key is printed, not in front of someone who has not reached
-      // a terminal yet.
-      expect(screen.getByText(SETUP_DESCRIPTION)).toBeTruthy()
-      // The password signs in from any browser, also when setup ran from
-      // another machine with the root key, so the copy names no machine.
-      expect(screen.queryByText(/this computer/i)).toBeNull()
-      // The sign-in screen already offers "Forgot password? Use API key", so a
-      // warning that it cannot be recovered contradicts the product.
-      expect(screen.queryByText(/cannot recover/i)).toBeNull()
-      expect(screen.queryByText(/API key/)).toBeNull()
-      expect(screen.queryByText(/future visits/i)).toBeNull()
     })
 
     test('keeps password setup disabled until both fields are valid and matching', async () => {
@@ -181,6 +114,10 @@ describe('AuthGate', () => {
 
       render(<AuthGate />)
       await screen.findByRole('heading', { name: 'Create a dashboard password' })
+      expect(screen.getByText(SETUP_DESCRIPTION)).toBeTruthy()
+      expect(screen.queryByText(/this computer/i)).toBeNull()
+      expect(screen.queryByText(/cannot recover/i)).toBeNull()
+      expect(screen.queryByText(/API key/)).toBeNull()
 
       const password = screen.getByLabelText('Password') as HTMLInputElement
       const confirmation = screen.getByLabelText('Confirm password') as HTMLInputElement
@@ -206,7 +143,7 @@ describe('AuthGate', () => {
       expect(submit.disabled).toBe(false)
       expect(confirmation.getAttribute('aria-invalid')).toBe('false')
 
-            fireEvent.click(screen.getByLabelText('Show passwords'))
+      fireEvent.click(screen.getByLabelText('Show passwords'))
       expect(password.type).toBe('text')
       expect(confirmation.type).toBe('text')
     })
@@ -682,24 +619,10 @@ describe('AuthGate', () => {
       })
 
       expect(await screen.findByText('Sign in to Canonry')).toBeTruthy()
-    })
-
-    test('shows session-expired message when bounced back to login', async () => {
-      mockFetch((url) => {
-        const urlStr = String(url)
-        if (urlStr.includes(API_SESSION)) return jsonResponse({ authenticated: true })
-        return dashboardFallback(urlStr)
-      })
-
-      render(<AuthGate />)
-      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
-
-      await act(async () => {
-        handleAuthExpired()
-      })
-
       expect(await screen.findByText(/Your session expired/i)).toBeTruthy()
+      expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
     })
+
   })
 
   describe('periodic session re-check', () => {

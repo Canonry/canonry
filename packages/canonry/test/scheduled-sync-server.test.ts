@@ -5,8 +5,10 @@ import path from 'node:path'
 import cron from 'node-cron'
 import { eq } from 'drizzle-orm'
 import { afterEach, expect, it, vi } from 'vitest'
+import { waitForDispatch } from './helpers/wait-for-dispatch.js'
 import { isIndependentRefreshKind, OutcomeReasonCodes, RunKinds, RunStatuses, RunTriggers, type SchedulableRunKind } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, runs, schedules, scheduleTableForKind, scheduledRefreshes, apiKeys, googleAdsConnections, gtmConnections } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, schedules, scheduleTableForKind, scheduledRefreshes, apiKeys, googleAdsConnections, gtmConnections } from '@canonry/canonry-db'
 import { dailyAmplitude, EVENTS_LIST, fakeAmplitude } from '../../integration-web-analytics/test/providers/amplitude/fixtures.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
@@ -44,9 +46,8 @@ async function host(
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-scheduled-sync-server-'))
   cleanup.push(() => fs.rmSync(tmp, { recursive: true, force: true }))
   const database = path.join(tmp, 'test.db')
-  const db = createClient(database)
+  const db = createTestDatabase(database)
   cleanup.push(() => { db.$client.close() })
-  migrate(db)
   db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'example.test', country: 'US', language: 'en', createdAt: start, updatedAt: start }).run()
   db.insert(apiKeys).values({ id: 'key', name: 'test', keyHash: crypto.createHash('sha256').update(apiKey).digest('hex'), keyPrefix: 'cnry_', scopes: ['*'], createdAt: start }).run()
   const callbacks = new Map<string, (tick: Date) => void>()
@@ -99,7 +100,7 @@ async function host(
   return { app, db, config, responses, fireTwice }
 }
 
-async function connectAmplitudeProperties(app: Awaited<ReturnType<typeof createServer>>, db: ReturnType<typeof createClient>) {
+async function connectAmplitudeProperties(app: Awaited<ReturnType<typeof createServer>>, db: ReturnType<typeof createTestDatabase>) {
   publishPlanV2(db, 'project', measurementPlanV2Fixture(), start)
   const headers = { authorization: `Bearer ${apiKey}` }
   for (const targetKey of ['harbor', 'bayside']) {
@@ -115,7 +116,7 @@ it('stores one host refresh per slot and manual CLI syncs, including after a ref
   const { db, config, responses, fireTwice } = await host([bundle], { connections: [connection] })
   const gscRuns = () => db.select().from(runs).where(eq(runs.kind, RunKinds['gsc-sync'])).all()
   fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
-  await vi.waitFor(() => expect(responses).toHaveLength(9), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(9), { timeout: 10_000 })
   expect(gscRuns()).toEqual([expect.objectContaining({
     trigger: RunTriggers.scheduled, status: RunStatuses.failed,
     finishedAt: expect.any(String), error: expect.stringContaining('Google OAuth credentials are not configured'),
@@ -126,7 +127,7 @@ it('stores one host refresh per slot and manual CLI syncs, including after a ref
 
   config.google!.connections = []
   fireTwice(bundle.kind, '2026-12-01T06:17:00.000Z')
-  await vi.waitFor(() => expect(responses).toHaveLength(18), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(18), { timeout: 10_000 })
   expect(gscRuns()).toHaveLength(2)
   config.google!.connections = [connection]
   const afterRefusal = await invokeCli(['google', 'sync', 'example', '--format', 'json'])
@@ -146,7 +147,7 @@ it('keeps a scheduler-supported nearest-weekday cron firing exactly once per occ
   const slot = '2027-05-14T09:00:00.000Z'
   expect(saved.json().nextRunAt).toBe(slot)
   fireTwice(bundle.kind, slot)
-  await vi.waitFor(() => expect(responses).toHaveLength(9))
+  await waitForDispatch(() => expect(responses).toHaveLength(9))
   expect(db.select().from(schedules).where(eq(schedules.id, bundle.kind)).get()?.nextRunAt).toBe('2027-06-15T09:00:00.000Z')
   expect(db.select().from(scheduledRefreshes).all().map(row => row.dueAt)).toEqual(Array(9).fill(slot))
 })
@@ -162,16 +163,16 @@ it('keeps queued GBP work across a legacy edit and switches to dedicated runs on
   const slot = '2026-12-01T00:17:00.000Z'
   try {
     fireTwice(bundle.kind, slot)
-    await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.startedAt)).toHaveLength(3))
+    await waitForDispatch(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.startedAt)).toHaveLength(3))
     expect(receipt()).toMatchObject({ dueAt: slot, startedAt: null, finishedAt: null })
     expect((await save()).statusCode).toBe(200)
   } finally { blocked.resolve() }
-  await vi.waitFor(() => expect(responses).toHaveLength(9))
+  await waitForDispatch(() => expect(responses).toHaveLength(9))
   expect(receipt()).toMatchObject({ dueAt: slot, startedAt: expect.any(String) })
   expect((await app.inject({ method: 'DELETE', url: `${url}?kind=${kind}`, headers })).statusCode).toBe(204)
   expect((await save()).statusCode).toBe(201)
   fireTwice(bundle.kind, '2026-12-01T06:17:00.000Z')
-  await vi.waitFor(() => expect(responses).toHaveLength(17))
+  await waitForDispatch(() => expect(responses).toHaveLength(17))
   expect(receipt()?.dueAt).toBe(slot)
 })
 
@@ -186,14 +187,14 @@ it.each([
   try {
     fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
     // Three dispatches hold every queue slot; six refreshes wait behind them.
-    await vi.waitFor(() => expect(receipts().filter(row => row.startedAt)).toHaveLength(3))
+    await waitForDispatch(() => expect(receipts().filter(row => row.startedAt)).toHaveLength(3))
     const saved = await app.inject({
       method: 'PUT', url: '/api/v1/projects/example/schedule', headers: { authorization: `Bearer ${apiKey}` },
       payload: { kind: bundle.kind, ...change },
     })
     expect(saved.statusCode, saved.body).toBe(200)
   } finally { blocked.resolve() }
-  await vi.waitFor(() => expect(receipts().filter(row => !row.finishedAt)).toHaveLength(0))
+  await waitForDispatch(() => expect(receipts().filter(row => !row.finishedAt)).toHaveLength(0))
   expect(responses).toHaveLength(sent)
   expect(receipts().filter(row => row.startedAt)).toHaveLength(sent)
 })
@@ -222,15 +223,15 @@ it.each([RunKinds['gsc-sync'], RunKinds['bing-inspect-sitemap']] as const)(
     const receipts = () => db.select().from(scheduledRefreshes).all()
     try {
       fireTwice(kind, '2026-12-01T00:16:00.000Z')
-      await vi.waitFor(() => expect(sweep).toHaveBeenCalledOnce())
+      await waitForDispatch(() => expect(sweep).toHaveBeenCalledOnce())
       expect(receipts()).toEqual([expect.objectContaining({ kind, startedAt: expect.any(String), finishedAt: expect.any(String) })])
       // The sweep is still running. The bundle's other refreshes get all three slots.
       gate = held.promise
       fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
-      await vi.waitFor(() => expect(receipts().filter(row => row.kind !== kind && row.startedAt)).toHaveLength(3))
+      await waitForDispatch(() => expect(receipts().filter(row => row.kind !== kind && row.startedAt)).toHaveLength(3))
       held.resolve()
       // Every refresh finishes while the first sweep still runs, and none starts another.
-      await vi.waitFor(() => expect(receipts().filter(row => !row.finishedAt)).toEqual([]))
+      await waitForDispatch(() => expect(receipts().filter(row => !row.finishedAt)).toEqual([]))
       expect(responses).toHaveLength(9)
       expect(sweep).toHaveBeenCalledOnce()
     } finally {
@@ -245,7 +246,7 @@ it('boots and dispatches scheduled refreshes when the saved apiUrl is not a URL'
   // never leave the process, so they need only the base path.
   const { fireTwice, responses } = await host([bundle], undefined, undefined, undefined, { apiUrl: 'localhost:4100', basePath: 'canonry' })
   fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
-  await vi.waitFor(() => expect(responses).toHaveLength(9))
+  await waitForDispatch(() => expect(responses).toHaveLength(9))
   expect(responses.map(row => row.url).filter(url => !url.startsWith('/canonry/api/v1/projects/example/'))).toEqual([])
   expect(responses.map(row => row.status).filter(status => status === 404)).toEqual([])
 })
@@ -256,12 +257,12 @@ it('fails a scheduled Ads run whose worker rejects before claiming it, so the ne
   const { db, fireTwice } = await host([{ kind, minute: 16 }], undefined)
   const adsRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).orderBy(runs.createdAt).all()
   fireTwice(kind, '2026-12-01T00:16:00.000Z')
-  await vi.waitFor(() => expect(adsRuns()).toEqual([expect.objectContaining({
+  await waitForDispatch(() => expect(adsRuns()).toEqual([expect.objectContaining({
     status: RunStatuses.failed, finishedAt: expect.any(String), error: expect.stringContaining('SQLITE_BUSY'),
   })]))
   fireTwice(kind, '2026-12-01T06:16:00.000Z')
   // The real worker runs this time and fails on the missing Ads connection.
-  await vi.waitFor(() => expect(adsRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.failed]))
+  await waitForDispatch(() => expect(adsRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.failed]))
   expect(worker).toHaveBeenCalledTimes(2)
 })
 
@@ -272,12 +273,12 @@ it('fails a scheduled GBP run whose worker rejects before claiming it, so the ne
   const { db, fireTwice } = await host([{ kind, minute: 17 }], { clientId: 'synthetic-client', clientSecret: 'synthetic-secret' })
   const gbpRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).orderBy(runs.createdAt).all()
   fireTwice(kind, '2026-12-01T00:17:00.000Z')
-  await vi.waitFor(() => expect(gbpRuns()).toEqual([expect.objectContaining({
+  await waitForDispatch(() => expect(gbpRuns()).toEqual([expect.objectContaining({
     status: RunStatuses.failed, finishedAt: expect.any(String), error: expect.stringContaining('SQLITE_BUSY'),
   })]))
   fireTwice(kind, '2026-12-01T06:17:00.000Z')
   // The real worker runs this time and fails on the missing GBP connection.
-  await vi.waitFor(() => expect(gbpRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.failed]))
+  await waitForDispatch(() => expect(gbpRuns().map(row => row.status)).toEqual([RunStatuses.failed, RunStatuses.failed]))
   expect(worker).toHaveBeenCalledTimes(2)
 })
 
@@ -298,7 +299,7 @@ it('does not run a waiting combined Bing sync when a dedicated schedule is creat
   const slot = '2026-12-01T00:17:00.000Z'
   try {
     fireTwice(bundle.kind, slot)
-    await vi.waitFor(() => expect(receipt()).toMatchObject({ dueAt: slot, startedAt: expect.any(String), finishedAt: null }))
+    await waitForDispatch(() => expect(receipt()).toMatchObject({ dueAt: slot, startedAt: expect.any(String), finishedAt: null }))
     const saved = await app.inject({ method: 'PUT', url, headers, payload: { kind, preset: 'daily' } })
     expect(saved.statusCode, saved.body).toBe(201)
     const removed = await app.inject({ method: 'DELETE', url: `${url}?kind=${kind}`, headers })
@@ -309,7 +310,7 @@ it('does not run a waiting combined Bing sync when a dedicated schedule is creat
   } finally {
     blocked.resolve()
   }
-  await vi.waitFor(() => expect(responses.some(row => row.url.endsWith('/bing/sync'))).toBe(true))
+  await waitForDispatch(() => expect(responses.some(row => row.url.endsWith('/bing/sync'))).toBe(true))
   expect(bingRuns()).toEqual([])
   expect(responses.find(row => row.url.endsWith('/bing/sync'))).toMatchObject({
     status: 409,
@@ -327,7 +328,7 @@ it('does not revive pending bundled work when a dedicated timer takes over and i
   const slot = '2026-12-01T00:17:00.000Z'
   try {
     fireTwice(bundle.kind, slot)
-    await vi.waitFor(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.startedAt)).toHaveLength(3))
+    await waitForDispatch(() => expect(db.select().from(scheduledRefreshes).all().filter(row => row.startedAt)).toHaveLength(3))
     expect(receipt()).toMatchObject({ dueAt: slot, startedAt: null, finishedAt: null })
     const saved = await app.inject({ method: 'PUT', url, headers, payload: { kind, preset: 'daily' } })
     expect(saved.statusCode, saved.body).toBe(201)
@@ -337,12 +338,12 @@ it('does not revive pending bundled work when a dedicated timer takes over and i
     blocked.resolve()
   }
   const finished = () => db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)
-  await vi.waitFor(() => expect(finished()).toHaveLength(9))
+  await waitForDispatch(() => expect(finished()).toHaveLength(9))
   expect(receipt()).toMatchObject({ dueAt: slot, startedAt: null, finishedAt: expect.any(String) })
   expect(responses).toHaveLength(8)
   const next = '2026-12-01T06:17:00.000Z'
   fireTwice(bundle.kind, next)
-  await vi.waitFor(() => expect(finished()).toHaveLength(9))
+  await waitForDispatch(() => expect(finished()).toHaveLength(9))
   expect(receipt()).toMatchObject({ dueAt: next, startedAt: expect.any(String) })
   expect(responses).toHaveLength(17)
 })
@@ -361,7 +362,7 @@ it('a missed cron tick cannot dispatch again through the bundle after a same-slo
   const slot = '2026-12-01T00:17:00.000Z'
   fireTwice(kind, slot, '2026-12-01T00:16:00.000Z')
   const settled = () => db.select().from(scheduledRefreshes).all().filter(row => row.finishedAt)
-  await vi.waitFor(() => expect(settled()).toHaveLength(9))
+  await waitForDispatch(() => expect(settled()).toHaveLength(9))
   const gscRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).all()
   const first = gscRuns()
   expect(first).toEqual([expect.objectContaining({ trigger: RunTriggers.scheduled, status: RunStatuses.failed })])
@@ -401,19 +402,19 @@ it('keeps dedicated GA4 and Web Analytics out of the bundle and answers each tim
   await connectAmplitudeProperties(app, db)
 
   fireTwice(bundle.kind, '2026-12-01T00:17:00.000Z')
-  await vi.waitFor(() => expect(responses).toHaveLength(7), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(7), { timeout: 10_000 })
   expect(responses.map(row => row.url)).not.toContain('/api/v1/projects/example/ga/sync')
   expect(responses.map(row => row.url)).not.toContain('/api/v1/projects/example/web-analytics/sync')
 
   fireTwice(RunKinds['ga-sync'], '2026-12-01T00:18:00.000Z')
-  await vi.waitFor(() => expect(responses).toHaveLength(8), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(8), { timeout: 10_000 })
   expect(responses[7]).toMatchObject({ status: 200, body: { synced: true, rowCount: 0, days: 31, clamped: false } })
   expect(db.select().from(runs).where(eq(runs.kind, RunKinds['ga-sync'])).all()).toEqual([
     expect.objectContaining({ trigger: RunTriggers.scheduled, status: RunStatuses.completed }),
   ])
 
   fireTwice(RunKinds['web-analytics-sync'], '2026-12-01T00:19:00.000Z')
-  await vi.waitFor(() => expect(responses).toHaveLength(9), { timeout: 10_000 })
+  await waitForDispatch(() => expect(responses).toHaveLength(9), { timeout: 10_000 })
   const rows = db.select().from(runs).where(eq(runs.kind, RunKinds['web-analytics-sync'])).orderBy(runs.sourceId).all()
   expect(rows.map(row => [row.sourceId, row.trigger, row.status])).toEqual([
     ['amplitude:bayside', RunTriggers.scheduled, RunStatuses.completed],
@@ -444,7 +445,7 @@ it('stops a scheduled web analytics sync before the next Property when its timer
   const syncRuns = () => db.select().from(runs).where(eq(runs.kind, kind)).all()
   try {
     fireTwice(kind, '2026-12-01T00:19:00.000Z')
-    await vi.waitFor(() => expect(reportAccounts).toEqual(new Set([bayside])))
+    await waitForDispatch(() => expect(reportAccounts).toEqual(new Set([bayside])))
     const [first] = syncRuns()
     expect(first).toMatchObject({ sourceId: 'amplitude:bayside', status: RunStatuses.running, trigger: RunTriggers.scheduled })
     const paused = await app.inject({ method: 'PUT', url: '/api/v1/projects/example/schedule',
@@ -453,7 +454,7 @@ it('stops a scheduled web analytics sync before the next Property when its timer
     expect(paused.statusCode, paused.body).toBe(200)
     expect(paused.json()).toMatchObject({ enabled: false, nextRunAt: null })
     providerResponse.resolve()
-    await vi.waitFor(() => expect(responses).toHaveLength(1))
+    await waitForDispatch(() => expect(responses).toHaveLength(1))
     expect(responses[0]).toMatchObject({ status: 409, body: { error: { code: 'CONFLICT', details: { completed: ['amplitude:bayside'] } } } })
     expect(syncRuns()).toEqual([expect.objectContaining({ id: first!.id, status: RunStatuses.completed })])
     expect(reportAccounts).toEqual(new Set([bayside]))
@@ -479,15 +480,15 @@ it('keeps scheduled GSC admission request-local and holds its queue slot until O
   const receipt = () => db.select().from(scheduledRefreshes).where(eq(scheduledRefreshes.kind, kind)).get()
   try {
     fireTwice(kind, '2026-12-01T00:18:00.000Z')
-    await vi.waitFor(() => expect(beforePost).toHaveBeenCalledTimes(1))
+    await waitForDispatch(() => expect(beforePost).toHaveBeenCalledTimes(1))
     const manual = await app.inject({ method: 'POST', url: '/api/v1/projects/example/google/gsc/sync',
       headers: { authorization: `Bearer ${apiKey}` }, payload: {} })
     expect(manual.statusCode, manual.body).toBe(200)
     const manualId = manual.json<{ id: string }>().id
-    await vi.waitFor(() => expect(db.select().from(runs).where(eq(runs.id, manualId)).get())
+    await waitForDispatch(() => expect(db.select().from(runs).where(eq(runs.id, manualId)).get())
       .toMatchObject({ trigger: RunTriggers.manual, status: RunStatuses.failed }))
     admission.resolve()
-    await vi.waitFor(() => {
+    await waitForDispatch(() => {
       expect(provider).toHaveBeenCalledTimes(2)
       expect(responses).toHaveLength(1)
     })
@@ -496,7 +497,7 @@ it('keeps scheduled GSC admission request-local and holds its queue slot until O
     await new Promise<void>(resolve => setImmediate(resolve))
     expect(receipt()).toMatchObject({ startedAt: expect.any(String), finishedAt: null })
     worker.resolve()
-    await vi.waitFor(() => expect(receipt()?.finishedAt).toEqual(expect.any(String)))
+    await waitForDispatch(() => expect(receipt()?.finishedAt).toEqual(expect.any(String)))
   } finally {
     admission.resolve()
     worker.resolve()

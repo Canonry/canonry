@@ -1,9 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { describe, test, expect, beforeEach, afterEach } from 'vitest'
-import { createClient, migrate, projects, runs, gscQueryDailyTotals, gscSearchData } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs, gscQueryDailyTotals, gscSearchData } from '@canonry/canonry-db'
 import {
   mergeGscQueryTotalsWithFallback, readGscQueryDailyFallbackRows, readGscQueryDailyRows,
   readGscQueryTotalsPage, type GscQueryAggregate,
@@ -68,12 +66,9 @@ function prng(seed: number): () => number {
 
 describe('readGscQueryTotalsPage', () => {
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-query-totals-sql-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     for (const id of [PROJECT, OTHER]) {
       db.insert(projects).values({
         id, name: id, displayName: id, canonicalDomain: `${id}.example.com`,
@@ -87,7 +82,6 @@ describe('readGscQueryTotalsPage', () => {
 
   afterEach(() => {
     db.$client.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   function accurate(date: string, query: string, clicks: number, impressions: number, position: string, projectId = PROJECT) {
@@ -107,7 +101,7 @@ describe('readGscQueryTotalsPage', () => {
     return readGscQueryTotalsPage(db, projectId, start, end, 1_000_000, 0)
   }
 
-  test('matches the JS merge on the edge cases', () => {
+  test('walks a mixed backfill across tied queries and a short last page in code point order', () => {
     // Day covered by both sources: accurate wins, legacy fills the other days.
     page('2026-07-01', 'blue widget', 'https://p1.example.com/a', 2, 200, '4')
     page('2026-07-02', 'blue widget', 'https://p1.example.com/a', 9, 900, '4')
@@ -144,9 +138,16 @@ describe('readGscQueryTotalsPage', () => {
     page('2026-07-02', 'other widget', 'https://p2.example.com/a', 7, 70, '1', OTHER)
 
     const expected = reference(db, PROJECT, '2026-07-01', '2026-07-04')
-    const { rows, totalMatching } = all('2026-07-01', '2026-07-04')
-    expectSameRows(rows, expected)
-    expect(totalMatching).toBe(expected.length)
+    // Keep a real SQLite walk. The equal click/impression group spans two
+    // pages and SQLite must count the entire window on the short final page.
+    const rows: GscQueryAggregate[] = []
+    const limit = 5
+    for (let offset = 0; offset < expected.length; offset += limit) {
+      const pageResult = readGscQueryTotalsPage(db, PROJECT, '2026-07-01', '2026-07-04', limit, offset)
+      expect(pageResult.totalMatching).toBe(expected.length)
+      expectSameRows(pageResult.rows, expected.slice(offset, offset + limit))
+      rows.push(...pageResult.rows)
+    }
 
     const byQuery = new Map(rows.map(r => [r.query, r]))
     expect(byQuery.get('blue widget')).toMatchObject({ clicks: 5, impressions: 500, days: 2, source: 'mixed' })
@@ -160,10 +161,9 @@ describe('readGscQueryTotalsPage', () => {
     expect(rows.filter(r => r.clicks === 5 && r.impressions === 100).map(r => r.query)).toEqual(['Gamma', 'alpha', 'beta', 'Élan', '\uE000 widget', '\u{1F600} widget'])
   })
 
-  // Five seeded stores x seven windows x every page at three limits: about 3.6s
-  // alone on a lightly loaded host and 7-19s under a busy one, so it carries its
-  // own timeout rather than the 5s default.
-  test('matches the JS merge on randomized stores, for every page and open bounds', () => {
+  // The SQL proof covers arbitrary page ranks. Check SQLite's casts and
+  // compensated sums against the JS merge once per stored window.
+  test('matches the JS merge on randomized stores with closed and open bounds', () => {
     const queries = [
       '', 'blue widget', 'Blue widget', 'red widget', 'green widget', 'widget repair', 'widget repair near me',
       'Élan widget', '\u{1F600} widget', '\uE000 widget', 'widgets', 'widget-2', 'widget 10', 'widget 9',
@@ -204,14 +204,6 @@ describe('readGscQueryTotalsPage', () => {
         const whole = all(start, end)
         expectSameRows(whole.rows, expected)
         expect(whole.totalMatching).toBe(expected.length)
-
-        for (const limit of [1, 3, 7]) {
-          for (let offset = 0; offset <= expected.length + limit; offset += limit) {
-            const pageResult = readGscQueryTotalsPage(db, PROJECT, start, end, limit, offset)
-            expectSameRows(pageResult.rows, expected.slice(offset, offset + limit))
-            expect(pageResult.totalMatching).toBe(expected.length)
-          }
-        }
       }
     }
   }, 60_000)

@@ -60,14 +60,28 @@ describe('By engine report', () => {
     report.populations[1]!.breakdown.providers![0]!.provider = 'openrouter:google/gemini-2.5-flash'
     // Deliberately not numerator / denominator: the UI presents the wire rate.
     report.populations[1]!.breakdown.providers![0]!.citationCoverage = { numerator: 1, denominator: 2, rate: 0.43 }
+    // The server reads a Local answer's citation as not measured, never as not cited.
+    report.populations[1]!.breakdown.providers!.push({
+      provider: 'local', queryCount: 2, answerCount: 2,
+      mentionCoverage: { numerator: 1, denominator: 2, rate: 0.5 },
+      citationCoverage: { numerator: null, denominator: null, rate: null, reason: 'citation-not-measured' },
+    })
     const select = renderCard(report)
     const nonBrand = screen.getByRole('table', { name: 'By engine, non-brand queries' })
     const model = within(nonBrand).getByRole('rowheader', { name: 'Gemini 2.5 Flash via OpenRouter' })
     expect(within(model).getByText('Gemini 2.5 Flash')).toBeTruthy()
     expect(within(model).getByText('via OpenRouter')).toBeTruthy()
-    expect(within(nonBrand).getByText('43.0%')).toBeTruthy()
-    expect(within(nonBrand).getByText('0 of 2 answers')).toBeTruthy()
-    expect(within(nonBrand).getByText('1 of 2 answers')).toBeTruthy()
+    const remote = within(model.closest('tr')!)
+    expect(remote.getByText('43.0%')).toBeTruthy()
+    expect(remote.getByText('0 of 2 answers')).toBeTruthy()
+    expect(remote.getByText('1 of 2 answers')).toBeTruthy()
+    const row = within(nonBrand).getByRole('rowheader', { name: 'Local' }).closest('tr')!
+    const [mentioned, cited] = within(row).getAllByRole('cell')
+    expect(within(mentioned!).getByText('50.0%', { exact: false })).toBeTruthy()
+    expect(within(mentioned!).getByText('1 of 2 answers')).toBeTruthy()
+    expect(within(cited!).getByText('Not measured')).toBeTruthy()
+    // No rate and no answer count: nothing was measured, so nothing reads as a 0.
+    expect(cited!.textContent).not.toMatch(/%|answers/)
     select('branded')
     expect(screen.queryByRole('table', { name: 'By engine, non-brand queries' })).toBeNull()
     const branded = screen.getByRole('table', { name: 'By engine, branded queries' })
@@ -101,12 +115,11 @@ describe('By engine report', () => {
     expect(screen.getByRole('table', { name: 'By engine, unclassified queries' })).toBeTruthy()
   })
 
-  test.each(['first-sweep', 'older-server'] as const)('keeps %s evidence unavailable', state => {
+  test('keeps older reports without an engine breakdown unavailable', () => {
     const report = reportFixture()
-    if (state === 'first-sweep') report.selection.run.id = null
-    else delete report.populations[1]!.breakdown.providers
+    delete report.populations[1]!.breakdown.providers
     renderCard(report)
-    expect(screen.getByText(state === 'first-sweep' ? 'Engine results appear after your first check.' : 'Engine breakdown unavailable for this report.')).toBeTruthy()
+    expect(screen.getByText('Engine breakdown unavailable for this report.')).toBeTruthy()
     expect(screen.queryByRole('table')).toBeNull()
   })
 
@@ -118,6 +131,7 @@ describe('By engine report', () => {
     onTestFinished(() => client.clear())
     const view = render(<QueryClientProvider client={client}><CitationVisibilitySection projectName="demo" queryClass="non-brand" revision="before" /></QueryClientProvider>)
     await screen.findByText('Engine results appear after your first check.')
+    expect(screen.queryByRole('table')).toBeNull()
     saved = reportFixture()
     if (refresh === 'run-revision') view.rerender(<QueryClientProvider client={client}><CitationVisibilitySection projectName="demo" queryClass="non-brand" revision="after" /></QueryClientProvider>)
     else invalidateQueriesForRunKind(client, RunKinds['answer-visibility'], 'demo')
@@ -133,27 +147,5 @@ describe('By engine report', () => {
     renderCard({ failed })
     expect(screen.getByText('Could not load engine results: engine results store unavailable')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
-  })
-})
-
-describe('By engine with an engine that returns no sources', () => {
-  test('shows Not measured in the Cited cell and keeps the engine\'s mention rate', () => {
-    const report = reportFixture()
-    // The server reads a Local answer's citation as not measured, never as not cited.
-    report.populations[1]!.breakdown.providers!.push({
-      provider: 'local', queryCount: 2, answerCount: 2,
-      mentionCoverage: { numerator: 1, denominator: 2, rate: 0.5 },
-      citationCoverage: { numerator: null, denominator: null, rate: null, reason: 'citation-not-measured' },
-    })
-    renderCard(report)
-
-    const nonBrand = screen.getByRole('table', { name: 'By engine, non-brand queries' })
-    const row = within(nonBrand).getByRole('rowheader', { name: 'Local' }).closest('tr')!
-    const [mentioned, cited] = within(row).getAllByRole('cell')
-    expect(within(mentioned!).getByText('50.0%', { exact: false })).toBeTruthy()
-    expect(within(mentioned!).getByText('1 of 2 answers')).toBeTruthy()
-    expect(within(cited!).getByText('Not measured')).toBeTruthy()
-    // No rate and no answer count: nothing was measured, so nothing reads as a 0.
-    expect(cited!.textContent).not.toMatch(/%|answers/)
   })
 })

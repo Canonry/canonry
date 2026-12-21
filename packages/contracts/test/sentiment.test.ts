@@ -198,8 +198,13 @@ describe('sentiment measurement invariants', () => {
     expect(sentimentSettingsUpdateSchema.safeParse({ enabled: true, preset: 'general' }).success).toBe(false)
     expect(sentimentSettingsUpdateSchema.safeParse({ customThemes: [] }).success).toBe(false)
   })
-  it('accepts exact bounded run groups and rejects ambiguous or duplicate selectors', () => {
-    expect(sentimentSelectionSchema.parse({ runIds: 'one' }).runIds).toEqual(['one'])
+  it('accepts exact revisions and bounded run groups and rejects ambiguous or duplicate selectors', () => {
+    const selection = sentimentSelectionSchema.parse({ runIds: 'one', revision: '4' })
+    expect(selection).toMatchObject({ runIds: ['one'], revision: 4 })
+    expect(sentimentSelectionSchema.parse(selection)).toEqual(selection)
+    expect(sentimentSelectionSchema.safeParse({ revision: '4.0000000000000001' })).toMatchObject({
+      success: false, error: { issues: [{ path: ['revision'], code: 'invalid_type' }] },
+    })
     expect(sentimentSelectionSchema.safeParse({ runId: 'one', runIds: ['two'] }).success).toBe(false)
     expect(sentimentSelectionSchema.safeParse({ runIds: ['one', 'one'] }).success).toBe(false)
     expect(sentimentCompareRequestSchema.safeParse({ fromRunId: 'one', toRunId: 'two', runIds: ['one', 'two'] }).success).toBe(false)

@@ -13,6 +13,7 @@ import { notProbeRun } from './helpers.js'
 import { visibleCrawlFilters } from './technical-aeo.js'
 import { webflowCrawlOrder } from './webflow-seo-crawl.js'
 import { readWebflowSeoSecondarySignals, readWebflowTrafficSignals } from './webflow-seo-secondary-signals.js'
+import { GA_PAGED_DEFINITION } from './ga-sync-coverage.js'
 
 const SOURCE_ROW_LIMIT = 20_000
 const PAGE_ROW_LIMIT = 40
@@ -178,7 +179,7 @@ function gaCoverageTimeZone(row: typeof gaSyncCoverage.$inferSelect): string | n
   const definition = parseJsonColumn<unknown>(row.definition, null)
   const base = row.component === 'leads' && Array.isArray(definition) && typeof definition[0] === 'string'
     ? parseJsonColumn<unknown>(definition[0], null) : definition
-  return Array.isArray(base) && base.length === 2 && base[0] === 'v1' && typeof base[1] === 'string' && base[1].length > 0
+  return Array.isArray(base) && base.length === 2 && (base[0] === 'v1' || base[0] === GA_PAGED_DEFINITION) && typeof base[1] === 'string' && base[1].length > 0
     ? base[1] : null
 }
 

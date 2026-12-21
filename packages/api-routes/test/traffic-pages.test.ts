@@ -1,7 +1,10 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { buildMeasurementRunManifest } from '../src/measurement-report-adapter.js'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
@@ -10,7 +13,6 @@ import {
   createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -88,7 +90,7 @@ describe('GET /projects/:name/traffic/pages', () => {
   // Stored as a sweep stores it: the cited hosts, and the citation state the
   // engine and the project's domains at that moment give (never measured for
   // an engine without sources, cited when one link is the project's own).
-  function answer(runId: string, query: string | null, provider: string, citedUrls: string[], opts: { captureStatus?: 'complete' | 'partial' | null; citationState?: CitationState } = {}) {
+  function answer(runId: string, query: string | null, provider: string, citedUrls: string[], opts: { measurementExecutionId?: string; captureStatus?: 'complete' | 'partial' | null; citationState?: CitationState } = {}) {
     const citedDomains = [...new Set(citedUrls.flatMap((url) => citedUrlHost(url) ?? []))]
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()!
     const citesOwnSite = citedDomains.some((host) => hostMatchesAnyDomain(host, effectiveDomains(project)))
@@ -97,7 +99,8 @@ describe('GET /projects/:name/traffic/pages', () => {
       : citesOwnSite ? CitationStates.cited : CitationStates['not-cited']
     db.insert(querySnapshots).values({
       id: crypto.randomUUID(), runId, queryId: query === null ? null : queryIds[query]!, provider,
-      citationState: opts.citationState ?? citationState, retrievalStatus: 'retrieved',
+      measurementExecutionId: opts.measurementExecutionId,
+      citationState: opts.citationState ?? citationState, retrievalStatus: 'used',
       citedDomains, citedUrls, captureStatus: opts.captureStatus === undefined ? 'complete' : opts.captureStatus,
       answerMentioned: false, answerText: 'Several CRMs fit a small team.', createdAt: WRITTEN,
     }).run()
@@ -113,9 +116,8 @@ describe('GET /projects/:name/traffic/pages', () => {
   const zeroHops = { aiCrawler: 0, searchEngineCrawler: 0, aiUserFetch: 0, aiReferral: 0 }
   const noArrivals = { aiReferralArrivals: 0, aiReferralOrganicArrivals: 0, aiReferralPaidArrivals: 0, aiReferralUnknownArrivals: 0 }
 
-  beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     // The canonical domain as project upserts store it: a full URL with www.
     db.insert(projects).values({
@@ -133,7 +135,7 @@ describe('GET /projects/:name/traffic/pages', () => {
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   function seedSite() {
     // /pricing, stored once with and once without its trailing slash.
@@ -236,9 +238,9 @@ describe('GET /projects/:name/traffic/pages', () => {
     // The split is a partition of what the events read counts for the same window.
     const events = (await app.inject({ method: 'GET', url: `/api/v1/projects/acme/traffic/events?${WINDOW}` })).json()
     const { traffic } = body
-    expect(traffic.aiCrawlerHits + traffic.searchEngineCrawlerHits + traffic.redirectHops.aiCrawler + traffic.redirectHops.searchEngineCrawler)
+    expect(traffic.aiCrawlerHits! + traffic.searchEngineCrawlerHits! + traffic.redirectHops.aiCrawler! + traffic.redirectHops.searchEngineCrawler!)
       .toBe(events.totals.crawlerHits)
-    expect(traffic.aiUserFetchHits + traffic.redirectHops.aiUserFetch).toBe(events.totals.aiUserFetchHits)
+    expect(traffic.aiUserFetchHits! + traffic.redirectHops.aiUserFetch!).toBe(events.totals.aiUserFetchHits)
     expect(traffic.aiReferralArrivals).toBe(events.totals.aiReferralLandedHits)
     expect(traffic.redirectHops.aiReferral).toBe(events.totals.aiReferralRedirectedHits)
   })
@@ -807,9 +809,7 @@ describe('GET /projects/:name/traffic/pages', () => {
   })
 
   it('ranks pages by unclassified cited answers when the project cannot classify', async () => {
-    const planSweep = publishV1PlanSweep()
-    answer(planSweep, NON_BRAND, 'gemini', ['https://northstar.example/locations/harbor/'])
-    answer(planSweep, BRANDED, 'openai', ['https://northstar.example/locations/harbor'])
+    publishV1PlanSweep([NON_BRAND, BRANDED])
     // The project then lost its brand name and sites: nothing classes an answer, but
     // the plan's sweep still joins on the site the plan froze.
     db.update(projects).set({ displayName: '', canonicalDomain: '', ownedDomains: [] }).run()
@@ -1319,16 +1319,16 @@ describe('GET /projects/:name/traffic/pages', () => {
   })
 
   // A v1 plan published while northstar.example was the project's site, and a sweep of it.
-  function publishV1PlanSweep(): string {
+  function publishV1PlanSweep(basket: string[]) {
     db.update(projects).set({ canonicalDomain: 'https://northstar.example', ownedDomains: [], displayName: 'Northstar' }).run()
     const legacy = compileMeasurementPlan({
       schemaVersion: 1,
       targets: [{ stableKey: 'harbor', label: 'Harbor Homes', urls: [{ kind: 'prefix', host: 'northstar.example', pathPrefix: '/locations/harbor', pathCase: 'insensitive' }], aliases: ['Harbor Homes'] }],
       groups: [],
-      targetQuerySelections: [{ targetKey: 'harbor', queryIds: [queryIds[NON_BRAND]!] }],
+      targetQuerySelections: [{ targetKey: 'harbor', queryIds: basket.map(query => queryIds[query]!) }],
     }, {
       canonicalDomain: 'northstar.example', ownedDomains: [], brandNames: ['Northstar'],
-      trackedQueries: [{ id: queryIds[NON_BRAND]!, query: NON_BRAND }], locations: [], defaultContext: null, expectedSnapshots: 1,
+      trackedQueries: basket.map(query => ({ id: queryIds[query]!, query })), locations: [], defaultContext: null, expectedSnapshots: 1,
     })
     expect(legacy.effectiveOwnedHosts).toEqual(['northstar.example'])
     const versionId = crypto.randomUUID()
@@ -1337,13 +1337,16 @@ describe('GET /projects/:name/traffic/pages', () => {
     }).run()
     db.insert(measurementPlans).values({ projectId, activeVersionId: versionId, createdAt: WRITTEN, updatedAt: WRITTEN }).run()
     const planSweep = sweep('2026-10-03T00:00:00.000Z')
-    db.update(runs).set({ measurementPlanVersionId: versionId }).where(eq(runs.id, planSweep)).run()
-    return planSweep
+    const measurementManifest = buildMeasurementRunManifest(legacy, ['gemini'])
+    db.update(runs).set({ measurementPlanVersionId: versionId, measurementManifest }).where(eq(runs.id, planSweep)).run()
+    for (const slot of measurementManifest.expectedSlots) {
+      const page = slot.queryText === NON_BRAND ? '/locations/harbor/' : '/locations/harbor'
+      answer(planSweep, slot.queryText, slot.provider, ['https://northstar.example' + page], { measurementExecutionId: slot.executionId })
+    }
   }
 
   it('joins a v1 plan\'s sweeps on the sites that plan froze as the project\'s own', async () => {
-    const planSweep = publishV1PlanSweep()
-    answer(planSweep, NON_BRAND, 'gemini', ['https://northstar.example/locations/harbor/'])
+    publishV1PlanSweep([NON_BRAND])
     // Then the site moved: northstar.example is no longer one of the project's domains.
     db.update(projects).set({ canonicalDomain: 'https://www.northstar.com' }).run()
     crawler('/locations/harbor', 'openai-gptbot', 3)

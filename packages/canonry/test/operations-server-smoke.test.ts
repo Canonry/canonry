@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { afterEach, expect, it, vi } from 'vitest'
-import { apiKeys, auditLog, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, createClient } from '@canonry/canonry-db'
 import { hashApiKey } from '@canonry/canonry-api-routes'
 import { createServer } from '../src/server.js'
 import { getConfigPath, saveConfig } from '../src/config.js'
@@ -23,8 +24,7 @@ it('keeps health responsive when runtime capture encounters a database writer lo
   vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
   const config = { apiUrl: 'http://localhost:4100', apiKey: 'cnry_lock_fixture', database: path.join(dir, 'test.db'), telemetry: false }
   saveConfig(config)
-  const db = createClient(config.database)
-  migrate(db)
+  const db = createTestDatabase(config.database)
   const lock = createClient(config.database)
   approveFixtureOperator(db, config.apiKey)
   let app: Awaited<ReturnType<typeof createServer>> | undefined
@@ -59,8 +59,7 @@ it('keeps flagged health probes cached-only at every mounted health route', asyn
   vi.stubEnv('CANONRY_DISABLE_UPDATE_CHECK', '')
   const config = { apiUrl: 'http://localhost:4100', basePath: '/canonry', apiKey: 'cnry_health_fixture', database: path.join(dir, 'test.db'), telemetry: false }
   saveConfig(config)
-  const db = createClient(config.database)
-  migrate(db)
+  const db = createTestDatabase(config.database)
   const registryResponse = () => new Response(JSON.stringify({ latest: '999.0.0' }), { status: 200, headers: { 'content-type': 'application/json' } })
   const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => registryResponse())
   let app: Awaited<ReturnType<typeof createServer>> | undefined
@@ -95,8 +94,7 @@ it('serves bounded diagnostics and effective telemetry from the real server wiri
   vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
   const config = { apiUrl: 'http://localhost:4100', apiKey: 'cnry_fixture_only', database: path.join(dir, 'test.db'), telemetry: true }
   saveConfig(config)
-  const db = createClient(config.database)
-  migrate(db)
+  const db = createTestDatabase(config.database)
   approveFixtureOperator(db, config.apiKey)
   let app: Awaited<ReturnType<typeof createServer>> | undefined
   try {
@@ -126,8 +124,7 @@ it('keeps redacted Fastify runtime failures available after a server restart', a
   vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
   const config = { apiUrl: 'http://localhost:4100', apiKey: 'cnry_durable_fixture', database: path.join(dir, 'test.db'), telemetry: false }
   saveConfig(config)
-  let db = createClient(config.database)
-  migrate(db)
+  let db = createTestDatabase(config.database)
   approveFixtureOperator(db, config.apiKey)
   let app: Awaited<ReturnType<typeof createServer>> | undefined
   try {
@@ -146,8 +143,7 @@ it('keeps redacted Fastify runtime failures available after a server restart', a
     await app.close()
     app = undefined
     db.$client.close()
-    db = createClient(config.database)
-    migrate(db)
+    db = createTestDatabase(config.database)
     app = await createServer({ config, db, logger: false, assetsDir: path.join(dir, 'assets') })
     await app.ready()
     const after = await app.inject({ url: '/api/v1/operations/logs?runId=runtime-fixture', headers })
@@ -173,8 +169,7 @@ it('persists authenticated provider-setting attribution without exposing the pre
     providers: { openai: { apiKey: 'provider-fixture-never-exposed', model: 'gpt-4.1' } },
   }
   saveConfig(config)
-  const db = createClient(config.database)
-  migrate(db)
+  const db = createTestDatabase(config.database)
   let app: Awaited<ReturnType<typeof createServer>> | undefined
   try {
     app = await createServer({ config, db, logger: false, assetsDir: path.join(dir, 'assets') })

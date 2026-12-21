@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import cron from 'node-cron'
 import { afterEach, expect, test, vi } from 'vitest'
-import { createClient, migrate, projects, scheduledRefreshes, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, scheduledRefreshes, schedules } from '@canonry/canonry-db'
 import { refreshKinds } from '@canonry/canonry-contracts'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { RefreshQueue } from '../src/refresh-queue.js'
@@ -22,8 +23,7 @@ afterEach(() => {
 function storedSchedules(rows: Array<{ kind: string; cronExpr: string; timezone: string; nextRunAt?: string; lastRunAt?: string }>, options: { spreadMs?: number } = {}) {
   const now = new Date().toISOString()
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-unrunnable-cron-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   cleanups.push(() => fs.rmSync(directory, { recursive: true, force: true }))
   cleanups.push(() => db.$client.close())
   db.insert(projects).values({

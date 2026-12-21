@@ -1,6 +1,3 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -22,7 +19,8 @@ import {
 } from '@earendil-works/pi-ai'
 import type { Agent, AgentMessage, AgentOptions, AgentTool } from '@earendil-works/pi-agent-core'
 import { AppError } from '@canonry/canonry-contracts'
-import { agentSessions, agentToolEvents, createClient, llmUsageEvents, migrate, parseJsonColumn, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createSchemaFixture, createTestDatabase } from '../../db/test/fixture.js'
+import { agentSessions, agentToolEvents, llmUsageEvents, parseJsonColumn, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { registerAeroFaux, type AeroFaux } from './helpers/aero-faux.js'
 import { aeroStreamFn, completeOnce } from '../src/agent/pi-models.js'
 import { aeroTurnStatus, configureAeroRuntime, isRunFailureMessage, isSystemMessage, setAeroSystemPrompt } from '../src/agent/runtime.js'
@@ -47,14 +45,9 @@ import type { CanonryConfig } from '../src/config.js'
 // and the new one only keeps because Canonry now does it explicitly, or a pi
 // behavior Canonry's own code depends on, driven through pi's real agent loop.
 
-let directory: string
-let db: DatabaseClient
 let faux: AeroFaux
 
 beforeEach(() => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-pi-upgrade-'))
-  db = createClient(path.join(directory, 'data.db'))
-  migrate(db)
   faux = registerAeroFaux({
     api: 'aero-pi-upgrade-test',
     provider: 'aero-pi-upgrade-test',
@@ -65,21 +58,20 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   faux.unregister()
-  fs.rmSync(directory, { recursive: true, force: true })
 })
 
 function config(providers: CanonryConfig['providers'] = { claude: { apiKey: 'anthropic-key' } }, extra: Partial<CanonryConfig> = {}): CanonryConfig {
   return { apiUrl: 'http://localhost:4100', database: ':memory:', apiKey: 'cnry_test', providers, ...extra } as CanonryConfig
 }
 
-function insertProject(name = 'demo'): string {
+function insertProject(db: DatabaseClient, name = 'demo'): string {
   const id = `proj_${name}_${crypto.randomUUID()}`
   const now = new Date().toISOString()
   db.insert(projects).values({ id, name, displayName: name, canonicalDomain: `${name}.example.com`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   return id
 }
 
-function sessionRow(projectId: string) {
+function sessionRow(db: DatabaseClient, projectId: string) {
   return db.select().from(agentSessions).where(eq(agentSessions.projectId, projectId)).get()
 }
 
@@ -262,7 +254,8 @@ describe('tool results', () => {
     // flagged a thrown error. Canonry's tool ledger and the toolkit loader read
     // the flag in afterToolCall, and the dashboard and CLI read it on the
     // event and the stored message.
-    const projectId = insertProject()
+    const db = createSchemaFixture()
+    const projectId = insertProject(db)
     const refuse: AgentTool = {
       name: 'refuse',
       label: 'Refuse',
@@ -322,9 +315,11 @@ describe('system messages', () => {
   let app: FastifyInstance
   let registry: SessionRegistry
   let projectId: string
+  let db: DatabaseClient
 
   beforeEach(async () => {
-    projectId = insertProject()
+    db = createTestDatabase()
+    projectId = insertProject(db)
     registry = new SessionRegistry({ db, client: {} as ApiClient, config: config() })
     registry.getOrCreate('demo').state.model = faux.getModel('test')!
     app = Fastify()
@@ -336,7 +331,9 @@ describe('system messages', () => {
     await app.ready()
   })
 
-  afterEach(async () => { await app.close() })
+  afterEach(async () => {
+    try { await app.close() } finally { db.$client.close() }
+  })
 
   async function promptTurn(prompt: string): Promise<{ body: string; events: Array<{ type: string; messages?: unknown[] }> }> {
     const response = await app.inject({ method: 'POST', url: '/projects/demo/agent/prompt', payload: { prompt } })
@@ -378,7 +375,7 @@ describe('system messages', () => {
     // Not persisted, not on the wire, not in the transcript read.
     expect(systemMessages(withoutPersistedToolDetails(inMemory))).toEqual([])
     expect(withoutPersistedToolDetails(inMemory)).toHaveLength(4)
-    const stored = parseJsonColumn<AgentMessage[]>(sessionRow(projectId)!.messages, [])
+    const stored = parseJsonColumn<AgentMessage[]>(sessionRow(db, projectId)!.messages, [])
     expect(stored.map(message => message.role)).toEqual(['user', 'assistant', 'toolResult', 'assistant'])
     expect(turn.body).not.toContain('"role":"system"')
     expect(turn.body).not.toContain('Current turn clock (UTC):')
@@ -407,7 +404,7 @@ describe('system messages', () => {
     ])
     const turn = await promptTurn('Load monitoring')
     expect(turn.body).not.toContain('"role":"system"')
-    const stored = parseJsonColumn<AgentMessage[]>(sessionRow(projectId)!.messages, [])
+    const stored = parseJsonColumn<AgentMessage[]>(sessionRow(db, projectId)!.messages, [])
     expect(systemMessages(stored)).toEqual([])
 
     const agent = await registry.acquireForTurn('demo')
@@ -461,7 +458,7 @@ describe('request defaults', () => {
 })
 
 describe('stored model fallback', () => {
-  function insertZaiSession(projectId: string, modelId: string): void {
+  function insertZaiSession(db: DatabaseClient, projectId: string, modelId: string): void {
     const now = new Date().toISOString()
     db.insert(agentSessions).values({
       id: crypto.randomUUID(),
@@ -478,19 +475,20 @@ describe('stored model fallback', () => {
 
   it('moves a stored model id the catalog dropped to the provider default, but still refuses a requested or pinned one', async () => {
     expect(getAgentProvider('zai').defaultModel).toBe('glm-5.3-flash')
-    const projectId = insertProject()
-    insertZaiSession(projectId, 'glm-5.1')
+    const db = createSchemaFixture()
+    const projectId = insertProject(db)
+    insertZaiSession(db, projectId, 'glm-5.1')
     const registry = new SessionRegistry({ db, client: {} as ApiClient, config: config({ zai: { apiKey: 'zai-key' } }) })
 
     const agent = await registry.acquireForTurn('demo')
     expect(agent.state.model).toMatchObject({ provider: 'zai', id: 'glm-5.3-flash' })
-    expect(sessionRow(projectId)).toMatchObject({ modelProvider: 'zai', modelId: 'glm-5.3-flash' })
+    expect(sessionRow(db, projectId)).toMatchObject({ modelProvider: 'zai', modelId: 'glm-5.3-flash' })
 
     // An explicit request is kept as given, so a retired id fails loudly on a
     // live session and leaves the turn model and the row alone.
     await expect(registry.acquireForTurn('demo', { provider: 'zai', modelId: 'glm-5.1' })).rejects.toThrow(/glm-5\.1/)
     expect(agent.state.model).toMatchObject({ provider: 'zai', id: 'glm-5.3-flash' })
-    expect(sessionRow(projectId)).toMatchObject({ modelProvider: 'zai', modelId: 'glm-5.3-flash' })
+    expect(sessionRow(db, projectId)).toMatchObject({ modelProvider: 'zai', modelId: 'glm-5.3-flash' })
     expect(registry.isBusy('demo')).toBe(false)
 
     // ...and on a cold one.
@@ -562,7 +560,8 @@ describe('run-failure placeholder detection', () => {
   })
 
   it('matches what pi streams when a run fails before any answer, but not a provider error that carries a responseId', async () => {
-    const projectId = insertProject()
+    const db = createSchemaFixture()
+    const projectId = insertProject(db)
     async function turn(setup: (agent: Agent) => void, streamFn?: AgentOptions['streamFn']): Promise<AgentMessage[]> {
       const agent = createAeroSession({ projectName: 'demo', projectId, db, client: {} as ApiClient, config: config(), systemPromptOverride: 'You are a test agent.', tools: [], streamFn })
       agent.state.model = faux.getModel('test')!

@@ -75,8 +75,8 @@ export function indexNowSubmissionOutcome(httpStatus: number | null): IndexNowSu
 }
 
 /** True when IndexNow took the URLs: accepted, or received pending its key check. */
-export function indexNowOutcomeTookUrls(outcome: IndexNowSubmissionOutcome): boolean {
-  return outcome === IndexNowSubmissionOutcomes.accepted || outcome === IndexNowSubmissionOutcomes['pending-key-validation']
+export function indexNowOutcomeTookUrls(submission: IndexNowSubmissionOutcome): boolean {
+  return submission === IndexNowSubmissionOutcomes.accepted || submission === IndexNowSubmissionOutcomes['pending-key-validation']
 }
 
 export const indexNowSubmissionSourceSchema = z.enum(['urls', 'sitemap'])

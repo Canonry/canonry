@@ -12,11 +12,11 @@ import type {
   AdvancedMeasurementProperty,
   AdvancedMeasurementSort,
 } from './AdvancedMeasurementOverview.js'
+import { evidenceKind, evidenceTone } from './model.js'
 
 type ActivePlan = NonNullable<MeasurementPlanResponse['active']>
 type PlanV2 = Extract<ActivePlan['plan'], { schemaVersion: 2 }>
 type OverviewMetric = MeasurementOverviewResponse['metrics']['mentionCoverage']
-type ReportEvidence = MeasurementReportResponse['evidence'][number]
 
 export interface AdaptV2MeasurementOverviewInput {
   overview: MeasurementOverviewResponse
@@ -58,22 +58,6 @@ export function matcherLabel(matcher: PlanV2['targets'][number]['urlMatchers'][n
   if (matcher.kind === 'exact') return matcher.url
   if (matcher.kind === 'prefix') return `https://${matcher.host}${matcher.pathPrefix === '/' ? '' : matcher.pathPrefix}/*`
   return `https://${matcher.host}/*`
-}
-
-function evidenceKind(classification: ReportEvidence['classification']): AdvancedMeasurementEvidence['kind'] {
-  if (classification === 'assigned') return 'this-property'
-  if (classification === 'sibling') return 'another-property'
-  if (classification === 'ownedUnmapped') return 'owned-unassigned'
-  if (classification === 'external') return 'external'
-  if (classification === 'ambiguous') return 'multiple-properties'
-  return 'invalid-url'
-}
-
-function evidenceTone(classification: ReportEvidence['classification']): AdvancedMeasurementEvidence['tone'] {
-  if (classification === 'assigned') return 'positive'
-  if (classification === 'external') return 'neutral'
-  if (classification === 'invalid') return 'negative'
-  return 'caution'
 }
 
 function edgeId(edge: PlanV2['usageEdges'][number]): string {

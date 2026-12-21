@@ -106,7 +106,7 @@ function readout(): Record<'value' | 'change' | 'caveat', string | null> {
 
 const THREE_ADDED = 'Queries changed: 3 queries added between the first and latest points, so the change compares different queries.'
 
-test('reads 25.0% of 100 answers on Sep 29, with its change qualified in view and why in Details', async () => {
+test('only the all-query mention and citation trends warn about added branded queries', async () => {
   renderAinyc()
 
   const legend = await screen.findByRole('list', { name: 'Engines' })
@@ -146,11 +146,6 @@ test('reads 25.0% of 100 answers on Sep 29, with its change qualified in view an
   // The window picker reads in words, as the other cards' window controls do.
   expect(within(screen.getByRole('combobox', { name: 'Time window' })).getAllByRole('option').map(option => option.textContent))
     .toEqual(['Last 7 days', 'Last 30 days', 'Last 90 days', 'All time'])
-})
-
-test('qualifies the Cited change too, and keeps mention share\'s plain because only branded queries were added', async () => {
-  renderAinyc()
-  await screen.findByRole('list', { name: 'Engines' })
 
   act(() => { fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'cited' } }) })
   expect(readout()).toEqual({ value: '27.0%', change: 'up 7.0 points', caveat: THREE_ADDED })
@@ -251,7 +246,9 @@ test('dates every model change "on or before" Sep 29 on 7 days, bounded by the J
 
 test('the first and latest point tooltips carry their own dates, counts and models', async () => {
   const metrics = ainycMetrics('all')
-  const payload = ['claude', 'gemini', 'openai', 'perplexity'].map(provider => ({ dataKey: provider, name: provider }))
+  // A missing engine must never inherit the bucket's all-engine rate.
+  const payload = ['claude', 'gemini', 'openai', 'perplexity', 'constructor', 'absent']
+    .map(provider => ({ dataKey: `provider:${provider}`, name: provider }))
   const tooltipText = () => [...screen.getByTestId('trend-tooltip').querySelectorAll('p, .trend-tooltip-row')].map(node => node.textContent)
 
   tooltip.current = { active: true, label: metrics.buckets[0]!.startDate, payload }

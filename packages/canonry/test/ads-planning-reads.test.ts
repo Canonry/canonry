@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import type { CanonryConfig } from '../src/config.js'
 
@@ -17,8 +18,7 @@ describe('ads planning reads', () => {
   it('serves partial conversion rows without leaking unconfirmed provider fields', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ads-planning-'))
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rawKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
@@ -95,6 +95,7 @@ describe('ads planning reads', () => {
       expect(eventSettings.body).not.toContain('sk-do-not-return')
     } finally {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

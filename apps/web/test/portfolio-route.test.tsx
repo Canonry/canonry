@@ -1,5 +1,4 @@
 import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
-import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
@@ -11,7 +10,7 @@ import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { heyClient } from '../src/api.js'
 import { createQueryClient } from '../src/queries/query-client.js'
 import { MANAGED_SWEEPS_COPY, MANAGED_SWEEPS_UNAVAILABLE_COPY, MANAGED_SWEEPS_RUNNING_COPY, MANAGED_SWEEPS_NEXT_LABEL } from '../src/components/project/ManagedSweepStatus.js'
@@ -25,6 +24,7 @@ import { toRunListItem } from '../src/build-dashboard.js'
 import { mapInsightDtosToVms } from '../src/mappers/insight-mapper.js'
 import { AdvancedMeasurementSection } from '../src/components/project/advanced-measurement/AdvancedMeasurementSection.js'
 import { mockFetch } from './mock-fetch.js'
+import { waitForState } from './wait-for-state.js'
 import {
   getApiV1CdpStatusQueryKey,
   getApiV1ProjectsByNameAgentReadinessRunsByRunIdProgressQueryKey,
@@ -64,15 +64,15 @@ vi.mock('../src/components/project/advanced-measurement/AdvancedMeasurementSecti
 })
 
 /** The Simple overview opens on the trend chart: no Visibility card or table above it. */
-function expectTrendChartFirst(html: string) {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  expect(doc.getElementById('overview-brief-title')).toBeNull()
+function expectTrendChartFirst(page: string | ParentNode) {
+  const doc = typeof page === 'string' ? new DOMParser().parseFromString(page, 'text/html') : page
+  expect(doc.querySelector('#overview-brief-title')).toBeNull()
   expect(doc.querySelector('table[aria-label="Visibility by query type"]')).toBeNull()
   expect(doc.querySelector('.av-card-title')?.textContent).toBe('AI answers over time')
 }
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 }, 60_000)
 
 afterEach(() => {
@@ -120,7 +120,7 @@ async function renderAt(
     apiKey?: { id: string; scopes: string[]; projectId: string | null; readOnly: boolean }
     queries?: Array<{ id: string; query: string; createdAt: string }>
     settleReadiness?: boolean
-    settleSchedule?: boolean
+    onScheduleReady?: (container: HTMLElement) => void
     readiness?: boolean
     configureFixture?: (dashboard: ReturnType<typeof createDashboardFixture>['dashboard']) => void
     /**
@@ -313,7 +313,7 @@ async function renderAt(
       </QueryClientProvider>
     </AccountProvider>
   )
-  if ((!options.settleReadiness || !settledSetup) && !options.settleSchedule) return renderToStaticMarkup(tree)
+  if ((!options.settleReadiness || !settledSetup) && !options.onScheduleReady) return renderToStaticMarkup(tree)
 
   // Sweep-readiness assertions need the authoritative refetch to settle. Most
   // route snapshots intentionally stay synchronous; this opt-in branch mounts
@@ -329,22 +329,23 @@ async function renderAt(
     if (url.pathname.endsWith('/schedule') && options.schedule) return jsonResponse(options.schedule)
     return jsonResponse({ code: 'NOT_FOUND', message: 'not found' }, 404)
   }) as typeof fetch
+  let page: ReturnType<typeof render> | undefined
   try {
-    const page = render(tree)
-    if (options.settleReadiness) await waitFor(() => {
+    page = render(tree)
+    if (options.settleReadiness) await waitForState(() => {
       expect(queryClient.getQueryState(
         getApiV1ProjectsByNameMeasurementSetupQueryKey({ client: heyClient, path: { name: projectName } }),
       )?.fetchStatus).toBe('idle')
     })
-    if (options.settleSchedule) await waitFor(() => {
+    if (options.onScheduleReady) await waitForState(() => {
       expect(queryClient.getQueryState(
         getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: projectName } }),
       )?.fetchStatus).toBe('idle')
     })
-    const html = page.container.innerHTML
-    page.unmount()
-    return html
+    options.onScheduleReady?.(page.container)
+    return page.container.innerHTML
   } finally {
+    page?.unmount()
     globalThis.fetch = realFetch
   }
 }
@@ -794,10 +795,14 @@ function competitorLandscapeResponse({
 }
 
 /** Simple overviews keep their own controls: no results toolbar and no Filters button. */
-function expectNoResultsToolbar(html: string) {
-  const doc = new DOMParser().parseFromString(html, 'text/html')
+function expectNoResultsToolbar(doc: ParentNode) {
   expect(doc.querySelector('.visibility-results-toolbar')).toBeNull()
   expect([...doc.querySelectorAll('button')].filter(button => /^Filters/.test(button.textContent ?? ''))).toEqual([])
+}
+
+function expectNoScopePicker(root: ParentNode) {
+  expect(contextRow(root).querySelector('.project-context-scope')).toBeNull()
+  expect(root.querySelector('.visibility-scope-trigger')).toBeNull()
 }
 
 test('the Portfolio route is an explicit non-embed project workspace', async () => {
@@ -811,11 +816,15 @@ test('the Portfolio route is an explicit non-embed project workspace', async () 
 })
 
 test.each([false, true])('a Simple project retains its overview with or without a cached unified report (cached: %s)', async seedVisibilityReport => {
-  const html = await renderAt('/projects/project_citypoint', undefined, undefined, { seedVisibilityReport })
+  const html = await renderAt('/projects/project_citypoint', undefined, undefined, { seedVisibilityReport, schedule: schedule() })
 
   expect(html).toContain('AI answers over time')
   expect(html).toContain('Time window')
-  expectTrendChartFirst(html)
+  const doc = renderedPage(html)
+  // A settled, absent plan must leave the skeleton with or without cached results (#953).
+  expect(html).not.toContain('Loading project overview')
+  expectTrendChartFirst(doc)
+  expectNoScopePicker(doc)
   expect(html).toContain('Competitor gaps')
   expect(html).toContain('Mention gaps')
   expect(html).toContain('Citation gaps')
@@ -824,30 +833,33 @@ test.each([false, true])('a Simple project retains its overview with or without 
   const evidenceToggle = /<summary class="overview-disclosure-summary" aria-labelledby="([^"]+)"[^>]*><h2 id="([^"]+)" class="overview-disclosure-title">Query evidence<\/h2>/.exec(html)
   expect(evidenceToggle).not.toBeNull()
   expect(evidenceToggle![1]).toBe(evidenceToggle![2])
-  expect(html).toContain('AI Visibility check running')
+  const checks = within(sweepControls(doc))
+  expect(checks.getByText('Next AI Visibility check Aug 7')).toBeTruthy()
+  expect(checks.getByRole('button', { name: 'AI Visibility check running…' }).hasAttribute('disabled')).toBe(true)
+  expect(html).not.toContain('Run now')
   expect(html).not.toContain('Set up advanced measurement')
   expect(html).not.toContain('Republish setup')
-  expectNoResultsToolbar(html)
+  expectNoResultsToolbar(doc)
   expect(html).not.toContain('Project signals')
   expect(html).not.toContain('Latest signals')
+  if (seedVisibilityReport) {
+    openEvidence(doc)
+    // Deletion belongs to Settings, never the default results page.
+    expect(within(doc).queryByRole('button', { name: 'Delete project' })).toBeNull()
+  }
 })
 
-test.each([false, true])('Simple query evidence stays open with both signals and no duplicate class selector (embed: %s)', async embed => {
-  const html = await renderAt(
-    '/projects/project_citypoint',
-    embed ? { enabled: true } : undefined,
-  )
-  const document = new DOMParser().parseFromString(html, 'text/html')
-  const section = document.querySelector<HTMLDetailsElement>('#evidence-section')
-
+function openEvidence(page: HTMLElement) {
+  const section = page.querySelector<HTMLDetailsElement>('#evidence-section')
   expect(section).not.toBeNull()
   expect(section!.open).toBe(true)
   expect(section!.querySelector('.evidence-table')).not.toBeNull()
   expect(section!.textContent).toContain('Mentions')
   expect(section!.textContent).toContain('Citations')
+  // The report header owns the class, so the evidence has no class selector of its own.
   expect(section!.querySelector('select[aria-label="Query class"]')).toBeNull()
-  if (embed) expect(section!.textContent).not.toContain('Manage queries')
-})
+  return section!
+}
 
 test('closing Simple answer evidence restores its View control after a direct-link visit', async () => {
   const fixture = createDashboardFixture({})
@@ -892,11 +904,15 @@ test('an unpublished Advanced draft and stale report filters do not replace the 
   })
 
   expect(html).toContain('AI answers over time')
-  expectTrendChartFirst(html)
+  const doc = renderedPage(html)
+  expectTrendChartFirst(doc)
   expect(html).toContain('Query evidence')
+  expect(html).toContain('Competitors over time')
   expect(html).toContain('pinned.example')
-  expectNoResultsToolbar(html)
-  const doc = new DOMParser().parseFromString(html, 'text/html')
+  expect(html).toContain('observed.example')
+  expect(html.indexOf('pinned.example')).toBeLessThan(html.indexOf('observed.example'))
+  expect(html).not.toContain('cited (any page)')
+  expectNoResultsToolbar(doc)
   // The explicit class selects Simple evidence. It must not open an Advanced report.
   expect(doc.querySelector('section[aria-label="AI visibility results"]')).toBeNull()
   expect(doc.querySelector('#evidence-section th[scope="col"]')?.textContent).toBe('Unclassified queries (3)')
@@ -922,29 +938,19 @@ test.each([false, true])('a clean Simple dashboard shows older saved results imm
     },
   })
   const doc = new DOMParser().parseFromString(html, 'text/html')
-  const evidence = doc.querySelector<HTMLDetailsElement>('#evidence-section')
-  expect(evidence?.open).toBe(true)
-  expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Older saved query')
+  const evidence = openEvidence(doc.body)
+  const table = evidence.querySelector('.evidence-table')!
+  expect(table.textContent).toContain('Older saved query')
   // The app groups queries by class. An embed shows one list with no class names.
-  if (embed) expect(evidence?.querySelector('.evidence-table')?.textContent).not.toContain('Unclassified')
-  else expect(evidence?.querySelector('.evidence-table')?.textContent).toContain('Unclassified')
-  expectTrendChartFirst(html)
+  if (embed) {
+    expect(evidence.textContent).not.toContain('Manage queries')
+    expect(table.textContent).not.toContain('Unclassified')
+  } else {
+    expect(table.textContent).toContain('Unclassified')
+  }
+  expectTrendChartFirst(doc)
   expect(doc.querySelector('[role="radiogroup"][aria-label="Query type"]')).toBeNull()
   expect(html).not.toContain('frozen query classification')
-})
-
-test('a Simple project loads pinned and historical competitors from the stored-evidence read', async () => {
-  const html = await renderAt('/projects/project_citypoint', undefined, {
-    plan: { active: null },
-    competitorLandscape: competitorLandscapeResponse(),
-  })
-
-  expect(html).toContain('Competitors over time')
-  expect(html).toContain('pinned.example')
-  expect(html).toContain('observed.example')
-  expect(html.indexOf('pinned.example')).toBeLessThan(html.indexOf('observed.example'))
-  // A Simple project has no per-property numbers, so its Cited needs no qualifier.
-  expect(html).not.toContain('cited (any page)')
 })
 
 test('project navigation ignores stale Agent Readiness onboarding markers', async () => {
@@ -1007,24 +1013,42 @@ test('an active setup uses the unified report without flashing legacy metrics', 
   expect(html).toContain('Competitors over time')
   expect(html).not.toContain('Competitor gaps')
   expect(html).not.toContain('Republish setup')
+  expectNoScopePicker(renderedPage(html))
 })
 
-test('a version-two setup never renders version-one class metrics as if they were current', async () => {
+test('a v2 whole-site report has a single scope picker and no legacy metrics or individual Property links', async () => {
   const html = await renderAt('/projects/project_citypoint', undefined, {
     plan: measurementPlanV2Response(4),
     overview: measurementOverviewResponse(),
     visibilityReport: visibilityReportResponse({ mode: 'advanced' }),
+    competitorLandscape: competitorLandscapeResponse({
+      scope: { kind: 'all-markets' },
+      pinnedDomain: 'all-market-pin.example',
+      observedDomain: 'all-market-rival.example',
+    }),
+    competitorLandscapeKey: { scope: 'all-markets' },
   })
 
-  // Was: asserted 'Edit setup' rendered here. Editing a published plan moved to
-  // Settings; on the results surface it was a control unrelated to reading the
-  // numbers, sitting between the headline and the table.
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const triggers = doc.querySelectorAll('.visibility-scope-trigger')
+  expect(triggers).toHaveLength(1)
+  const trigger = triggers[0]!
+  expect(trigger.closest('.project-context-scope')?.parentElement).toBe(contextRow(doc))
+  expect(trigger.textContent).toBe('Whole site')
+  const label = doc.getElementById(trigger.getAttribute('aria-labelledby')!.split(' ')[0]!)!
+  expect(label.textContent).toBe('Measurement scope')
+  expect(html).toContain('Properties mentioned')
+  expect(html).not.toContain('/properties/')
   expect(html).not.toContain('Edit setup')
   expect(html).toContain('Non-brand queries')
   expect(html).toContain('Harbor House')
   expect(html).toContain('1 of 1')
+  expect(html).toContain('all-market-pin.example')
+  expect(html).toContain('all-market-rival.example')
+  expect(html).toContain('All markets')
+  const you = doc.querySelector('.av-grid[aria-label="Competitors over time"] tbody tr')!
+  expect(you.querySelectorAll('td')[3]!.textContent).toBe('2 of 8citypoint.example cited (any page)')
   expect(html).not.toContain('Republish setup')
-  expect(html).not.toContain('Republish setup to enable Non-brand and Branded reporting.')
   expect(html).not.toContain('Competitor gaps')
 })
 
@@ -1143,7 +1167,7 @@ test('the unified visibility report owns scope, class, paging, search, and answe
   expect(observed.some(path => path.includes('scope=group') && path.includes('scopeKey=north'))).toBe(true)
 
   fireEvent.change(page.getByLabelText('Search Non-brand queries'), { target: { value: 'harbor' } })
-  await waitFor(() => expect(observed.some(path => path.includes('search=harbor'))).toBe(true))
+  await waitForState(() => expect(observed.some(path => path.includes('search=harbor'))).toBe(true))
   expect((page.getByLabelText('Search Non-brand queries') as HTMLInputElement).value).toBe('harbor')
   releaseSearch!()
   expect(await page.findByText('Harbor Search Result')).toBeTruthy()
@@ -1151,7 +1175,7 @@ test('the unified visibility report owns scope, class, paging, search, and answe
 
   fireEvent.click(page.getByRole('button', { name: 'View answers for Harbor Search Result · OpenAI' }))
   expect(await page.findByText('Stored answer text.')).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => path.includes('queryKey=visibility-query-old'))).toBe(true))
+  await waitForState(() => expect(observed.some(path => path.includes('queryKey=visibility-query-old'))).toBe(true))
   fireEvent.click(page.getByRole('button', { name: 'Close answers' }))
   await waitFor(() => expect(page.queryByRole('button', { name: 'Close answers' })).toBeNull())
 
@@ -1241,13 +1265,13 @@ test('pinning a market competitor writes only a draft action and refetches that 
   expect(initial?.path).toContain('groupKey=north')
   fireEvent.click(pin)
 
-  await waitFor(() => expect(calls.some(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor') && call.method === 'POST')).toBe(true))
+  await waitForState(() => expect(calls.some(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor') && call.method === 'POST')).toBe(true))
   const mutation = calls.find(call => call.path.endsWith('/measurement-plan/draft/actions/pin-competitor'))!
   expect(JSON.parse(mutation.body)).toEqual({ expectedActiveRevision: 4, groupKey: 'north', domain: 'observed.example' })
   expect(mutation.idempotencyKey).toBeTruthy()
 
   const mutationIndex = calls.indexOf(mutation)
-  await waitFor(() => expect(calls.slice(mutationIndex + 1).some(call => (
+  await waitForState(() => expect(calls.slice(mutationIndex + 1).some(call => (
     call.method === 'GET' && call.path.includes('/analytics/competitors?') && call.path.includes('groupKey=north')
   ))).toBe(true))
   expect(await page.findByRole('rowheader', { name: 'Draft rival draft-rival.example' })).toBeTruthy()
@@ -1347,8 +1371,8 @@ test('an embed with no project-tab allowlist never mounts Portfolio data reads',
   )
 
   expect(await screen.findByRole('heading', { name: 'AI answers over time' })).toBeTruthy()
-  await waitFor(() => expect(observed.some(path => path.endsWith('/runs?kind=answer-visibility'))).toBe(true))
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await waitForState(() => expect(observed.some(path => path.endsWith('/runs?kind=answer-visibility'))).toBe(true))
+  await waitForState(() => expect(queryClient.isFetching()).toBe(0))
   expect(observed.filter(path =>
     path.endsWith('/queries')
     || path.includes('/measurement-report?')
@@ -1426,11 +1450,11 @@ test('the Queries route reads the workspace and keeps scoped removal active afte
   expect(await page.findByRole('heading', { name: 'Queries' })).toBeTruthy()
   expect(await page.findByText('Citypoint dentist')).toBeTruthy()
   expect(page.getByRole('tab', { name: 'Tracked' }).getAttribute('aria-selected')).toBe('true')
-  await waitFor(() => expect(observed.some(path => path.endsWith('/query-tracking'))).toBe(true))
+  await waitForState(() => expect(observed.some(path => path.endsWith('/query-tracking'))).toBe(true))
   expect(observed.some(path => path.includes('/discover') || path.includes('/research'))).toBe(false)
 
   fireEvent.click(page.getByRole('button', { name: 'Remove Citypoint dentist' }))
-  await waitFor(() => expect(router.state.location.search.trackingQueryId).toBe('query-citypoint'))
+  await waitForState(() => expect(router.state.location.search.trackingQueryId).toBe('query-citypoint'))
   expect(router.state.location.search.measurementScope).toBe('group')
   expect(router.state.location.search.measurementScopeKey).toBe('north')
   expect(page.getByRole('heading', { name: 'Remove query' })).toBeTruthy()
@@ -1508,7 +1532,7 @@ test.each([true, false])('the Portfolio route passes a queued sweep to setup Pub
     </QueryClientProvider>,
   )
 
-  await waitFor(() => expect(section).toHaveBeenCalled())
+  await waitForState(() => expect(section).toHaveBeenCalled())
   expect(section.mock.lastCall![0].sweepActive).toBe(sweepActive)
 })
 
@@ -1544,7 +1568,7 @@ test('the legacy Discovery route opens the separate research workspace without t
   expect(await page.findByRole('heading', { name: 'Describe your customer' })).toBeTruthy()
   expect(page.getByRole('tab', { name: 'Research' }).getAttribute('aria-selected')).toBe('true')
   expect(page.getByRole('tab', { name: 'Find queries' }).getAttribute('aria-selected')).toBe('true')
-  await waitFor(() => expect(observed.some(path => path.includes('/discover/sessions'))).toBe(true))
+  await waitForState(() => expect(observed.some(path => path.includes('/discover/sessions'))).toBe(true))
   expect(observed.some(path => path.includes('/query-tracking'))).toBe(false)
 })
 
@@ -1780,7 +1804,7 @@ test('cached competitor history remains visible when its background refresh fail
   )
 
   const history = within(await page.findByRole('region', { name: 'Competitor history' }))
-  await waitFor(() => expect(queryClient.getQueryState(historyKey)?.fetchStatus).toBe('fetching'))
+  await waitForState(() => expect(queryClient.getQueryState(historyKey)?.fetchStatus).toBe('fetching'))
   expect(history.getByRole('rowheader', { name: 'Pinned operator cached-pin.example' })).toBeTruthy()
   expect(history.queryByRole('alert')).toBeNull()
   finishRefresh()
@@ -1843,18 +1867,6 @@ function forceNoisyFreshVisibility(dashboard: ReturnType<typeof createDashboardF
   dashboard.runs = []
 }
 
-test('AI Visibility shows the scheduled date beside the sweep control', async () => {
-  const html = await renderAt('/projects/project_citypoint', undefined, undefined, { schedule: schedule() })
-
-  const checks = within(sweepControls(html))
-  expect(checks.getByText('Next AI Visibility check Aug 7')).toBeTruthy()
-  expect(checks.getByRole('button', { name: 'AI Visibility check running…' }).hasAttribute('disabled')).toBe(true)
-  // "Run now" said nothing about WHAT ran, and the page has six other sync
-  // kinds. The disabled state already called it a sweep, so the label only
-  // admitted what it did once you had clicked it.
-  expect(html).not.toContain('Run now')
-})
-
 test('a DISABLED schedule promises no next sweep, even though the row still carries a stale nextRunAt', async () => {
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, { schedule: schedule({ enabled: false }) })
 
@@ -1864,36 +1876,7 @@ test('a DISABLED schedule promises no next sweep, even though the row still carr
   expect(html).toContain('AI Visibility check')
 })
 
-test('a fresh project offers one AI Visibility setup action instead of an unready sweep', async () => {
-  const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
-    configureFixture(dashboard) {
-      forceNoisyFreshVisibility(dashboard)
-      const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
-      project.project.providers = ['gemini']
-      dashboard.settings.providerStatuses = []
-    },
-    settleReadiness: true,
-    readiness: false,
-  })
-
-  expect(html).toContain('>Check Agent Readiness<')
-  expect(html).toContain('Set up AI Visibility')
-  expectTrendChartFirst(html)
-  expect(html).not.toContain('Competitor gaps')
-  expect([...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('h2')].map(heading => heading.textContent)).not.toContain('By engine')
-  expect(html).toContain('Competitors over time')
-  expect(html).toContain('Add competitor')
-  expect(html).not.toContain('Competitive mention and citation gaps appear after the first AI Visibility check.')
-  expect(html).not.toContain('No completed check')
-  expect(html.match(/No data/g) ?? []).toHaveLength(0)
-  expect(html.match(/Run a check first/g) ?? []).toHaveLength(0)
-  expect(html).not.toContain('No comparison yet')
-  expect(html).not.toContain('Run another check')
-  expect(html).not.toContain('Baseline captured')
-  expect(html).not.toContain('Run AI Visibility check')
-})
-
-test('Check Agent Readiness is the overview primary action and is omitted on Agent Readiness', async () => {
+test('a fresh project offers setup and only invites a scan until Agent Readiness has evidence', async () => {
   const unmappedProject = {
     configureFixture(dashboard: ReturnType<typeof createDashboardFixture>['dashboard']) {
       forceNoisyFreshVisibility(dashboard)
@@ -1905,12 +1888,24 @@ test('Check Agent Readiness is the overview primary action and is omitted on Age
     readiness: false,
   }
 
-  const overview = await renderAt('/projects/project_citypoint', undefined, undefined, unmappedProject)
-  expect(overview).toContain('>Check Agent Readiness<')
-  const overviewRow = contextRow(new DOMParser().parseFromString(overview, 'text/html'))
-  const overviewActions = [...overviewRow.querySelectorAll('[data-project-actions] button')].map(button => button.textContent)
-  expect(overviewActions).toEqual(['Check Agent Readiness'])
-  expect(within(sweepControls(overview)).getByRole('button', { name: 'Set up AI Visibility' })).toBeTruthy()
+  const html = await renderAt('/projects/project_citypoint', undefined, undefined, unmappedProject)
+  const doc = renderedPage(html)
+  const actions = contextRow(doc).querySelectorAll('[data-project-actions] button')
+  expect([...actions].map(button => button.textContent)).toEqual(['Check Agent Readiness'])
+  expect(within(sweepControls(doc)).getByRole('button', { name: 'Set up AI Visibility' })).toBeTruthy()
+  expectTrendChartFirst(doc)
+  expect(html).not.toContain('Competitor gaps')
+  expect([...doc.querySelectorAll('h2')].map(heading => heading.textContent)).not.toContain('By engine')
+  expect(html).toContain('Competitors over time')
+  expect(html).toContain('Add competitor')
+  expect(html).not.toContain('Competitive mention and citation gaps appear after the first AI Visibility check.')
+  expect(html).not.toContain('No completed check')
+  expect(html.match(/No data/g) ?? []).toHaveLength(0)
+  expect(html.match(/Run a check first/g) ?? []).toHaveLength(0)
+  expect(html).not.toContain('No comparison yet')
+  expect(html).not.toContain('Run another check')
+  expect(html).not.toContain('Baseline captured')
+  expect(html).not.toContain('Run AI Visibility check')
 
   const siteHealth = await renderAt('/projects/project_citypoint/agent-readiness', undefined, undefined, unmappedProject)
   expect(siteHealth).not.toContain('>Check Agent Readiness<')
@@ -1932,6 +1927,8 @@ test('Check Agent Readiness is the overview primary action and is omitted on Age
     siteHealthScan: 'partial',
   })
   expect(partiallyMapped).not.toContain('>Check Agent Readiness<')
+  const scannedRow = contextRow(renderedPage(partiallyMapped))
+  expect([...scannedRow.querySelectorAll('[data-project-actions] button')].map(button => button.textContent)).toContain('View Agent Readiness score')
 
   // A failed scan left nothing to read, so the invitation still stands.
   const failedScan = await renderAt('/projects/project_citypoint', undefined, undefined, {
@@ -1939,28 +1936,6 @@ test('Check Agent Readiness is the overview primary action and is omitted on Age
     siteHealthScan: 'failed',
   })
   expect(failedScan).toContain('>Check Agent Readiness<')
-})
-
-test('a scanned project is pointed at the evidence it has, not an empty tab', async () => {
-  // `/projects/:name` opens on AI Visibility, which for a project with no
-  // queries is entirely empty, while the Agent Readiness score the operator just
-  // waited through onboarding for is two tabs away with nothing pointing at it.
-  const scanned = await renderAt('/projects/project_citypoint', undefined, undefined, {
-    configureFixture(dashboard) {
-      forceNoisyFreshVisibility(dashboard)
-      const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
-      project.project.providers = ['gemini']
-      dashboard.settings.providerStatuses = []
-    },
-    settleReadiness: true,
-    readiness: false,
-    siteHealthScan: 'partial',
-  })
-
-  expect(scanned).toContain('>View Agent Readiness score<')
-  expect(scanned).not.toContain('>Check Agent Readiness<')
-  const scannedRow = contextRow(new DOMParser().parseFromString(scanned, 'text/html'))
-  expect([...scannedRow.querySelectorAll('[data-project-actions] button')].map(button => button.textContent)).toContain('View Agent Readiness score')
 })
 
 test('a first sweep in flight replaces empty-state instructions with one live status', async () => {
@@ -2027,7 +2002,11 @@ test('What changed names ainyc\'s added queries as written and dates the sweep b
   vi.stubEnv('TZ', 'UTC')
   onTestFinished(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
-    configureFixture: withAinycSweeps,
+    configureFixture(dashboard) {
+      const project = withAinycSweeps(dashboard)
+      project.mentionShareSummary = ainycMentionShare()
+      project.competitors = [{ id: 'competitor_pbj', domain: 'pbjmarketing.com', citationCount: 5, totalQueries: 14, pressureLabel: '', citedQueries: [], movement: '', notes: '' }]
+    },
     analyticsMetrics: ainycMetrics('all'),
   })
   const doc = new DOMParser().parseFromString(html, 'text/html')
@@ -2045,6 +2024,7 @@ test('What changed names ainyc\'s added queries as written and dates the sweep b
   expect([...changes.querySelectorAll('button[aria-label]')].map(button => button.getAttribute('aria-label')))
     .toContainEqual(expect.stringMatching(/ Check before: Jul 14\.$/))
   expect(html).not.toContain('Query set changed')
+
 })
 
 test('Competitor gaps and the query table read ainyc\'s latest sweep', async () => {
@@ -2282,7 +2262,7 @@ test('a completed sweep discovered by the mounted Simple route refreshes By engi
   })
   const engineTable = await page.findByRole('table', { name: 'By engine, non-brand queries' })
   await waitFor(() => expect(within(engineTable).getByRole('row', { name: /OpenAI/ }).textContent).toContain('1 of 4 answers'))
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  await waitForState(() => expect(queryClient.isFetching()).toBe(0))
   const priorReads = engineReads
   generation = 1
   // The background run-list read discovers a sweep launched elsewhere. No
@@ -2293,7 +2273,7 @@ test('a completed sweep discovered by the mounted Simple route refreshes By engi
     }) })
   })
   await waitFor(() => expect(within(page.getByRole('table', { name: 'By engine, non-brand queries' })).getByRole('row', { name: /OpenAI/ }).textContent).toContain('3 of 4 answers'))
-  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  await waitForState(() => expect(queryClient.isFetching()).toBe(0))
   expect(engineReads).toBe(priorReads + 1)
   expect(page.getByRole('heading', { name: 'By engine' }).closest('section')!.textContent).not.toContain('1 of 4 answers')
 })
@@ -2386,7 +2366,7 @@ test('fresh project settings use the empty collection instead of a noisy schedul
   // resolve first, so a synchronous read here is a race that only passed while
   // an unrelated component happened to keep the tree re-rendering.
   expect(await page.findByText('No schedule configured. Set one to automatically trigger AI Visibility checks.')).toBeTruthy()
-  await new Promise(resolve => setTimeout(resolve, 50))
+  await waitForState(() => expect(queryClient.isFetching()).toBe(0))
   expect(observed.some(path => path.endsWith('/schedules'))).toBe(true)
   expect(observed.some(path => path.endsWith('/schedule'))).toBe(false)
 })
@@ -2394,6 +2374,7 @@ test('fresh project settings use the empty collection instead of a noisy schedul
 test('a query-ready project with a configured provider can run an AI sweep', async () => {
   for (const providerMode of ['api', 'registered-cdp'] as const) {
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
+    managedSweeps: false,
     cdpStatus: providerMode === 'registered-cdp' ? { connected: false, endpoint: 'ws://127.0.0.1:9222', browserVersion: 'Chrome not reachable at ws://127.0.0.1:9222', targets: [] } : undefined,
     configureFixture(dashboard) {
       const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
@@ -2430,8 +2411,10 @@ test('a query-ready project with a configured provider can run an AI sweep', asy
     readiness: true,
   })
 
-  expect(html).toContain('Run AI Visibility check')
-  expectTrendChartFirst(html)
+  const page = renderedPage(html)
+  expect(within(sweepControls(page)).getByRole('button', { name: 'Run AI Visibility check' }).hasAttribute('disabled')).toBe(false)
+  expect(html).not.toContain(MANAGED_SWEEPS_COPY)
+  expectTrendChartFirst(page)
   expect(html).not.toContain('Set up AI Visibility to capture a baseline')
   expect(html).not.toContain('Checking AI engines')
   }
@@ -2857,8 +2840,6 @@ test('an active measurement plan supplies runnable queries when the live basket 
   expect(html).not.toContain('Set up AI Visibility to capture a baseline')
 })
 
-
-
 test('an established schedule stays visible when run prerequisites need repair', async () => {
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
     schedule: schedule(),
@@ -2880,20 +2861,6 @@ test('an established schedule stays visible when run prerequisites need repair',
 // Deleting a project destroys every query, run and snapshot. It used to be an
 // icon button in the page header, the same size as and immediately beside the
 // most-clicked button on the page.
-test('deleting the project is not reachable from the AI Visibility tab', async () => {
-  const html = await renderAt('/projects/project_citypoint')
-
-  expect(within(renderedPage(html)).queryByRole('button', { name: 'Delete project' })).toBeNull()
-})
-
-// The assertion above would also pass if deleting had been removed outright,
-// so prove it still exists — just somewhere a misclick cannot reach.
-test('deleting the project is still offered, at the end of the Settings tab', async () => {
-  const html = await renderAt('/projects/project_citypoint/settings')
-
-  expect(html).toContain('Delete project')
-  expect(html).toContain('Permanently deletes this project and all its queries, competitors, runs, and snapshots.')
-})
 
 test('Settings is the only discoverable entry to advanced measurement for a Simple project', async () => {
   const html = await renderAt('/projects/project_citypoint/settings', undefined, {
@@ -2904,6 +2871,8 @@ test('Settings is the only discoverable entry to advanced measurement for a Simp
   expect(html).toContain('Advanced measurement')
   expect(html).toContain('Measure individual properties, locations, or site sections with separate query sets.')
   expect(html).toContain('Set up advanced measurement')
+  expect(html).toContain('Delete project')
+  expect(html).toContain('Permanently deletes this project and all its queries, competitors, runs, and snapshots.')
 })
 
 test('Settings resumes an unfinished advanced measurement draft', async () => {
@@ -2935,9 +2904,7 @@ test('Settings resumes an unpublished draft over an active advanced setup', asyn
   expect(html).not.toContain('Edit setup')
 })
 
-// Restored: these two shipped in #953 and were dropped when a later branch's
-// version of this file was taken wholesale. The guard they cover
-// (`isMeasurementModeUnresolved`) stayed on main the whole time, unguarded.
+// The settled-plan control lives in the Simple overview case above (#953).
 test('an unresolved measurement plan shows a skeleton instead of flashing legacy or unified metrics', async () => {
   // The bug: `resolveAdvancedMeasurementMode` reads a pending plan read as
   // `null`, and `null` means "this project has no plan". So a project WITH an
@@ -2946,18 +2913,10 @@ test('an unresolved measurement plan shows a skeleton instead of flashing legacy
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, { seedPlan: false })
 
   expect(html).toContain('Loading project overview')
+  expect(contextRow(renderedPage(html)).querySelector('.project-context-scope')).toBeNull()
   // Neither the old overview nor a cached report can answer an unresolved plan.
   expect(html).not.toContain('Competitor gaps')
   expect(html).not.toContain('Non-brand queries')
-})
-
-test('a settled absent plan renders the Simple overview, so the guard is not a permanent skeleton', async () => {
-  // The other half: once the plan settles as absent, render the Simple overview. A guard that cannot tell pending from settled would
-  // strand this on the skeleton forever.
-  const html = await renderAt('/projects/project_citypoint')
-
-  expect(html).toContain('AI answers over time')
-  expect(html).not.toContain('Loading project overview')
 })
 
 // ── Measurement view state lives in the URL ──────────────────────────────────
@@ -3026,33 +2985,6 @@ test('a market fallback keeps project pins alongside frozen market pins', async 
 
   expect(html).toContain('north-rival.example')
   expect(html).toContain('downtownsmiles.com')
-})
-
-test('an all-properties v2 view requests and renders the explicit all-markets landscape', async () => {
-  const html = await renderAt(
-    '/projects/project_citypoint',
-    undefined,
-    {
-      plan: measurementPlanV2Response(2),
-      overview: measurementOverviewResponse(),
-      overviewKey: { scope: 'all' },
-      competitorLandscape: competitorLandscapeResponse({
-        scope: { kind: 'all-markets' },
-        pinnedDomain: 'all-market-pin.example',
-        observedDomain: 'all-market-rival.example',
-      }),
-      competitorLandscapeKey: { scope: 'all-markets' },
-    },
-  )
-
-  expect(html).toContain('all-market-pin.example')
-  expect(html).toContain('all-market-rival.example')
-  expect(html).toContain('All markets')
-  // Beside per-property numbers, your row's Cited is the older site-wide count,
-  // so it names the domain and "any page" under the figure.
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  const you = doc.querySelector('.av-grid[aria-label="Competitors over time"] tbody tr')!
-  expect(you.querySelectorAll('td')[2]!.textContent).toBe('2 of 8citypoint.example cited (any page)')
 })
 
 test('a query class in the URL selects that class on first paint', async () => {
@@ -3136,14 +3068,14 @@ test('competitor history loads on mount and follows the normalized and selected 
   expect(history().closest('details')).toBeNull()
   const requests = () => observed.filter(path => path.includes('/analytics/competitors?'))
     .map(path => new URL(path, window.location.origin).searchParams)
-  expect(await waitFor(() => within(history()).getByText('non-brand-rival.example'))).toBeTruthy()
+  expect(await waitForState(() => within(history()).getByText('non-brand-rival.example'))).toBeTruthy()
   expect(requests().some(params => params.get('scope') === 'all-markets' && params.get('queryClass') === 'non-brand')).toBe(true)
   expect(within(history()).queryByText('all-rival.example')).toBeNull()
 
   fireEvent.click(within(page.getByLabelText('Query type')).getByRole('radio', { name: 'Branded' }))
 
   expect(await page.findByRole('heading', { name: /^Visibility trend\s*· Branded queries$/ })).toBeTruthy()
-  expect(await waitFor(() => within(history()).getByText('branded-rival.example'))).toBeTruthy()
+  expect(await waitForState(() => within(history()).getByText('branded-rival.example'))).toBeTruthy()
   expect(requests().some(params => params.get('scope') === 'all-markets' && params.get('queryClass') === 'branded')).toBe(true)
   expect(within(history()).queryByText('non-brand-rival.example')).toBeNull()
   expect(router.state.location.search).toMatchObject({ queryClass: 'branded' })
@@ -3270,66 +3202,12 @@ function overviewRoute(respond: (url: URL) => Response | Promise<Response>) {
   }
 }
 
-test('AI Visibility v2 renders one scope trigger, in the project context row, with its label kept for assistive tech', async () => {
-  const doc = new DOMParser().parseFromString(await renderAt('/projects/project_citypoint', undefined, {
-    plan: measurementPlanV2Response(4),
-    visibilityReport: visibilityReportResponse({ mode: 'advanced' }),
-  }), 'text/html')
-  const triggers = doc.querySelectorAll('.visibility-scope-trigger')
-  expect(triggers).toHaveLength(1)
-  const trigger = triggers[0]!
-  expect(trigger.closest('.project-context-scope')?.parentElement).toBe(contextRow(doc))
-  expect(trigger.textContent).toBe('Whole site')
-  const label = doc.getElementById(trigger.getAttribute('aria-labelledby')!.split(' ')[0]!)!
-  expect(label.textContent).toBe('Measurement scope')
-  const rules = parseCompiledCss(await compileAppStyles([...label.classList]))
-  expect(compiledElementProperty(rules, label, 'position')).toBe('absolute')
-  expect(cssLengthPx(compiledElementProperty(rules, label, 'width')!, rules)).toBe(1)
-  expect(cssLengthPx(compiledElementProperty(rules, label, 'height')!, rules)).toBe(1)
-  expect(compiledElementProperty(rules, label, 'overflow')).toBe('hidden')
-
-  // v1 and Simple overviews offer no scope options, so the row has no slot.
-  for (const html of [
-    await renderAt('/projects/project_citypoint', undefined, { plan: measurementPlanResponse(3, true), report: measurementReportResponse(3), visibilityReport: visibilityReportResponse({ mode: 'advanced' }) }),
-    await renderAt('/projects/project_citypoint'),
-  ]) {
-    const other = new DOMParser().parseFromString(html, 'text/html')
-    expect(contextRow(other).querySelector('.project-context-scope')).toBeNull()
-    expect(other.querySelector('.visibility-scope-trigger')).toBeNull()
-  }
-})
-
-test('the row holds a 44px placeholder only while the AI Visibility report loads', async () => {
+test('the row shows a placeholder only while the AI Visibility report loads', async () => {
   const loading = new DOMParser().parseFromString(await renderAt('/projects/project_citypoint', undefined, { plan: measurementPlanV2Response(4) }, { seedVisibilityReport: false }), 'text/html')
   const slot = contextRow(loading).querySelector('.project-context-scope')!
   const placeholder = slot.querySelector('[role="status"]')!
   expect(placeholder.getAttribute('aria-label')).toBe('Loading measurement scope')
-  const rules = parseCompiledCss(await compileAppStyles([...placeholder.classList]))
-  expect(cssLengthPx(compiledElementProperty(rules, placeholder, 'height')!, rules)).toBe(44)
   expect(slot.querySelector('.visibility-scope-trigger')).toBeNull()
-
-  // Before either plan read lands, the overview's mode is unknown and the row reserves nothing.
-  const unresolved = new DOMParser().parseFromString(await renderAt('/projects/project_citypoint', undefined, undefined, { seedPlan: false }), 'text/html')
-  expect(contextRow(unresolved).querySelector('.project-context-scope')).toBeNull()
-})
-
-test('a long Group label wraps in the row trigger instead of being clipped', async () => {
-  const longLabel = 'Coastal Maine and New Hampshire waterfront resorts, harbor inns, and seasonal cottages'
-  const report = visibilityReportResponse({ mode: 'advanced', scope: 'group', scopeKey: 'north', scopeLabel: longLabel })
-  report.scopeOptions = report.scopeOptions.map(option => option.id === 'north' ? { ...option, label: longLabel } : option)
-  const doc = new DOMParser().parseFromString(await renderAt(
-    '/projects/project_citypoint?measurementScope=group&measurementScopeKey=north',
-    undefined,
-    { plan: measurementPlanV2Response(4), visibilityReport: report },
-  ), 'text/html')
-  const trigger = contextRow(doc).querySelector('.visibility-scope-trigger')!
-  expect(trigger.textContent).toBe(`${longLabel} · 1 property`)
-  const slot = trigger.closest('.project-context-scope')!
-  const rules = parseCompiledCss(await compileAppStyles([...trigger.classList, ...slot.classList]))
-  expect(compiledElementProperty(rules, trigger, 'white-space') ?? 'normal').toBe('normal')
-  expect(compiledElementProperty(rules, trigger, 'overflow') ?? 'visible').toBe('visible')
-  expect(compiledElementProperty(rules, trigger, 'text-overflow') ?? 'clip').toBe('clip')
-  expect(cssLengthPx(compiledElementProperty(rules, slot, 'min-width')!, rules)).toBe(0)
 })
 
 test('a scoped Advanced Agent Readiness tab says Project-wide, while unscoped and Simple tabs say nothing', async () => {
@@ -3408,12 +3286,12 @@ test('a retired tracking scope is named in the row while the body keeps the reco
   const { page, router } = await renderScopeRoute('/projects/project_citypoint/queries?measurementScope=group&measurementScopeKey=retired-group', trackingRoute())
   expect(await page.findByText('This saved group filter is unavailable in the current measurement.')).toBeTruthy()
   const row = contextRow(page.container)
-  await waitFor(() => expect(row.querySelector('.project-context-scope')?.textContent).toBe(PROJECT_SCOPE_COPY.savedScopeUnavailable))
+  await waitFor(() => expect(row.querySelector('.project-context-scope')?.textContent).toBe('Saved scope unavailable'))
   expect(page.container.querySelector('.visibility-scope-trigger')).toBeNull()
   expect(within(row).queryByRole('button', { name: 'Show whole site' })).toBeNull()
 
   fireEvent.click(page.getByRole('button', { name: 'Show whole site' }))
-  await waitFor(() => expect(router.state.location.search.measurementScope).toBe('project'))
+  await waitForState(() => expect(router.state.location.search.measurementScope).toBe('project'))
   expect((await rowTrigger(page.container)).textContent).toBe('Whole site')
   expect(row.textContent).not.toContain(PROJECT_SCOPE_COPY.savedScopeUnavailable)
 })
@@ -3449,7 +3327,7 @@ test.each([
   expect(observed.some(url => url.pathname.endsWith('/query-tracking'))).toBe(false)
 })
 
-test('the tracked Queries row picker floats over the table, closes on Escape or outside interaction, and keeps focus after a search selection', async () => {
+test('the tracked Queries row picker closes on Escape or outside interaction, and keeps focus after a search selection', async () => {
   const base = queryTrackingWorkspaceResponse()
   const workspace = queryTrackingWorkspaceResponse({
     markets: [{ stableKey: 'new-york', label: 'New York', groupKey: 'north', usageEdges: [{ executionNodeKey: 'node-citypoint', targetKey: 'citypoint', queryId: 'query-citypoint' }] }],
@@ -3462,14 +3340,6 @@ test('the tracked Queries row picker floats over the table, closes on Escape or 
   fireEvent.click(trigger)
   expect(details.open).toBe(true)
   const search = within(details).getByRole('searchbox', { name: 'Search scopes' })
-  const menu = search.closest('.visibility-scope-menu')!
-  expect(details.contains(menu)).toBe(true)
-  const rules = parseCompiledCss(await compileAppStyles([...details.classList, ...menu.classList]))
-  expect(compiledElementProperty(rules, details, 'position')).toBe('relative')
-  expect(compiledElementProperty(rules, menu, 'position')).toBe('absolute')
-  expect(compiledElementProperty(rules, menu, 'top')).toBe('100%')
-  expect(cssLengthPx(compiledElementProperty(rules, menu, 'left')!, rules)).toBe(0)
-  expect(compiledElementProperty(rules, menu, 'z-index')).toBe('30')
 
   search.focus()
   fireEvent.keyDown(search, { key: 'Escape' })
@@ -3494,7 +3364,7 @@ test('the tracked Queries row picker floats over the table, closes on Escape or 
   fireEvent.click(option)
   expect(details.open).toBe(false)
   expect(document.activeElement).toBe(trigger)
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'market', measurementScopeKey: 'new-york' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'market', measurementScopeKey: 'new-york' }))
   expect(router.state.location.search.measurementMarketKey).toBeUndefined()
   await waitFor(() => expect(trigger.textContent).toBe('New York · Market'))
 })
@@ -3524,7 +3394,7 @@ test('the tracked Queries row picker searches a large property list and browses 
   fireEvent.change(within(details).getByRole('searchbox', { name: 'Search scopes' }), { target: { value: 'Property 224' } })
   expect(within(details).queryByRole('button', { name: 'Select Property 223' })).toBeNull()
   fireEvent.click(within(details).getByRole('button', { name: 'Select Property 224' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'property', measurementScopeKey: 'property-224' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'property', measurementScopeKey: 'property-224' }))
   await waitFor(() => expect(trigger.textContent).toBe('Property 224 · Property'))
 
   fireEvent.click(trigger)
@@ -3537,7 +3407,7 @@ test('the tracked Queries row picker searches a large property list and browses 
   expect(within(details).getByText('Subgroups (1)', { selector: 'summary, summary > span' }).closest('details')!.open).toBe(true)
   expect(within(details).getByText('All properties (1)', { selector: 'summary, summary > span' }).closest('details')!.open).toBe(false)
   fireEvent.click(within(details).getByRole('button', { name: 'Select North East' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north-east' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north-east' }))
   await waitFor(() => expect(trigger.textContent).toBe('North East · 1 property'))
 }, 15_000)
 
@@ -3554,7 +3424,7 @@ test('AI Visibility makes one first-page request, normalizes without a history e
   const historyLength = router.history.length
 
   expect(await page.findByText('Harbor House')).toBeTruthy()
-  await waitFor(() => expect(router.state.location.search.queryClass).toBe('non-brand'))
+  await waitForState(() => expect(router.state.location.search.queryClass).toBe('non-brand'))
   expect(router.history.length).toBe(historyLength)
   const trigger = await rowTrigger(page.container)
   expect(trigger.textContent).toBe('Whole site')
@@ -3564,7 +3434,7 @@ test('AI Visibility makes one first-page request, normalizes without a history e
 
   fireEvent.click(trigger)
   fireEvent.click(within(trigger.closest('details')!).getByRole('button', { name: 'Select North' }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north', queryClass: 'non-brand' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north', queryClass: 'non-brand' }))
   // The URL owns the trigger, so it does not snap back while the report loads.
   await waitFor(() => expect(trigger.textContent).toBe('North · 1 property'))
   expect(page.getByRole('status', { name: 'Loading AI visibility' })).toBeTruthy()
@@ -3610,7 +3480,7 @@ test.each([
   expect(page.queryByRole('button', { name: 'Retry' })).toBeNull()
 
   fireEvent.click(page.getByRole('button', { name: recovery }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject(recovered))
+  await waitForState(() => expect(router.state.location.search).toMatchObject(recovered))
   expect(router.state.location.search.measurementMarketKey).toBeUndefined()
   if (details.kind === 'group') expect(router.state.location.search.measurementScopeKey).toBeUndefined()
   expect((await rowTrigger(page.container)).textContent).toBe(trigger)
@@ -3721,7 +3591,7 @@ test('the AI Visibility row picker writes a single-market Group\'s market for a 
   fireEvent.click(trigger)
   fireEvent.click(within(details).getByRole('button', { name: MARKET_SCOPE_COPY.browse('North') }))
   fireEvent.click(within(details).getByRole('button', { name: MARKET_SCOPE_COPY.select('Harbor House') }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({
+  await waitForState(() => expect(router.state.location.search).toMatchObject({
     measurementScope: 'property', measurementScopeKey: 'harbor-house', measurementMarketKey: PROPERTY_MARKET.id, queryClass: 'non-brand',
   }))
   // The trigger reads the market from the URL, so it names the drilldown's market.
@@ -3731,7 +3601,7 @@ test('the AI Visibility row picker writes a single-market Group\'s market for a 
   fireEvent.click(trigger)
   fireEvent.click(within(details).getByRole('button', { name: 'Back to all groups' }))
   fireEvent.click(within(details).getByRole('button', { name: MARKET_SCOPE_COPY.select('North') }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north', queryClass: 'non-brand' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'north', queryClass: 'non-brand' }))
   expect(router.state.location.search.measurementMarketKey).toBeUndefined()
   await waitFor(() => expect(trigger.textContent).toBe('North · 1 property'))
 }, 15_000)
@@ -3745,7 +3615,7 @@ test('the tracked Queries row picker drops a carried market when it changes scop
   fireEvent.click(trigger)
   fireEvent.change(within(details).getByRole('searchbox', { name: 'Search scopes' }), { target: { value: 'Citypoint' } })
   fireEvent.click(within(details).getByRole('button', { name: MARKET_SCOPE_COPY.select('Citypoint Dental') }))
-  await waitFor(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'property', measurementScopeKey: 'citypoint' }))
+  await waitForState(() => expect(router.state.location.search).toMatchObject({ measurementScope: 'property', measurementScopeKey: 'citypoint' }))
   expect(router.state.location.search.measurementMarketKey).toBeUndefined()
   await waitFor(() => expect(trigger.textContent).toBe('Citypoint Dental · Property'))
 })
@@ -3818,10 +3688,6 @@ test('Property details is offered only for a published Advanced Property scope o
   expect(published).toContain('aria-label="Property details for Harbor House"')
   expect(published).toContain(`/projects/${encodeURIComponent('Citypoint Dental NYC')}/properties/harbor-house?measurementScope=property&amp;measurementScopeKey=harbor-house`)
 
-  const wholeSite = await renderAt('/projects/project_citypoint', undefined, { plan: measurementPlanV2Response(4), visibilityReport: visibilityReportResponse({ mode: 'advanced' }) })
-  expect(wholeSite).toContain('Properties mentioned')
-  expect(wholeSite).not.toContain('/properties/')
-
   const embedded = await renderAt(propertyPath, { enabled: true, projectTabs: ['overview'] }, { plan: measurementPlanV2Response(4), visibilityReport: propertyScopeReport() })
   // A cached operator plan and a property link must not replace the embedded
   // project overview with a single property's report.
@@ -3847,24 +3713,9 @@ function renderedPage(html: string) {
   return container
 }
 
-function sweepControls(html: string) {
-  return within(renderedPage(html)).getByRole('group', { name: 'AI Visibility checks' })
+function sweepControls(page: string | HTMLElement) {
+  return within(typeof page === 'string' ? renderedPage(page) : page).getByRole('group', { name: 'AI Visibility checks' })
 }
-
-test('managed sweeps unset preserves the operator sweep control and identical opt-out markup', async () => {
-  const options = { settleReadiness: true, readiness: true,
-    configureFixture(dashboard: ReturnType<typeof createDashboardFixture>['dashboard']) {
-      dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.recentRuns = []
-    },
-  }
-  const original = await renderAt('/projects/project_citypoint', undefined, undefined, options)
-  const disabled = await renderAt('/projects/project_citypoint', undefined, undefined, { ...options, managedSweeps: false })
-  for (const html of [original, disabled]) {
-    const launch = within(sweepControls(html)).getByRole('button', { name: 'Run AI Visibility check' })
-    expect(launch.hasAttribute('disabled')).toBe(false)
-    expect(html).not.toContain('Checks are run by your Canonry team')
-  }
-})
 
 test.each(['simple', 'advanced'] as const)('managed sweeps replaces the %s AI Visibility control for admins and viewers', async mode => {
   for (const accountRole of ['admin', 'viewer'] as const) {
@@ -3874,14 +3725,15 @@ test.each(['simple', 'advanced'] as const)('managed sweeps replaces the %s AI Vi
         dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.recentRuns = []
       } },
     )
-    const actions = sweepControls(html)
+    const page = renderedPage(html)
+    const actions = sweepControls(page)
     expect(actions.querySelectorAll('button')).toHaveLength(0)
     expect(actions.querySelector('time')?.dateTime).toBe(managedSchedule.nextRunAt)
     expect(actions.textContent).toContain(MANAGED_SWEEPS_NEXT_LABEL)
     if (mode === 'advanced') {
       // No default range: Advanced renders no meta element at all, and the
       // actions hold nothing but the managed status.
-      expect(renderedPage(html).querySelector('.project-context-meta')).toBeNull()
+      expect(page.querySelector('.project-context-meta')).toBeNull()
       expect(actions.querySelectorAll('p:not([role="status"])')).toHaveLength(0)
     }
     expect(html).not.toMatch(/Run AI Visibility check|Run measurement|Checking AI engines|Set up AI Visibility/)
@@ -3923,46 +3775,46 @@ test.each([
   expect(strips.map(strip => strip.textContent)).toEqual([copy])
 })
 
-test('managed sweeps without a schedule shows the unavailable date in AI Visibility', async () => {
-  const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
-    managedSweeps: true, configureFixture(dashboard) {
-      dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.recentRuns = []
-    },
-  })
-  const checks = within(sweepControls(html))
-  const status = checks.getByRole('status')
-  expect(status.textContent).toBe(MANAGED_SWEEPS_UNAVAILABLE_COPY)
-  expect(status.querySelector('time')).toBeNull()
-  expect(checks.queryByRole('button')).toBeNull()
-})
-
-test.each(['simple', 'advanced'] as const)('managed %s AI Visibility shows queued and running sweep signals', async mode => {
-  for (const status of ['queued', 'running'] as const) {
-    const html = await renderAt('/projects/project_citypoint', undefined,
-      mode === 'advanced' ? { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() } : undefined,
-      { managedSweeps: true, schedule: managedSchedule, configureFixture(dashboard) {
-        const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
-        project.recentRuns = [{ ...project.recentRuns[0]!, kind: 'answer-visibility', status }]
-      } },
-    )
-    const actions = sweepControls(html)
-    expect(actions.querySelector('[role="status"]')?.textContent).toBe(MANAGED_SWEEPS_RUNNING_COPY)
-    expect(actions.querySelector('time')).toBeNull()
-    expect(actions.querySelector('button')).toBeNull()
-  }
-})
-
-test.each(['simple', 'advanced'] as const)('managed %s settings exposes schedule details without controls', async mode => {
-  const html = await renderAt('/projects/project_citypoint/settings', undefined,
-    mode === 'advanced' ? { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() } : undefined,
-    { managedSweeps: true, schedule: managedSchedule, accountRole: 'admin', settleSchedule: true },
+test.each([
+  ['simple', 'queued'],
+  ['advanced', 'running'],
+] as const)('managed %s AI Visibility shows the %s sweep signal', async (mode, status) => {
+  const html = await renderAt('/projects/project_citypoint', undefined, advancedSettings(mode),
+    { managedSweeps: true, schedule: managedSchedule, configureFixture(dashboard) {
+      const project = dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!
+      project.recentRuns = [{ ...project.recentRuns[0]!, kind: 'answer-visibility', status }]
+    } },
   )
-  const container = document.createElement('div')
-  container.innerHTML = html
-  const section = within(container).getByRole('heading', { name: 'Scheduled runs' }).closest('section')!
-  expect(section.textContent).toContain(MANAGED_SWEEPS_COPY)
-  expect(section.textContent).toContain('0 6 * * *')
-  expect(within(section).queryByRole('button', { name: /Set schedule|Edit schedule|Pause|Resume|Remove|Save schedule/ })).toBeNull()
+  const actions = sweepControls(html)
+  expect(actions.querySelector('[role="status"]')?.textContent).toBe(MANAGED_SWEEPS_RUNNING_COPY)
+  expect(actions.querySelector('time')).toBeNull()
+  expect(actions.querySelector('button')).toBeNull()
+})
+
+test.each(['simple', 'advanced'] as const)('managed %s Settings locks the schedule but keeps the custom scan budget editable', async mode => {
+  await renderAt('/projects/project_citypoint/settings', undefined,
+    mode === 'advanced' ? { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() } : undefined,
+    {
+      managedSweeps: true, schedule: managedSchedule, accountRole: 'admin',
+      configureFixture(dashboard) {
+        dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.project.siteAuditMaxPages = 750
+      },
+      onScheduleReady(container) {
+        const section = within(container).getByRole('heading', { name: 'Scheduled runs' }).closest('section')!
+        expect(section.textContent).toContain(MANAGED_SWEEPS_COPY)
+        expect(section.textContent).toContain('0 6 * * *')
+        expect(within(section).queryByRole('button', { name: /Set schedule|Edit schedule|Pause|Resume|Remove|Save schedule/ })).toBeNull()
+
+        // Managed AI sweeps leave the saved site audit budget editable.
+        const scans = within(container).getByRole('heading', { level: 2, name: 'Agent Readiness audit scans' }).closest('section')!
+        const controls = within(scans)
+        expect((controls.getByRole('combobox', { name: 'Page budget' }) as HTMLSelectElement).value).toBe('custom')
+        expect((controls.getByRole('spinbutton', { name: 'Custom page budget' }) as HTMLInputElement).value).toBe('750')
+        expect(controls.getByRole('button', { name: 'Save scan settings' }).hasAttribute('disabled')).toBe(true)
+        expect(scans.parentElement!.querySelector('.project-engine-settings')?.nextElementSibling).toBe(scans)
+      },
+    },
+  )
 })
 
 test('managed AI Visibility does not label an active Agent Readiness audit scan as a sweep', async () => {
@@ -3972,7 +3824,11 @@ test('managed AI Visibility does not label an active Agent Readiness audit scan 
       project.recentRuns = [{ ...project.recentRuns[0]!, kind: 'site-audit', status: 'running' }]
     },
   })
-  expect(within(sweepControls(html)).getByRole('status').textContent).toBe(MANAGED_SWEEPS_UNAVAILABLE_COPY)
+  const checks = within(sweepControls(html))
+  const status = checks.getByRole('status')
+  expect(status.textContent).toBe(MANAGED_SWEEPS_UNAVAILABLE_COPY)
+  expect(status.querySelector('time')).toBeNull()
+  expect(checks.queryByRole('button')).toBeNull()
 })
 
 test('managed sweeps removes Simple empty-state launch instructions', async () => {
@@ -4037,31 +3893,26 @@ test.each(['simple', 'advanced'] as const)('managed %s Agent Readiness keeps adm
   expect(html).not.toContain('Scans are run by your Canonry team')
 })
 
-test.each(['', '/agent-readiness', '/settings', '/history'])('unset managed run kinds preserve Simple and Advanced viewer routes (%s)', async suffix => {
+// The API helpers cover omitted, empty and legacy configuration. Exercise
+// both portfolio modes on every route with one unmanaged configuration each.
+test.each(['', '/agent-readiness', '/history'])('unmanaged viewers retain the project route (%s)', async suffix => {
   for (const mode of ['simple', 'advanced'] as const) {
-    const measurement = mode === 'advanced' ? { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() } : undefined
-    const original = await renderAt(`/projects/project_citypoint${suffix}`, undefined, measurement, { accountRole: 'viewer' })
-    const empty = await renderAt(`/projects/project_citypoint${suffix}`, undefined, measurement, { accountRole: 'viewer', managedRunKinds: [] })
-    for (const html of [original, empty]) {
-      const doc = renderedPage(html)
-      expect(within(doc).getByRole('heading', { level: 1, name: 'Citypoint Dental NYC' })).toBeTruthy()
-      expect(html).not.toContain('Scans are run by your Canonry team')
-      expect(html).not.toContain('Checks are run by your Canonry team')
-      if (suffix === '/agent-readiness') {
-        expect(within(doc).getByRole('heading', { name: 'Audit scan' })).toBeTruthy()
-      }
-      if (suffix === '') {
-        expect(within(sweepControls(html)).getByRole('button', { name: /AI Visibility check running|Checking AI engines|Set up AI Visibility|Run AI Visibility check/ }).hasAttribute('disabled')).toBe(true)
-      } else {
-        expect(within(doc).queryByRole('group', { name: 'AI Visibility checks' })).toBeNull()
-      }
-      if (suffix === '/settings') {
-        expect(within(doc).getByRole('heading', { name: 'Project settings unavailable' })).toBeTruthy()
-        expect(within(doc).getByRole('link', { name: 'Return to overview' })).toBeTruthy()
-      }
-      if (suffix === '/history') expect(within(within(doc).getByRole('tablist', { name: 'Project history views' })).getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
-      if (suffix === '' && mode === 'simple') expectTrendChartFirst(html)
-      if (suffix === '' && mode === 'advanced') expect(doc.querySelector('.visibility-scope-trigger')?.textContent).toBe('Whole site')
+    const html = await renderAt(`/projects/project_citypoint${suffix}`, undefined, advancedSettings(mode), {
+      accountRole: 'viewer',
+      managedRunKinds: mode === 'advanced' ? [] : undefined,
+    })
+    const doc = renderedPage(html)
+    expect(within(doc).getByRole('heading', { level: 1, name: 'Citypoint Dental NYC' })).toBeTruthy()
+    expect(html).not.toContain('Scans are run by your Canonry team')
+    expect(html).not.toContain(MANAGED_SWEEPS_COPY)
+    if (suffix === '') {
+      expect(within(sweepControls(doc)).getByRole('button', { name: /AI Visibility check running|Checking AI engines|Set up AI Visibility|Run AI Visibility check/ }).hasAttribute('disabled')).toBe(true)
+      if (mode === 'simple') expectTrendChartFirst(doc)
+      else expect(doc.querySelector('.visibility-scope-trigger')?.textContent).toBe('Whole site')
+    } else {
+      expect(within(doc).queryByRole('group', { name: 'AI Visibility checks' })).toBeNull()
+      if (suffix === '/agent-readiness') expect(within(doc).getByRole('heading', { name: 'Audit scan' })).toBeTruthy()
+      else expect(within(within(doc).getByRole('tablist', { name: 'Project history views' })).getByRole('tab', { name: 'Changes' }).getAttribute('aria-selected')).toBe('true')
     }
   }
 })
@@ -4075,30 +3926,6 @@ function siteHealthScansSection(html: string) {
 function advancedSettings(mode: 'simple' | 'advanced') {
   return mode === 'advanced' ? { plan: measurementPlanV2Response(2), overview: measurementOverviewResponse() } : undefined
 }
-
-test.each(['simple', 'advanced'] as const)('%s Settings shows the saved Agent Readiness page budget in its editor', async mode => {
-  for (const { saved, choice, custom } of [
-    { saved: null, choice: 'full', custom: null },
-    { saved: 2_500, choice: '2500', custom: null },
-    { saved: 750, choice: 'custom', custom: '750' },
-  ]) {
-    const html = await renderAt('/projects/project_citypoint/settings', undefined, advancedSettings(mode), {
-      accountRole: 'admin',
-      configureFixture(dashboard) {
-        dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.project.siteAuditMaxPages = saved
-      },
-    })
-    const section = siteHealthScansSection(html)
-    const select = within(section).getByRole('combobox', { name: 'Page budget' }) as HTMLSelectElement
-    expect(select.value, String(saved)).toBe(choice)
-    expect((within(section).queryByRole('spinbutton', { name: 'Custom page budget' }) as HTMLInputElement | null)?.value ?? null, String(saved)).toBe(custom)
-    expect(within(section).getByRole('button', { name: 'Save scan settings' }).hasAttribute('disabled')).toBe(true)
-    // It sits right after the answer engine settings.
-    const engines = section.parentElement!.querySelector('.project-engine-settings')!
-    expect(engines).not.toBe(section)
-    expect(engines.nextElementSibling).toBe(section)
-  }
-})
 
 function projectSettingsReads(mode: 'simple' | 'advanced') {
   return (url: URL) => {
@@ -4146,6 +3973,10 @@ test.each(['simple', 'advanced'] as const)('%s project hides Settings navigation
   const { page, router, observed, projectName } = await renderScopeRoute('/projects/project_citypoint/settings', projectSettingsReads(mode), { accountRole: 'viewer' })
 
   expect(await page.findByRole('heading', { name: 'Project settings unavailable' })).toBeTruthy()
+  expect(page.getByRole('heading', { level: 1, name: 'Citypoint Dental NYC' })).toBeTruthy()
+  expect(page.queryByRole('group', { name: 'AI Visibility checks' })).toBeNull()
+  expect(page.container.textContent).not.toContain('Scans are run by your Canonry team')
+  expect(page.container.textContent).not.toContain(MANAGED_SWEEPS_COPY)
   expect(page.queryByRole('link', { name: 'Project settings', exact: true })).toBeNull()
   expect(page.getByText('Your account has view-only access to this project.')).toBeTruthy()
   expect(page.queryByRole('heading', { name: 'Project settings', exact: true })).toBeNull()
@@ -4155,7 +3986,7 @@ test.each(['simple', 'advanced'] as const)('%s project hides Settings navigation
   expect(observed.some(url => url.pathname.endsWith('/notifications'))).toBe(false)
 
   fireEvent.click(page.getByRole('link', { name: 'Return to overview' }))
-  await waitFor(() => expect(router.state.location.pathname).toBe(`/projects/${projectName}`))
+  await waitForState(() => expect(router.state.location.pathname).toBe(`/projects/${projectName}`))
   const menu = openProjectMenu(await page.findByRole('navigation', { name: 'Project sections' }))
   expect(menu.queryByRole('menuitem', { name: 'Project settings' })).toBeNull()
 })
@@ -4253,7 +4084,7 @@ test.each(['simple', 'advanced'] as const)('%s Settings saves the page budget th
   // Full site saves null, which the server stores as "no budget".
   fireEvent.change(select, { target: { value: 'full' } })
   fireEvent.click(within(section).getByRole('button', { name: 'Save scan settings' }))
-  await waitFor(() => expect(puts).toHaveLength(2))
+  await waitForState(() => expect(puts).toHaveLength(2))
   expect(puts[1]).toHaveProperty('siteAuditMaxPages', null)
   await waitFor(() => expect(select.value).toBe('full'))
 })

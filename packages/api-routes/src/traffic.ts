@@ -53,6 +53,7 @@ import {
   TrafficSourceTypes,
   TrafficSourceAuthModes,
   TrafficEventKinds,
+  parseDecimalInteger,
   parseTrafficEventKindFilter,
   TRAFFIC_EVENT_KIND_FILTER_HINT,
   parseTrafficEventGroupBy,
@@ -5575,8 +5576,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
 
     const limitParam = request.query?.limit
-    const requestedLimit = limitParam ? parseInt(limitParam, 10) : 500
-    if (!Number.isFinite(requestedLimit) || requestedLimit <= 0) {
+    const requestedLimit = limitParam ? parseDecimalInteger(limitParam) : 500
+    if (requestedLimit === null || requestedLimit <= 0) {
       throw validationError('"limit" must be a positive integer')
     }
     const limit = Math.min(requestedLimit, 5000)

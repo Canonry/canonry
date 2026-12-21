@@ -60,7 +60,17 @@ export const SCHEDULE_SPREAD_MS = 120_000
 /** A live server retries a calendar GBP start that failed this often... */
 const GBP_START_RETRY_MS = 60_000
 /** ...until this long after the run was queued, or the timer's next occurrence if sooner. Then it fails the run. */
-const GBP_START_RETRY_WINDOW_MS = 10 * 60_000
+const GBP_START_RETRY_WINDOW_MS = 600_000
+
+function gbpRetryExpired(ageMs: number, now: number, nextOccurrence: number): boolean {
+  return ageMs >= GBP_START_RETRY_WINDOW_MS || now + GBP_START_RETRY_MS >= nextOccurrence
+}
+
+/** A catch-up tick advances the high-water mark without dispatching twice. */
+function cronTickAction(instant: number, previous: number | undefined, first: number | undefined, caughtUp: number | undefined): 'discard' | 'remember' | 'fire' {
+  if ((previous !== undefined && instant <= previous) || (first !== undefined && instant < first)) return 'discard'
+  return instant === caughtUp ? 'remember' : 'fire'
+}
 
 /** Sweeps keep their exact minute: someone picked it. Everything else spreads. */
 const UNSPREAD_KINDS: ReadonlySet<SchedulableRunKind> = new Set([SchedulableRunKinds['answer-visibility']])
@@ -428,8 +438,7 @@ export class Scheduler {
     if (this.stopped) return true
     const unstarted = syncRunInState(runId, projectId, RunKinds['gbp-sync'], RunStatuses.queued)
     const run = this.db.select({ createdAt: runs.createdAt }).from(runs).where(unstarted).get()
-    if (!run || Date.now() - Date.parse(run.createdAt) >= GBP_START_RETRY_WINDOW_MS) return false
-    if (Date.now() + GBP_START_RETRY_MS >= until) return false
+    if (!run || gbpRetryExpired(Date.now() - Date.parse(run.createdAt), Date.now(), until)) return false
     clearTimeout(this.gbpStartRetries.get(runId))
     const retry = setTimeout(() => {
       this.gbpStartRetries.delete(runId)
@@ -588,17 +597,19 @@ export class Scheduler {
     // Legacy combined and dedicated timers share a receipt. Never let jitter
     // reorder adjacent cron minutes, even if each timer runs only once a day.
     const windowMs = refreshSchedule(kind) && schedule.integrationEnabled === null ? Math.min(this.spreadMs, 60_000) : this.spreadMs
-    let lastTick = -Infinity
+    let lastTick: number | undefined
     const onTick = (tick?: Date) => {
       if (this.tasks.get(key) !== task) return
       // A tick crossed during registration may already be queued by node-cron.
       // A clock change during registration can arm both timers for one tick.
       if (tick) {
         const instant = tick.getTime()
-        if (instant <= lastTick || (options.firstRunAt && instant < Date.parse(options.firstRunAt))) return
+        const first = options.firstRunAt ? Date.parse(options.firstRunAt) : undefined
+        const action = cronTickAction(instant, lastTick, first, options.caughtUpAt)
+        if (action === 'discard') return
         lastTick = instant
+        if (action === 'remember') return
       }
-      if (options.caughtUpAt !== undefined && tick?.getTime() === options.caughtUpAt) return
       const fire = () => {
         if (this.tasks.get(key) !== task) return
         this.triggerRun(scheduleId, projectId, kind, undefined, OutcomeTriggers.scheduled, tick)

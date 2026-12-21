@@ -9,11 +9,11 @@ import {
 } from '@tanstack/react-router'
 import { cleanup, render } from '@testing-library/react'
 
-import { NextSteps, buildNextSteps } from '../src/components/shared/NextSteps.js'
+import { NextSteps } from '../src/components/shared/NextSteps.js'
 
 afterEach(cleanup)
 
-async function renderNextSteps(projectName = 'citypoint') {
+async function renderNextSteps(projectName: string) {
   const rootRoute = createRootRoute({
     component: () => (
       <>
@@ -42,37 +42,18 @@ function linkNames(container: HTMLElement): string[] {
   return [...container.querySelectorAll('a')].map(a => a.textContent?.replace(/\s+/g, ' ').trim() ?? '')
 }
 
-test('every next step points somewhere that exists', () => {
-  // A dead link here is worse than no link: this is the one screen an operator
-  // trusts to tell them what the product can do, so each destination is a
-  // surface that actually renders a connect prompt or its data.
-  const steps = buildNextSteps()
-  expect(steps).toHaveLength(6)
-  for (const step of steps) {
-    expect(Boolean(step.to) !== Boolean(step.href)).toBe(true)
-    // DESIGN.md caps supporting copy at roughly one 90-character line.
-    expect(step.detail.length).toBeLessThanOrEqual(90)
-  }
-  expect(steps.map(step => step.to ?? step.href)).toEqual([
-    '/projects/$projectName/search-console',
-    '/projects/$projectName/activity',
-    '/projects/$projectName/settings',
-    '/projects/$projectName/settings',
-    '/projects/$projectName/local',
+test('each named action links to the encoded project or the shared agent setup page', async () => {
+  const container = await renderNextSteps('my project/v2')
+  const links = [...container.querySelectorAll('a')]
+  expect(links.map(link => link.getAttribute('href'))).toEqual([
+    '/projects/my%20project%2Fv2/search-console',
+    '/projects/my%20project%2Fv2/activity',
+    '/projects/my%20project%2Fv2/settings',
+    '/projects/my%20project%2Fv2/settings',
+    '/projects/my%20project%2Fv2/local',
     '/agent-setup',
   ])
-})
-
-test('a project name with url-unsafe characters still routes', async () => {
-  // Project names are free text up to 120 characters, not slugs, so the router
-  // has to do the encoding rather than a hand-built path.
-  const container = await renderNextSteps('my project/v2')
-  expect(container.querySelector('a')?.getAttribute('href'))
-    .toBe('/projects/my%20project%2Fv2/search-console')
-})
-
-test('each row reads as label, value, action', async () => {
-  const container = await renderNextSteps()
+  expect(links.every(link => !link.hasAttribute('target'))).toBe(true)
   const rows = [...container.querySelectorAll('li')]
   expect(rows).toHaveLength(6)
   expect(rows[0]?.textContent).toContain('Search Console')
@@ -89,19 +70,9 @@ test('each row reads as label, value, action', async () => {
     'Open Local presence',
     'Set up Your agent',
   ])
-})
 
-test('one heading, so it cannot outrank the result it sits under', async () => {
-  const container = await renderNextSteps()
   const headings = [...container.querySelectorAll('h1, h2, h3, h4')]
   expect(headings).toHaveLength(1)
   expect(headings[0]?.tagName).toBe('H2')
   expect(headings[0]?.textContent).toBe('What else this project can do')
-})
-
-test('the agent link opens the shared setup page in the dashboard', async () => {
-  const container = await renderNextSteps()
-  const docs = [...container.querySelectorAll('a')].at(-1)!
-  expect(docs.getAttribute('href')).toBe('/agent-setup')
-  expect(docs.getAttribute('target')).toBeNull()
 })

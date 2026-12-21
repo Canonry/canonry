@@ -1,21 +1,17 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { auditLog, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let projectId: string
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-history-pagination-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   projectId = crypto.randomUUID()
   const now = '2026-09-11T12:00:00.000Z'
   db.insert(projects).values({
@@ -51,14 +47,11 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 describe('audit history pagination', () => {
   it('uses createdAt DESC, id DESC to provide non-overlapping offset pages beyond 500 rows', async () => {
-    const first = await app.inject('/api/v1/projects/history-page/history?limit=500&offset=0')
+    const first = await app.inject('/api/v1/projects/history-page/history?limit=500&offset=1.5')
     const second = await app.inject('/api/v1/projects/history-page/history?limit=500&offset=500')
 
     expect(first.statusCode).toBe(200)

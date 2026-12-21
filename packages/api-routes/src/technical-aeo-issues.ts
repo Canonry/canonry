@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { and, asc, eq, gt, isNull, sql } from 'drizzle-orm'
 import { siteCrawlPages, type DatabaseClient, type siteCrawlSnapshots } from '@canonry/canonry-db'
 import {
-  hostOf, notFound, siteAuditIssueListQuerySchema, siteCrawlAuditFindingSchema,
+  hostOf, integerInput, notFound, siteAuditIssueListQuerySchema, siteCrawlAuditFindingSchema,
   siteCrawlIssueEvidenceSchema, siteCrawlCriticalDefectSchema, validationError, SITE_AUDIT_ISSUES_DEFAULT_LIMIT,
   type RunStatus, type SiteAuditIssueDto, type SiteAuditIssueListQuery,
   type SiteAuditIssuePageDto, type SiteAuditIssuePagesResponseDto,
@@ -52,7 +52,7 @@ function clip(message: string): { message: string; messageTruncated: boolean } {
 export function parseSiteAuditIssueQuery(query: Record<string, unknown>): SiteAuditIssueListQuery {
   const limit = query.limit
   const parsed = siteAuditIssueListQuerySchema.safeParse({ ...query,
-    ...(limit === undefined ? {} : { limit: typeof limit === 'string' && limit.trim() !== '' ? Number(limit) : limit }),
+    ...(limit === undefined ? {} : { limit: integerInput(limit) }),
   })
   if (!parsed.success) throw validationError(parsed.error.issues.map(issue => issue.message).join('; '))
   return parsed.data

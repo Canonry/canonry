@@ -1,6 +1,7 @@
 import crypto from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects } from '@canonry/canonry-db'
 import { activePlanEntityRegistry, planEntityRegistry } from '../src/site-audit-entity-registry.js'
 import { entityPlan, storePlanRevision, storeV1Plan } from './site-audit-entity-plan-fixture.js'
 
@@ -34,8 +35,7 @@ describe('activePlanEntityRegistry', () => {
   let projectId: string
 
   beforeEach(() => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     db.insert(projects).values({ id: projectId, name: 'homes', displayName: 'Homes', canonicalDomain: 'example.com', country: 'US', language: 'en',
       providers: [], locations: [], createdAt: NOW, updatedAt: NOW }).run()

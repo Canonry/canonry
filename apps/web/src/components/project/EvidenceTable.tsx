@@ -1,7 +1,7 @@
 import type { VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ChevronDown, ChevronRight, SlidersHorizontal } from 'lucide-react'
-import { CitationStates, ComputedTransitions, formatModelName, hostOf, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
+import { CitationStates, ComputedTransitions, formatModelName, hostOf, MentionStates, normalizeQueryText, openRouterRouteModel, type QueryClass } from '@canonry/canonry-contracts'
 
 import { Button } from '../ui/button.js'
 import { AnswerSignal } from '../shared/AnswerSignal.js'
@@ -12,7 +12,7 @@ import {
   useClientTable,
 } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { SourceLink } from '../shared/SourceLink.js'
+import { MergedSources, SourceLink } from '../shared/SourceLink.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured } from './SentimentSection.js'
 import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
@@ -22,6 +22,7 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { queryCitationState } from '../../lib/query-citation-state.js'
+import { mentionDisplayStatus, type MentionDisplayStatus } from '../../lib/mention-display-status.js'
 import type { CitationInsightVm, CitationState, PendingReason, RunHistoryPoint } from '../../view-models.js'
 
 export type CoverageMode = 'citations' | 'mentions'
@@ -81,20 +82,12 @@ function evidenceGroupSearchText(group: EvidenceGroup): string {
   return group.phrase
 }
 
-/** Map a snapshot to the state value driving the column for the active mode.
- *  In citations mode we read `citationState` directly. In mentions mode we
- *  collapse to `cited`/`not-cited`/`pending` based on `answerMentioned` (with
- *  `visibilityState` as a fallback) so the visualization can reuse the same
- *  dot palette and badge component. */
-function deriveStateForMode(
-  input: { citationState: string; answerMentioned?: boolean; visibilityState?: string },
-  mode: CoverageMode,
-): CitationState {
-  if (mode === 'citations') return input.citationState as CitationState
-  if (input.visibilityState === 'pending') return 'pending'
-  if (input.answerMentioned == null && input.visibilityState == null) return 'pending'
-  const mentioned = input.answerMentioned ?? (input.visibilityState === 'visible')
-  return mentioned ? 'cited' : 'not-cited'
+/** Only measured mentions get a positive or negative dot in the shared timeline. */
+function deriveStateForMode(citationState: string, mention: MentionDisplayStatus, mode: CoverageMode): CitationState {
+  if (mode === 'citations') return citationState as CitationState
+  if (mention === MentionStates.mentioned) return CitationStates.cited
+  if (mention === MentionStates['not-mentioned']) return CitationStates['not-cited']
+  return 'pending'
 }
 
 function statusLabelForMode(state: CitationState, mode: CoverageMode): string {
@@ -127,8 +120,8 @@ function projectItemForMode(item: CitationInsightVm, mode: CoverageMode): Citati
   if (mode === 'citations') return item
   return {
     ...item,
-    citationState: deriveStateForMode(item, mode),
-    runHistory: item.runHistory.map(h => ({ ...h, citationState: deriveStateForMode(h, mode) })),
+    citationState: deriveStateForMode(item.citationState, mentionDisplayStatus(item), mode),
+    runHistory: historyForMode(item.runHistory, mode),
   }
 }
 
@@ -136,32 +129,39 @@ function historyForMode(history: RunHistoryPoint[], mode: CoverageMode): RunHist
   if (mode === 'citations') return history
   return history.map(point => ({
     ...point,
-    citationState: deriveStateForMode(point, mode),
+    citationState: deriveStateForMode(point.citationState, mentionDisplayStatus(point), mode),
   }))
+}
+
+/** Use the same measured answers for the count and for comparing checks. */
+function measuredSignal(point: { citationState: string }): boolean {
+  return point.citationState === CitationStates.cited || point.citationState === CitationStates['not-cited']
+    || point.citationState === ComputedTransitions.emerging || point.citationState === ComputedTransitions.lost
 }
 
 function summarizeProjectedSignalHistory(projected: RunHistoryPoint[], mode: CoverageMode): EvidenceSignalSummary {
   const subject = mode === 'mentions' ? 'mention' : 'citation'
   const subjectCap = mode === 'mentions' ? 'Mention' : 'Citation'
-  if (projected.length === 0) {
-    return { key: mode, label: `${subjectCap} pending`, tone: 'pending' }
-  }
+  const current = projected.at(-1)
   // A run whose answers carry no sources observed no citation: the latest one
   // says so, and an earlier one is skipped, so it is never lost, new or first.
-  if (projected.at(-1)!.citationState === 'not-measured') {
+  if (current?.citationState === CitationStates['not-measured']) {
     return { key: mode, label: CITATION_NOT_MEASURED.signal, tone: 'neutral' }
   }
-  const measured = projected.filter(point => point.citationState !== 'not-measured')
+  if (!current || !measuredSignal(current)) {
+    return { key: mode, label: `${subjectCap} pending`, tone: 'pending' }
+  }
+  const measured = projected.filter(measuredSignal)
 
-  const latest = measured[measured.length - 1]!.citationState
+  const latest = current.citationState
   const previous = measured.length >= 2 ? measured[measured.length - 2]!.citationState : null
-  const isPresent = latest === 'cited' || latest === 'emerging'
-  const wasPresent = previous === 'cited' || previous === 'emerging'
+  const isPresent = latest === CitationStates.cited || latest === ComputedTransitions.emerging
+  const wasPresent = previous === CitationStates.cited || previous === ComputedTransitions.emerging
 
-  if (latest === 'lost' || (previous !== null && wasPresent && !isPresent)) {
+  if (latest === ComputedTransitions.lost || (previous !== null && wasPresent && !isPresent)) {
     return { key: mode, label: `Lost ${subject}`, tone: 'negative' }
   }
-  if (latest === 'emerging' || (previous !== null && !wasPresent && isPresent)) {
+  if (latest === ComputedTransitions.emerging || (previous !== null && !wasPresent && isPresent)) {
     return { key: mode, label: `New ${subject}`, tone: 'positive' }
   }
   if (previous === null && isPresent) {
@@ -251,7 +251,7 @@ function historicalOnly(item: CitationInsightVm) {
 
 /** One engine can answer in several locations. Only measured answers enter each column. */
 function SignalCount({ items, signal }: { items: CitationInsightVm[]; signal: CoverageMode }) {
-  const states = items.filter(item => !historicalOnly(item)).map(item => deriveStateForMode(item, signal))
+  const states = items.filter(item => !historicalOnly(item)).map(item => deriveStateForMode(item.citationState, mentionDisplayStatus(item), signal))
   const state = queryCitationState(states)
   const measured = states.filter(value => value !== 'pending' && value !== CitationStates['not-measured'])
   const present = measured.filter(value => value === CitationStates.cited || value === 'emerging').length
@@ -598,7 +598,8 @@ export function EvidenceTable({
                             </td>
                             {(['mentions', 'citations'] as const).map(signal => {
                               // The signal columns describe presence. Changes have their own column.
-                              const result = deriveStateForMode(rawItems[index]!, signal)
+                              const answer = rawItems[index]!
+                              const result = deriveStateForMode(answer.citationState, mentionDisplayStatus(answer), signal)
                               const state = result === ComputedTransitions.emerging ? CitationStates.cited
                                 : result === ComputedTransitions.lost ? CitationStates['not-cited'] : result
                               const label = statusLabelForMode(state, signal)
@@ -740,37 +741,41 @@ function EvidenceInlinePanel({ item, mode, onViewFull }: {
   const sources = item.evidenceUrls.length > 0
     ? item.evidenceUrls.map(url => ({ uri: url, title: item.groundingSources.find(source => source.uri === url)?.title }))
     : item.groundingSources
+  const onlyMergedSources = !!item.mergedSources?.length && sources.length === 0 && item.citedDomains.length === 0
   const notMeasured = item.citationState === 'not-measured'
   return (
     <div className="query-evidence-preview space-y-3">
-      <p className="text-copy-13-strong text-secondary">
-        {item.evidenceUrls.length > 0 ? 'Cited sources' : sources.length > 0 ? 'Grounding sources' : notMeasured ? 'Sources' : 'Cited domains'}
-      </p>
-      {notMeasured && sources.length === 0 && item.citedDomains.length === 0 ? (
-        <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
-      ) : sources.length > 0 ? (
-        <ul className="space-y-4">
-          {sources.slice(0, sourcesExpanded ? undefined : 6).map((source, index) => (
-            <li key={`${index}-${source.uri}`} className="min-w-0">
-              <SourceLink url={source.uri} title={source.title} />
-              {isCitedCompetitorDomain(item, hostOf(source.uri) ?? '') && <p className="mt-1 text-copy-13 text-secondary">Competitor source</p>}
-            </li>
-          ))}
-        </ul>
-      ) : item.citedDomains.length > 0 ? (
-        <ul className="space-y-1 text-label-14 text-secondary">
-          {item.citedDomains.slice(0, sourcesExpanded ? undefined : 6).map(domain => (
-            <li key={domain} className="[overflow-wrap:anywhere]">
-              {domain}{isCitedCompetitorDomain(item, domain) ? ' · competitor source' : ''}
-            </li>
-          ))}
-        </ul>
-      ) : <p className="text-copy-14 text-secondary">No cited sources captured for this run.</p>}
-      {(sources.length > 6 || (sources.length === 0 && item.citedDomains.length > 6)) && (
-        <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" aria-expanded={sourcesExpanded} onClick={() => setSourcesExpanded(expanded => !expanded)}>
-          {sourcesExpanded ? 'Show fewer sources' : 'View all sources'}
-        </Button>
-      )}
+      {!onlyMergedSources && <>
+        <p className="text-copy-13-strong text-secondary">
+          {item.evidenceUrls.length > 0 ? 'Cited sources' : sources.length > 0 ? 'Grounding sources' : notMeasured ? 'Sources' : 'Cited domains'}
+        </p>
+        {notMeasured && sources.length === 0 && item.citedDomains.length === 0 ? (
+          <p className="text-copy-14 text-secondary">{CITATION_NOT_MEASURED.sources}</p>
+        ) : sources.length > 0 ? (
+          <ul className="space-y-4">
+            {sources.slice(0, sourcesExpanded ? undefined : 6).map((source, index) => (
+              <li key={`${index}-${source.uri}`} className="min-w-0">
+                <SourceLink url={source.uri} title={source.title} />
+                {isCitedCompetitorDomain(item, hostOf(source.uri) ?? '') && <p className="mt-1 text-copy-13 text-secondary">Competitor source</p>}
+              </li>
+            ))}
+          </ul>
+        ) : item.citedDomains.length > 0 ? (
+          <ul className="space-y-1 text-label-14 text-secondary">
+            {item.citedDomains.slice(0, sourcesExpanded ? undefined : 6).map(domain => (
+              <li key={domain} className="[overflow-wrap:anywhere]">
+                {domain}{isCitedCompetitorDomain(item, domain) ? ' · competitor source' : ''}
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-copy-14 text-secondary">No cited sources captured for this run.</p>}
+        {(sources.length > 6 || (sources.length === 0 && item.citedDomains.length > 6)) && (
+          <Button type="button" variant="ghost" className="pointer-coarse:min-h-11" aria-expanded={sourcesExpanded} onClick={() => setSourcesExpanded(expanded => !expanded)}>
+            {sourcesExpanded ? 'Show fewer sources' : 'View all sources'}
+          </Button>
+        )}
+      </>}
+      <MergedSources answers={item.mergedSources} />
       {item.answerSnippet.trim() ? (
         <details open={answerExpanded} className="border-t border-subtle pt-1">
           <summary className="min-h-11 cursor-pointer py-3 text-label-14 text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400" onClick={event => { event.preventDefault(); setAnswerExpanded(expanded => !expanded) }}>Answer text</summary>

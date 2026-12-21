@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { test, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ProviderConfig, RawQueryResult, TrackedQueryInput } from '@canonry/canonry-contracts'
 import { fixture, stubAgentHttp } from './support/agent-api.js'
@@ -63,7 +64,6 @@ test("buildTrackedQueryRequest returns the exact body the sync path sends", asyn
 
 test.each([
   ['fast', { preset: 'fast' }],
-  ['perplexity/sonar', { model: 'perplexity/sonar' }],
   ['anthropic/claude-sonnet-4-6', { model: 'anthropic/claude-sonnet-4-6', max_output_tokens: 4096 }],
 ])('the built body for %s selects the engine exactly as the wire does', async (model, selection) => {
   const sent = stubAgent(fixture('agent-fast-cited'))
@@ -152,25 +152,10 @@ test("the sync result is exactly parseTrackedQueryResponse of the response recei
   }
 })
 
-test('parse records the model a retired id resolves to, as the sync path does', () => {
-  const raw = perplexityAdapter.parseTrackedQueryResponse!(fixture('agent-fast-cited'), 'sonar')
-  expect(raw.model).toBe('fast')
-})
-
-test('parse splits cache reads and writes out of input tokens and counts billed web_search invocations', () => {
-  const raw = perplexityAdapter.parseTrackedQueryResponse!(answerWithFullUsage(), 'fast')
-  expect(raw.usage).toEqual({
-    inputTokens: 1343,
-    cachedInputTokens: 400,
-    cacheWriteTokens: 100,
-    outputTokens: 57,
-    searchCount: 2,
-  })
-  expect(raw.stopReason).toBe('completed')
-})
-
 test('without tool_calls_details, each search_results item counts as one executed search', () => {
-  expect(perplexityAdapter.parseTrackedQueryResponse!(fixture('agent-fast-cited'), 'fast').usage).toEqual({
+  const cited = perplexityAdapter.parseTrackedQueryResponse!(fixture('agent-fast-cited'), 'sonar')
+  expect(cited.model).toBe('fast')
+  expect(cited.usage).toEqual({
     inputTokens: 1843,
     cachedInputTokens: 0,
     cacheWriteTokens: 0,
@@ -186,21 +171,29 @@ test('without tool_calls_details, each search_results item counts as one execute
   })
 })
 
-test('a reported invocation count wins over the output items, including zero', () => {
-  const response = fixture('agent-fast-cited')
-  const usage = { input_tokens: 10, output_tokens: 2, total_tokens: 12, tool_calls_details: { web_search: { invocation: 0 } } }
-  expect(perplexityAdapter.parseTrackedQueryResponse!({ ...response, usage }, 'fast').usage?.searchCount).toBe(0)
-})
-
-test('cache counts larger than input_tokens clamp the uncached remainder at zero', () => {
-  const response = fixture('agent-no-search')
-  const usage = { input_tokens: 50, input_tokens_details: { cache_read_input_tokens: 60 }, output_tokens: 1, total_tokens: 51 }
-  expect(perplexityAdapter.parseTrackedQueryResponse!({ ...response, usage }, 'fast').usage).toEqual({
-    inputTokens: 0,
-    cachedInputTokens: 60,
-    cacheWriteTokens: 0,
-    outputTokens: 1,
-    searchCount: 0,
+test('reported searches override results even at zero and each input token is charged at most once', () => {
+  const answer = fixture('agent-fast-cited')
+  const counts = fc.record({
+    fresh: fc.integer({ min: -100, max: 4000 }), read: fc.integer({ min: 100, max: 3000 }),
+    write: fc.nat(1000), searches: fc.nat(8),
+  })
+  fc.assert(fc.property(counts, ({ fresh, read, write, searches }) => {
+    const input = fresh + read + write
+    const usage = {
+      input_tokens: input, output_tokens: 2, total_tokens: input + 2,
+      ...(read || write ? { input_tokens_details: { cache_read_input_tokens: read, ...(write ? { cache_creation_input_tokens: write } : {}) } } : {}),
+      tool_calls_details: { web_search: { invocation: searches } },
+    }
+    expect(perplexityAdapter.parseTrackedQueryResponse!({ ...answer, usage }, 'fast').usage).toEqual({
+      inputTokens: fresh < 0 ? 0 : fresh, cachedInputTokens: read, cacheWriteTokens: write, outputTokens: 2, searchCount: searches,
+    })
+  }), {
+    seed: 861, numRuns: 12,
+    examples: [
+      [{ fresh: 10, read: 0, write: 0, searches: 0 }],
+      [{ fresh: -10, read: 60, write: 0, searches: 0 }],
+      [{ fresh: 0, read: 20, write: 5, searches: 3 }],
+    ],
   })
 })
 

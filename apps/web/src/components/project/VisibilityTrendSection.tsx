@@ -7,7 +7,7 @@ import { propertyCountLabel } from './VisibilityScopePicker.js'
 import * as Dialog from '@radix-ui/react-dialog'
 import { HistoryAnswer, savedComparisonScope, savedObservations } from './DiscoverySection.js'
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured, useSentimentResolvedSource } from './SentimentSection.js'
-import { windowCutoff, CITATION_NOT_MEASURED_REASON, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
+import { windowCutoff, CITATION_NOT_MEASURED_REASON, ownValue, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -85,6 +85,7 @@ import {
   plottedMetricRates,
   pointQuerySetShift,
   providerCitationNotMeasured,
+  providerDataKey,
   providerDisplayName,
   querySetChanges,
   querySetMovePhrase,
@@ -423,6 +424,11 @@ function QueryProperties({ targetKeys, labels }: { targetKeys: string[]; labels:
   </details>
 }
 
+// Older visibility reports can predate the saved snapshot IDs.
+function sourceSnapshotIds(row: Partial<Pick<VisibilityReportQueryRow, 'sourceSnapshotIds'>>): string[] {
+  return row.sourceSnapshotIds ?? []
+}
+
 function QueryResultGroup({ group, queryClass, sentimentReady, advanced, targetLabels, marketHeading, selected, onViewAnswers }: {
   group: VisibilityQueryGroup
   sentimentReady: boolean
@@ -455,7 +461,7 @@ function QueryResultGroup({ group, queryClass, sentimentReady, advanced, targetL
           <SentimentQueryScore
             showLabel={queryClass === 'branded'}
             queryId={first.queryId}
-            sourceSnapshotIds={group.rows.flatMap(row => row.sourceSnapshotIds ?? [])}
+            sourceSnapshotIds={group.rows.flatMap(row => sourceSnapshotIds(row))}
             queryClass={queryClass === 'unknown' ? null : queryClass}
             location={sharedLocation ? first.location : undefined}
           />
@@ -1245,7 +1251,7 @@ export function VisibilityReportView({ revisionPinned = false, competitorHistory
       trigger.row.provider === answerSelection.provider && trigger.row.model === answerSelection.model
       && trigger.row.location === answerSelection.location
     ))
-    if (matches && trigger?.element.isConnected) trigger.element.focus()
+    if (matches && trigger.element.isConnected) trigger.element.focus()
     else reportElement.current?.querySelector<HTMLElement>(`details[data-query-results="${selectedPopulation.queryClass}"] > summary`)?.focus()
     onSelectionChange({ measurementQueryKey: undefined, measurementAnswer: undefined })
   }
@@ -1700,32 +1706,27 @@ function spokenPointChange(change: PointChange): string {
   return change.direction === 'none' ? 'no change over the period' : `${pointChangeWords(change)} over the period`
 }
 
-function isOverallSeries(key: string): boolean {
-  return key === CITED_KEY || key === MENTIONED_KEY || key === MENTION_SHARE_KEY
-}
-
-function seriesLabel(key: string): string {
-  if (key === CITED_KEY) return 'Cited'
-  if (key === MENTIONED_KEY) return 'Mentioned'
-  if (key === MENTION_SHARE_KEY) return 'Mention share'
+// In the engine view every key is an engine, even one named like a signal key.
+function seriesLabel(key: string, engine: boolean): string {
+  if (!engine && key === CITED_KEY) return 'Cited'
+  if (!engine && key === MENTIONED_KEY) return 'Mentioned'
+  if (!engine && key === MENTION_SHARE_KEY) return 'Mention share'
   return providerDisplayName(key)
 }
 
-function seriesColor(key: string, index: number): string {
-  if (key === CITED_KEY) return CHART_TONE.positive // emerald
-  if (key === MENTIONED_KEY) return CHART_SERIES_COLORS[1]! // blue
-  if (key === MENTION_SHARE_KEY) return MENTION_SHARE_COLOR
+function seriesColor(key: string, index: number, engine: boolean): string {
+  if (!engine && key === CITED_KEY) return CHART_TONE.positive // emerald
+  if (!engine && key === MENTIONED_KEY) return CHART_SERIES_COLORS[1]! // blue
+  if (!engine && key === MENTION_SHARE_KEY) return MENTION_SHARE_COLOR
   return providerSeriesColor(normalizeProviderKey(key), index)
 }
 
 type MetricsBucket = BrandMetricsDto['buckets'][number]
-type ProviderMetricBucket = MetricsBucket['byProvider'][string]
 type MentionShareScope = MetricsBucket['mentionShare']['scope']
 
 interface TooltipPayloadItem {
   name?: string | number
   dataKey?: string | number
-  value?: string | number | null
   color?: string
 }
 
@@ -1783,7 +1784,7 @@ function providerMetricCount(
   provider: string,
   metric: Exclude<MetricChoice, 'mentionShare'>,
 ): PointMetric | null {
-  const row = (bucket.byProvider as Record<string, ProviderMetricBucket | undefined>)[provider]
+  const row = ownValue(bucket.byProvider, provider)
   return row ? metricCounts(row, metric) : null
 }
 
@@ -2002,11 +2003,10 @@ function WhatChanged({
   const providers = [...new Set(modelRows.map(row => row.provider))]
     .sort((a, b) => providerDisplayName(a).localeCompare(providerDisplayName(b)))
   for (const provider of providers) {
-    const servedEntry = served[provider] as (typeof served)[string] | undefined
-    const latestServedIds = servedEntry?.latestServedModelIds ?? null
+    const latestServedIds = ownValue(served, provider)?.latestServedModelIds ?? null
     const rows = modelRows.filter(row => row.provider === provider)
     groups.push({
-      key: provider,
+      key: providerDataKey(provider),
       label: providerDisplayName(provider),
       rows: rows.map((row, index) => {
         const notice = noticeRows.get(provider) === row ? pointerNotices.get(provider)!.text : null
@@ -2236,15 +2236,17 @@ function TrendTooltip({
     <div className="trend-tooltip">
       {head}
       {items.map((item, index) => {
-        const key = String(item.dataKey ?? item.name ?? '')
+        const provider = mode === 'byProvider' ? String(item.name ?? '') : null
+        const key = provider ?? String(item.dataKey ?? '')
         // The API's rate for this point, not the chart row, which is rounded to the axis.
-        const point = (mode === 'byProvider' ? providerMetricCount(bucket, key, metric) : null) ?? metricCounts(bucket, key === CITED_KEY ? 'cited' : metric)
-        const color = item.color ?? seriesColor(key, index)
+        const point = provider === null ? metricCounts(bucket, key === CITED_KEY ? 'cited' : metric) : providerMetricCount(bucket, provider, metric)
+        if (!point) return null
+        const color = item.color ?? seriesColor(key, index, provider !== null)
         return (
           <div key={`${key}-${index}`} className="trend-tooltip-block">
             <div className="trend-tooltip-row">
               <span className="trend-tooltip-swatch" style={{ backgroundColor: color }} aria-hidden="true" />
-              <span className="trend-tooltip-name">{seriesLabel(key)}</span>
+              <span className="trend-tooltip-name">{seriesLabel(key, provider !== null)}</span>
               <span className="trend-tooltip-value">{point.rate === null ? CITATION_NOT_MEASURED_TREND_COPY.value : formatPercent(point.rate)}</span>
               <span className="trend-tooltip-count">{pointCountText(point)}</span>
             </div>
@@ -2397,6 +2399,9 @@ export function VisibilityTrendSection({
     // The class rides last, so the frame key and revision keep their places.
     queryKey: ['analytics-metrics', projectName, window, metricsFrameKey, analyticsRevision, queryClass],
     queryFn: () => fetchAnalyticsMetrics(projectName, window, queryClass),
+    // TanStack's structural sharing copies changed dictionaries by assignment,
+    // dropping a provider named __proto__ on refresh.
+    structuralSharing: false,
     staleTime: STATIC_VISIBILITY_STALE_MS,
   })
   const metricsQuery = useQuery({ ...metricsOptions(requestedClass), enabled: !unclassified && !separateClasses })
@@ -2472,7 +2477,7 @@ export function VisibilityTrendSection({
   buckets.length > 1 && buckets.every(bucket => bucket.mentionRate === bucket.citationRate))
   // The top-level scope survives an empty response. Falling back to non-brand
   // here would relabel an empty, unclassifiable project as classifiable.
-  const mentionShareScope: MentionShareScope = buckets[buckets.length - 1]?.mentionShare.scope
+  const mentionShareScope: MentionShareScope = buckets.at(-1)?.mentionShare.scope
     ?? data?.mentionShareScope
     ?? 'pooled'
   // Mention share's scope is shown in the headline too, so a cropped chart
@@ -2707,7 +2712,7 @@ export function VisibilityTrendSection({
     const hidden = activeEngines.length ? hiddenEngines : []
     const series = both ? signalLegend.keys.map(key => key === 'cited' ? CITED_KEY : MENTIONED_KEY)
       : byProviderMode ? engineSeries : trend.series
-    const chartLabel = both ? series.map(seriesLabel).join(' and ') : spokenLabel
+    const chartLabel = both ? series.map(key => seriesLabel(key, false)).join(' and ') : spokenLabel
     // Keep unmeasured engines in the accessible readout, too. The chart
     // alone cannot distinguish a missing result from a missing engine.
     const tableSeries = byProviderMode ? trend.series.filter(key => !hidden.includes(key)) : series
@@ -2760,7 +2765,7 @@ export function VisibilityTrendSection({
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart accessibilityLayer data={rows} margin={VISIBILITY_MARGIN}>
                 <VisibilityAxes axis={{ key: 'date', values: rows.map(row => row.date), label: bucketTickFormatter }} />
-                {!byProviderMode && series[0] && <VisibilityArea dataKey={series[0]} color={seriesColor(series[0], 0)} />}
+                {!byProviderMode && series[0] && <VisibilityArea dataKey={series[0]} color={seriesColor(series[0], 0, false)} />}
                 <RechartsTooltip
                   isAnimationActive={false}
                   cursor={{ stroke: CHART_AXIS_STROKE, strokeWidth: 1 }}
@@ -2777,18 +2782,21 @@ export function VisibilityTrendSection({
                   />
                 ))}
                 {series.map(key => {
-                  const color = seriesColor(key, trend.series.indexOf(key))
+                  const color = seriesColor(key, trend.series.indexOf(key), byProviderMode)
+                  // Rows keep engine values under a prefixed key; the name stays the engine.
+                  const dataKey = byProviderMode ? providerDataKey(key) : key
+                  const dashed = !byProviderMode && (key === MENTION_SHARE_KEY || key === CITED_KEY)
                   return <Line
-                    key={key}
+                    key={dataKey}
                     type="linear"
-                    dataKey={key}
+                    dataKey={dataKey}
                     name={key}
                     stroke={color}
-                    strokeDasharray={key === MENTION_SHARE_KEY || key === CITED_KEY ? '6 4' : undefined}
-                    strokeWidth={isOverallSeries(key) ? 2.25 : 2}
+                    strokeDasharray={dashed ? '6 4' : undefined}
+                    strokeWidth={byProviderMode ? 2 : 2.25}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    dot={visibilityDot(color, key === MENTION_SHARE_KEY || key === CITED_KEY)}
+                    dot={visibilityDot(color, dashed)}
                     activeDot={{ r: 4, strokeWidth: 2, stroke: ACTIVE_DOT_RING }}
                     connectNulls
                     isAnimationActive={false}
@@ -2807,10 +2815,10 @@ export function VisibilityTrendSection({
                 return (
                   <li key={key} className="min-w-0">
                     <label className="visibility-series">
-                      <SeriesCheckbox label={seriesLabel(key)} color={seriesColor(key, i)}
+                      <SeriesCheckbox label={seriesLabel(key, true)} color={seriesColor(key, i, true)}
                         checked={engineSeries.includes(key)} disabled={rate === null || (engineSeries.length === 1 && engineSeries.includes(key))}
                         onChange={checked => setHiddenEngines(checked ? hidden.filter(engine => engine !== key) : [...hidden, key])} />
-                      <span className="min-w-0 [overflow-wrap:anywhere]">{seriesLabel(key)}</span>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{seriesLabel(key, true)}</span>
                       {rate !== null
                         ? <span className="text-label-13-strong tabular-nums text-primary">{formatPercent(rate)}</span>
                         : metric === 'cited' && providerCitationNotMeasured(data, key) && <span className="text-label-13-strong tabular-nums text-primary">{CITATION_NOT_MEASURED_TREND_COPY.value}</span>}

@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { and, eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { and, eq, sql } from 'drizzle-orm'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   projectOverviewDtoSchema,
   projectOverviewSummaryDtoSchema,
@@ -15,17 +13,16 @@ import {
   type MentionIdentity,
   type ProjectOverviewWhatChangedDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   competitors,
-  migrate,
   projects,
   queries,
   querySnapshots,
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-import { apiRoutes } from '../src/index.js'
+import { apiRoutes, readAdvancedSignalTransitions } from '../src/index.js'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
 
 /**
@@ -40,23 +37,17 @@ const FIRST = '2026-09-01T00:00:00.000Z'
 const SECOND = '2026-09-08T00:00:00.000Z'
 const THIRD = '2026-09-15T00:00:00.000Z'
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-what-changed-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 async function readWhatChanged(project: string, query = ''): Promise<ProjectOverviewWhatChangedDto> {
   const response = await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/overview${query}` })
@@ -675,7 +666,19 @@ describe('What changed: Advanced projects', () => {
       id: query.queryId, projectId: PROJECT_ID, query: query.queryText, createdAt: FIRST,
     }))).run()
     sweep('run_1', { versionId, frozenPlan, createdAt: FIRST, nearby: NAMED_AND_CITED })
+    sweep('unfinished', { versionId, frozenPlan, createdAt: '2026-09-05T00:00:00.000Z', nearby: NOTHING_NAMED })
+    db.delete(querySnapshots).where(and(
+      eq(querySnapshots.runId, 'unfinished'), eq(querySnapshots.measurementExecutionId, 'exec-nearby'),
+      eq(querySnapshots.provider, 'openai'),
+    )).run()
+    db.update(runs).set({ status: RunStatuses.partial }).where(eq(runs.id, 'unfinished')).run()
     sweep('run_2', { versionId, frozenPlan, createdAt: SECOND, nearby: NOTHING_NAMED })
+    // Both overview reads should use the last measured pair. The newest
+    // manifest cannot be read and the intervening sweep missed an answer.
+    db.insert(runs).values({
+      id: 'damaged', projectId: PROJECT_ID, status: RunStatuses.completed, createdAt: THIRD,
+      measurementPlanVersionId: versionId, measurementManifest: sql`'{"schemaVersion":'`,
+    }).run()
 
     const expected = {
       mode: 'advanced',
@@ -694,7 +697,7 @@ describe('What changed: Advanced projects', () => {
     expect(await readWhatChanged('northstar')).toEqual(expected)
     const summary = await readSummary('northstar')
     expect(summary.whatChanged).toEqual(expected)
-    expect(summary.mentionCoverage.selection.mode).toBe('advanced')
+    expect(summary.mentionCoverage.selection).toMatchObject({ mode: 'advanced', run: { id: 'run_2' } })
     expect(summary.mentionCoverage.populations.find(row => row.queryClass === 'non-brand')).toMatchObject({
       queryCount: 1, answerCount: 2,
       mentionCoverage: { numerator: 0, denominator: 2, rate: 0 },
@@ -702,6 +705,12 @@ describe('What changed: Advanced projects', () => {
     })
     expect(summary.queryCounts).toEqual({ totalQueries: 2, citedQueries: 0, citationNotMeasuredQueries: 0 })
     expect(summary.visibilitySummary).toMatchObject({ label: 'Citation Coverage', value: '0%' })
+    // Webhooks pin the completed sweep and must see the same prior check.
+    expect(readAdvancedSignalTransitions(db, PROJECT_ID, 'run_2')).toMatchObject({
+      state: 'available', previousRunId: 'run_1',
+      mention: [{ queryId: 'q-nearby', provider: 'openai', from: 'mentioned', to: 'not-mentioned' }],
+      citation: [{ queryId: 'q-nearby', provider: 'openai', from: 'cited', to: 'not-cited' }],
+    })
   })
 
   it('counts each Property\'s gained mention and gained citation from the same transitions the change webhooks send', async () => {

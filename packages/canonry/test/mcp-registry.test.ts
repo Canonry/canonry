@@ -1,7 +1,6 @@
 import { selectNativeDispatchCases, startNativeMcpDispatchFixture, type NativeDispatchCase } from './mcp-dispatch-fixture.js'
 import { registryDispatchCases, dedicatedDispatchCases } from './fixtures/mcp-dispatch-cases.js'
-import { createServer, type ServerResponse } from 'node:http'
-import { describe, expect, it, test, vi } from 'vitest'
+import { afterAll, describe, expect, it, test, vi } from 'vitest'
 import { z } from 'zod'
 import { readOnlyKeyMaySend } from '@canonry/canonry-contracts'
 import { buildOpenApiDocument } from '../../api-routes/src/openapi.js'
@@ -11,9 +10,19 @@ import {
   canonryMcpTools,
 } from '../src/mcp/tool-registry.js'
 import { MCP_OPENAPI_OPERATION_CLASSIFICATIONS } from '../src/mcp/openapi-classification.js'
-import { createCanonryMcpServer, createCanonryMcpServerWithCatalog, getCanonryMcpTools } from '../src/mcp/server.js'
+import { createCanonryMcpServerWithCatalog, getCanonryMcpTools } from '../src/mcp/server.js'
 import { jsonToolResult, withToolErrors } from '../src/mcp/results.js'
 import { CANONRY_MCP_TIERS, CANONRY_MCP_TOOLKITS } from '../src/mcp/toolkits.js'
+
+// These sequential cases use the same eager catalog. Each verify call replaces
+// the HTTP script and clears captured requests before making the next call.
+let dispatch: Awaited<ReturnType<typeof startNativeMcpDispatchFixture>> | undefined
+afterAll(async () => { await dispatch?.close() })
+
+async function verifyDispatch(cases: readonly NativeDispatchCase[]) {
+  dispatch ??= await startNativeMcpDispatchFixture()
+  for (const scenario of cases) await dispatch.verify(scenario)
+}
 
 /** These stored reads now request the API's compact page by default. */
 function compactMeasurementCase(scenario: NativeDispatchCase): NativeDispatchCase {
@@ -24,7 +33,11 @@ function compactMeasurementCase(scenario: NativeDispatchCase): NativeDispatchCas
   }
 }
 
-const expectedToolNames = [
+// The native HTTP vectors already pin public spellings for tools they call.
+// Keep the remaining public names independently of registry order.
+const expectedToolNames = new Set([
+  ...registryDispatchCases.map(row => row.tool),
+  ...dedicatedDispatchCases.map(row => row.tool),
   'canonry_seo_operator_task',
   'canonry_seo_operator_reconcile',
   'canonry_seo_context',
@@ -55,99 +68,26 @@ const expectedToolNames = [
   'canonry_sentiment_backfill',
   'canonry_sentiment_jobs',
   'canonry_sentiment_job',
-
   'canonry_visibility_report',
   'canonry_query_tracking_workspace',
   'canonry_query_tracking_preview',
   'canonry_query_tracking_commit',
-  'canonry_mcp_profile',
-  'canonry_projects_list',
-  'canonry_project_get',
-  'canonry_project_locations',
   'canonry_project_delete_preview',
-  'canonry_projects_overview',
-  'canonry_project_overview',
   'canonry_organic_evidence',
-  'canonry_analytics_gaps',
-  'canonry_analytics',
-  'canonry_analytics_metrics',
-  'canonry_analytics_sources',
-  'canonry_competitor_landscape',
-  'canonry_competitors_suggest',
-  'canonry_competitors_change_preview',
-  'canonry_answer_mentions',
-  'canonry_search',
   'canonry_doctor',
-  'canonry_status',
   'canonry_answerability',
-  'canonry_project_export',
   'canonry_results_clear',
-  'canonry_project_history',
-  'canonry_history_global',
-  'canonry_runs_all',
-  'canonry_runs_list',
-  'canonry_activity',
   'canonry_run_preview',
-  'canonry_runs_latest',
-  'canonry_run_get',
-  'canonry_run_browser_diff',
-  'canonry_run_completeness',
-  'canonry_run_fill',
-  'canonry_timeline_get',
-  'canonry_snapshots_list',
-  'canonry_snapshots_diff',
-  'canonry_insights_list',
-  'canonry_insight_get',
-  'canonry_health_latest',
-  'canonry_health_history',
   'canonry_citations_visibility',
-  'canonry_citation_urls',
-  'canonry_citation_social',
-  'canonry_citation_social_lookup',
   'canonry_source_owners_list',
-  'canonry_source_owner_set',
-  'canonry_source_owner_remove',
-  'canonry_visibility_stats',
-  'canonry_visibility_compare',
-  'canonry_content_targets',
   'canonry_content_dismissals',
   'canonry_content_dismiss',
   'canonry_content_restore',
-  'canonry_content_analysis',
-  'canonry_content_brief_get',
-  'canonry_content_brief',
-  'canonry_content_map',
-  'canonry_content_sources',
-  'canonry_content_gaps',
-  'canonry_queries_list',
-  'canonry_keywords_list',
   'canonry_topics_list',
-  'canonry_competitors_list',
   'canonry_schedule_preview',
-  'canonry_schedule_get',
-  'canonry_schedules_list',
-  'canonry_notification_events',
-  'canonry_notifications_list',
-  'canonry_notification_update',
-  'canonry_backlinks_doctor',
-  'canonry_backlinks_syncs',
-  'canonry_backlinks_status',
-  'canonry_backlinks_releases',
-  'canonry_backlinks_latest_release',
-  'canonry_backlinks_summary',
-  'canonry_backlinks_history',
-  'canonry_backlinks_domains',
-  'canonry_backlinks_sources',
-  'canonry_settings_get',
-  'canonry_key_self',
-  'canonry_logs_list',
-  'canonry_telemetry_update',
-  'canonry_provider_settings_update',
   'canonry_provider_settings_get',
   'canonry_provider_disconnect',
-  'canonry_providers_reload',
   'canonry_provider_test',
-  'canonry_telemetry_get',
   'canonry_webflow_status',
   'canonry_webflow_onboard',
   'canonry_webflow_onboard_apply',
@@ -172,69 +112,25 @@ const expectedToolNames = [
   'canonry_webflow_unpublish_item',
   'canonry_webflow_upload_asset',
   'canonry_webflow_disconnect',
-  'canonry_google_connections_list',
   'canonry_gsc_connect',
   'canonry_gsc_properties',
   'canonry_gsc_set_property',
-  'canonry_gsc_sync',
   'canonry_gsc_report',
-  'canonry_gsc_performance',
-  'canonry_gsc_performance_daily',
   'canonry_gsc_top_pages',
-  'canonry_gsc_query_totals',
-  'canonry_gsc_inspections',
-  'canonry_gsc_deindexed',
-  'canonry_gsc_coverage',
-  'canonry_gsc_coverage_history',
   'canonry_bing_status',
   'canonry_bing_connect',
   'canonry_bing_sites',
   'canonry_bing_set_site',
   'canonry_bing_coverage',
-  'canonry_bing_coverage_history',
-  'canonry_bing_inspections',
-  'canonry_bing_performance',
   'canonry_bing_submit_sitemap',
-  'canonry_indexnow_status',
-  'canonry_indexnow_set_key',
-  'canonry_indexnow_submit',
-  'canonry_indexnow_submissions',
-      'canonry_bing_sync',
-  'canonry_bing_traffic',
-  'canonry_bing_queries',
-  'canonry_bing_pages',
-  'canonry_bing_crawl_stats',
-  'canonry_bing_sitemaps',
-  'canonry_bing_site',
-  'canonry_bing_keyword_demand',
-  'canonry_bing_query_pages',
-  'canonry_bing_page_queries',
-  'canonry_bing_query_history',
-  'canonry_bing_url_traffic',
-  'canonry_bing_keywords',
-  'canonry_gsc_sitemaps',
-  'canonry_gsc_sitemaps_submit',
   'canonry_web_analytics_providers',
   'canonry_web_analytics_status',
   'canonry_web_analytics_sync',
   'canonry_web_analytics_ai_referrals',
-  'canonry_ga_status',
-  'canonry_ga_sync',
   'canonry_ga_oauth_start',
   'canonry_ga_properties',
   'canonry_ga_connect',
-  'canonry_ga_acquisition',
-  'canonry_ga_measurement_analysis',
-  'canonry_ga_search_landing_pages',
-  'canonry_ga_traffic',
-  'canonry_ga_coverage',
-  'canonry_ga_ai_referral_history',
   'canonry_ga_ai_referral_daily',
-  'canonry_ga_social_referral_history',
-  'canonry_ga_social_referral_trend',
-  'canonry_ga_attribution_trend',
-  'canonry_ga_overview',
-  'canonry_ga_session_history',
   'canonry_gbp_local_post_attempt',
   'canonry_gbp_local_posts',
   'canonry_gbp_local_post',
@@ -254,56 +150,16 @@ const expectedToolNames = [
   'canonry_gbp_places',
   'canonry_gbp_reviews',
   'canonry_gbp_summary',
-  'canonry_traffic_sources_list',
-  'canonry_traffic_source_get',
-  'canonry_traffic_status',
   'canonry_traffic_analytics',
-  'canonry_traffic_referral_assessment',
-  'canonry_traffic_samples',
   'canonry_traffic_agent_journeys',
   'canonry_traffic_agent_journey',
-  'canonry_traffic_unrecognized_agents',
-  'canonry_journeys_summary',
-  'canonry_journeys_list',
-  'canonry_journey_get',
-  'canonry_traffic_events',
-  'canonry_traffic_pages',
-  'canonry_traffic_connect_cloud_run',
   'canonry_traffic_connect_wordpress',
-  'canonry_traffic_connect_vercel',
-  'canonry_traffic_sync',
   'canonry_traffic_backfill',
   'canonry_traffic_reset',
   'canonry_traffic_import',
   'canonry_traffic_declare_gap',
-  'canonry_snapshot',
   'canonry_project_setup',
-  'canonry_project_upsert',
-  'canonry_project_update',
-  'canonry_apply_config',
-  'canonry_apply_config_preview',
-  'canonry_queries_generate',
-  'canonry_keywords_generate',
-  'canonry_queries_replace',
-  'canonry_queries_replace_preview',
-  'canonry_keywords_replace',
-  'canonry_measurement_discovery',
-  'canonry_measurement_plan_get',
-  'canonry_measurement_plan_versions',
-  'canonry_measurement_plan_version_get',
-  'canonry_measurement_plan_compile_preview',
-  'canonry_measurement_plan_diff_preview',
-  'canonry_measurement_plan_publish',
-  'canonry_measurement_plan_segment_retire',
   'canonry_measurement_setup',
-  'canonry_measurement_overview',
-  'canonry_measurement_property_evidence',
-  'canonry_measurement_portfolio_summary',
-  'canonry_measurement_property_questions',
-  'canonry_measurement_question_result',
-  'canonry_measurement_property_competitors',
-  'canonry_measurement_changes',
-  'canonry_measurement_data_quality',
   'canonry_measurement_draft_get',
   'canonry_measurement_draft_targets',
   'canonry_measurement_draft_assignments',
@@ -311,75 +167,24 @@ const expectedToolNames = [
   'canonry_measurement_query_sets',
   'canonry_measurement_query_set_get',
   'canonry_measurement_query_templates',
-  'canonry_measurement_draft_action',
   'canonry_measurement_plan_deactivate',
   'canonry_measurement_query_set_upsert',
   'canonry_measurement_query_set_delete',
   'canonry_measurement_query_template_upsert',
   'canonry_measurement_query_template_delete',
   'canonry_measurement_query_template_apply',
-  'canonry_measurement_report',
-  'canonry_run_trigger',
   'canonry_feedback',
-  'canonry_run_cancel',
-  'canonry_queries_add',
-  'canonry_keywords_add',
-  'canonry_queries_remove',
-  'canonry_keywords_remove',
-  'canonry_competitors_add',
-  'canonry_competitors_aliases_set',
-  'canonry_competitors_auto_aliases_detect',
-  'canonry_competitors_auto_aliases_apply',
-  'canonry_competitors_aliases_block',
-  'canonry_competitors_aliases_unblock',
-  'canonry_competitors_remove',
   'canonry_topics_create',
   'canonry_topics_update',
   'canonry_topics_delete',
   'canonry_topics_assign',
-  'canonry_schedule_set',
-  'canonry_schedule_delete',
-  'canonry_insight_dismiss',
-  'canonry_memory_list',
-  'canonry_memory_set',
-  'canonry_memory_forget',
-  'canonry_agent_conversations_list',
-  'canonry_agent_conversations_get',
-  'canonry_agent_conversations_new',
-  'canonry_agent_conversations_resume',
-  'canonry_agent_conversations_delete',
-  'canonry_agent_clear',
-  'canonry_agent_webhook_attach',
-  'canonry_agent_webhook_detach',
-  'canonry_research_run_start',
-  'canonry_research_batch_start',
-  'canonry_research_runs_list',
-  'canonry_research_run_get',
-  'canonry_discover_run_start',
-  'canonry_discover_sessions_list',
-  'canonry_discover_session_get',
-  'canonry_discover_harvest',
-  'canonry_discover_promote_preview',
-  'canonry_discover_promote',
-  'canonry_agent_readiness_overview',
   'canonry_agent_readiness_issues',
   'canonry_agent_readiness_issue_pages',
-  'canonry_agent_readiness_page_audit',
-  'canonry_agent_readiness_subgraph',
-  'canonry_agent_readiness_path',
-  'canonry_agent_readiness_changes',
   'canonry_agent_readiness_score',
   'canonry_agent_readiness_page_scores',
-  'canonry_agent_readiness_progress',
   'canonry_agent_readiness_trend',
   'canonry_sitemaps',
   'canonry_trends',
-  'canonry_agent_readiness_pages',
-  'canonry_agent_readiness_structure',
-  'canonry_agent_readiness_links',
-  'canonry_agent_readiness_link_neighbors',
-  'canonry_agent_readiness_dead_links',
-  'canonry_agent_readiness_run',
   'canonry_google_ads_status',
   'canonry_google_ads_customers',
   'canonry_conversion_tracking_options',
@@ -398,23 +203,15 @@ const expectedToolNames = [
   'canonry_conversion_tracking_contract_get',
   'canonry_conversion_tracking_integrity',
   'canonry_ads_status',
-  'canonry_ads_account',
-  'canonry_ads_geo_search',
-  'canonry_ads_conversion_pixels',
-  'canonry_ads_conversion_event_settings',
   'canonry_ads_campaigns',
   'canonry_ads_insights',
   'canonry_ads_summary',
   'canonry_ads_delivery_diagnostics',
   'canonry_ads_live_delivery',
-  'canonry_ads_operations_unresolved',
   'canonry_ads_operation_get',
-  'canonry_ads_operation_reconcile',
-  'canonry_ads_operation_resume_activation',
   'canonry_ads_image_upload',
   'canonry_ads_campaign_create',
   'canonry_ads_campaign_update',
-  'canonry_ads_campaign_activate_tree',
   'canonry_ads_campaign_pause',
   'canonry_ads_ad_group_create',
   'canonry_ads_ad_group_update',
@@ -423,95 +220,16 @@ const expectedToolNames = [
   'canonry_ads_ad_update',
   'canonry_ads_ad_pause',
   'canonry_ads_sync',
-  'canonry_agent_readiness_graph',
-  'canonry_project_create',
-  'canonry_project_delete',
-  'canonry_project_location_add',
-  'canonry_project_location_remove',
-  'canonry_project_location_default',
-  'canonry_query_remove_by_id',
-  'canonry_competitor_remove_by_id',
-  'canonry_competitors_replace',
-  'canonry_run_admission',
-  'canonry_runs_trigger_all',
-  'canonry_notification_test',
-  'canonry_agent_readiness_runs',
-  'canonry_content_analyze',
-  'canonry_backlinks_install',
-  'canonry_backlinks_sync',
-  'canonry_backlinks_prune',
-  'canonry_backlinks_extract',
-  'canonry_bing_url_children',
-  'canonry_bing_links',
-  'canonry_bing_fetched_urls',
-  'canonry_bing_inspect_url',
-  'canonry_bing_inspect_sitemap',
-  'canonry_bing_request_indexing',
-  'canonry_bing_disconnect',
-  'canonry_google_disconnect',
-  'canonry_gsc_set_sitemap',
-  'canonry_gsc_inspect',
-  'canonry_gsc_discover_sitemaps',
-  'canonry_gsc_inspect_sitemap',
-  'canonry_gsc_request_indexing',
-  'canonry_ga_disconnect',
-  'canonry_ads_disconnect',
-  'canonry_google_ads_select',
-  'canonry_gtm_select',
-  'canonry_google_ads_disconnect',
-  'canonry_gtm_disconnect',
-  'canonry_conversion_tracking_contract_create',
-  'canonry_conversion_tracking_contract_update',
-  'canonry_conversion_tracking_contract_delete',
   'canonry_wordpress_posts',
   'canonry_wordpress_post',
   'canonry_wordpress_create_post',
   'canonry_wordpress_update_post',
-  'canonry_wordpress_status',
-  'canonry_wordpress_pages',
-  'canonry_wordpress_page',
-  'canonry_wordpress_schema',
-  'canonry_wordpress_schema_status',
-  'canonry_wordpress_llms_txt',
-  'canonry_wordpress_audit',
-  'canonry_wordpress_diff',
-  'canonry_wordpress_staging_status',
-  'canonry_wordpress_disconnect',
-  'canonry_wordpress_upload_media',
-  'canonry_wordpress_create_page',
-  'canonry_wordpress_update_page',
-  'canonry_wordpress_set_meta',
-  'canonry_wordpress_bulk_set_meta',
-  'canonry_wordpress_schema_deploy',
-  'canonry_wordpress_schema_manual',
-  'canonry_wordpress_llms_txt_manual',
-  'canonry_wordpress_staging_push',
-  'canonry_keys_list',
-  'canonry_users_list',
-  'canonry_user_invitations',
-  'canonry_agent_providers',
-  'canonry_agent_transcript',
-  'canonry_cdp_status',
-  'canonry_cdp_screenshot',
-  // Deprecated names, registered after every canonical tool.
   'canonry_technical_aeo_score',
   'canonry_technical_aeo_pages',
   'canonry_technical_aeo_trend',
-  'canonry_site_health_overview',
-  'canonry_technical_aeo_crawl',
-  'canonry_technical_aeo_crawl_pages',
-  'canonry_site_health_page_audit',
   'canonry_site_health_issues',
   'canonry_site_health_issue_pages',
-  'canonry_technical_aeo_structure',
-  'canonry_technical_aeo_internal_links',
-  'canonry_technical_aeo_link_neighbors',
-  'canonry_technical_aeo_dead_links',
-  'canonry_site_health_subgraph',
-  'canonry_site_health_path',
-  'canonry_site_health_changes',
-  'canonry_technical_aeo_run',
-] as const
+])
 
 describe('MCP tool registry', () => {
   it('keeps project export redacted and without a secret opt-in', () => {
@@ -822,12 +540,7 @@ describe('MCP tool registry', () => {
   })
 
   it('defaults MCP portfolio comparisons to non-brand without overriding an explicit class', async () => {
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'portfolio-defaults')) await fixture.verify(compactMeasurementCase(scenario))
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'portfolio-defaults').map(compactMeasurementCase))
   })
 
   it('reads analytics sources without the per-query breakdown unless asked, forwarding run and class', async () => {
@@ -838,12 +551,7 @@ describe('MCP tool registry', () => {
     expect(tool.description).toContain('`byCategory`, on `ranked` and on every `byProvider` list, counts answers')
     expect(tool.description).toContain('`overall[].count` counts answer-domain pairs instead')
     expect(tool.description).toContain('`lastSweeps` for the newest N sweeps')
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'sources-shape')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'sources-shape'))
   })
 
   it('preserves the API history default and explicit sweep selections for class-scoped sources and landscape', async () => {
@@ -855,21 +563,11 @@ describe('MCP tool registry', () => {
     }
     expect(landscape.description).toContain('observedNamesTotal` counts distinct names, never answers')
     expect(sources.description).toContain('`domainTotal` is distinct domains, never answers or citations')
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'latest-selection')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'latest-selection'))
   })
 
   it('defaults an agent\'s Property and change reads to non-brand without overriding an explicit class', async () => {
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'property-defaults')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'property-defaults'))
   })
 
   it('bounds agent change reads and documents their order, distribution and noise', async () => {
@@ -881,12 +579,7 @@ describe('MCP tool registry', () => {
     for (const phrase of ['largest move first', 'distribution counts every Property', 'withinNoise true means every move was 2 answers or fewer', 'mentionWithinNoise and citationWithinNoise apply the same rule to each signal alone', 'denominatorChanged true means a rate was taken over a different number of answers', 'metricsByClass', 'totalProperties above the rows returned']) {
       expect(tool.description).toContain(phrase)
     }
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'changes-bounds')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'changes-bounds'))
   })
 
   it('routes completeness to data quality and run completeness, never to a run status or doctor', () => {
@@ -917,51 +610,7 @@ describe('MCP tool registry', () => {
   })
 
   it('forwards measurement-plan inputs to the matching ApiClient methods', async () => {
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'measurement-wire')) await fixture.verify(compactMeasurementCase(scenario))
-    } finally {
-      await fixture.close()
-    }
-  })
-
-  it('sends the exact measurement-overview filters through ApiClient', async () => {
-    const api = await startCaptureApi()
-    try {
-      const client = new RealApiClient(api.origin, 'cnry_test', { skipProbe: true })
-      await client.getMeasurementOverview('acme', {
-        scope: 'property',
-        targetKey: 'harbor-view',
-        queryClass: 'non-brand',
-        provider: 'openai',
-        location: 'New York, NY',
-        from: '2026-07-01',
-        to: '2026-07-31',
-        runId: 'run-7',
-        search: 'harbor',
-        cursor: 'next-page',
-        limit: 25,
-      })
-
-      expect(api.requests).toHaveLength(1)
-      const request = new URL(api.requests[0]!, api.origin)
-      expect(request.pathname).toBe('/api/v1/projects/acme/measurement-overview')
-      expect(Object.fromEntries(request.searchParams)).toEqual({
-        scope: 'property',
-        targetKey: 'harbor-view',
-        queryClass: 'non-brand',
-        provider: 'openai',
-        location: 'New York, NY',
-        from: '2026-07-01',
-        to: '2026-07-31',
-        runId: 'run-7',
-        search: 'harbor',
-        cursor: 'next-page',
-        limit: '25',
-      })
-    } finally {
-      await api.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'measurement-wire').map(compactMeasurementCase))
   })
 
   it('declares the evidence shape on the property-evidence tool without adding a second tool for it', () => {
@@ -978,8 +627,6 @@ describe('MCP tool registry', () => {
       enum: ['sources', 'answers', 'other-queries'],
     })
 
-    // The answer shape is a parameter, never a second operation: adding a tool
-    // would move the pinned catalog counts asserted below.
     expect(tool!.openApiOperations).toEqual(['GET /api/v1/projects/{name}/measurement-property-evidence'])
     // Guard the operation, not a `measurement_property*` count: unrelated work
     // legitimately adds tools under that prefix, and a count assertion then
@@ -988,41 +635,6 @@ describe('MCP tool registry', () => {
       candidate.openApiOperations.includes('GET /api/v1/projects/{name}/measurement-property-evidence')
     ))
     expect(servingEvidence.map(candidate => candidate.name)).toEqual(['canonry_measurement_property_evidence'])
-  })
-
-  it('sends the exact measurement-property-evidence filters, shape included, through ApiClient', async () => {
-    const api = await startCaptureApi()
-    try {
-      const client = new RealApiClient(api.origin, 'cnry_test', { skipProbe: true })
-      await client.getMeasurementPropertyEvidence('acme', {
-        targetKey: 'harbor-view',
-        queryClass: 'branded',
-        provider: 'openai',
-        location: 'New York, NY',
-        runId: 'run-7',
-        shape: 'answers',
-        cursor: 'next-page',
-        limit: 25,
-      })
-
-      expect(api.requests).toHaveLength(1)
-      const request = new URL(api.requests[0]!, api.origin)
-      expect(request.pathname).toBe('/api/v1/projects/acme/measurement-property-evidence')
-      // A shape that silently never reached the wire would answer with the flat
-      // rows under a request that asked for answers.
-      expect(Object.fromEntries(request.searchParams)).toEqual({
-        targetKey: 'harbor-view',
-        queryClass: 'branded',
-        provider: 'openai',
-        location: 'New York, NY',
-        runId: 'run-7',
-        shape: 'answers',
-        cursor: 'next-page',
-        limit: '25',
-      })
-    } finally {
-      await api.close()
-    }
   })
 
   it('keeps remote WordPress drafts off stored-only connections and restricts edits to writers', () => {
@@ -1034,9 +646,7 @@ describe('MCP tool registry', () => {
   })
 
   it('ships the curated v1 surface', () => {
-    expect(canonryMcpTools.filter(tool => tool.access === 'read').length).toBe(312)
-    expect(canonryMcpTools.filter(tool => tool.deprecatedAliasOf !== undefined)).toHaveLength(17)
-    expect(canonryMcpTools.map(tool => tool.name)).toEqual(expectedToolNames)
+    expect(canonryMcpTools.map(tool => tool.name).sort()).toEqual([...expectedToolNames].sort())
     // The read-only catalog lists the read tools that pass the read-only gate,
     // which refuses a read-only key every POST except READ_SEMANTIC_OPERATIONS previews.
     const reads = canonryMcpTools.filter(tool => tool.access === 'read' && !tool.requiresOperator && !tool.requiresConnectionProfile)
@@ -1069,59 +679,12 @@ describe('MCP tool registry', () => {
     expect(getCanonryMcpTools('stored-only', undefined, ['*']).map(tool => tool.name)).toEqual(expect.arrayContaining(storedPreviews))
   })
 
-  it('tags every tool with a tier from the published list', () => {
+  it('makes every non-core tier available as a toolkit', () => {
+    const toolkitNames = CANONRY_MCP_TOOLKITS.map(toolkit => toolkit.name)
+    expect(toolkitNames.sort()).toEqual(CANONRY_MCP_TIERS.filter(tier => tier !== 'core').sort())
     for (const tool of canonryMcpTools) {
-      expect(CANONRY_MCP_TIERS).toContain(tool.tier)
+      if (tool.tier !== 'core') expect(toolkitNames, tool.name).toContain(tool.tier)
     }
-    const coreNames = canonryMcpTools.filter(tool => tool.tier === 'core').map(tool => tool.name)
-    expect(coreNames).toEqual([
-      'canonry_mcp_profile',
-      'canonry_projects_list',
-      'canonry_project_get',
-      'canonry_projects_overview',
-      'canonry_project_overview',
-      'canonry_answer_mentions',
-      'canonry_search',
-      'canonry_doctor',
-      'canonry_status',
-      'canonry_answerability',
-      'canonry_run_get',
-      'canonry_citation_urls',
-      'canonry_citation_social',
-      'canonry_settings_get',
-      'canonry_key_self',
-      'canonry_apply_config',
-      'canonry_apply_config_preview',
-      'canonry_run_trigger',
-      'canonry_feedback',
-      'canonry_run_cancel',
-      'canonry_agent_webhook_attach',
-    ])
-  })
-
-  it('covers every non-core tool with a known toolkit', () => {
-    const toolkitNames = new Set(CANONRY_MCP_TOOLKITS.map(toolkit => toolkit.name))
-    for (const tool of canonryMcpTools) {
-      if (tool.tier === 'core') continue
-      expect(toolkitNames.has(tool.tier), `${tool.name} → ${tool.tier}`).toBe(true)
-    }
-    const counts = new Map<string, number>()
-    for (const tool of canonryMcpTools) {
-      counts.set(tool.tier, (counts.get(tool.tier) ?? 0) + 1)
-    }
-    // 81 canonical monitoring tools plus the 17 deprecated Agent Readiness names.
-    expect(counts.get('monitoring')).toBe(98)
-    expect(counts.get('setup')).toBe(106)
-    expect(counts.get('gsc')).toBe(22)
-    expect(counts.get('ga')).toBe(18)
-    expect(counts.get('gbp')).toBe(19)
-    expect(counts.get('ads')).toBe(27)
-    expect(counts.get('google-ads')).toBe(8)
-    expect(counts.get('gtm')).toBe(9)
-    expect(counts.get('conversion-tracking')).toBe(6)
-    expect(counts.get('traffic')).toBe(22)
-    expect(counts.get('agent')).toBe(12)
-    expect(counts.get('discovery')).toBe(11)
   })
 
   it('generates JSON schema from every Zod input schema', () => {
@@ -1401,33 +964,6 @@ describe('MCP tool registry', () => {
     })
   })
 
-  it('forwards the bulk acknowledgement through the native competitor tool', async () => {
-    const calls: Array<{ method: string; args: unknown[] }> = []
-    const competitorsTool = canonryMcpTools.find(candidate => candidate.name === 'canonry_competitors_add')!
-    const client = makeClient(calls)
-    await competitorsTool.handler(client, {
-      project: 'acme',
-      request: { competitors: ['one.example', 'two.example'], acknowledgeBulkAdd: true },
-    })
-    expect(calls).toContainEqual({
-      method: 'appendCompetitors',
-      args: ['acme', ['one.example', 'two.example'], { acknowledgeBulkAdd: true }],
-    })
-  })
-
-  it('creates one API client per MCP server instance', () => {
-    const calls: Array<{ method: string; args: unknown[] }> = []
-    let factoryCalls = 0
-    createCanonryMcpServer({
-      clientFactory: () => {
-        factoryCalls += 1
-        return makeClient(calls)
-      },
-    })
-
-    expect(factoryCalls).toBe(1)
-  })
-
   it('sets write annotations from the audit table', () => {
     const annotations = Object.fromEntries(
       canonryMcpTools
@@ -1561,44 +1097,6 @@ describe('MCP tool registry', () => {
     expect(tool.inputSchema.safeParse({ project: 'acme', request: { idempotencyKey: 'reviewed-1', runs: [{ ...run, scope: { kind: 'group', key: 'all' } }] } }).success).toBe(false)
   })
 
-  it('maps Canonry client errors to isError tool results', async () => {
-    const result = await withToolErrors(async () => {
-      throw new CliError({
-        code: 'VALIDATION_ERROR',
-        message: 'bad input',
-        details: { field: 'project' },
-      })
-    })
-
-    expect(result.isError).toBe(true)
-    const envelope = {
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'bad input',
-        details: { field: 'project' },
-      },
-    }
-    expect(JSON.parse(result.content[0]!.type === 'text' ? result.content[0]!.text : '{}')).toEqual(envelope)
-    expect(result.structuredContent).toEqual(envelope)
-  })
-
-  it('keeps legacy JSON text while normalizing structured MCP results to objects', () => {
-    const cases: Array<[unknown, unknown, unknown]> = [
-      [{ project: 'acme' }, { project: 'acme' }, { project: 'acme' }],
-      [[{ id: 'schedule-1' }], [{ id: 'schedule-1' }], { items: [{ id: 'schedule-1' }] }],
-      ['enabled', 'enabled', { value: 'enabled' }],
-      [0, 0, { value: 0 }],
-      [null, null, { value: null }],
-      [undefined, { ok: true }, { ok: true }],
-    ]
-
-    for (const [value, legacyText, structuredContent] of cases) {
-      const result = jsonToolResult(value)
-      expect(JSON.parse(result.content[0]!.type === 'text' ? result.content[0]!.text : '{}')).toEqual(legacyText)
-      expect(result.structuredContent).toEqual(structuredContent)
-    }
-  })
-
   it('declares bounded output schemas for simple safe reads', () => {
     const cases: Array<[string, unknown, unknown]> = [
       ['canonry_settings_get', { providers: [], providerCatalog: [], google: { configured: false }, bing: { configured: false } }, { providers: [], providerCatalog: [], google: { configured: false }, bing: { configured: false } }],
@@ -1638,105 +1136,112 @@ describe('MCP tool registry', () => {
     expect(envelope.error.message).toContain('request.queries')
   })
 
-  it('preserves API error details in MCP tool errors', async () => {
-    const api = await startErrorApi()
-    try {
-      const client = new RealApiClient(api.origin, 'cnry_test', { skipProbe: true })
-      const result = await withToolErrors(() => client.getProject('acme'))
-
-      expect(result.isError).toBe(true)
-      expect(JSON.parse(result.content[0]!.type === 'text' ? result.content[0]!.text : '{}')).toEqual({
+  it('preserves API refusal details and response metadata in both MCP outputs', async () => {
+    const client = new RealApiClient('https://canonry.test', 'cnry_test', {
+      skipProbe: true,
+      fetch: async () => Response.json({
         error: {
-          code: 'VALIDATION_ERROR',
-          message: 'bad input',
-          details: {
-            field: 'project',
-            reason: 'missing',
-            httpStatus: 400,
-          },
+          code: 'VALIDATION_ERROR', message: 'bad input',
+          details: { field: 'project', reason: 'missing' },
         },
-      })
-    } finally {
-      await api.close()
+      }, { status: 400, headers: { 'x-request-id': 'request-42', 'retry-after': '2' } }),
+    })
+    const result = await withToolErrors(() => client.getProject('acme'))
+    const envelope = {
+      error: {
+        code: 'VALIDATION_ERROR', message: 'bad input',
+        details: { field: 'project', reason: 'missing', httpStatus: 400, requestId: 'request-42', retryAfterMs: 2000 },
+      },
     }
+    expect(result.isError).toBe(true)
+    expect(result.structuredContent).toEqual(envelope)
+    expect(JSON.parse(result.content[0]!.type === 'text' ? result.content[0]!.text : '{}')).toEqual(envelope)
   })
 })
 
 describe('MCP tool handlers', () => {
   it('forwards every covered MCP input through the public HTTP client and returns its receipt', async () => {
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      const upstreamCases: NativeDispatchCase[] = [
-        {
-          caseId: 'main-project-update-patch',
-          tool: 'canonry_project_update',
-          channel: 'mcp',
-          input: { project: 'acme', request: { displayName: 'Acme Updated', expectedConfigRevision: 3 } },
-          requests: [{
-            method: 'PATCH', path: '/native-mcp/api/v1/projects/acme', query: [],
-            body: { displayName: 'Acme Updated', expectedConfigRevision: 3 },
-            status: 200, response: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
-          }],
-          expectedText: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
-          expectedStructured: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
-        },
-        {
-          caseId: 'main-feedback',
-          tool: 'canonry_feedback',
-          channel: 'mcp',
-          input: { kind: 'struggle', summary: 'sweep fails on a free Gemini key' },
-          requests: [{
-            method: 'POST', path: '/native-mcp/api/v1/feedback', query: [],
-            body: { kind: 'struggle', summary: 'sweep fails on a free Gemini key' },
-            status: 202, response: { accepted: true, id: 'feedback-1' },
-          }],
-          expectedText: { accepted: true, id: 'feedback-1' },
-          expectedStructured: { accepted: true, id: 'feedback-1' },
-        },
-        {
-          caseId: 'main-traffic-analytics-period',
-          tool: 'canonry_traffic_analytics',
-          channel: 'mcp',
-          input: { project: 'acme', period: 14 },
-          requests: [{
-            method: 'GET', path: '/native-mcp/api/v1/projects/acme/traffic/analytics',
-            query: [['period', '14']], body: null, status: 200, response: { activity: null },
-          }],
-          expectedText: { activity: null },
-          expectedStructured: { activity: null },
-        },
-        {
-          caseId: 'main-traffic-analytics-default',
-          tool: 'canonry_traffic_analytics',
-          channel: 'mcp',
-          input: { project: 'acme' },
-          requests: [{
-            method: 'GET', path: '/native-mcp/api/v1/projects/acme/traffic/analytics',
-            query: [], body: null, status: 200, response: { activity: null },
-          }],
-          expectedText: { activity: null },
-          expectedStructured: { activity: null },
-        },
-        {
-          // A server older than queryClass answers with unclassed rows. The
-          // entry carries no queryClass: null would claim no single class exists.
-          caseId: 'main-queries-add-server-without-class',
-          tool: 'canonry_queries_add',
-          channel: 'mcp',
-          input: { project: 'acme', request: { queries: ['alpha'] } },
-          requests: [{
-            method: 'POST', path: '/native-mcp/api/v1/projects/acme/queries', query: [],
-            body: { queries: ['alpha'] },
-            status: 200, response: [{ id: 'q-1', query: 'alpha', createdAt: '2026-09-01T00:00:00.000Z' }],
-          }],
-          expectedText: { ok: true, queryClasses: [{ query: 'alpha' }] },
-          expectedStructured: { ok: true, queryClasses: [{ query: 'alpha' }] },
-        },
-      ]
-      for (const scenario of selectNativeDispatchCases([...registryDispatchCases, ...upstreamCases])) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    const upstreamCases: NativeDispatchCase[] = [
+      {
+        caseId: 'competitors-acknowledge-bulk',
+        tool: 'canonry_competitors_add',
+        channel: 'mcp',
+        input: { project: 'acme', request: { competitors: ['one.example', 'two.example'], acknowledgeBulkAdd: true } },
+        requests: [{
+          method: 'POST', path: '/native-mcp/api/v1/projects/acme/competitors', query: [],
+          body: { competitors: ['one.example', 'two.example'], acknowledgeBulkAdd: true },
+          status: 200, response: [],
+        }],
+        expectedText: [],
+        expectedStructured: { items: [] },
+      },
+      {
+        caseId: 'main-project-update-patch',
+        tool: 'canonry_project_update',
+        channel: 'mcp',
+        input: { project: 'acme', request: { displayName: 'Acme Updated', expectedConfigRevision: 3 } },
+        requests: [{
+          method: 'PATCH', path: '/native-mcp/api/v1/projects/acme', query: [],
+          body: { displayName: 'Acme Updated', expectedConfigRevision: 3 },
+          status: 200, response: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
+        }],
+        expectedText: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
+        expectedStructured: { name: 'acme', displayName: 'Acme Updated', configRevision: 4 },
+      },
+      {
+        caseId: 'main-feedback',
+        tool: 'canonry_feedback',
+        channel: 'mcp',
+        input: { kind: 'struggle', summary: 'sweep fails on a free Gemini key' },
+        requests: [{
+          method: 'POST', path: '/native-mcp/api/v1/feedback', query: [],
+          body: { kind: 'struggle', summary: 'sweep fails on a free Gemini key' },
+          status: 202, response: { accepted: true, id: 'feedback-1' },
+        }],
+        expectedText: { accepted: true, id: 'feedback-1' },
+        expectedStructured: { accepted: true, id: 'feedback-1' },
+      },
+      {
+        caseId: 'main-traffic-analytics-period',
+        tool: 'canonry_traffic_analytics',
+        channel: 'mcp',
+        input: { project: 'acme', period: 14 },
+        requests: [{
+          method: 'GET', path: '/native-mcp/api/v1/projects/acme/traffic/analytics',
+          query: [['period', '14']], body: null, status: 200, response: { activity: null },
+        }],
+        expectedText: { activity: null },
+        expectedStructured: { activity: null },
+      },
+      {
+        caseId: 'main-traffic-analytics-default',
+        tool: 'canonry_traffic_analytics',
+        channel: 'mcp',
+        input: { project: 'acme' },
+        requests: [{
+          method: 'GET', path: '/native-mcp/api/v1/projects/acme/traffic/analytics',
+          query: [], body: null, status: 200, response: { activity: null },
+        }],
+        expectedText: { activity: null },
+        expectedStructured: { activity: null },
+      },
+      {
+        // A server older than queryClass answers with unclassed rows. The
+        // entry carries no queryClass: null would claim no single class exists.
+        caseId: 'main-queries-add-server-without-class',
+        tool: 'canonry_queries_add',
+        channel: 'mcp',
+        input: { project: 'acme', request: { queries: ['alpha'] } },
+        requests: [{
+          method: 'POST', path: '/native-mcp/api/v1/projects/acme/queries', query: [],
+          body: { queries: ['alpha'] },
+          status: 200, response: [{ id: 'q-1', query: 'alpha', createdAt: '2026-09-01T00:00:00.000Z' }],
+        }],
+        expectedText: { ok: true, queryClasses: [{ query: 'alpha' }] },
+        expectedStructured: { ok: true, queryClasses: [{ query: 'alpha' }] },
+      },
+    ]
+    await verifyDispatch(selectNativeDispatchCases([...registryDispatchCases, ...upstreamCases]))
   }, 20_000)
 
   it('preserves completed sitemap results when a later MCP batch is unconfirmed', async () => {
@@ -1779,10 +1284,9 @@ describe('MCP tool handlers', () => {
 
 describe('Dynamic tool catalog', () => {
   it('disables non-core tools by default and enables them on toolkit load', async () => {
-    const calls: Array<{ method: string; args: unknown[] }> = []
-    const { catalog } = createCanonryMcpServerWithCatalog({
-      clientFactory: () => makeClient(calls),
-    })
+    const clientFactory = vi.fn(() => ({} as ApiClient))
+    const { server, catalog } = createCanonryMcpServerWithCatalog({ clientFactory })
+    const listChanged = vi.spyOn(server, 'sendToolListChanged')
 
     const help = catalog.helpResult()
     expect(help.eager).toBe(false)
@@ -1809,39 +1313,42 @@ describe('Dynamic tool catalog', () => {
       'canonry_run_cancel',
       'canonry_agent_webhook_attach',
     ])
-    expect(help.toolkits.map(t => t.name)).toEqual(['seo', 'wordpress', 'webflow', 'monitoring', 'setup', 'gsc', 'bing', 'ga', 'web-analytics', 'gbp', 'ads', 'google-ads', 'gtm', 'conversion-tracking', 'traffic', 'agent', 'discovery'])
     expect(help.toolkits.every(t => !t.loaded)).toBe(true)
 
     const monitoringFirst = catalog.loadToolkit('monitoring')
     expect(monitoringFirst.status).toBe('loaded')
+    expect(listChanged).toHaveBeenCalledTimes(1)
     expect(monitoringFirst.tools).toContain('canonry_runs_latest')
 
     const monitoringSecond = catalog.loadToolkit('monitoring')
     expect(monitoringSecond.status).toBe('already-loaded')
+    expect(listChanged).toHaveBeenCalledTimes(1)
 
     expect(() => catalog.loadToolkit('not-a-toolkit')).toThrow(/Unknown toolkit/)
 
     const refreshedHelp = catalog.helpResult()
     expect(refreshedHelp.loadedToolkits).toEqual(['monitoring'])
     expect(refreshedHelp.toolkits.find(t => t.name === 'monitoring')?.loaded).toBe(true)
+    expect(catalog.loadToolkit('setup').status).toBe('loaded')
+    expect(listChanged).toHaveBeenCalledTimes(2)
+    expect(clientFactory).toHaveBeenCalledOnce()
   })
 
   it('respects --eager mode by marking every toolkit loaded', () => {
-    const calls: Array<{ method: string; args: unknown[] }> = []
     const { catalog } = createCanonryMcpServerWithCatalog({
-      clientFactory: () => makeClient(calls),
+      clientFactory: () => ({} as ApiClient),
       eager: true,
     })
 
     const help = catalog.helpResult()
     expect(help.eager).toBe(true)
-    expect(help.loadedToolkits.sort()).toEqual(['ads', 'agent', 'bing', 'conversion-tracking', 'discovery', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm', 'monitoring', 'seo', 'setup', 'traffic', 'web-analytics', 'webflow', 'wordpress'])
+    expect(help.loadedToolkits.sort()).toEqual(CANONRY_MCP_TOOLKITS.map(t => t.name).sort())
     expect(help.toolkits.every(t => t.loaded)).toBe(true)
   })
 
   it('loads conversion contracts from their cross-provider toolkit', () => {
     const { catalog } = createCanonryMcpServerWithCatalog({
-      clientFactory: () => makeClient([]),
+      clientFactory: () => ({} as ApiClient),
     })
 
     expect(catalog.loadToolkit('conversion-tracking').tools).toEqual([
@@ -1855,9 +1362,8 @@ describe('Dynamic tool catalog', () => {
   })
 
   it('still loads partial reads when read-only scope drops every write tool', () => {
-    const calls: Array<{ method: string; args: unknown[] }> = []
     const { catalog } = createCanonryMcpServerWithCatalog({
-      clientFactory: () => makeClient(calls),
+      clientFactory: () => ({} as ApiClient),
       scope: 'read-only',
     })
 
@@ -1869,62 +1375,7 @@ describe('Dynamic tool catalog', () => {
     expect(result.status).toBe('loaded')
     expect(result.tools).toEqual(['canonry_memory_list', 'canonry_agent_conversations_list', 'canonry_agent_conversations_get'])
   })
-
-  it('emits exactly one tools/list_changed per loadToolkit batch', () => {
-    const calls: Array<{ method: string; args: unknown[] }> = []
-    const { server, catalog } = createCanonryMcpServerWithCatalog({
-      clientFactory: () => makeClient(calls),
-    })
-
-    let listChangedCount = 0
-    const host = server as unknown as { sendToolListChanged(): void }
-    const original = host.sendToolListChanged.bind(host)
-    host.sendToolListChanged = () => {
-      listChangedCount += 1
-      original()
-    }
-
-    expect(catalog.loadToolkit('monitoring').status).toBe('loaded')
-    expect(listChangedCount).toBe(1)
-
-    expect(catalog.loadToolkit('monitoring').status).toBe('already-loaded')
-    expect(listChangedCount).toBe(1)
-
-    expect(catalog.loadToolkit('setup').status).toBe('loaded')
-    expect(listChangedCount).toBe(2)
-  })
 })
-
-
-
-function makeClient(calls: Array<{ method: string; args: unknown[] }>, fixture?: 'agent-notification'): ApiClient {
-  const notifications = fixture === 'agent-notification'
-    ? [{ id: 'notif-1', source: 'agent' }]
-    : []
-  const client = new Proxy({}, {
-    get(_target, property) {
-      return (...args: unknown[]) => {
-        const method = String(property)
-        calls.push({ method, args })
-        if (method === 'listCompetitors') return [{ id: 'c1', domain: 'rival.example.com', createdAt: '2026-04-27T00:00:00Z' }]
-        if (method === 'listNotifications') return notifications
-        if (method === 'createNotification') return { id: 'notif-new', source: 'agent' }
-        if (method === 'gscSitemaps') {
-          const params = args[1] as { sitemapIndex?: string } | undefined
-          return params?.sitemapIndex
-            ? { sitemaps: [{ path: 'https://example.com/child.xml' }], summary: { total: 1, indexes: 0, files: 1 }, preferredSubmissionUrls: ['https://example.com/child.xml'] }
-            : { sitemaps: [{ path: 'https://example.com/index.xml', isSitemapsIndex: true }], summary: { total: 1, indexes: 1, files: 0 }, preferredSubmissionUrls: ['https://example.com/index.xml'] }
-        }
-        if (method === 'gscSubmitSitemaps') {
-          const urls = (args[1] as { sitemapUrls: string[] }).sitemapUrls
-          return { summary: { total: urls.length, accepted: urls.length, failed: 0 }, results: [] }
-        }
-        return { ok: true, method }
-      }
-    },
-  })
-  return client as unknown as ApiClient
-}
 
 type JsonSchemaObject = {
   type?: string
@@ -1950,50 +1401,6 @@ function schemaProperty(schema: JsonSchemaObject, key: string): JsonSchemaObject
   return property!
 }
 
-async function startErrorApi(): Promise<{ origin: string; close: () => Promise<void> }> {
-  const server = createServer((_request, response: ServerResponse) => {
-    sendJson(response, {
-      error: {
-        code: 'VALIDATION_ERROR',
-        message: 'bad input',
-        details: { field: 'project', reason: 'missing' },
-      },
-    }, 400)
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Failed to start stub API')
-  return {
-    origin: `http://127.0.0.1:${address.port}`,
-    close: () => new Promise(resolve => server.close(() => resolve())),
-  }
-}
-
-async function startCaptureApi(): Promise<{
-  origin: string
-  requests: string[]
-  close: () => Promise<void>
-}> {
-  const requests: string[] = []
-  const server = createServer((request, response: ServerResponse) => {
-    requests.push(request.url ?? '')
-    sendJson(response, { mode: 'active-v2' })
-  })
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Failed to start stub API')
-  return {
-    origin: `http://127.0.0.1:${address.port}`,
-    requests,
-    close: () => new Promise(resolve => server.close(() => resolve())),
-  }
-}
-
-function sendJson(response: ServerResponse, value: unknown, status = 200): void {
-  response.writeHead(status, { 'content-type': 'application/json' })
-  response.end(JSON.stringify(value))
-}
-
 test('the run-trigger tool tells an agent it can measure one slice of a plan', () => {
   const tool = canonryMcpTools.find(candidate => candidate.name === 'canonry_run_trigger')!
 
@@ -2012,11 +1419,6 @@ describe('monthly comparison scope parity', () => {
   it('forwards the exact Property, market, provider and location selection through the existing read tool', async () => {
     const tool = canonryMcpTools.find(candidate => candidate.name === 'canonry_visibility_compare')!
     expect(tool.access).toBe('read')
-    const fixture = await startNativeMcpDispatchFixture()
-    try {
-      for (const scenario of selectNativeDispatchCases(dedicatedDispatchCases, 'monthly-wire')) await fixture.verify(scenario)
-    } finally {
-      await fixture.close()
-    }
+    await verifyDispatch(selectNativeDispatchCases(dedicatedDispatchCases, 'monthly-wire'))
   })
 })

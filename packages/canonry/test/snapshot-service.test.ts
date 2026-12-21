@@ -218,10 +218,17 @@ describe('SnapshotService', () => {
     { selection: { providers: ['gemini'], providerMode: 'api' }, expected: ['gemini'] },
   ])('limits answers and analysis to $expected for $selection', async ({ selection, expected }) => {
     const registry = new ProviderRegistry()
+    // The same source can be a third-party citation from Gemini and an
+    // engine link from ChatGPT. Keep its raw evidence for both.
+    const domain = selection.providerMode === 'all' ? 'chatgpt.com' : 'acme.example.com'
     const adapters = ['openai', 'gemini', 'cdp:chatgpt'].map(name => {
       const adapter = makeAdapter({
         name, displayName: name,
-        executeResult: makeRawQueryResult(name, { answerText: 'Acme Corp makes widgets.', citedDomains: ['acme.example.com'] }),
+        executeResult: makeRawQueryResult(name, {
+          answerText: 'Acme Corp makes widgets.',
+          citedDomains: domain === 'chatgpt.com' ? [] : [domain],
+          groundingSources: [{ uri: `https://${domain}/share/abc`, title: 'Widgets' }],
+        }),
         generatedText: [JSON.stringify({ industry: 'Widgets' }), JSON.stringify({ assessments: [] })],
       })
       if (name === 'cdp:chatgpt') adapter.mode = 'browser'
@@ -231,10 +238,13 @@ describe('SnapshotService', () => {
       return adapter
     })
     const report = await new SnapshotService(registry).createReport(snapshotRequestSchema.parse({
-      companyName: 'Acme Corp', domain: 'acme.example.com', queries: ['best widgets'], ...selection,
+      companyName: 'Acme Corp', domain, queries: ['best widgets'], ...selection,
     }))
     expect(report.queryResults[0]?.providerResults.map(result => result.provider)).toEqual(expected)
-    expect(report.summary).toMatchObject({ totalProviders: expected.length, totalComparisons: expected.length, mentionCount: expected.length, citationCount: expected.length })
+    expect(report.summary).toMatchObject({ totalProviders: expected.length, totalComparisons: expected.length, mentionCount: expected.length, citationCount: domain === 'chatgpt.com' ? 1 : expected.length })
+    if (domain === 'chatgpt.com') {
+      expect(report.queryResults[0]?.providerResults.filter(result => result.cited).map(result => result.provider)).toEqual(['gemini'])
+    }
     const analysisName = expected.find(name => name !== 'cdp:chatgpt')
     for (const adapter of adapters) {
       expect(adapter.executeTrackedQuery).toHaveBeenCalledTimes(expected.includes(adapter.name) ? 1 : 0)

@@ -1,14 +1,13 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { HealthSnapshotDto } from '@canonry/canonry-contracts'
 
 const mockGetHealth = vi.fn()
 const mockGetHealthHistory = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getHealth: mockGetHealth,
-    getHealthHistory: mockGetHealthHistory,
-  }),
+mockApiClient(() => ({
+  getHealth: mockGetHealth,
+  getHealthHistory: mockGetHealthHistory,
 }))
 
 /** Capture `process.stdout.write` (the jsonl path) rather than console.log. */

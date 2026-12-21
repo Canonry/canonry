@@ -1,116 +1,76 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
+import { captureCommandDatabases } from './helpers/command-databases.js'
+import { describe, it, beforeAll, afterAll, expect, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds, refreshKinds } from '@canonry/canonry-contracts'
-import { createClient, migrate, apiKeys, queries, querySnapshots, runs } from '@canonry/canonry-db'
-import { createServer } from '../src/server.js'
-import { ApiClient } from '../src/client.js'
+import { type DatabaseClient, auditLog, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { startServer } from './helpers/cli-server.js'
+import type { ApiClient } from '../src/client.js'
 import { loadConfig } from '../src/config.js'
 import { invokeCli, parseJsonOutput } from './cli-test-utils.js'
 
+beforeAll(() => { vi.stubEnv('CI', '1') })
+afterAll(() => { vi.unstubAllEnvs() })
+
+function seedProject(client: ApiClient) {
+  return client.putProject('test-proj', {
+    displayName: 'Test', canonicalDomain: 'example.com', country: 'US', language: 'en',
+  })
+}
+
 describe('operator CLI contract', () => {
   let tmpDir: string
-  let origConfigDir: string | undefined
-  let origTelemetryDisabled: string | undefined
-  let origCi: string | undefined
   let client: ApiClient
-  let db: ReturnType<typeof createClient>
-  let close: () => Promise<void>
+  let db: DatabaseClient
+  let projectId: string
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-cli-operator-contract-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    origTelemetryDisabled = process.env.CANONRY_TELEMETRY_DISABLED
-    origCi = process.env.CI
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-    process.env.CANONRY_TELEMETRY_DISABLED = '1'
-    process.env.CI = '1'
+  startServer(async context => {
+    client = context.client
+    db = context.db
+    tmpDir = context.dir
+    projectId = (await seedProject(client)).id
+  }, { providers: {} })
 
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-
-    db = createClient(dbPath)
-    migrate(db)
-
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash: hashed,
-      keyPrefix: apiKeyPlain.slice(0, 8),
-      createdAt: new Date().toISOString(),
-    }).run()
-
-    const config = {
-      apiUrl: 'http://localhost:0',
-      database: dbPath,
-      apiKey: apiKeyPlain,
-      providers: {},
+  it('identifies the command requiring a missing project in JSON', async () => {
+    for (const command of ['status', 'history', 'analytics', 'sources']) {
+      const result = await invokeCli([command, '--format', 'json'])
+      expect(result.exitCode, command).toBe(1)
+      expect(result.stdout, command).toBe('')
+      const parsed = JSON.parse(result.stderr) as { error: { details: { usage?: string } } }
+      expect(parsed.error).toMatchObject({
+        code: 'CLI_USAGE_ERROR', message: 'project name is required', details: { command },
+      })
+      if (command === 'status') {
+        expect(parsed.error.details.usage).toBe('canonry status <project>|--all [--problems] [--format json|jsonl]')
+      }
     }
-
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    const app = await createServer({
-      config: config as Parameters<typeof createServer>[0]['config'],
-      db,
-      logger: false,
-    })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    const serverUrl = `http://127.0.0.1:${port}`
-
-    config.apiUrl = serverUrl
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    close = () => app.close()
-    client = new ApiClient(serverUrl, apiKeyPlain)
-
-    await client.putProject('test-proj', {
-      displayName: 'Test',
-      canonicalDomain: 'example.com',
-      country: 'US',
-      language: 'en',
-    })
   })
 
-  afterEach(async () => {
-    await close()
-    if (origConfigDir === undefined) {
-      delete process.env.CANONRY_CONFIG_DIR
-    } else {
-      process.env.CANONRY_CONFIG_DIR = origConfigDir
+  it('exposes a single location write in project history, filtered history and export', async () => {
+    await client.addLocation('test-proj', { label: 'nyc', city: 'New York', region: 'NY', country: 'US' })
+    const read = async (args: string[]) => {
+      const result = await invokeCli([...args, '--format', 'json'])
+      expect(result.exitCode, args.join(' ')).toBeUndefined()
+      expect(result.stderr).toBe('')
+      return JSON.parse(result.stdout) as unknown
     }
-    if (origTelemetryDisabled === undefined) {
-      delete process.env.CANONRY_TELEMETRY_DISABLED
-    } else {
-      process.env.CANONRY_TELEMETRY_DISABLED = origTelemetryDisabled
-    }
-    if (origCi === undefined) {
-      delete process.env.CI
-    } else {
-      process.env.CI = origCi
-    }
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
-
-  it('prints a JSON usage error for status with missing project', async () => {
-    const result = await invokeCli(['status', '--format', 'json'])
-
-    expect(result.exitCode).toBe(1)
-    expect(result.stdout).toBe('')
-    const parsed = JSON.parse(result.stderr) as {
-      error: { code: string; message: string; details: { command: string; usage: string } }
-    }
-    expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(parsed.error.message).toBe('project name is required')
-    expect(parsed.error.details.command).toBe('status')
-    expect(parsed.error.details.usage).toBe('canonry status <project>|--all [--problems] [--format json|jsonl]')
+    const project = await read(['history', 'test-proj']) as Array<{ action: string; createdAt: string }>
+    const locations = project.filter(entry => entry.action === 'location.added')
+    expect(locations).toHaveLength(1)
+    // An older match and a newer unrelated action make both flags observable.
+    const at = Date.parse(locations[0]!.createdAt)
+    db.insert(auditLog).values([
+      { id: 'older', projectId, actor: 'system', action: 'location.added', entityType: 'location', createdAt: new Date(at - 1000).toISOString() },
+      { id: 'newer', projectId, actor: 'system', action: 'location.removed', entityType: 'location', createdAt: new Date(at + 1000).toISOString() },
+    ]).run()
+    const filtered = await read(['history', '--all', '--action', 'location.added', '--limit', '1'])
+    expect(filtered).toMatchObject([{ action: 'location.added', createdAt: locations[0]!.createdAt }])
+    expect(await read(['export', 'test-proj'])).toMatchObject({
+      metadata: { name: 'test-proj' },
+      spec: { canonicalDomain: 'example.com', locations: [{ label: 'nyc' }] },
+    })
   })
 
   it('prints project status to stdout in JSON mode', async () => {
@@ -126,14 +86,7 @@ describe('operator CLI contract', () => {
     expect(parsed.runs).toBeInstanceOf(Array)
   })
 
-  it.each([
-    { label: 'combined legacy and multiple exclusions', flags: ['--exclude-kind', 'bing-inspect', '--exclude-kinds', 'traffic-sync'] },
-    { label: 'multiple exclusions', flags: ['--exclude-kinds', 'bing-inspect,traffic-sync'] },
-  ])('lists five meaningful activity runs through the CLI with $label', async ({ flags }) => {
-    await client.putProject('demo', {
-      displayName: 'Demo', canonicalDomain: 'demo.example.com', country: 'US', language: 'en',
-    })
-    const project = await client.getProject('demo')
+  it('filters before limiting with combined legacy or comma-separated exclusions', async () => {
     const kinds = [
       ...Array.from({ length: 6 }, () => RunKinds['traffic-sync']),
       RunKinds['bing-inspect'], RunKinds['bing-inspect'],
@@ -142,85 +95,37 @@ describe('operator CLI contract', () => {
     ]
     const ids = kinds.map(() => crypto.randomUUID())
     db.insert(runs).values(kinds.map((kind, index) => ({
-      id: ids[index]!, projectId: project.id, kind,
+      id: ids[index]!, projectId, kind,
       status: kind === RunKinds['answer-visibility'] ? RunStatuses.failed : RunStatuses.completed,
       trigger: kind === RunKinds['traffic-sync'] ? RunTriggers.scheduled : RunTriggers.manual,
       createdAt: `2026-10-07T21:${String(59 - index).padStart(2, '0')}:00.000Z`,
     }))).run()
 
-    const result = await invokeCli(['runs', 'demo', ...flags, '--limit', '5', '--format', 'json'])
+    for (const flags of [
+      ['--exclude-kind', 'bing-inspect', '--exclude-kinds', 'traffic-sync'],
+      ['--exclude-kinds', 'bing-inspect,traffic-sync'],
+    ]) {
+      const result = await invokeCli(['runs', 'test-proj', ...flags, '--limit', '5', '--format', 'json'])
 
-    expect(result.exitCode).toBe(undefined)
-    expect(result.stderr).toBe('')
-    const parsed = JSON.parse(result.stdout) as Array<{ id: string; kind: string; status: string }>
-    expect(parsed.map(run => run.id)).toEqual(ids.slice(8, 13).reverse())
-    expect(parsed.map(run => run.kind)).toEqual([
-      RunKinds['bing-inspect-sitemap'], RunKinds['gsc-sync'], RunKinds['answer-visibility'],
-      RunKinds['backlink-extract'], RunKinds['site-audit'],
-    ])
-    expect(parsed.find(run => run.kind === RunKinds['answer-visibility'])?.status).toBe(RunStatuses.failed)
-  })
-
-  it('supports JSON output for query replace and competitor remove', async () => {
-    const saved = ['Hotels near "Union Square"', 'Is breakfast included?']
-    await client.appendQueries('test-proj', saved)
-    const stale = await invokeCli([
-      'query', 'replace', 'test-proj', 'answer visibility', 'ai citations',
-      '--expected-queries', JSON.stringify(saved.slice(0, 1)), '--format', 'json',
-    ])
-    expect(stale.exitCode).toBe(1)
-    expect(JSON.parse(stale.stderr).error.code).toBe('CONFLICT')
-    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual(saved)
-
-    const replaceResult = await invokeCli([
-      'query',
-      'replace',
-      'test-proj',
-      'answer visibility',
-      'ai citations',
-      '--expected-queries',
-      JSON.stringify(saved),
-      '--format',
-      'json',
-    ])
-
-    expect(replaceResult.exitCode).toBe(undefined)
-    expect(replaceResult.stderr).toBe('')
-    expect(JSON.parse(replaceResult.stdout)).toMatchObject({
-      project: 'test-proj',
-      queries: ['answer visibility', 'ai citations'],
-      replacedCount: 2,
-    })
-    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual(['ai citations', 'answer visibility'])
-
-    await client.appendCompetitors('test-proj', ['rival.com', 'other-rival.com'])
-    const removeResult = await invokeCli([
-      'competitor',
-      'remove',
-      'test-proj',
-      'rival.com',
-      '--format',
-      'json',
-    ])
-
-    expect(removeResult.exitCode).toBe(undefined)
-    expect(removeResult.stderr).toBe('')
-    expect(JSON.parse(removeResult.stdout)).toMatchObject({
-      project: 'test-proj',
-      domains: ['other-rival.com'],
-      removedDomains: ['rival.com'],
-      removedCount: 1,
-    })
+      expect(result.exitCode).toBe(undefined)
+      expect(result.stderr).toBe('')
+      const parsed = JSON.parse(result.stdout) as Array<{ id: string; kind: string; status: string }>
+      expect(parsed.map(run => run.id)).toEqual(ids.slice(8, 13).reverse())
+      expect(parsed.map(run => run.kind)).toEqual([
+        RunKinds['bing-inspect-sitemap'], RunKinds['gsc-sync'], RunKinds['answer-visibility'],
+        RunKinds['backlink-extract'], RunKinds['site-audit'],
+      ])
+      expect(parsed.find(run => run.kind === RunKinds['answer-visibility'])?.status).toBe(RunStatuses.failed)
+    }
   })
 
   it('prints the most recent run in text mode', async () => {
-    const project = await client.getProject('test-proj') as { id: string }
     const olderRunId = crypto.randomUUID()
     const latestRunId = crypto.randomUUID()
 
     db.insert(runs).values({
       id: olderRunId,
-      projectId: project.id,
+      projectId,
       status: 'completed',
       createdAt: '2026-03-27T18:13:34.794Z',
       finishedAt: '2026-03-27T18:14:11.600Z',
@@ -228,7 +133,7 @@ describe('operator CLI contract', () => {
 
     db.insert(runs).values({
       id: latestRunId,
-      projectId: project.id,
+      projectId,
       status: 'completed',
       createdAt: '2026-04-06T23:42:40.348Z',
       finishedAt: '2026-04-06T23:50:47.958Z',
@@ -244,21 +149,20 @@ describe('operator CLI contract', () => {
   })
 
   it('prints evidence to stdout in JSON mode', async () => {
-    const project = await client.getProject('test-proj') as { id: string }
     const queryId = crypto.randomUUID()
     const runId = crypto.randomUUID()
     const createdAt = new Date().toISOString()
 
     db.insert(queries).values({
       id: queryId,
-      projectId: project.id,
+      projectId,
       query: 'answer engine optimization',
       createdAt,
     }).run()
 
     db.insert(runs).values({
       id: runId,
-      projectId: project.id,
+      projectId,
       status: 'completed',
       createdAt,
       finishedAt: createdAt,
@@ -283,70 +187,6 @@ describe('operator CLI contract', () => {
     expect(parsed[0]?.cited).toBe(true)
   })
 
-  it('prints audit history to stdout in JSON mode', async () => {
-    await client.addLocation('test-proj', { label: 'nyc', city: 'New York', region: 'NY', country: 'US' })
-
-    const result = await invokeCli(['history', 'test-proj', '--format', 'json'])
-
-    expect(result.exitCode).toBe(undefined)
-    expect(result.stderr).toBe('')
-    const parsed = JSON.parse(result.stdout) as Array<{ action: string }>
-    expect(parsed).toBeInstanceOf(Array)
-    expect(parsed.some(entry => entry.action === 'location.added')).toBe(true)
-  })
-
-  it('prints filtered instance audit history with --all', async () => {
-    await client.addLocation('test-proj', { label: 'nyc', city: 'New York', region: 'NY', country: 'US' })
-
-    const result = await invokeCli(['history', '--all', '--action', 'location.added', '--limit', '1', '--format', 'json'])
-
-    expect(result.exitCode).toBe(undefined)
-    expect(result.stderr).toBe('')
-    const parsed = JSON.parse(result.stdout) as Array<{ action: string }>
-    expect(parsed).toHaveLength(1)
-    expect(parsed[0]?.action).toBe('location.added')
-  })
-
-  it('prints a JSON usage error for history with missing project', async () => {
-    const result = await invokeCli(['history', '--format', 'json'])
-
-    expect(result.exitCode).toBe(1)
-    const parsed = JSON.parse(result.stderr) as {
-      error: { code: string; message: string; details: { command: string } }
-    }
-    expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(parsed.error.message).toBe('project name is required')
-    expect(parsed.error.details.command).toBe('history')
-  })
-
-  it('prints project export to stdout in JSON mode', async () => {
-    await client.addLocation('test-proj', { label: 'nyc', city: 'New York', region: 'NY', country: 'US' })
-
-    const result = await invokeCli(['export', 'test-proj', '--format', 'json'])
-
-    expect(result.exitCode).toBe(undefined)
-    expect(result.stderr).toBe('')
-    const parsed = JSON.parse(result.stdout) as {
-      metadata: { name: string }
-      spec: { canonicalDomain: string; locations: Array<{ label: string }> }
-    }
-    expect(parsed.metadata.name).toBe('test-proj')
-    expect(parsed.spec.canonicalDomain).toBe('example.com')
-    expect(parsed.spec.locations[0]?.label).toBe('nyc')
-  })
-
-  it('prints a JSON usage error for analytics with missing project', async () => {
-    const result = await invokeCli(['analytics', '--format', 'json'])
-
-    expect(result.exitCode).toBe(1)
-    const parsed = JSON.parse(result.stderr) as {
-      error: { code: string; message: string; details: { command: string; usage: string } }
-    }
-    expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(parsed.error.message).toBe('project name is required')
-    expect(parsed.error.details.command).toBe('analytics')
-  })
-
   it('prints a typed JSON error for unknown analytics feature', async () => {
     const result = await invokeCli(['analytics', 'test-proj', '--feature', 'bogus', '--format', 'json'])
 
@@ -360,18 +200,6 @@ describe('operator CLI contract', () => {
     expect(parsed.error.details.validFeatures).toEqual(['metrics', 'gaps', 'sources'])
   })
 
-  it('prints a JSON usage error for sources with missing project', async () => {
-    const result = await invokeCli(['sources', '--format', 'json'])
-
-    expect(result.exitCode).toBe(1)
-    const parsed = JSON.parse(result.stderr) as {
-      error: { code: string; message: string; details: { command: string } }
-    }
-    expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(parsed.error.message).toBe('project name is required')
-    expect(parsed.error.details.command).toBe('sources')
-  })
-
   it('rejects a non-positive --limit for sources before hitting the API', async () => {
     const result = await invokeCli(['sources', 'test-proj', '--limit', '0', '--format', 'json'])
 
@@ -379,45 +207,6 @@ describe('operator CLI contract', () => {
     const parsed = JSON.parse(result.stderr) as { error: { code: string; message: string } }
     expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
     expect(parsed.error.message).toMatch(/limit must be a positive integer/)
-  })
-
-  it('applies a config file and prints a JSON summary', async () => {
-    const applyPath = path.join(tmpDir, 'apply.yaml')
-    fs.writeFileSync(applyPath, [
-      'apiVersion: canonry/v1',
-      'kind: Project',
-      'metadata:',
-      '  name: applied-proj',
-      '  labels: {}',
-      'spec:',
-      '  displayName: Applied',
-      '  canonicalDomain: applied.example.com',
-      '  country: US',
-      '  language: en',
-      '  queries:',
-      '    - answer engine optimization',
-      '  competitors: []',
-      '  providers: []',
-      '  locations: []',
-      '  notifications: []',
-    ].join('\n'))
-
-    const result = await invokeCli(['apply', applyPath, '--format', 'json'])
-
-    expect(result.exitCode).toBe(undefined)
-    expect(result.stderr).toBe('')
-    const parsed = JSON.parse(result.stdout) as {
-      appliedCount: number
-      errorCount: number
-      files: Array<{ filePath: string; applied: Array<{ name: string }> }>
-    }
-    expect(parsed.appliedCount).toBe(1)
-    expect(parsed.errorCount).toBe(0)
-    expect(parsed.files[0]?.filePath).toBe(applyPath)
-    expect(parsed.files[0]?.applied[0]?.name).toBe('applied-proj')
-
-    const project = await client.getProject('applied-proj') as { name: string }
-    expect(project.name).toBe('applied-proj')
   })
 
   it('prints a typed JSON error for apply failures', async () => {
@@ -437,116 +226,6 @@ describe('operator CLI contract', () => {
     expect(parsed.error.details.errorCount).toBe(1)
     expect(parsed.error.details.files[0]?.filePath).toBe(missingPath)
     expect(parsed.error.details.files[0]?.errors[0]).toMatch(/File not found/)
-  })
-
-  it('supports JSON output for schedule commands', async () => {
-    const setResult = await invokeCli([
-      'schedule',
-      'set',
-      'test-proj',
-      '--preset',
-      'daily',
-      '--timezone',
-      'UTC',
-      '--format',
-      'json',
-    ])
-    const setParsed = parseJsonOutput(setResult.stdout) as { preset: string | null; timezone: string; enabled: boolean }
-    expect(setResult.exitCode).toBe(undefined)
-    expect(setParsed.preset).toBe('daily')
-    expect(setParsed.timezone).toBe('UTC')
-    expect(setParsed.enabled).toBe(true)
-
-    const showResult = await invokeCli(['schedule', 'show', 'test-proj', '--format', 'json'])
-    const showParsed = parseJsonOutput(showResult.stdout) as { preset: string | null }
-    expect(showParsed.preset).toBe('daily')
-
-    const disableResult = await invokeCli(['schedule', 'disable', 'test-proj', '--format', 'json'])
-    const disableParsed = parseJsonOutput(disableResult.stdout) as { enabled: boolean }
-    expect(disableParsed.enabled).toBe(false)
-
-    const enableResult = await invokeCli(['schedule', 'enable', 'test-proj', '--format', 'json'])
-    const enableParsed = parseJsonOutput(enableResult.stdout) as { enabled: boolean }
-    expect(enableParsed.enabled).toBe(true)
-
-    const removeResult = await invokeCli(['schedule', 'remove', 'test-proj', '--format', 'json'])
-    const removeParsed = parseJsonOutput(removeResult.stdout) as { project: string; removed: boolean }
-    expect(removeParsed.project).toBe('test-proj')
-    expect(removeParsed.removed).toBe(true)
-  })
-
-  it('changes refresh schedule timing while keeping each paused schedule paused', async ({ onTestFinished }) => {
-    const forward = globalThis.fetch
-    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      if (!(input instanceof Request) || input.method !== 'PUT') return forward(input, init)
-      // A 7.172.0 server defaults omitted enabled to true, including on edits.
-      const body = await input.clone().json() as Record<string, unknown>
-      return forward(input, { body: JSON.stringify({ enabled: true, ...body }) })
-    })
-    onTestFinished(() => { spy.mockRestore() })
-    for (const kind of [...refreshKinds, SchedulableRunKinds['data-refresh']]) {
-      const previous = await client.putSchedule('test-proj', { kind, preset: 'daily', timezone: 'America/New_York', enabled: false })
-      const result = await invokeCli(['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json'])
-
-      expect(result.exitCode, kind).toBeUndefined()
-      expect(parseJsonOutput(result.stdout), kind).toMatchObject({
-        id: previous.id, kind, preset: 'weekly', timezone: 'America/New_York', enabled: false, nextRunAt: null,
-      })
-    }
-  })
-
-  it('preserves a refresh schedule created by another writer after the CLI reads an empty slot', async () => {
-    const kind = SchedulableRunKinds['gbp-sync']
-    const args = ['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json']
-    const forward = globalThis.fetch
-    const requestSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      const response = await forward(input, init)
-      if (input instanceof Request && input.method === 'GET' && new URL(input.url).pathname === '/api/v1/projects/test-proj/schedule') {
-        expect(response.status).toBe(404)
-        await client.putSchedule('test-proj', { kind, preset: 'daily', enabled: false })
-      }
-      return response
-    })
-    const result = await invokeCli(args).finally(() => requestSpy.mockRestore())
-    const winner = await client.getSchedule('test-proj', kind)
-
-    expect(result.exitCode).toBe(1)
-    expect(JSON.parse(result.stderr)).toMatchObject({
-      error: {
-        code: 'SCHEDULE_VERSION_CONFLICT',
-        details: { expectedUpdatedAt: null, actualUpdatedAt: winner.updatedAt },
-      },
-    })
-    expect(winner).toMatchObject({ preset: 'daily', enabled: false })
-
-    await client.deleteSchedule('test-proj', kind, winner.updatedAt)
-    const created = await invokeCli(args)
-    expect(created.exitCode).toBeUndefined()
-    expect(parseJsonOutput(created.stdout)).toMatchObject({ kind, preset: 'weekly', enabled: true })
-  })
-
-  it('aborts the refresh schedule edit when the current state cannot be read', async () => {
-    const kind = SchedulableRunKinds['ads-sync']
-    const args = ['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json']
-    const before = await client.putSchedule('test-proj', { kind, preset: 'daily', enabled: false })
-    const forward = globalThis.fetch
-    const requestSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-      if (input instanceof Request && input.method === 'GET' && new URL(input.url).pathname === '/api/v1/projects/test-proj/schedule') {
-        return Response.json({ error: { code: 'INTERNAL_ERROR', message: 'Schedule read unavailable' } }, { status: 500 })
-      }
-      return forward(input, init)
-    })
-    const failed = await invokeCli(args).finally(() => requestSpy.mockRestore())
-
-    expect(failed.exitCode).toBe(2)
-    expect(JSON.parse(failed.stderr)).toMatchObject({
-      error: { code: 'INTERNAL_ERROR', message: 'Schedule read unavailable' },
-    })
-    expect(await client.getSchedule('test-proj', kind)).toEqual(before)
-
-    const saved = await invokeCli(args)
-    expect(saved.exitCode).toBeUndefined()
-    expect(parseJsonOutput(saved.stdout)).toMatchObject({ kind, preset: 'weekly', enabled: false })
   })
 
   it('prints a JSON usage error for schedule set without a timing option', async () => {
@@ -673,85 +352,6 @@ describe('operator CLI contract', () => {
     expect(removed.removed).toBe(true)
   })
 
-  it('supports JSON output for project create/update/list/delete', async () => {
-    const createResult = await invokeCli([
-      'project',
-      'create',
-      'created-proj',
-      '--domain',
-      'created.example.com',
-      '--owned-domain',
-      'www.created.example.com',
-      '--owned-url',
-      'https://www.github.com/Created/site/',
-      '--owned-url',
-      'github.com/Created/old',
-      '--display-name',
-      'Created Project',
-      '--format',
-      'json',
-    ])
-    expect(createResult.exitCode).toBe(undefined)
-    expect(createResult.stderr).toBe('')
-    const created = JSON.parse(createResult.stdout) as {
-      name: string
-      canonicalDomain: string
-      displayName: string
-      ownedDomains: string[]
-      ownedUrlPrefixes: string[]
-    }
-    expect(created.name).toBe('created-proj')
-    expect(created.canonicalDomain).toBe('created.example.com')
-    expect(created.displayName).toBe('Created Project')
-    expect(created.ownedDomains).toEqual(['www.created.example.com'])
-
-    expect(created.ownedUrlPrefixes).toEqual(['github.com/Created/site', 'github.com/Created/old'])
-
-    const updateResult = await invokeCli([
-      'project',
-      'update',
-      'created-proj',
-      '--add-domain',
-      'blog.created.example.com',
-      '--add-owned-url',
-      'github.com/created/SITE',
-      '--add-owned-url',
-      'npmjs.com/package/@created/site',
-      '--remove-owned-url',
-      'https://GITHUB.com/created/OLD/',
-      '--display-name',
-      'Created Project V2',
-      '--format',
-      'json',
-    ])
-    const updated = JSON.parse(updateResult.stdout) as {
-      displayName: string
-      ownedDomains: string[]
-      ownedUrlPrefixes: string[]
-    }
-    expect(updated.displayName).toBe('Created Project V2')
-    expect(updated.ownedDomains).toContain('blog.created.example.com')
-
-    expect(updated.ownedUrlPrefixes).toEqual(['github.com/Created/site', 'npmjs.com/package/@created/site'])
-    const show = await invokeCli(['project', 'show', 'created-proj', '--format', 'text'])
-    expect(show.stdout).toContain('Owned URL prefixes: github.com/Created/site, npmjs.com/package/@created/site')
-
-    const invalid = await invokeCli(['project', 'update', 'created-proj', '--remove-owned-url', 'github.com', '--format', 'json'])
-    expect(invalid.exitCode).toBe(1)
-    expect(JSON.parse(invalid.stderr)).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
-    const replaced = await invokeCli(['project', 'update', 'created-proj', '--owned-url', 'github.com/Created', '--format', 'json'])
-    expect(JSON.parse(replaced.stdout)).toMatchObject({ ownedUrlPrefixes: ['github.com/Created'] })
-
-    const listResult = await invokeCli(['project', 'list', '--format', 'json'])
-    const listed = JSON.parse(listResult.stdout) as Array<{ name: string }>
-    expect(listed.some(project => project.name === 'created-proj')).toBe(true)
-
-    const deleteResult = await invokeCli(['project', 'delete', 'created-proj', '--format', 'json'])
-    const deleted = JSON.parse(deleteResult.stdout) as { name: string; deleted: boolean }
-    expect(deleted.name).toBe('created-proj')
-    expect(deleted.deleted).toBe(true)
-  })
-
   it('prints a JSON usage error for project create with missing name', async () => {
     const result = await invokeCli(['project', 'create', '--format', 'json'])
 
@@ -851,6 +451,411 @@ describe('operator CLI contract', () => {
     expect(usageParsed.error.code).toBe('CLI_USAGE_ERROR')
     expect(usageParsed.error.message).toBe('--provider is required (e.g. gemini, openai, claude, perplexity, muse, local)')
     expect(usageParsed.error.details.command).toBe('query.generate')
+  })
+
+  it('prints a JSON usage error for local settings provider without base-url', async () => {
+    const result = await invokeCli(['settings', 'provider', 'local', '--format', 'json'])
+
+    expect(result.exitCode).toBe(1)
+    const parsed = JSON.parse(result.stderr) as {
+      error: { code: string; message: string; details: { command: string; required: string[] } }
+    }
+    expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
+    expect(parsed.error.message).toBe('--base-url is required for the local provider')
+    expect(parsed.error.details.command).toBe('settings.provider')
+    expect(parsed.error.details.required).toEqual(['base-url'])
+  })
+
+  it('supports JSON output for google, bing, and cdp status-style commands', async () => {
+    const googleStatusResult = await invokeCli(['google', 'status', 'test-proj', '--format', 'json'])
+    const googleStatus = JSON.parse(googleStatusResult.stdout) as {
+      connections: unknown[]
+    }
+    expect(googleStatus.connections).toEqual([])
+
+    const bingStatusResult = await invokeCli(['bing', 'status', 'test-proj', '--format', 'json'])
+    const bingStatus = JSON.parse(bingStatusResult.stdout) as {
+      connected: boolean
+      domain: string
+    }
+    expect(bingStatus.connected).toBe(false)
+    expect(bingStatus.domain).toBe('example.com')
+
+    const cdpStatusResult = await invokeCli(['cdp', 'status', '--format', 'json'])
+    const cdpStatus = JSON.parse(cdpStatusResult.stdout) as {
+      connected: boolean
+      targets: unknown[]
+    }
+    expect(cdpStatus.connected).toBe(false)
+    expect(cdpStatus.targets).toEqual([])
+  })
+
+  it('prints JSON usage errors for google/bing request-indexing and cdp screenshot', async () => {
+    const googleResult = await invokeCli(['google', 'request-indexing', 'test-proj', '--format', 'json'])
+    expect(googleResult.exitCode).toBe(1)
+    const googleParsed = JSON.parse(googleResult.stderr) as {
+      error: { code: string; message: string; details: { command: string } }
+    }
+    expect(googleParsed.error.code).toBe('CLI_USAGE_ERROR')
+    expect(googleParsed.error.message).toBe('provide a URL or use --all-unindexed')
+    expect(googleParsed.error.details.command).toBe('google.request-indexing')
+
+    const bingResult = await invokeCli(['bing', 'request-indexing', 'test-proj', '--format', 'json'])
+    expect(bingResult.exitCode).toBe(1)
+    const bingParsed = JSON.parse(bingResult.stderr) as {
+      error: { code: string; message: string; details: { command: string } }
+    }
+    expect(bingParsed.error.code).toBe('CLI_USAGE_ERROR')
+    expect(bingParsed.error.message).toBe('provide a URL or use --all-unindexed')
+    expect(bingParsed.error.details.command).toBe('bing.request-indexing')
+
+    const cdpResult = await invokeCli(['cdp', 'screenshot', '--format', 'json'])
+    expect(cdpResult.exitCode).toBe(1)
+    const cdpParsed = JSON.parse(cdpResult.stderr) as {
+      error: { code: string; message: string; details: { command: string } }
+    }
+    expect(cdpParsed.error.code).toBe('CLI_USAGE_ERROR')
+    expect(cdpParsed.error.message).toBe('query is required')
+    expect(cdpParsed.error.details.command).toBe('cdp.screenshot')
+  })
+
+  it('explains bootstrap state and rerun behavior in contextual help', async () => {
+    const result = await invokeCli(['bootstrap', '--help'])
+
+    expect(result.exitCode).toBe(undefined)
+    expect(result.stderr).toBe('')
+    expect(result.stdout).toContain('Usage:  canonry bootstrap [--ref <tag>] [--format json]')
+    expect(result.stdout).toContain('local config, SQLite database, and default API key')
+    expect(result.stdout).toContain('Provider credentials are optional')
+    expect(result.stdout).toContain('Safe to rerun')
+    expect(result.stdout).toContain('created, updated, or unchanged')
+    expect(result.stdout).toContain('legacy --force/-f flag is accepted but has no effect')
+  })
+
+  it('prints a typed JSON error for init when Google OAuth credentials are incomplete', async () => {
+    const result = await invokeCli([
+      'init',
+      '--force',
+      '--google-client-id',
+      'google-client-id',
+      '--format',
+      'json',
+    ])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe('')
+    const parsed = JSON.parse(result.stderr) as {
+      error: { code: string; message: string; details: { required: string[] } }
+    }
+    expect(parsed.error.code).toBe('GOOGLE_OAUTH_CREDENTIALS_INCOMPLETE')
+    expect(parsed.error.message).toBe('Google OAuth requires both a client ID and client secret when configured non-interactively.')
+    expect(parsed.error.details.required).toEqual(['google-client-id', 'google-client-secret'])
+  })
+
+  it('prints a JSON usage error for unknown commands', async () => {
+    const result = await invokeCli(['does-not-exist', '--format', 'json'])
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout).toBe('')
+    const parsed = JSON.parse(result.stderr) as {
+      error: { code: string; message: string; details: { command: string; usage: string } }
+    }
+    expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
+    expect(parsed.error.message).toBe('unknown command: does-not-exist')
+    expect(parsed.error.details.command).toBe('does-not-exist')
+    expect(parsed.error.details.usage).toBe('cnry --help')
+  })
+})
+
+// These cases write configuration, reschedule work or trigger background jobs.
+describe('operator CLI installation changes', () => {
+  let client: ApiClient
+  let tmpDir: string
+
+  startServer(async context => {
+    client = context.client
+    tmpDir = context.dir
+    await seedProject(client)
+  }, { providers: {}, isolated: true })
+
+  it('supports JSON output for query replace and competitor remove', async () => {
+    const saved = ['Hotels near "Union Square"', 'Is breakfast included?']
+    await client.appendQueries('test-proj', saved)
+    const stale = await invokeCli([
+      'query', 'replace', 'test-proj', 'answer visibility', 'ai citations',
+      '--expected-queries', JSON.stringify(saved.slice(0, 1)), '--format', 'json',
+    ])
+    expect(stale.exitCode).toBe(1)
+    expect(JSON.parse(stale.stderr).error.code).toBe('CONFLICT')
+    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual(saved)
+
+    const replaceResult = await invokeCli([
+      'query',
+      'replace',
+      'test-proj',
+      'answer visibility',
+      'ai citations',
+      '--expected-queries',
+      JSON.stringify(saved),
+      '--format',
+      'json',
+    ])
+
+    expect(replaceResult.exitCode).toBe(undefined)
+    expect(replaceResult.stderr).toBe('')
+    expect(JSON.parse(replaceResult.stdout)).toMatchObject({
+      project: 'test-proj',
+      queries: ['answer visibility', 'ai citations'],
+      replacedCount: 2,
+    })
+    expect((await client.listQueries('test-proj')).map(row => row.query).sort()).toEqual(['ai citations', 'answer visibility'])
+
+    await client.appendCompetitors('test-proj', ['rival.com', 'other-rival.com'])
+    const removeResult = await invokeCli([
+      'competitor',
+      'remove',
+      'test-proj',
+      'rival.com',
+      '--format',
+      'json',
+    ])
+
+    expect(removeResult.exitCode).toBe(undefined)
+    expect(removeResult.stderr).toBe('')
+    expect(JSON.parse(removeResult.stdout)).toMatchObject({
+      project: 'test-proj',
+      domains: ['other-rival.com'],
+      removedDomains: ['rival.com'],
+      removedCount: 1,
+    })
+  })
+
+  it('applies a config file and prints a JSON summary', async () => {
+    const applyPath = path.join(tmpDir, 'apply.yaml')
+    fs.writeFileSync(applyPath, [
+      'apiVersion: canonry/v1',
+      'kind: Project',
+      'metadata:',
+      '  name: applied-proj',
+      '  labels: {}',
+      'spec:',
+      '  displayName: Applied',
+      '  canonicalDomain: applied.example.com',
+      '  country: US',
+      '  language: en',
+      '  queries:',
+      '    - answer engine optimization',
+      '  competitors: []',
+      '  providers: []',
+      '  locations: []',
+      '  notifications: []',
+    ].join('\n'))
+
+    const result = await invokeCli(['apply', applyPath, '--format', 'json'])
+
+    expect(result.exitCode).toBe(undefined)
+    expect(result.stderr).toBe('')
+    const parsed = JSON.parse(result.stdout) as {
+      appliedCount: number
+      errorCount: number
+      files: Array<{ filePath: string; applied: Array<{ name: string }> }>
+    }
+    expect(parsed.appliedCount).toBe(1)
+    expect(parsed.errorCount).toBe(0)
+    expect(parsed.files[0]?.filePath).toBe(applyPath)
+    expect(parsed.files[0]?.applied[0]?.name).toBe('applied-proj')
+
+    const project = await client.getProject('applied-proj') as { name: string }
+    expect(project.name).toBe('applied-proj')
+  })
+
+  it('supports JSON output for schedule commands', async () => {
+    const setResult = await invokeCli([
+      'schedule',
+      'set',
+      'test-proj',
+      '--preset',
+      'daily',
+      '--timezone',
+      'UTC',
+      '--format',
+      'json',
+    ])
+    const setParsed = parseJsonOutput(setResult.stdout) as { preset: string | null; timezone: string; enabled: boolean }
+    expect(setResult.exitCode).toBe(undefined)
+    expect(setParsed.preset).toBe('daily')
+    expect(setParsed.timezone).toBe('UTC')
+    expect(setParsed.enabled).toBe(true)
+
+    const showResult = await invokeCli(['schedule', 'show', 'test-proj', '--format', 'json'])
+    const showParsed = parseJsonOutput(showResult.stdout) as { preset: string | null }
+    expect(showParsed.preset).toBe('daily')
+
+    const disableResult = await invokeCli(['schedule', 'disable', 'test-proj', '--format', 'json'])
+    const disableParsed = parseJsonOutput(disableResult.stdout) as { enabled: boolean }
+    expect(disableParsed.enabled).toBe(false)
+
+    const enableResult = await invokeCli(['schedule', 'enable', 'test-proj', '--format', 'json'])
+    const enableParsed = parseJsonOutput(enableResult.stdout) as { enabled: boolean }
+    expect(enableParsed.enabled).toBe(true)
+
+    const removeResult = await invokeCli(['schedule', 'remove', 'test-proj', '--format', 'json'])
+    const removeParsed = parseJsonOutput(removeResult.stdout) as { project: string; removed: boolean }
+    expect(removeParsed.project).toBe('test-proj')
+    expect(removeParsed.removed).toBe(true)
+  })
+
+  it('changes refresh schedule timing while keeping each paused schedule paused', async ({ onTestFinished }) => {
+    const forward = globalThis.fetch
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!(input instanceof Request) || input.method !== 'PUT') return forward(input, init)
+      // A 7.172.0 server defaults omitted enabled to true, including on edits.
+      const body = await input.clone().json() as Record<string, unknown>
+      return forward(input, { body: JSON.stringify({ enabled: true, ...body }) })
+    })
+    onTestFinished(() => { spy.mockRestore() })
+    for (const kind of [...refreshKinds, SchedulableRunKinds['data-refresh']]) {
+      const previous = await client.putSchedule('test-proj', { kind, preset: 'daily', timezone: 'America/New_York', enabled: false })
+      const result = await invokeCli(['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json'])
+
+      expect(result.exitCode, kind).toBeUndefined()
+      expect(parseJsonOutput(result.stdout), kind).toMatchObject({
+        id: previous.id, kind, preset: 'weekly', timezone: 'America/New_York', enabled: false, nextRunAt: null,
+      })
+    }
+  })
+
+  it('preserves a refresh schedule created by another writer after the CLI reads an empty slot', async () => {
+    const kind = SchedulableRunKinds['gbp-sync']
+    const args = ['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json']
+    const forward = globalThis.fetch
+    const requestSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const response = await forward(input, init)
+      if (input instanceof Request && input.method === 'GET' && new URL(input.url).pathname === '/api/v1/projects/test-proj/schedule') {
+        expect(response.status).toBe(404)
+        await client.putSchedule('test-proj', { kind, preset: 'daily', enabled: false })
+      }
+      return response
+    })
+    const result = await invokeCli(args).finally(() => requestSpy.mockRestore())
+    const winner = await client.getSchedule('test-proj', kind)
+
+    expect(result.exitCode).toBe(1)
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      error: {
+        code: 'SCHEDULE_VERSION_CONFLICT',
+        details: { expectedUpdatedAt: null, actualUpdatedAt: winner.updatedAt },
+      },
+    })
+    expect(winner).toMatchObject({ preset: 'daily', enabled: false })
+
+    await client.deleteSchedule('test-proj', kind, winner.updatedAt)
+    const created = await invokeCli(args)
+    expect(created.exitCode).toBeUndefined()
+    expect(parseJsonOutput(created.stdout)).toMatchObject({ kind, preset: 'weekly', enabled: true })
+  })
+
+  it('aborts the refresh schedule edit when the current state cannot be read', async () => {
+    const kind = SchedulableRunKinds['ads-sync']
+    const args = ['schedule', 'set', 'test-proj', '--kind', kind, '--preset', 'weekly', '--format', 'json']
+    const before = await client.putSchedule('test-proj', { kind, preset: 'daily', enabled: false })
+    const forward = globalThis.fetch
+    const requestSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (input instanceof Request && input.method === 'GET' && new URL(input.url).pathname === '/api/v1/projects/test-proj/schedule') {
+        return Response.json({ error: { code: 'INTERNAL_ERROR', message: 'Schedule read unavailable' } }, { status: 500 })
+      }
+      return forward(input, init)
+    })
+    const failed = await invokeCli(args).finally(() => requestSpy.mockRestore())
+
+    expect(failed.exitCode).toBe(2)
+    expect(JSON.parse(failed.stderr)).toMatchObject({
+      error: { code: 'INTERNAL_ERROR', message: 'Schedule read unavailable' },
+    })
+    expect(await client.getSchedule('test-proj', kind)).toEqual(before)
+
+    const saved = await invokeCli(args)
+    expect(saved.exitCode).toBeUndefined()
+    expect(parseJsonOutput(saved.stdout)).toMatchObject({ kind, preset: 'weekly', enabled: false })
+  })
+
+  it('supports JSON output for project create/update/list/delete', async () => {
+    const createResult = await invokeCli([
+      'project',
+      'create',
+      'created-proj',
+      '--domain',
+      'created.example.com',
+      '--owned-domain',
+      'www.created.example.com',
+      '--owned-url',
+      'https://www.github.com/Created/site/',
+      '--owned-url',
+      'github.com/Created/old',
+      '--display-name',
+      'Created Project',
+      '--format',
+      'json',
+    ])
+    expect(createResult.exitCode).toBe(undefined)
+    expect(createResult.stderr).toBe('')
+    const created = JSON.parse(createResult.stdout) as {
+      name: string
+      canonicalDomain: string
+      displayName: string
+      ownedDomains: string[]
+      ownedUrlPrefixes: string[]
+    }
+    expect(created.name).toBe('created-proj')
+    expect(created.canonicalDomain).toBe('created.example.com')
+    expect(created.displayName).toBe('Created Project')
+    expect(created.ownedDomains).toEqual(['www.created.example.com'])
+
+    expect(created.ownedUrlPrefixes).toEqual(['github.com/Created/site', 'github.com/Created/old'])
+
+    const updateResult = await invokeCli([
+      'project',
+      'update',
+      'created-proj',
+      '--add-domain',
+      'blog.created.example.com',
+      '--add-owned-url',
+      'github.com/created/SITE',
+      '--add-owned-url',
+      'npmjs.com/package/@created/site',
+      '--remove-owned-url',
+      'https://GITHUB.com/created/OLD/',
+      '--display-name',
+      'Created Project V2',
+      '--format',
+      'json',
+    ])
+    const updated = JSON.parse(updateResult.stdout) as {
+      displayName: string
+      ownedDomains: string[]
+      ownedUrlPrefixes: string[]
+    }
+    expect(updated.displayName).toBe('Created Project V2')
+    expect(updated.ownedDomains).toContain('blog.created.example.com')
+
+    expect(updated.ownedUrlPrefixes).toEqual(['github.com/Created/site', 'npmjs.com/package/@created/site'])
+    const show = await invokeCli(['project', 'show', 'created-proj', '--format', 'text'])
+    expect(show.stdout).toContain('Owned URL prefixes: github.com/Created/site, npmjs.com/package/@created/site')
+
+    const invalid = await invokeCli(['project', 'update', 'created-proj', '--remove-owned-url', 'github.com', '--format', 'json'])
+    expect(invalid.exitCode).toBe(1)
+    expect(JSON.parse(invalid.stderr)).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    const replaced = await invokeCli(['project', 'update', 'created-proj', '--owned-url', 'github.com/Created', '--format', 'json'])
+    expect(JSON.parse(replaced.stdout)).toMatchObject({ ownedUrlPrefixes: ['github.com/Created'] })
+
+    const listResult = await invokeCli(['project', 'list', '--format', 'json'])
+    const listed = JSON.parse(listResult.stdout) as Array<{ name: string }>
+    expect(listed.some(project => project.name === 'created-proj')).toBe(true)
+
+    const deleteResult = await invokeCli(['project', 'delete', 'created-proj', '--format', 'json'])
+    const deleted = JSON.parse(deleteResult.stdout) as { name: string; deleted: boolean }
+    expect(deleted.name).toBe('created-proj')
+    expect(deleted.deleted).toBe(true)
   })
 
   it('supports JSON output for competitor add/list', async () => {
@@ -958,43 +963,6 @@ describe('operator CLI contract', () => {
     expect(JSON.parse(remoteAfter.stdout).google.configured).toBe(true)
   })
 
-  it('prints a JSON usage error for local settings provider without base-url', async () => {
-    const result = await invokeCli(['settings', 'provider', 'local', '--format', 'json'])
-
-    expect(result.exitCode).toBe(1)
-    const parsed = JSON.parse(result.stderr) as {
-      error: { code: string; message: string; details: { command: string; required: string[] } }
-    }
-    expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(parsed.error.message).toBe('--base-url is required for the local provider')
-    expect(parsed.error.details.command).toBe('settings.provider')
-    expect(parsed.error.details.required).toEqual(['base-url'])
-  })
-
-  it('supports JSON output for google, bing, and cdp status-style commands', async () => {
-    const googleStatusResult = await invokeCli(['google', 'status', 'test-proj', '--format', 'json'])
-    const googleStatus = JSON.parse(googleStatusResult.stdout) as {
-      connections: unknown[]
-    }
-    expect(googleStatus.connections).toEqual([])
-
-    const bingStatusResult = await invokeCli(['bing', 'status', 'test-proj', '--format', 'json'])
-    const bingStatus = JSON.parse(bingStatusResult.stdout) as {
-      connected: boolean
-      domain: string
-    }
-    expect(bingStatus.connected).toBe(false)
-    expect(bingStatus.domain).toBe('example.com')
-
-    const cdpStatusResult = await invokeCli(['cdp', 'status', '--format', 'json'])
-    const cdpStatus = JSON.parse(cdpStatusResult.stdout) as {
-      connected: boolean
-      targets: unknown[]
-    }
-    expect(cdpStatus.connected).toBe(false)
-    expect(cdpStatus.targets).toEqual([])
-  })
-
   it('supports JSON output for cdp connect and persists the endpoint locally', async () => {
     const result = await invokeCli([
       'cdp',
@@ -1023,35 +991,6 @@ describe('operator CLI contract', () => {
     const config = loadConfig()
     expect(config.cdp?.host).toBe('localhost')
     expect(config.cdp?.port).toBe(9333)
-  })
-
-  it('prints JSON usage errors for google/bing request-indexing and cdp screenshot', async () => {
-    const googleResult = await invokeCli(['google', 'request-indexing', 'test-proj', '--format', 'json'])
-    expect(googleResult.exitCode).toBe(1)
-    const googleParsed = JSON.parse(googleResult.stderr) as {
-      error: { code: string; message: string; details: { command: string } }
-    }
-    expect(googleParsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(googleParsed.error.message).toBe('provide a URL or use --all-unindexed')
-    expect(googleParsed.error.details.command).toBe('google.request-indexing')
-
-    const bingResult = await invokeCli(['bing', 'request-indexing', 'test-proj', '--format', 'json'])
-    expect(bingResult.exitCode).toBe(1)
-    const bingParsed = JSON.parse(bingResult.stderr) as {
-      error: { code: string; message: string; details: { command: string } }
-    }
-    expect(bingParsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(bingParsed.error.message).toBe('provide a URL or use --all-unindexed')
-    expect(bingParsed.error.details.command).toBe('bing.request-indexing')
-
-    const cdpResult = await invokeCli(['cdp', 'screenshot', '--format', 'json'])
-    expect(cdpResult.exitCode).toBe(1)
-    const cdpParsed = JSON.parse(cdpResult.stderr) as {
-      error: { code: string; message: string; details: { command: string } }
-    }
-    expect(cdpParsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(cdpParsed.error.message).toBe('query is required')
-    expect(cdpParsed.error.details.command).toBe('cdp.screenshot')
   })
 
   it('supports JSON output for telemetry status, disable, and enable', async () => {
@@ -1095,33 +1034,37 @@ describe('operator CLI contract', () => {
       }
     }
   })
+})
 
-  it('doctor on an unconfigured install exits 1 with CONFIG_REQUIRED, not a retryable system error', async () => {
-    fs.rmSync(path.join(tmpDir, 'config.yaml'))
-
-    const result = await invokeCli(['doctor', '--format', 'json'])
-
-    expect(result.exitCode).toBe(1)
-    expect(result.stdout).toBe('')
-    const parsed = JSON.parse(result.stderr) as { error: { code: string; message: string; details: { configPath: string } } }
-    expect(parsed.error.code).toBe('CONFIG_REQUIRED')
-    expect(parsed.error.message).toMatch(/^Config not found at .*config\.yaml\.\nRun "canonry bootstrap"/)
-    expect(parsed.error.details.configPath).toBe(path.join(tmpDir, 'config.yaml'))
-  })
-
-  it('prints a typed JSON error for telemetry enable when config is missing', async () => {
-    fs.rmSync(path.join(tmpDir, 'config.yaml'))
-
-    const result = await invokeCli(['telemetry', 'enable', '--format', 'json'])
-
-    expect(result.exitCode).toBe(1)
-    expect(result.stdout).toBe('')
-    const parsed = JSON.parse(result.stderr) as {
-      error: { code: string; message: string; details: { command: string } }
-    }
-    expect(parsed.error.code).toBe('CONFIG_REQUIRED')
-    expect(parsed.error.message).toBe('No config found. Run "canonry bootstrap" first.')
-    expect(parsed.error.details.command).toBe('telemetry.enable')
+describe('operator CLI without an installation', () => {
+  it('reports an actionable CONFIG_REQUIRED for both doctor and telemetry', async ({ onTestFinished }) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-missing-config-'))
+    const previous = process.env.CANONRY_CONFIG_DIR
+    process.env.CANONRY_CONFIG_DIR = dir
+    onTestFinished(() => {
+      if (previous === undefined) delete process.env.CANONRY_CONFIG_DIR
+      else process.env.CANONRY_CONFIG_DIR = previous
+      fs.rmSync(dir, { recursive: true, force: true })
+    })
+    const doctor = await invokeCli(['doctor', '--format', 'json'])
+    expect(doctor.exitCode).toBe(1)
+    expect(doctor.stdout).toBe('')
+    expect(JSON.parse(doctor.stderr)).toMatchObject({
+      error: {
+        code: 'CONFIG_REQUIRED',
+        message: expect.stringMatching(/^Config not found at .*config\.yaml\.\nRun "canonry bootstrap"/),
+        details: { configPath: path.join(dir, 'config.yaml') },
+      },
+    })
+    const telemetry = await invokeCli(['telemetry', 'enable', '--format', 'json'])
+    expect(telemetry.exitCode).toBe(1)
+    expect(telemetry.stdout).toBe('')
+    expect(JSON.parse(telemetry.stderr)).toMatchObject({
+      error: {
+        code: 'CONFIG_REQUIRED', message: 'No config found. Run "canonry bootstrap" first.',
+        details: { command: 'telemetry.enable' },
+      },
+    })
   })
 
   it('supports JSON output for bootstrap and stop', async () => {
@@ -1134,6 +1077,7 @@ describe('operator CLI contract', () => {
     process.env.GEMINI_API_KEY = 'test-gemini-key'
     process.env.CANONRY_API_URL = 'http://127.0.0.1:1'
 
+    const closeDatabases = captureCommandDatabases()
     try {
       const bootstrapResult = await invokeCli(['bootstrap', '--format', 'json'])
       expect(bootstrapResult.exitCode).toBe(undefined)
@@ -1180,6 +1124,7 @@ describe('operator CLI contract', () => {
       expect(stopParsed.stopped).toBe(false)
       expect(stopParsed.reason).toBe('not_running')
     } finally {
+      closeDatabases()
       if (originalConfigDir === undefined) {
         delete process.env.CANONRY_CONFIG_DIR
       } else {
@@ -1197,52 +1142,5 @@ describe('operator CLI contract', () => {
       }
       fs.rmSync(isolatedConfigDir, { recursive: true, force: true })
     }
-  })
-
-  it('explains bootstrap state and rerun behavior in contextual help', async () => {
-    const result = await invokeCli(['bootstrap', '--help'])
-
-    expect(result.exitCode).toBe(undefined)
-    expect(result.stderr).toBe('')
-    expect(result.stdout).toContain('Usage:  canonry bootstrap [--ref <tag>] [--format json]')
-    expect(result.stdout).toContain('local config, SQLite database, and default API key')
-    expect(result.stdout).toContain('Provider credentials are optional')
-    expect(result.stdout).toContain('Safe to rerun')
-    expect(result.stdout).toContain('created, updated, or unchanged')
-    expect(result.stdout).toContain('legacy --force/-f flag is accepted but has no effect')
-  })
-
-  it('prints a typed JSON error for init when Google OAuth credentials are incomplete', async () => {
-    const result = await invokeCli([
-      'init',
-      '--force',
-      '--google-client-id',
-      'google-client-id',
-      '--format',
-      'json',
-    ])
-
-    expect(result.exitCode).toBe(1)
-    expect(result.stdout).toBe('')
-    const parsed = JSON.parse(result.stderr) as {
-      error: { code: string; message: string; details: { required: string[] } }
-    }
-    expect(parsed.error.code).toBe('GOOGLE_OAUTH_CREDENTIALS_INCOMPLETE')
-    expect(parsed.error.message).toBe('Google OAuth requires both a client ID and client secret when configured non-interactively.')
-    expect(parsed.error.details.required).toEqual(['google-client-id', 'google-client-secret'])
-  })
-
-  it('prints a JSON usage error for unknown commands', async () => {
-    const result = await invokeCli(['does-not-exist', '--format', 'json'])
-
-    expect(result.exitCode).toBe(1)
-    expect(result.stdout).toBe('')
-    const parsed = JSON.parse(result.stderr) as {
-      error: { code: string; message: string; details: { command: string; usage: string } }
-    }
-    expect(parsed.error.code).toBe('CLI_USAGE_ERROR')
-    expect(parsed.error.message).toBe('unknown command: does-not-exist')
-    expect(parsed.error.details.command).toBe('does-not-exist')
-    expect(parsed.error.details.usage).toBe('cnry --help')
   })
 })

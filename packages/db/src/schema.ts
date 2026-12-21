@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
-import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import { isIndependentRefreshKind } from '@canonry/canonry-contracts'
+import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { asRecord, competitorAutoAliasSchema, isIndependentRefreshKind } from '@canonry/canonry-contracts'
+import { parseJsonColumn } from './json.js'
 import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
@@ -129,6 +130,19 @@ export const queryTopicMembers = sqliteTable('query_topic_members', {
   }).onDelete('cascade'),
 ])
 
+// Every persisted name must carry evidence, including dates and counts used
+// by empty scans. Decode valid siblings with their original fields intact.
+// Name-only projections belong to identity matchers.
+const autoAliasEvidence = customType<{ data: StoredCompetitorAutoAlias[]; driverData: string }>({
+  dataType: () => 'text',
+  toDriver: value => JSON.stringify(value),
+  fromDriver(value) {
+    const records = parseJsonColumn<unknown>(value, null)
+    if (!Array.isArray(records)) return []
+    return records.filter((entry: unknown): entry is StoredCompetitorAutoAlias => competitorAutoAliasSchema.safeParse(entry).success)
+  },
+})
+
 export const competitors = sqliteTable('competitors', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -149,7 +163,7 @@ export const competitors = sqliteTable('competitors', {
    * `competitor_auto_aliases` mode is `apply`, or an explicit apply-now), and
    * pruned by the shared competitor writer and the block route.
    */
-  autoAliases: text('auto_aliases', { mode: 'json' }).$type<StoredCompetitorAutoAlias[]>().notNull().default([]),
+  autoAliases: autoAliasEvidence('auto_aliases').notNull().default([]),
   /**
    * Names the operator blocked from auto-detection, never auto-applied again
    * until unblocked. They outlive the row: removing the competitor keeps them
@@ -186,7 +200,7 @@ export const marketCompetitorNames = sqliteTable('market_competitor_names', {
   /** `normalizeCompetitorDomain` (registrable) form. */
   domain: text('domain').notNull(),
   /** Detected names with their evidence (`CompetitorAutoAlias` in contracts), as on `competitors.auto_aliases`. */
-  autoAliases: text('auto_aliases', { mode: 'json' }).$type<StoredCompetitorAutoAlias[]>().notNull().default([]),
+  autoAliases: autoAliasEvidence('auto_aliases').notNull().default([]),
   /** Names the operator blocked from auto-detection for this competitor. */
   blockedAliases: text('blocked_aliases', { mode: 'json' }).$type<string[]>().notNull().default([]),
   createdAt: text('created_at').notNull(),
@@ -378,6 +392,14 @@ export const measurementPlans = sqliteTable('measurement_plans', {
 
 type CitationOwnership = { domains: string[]; ownedUrlPrefixes: string[] }
 
+// Drizzle passes SQL NULL through for planless runs. A damaged manifest must
+// fail slot validation without aborting reads of other runs in the same batch.
+const measurementManifest = customType<{ data: Record<string, unknown>; driverData: string }>({
+  dataType: () => 'text',
+  toDriver: value => JSON.stringify(value),
+  fromDriver: value => asRecord(parseJsonColumn<unknown>(value, null)) ?? { unreadable: true },
+})
+
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -399,7 +421,7 @@ export const runs = sqliteTable('runs', {
   // A plan-aware answer-visibility run pins the immutable plan revision used
   // to materialize its execution graph. Planless runs keep both fields null.
   measurementPlanVersionId: text('measurement_plan_version_id'),
-  measurementManifest: text('measurement_manifest', { mode: 'json' }).$type<Record<string, unknown>>(),
+  measurementManifest: measurementManifest('measurement_manifest'),
   // Set only on a spot check: which groups/targets the operator named and the
   // targets they resolved to. Null means the run measured the whole plan, so
   // `IS NOT NULL` is the test for "this run measured a slice".
@@ -1199,7 +1221,7 @@ export const scheduledRefreshes = sqliteTable('scheduled_refreshes', {
 export const insightNotifyState = sqliteTable('insight_notify_state', {
   /** `${projectId}:${type}:${subject}:${window}` - stable across runs. */
   key: text('key').primaryKey(),
-  projectId: text('project_id').notNull(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   /** Insight type, e.g. `gbp-keyword-drop`. */
   type: text('type').notNull(),
   /** What the finding is about: the keyword, query, or url. */
@@ -1217,7 +1239,7 @@ export const insightNotifyState = sqliteTable('insight_notify_state', {
 })
 
 export const doctorHealthState = sqliteTable('doctor_health_state', {
-  projectId: text('project_id').primaryKey(),
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
   /** Worst check status observed on the last pass: ok | warn | fail. */
   status: text('status').notNull(),
   /** Stable code of the worst check, so a changed cause re-notifies. */
@@ -1299,7 +1321,7 @@ export const siteHealthNotifyState = sqliteTable('site_health_notify_state', {
  * outage the slow pass recorded, and send a false health.recovered.
  */
 export const siteLivenessState = sqliteTable('site_liveness_state', {
-  projectId: text('project_id').primaryKey(),
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
   /** Last graded probe: ok | fail. Skipped probes are not recorded. */
   status: text('status').notNull(),
   code: text('code').notNull(),

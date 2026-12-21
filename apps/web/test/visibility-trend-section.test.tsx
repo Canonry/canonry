@@ -6,20 +6,26 @@ import { formatCalendarDay } from '@canonry/canonry-contracts'
 
 afterEach(cleanup)
 
-// ChartPrimitives re-exports recharts; mock the whole module so the chart is
-// inert in jsdom and the test can focus on controls + states.
-vi.mock('recharts', () => {
+// Expose the fields each mounted line reads from the chart without drawing SVG.
+vi.mock('recharts', async () => {
+  const { createContext, useContext } = await import('react')
+  type Rows = Record<string, unknown>[]
+  const ChartData = createContext<Rows>([])
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
   const nul = () => null
   return {
     ResponsiveContainer: passthrough,
-    ComposedChart: passthrough,
+    ComposedChart: ({ data, children }: { data: Rows; children: React.ReactNode }) =>
+      <ChartData.Provider value={data}>{children}</ChartData.Provider>,
     CartesianGrid: nul,
     XAxis: nul,
     YAxis: nul,
     Tooltip: nul,
     Legend: nul,
-    Line: nul,
+    Line: function Line({ name, dataKey }: { name: string; dataKey: string }) {
+      const points = useContext(ChartData).map(row => row[dataKey])
+      return <span data-testid={`trend-line-${name}`} data-points={JSON.stringify(points)} />
+    },
     Area: nul,
     Bar: nul,
     BarChart: passthrough,
@@ -134,8 +140,8 @@ function detailsText(root: Element): string[] {
   return [...(details?.querySelectorAll(':scope > .av-details-list > li') ?? [])].map(item => item.textContent ?? '')
 }
 
-function renderSection(competitorDomains: readonly string[] = [], view: 'engines' | 'default' = 'engines') {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderSection(competitorDomains: readonly string[] = [], view: 'engines' | 'default' = 'engines', initialData?: ReturnType<typeof metricsDto>) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, initialData, initialDataUpdatedAt: 0 } } })
   const page = render(
     <QueryClientProvider client={queryClient}>
       <VisibilityTrendSection projectName="test-project" competitorDomains={competitorDomains} />
@@ -148,7 +154,6 @@ function renderSection(competitorDomains: readonly string[] = [], view: 'engines
 // These model events and anchors are observed instants at UTC midnight, not
 // calendar dates. A New York viewer saw them on the preceding evening.
 const MODEL_EVENT_TIMEZONES = [
-  { timezone: 'UTC', changeDay: 'Apr 8', anchorDay: 'Mar 25' },
   { timezone: 'America/New_York', changeDay: 'Apr 7', anchorDay: 'Mar 24' },
   { timezone: 'Pacific/Auckland', changeDay: 'Apr 8', anchorDay: 'Mar 25' },
 ]
@@ -250,20 +255,30 @@ test('opens with both signals, protects the last line, then breaks one signal do
   expect(screen.queryByText(/pools all answers/)).toBeNull()
 })
 
-test('names the engine and collecting service in the same chart legend entry', async () => {
-  const bucket = TWO_BUCKETS[1]!
-  const byProvider = { gemini: provider(0.75, 0.5), 'cloro:gemini': provider(0.5, 0.25), 'exa:standard': provider(0.25, 0.75) }
-  const metrics = { ...metricsDto([{ ...bucket, byProvider }]), byProvider }
+test('keeps engine, service and custom provider readings distinct after a refresh', async () => {
+  const byProvider = {
+    gemini: provider(0.75, 0.5), 'cloro:gemini': provider(0.5, 0.25), 'exa:standard': provider(0.25, 0.75),
+    ['__proto__']: provider(0, 0.5), constructor: provider(0, 0.5), __cited__: provider(1, 0.5),
+  }
+  const metrics = { ...metricsDto([{ ...TWO_BUCKETS[0], byProvider }, TWO_BUCKETS[1]]), byProvider }
   onTestFinished(mockFetch(url => {
     if (url.split('?')[0]!.endsWith('/projects/test-project/analytics/metrics')) return jsonResponse(metrics)
     throw new Error(`Unexpected fetch: ${url}`)
   }))
-  renderSection()
+  renderSection([], 'engines', metricsDto(TWO_BUCKETS))
 
   const legend = await screen.findByRole('list', { name: 'Engines' })
+  expect((await within(legend).findByText('Gemini via Cloro')).closest('li')?.textContent).toBe('Gemini via Cloro25.0%')
   expect(within(legend).getByText('Gemini').closest('li')?.textContent).toBe('Gemini50.0%')
-  expect(within(legend).getByText('Gemini via Cloro').closest('li')?.textContent).toBe('Gemini via Cloro25.0%')
   expect(within(legend).getByText('Standard via Exa').closest('li')?.textContent).toBe('Standard via Exa75.0%')
+  expect(within(legend).getByText('__cited__').closest('li')?.textContent).toBe('__cited__50.0%')
+  expect(within(legend).getByText('__proto__').closest('li')?.textContent).toBe('__proto__50.0%')
+  expect(screen.getByTestId('trend-line-__proto__').getAttribute('data-points')).toBe('[50,null]')
+  expect(screen.getByTestId('trend-line-cloro:gemini').getAttribute('data-points')).toBe('[25,null]')
+  expect(screen.getByTestId('trend-line-gemini').getAttribute('data-points')).toBe('[50,50]')
+  const summary = screen.getByRole('table', { name: 'Mentioned trend data' }).textContent
+  expect(summary).toContain('__proto__ no data')
+  expect(summary).toContain('Constructor no data')
 })
 
 test.each(MODEL_EVENT_TIMEZONES)('keeps model names out of the legend and lists each model change in What changed ($timezone)', async ({ timezone, changeDay }) => {

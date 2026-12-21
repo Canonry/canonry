@@ -5,13 +5,12 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Client, type JSONRPCMessage } from '@modelcontextprotocol/client'
 import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { providerSettingsFixture } from './fixtures/provider-connection.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
 const repoRoot = path.resolve(packageRoot, '..', '..')
-const tsxCli = path.join(repoRoot, 'node_modules', 'tsx', 'dist', 'cli.mjs')
 const mcpCli = path.join(packageRoot, 'src', 'mcp', 'cli.ts')
 const replyLookup = {
   attemptId: '4ea11c11-4744-4388-ac18-cd7d5a8ac395',
@@ -23,47 +22,8 @@ const liveReport = {
   arguments: { project: 'acme', startDate: '2026-11-01', endDate: '2026-11-30', scope: 'overall', dimension: 'query' },
 }
 
-/**
- * Successful MCP requests produce no stderr diagnostics. Transport failures
- * belong on stderr; stdout carries MCP frames only.
- *
- * One Node-generated line would otherwise break it: the subprocess is
- * `node <tsx>/cli.mjs src/mcp/cli.ts`, and tsx's ESM loader calls
- * `module.register()`, deprecated in Node 26 (DEP0205). That is a dev-only
- * transpiler emitting it, not canonry, and it says nothing about the MCP
- * contract.
- *
- * It is silenced at the SOURCE — `--disable-warning=DEP0205` via NODE_OPTIONS
- * on the child, see `startMcpClient` below — rather than by filtering the
- * stream afterwards. A
- * filter is the wrong instrument here: any pattern broad enough to catch
- * Node's `(node:<pid>) ...` prefix also catches `MaxListenersExceededWarning`
- * and `UnhandledPromiseRejectionWarning`, which are exactly the signals this
- * assertion exists to surface. Disabling one warning code by name keeps every
- * other diagnostic — and every byte canonry writes — a test failure.
- *
- * `--disable-warning` landed in Node 21.3, so it is available on every major
- * in this repo's supported range.
- */
-
-/**
- * Budget for spawn through the `initialize` response, which is where the two
- * subprocess cases below spend nearly all of their time. Each one starts
- * `node tsx src/mcp/cli.ts`, and that child transpiles the whole CLI import
- * graph — the API client plus the 188-entry tool registry — before it can write
- * its first frame. Measured: ~1.2-1.9s of handshake on an idle 12-core box,
- * ~10s at 7x CPU oversubscription, against tens of milliseconds for every
- * assertion that follows.
- *
- * That fits inside vitest's 5000ms default only while the machine is idle. Run
- * as part of `pnpm run test` (658 files, one worker per core) both cases timed
- * out in roughly 1 run in 3 — always at the handshake, never with an assertion
- * diff, which is why the failures read as "no output" rather than as a bug.
- *
- * So the ceiling is raised where the cost actually is. There is no sleep to
- * tune: `startMcpClient` waits on the `initialize` response itself, and this
- * budget exists only so a child that never answers reports why.
- */
+// The real child loads the full tool registry before negotiation. Keep a
+// bounded handshake with stderr diagnostics on contended workers.
 const HANDSHAKE_TIMEOUT_MS = 30_000
 
 /**
@@ -85,9 +45,11 @@ describe('canonry-mcp stdio', () => {
     await Promise.all(servers.splice(0).map(server => server.close()))
   }, HANDSHAKE_TIMEOUT_MS)
 
+  // The profile probe runs before negotiation. Pair the progressive cases
+  // with eager (legacy, unbound) and stored-only (modern, named) below to
+  // exercise both profile outcomes on each wire protocol in four launches.
   it.each([
-    { era: 'legacy', profile: false }, { era: 'modern', profile: false },
-    { era: 'legacy', profile: true }, { era: 'modern', profile: true },
+    { era: 'legacy', profile: true }, { era: 'modern', profile: false },
   ] as const)('lists and calls tools through $era stdio frames (named profile: $profile)', async ({ era, profile }) => {
     const runRequests: unknown[] = []
     const api = await startStubApi(body => runRequests.push(body), undefined, profile)
@@ -270,7 +232,7 @@ describe('canonry-mcp stdio', () => {
     expect(list.tools).toHaveLength(permitted.length + 2)
     const names = list.tools.map(tool => tool.name)
     expect(names).toEqual(expect.arrayContaining(permitted.map(tool => tool.name)))
-    for (const name of ['canonry_logs_list', 'canonry_telemetry_get', 'canonry_telemetry_update']) {
+    for (const name of ['canonry_mcp_profile', 'canonry_logs_list', 'canonry_telemetry_get', 'canonry_telemetry_update']) {
       expect(names).not.toContain(name)
       await expect(client.callTool({ name, arguments: {} })).rejects.toMatchObject({
         name: 'ProtocolError', code: -32602, message: `Tool ${name} not found`,
@@ -424,7 +386,7 @@ describe('canonry-mcp stdio', () => {
     const api = await startStubApi(undefined, request => {
       const url = new URL(request.url ?? '/', 'http://127.0.0.1')
       requests.push({ method: request.method ?? '', path: url.pathname, query: url.search, storedOnly: request.headers['x-canonry-stored-only'] as string | undefined })
-    })
+    }, true)
     servers.push(api)
     const { client } = await startMcpClient({
       apiOrigin: api.origin,
@@ -432,9 +394,15 @@ describe('canonry-mcp stdio', () => {
       database: '/tmp/canonry-mcp-stored-only.sqlite',
       clientName: 'canonry-mcp-stored-only-test',
       args: ['--stored-only'],
+      era: 'modern',
     })
     clients.push(client)
     const tools = await client.listTools()
+    expect(tools.tools.some(tool => tool.name === 'canonry_mcp_profile')).toBe(true)
+    expect(requests.find(request => request.path === '/api/v1/mcp/profile')?.storedOnly).toBe('1')
+    const identity = await client.callTool({ name: 'canonry_mcp_profile', arguments: {} })
+    expect(identity.structuredContent).toMatchObject({ userId: 'named-reader', scopes: ['read'] })
+    expect(requests.filter(request => request.storedOnly !== '1')).toEqual([])
     expect(tools.tools.some(tool => tool.name === 'canonry_projects_list')).toBe(true)
     expect(tools.tools.some(tool => tool.name === 'canonry_run_trigger')).toBe(false)
     const projects = await client.callTool({ name: 'canonry_projects_list', arguments: {} })
@@ -485,6 +453,7 @@ async function startMcpClient(options: {
   onToolsChanged?: () => void
 }): Promise<{ client: Client; transport: StdioClientTransport; stderr: () => string }> {
   const configDir = fs.mkdtempSync(path.join(os.tmpdir(), options.configPrefix))
+  onTestFinished(() => fs.rmSync(configDir, { recursive: true, force: true }))
   fs.writeFileSync(path.join(configDir, 'config.yaml'), [
     `apiUrl: ${options.apiOrigin}`,
     `database: ${options.database}`,
@@ -495,20 +464,14 @@ async function startMcpClient(options: {
   const stderrChunks: string[] = []
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [tsxCli, mcpCli, ...(options.args ?? [])],
+    // Load TS directly in the child. The tsx CLI would spawn a second Node.
+    // Suppress only the loader's Node 26 module.register deprecation. All
+    // other stderr, including any Canonry diagnostics, stays observable.
+    args: ['--disable-warning=DEP0205', '--import', 'tsx', mcpCli, ...(options.args ?? [])],
     cwd: packageRoot,
     env: {
       ...stringEnv(),
-      // NODE_OPTIONS, not a CLI flag: tsx re-execs node with an execArgv of its
-      // own (--require preflight.cjs --import loader.mjs) and drops whatever
-      // was passed on the original command line, so `node
-      // --disable-warning=... tsx cli.ts` never reaches the process that emits
-      // the warning. NODE_OPTIONS survives the re-exec. Verified both ways on
-      // this repo's tsx; the CLI-flag form shipped green on Node 22 and failed
-      // only on the Node 26 lane, which is the whole reason that lane exists.
-      NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=DEP0205']
-        .filter(Boolean)
-        .join(' '),
+      CANONRY_NO_AUTO_SKILLS_SYNC: '1',
       CANONRY_CONFIG_DIR: configDir,
       CANONRY_BASE_PATH: '',
     },

@@ -6,7 +6,8 @@ import path from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq, inArray } from 'drizzle-orm'
 import { RunStatuses, serializeRunError } from '@canonry/canonry-contracts'
-import { createClient, gscCoverageSnapshots, gscSearchData, gscUrlInspections, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gscCoverageSnapshots, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from '../src/config.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -62,8 +63,8 @@ const NOW = '2026-10-09T12:00:00.000Z'
 function setup(options: { trigger?: 'manual' | 'scheduled'; kind?: 'gsc-sync' | 'inspect-sitemap' } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gsc-outcome-test-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
   db.insert(projects).values({
     id: 'proj_gsc', name: 'harborline', displayName: 'Harborline', canonicalDomain: DOMAIN,
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,

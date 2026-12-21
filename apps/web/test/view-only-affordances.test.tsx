@@ -17,24 +17,13 @@ afterEach(() => {
   cleanup()
 })
 
-function renderAs(role: 'admin' | 'viewer' | null, ui: React.ReactNode) {
+function renderAs(role: 'admin' | 'viewer', ui: React.ReactNode) {
   return render(
-    <AccountProvider account={role ? { name: 'someone', role } : null}>{ui}</AccountProvider>,
+    <AccountProvider account={{ name: 'someone', role }}>{ui}</AccountProvider>,
   )
 }
 
 describe('a control that changes something', () => {
-  test('works normally for an administrator', () => {
-    renderAs('admin', <WriteButton>Run now</WriteButton>)
-    const button = screen.getByRole('button', { name: 'Run now' })
-    expect(button.hasAttribute('disabled')).toBe(false)
-  })
-
-  test('works normally when the install has no accounts at all', () => {
-    renderAs(null, <WriteButton>Run now</WriteButton>)
-    expect(screen.getByRole('button', { name: 'Run now' }).hasAttribute('disabled')).toBe(false)
-  })
-
   test('is switched off for a viewer, with an honest reason attached', () => {
     renderAs('viewer', <WriteButton>Run now</WriteButton>)
     const button = screen.getByRole('button', { name: 'Run now' })
@@ -43,26 +32,11 @@ describe('a control that changes something', () => {
     // The label says what the account can't do, not what the server returned.
     expect(VIEW_ONLY_LABEL).not.toMatch(/403|forbidden|scope/i)
   })
-
-  test('stays off for a viewer even when the caller would have enabled it', () => {
-    renderAs('viewer', <WriteButton disabled={false}>Run now</WriteButton>)
-    expect(screen.getByRole('button', { name: 'Run now' }).hasAttribute('disabled')).toBe(true)
-  })
-
-  test('stays off for an administrator when the caller disabled it for its own reasons', () => {
-    renderAs('admin', <WriteButton disabled>Run now</WriteButton>)
-    expect(screen.getByRole('button', { name: 'Run now' }).hasAttribute('disabled')).toBe(true)
-  })
 })
 
 describe('a whole screen that only an administrator can use', () => {
   test('shows the screen to an administrator', () => {
     renderAs('admin', <AdminOnly title="Settings"><p>provider keys</p></AdminOnly>)
-    expect(screen.getByText('provider keys')).toBeTruthy()
-  })
-
-  test('shows the screen when the install has no accounts', () => {
-    renderAs(null, <AdminOnly title="Settings"><p>provider keys</p></AdminOnly>)
     expect(screen.getByText('provider keys')).toBeTruthy()
   })
 

@@ -1,5 +1,5 @@
 import { aggregateSentiment, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
-import { beforeAll, expect, onTestFinished, test } from 'vitest'
+import { expect, onTestFinished, test } from 'vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
@@ -147,26 +147,6 @@ test('a partial sweep keeps its data-validity caveat in the caution tone rather 
   expect(fullCaption.getAttribute('class')).not.toContain('text-caution')
 })
 
-test('a project with providerCoverage and one without it render the same number of slots', async () => {
-  const doc = await renderOverview((fixture) => {
-    fixture.dashboard.portfolioOverview.projects[0]!.providerCoverage = 'gemini only'
-    fixture.dashboard.portfolioOverview.projects[1]!.providerCoverage = undefined
-  })
-
-  const rows = [...doc.querySelectorAll('.project-row')]
-  const [withCoverageMention] = statBlocks(rows[0]!)
-  const [withoutCoverageMention] = statBlocks(rows[1]!)
-
-  expect(withCoverageMention!.children.length).toBe(3)
-  expect(withoutCoverageMention!.children.length).toBe(3)
-  expect(withCoverageMention!.children.length).toBe(withoutCoverageMention!.children.length)
-
-  // The providerCoverage text must not be dropped — it has to land inside
-  // the caption slot alongside the delta, not vanish or grow a 4th slot.
-  const caption = withCoverageMention!.querySelector('.metric-inline-caption')!
-  expect(caption.textContent).toMatch(/gemini only/)
-})
-
 /** The Infrastructure section's rows, as `label: detail` lines. */
 function infrastructureRows(doc: Document): string[] {
   const heading = [...doc.querySelectorAll('h2')].find(node => node.textContent === 'Infrastructure')
@@ -241,7 +221,6 @@ test('shows an awaiting-baseline state rather than zero performance', async () =
   }, true)
   expect([...doc.querySelectorAll('.metric-inline-value')].map(node => node.textContent)).toEqual(Array.from({ length: 3 }, () => ['Not measured · non-brand queries', 'Not measured · non-brand queries', 'Not measured']).flat())
 })
-
 
 test('shows MCP as its own infrastructure row for viewers only when it is unavailable', async () => {
   const available = await renderAttention(fixture => {

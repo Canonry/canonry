@@ -1,3 +1,4 @@
+import { integerParameter } from './decimal-integer.js'
 import { WINDOW_SETS, parseWindowIn, windowDays } from './time-window.js'
 import { shareOfVoiceContextFields } from './share-of-voice.js'
 import { z } from 'zod'
@@ -735,7 +736,7 @@ export const sourceBreakdownQuerySchema = z.object({
    * Pool only the newest N sweeps in the window. A multi-location sweep counts
    * once, with every location's run. Cannot be combined with `runId`.
    */
-  lastSweeps: z.coerce.number().int().positive().max(SOURCE_BREAKDOWN_MAX_LAST_SWEEPS).optional(),
+  lastSweeps: integerParameter(z.number().int().positive().max(SOURCE_BREAKDOWN_MAX_LAST_SWEEPS)).optional(),
 })
 export type SourceBreakdownQuery = z.infer<typeof sourceBreakdownQuerySchema>
 

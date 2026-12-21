@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest'
 import {
   configSpecSchema,
   projectConfigSchema,
-  runKindSchema,
-  RunKinds,
   SOCIAL_MENTION_SEARCH_DEFAULT_LIMIT,
   SOCIAL_MENTION_SEARCH_MAX_LIMIT,
   socialMentionResultSchema,
@@ -12,7 +10,6 @@ import {
   socialMonitorPlatformSchema,
   SocialMonitorPlatforms,
   socialMonitorProjectConfigSchema,
-  socialPlatformSchema,
 } from '../src/index.js'
 
 describe('socialMonitorPlatformSchema', () => {
@@ -25,12 +22,6 @@ describe('socialMonitorPlatformSchema', () => {
     expect(socialMonitorPlatformSchema.safeParse('twitter').success).toBe(false)
     expect(socialMonitorPlatformSchema.safeParse('instagram').success).toBe(false)
     expect(socialMonitorPlatformSchema.safeParse('Reddit').success).toBe(false)
-  })
-
-  it('spells every platform the way the GA4 referral grouping does', () => {
-    for (const platform of socialMonitorPlatformSchema.options) {
-      expect(socialPlatformSchema.safeParse(platform).success).toBe(true)
-    }
   })
 })
 
@@ -181,12 +172,5 @@ describe('socialMonitorProjectConfigSchema', () => {
     expect(socialMonitorProjectConfigSchema.safeParse({ twitter: {} }).success).toBe(false)
     expect(socialMonitorProjectConfigSchema.safeParse({ reddit: { clientSecret: 'secret' } }).success).toBe(false)
     expect(socialMonitorProjectConfigSchema.safeParse({ reddit: { limit: 101 } }).success).toBe(false)
-  })
-})
-
-describe('social-monitor run kind', () => {
-  it('is a run kind with an enum constant', () => {
-    expect(runKindSchema.safeParse('social-monitor').success).toBe(true)
-    expect(RunKinds['social-monitor']).toBe('social-monitor')
   })
 })

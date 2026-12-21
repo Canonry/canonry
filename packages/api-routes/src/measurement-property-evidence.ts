@@ -23,6 +23,7 @@ import {
   MEASUREMENT_PAGE_DEFAULT_LIMIT,
   MEASUREMENT_PLAN_V2_SCHEMA_VERSION,
   MeasurementEvidenceShapes,
+  integerInput,
   measurementPropertyEvidenceQuerySchema,
   measurementPropertyEvidenceResponseSchema,
   notFound,
@@ -72,7 +73,7 @@ interface EvidenceCursor {
 }
 
 function parseEvidenceQuery(raw: Record<string, unknown>): MeasurementPropertyEvidenceQuery {
-  const candidate = { ...raw, ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }) }
+  const candidate = { ...raw, ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }) }
   const parsed = measurementPropertyEvidenceQuerySchema.safeParse(candidate)
   if (!parsed.success) {
     throw validationError('Invalid measurement property evidence query', { issues: parsed.error.issues })

@@ -1,4 +1,4 @@
-import { siteAuditIssueListQuerySchema } from '@canonry/canonry-contracts'
+import { parseDecimalInteger, siteAuditIssueListQuerySchema } from '@canonry/canonry-contracts'
 import { CliError, usageError } from '../cli-error.js'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
 import {
@@ -7,6 +7,7 @@ import {
   getStringArray,
   multiStringOption,
   parseIntegerOption,
+  positiveIntegerFlag,
   requireProject,
   requireStringOption,
   stringOption,
@@ -40,7 +41,7 @@ function auditIssueSelection(input: CliCommandInput, command: string, usage: str
   const selection = siteAuditIssueListQuerySchema.safeParse({
     runId: getString(input.values, 'run-id'),
     cursor: getString(input.values, 'cursor'),
-    limit: limit === undefined ? undefined : Number(limit),
+    limit: limit === undefined ? undefined : parseDecimalInteger(limit),
     site: getString(input.values, 'site'),
   })
   if (!selection.success) {
@@ -61,8 +62,8 @@ const AGENT_READINESS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     run: async input => {
       const { listAgentReadinessRuns } = await import('../commands/technical-aeo.js')
       const project = requireProject(input, 'agent-readiness.runs', 'canonry agent-readiness runs <project> [--limit <n>]')
-      const limit = input.values.limit === undefined ? undefined : Number(input.values.limit)
-      if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 100)) throw usageError('Use an integer --limit from 1 to 100.')
+      const raw = getString(input.values, 'limit')
+      const limit = raw === undefined ? undefined : positiveIntegerFlag(raw, 'Use an integer --limit from 1 to 100.', 100)
       await listAgentReadinessRuns(project, limit, input.format)
     },
   },

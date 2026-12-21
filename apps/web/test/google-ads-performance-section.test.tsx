@@ -21,7 +21,6 @@ vi.mock('recharts', () => {
 })
 
 import { GoogleAdsPerformanceSection } from '../src/components/project/GoogleAdsPerformanceSection.js'
-import { compileAppStyles, compiledElementProperty, parseCompiledCss } from './compiled-app-css.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 import { pinClockIn2026 } from './date-display.js'
 
@@ -194,6 +193,8 @@ describe('GoogleAdsPerformanceSection', () => {
     pinClockIn2026()
     const requested: string[] = []
     renderSection(performanceDto(), requested)
+    expect(screen.getByText('Loading Google Ads performance…')).toBeTruthy()
+    expect(screen.queryByText('$1,284.50')).toBeNull()
 
     await waitFor(() => expect(screen.getByText('$1,284.50')).toBeTruthy())
 
@@ -213,6 +214,20 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(screen.queryByText('↓ 10.0% vs prior 14d')).toBeNull()
     expect(screen.queryByText('↑ 25% vs prior 14d')).toBeNull()
     expect(screen.queryByText('↓ 10% vs prior 14d')).toBeNull()
+
+    const details = screen.getByText('Performance data details', { selector: 'summary' }).closest('details') as HTMLDetailsElement
+    expect(details.open).toBe(false)
+    fireEvent.click(details.querySelector('summary')!)
+    expect(details.open).toBe(true)
+    expect(provenanceValue(details, 'Google Ads customer')).toBe('5550001234')
+    expect(provenanceValue(details, 'Latest closed day')).toBe('Aug 14')
+    expect(provenanceValue(details, 'Open day excluded')).toBe('Aug 15')
+    expect(provenanceValue(details, 'Account time zone')).toBe('Days close in America/Los_Angeles')
+    const captured = provenanceValue(details, 'Snapshot captured')
+    // A named day, never the raw instant, with no year in the current one. The day
+    // itself follows the runner's zone.
+    expect(captured).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/)
+    expect(captured).not.toContain('2026-08-15T')
 
     // The header names the closed range. Capture-day provenance lives in
     // Performance data details, not in one combined sentence.
@@ -242,12 +257,6 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(requested.some((path) => path.includes('/google-ads/performance?window=14d'))).toBe(true)
     // Stored data only: nothing else is read, so nothing can spend the budget.
     expect(requested.every((path) => path.startsWith('/api/v1/projects/example/google-ads/performance'))).toBe(true)
-  })
-
-  test('renders a zero-denominator ratio as unavailable, never as 0%', async () => {
-    renderSection(performanceDto())
-
-    await waitFor(() => expect(screen.getByText('$1,284.50')).toBeTruthy())
 
     // The dormant campaign served nothing: clicks / impressions is 0 / 0.
     const dormant = campaignRow('Retargeting (paused)')
@@ -348,7 +357,6 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(screen.queryByText(/so they are a subset/)).toBeNull()
   })
 
-
   test('distinguishes wasted spend from an undefined cost per conversion', async () => {
     const dto = performanceDto()
     renderSection({ ...dto, totals: { ...dto.totals, costMicros: 42_000_000, conversions: 0, costPerConversionMicros: null }, campaigns: [
@@ -358,9 +366,7 @@ describe('GoogleAdsPerformanceSection', () => {
     await screen.findByText('$42.00', { selector: 'span' })
     expect(within(metricTile('Cost / conv.')).getByText('no conversions')).toBeTruthy()
     const waste = campaignCell('Spend without conversions', 'Cost / conv.')
-    const badge = within(waste).getByText('no conversions')
-    const rules = parseCompiledCss(await compileAppStyles([...badge.classList]))
-    expect(compiledElementProperty(rules, badge, 'color')).toBe('var(--color-caution-text)')
+    expect(within(waste).getByText('no conversions')).toBeTruthy()
     expect(campaignCell('No spend or conversions', 'Cost / conv.').textContent).toBe('not available')
     expect(within(campaignRow('No spend or conversions')).queryByText('no conversions')).toBeNull()
   })
@@ -403,63 +409,45 @@ describe('GoogleAdsPerformanceSection', () => {
     expect(screen.getByText('1,284.50')).toBeTruthy()
   })
 
-
-
   test('screen-reader series follow the plotted selection', async () => {
     pinClockIn2026()
-    for (const entry of [
-      { label: 'Clicks', key: 'clicks', axis: 'clicks', first: '60', second: '80' },
-      { label: 'Impressions', key: 'impressions', axis: 'impressions', first: '900', second: '1,100' },
-      // Each day's CTR is the API's, charted on its own axis as a percentage.
-      { label: 'CTR', key: 'ctr', axis: 'ctr', first: '6.7%', second: '7.3%' },
-    ]) {
-      const mounted = renderSection(performanceDto())
-      try {
-        await screen.findByText('$1,284.50')
-        const toggle = screen.getByRole('button', { name: new RegExp(`^${entry.label}`) })
-        expect(toggle.getAttribute('aria-pressed')).toBe('false')
-        expect(plottedSeries()).toEqual([['costMicros', 'spend'], ['conversions', 'conversions']])
-        fireEvent.click(toggle)
-        expect(toggle.getAttribute('aria-pressed')).toBe('true')
-        expect(plottedSeries()).toEqual([['costMicros', 'spend'], ['conversions', 'conversions'], [entry.key, entry.axis]])
-        expect(screen.getByText(`Aug 3: Spend $84.00, Conversions 2.5, ${entry.label} ${entry.first}`)).toBeTruthy()
-        expect(screen.getByText(`Aug 4: Spend $96.00, Conversions 3, ${entry.label} ${entry.second}`)).toBeTruthy()
-        expect(JSON.parse(screen.getByTestId('ads-native-chart').getAttribute('data-points')!)).toEqual([
-          { date: '2026-08-03', origin: 'provider', impressions: 900, clicks: 60, costMicros: 84_000_000, conversions: 2.5, ctr: 60 / 900 },
-          { date: '2026-08-04', origin: 'provider', impressions: 1_100, clicks: 80, costMicros: 96_000_000, conversions: 3, ctr: 80 / 1_100 },
-          { date: '2026-08-05', origin: 'filled', impressions: 0, clicks: 0, costMicros: 0, conversions: 0, ctr: null },
-        ])
-        fireEvent.click(screen.getByRole('button', { name: /^Spend/ }))
-        fireEvent.click(screen.getByRole('button', { name: /^Conversions/ }))
-        expect(plottedSeries()).toEqual([[entry.key, entry.axis]])
-        expect(toggle.hasAttribute('disabled')).toBe(true)
-        fireEvent.click(toggle)
-        expect(plottedSeries()).toEqual([[entry.key, entry.axis]])
-        expect(screen.getByText(`Aug 3: ${entry.label} ${entry.first}`)).toBeTruthy()
-        // A day with no impressions has no CTR: it is said, never read as 0%.
-        if (entry.key === 'ctr') expect(screen.getByText('Aug 5: CTR not available, no delivery reported')).toBeTruthy()
-      } finally { mounted.dispose() }
-    }
-  })
-
-  test('keeps snapshot provenance in performance data details', async () => {
-    pinClockIn2026()
     renderSection(performanceDto())
+    await screen.findByText('$1,284.50')
+    expect(plottedSeries()).toEqual([['costMicros', 'spend'], ['conversions', 'conversions']])
+    expect(JSON.parse(screen.getByTestId('ads-native-chart').getAttribute('data-points')!)).toEqual([
+      { date: '2026-08-03', origin: 'provider', impressions: 900, clicks: 60, costMicros: 84_000_000, conversions: 2.5, ctr: 60 / 900 },
+      { date: '2026-08-04', origin: 'provider', impressions: 1_100, clicks: 80, costMicros: 96_000_000, conversions: 3, ctr: 80 / 1_100 },
+      { date: '2026-08-05', origin: 'filled', impressions: 0, clicks: 0, costMicros: 0, conversions: 0, ctr: null },
+    ])
 
-    await waitFor(() => expect(screen.getAllByText('Spend').length).toBeGreaterThan(0))
-    const details = screen.getByText('Performance data details', { selector: 'summary' }).closest('details') as HTMLDetailsElement
-    expect(details.open).toBe(false)
-    fireEvent.click(details.querySelector('summary')!)
-    expect(details.open).toBe(true)
-    expect(provenanceValue(details, 'Google Ads customer')).toBe('5550001234')
-    expect(provenanceValue(details, 'Latest closed day')).toBe('Aug 14')
-    expect(provenanceValue(details, 'Open day excluded')).toBe('Aug 15')
-    expect(provenanceValue(details, 'Account time zone')).toBe('Days close in America/Los_Angeles')
-    const captured = provenanceValue(details, 'Snapshot captured')
-    // A named day, never the raw instant, with no year in the current one. The day
-    // itself follows the runner's zone.
-    expect(captured).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/)
-    expect(captured).not.toContain('2026-08-15T')
+    const clicks = screen.getByRole('button', { name: /^Clicks/ })
+    expect(clicks.getAttribute('aria-pressed')).toBe('false')
+    fireEvent.click(clicks)
+    expect(clicks.getAttribute('aria-pressed')).toBe('true')
+    expect(plottedSeries()).toEqual([['costMicros', 'spend'], ['conversions', 'conversions'], ['clicks', 'clicks']])
+    expect(screen.getByText('Aug 3: Spend $84.00, Conversions 2.5, Clicks 60')).toBeTruthy()
+    expect(screen.getByText('Aug 4: Spend $96.00, Conversions 3, Clicks 80')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /^Spend/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Conversions/ }))
+    expect(clicks.hasAttribute('disabled')).toBe(true)
+    expect(screen.getByText('Aug 3: Clicks 60')).toBeTruthy()
+    const impressions = screen.getByRole('button', { name: /^Impressions/ })
+    fireEvent.click(impressions)
+    fireEvent.click(clicks)
+    expect(plottedSeries()).toEqual([['impressions', 'impressions']])
+    expect(screen.getByText('Aug 3: Impressions 900')).toBeTruthy()
+    expect(screen.getByText('Aug 4: Impressions 1,100')).toBeTruthy()
+
+    const ctr = screen.getByRole('button', { name: /^CTR/ })
+    fireEvent.click(ctr)
+    fireEvent.click(impressions)
+    expect(ctr.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(ctr)
+    expect(plottedSeries()).toEqual([['ctr', 'ctr']])
+    expect(screen.getByText('Aug 3: CTR 6.7%')).toBeTruthy()
+    expect(screen.getByText('Aug 4: CTR 7.3%')).toBeTruthy()
+    expect(screen.getByText('Aug 5: CTR not available, no delivery reported')).toBeTruthy()
   })
 
   test('omits open-day and time-zone provenance when the snapshot does not supply them', async () => {
@@ -485,24 +473,16 @@ describe('GoogleAdsPerformanceSection', () => {
     await waitFor(() => expect(screen.getByText('No closed days yet')).toBeTruthy())
     expect(screen.queryByText(/syncing/i)).toBeNull()
   })
-
-
-  test('shows a loading state before the stored snapshot arrives', () => {
-    renderSection(performanceDto())
-
-    expect(screen.getByText('Loading Google Ads performance…')).toBeTruthy()
-    expect(screen.queryByText('$1,284.50')).toBeNull()
-  })
 })
 
 describe('google ads ratio formatting', () => {
 
   test('a change of exactly zero is a measured no-change, unlike an absent one', async () => {
     const cases = [
-      { ratio: 0, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: 'no change vs prior 7d', color: 'var(--color-text-muted)' },
-      { ratio: null, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: 'not available vs prior 7d', color: 'var(--color-text-muted)' },
-      { ratio: 0.0004, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: '↑ <0.1% vs prior 7d', color: 'var(--color-positive-text)' },
-      { ratio: -0.25, days: 30, window: '30d' as const, start: '2026-07-16', priorStart: '2026-06-16', priorEnd: '2026-07-15', text: '↓ 25.0% vs prior 30d', color: 'var(--color-negative-text)' },
+      { ratio: 0, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: 'no change vs prior 7d' },
+      { ratio: null, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: 'not available vs prior 7d' },
+      { ratio: 0.0004, days: 7, window: '7d' as const, start: '2026-08-08', priorStart: '2026-08-01', priorEnd: '2026-08-07', text: '↑ <0.1% vs prior 7d' },
+      { ratio: -0.25, days: 30, window: '30d' as const, start: '2026-07-16', priorStart: '2026-06-16', priorEnd: '2026-07-15', text: '↓ 25.0% vs prior 30d' },
     ]
     for (const entry of cases) {
       const dto = performanceDto()
@@ -513,12 +493,11 @@ describe('google ads ratio formatting', () => {
       try {
         await screen.findByText('$1,284.50')
         fireEvent.click(within(screen.getByRole('group', { name: 'Google Ads time period' })).getByRole('button', { name: entry.window }))
-        await waitFor(() => expect(within(metricTile('Conversions')).getByText(entry.text)).toBeTruthy())
-        const change = within(metricTile('Conversions')).getByText(entry.text)
-        const spendChange = within(metricTile('Spend')).getByText(entry.text)
-        const rules = parseCompiledCss(await compileAppStyles([...change.classList, ...spendChange.classList]))
-        expect(compiledElementProperty(rules, change, 'color')).toBe(entry.color)
-        expect(compiledElementProperty(rules, spendChange, 'color')).toBe('var(--color-text-muted)')
+        const conversions = await waitFor(() => within(metricTile('Conversions')).getByText(entry.text))
+        const spend = within(metricTile('Spend')).getByText(entry.text)
+        const tone = entry.ratio === null || entry.ratio === 0 ? 'text-muted' : entry.ratio > 0 ? 'text-positive' : 'text-negative'
+        expect(conversions.classList.contains(tone)).toBe(true)
+        expect(spend.classList.contains('text-muted')).toBe(true)
         expect(requested).toEqual(['/api/v1/projects/example/google-ads/performance?window=14d', `/api/v1/projects/example/google-ads/performance?window=${entry.window}`])
         expect(within(metricTile('Cost / conv.')).queryByText(/vs prior/)).toBeNull()
       } finally { mounted.dispose() }

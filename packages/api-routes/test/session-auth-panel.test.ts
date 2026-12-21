@@ -8,17 +8,13 @@
  * "is this free".
  */
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   adsConnections,
   apiKeys,
-  createClient,
-  migrate,
   projects,
   userSessions,
   type DatabaseClient,
@@ -59,7 +55,6 @@ const VIEWER_PASSWORD = 'a-long-enough-viewer-password'
 const ORIGIN = 'http://localhost:4100'
 const HOST = 'localhost:4100'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let projectId: string
@@ -121,9 +116,7 @@ async function signIn(name: string, password: string): Promise<string> {
 }
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-panel-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
 
   projectId = crypto.randomUUID()
   const now = new Date().toISOString()
@@ -199,7 +192,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 // ─── P1.1 the CSRF rule keyed on the wrong attribute ───────────────────────
@@ -278,11 +271,12 @@ test('callers behind a proxy are told apart when the forwarded chain is trusted'
   const proxied = await bootProxiedApp(true)
 
   try {
-    const statuses: number[] = []
-    for (let attempt = 0; attempt < 40; attempt++) {
-      statuses.push((await guessFrom(proxied, '203.0.113.9', attempt)).statusCode)
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const denied = await guessFrom(proxied, '203.0.113.9', attempt)
+      expect([denied.statusCode, denied.json().error.code]).toEqual([401, 'AUTH_REQUIRED'])
     }
-    expect(statuses).toContain(429)
+    const blocked = await guessFrom(proxied, '203.0.113.9', 30)
+    expect([blocked.statusCode, blocked.json().error.code]).toEqual([429, 'QUOTA_EXCEEDED'])
 
     // A different person, behind the SAME proxy, is unaffected — which is the
     // whole point. Keyed on the socket they would share one budget and this
@@ -300,36 +294,8 @@ test('callers behind a proxy are told apart when the forwarded chain is trusted'
   }
 })
 
-test('an undeclared proxy still budgets, and does so on the only honest address', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  const proxied = await bootProxiedApp(false)
-
-  try {
-    // Nothing here was declared, so the forwarded header is just a string the
-    // caller chose and carries no weight. The budget applies to the socket —
-    // the only address that cannot be forged — and therefore still applies.
-    const statuses: number[] = []
-    for (let attempt = 0; attempt < 40; attempt++) {
-      statuses.push((await guessFrom(proxied, '203.0.113.9', attempt)).statusCode)
-    }
-    expect(statuses).toContain(429)
-
-    // The cost of leaving it undeclared is that everyone behind the proxy
-    // shares that bucket. That is a MISCONFIGURATION for the operator to fix
-    // with CANONRY_TRUST_PROXY, and it is a far better failure than a budget an
-    // attacker can switch off from outside by inventing a header.
-    const bystander = await proxied.inject({
-      method: 'POST',
-      url: '/api/v1/auth/login',
-      remoteAddress: '10.0.0.2',
-      headers: { 'x-forwarded-for': '198.51.100.4', origin: ORIGIN, host: HOST },
-      payload: { name: 'owner', password: ADMIN_PASSWORD },
-    })
-    expect(bystander.statusCode).toBe(429)
-  } finally {
-    await proxied.close()
-  }
-})
+// The same forwarded bystander on an undeclared proxy must be blocked.
+// session-auth-panel2 checks it against the exact direct-caller budget.
 
 test('the trust setting reads the way an operator would write it', async () => {
   const { resolveTrustProxy } = await import('../src/trust-proxy.js')
@@ -347,100 +313,37 @@ test('the trust setting reads the way an operator would write it', async () => {
 
 // ─── P2.4 a GET that spends money ──────────────────────────────────────────
 
-test('the paid live-delivery read is refused to a view-only account', async () => {
+test('only credentials granted paid ads reads can reach delivery and planning providers', async () => {
+  const delivery = '/api/v1/projects/sample/ads/live-delivery'
+  async function denied(headers: Record<string, string>) {
+    for (const url of [delivery, ...PAID_PLANNING_READS]) {
+      const res = await app.inject({ method: 'GET', url, headers })
+      expect([res.statusCode, res.json().error.code], url).toEqual([403, 'FORBIDDEN'])
+    }
+    expect(liveDeliveryCalls).toBe(0)
+    expect(planningReadCalls).toBe(0)
+  }
+
+  await denied(withKey(READ_KEY))
+  // users.read is unrelated, but it does not carry the read-only token.
+  await denied(withKey(NARROW_KEY))
   await createAccount('owner', ADMIN_PASSWORD, 'admin')
   await createAccount('watcher', VIEWER_PASSWORD, 'viewer')
   const viewer = await signIn('watcher', VIEWER_PASSWORD)
-
-  const res = await app.inject({
-    method: 'GET',
-    url: '/api/v1/projects/sample/ads/live-delivery',
-    headers: { cookie: `${USER_SESSION_COOKIE_NAME}=${viewer}` },
-  })
-
-  // A GET, so nothing in the method-based gate can see it — but it fans out
-  // thousands of billed provider calls.
-  expect(res.statusCode).toBe(403)
-  expect(liveDeliveryCalls).toBe(0)
-})
-
-test('the paid live-delivery read is refused to a read-only key', async () => {
-  const res = await app.inject({
-    method: 'GET',
-    url: '/api/v1/projects/sample/ads/live-delivery',
-    headers: withKey(READ_KEY),
-  })
-  expect(res.statusCode).toBe(403)
-  expect(liveDeliveryCalls).toBe(0)
-})
-
-test('the paid live-delivery read is refused to a key scoped to something unrelated', async () => {
-  // A key scoped to `users.read` is not read-only (it never opted into the
-  // `read` token), so the OLD deny-list gate — "refuse only if read-only" —
-  // let it sail straight through to a route that fans out to ~4000 billed
-  // OpenAI Ads requests. It was never granted any ads authority at all.
-  const res = await app.inject({
-    method: 'GET',
-    url: '/api/v1/projects/sample/ads/live-delivery',
-    headers: withKey(NARROW_KEY),
-  })
-  expect(res.statusCode).toBe(403)
-  expect(liveDeliveryCalls).toBe(0)
-})
-
-// ─── the OTHER GETs that spend money ───────────────────────────────────────
-//
-// live-delivery was gated on its own; the four planning reads next to it were
-// not. They are a different shape of the same hole — no gate at all rather
-// than a wrong-shaped one — and every credential below reached the provider
-// through them while being refused by the route one door down.
-
-test('the paid planning reads are refused to a read-only key', async () => {
-  for (const url of PAID_PLANNING_READS) {
-    const res = await app.inject({ method: 'GET', url, headers: withKey(READ_KEY) })
-    expect(res.statusCode).toBe(403)
-  }
-  expect(planningReadCalls).toBe(0)
-})
-
-test('the paid planning reads are refused to a key scoped to something unrelated', async () => {
-  for (const url of PAID_PLANNING_READS) {
-    const res = await app.inject({ method: 'GET', url, headers: withKey(NARROW_KEY) })
-    expect(res.statusCode).toBe(403)
-  }
-  expect(planningReadCalls).toBe(0)
-})
-
-test('the paid planning reads are refused to a view-only account', async () => {
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  await createAccount('watcher', VIEWER_PASSWORD, 'viewer')
-  const viewer = await signIn('watcher', VIEWER_PASSWORD)
-
-  for (const url of PAID_PLANNING_READS) {
-    const res = await app.inject({
-      method: 'GET',
-      url,
-      headers: { cookie: `${USER_SESSION_COOKIE_NAME}=${viewer}` },
-    })
-    expect(res.statusCode).toBe(403)
-  }
-  expect(planningReadCalls).toBe(0)
-})
-
-test('the paid planning reads still serve the credentials that were granted ads authority', async () => {
-  // The gate has to stay open for the key every operator actually holds: the
-  // `canonry init` root key, and the ads-operator key the docs tell you to
-  // mint. Otherwise this closes the hole by breaking onboarding.
-  for (const url of PAID_PLANNING_READS) {
-    expect((await app.inject({ method: 'GET', url, headers: withKey(ROOT_KEY) })).statusCode).toBe(200)
-  }
-  expect(planningReadCalls).toBe(PAID_PLANNING_READS.length)
+  await denied({ cookie: `${USER_SESSION_COOKIE_NAME}=${viewer}` })
 
   seedKey('ads-operator', ADS_OPERATOR_KEY, ['read', 'ads.write', 'ads.activate'])
-  for (const url of PAID_PLANNING_READS) {
-    expect((await app.inject({ method: 'GET', url, headers: withKey(ADS_OPERATOR_KEY) })).statusCode).toBe(200)
+  const allowed = await app.inject({ method: 'GET', url: delivery, headers: withKey(ADS_OPERATOR_KEY) })
+  expect(allowed.statusCode, allowed.body).toBe(200)
+  expect(liveDeliveryCalls).toBeGreaterThan(0)
+  for (const token of [ROOT_KEY, ADS_OPERATOR_KEY]) {
+    const before = planningReadCalls
+    for (const url of PAID_PLANNING_READS) {
+      const res = await app.inject({ method: 'GET', url, headers: withKey(token) })
+      expect(res.statusCode, url).toBe(200)
+    }
+    expect(planningReadCalls - before).toBe(PAID_PLANNING_READS.length)
   }
-  expect(planningReadCalls).toBe(PAID_PLANNING_READS.length * 2)
 })
 
 // ─── P2.3 the admin gate ignored what the key could do ─────────────────────
@@ -694,6 +597,19 @@ test('somebody can end every session they have without needing a root key', asyn
   const laptop = await signIn('owner', ADMIN_PASSWORD)
   const phone = await signIn('owner', ADMIN_PASSWORD)
 
+  // Revoke-all handles its own session and must reject a foreign origin
+  // before changing either of the two sessions.
+  const foreign = await app.inject({
+    method: 'DELETE',
+    url: '/api/v1/auth/sessions',
+    headers: { cookie: `${USER_SESSION_COOKIE_NAME}=${laptop}`, origin: 'http://evil.localhost:4100', host: HOST },
+  })
+  expect([foreign.statusCode, foreign.json().error.code]).toEqual([403, 'FORBIDDEN'])
+  const stillWorks = await app.inject({
+    method: 'GET', url: '/api/v1/projects', headers: { cookie: `${USER_SESSION_COOKIE_NAME}=${laptop}` },
+  })
+  expect(stillWorks.statusCode).toBe(200)
+
   const listed = await app.inject({
     method: 'GET',
     url: '/api/v1/auth/sessions',
@@ -738,32 +654,6 @@ test('one account cannot end another account sessions', async () => {
     method: 'GET',
     url: '/api/v1/projects',
     headers: { cookie: `${USER_SESSION_COOKIE_NAME}=${admin}` },
-  })
-  expect(stillWorks.statusCode).toBe(200)
-})
-
-test('another origin cannot end somebody else sessions for them', async () => {
-  // The revoke route handles its own session so it works from a session the
-  // rest of the API is refusing — which means it has to run the same-origin
-  // check itself, or it becomes a cross-origin logout button.
-  await createAccount('owner', ADMIN_PASSWORD, 'admin')
-  const session = await signIn('owner', ADMIN_PASSWORD)
-
-  const foreign = await app.inject({
-    method: 'DELETE',
-    url: '/api/v1/auth/sessions',
-    headers: {
-      cookie: `${USER_SESSION_COOKIE_NAME}=${session}`,
-      origin: 'http://evil.localhost:4100',
-      host: HOST,
-    },
-  })
-  expect(foreign.statusCode).toBe(403)
-
-  const stillWorks = await app.inject({
-    method: 'GET',
-    url: '/api/v1/projects',
-    headers: { cookie: `${USER_SESSION_COOKIE_NAME}=${session}` },
   })
   expect(stillWorks.statusCode).toBe(200)
 })

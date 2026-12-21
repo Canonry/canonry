@@ -333,12 +333,12 @@ export function relinkOrphanedSnapshotQueryIds(tx: MigrationDb): void {
  * already resolved to nodes; the source table is cleared by the normalized
  * URLs the writer compares in `isSelfLink`.
  */
-export function dropSiteCrawlSelfLinks(tx: MigrationDb): void {
+function dropSiteCrawlSelfLinks(tx: MigrationDb): void {
   tx.run(sql.raw('DELETE FROM site_crawl_edges WHERE source_url = target_url'))
   tx.run(sql.raw('DELETE FROM site_crawl_graph_edges WHERE source_node_key = target_node_key'))
 }
 
-export function backfillSiteCrawlPageHealthState(tx: MigrationDb): void {
+function backfillSiteCrawlPageHealthState(tx: MigrationDb): void {
   const BATCH = 500
   for (;;) {
     const rows = tx.all(sql.raw(`
@@ -438,7 +438,7 @@ function* chunked<T>(values: readonly T[], size = 500): Generator<T[]> {
  * keeps the ubiquity answer and its snapshot keeps a NULL ruleset version,
  * which is what makes reads report `applied` rather than `applied-placement`.
  */
-export function backfillSiteCrawlTemplateLinks(tx: MigrationDb): void {
+function backfillSiteCrawlTemplateLinks(tx: MigrationDb): void {
   // Attempts, not links: the small table drives the loop, an attempt with no
   // links still needs its snapshot state, and nothing scans the link table to
   // find work.
@@ -534,7 +534,7 @@ export function backfillSiteCrawlTemplateLinks(tx: MigrationDb): void {
   }
 }
 
-export function backfillQuerySnapshotServedModel(tx: MigrationDb): void {
+function backfillQuerySnapshotServedModel(tx: MigrationDb): void {
   tx.run(sql.raw(`
     UPDATE query_snapshots
     SET served_model = json_extract(raw_response, '$.apiResponse.model')
@@ -6227,6 +6227,33 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
            schedule_version = excluded.schedule_version, revision = '', started_at = NULL, finished_at = excluded.finished_at
            WHERE scheduled_refreshes.due_at <= excluded.due_at;
        END`,
+    ],
+  },
+  {
+    version: 240,
+    name: 'require-sentiment-result-work-item',
+    // A rowid table's TEXT PRIMARY KEY can be NULL. SQLite then skips the
+    // composite project/work reference. Guard writes without rewriting old rows.
+    statements: [
+      `CREATE TRIGGER IF NOT EXISTS sentiment_results_require_work_insert
+       BEFORE INSERT ON sentiment_results WHEN NEW.work_item_id IS NULL
+       BEGIN SELECT RAISE(ABORT, 'Sentiment result requires a work item'); END`,
+      `CREATE TRIGGER IF NOT EXISTS sentiment_results_require_work_update
+       BEFORE UPDATE ON sentiment_results WHEN NEW.work_item_id IS NULL
+       BEGIN SELECT RAISE(ABORT, 'Sentiment result requires a work item'); END`,
+    ],
+  },
+  {
+    version: 241,
+    name: 'require-site-crawl-request-run',
+    // A missing run must not detach the request from its project/run pair.
+    statements: [
+      `CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_insert
+       BEFORE INSERT ON site_crawl_run_requests WHEN NEW.run_id IS NULL
+       BEGIN SELECT RAISE(ABORT, 'Site crawl request requires a run'); END`,
+      `CREATE TRIGGER IF NOT EXISTS site_crawl_requests_require_run_update
+       BEFORE UPDATE ON site_crawl_run_requests WHEN NEW.run_id IS NULL
+       BEGIN SELECT RAISE(ABORT, 'Site crawl request requires a run'); END`,
     ],
   },
 ]

@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { eq, sql } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ProviderBatchSubmitError, parseRunError, type ProviderAdapter, type ProviderBatchResultLine } from '@canonry/canonry-contracts'
@@ -40,18 +41,13 @@ import {
 // hands the run to the poller, which ingests each batch through the same
 // recordSlot as a sync answer and finalizes the run once, from the database.
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 beforeEach(() => {
-  telemetry.trackEvent.mockReset()
   resetSharedProviderExecutionGates()
 })
 
-const events = (name: string) => telemetry.trackEvent.mock.calls.filter(([event]) => event === name)
+const events = (name: string) => trackEvent.mock.calls.filter(([event]) => event === name)
 const HOUR = 60 * 60 * 1000
 
 interface Harness {

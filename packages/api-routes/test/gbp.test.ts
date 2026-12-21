@@ -5,7 +5,8 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { eq, gte } from 'drizzle-orm'
-import { createClient, migrate, projects, runs, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, auditLog, writeNegativeReviewMaxStars } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, gbpLocations, gbpDailyMetrics, gbpKeywordImpressions, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpAttributesSnapshots, gbpPlaceDetails, gbpReviews, gbpReviewRatings, auditLog, writeNegativeReviewMaxStars } from '@canonry/canonry-db'
 import { AppError, gbpReviewListResponseSchema, shiftIsoCalendarDate, type GbpSummaryDto, type GoogleConnectionType } from '@canonry/canonry-contracts'
 import { GBP_LOCATION_DATA_TABLES, googleRoutes, type GoogleRoutesOptions } from '../src/google.js'
 import { authPlugin, hashApiKey } from '../src/auth.js'
@@ -32,8 +33,7 @@ interface StoredConnection {
 function buildApp(withAuth = false) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbp-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const connections: StoredConnection[] = []
 
   const app = Fastify()

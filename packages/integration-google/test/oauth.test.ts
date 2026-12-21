@@ -1,36 +1,25 @@
+import fc from 'fast-check'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getAuthUrl, exchangeCode, refreshAccessToken } from '../src/oauth.js'
-import { GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, GSC_SCOPE } from '../src/constants.js'
+import { GOOGLE_TOKEN_URL, GSC_SCOPE } from '../src/constants.js'
 
-describe('getAuthUrl', () => {
-  it('generates a valid Google OAuth URL with required params', () => {
-    const url = getAuthUrl('client-id-123', 'http://localhost:4100/callback', [GSC_SCOPE])
-    const parsed = new URL(url)
-    expect(parsed.origin + parsed.pathname).toBe(GOOGLE_AUTH_URL)
-    expect(parsed.searchParams.get('client_id')).toBe('client-id-123')
-    expect(parsed.searchParams.get('redirect_uri')).toBe('http://localhost:4100/callback')
-    expect(parsed.searchParams.get('response_type')).toBe('code')
-    expect(parsed.searchParams.get('scope')).toBe(GSC_SCOPE)
-    expect(parsed.searchParams.get('access_type')).toBe('offline')
-    expect(parsed.searchParams.get('prompt')).toBe('consent')
-  })
-
-  it('includes state parameter when provided', () => {
-    const url = getAuthUrl('client-id', 'http://localhost/cb', [GSC_SCOPE], 'my-state')
-    const parsed = new URL(url)
-    expect(parsed.searchParams.get('state')).toBe('my-state')
-  })
-
-  it('omits state parameter when not provided', () => {
-    const url = getAuthUrl('client-id', 'http://localhost/cb', [GSC_SCOPE])
-    const parsed = new URL(url)
-    expect(parsed.searchParams.get('state')).toBe(null)
-  })
-
-  it('joins multiple scopes with space', () => {
-    const url = getAuthUrl('client-id', 'http://localhost/cb', ['scope1', 'scope2'])
-    const parsed = new URL(url)
-    expect(parsed.searchParams.get('scope')).toBe('scope1 scope2')
+it('preserves the redirect, optional state and ordered scopes as separate Google OAuth parameters', () => {
+  const scopes = fc.subarray([GSC_SCOPE, 'https://www.googleapis.com/auth/indexing', 'openid'], { minLength: 1 })
+  const state = fc.option(fc.string({ maxLength: 40 }).map(value => `return:${value}`), { nil: undefined })
+  const redirect = 'http://localhost:4100/callback?next=/a&view=b'
+  fc.assert(fc.property(scopes, state, (requested, nonce) => {
+    const url = new URL(getAuthUrl('client-id-123', redirect, [...requested], nonce))
+    expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth')
+    expect(url.hash).toBe('')
+    expect(url.searchParams.size).toBe(nonce === undefined ? 6 : 7)
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: 'client-id-123', redirect_uri: redirect, response_type: 'code',
+      access_type: 'offline', prompt: 'consent', scope: requested.join(' '),
+      ...(nonce === undefined ? {} : { state: nonce }),
+    })
+  }), {
+    seed: 4373, numRuns: 24,
+    examples: [[[GSC_SCOPE], undefined], [['scope1', 'scope2'], 'my-state'], [[GSC_SCOPE], 'a+b&scope=bad#fragment']],
   })
 })
 
@@ -77,12 +66,8 @@ describe('exchangeCode', () => {
   it('throws GoogleAuthError on non-OK response', async () => {
     globalThis.fetch = async () => new Response('{"error": "invalid_grant"}', { status: 400 })
 
-    await expect(
-      () => exchangeCode('cid', 'csecret', 'bad-code', 'http://localhost/cb'),
-    ).rejects.toThrow(/Token exchange failed/)
-    await expect(
-      () => exchangeCode('cid', 'csecret', 'bad-code', 'http://localhost/cb'),
-    ).rejects.toThrow(/400/)
+    await expect(exchangeCode('cid', 'csecret', 'bad-code', 'http://localhost/cb'))
+      .rejects.toThrow('Token exchange failed (400): invalid_grant')
   })
 
   it('sanitizes secrets when error response JSON parsing fails', async () => {

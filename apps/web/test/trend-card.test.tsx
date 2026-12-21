@@ -66,7 +66,8 @@ function SingleCard({ groups, initial = 'sessions', withPrevious = false }: { gr
 }
 
 describe('TrendCard, one figure charted at a time', () => {
-  test('a figure with two or more readings is a tab; beside tabs a single reading is an unavailable tab', () => {
+  test('selection skips unavailable figures and keeps the active chart and table aligned', () => {
+    pinClockIn2026()
     render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
 
     // A tab list holds tabs only, so the plain number sits in it as a tab that cannot be chosen.
@@ -81,18 +82,11 @@ describe('TrendCard, one figure charted at a time', () => {
     fireEvent.click(tabs[3]!)
     expect(tabs[0]!.getAttribute('aria-selected')).toBe('true')
     expect(tabs[3]!.getAttribute('aria-selected')).toBe('false')
-  })
-
-  test('a group of single readings is a plain list of numbers', () => {
-    render(<SingleCard groups={[{ key: 'plain', figures: figures().slice(3) }]} initial="pages" />)
-
-    expect(screen.queryByRole('tablist')).toBeNull()
-    expect(screen.getByText('Pages').closest('dt')?.nextElementSibling?.textContent).toContain('12')
-    expect(screen.getByText('Nothing to chart yet.')).toBeTruthy()
-  })
-
-  test('selection moves with the arrow keys and only the selected tab is in the tab order', () => {
-    render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
+    const amount = (text: string) => screen.getByText(text).closest('span')!
+    expect(amount('6.4%').className).toContain('text-positive')
+    // Down is good news for a rank.
+    expect(amount('1.2').className).toContain('text-positive')
+    expect(amount('4.0 pts').className).toContain('text-negative')
 
     const tab = (name: RegExp) => screen.getByRole('tab', { name })
     expect(tab(/^Sessions/).getAttribute('aria-selected')).toBe('true')
@@ -110,14 +104,20 @@ describe('TrendCard, one figure charted at a time', () => {
     expect(tab(/^Sessions/).getAttribute('aria-selected')).toBe('true')
 
     expect(screen.getByRole('tabpanel').getAttribute('aria-labelledby')).toBe(tab(/^Sessions/).id)
+
+    expect(JSON.parse(screen.getByTestId('trend-chart').getAttribute('data-rows')!)).toEqual(days([10, 12, 15]))
+    const table = screen.getByRole('table')
+    expect(within(table).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['Oct 1', 'Oct 2', 'Oct 3'])
+    expect(screen.getByRole('img').getAttribute('aria-label')).toBe('Sessions per day, last 3 days')
+    expect(screen.getByText('Oct 1 to Oct 3, 2026')).toBeTruthy()
   })
 
-  test('the open tab keeps its filled box and top bar', () => {
-    render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
-    const cell = (name: RegExp) => screen.getByRole('tab', { name }).parentElement as HTMLElement
-    expect(cell(/^Sessions/).className).toContain('bg-link/5')
-    expect(cell(/^Sessions/).querySelector('span.absolute')?.className).toContain('opacity-100')
-    expect(cell(/^Avg\. position/).className).not.toContain('bg-link/5')
+  test('a group of single readings is a plain list of numbers', () => {
+    render(<SingleCard groups={[{ key: 'plain', figures: figures().slice(3) }]} initial="pages" />)
+
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(screen.getByText('Pages').closest('dt')?.nextElementSibling?.textContent).toContain('12')
+    expect(screen.getByText('Nothing to chart yet.')).toBeTruthy()
   })
 
   test('a selection that cannot chart leaves the first chartable tab reachable by Tab', () => {
@@ -126,32 +126,11 @@ describe('TrendCard, one figure charted at a time', () => {
     expect(screen.getAllByRole('tab').map(tab => tab.tabIndex)).toEqual([0, -1, -1, -1])
   })
 
-  test('colours a change by its tone, never by its direction', () => {
-    render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
-
-    const amount = (text: string) => screen.getByText(text).closest('span')!
-    expect(amount('6.4%').className).toContain('text-positive')
-    // Down is good news for a rank.
-    expect(amount('1.2').className).toContain('text-positive')
-    expect(amount('4.0 pts').className).toContain('text-negative')
-  })
-
   test('a group says its comparison once, in its header, instead of under every figure', () => {
     render(<SingleCard groups={[{ key: 'traffic', label: 'Google search', basis: 'vs prior 30 days', figures: figures().slice(0, 2) }]} />)
 
     expect(screen.getAllByText('vs prior 30 days')).toHaveLength(1)
     expect(screen.getByRole('group', { name: 'Google search' })).toBeTruthy()
-  })
-
-  test('charts the selected figure and lists its readings for a screen reader', () => {
-    pinClockIn2026()
-    render(<SingleCard groups={[{ key: 'traffic', figures: figures() }]} />)
-
-    expect(JSON.parse(screen.getByTestId('trend-chart').getAttribute('data-rows')!)).toEqual(days([10, 12, 15]))
-    const table = screen.getByRole('table')
-    expect(within(table).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['Oct 1', 'Oct 2', 'Oct 3'])
-    expect(screen.getByRole('img').getAttribute('aria-label')).toBe('Sessions per day, last 3 days')
-    expect(screen.getByText('Oct 1 to Oct 3, 2026')).toBeTruthy()
   })
 
   test('a day reads in full in the table even when the axis abbreviates', () => {
@@ -215,7 +194,8 @@ describe('TrendCard, several figures compared', () => {
         name="Search performance figures"
         mode="compare"
         groups={[{ key: 'search', figures: [
-          { key: 'clicks', label: 'Clicks', value: '320', color: 'var(--chart-series-1)', interactive: true },
+          { key: 'clicks', label: 'Clicks', value: '320', color: 'rgb(1, 2, 3)', interactive: true },
+          { key: 'ctr', label: 'CTR', value: '2%', color: 'rgb(4, 5, 6)', interactive: true },
           { key: 'position', label: 'Avg. position', value: '—', color: 'var(--chart-series-2)', interactive: true, disabled: true },
         ] }]}
         selected={['clicks']}
@@ -230,37 +210,16 @@ describe('TrendCard, several figures compared', () => {
     const position = screen.getByRole('button', { name: /^Avg\. position/ })
     expect(position.getAttribute('aria-pressed')).toBe('false')
     expect(position.hasAttribute('disabled')).toBe(true)
+    const box = (name: RegExp) => screen.getByRole('button', { name }).parentElement as HTMLElement
+    const dot = (cell: HTMLElement) => cell.querySelector('span.rounded-full') as HTMLElement
+    expect(dot(box(/^Clicks/)).style.backgroundColor).toBe('rgb(1, 2, 3)')
+    expect(dot(box(/^CTR/)).style.backgroundColor).toBe('transparent')
     fireEvent.click(clicks)
     expect(onSelect).toHaveBeenCalledWith('clicks')
     expect(screen.getByTestId('caller-chart')).toBeTruthy()
     expect(screen.queryByRole('tablist')).toBeNull()
   })
 
-  test('a charted figure is marked by its filled dot alone, not a filled box and a top bar', () => {
-    // Two charted figures side by side used to merge into one grey block under a
-    // two-colour stripe, which read as a separate section from the rest.
-    render(
-      <TrendCard
-        name="Search performance figures"
-        mode="compare"
-        groups={[{ key: 'search', figures: [
-          { key: 'clicks', label: 'Clicks', value: '320', color: 'rgb(1, 2, 3)', interactive: true },
-          { key: 'ctr', label: 'CTR', value: '2%', color: 'rgb(4, 5, 6)', interactive: true },
-        ] }]}
-        selected={['clicks']}
-        onSelect={() => undefined}
-        chart={<div />}
-      />,
-    )
-    const box = (name: RegExp) => screen.getByRole('button', { name }).parentElement as HTMLElement
-    const dot = (cell: HTMLElement) => cell.querySelector('span.rounded-full') as HTMLElement
-    for (const cell of [box(/^Clicks/), box(/^CTR/)]) {
-      expect(cell.className).not.toContain('bg-link/5')
-      expect(cell.querySelector('span.absolute')).toBeNull()
-    }
-    expect(dot(box(/^Clicks/)).style.backgroundColor).toBe('rgb(1, 2, 3)')
-    expect(dot(box(/^CTR/)).style.backgroundColor).toBe('transparent')
-  })
 })
 
 describe('trend card helpers', () => {

@@ -8,6 +8,9 @@ type Database = FastifyInstance['db']
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 type Component = 'traffic' | 'daily' | 'ai' | 'social' | 'acquisition' | 'leads'
 
+// Older pages could be marked complete despite uncollected rows.
+export const GA_PAGED_DEFINITION = 'v2'
+
 export interface GaSyncCoveragePlan {
   projectId: string
   propertyId: string

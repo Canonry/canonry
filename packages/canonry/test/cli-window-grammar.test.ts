@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { invokeCli } from './cli-test-utils.js'
+import { mockApiClient } from './helpers/mock-api-client.js'
 
-const { createApiClient } = vi.hoisted(() => ({ createApiClient: vi.fn(() => { throw new Error('Unexpected API request before window validation') }) }))
-vi.mock('../src/client.js', () => ({ createApiClient }))
+const createApiClient = vi.fn(() => { throw new Error('Unexpected API request before window validation') })
+mockApiClient(createApiClient)
 
 const metrics = ['7d', '30d', '90d', 'all']
 const selections: Array<[string[], string[]]> = [
@@ -78,20 +79,28 @@ it.each([['ga', 'acquisition'], ['google', 'performance'], ['google', 'performan
   expect(createApiClient).not.toHaveBeenCalled()
 })
 
-it.each(['json', 'jsonl'])('names invalid stored-read fields in %s errors', async format => {
-  for (const [command, field] of [
+it.each(['json', 'jsonl'])('names invalid read options in %s errors before creating a client', async format => {
+  for (const [command, field, code = 'CLI_USAGE_ERROR'] of [
     [['traffic', 'samples', 'example', '--kind', 'bogus'], 'kind'],
     [['traffic', 'samples', 'example', '--since', 'not-a-date'], 'since'],
     [['traffic', 'samples', 'example', '--limit', '501'], 'limit'],
     [['ga', 'acquisition', 'example', '--group-by', 'bogus'], 'groupBy'],
     [['ga', 'acquisition', 'example', '--offset=-1'], 'offset'],
     [['traffic', 'referral-assessment', 'example', '--start', '2026-09-01'], '--end'],
+    [['agent-readiness', 'runs', 'example', '--limit=1.0000000000000001'], '--limit'],
+    [['agent-readiness', 'issues', 'example', '--limit=1.0000000000000001'], '--limit'],
+    [['seo', 'competitors', 'example', '--limit=1.0000000000000001'], 'limit'],
+    [['seo', 'competitors', 'example', '--offset='], 'offset'],
+    [['seo', 'trends', 'example', '--profile-id', 'main', '--days=30.0000000000000001'], '--days'],
+    [['webflow', 'pages', 'example', '--limit=1.0000000000000001'], 'limit', 'VALIDATION_ERROR'],
+    [['webflow', 'seo-context', 'example', '--limit=1.0000000000000001'], 'limit', 'VALIDATION_ERROR'],
   ] as const) {
     const result = await invokeCli([...command, '--format', format])
-    expect(result.exitCode).toBe(1)
+    expect.soft(result.exitCode, command.join(' ')).toBe(1)
     const error = JSON.parse(result.stderr).error
-    expect(error.message).toContain(field)
+    expect.soft(error.code, command.join(' ')).toBe(code)
+    expect.soft(error.message, command.join(' ')).toContain(field)
     expect(error.message).not.toMatch(/^\[|\n/)
-    expect(createApiClient).not.toHaveBeenCalled()
   }
+  expect(createApiClient).not.toHaveBeenCalled()
 })

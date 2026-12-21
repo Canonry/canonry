@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { MIN_BRAND_ALIAS_KEY_LENGTH, MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
-import { brandKeyFromText, brandWords, textContainsAnyBrandAliasInAnyCase } from './brand-matching.js'
+import { brandKeyFromText, brandKeyLength, brandWords, textContainsAnyBrandAliasInAnyCase } from './brand-matching.js'
 import { validationError } from './errors.js'
+import { asRecord } from './record.js'
 import { brandLabelFromDomain, hostMatchesDomain, hostOf, normalizeCompetitorDomain, registrableDomain } from './url-normalize.js'
 
 /**
@@ -68,6 +69,12 @@ export function normalizeCompetitorAliases(aliases: readonly string[] | null | u
   return result
 }
 
+/** Ignore malformed stored JSON without discarding valid detections or their evidence. */
+export function storedAutoAliasRecords<T extends { name: unknown }>(records: readonly T[] | null | undefined): (T & { name: string })[] {
+  if (!Array.isArray(records)) return []
+  return records.filter((entry: T): entry is T & { name: string } => typeof asRecord(entry)?.name === 'string')
+}
+
 /**
  * Every alias a competitor answers to besides its domain: its curated aliases,
  * then its auto-detected names, minus any name the operator blocked (compared
@@ -77,10 +84,7 @@ export function normalizeCompetitorAliases(aliases: readonly string[] | null | u
  */
 export function competitorIdentityAliases(competitor: CompetitorIdentityInput): string[] {
   const curated = normalizeCompetitorAliases(competitor.aliases)
-  const auto = (competitor.autoAliases ?? [])
-    .map(entry => entry.name)
-    // Stored JSON: a malformed entry is skipped, never matched.
-    .filter((name): name is string => typeof name === 'string')
+  const auto = storedAutoAliasRecords(competitor.autoAliases).map(entry => entry.name)
   if (auto.length === 0) return curated
   const blocked = new Set(normalizeCompetitorAliases(competitor.blockedAliases).map(brandKeyFromText))
   return normalizeCompetitorAliases([
@@ -139,7 +143,7 @@ export function untrackedDomainBrandAliases(domain: string): string[] {
   const label = brandLabelFromDomain(domain)
   const host = hostOf(domain)
   return usableBrandAliases([
-    ...(brandKeyFromText(label).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [label] : []),
+    ...(brandKeyLength(brandKeyFromText(label)) >= MIN_DOMAIN_BRAND_KEY_LENGTH ? [label] : []),
     ...(host?.includes('.') ? [host] : []),
   ])
 }
@@ -175,7 +179,7 @@ function domainIdentityNames(domain: string): IdentityName[] {
   const labelKey = brandKeyFromText(brandLabelFromDomain(domain))
   return competitorBrandAliases({ domain }).map((alias) => {
     const name = identityName(alias)
-    return name.key === labelKey && labelKey.length < MIN_DOMAIN_BRAND_KEY_LENGTH ? { ...name, wordsOnly: true } : name
+    return name.key === labelKey && brandKeyLength(labelKey) < MIN_DOMAIN_BRAND_KEY_LENGTH ? { ...name, wordsOnly: true } : name
   })
 }
 
@@ -535,29 +539,29 @@ export function planCompetitorAliases(
       } else if (name.key.length < MIN_BRAND_ALIAS_KEY_LENGTH) {
         rejection = { domain: entry.domain, alias, reason: 'too-short' }
       } else {
+        const conflicts = conflictsFor(index, name, entry.explicit)
+        // A carried-over alias that a newly added domain overlaps blocks
+        // that add before a project rename or another stored list can
+        // displace the alias. Reject every such add, regardless of order.
+        const blockedAdds = entry.explicit ? [] : conflicts.filter(conflict => conflict.viaDomain && conflict.added)
+        if (blockedAdds.length > 0) {
+          for (const conflict of blockedAdds) {
+            rejected.push({
+              domain: conflict.domain,
+              alias,
+              reason: 'claimed-by-alias',
+              conflictsWith: entry.domain,
+              ...conflictingNameField(name, conflict.name),
+            })
+          }
+          // The stored alias stays as it was; the write fails.
+          kept.push(alias)
+          continue
+        }
         const claim = projectClaim(name)
         if (claim) {
           rejection = { domain: entry.domain, alias, reason: 'project-brand', ...conflictingNameField(name, claim) }
         } else {
-          const conflicts = conflictsFor(index, name, entry.explicit)
-          // A carried-over alias that a newly added domain overlaps blocks
-          // that add, even when the alias also overlaps a stored list, so the
-          // outcome never depends on which conflict is found first.
-          const blockedAdds = entry.explicit ? [] : conflicts.filter(conflict => conflict.viaDomain && conflict.added)
-          if (blockedAdds.length > 0) {
-            for (const conflict of blockedAdds) {
-              rejected.push({
-                domain: conflict.domain,
-                alias,
-                reason: 'claimed-by-alias',
-                conflictsWith: entry.domain,
-                ...conflictingNameField(name, conflict.name),
-              })
-            }
-            // The stored alias stays as it was; the write fails.
-            kept.push(alias)
-            continue
-          }
           const conflict = conflicts.at(0)
           if (conflict) {
             rejection = {
@@ -934,7 +938,7 @@ export function planCompetitorAutoAliases(
     const drop = (reason: CompetitorAutoAliasDropReason, extra: Partial<CompetitorAutoAliasDrop> = {}): CompetitorAutoAliasDrop =>
       ({ domain: entry.domain, alias, reason, stored, ...extra })
     if (alias.length > COMPETITOR_ALIAS_MAX_LENGTH) return drop('too-long')
-    if (name.key.length < minKeyLength) return drop('too-short')
+    if (brandKeyLength(name.key) < minKeyLength) return drop('too-short')
     if (entry.blocked.has(name.key)) return drop('blocked')
     if (textContainsAnyBrandAliasInAnyCase(alias, entry.ownNames)) return drop('already-matched')
     if (!stored && textContainsAnyBrandAliasInAnyCase(alias, entry.ownPinNames)) return drop('already-matched')

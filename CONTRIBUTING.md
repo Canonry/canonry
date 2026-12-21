@@ -25,7 +25,7 @@ This runs `pnpm install`, builds all packages, and installs `canonry` globally v
 Individual commands:
 
 ```bash
-pnpm check                  # Fast lint of changed JS/TS files
+pnpm check                  # Lint changed JS/TS files and prove changed business rules
 pnpm lint:staged            # Fast lint of staged JS/TS content
 pnpm typecheck              # Incremental workspace check
 pnpm typecheck:source       # Force a check against the original sources
@@ -86,14 +86,15 @@ Omit file inventories, implementation diaries, and repeated before/after section
 
 Complete the checklist and collect results **before opening a PR**, including a draft.
 Outside contributors must run the full workspace checks for code changes. Focused tests and future CI runs do not replace these results.
-During local iteration, do not run tests, test watchers, or `pnpm verify`. Run them after the changes are final:
+Agents use `pnpm check` and diff review during iteration. Skip tests and watchers until final validation.
+Run `pnpm check` before committing. Reserve `pnpm verify` and other long workspace checks for the **FINAL commit** intended for the upstream push.
 
 ```bash
 pnpm check
 pnpm verify
 ```
 
-`pnpm verify` runs generated-file checks, full typechecks, type-aware lint, and the full test suite (`pnpm run test`).
+`pnpm verify` runs generated-file checks, full typechecks, [business rule proofs](docs/testing.md#formal-verification), type-aware lint, and all product tests (`pnpm run test`). Repository tooling checks run separately with `pnpm test:tooling`.
 It stops at the first failure. Report each completed check separately. Never claim that later checks ran after an earlier failure.
 
 - [ ] Read and followed the root and affected folders' `AGENTS.md` files.

@@ -7,12 +7,10 @@ import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
+beforeAll(async () => { await preloadShellDetails() })
 
 afterEach(() => {
   cleanup()

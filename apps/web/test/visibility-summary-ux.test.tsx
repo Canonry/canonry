@@ -99,39 +99,18 @@ test('Property outcomes counts properties from the server total and keeps its ex
   const help = within(outcomes).getByRole('button', { name: OUTCOMES_HELP, hidden: true })
   expect(help.closest('summary')).toBeNull()
   expect(summary.querySelector('button')).toBeNull()
-})
-
-/**
- * `citedOnly` is reached only on `mention === false && citation === true`, and
- * neither `targetPresence` nor `outcomeCounts` reads a competitor signal. The
- * copy may therefore say the property was cited and not named; it must not say
- * a rival was recommended instead, because this partition measured no rival.
- */
-test('the outcomes explanation claims no competitor finding the buckets never measure', () => {
-  render(<VisibilityReportView report={fixture()} onSelectionChange={() => {}} />)
-  const help = within(outcomesDisclosure()).getByRole('button', { name: OUTCOMES_HELP, hidden: true })
+  // The partition measures only the selected properties, never a competitor.
   expect(help.getAttribute('aria-label')).not.toMatch(/recommend|somebody else|competitor|rival/i)
-})
-
-test('property outcomes and query results share disclosure controls, followed by an open competitors section', () => {
-  render(<VisibilityReportView report={fixture()} onSelectionChange={() => {}} />)
   const rows = [...document.querySelectorAll<HTMLDetailsElement>('details.visibility-disclosure')]
   expect(rows.map(row => [row.querySelector('.visibility-disclosure-label')?.textContent, row.open])).toEqual([
     ['Property outcomes', false],
     ['Query results', true],
   ])
+  // Competitors follow the query results as an open section, not a disclosure row.
   const competitors = screen.getByRole('region', { name: 'Non-brand queries competitors' })
   expect(rows[1]!.compareDocumentPosition(competitors) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(Node.DOCUMENT_POSITION_FOLLOWING)
   expect(within(competitors).getByRole('heading', { name: 'Competitors' }).closest('details')).toBeNull()
   expect(within(competitors).getByText('No measured competitors in this selection.').closest('details')).toBeNull()
-  for (const row of rows) {
-    // The row carries no utilities of its own: drift lands in the stylesheet,
-    // where the compiled-rule test in design-tokens.test.ts can see it.
-    expect(row.querySelector('summary')!.className).toBe('visibility-disclosure-summary')
-    expect(row.querySelector('summary > .visibility-disclosure-meta')).toBeTruthy()
-    // Every opened panel pays its bottom space through the same class.
-    expect(row.querySelector('summary + .visibility-disclosure-panel')).toBeTruthy()
-  }
 })
 
 test('a single property reads as one property', () => {

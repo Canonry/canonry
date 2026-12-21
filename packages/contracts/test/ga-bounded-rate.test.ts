@@ -1,21 +1,13 @@
-import { describe, it, expect } from 'vitest'
+import fc from 'fast-check'
+import { it, expect } from 'vitest'
 import { parseBoundedRate } from '../src/formatting.js'
 
-describe('parseBoundedRate', () => {
-  it('passes a rate inside 0..1 through', () => {
-    expect(parseBoundedRate(0.62)).toBe(0.62)
-    expect(parseBoundedRate(0)).toBe(0)
-    expect(parseBoundedRate(1)).toBe(1)
-  })
-
-  it('reports an out-of-range rate as unavailable rather than passing it on', () => {
-    // engagementRate is contract-bounded to 0..1. Passing 1.4 through would
-    // throw at the schema boundary instead of degrading to "not measured".
-    expect(parseBoundedRate(1.4)).toBeNull()
-    expect(parseBoundedRate(-0.2)).toBeNull()
-  })
-
-  it('preserves null', () => {
-    expect(parseBoundedRate(null)).toBeNull()
-  })
+it('passes through a measured fraction and reports invalid GA readings as unavailable', () => {
+  const reading = fc.double({ min: 0, max: 1, noNaN: true })
+  fc.assert(fc.property(reading, value => {
+    expect(parseBoundedRate(value)).toBe(value)
+    expect(parseBoundedRate(value - 2)).toBeNull()
+    expect(parseBoundedRate(value + 2)).toBeNull()
+  }), { seed: 62, numRuns: 12, examples: [[0], [0.62], [1]] })
+  expect([null, NaN, Infinity, -0.2, 1.4].map(parseBoundedRate)).toEqual([null, null, null, null, null])
 })

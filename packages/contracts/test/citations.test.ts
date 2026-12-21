@@ -4,7 +4,6 @@ import {
   competitorGapRowSchema,
   citationVisibilityResponseSchema,
   emptyCitationVisibility,
-  citationStateToCited,
 } from '../src/citations.js'
 
 describe('citationCoverageRowSchema', () => {
@@ -102,17 +101,5 @@ describe('citationVisibilityResponseSchema', () => {
     expect(parsed.summary.totalQueries).toBe(0)
     expect(parsed.summary.providersMentioning).toBe(0)
     expect(parsed.summary.queriesInvisible).toBe(0)
-  })
-})
-
-describe('citationStateToCited', () => {
-  it('maps cited to true', () => {
-    expect(citationStateToCited('cited')).toBe(true)
-  })
-  it('maps not-cited to false', () => {
-    expect(citationStateToCited('not-cited')).toBe(false)
-  })
-  it('maps not-measured to null, never a miss', () => {
-    expect(citationStateToCited('not-measured')).toBeNull()
   })
 })

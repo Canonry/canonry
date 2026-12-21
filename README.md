@@ -394,8 +394,8 @@ git clone https://github.com/Canonry/canonry.git && cd canonry
 pnpm install
 ```
 
-For local agent work, run tests only after changes are finalized and ready for push or review.
-`pnpm verify` is optional locally. See [CONTRIBUTING.md](./CONTRIBUTING.md) and the [testing guide](docs/testing.md).
+Agents use `pnpm check` during iteration and reserve long checks for the final commit before an upstream push.
+Outside code contributions require `pnpm verify`. See [CONTRIBUTING.md](./CONTRIBUTING.md) and the [testing guide](docs/testing.md).
 
 <a href="https://github.com/Canonry/canonry/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=Canonry/canonry" alt="Canonry contributors" />

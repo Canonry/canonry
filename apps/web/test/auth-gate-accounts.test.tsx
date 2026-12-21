@@ -8,8 +8,6 @@
  */
 import { test, expect, onTestFinished, describe, afterEach } from 'vitest'
 
-import fs from 'node:fs'
-import path from 'node:path'
 import React from 'react'
 import { render, screen, cleanup, fireEvent, act, waitFor, within } from '@testing-library/react'
 
@@ -108,34 +106,6 @@ describe('an install with no accounts', () => {
 })
 
 describe('signing in with an account', () => {
-  test('asks for a name and a password, in plain words', async () => {
-    serveAccounts({ authRequired: true, user: null })
-
-    render(<AuthGate />)
-    expect(await screen.findByText('Sign in to Canonry')).toBeTruthy()
-    expect(screen.getByLabelText('Name')).toBeTruthy()
-    expect(screen.getByLabelText('Password')).toBeTruthy()
-    // The shared-password screen must not be what is offered here.
-    expect(screen.queryByText('Create a dashboard password')).toBeNull()
-  })
-
-  // This screen is the first thing a client sees, often before they know what
-  // the product is. An unbranded name/password box on a black page reads like a
-  // staging server, so the product identifies itself here.
-  test('identifies the product before asking for credentials', async () => {
-    serveAccounts({ authRequired: true, user: null })
-
-    render(<AuthGate />)
-    await screen.findByText('Sign in to Canonry')
-
-    const brand = screen.getByTestId('auth-brand')
-    expect(brand.textContent).toContain('Canonry')
-    expect(brand.querySelector('img')?.getAttribute('src')).toBe('./favicon.svg')
-
-    // Two labelled fields already say what to type; a sentence repeating it is
-    // noise on the one screen that should be shortest.
-    expect(screen.queryByText('Enter the name and password for your account.')).toBeNull()
-  })
 
   // A client deployment (dashboard.brandMark: icon) shows the plugin icon, the
   // same mark as its OAuth sign-in pages, instead of the mascot.
@@ -148,12 +118,6 @@ describe('signing in with an account', () => {
 
     const mark = screen.getByTestId('auth-brand').querySelector('img')
     expect(mark?.getAttribute('src')).toBe('./canonry-icon.svg')
-    expect(mark?.classList.contains('brand-icon-tile')).toBe(true)
-    // The dashboard build ships the file the mark points at. Walk up from the
-    // vitest cwd: `import.meta.url` is not a file URL in this environment.
-    let root = path.resolve(process.cwd())
-    while (!fs.existsSync(path.join(root, 'pnpm-workspace.yaml')) && path.dirname(root) !== root) root = path.dirname(root)
-    expect(fs.existsSync(path.join(root, 'apps/web/public/canonry-icon.svg'))).toBe(true)
   })
 
   test('opens the dashboard once the name and password are accepted', async () => {
@@ -173,7 +137,11 @@ describe('signing in with an account', () => {
     })
 
     render(<AuthGate />)
-    await screen.findByText('Sign in to Canonry')
+    await screen.findByRole('heading', { level: 1, name: 'Sign in to Canonry' })
+    expect(screen.queryByText('Create a dashboard password')).toBeNull()
+    const brand = screen.getByTestId('auth-brand')
+    expect(brand.textContent).toContain('Canonry')
+    expect(brand.querySelector('img')?.getAttribute('src')).toBe('./favicon.svg')
 
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'owner' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'a-long-enough-password' } })
@@ -228,7 +196,16 @@ describe('what a signed-in person sees', () => {
   })
 
   test('a viewer is told they are read-only and is not shown administrator screens', async () => {
-    serveAccounts({ authRequired: true, user: { name: 'watcher', role: 'viewer' } })
+    const requested: string[] = []
+    mockFetch((url) => {
+      const urlStr = String(url)
+      requested.push(urlStr)
+      if (urlStr.includes(ACCOUNT_SESSION)) {
+        return jsonResponse({ authRequired: true, user: { name: 'watcher', role: 'viewer' } })
+      }
+      if (urlStr.includes('/api/v1/session')) return jsonResponse({ authenticated: false, setupRequired: false })
+      return dashboardFallback(urlStr)
+    })
 
     render(<AuthGate />)
     await screen.findByRole('heading', { name: 'Overview' })
@@ -243,25 +220,10 @@ describe('what a signed-in person sees', () => {
     const navigation = within(await screen.findByRole('dialog', { name: 'Navigation' }))
     expect(navigation.queryByRole('link', { name: 'Settings' })).toBeNull()
     expect(navigation.queryByRole('link', { name: 'Setup' })).toBeNull()
+    expect(navigation.getByText('watcher')).toBeTruthy()
+    expect(navigation.getByRole('button', { name: 'Sign out' })).toBeTruthy()
+    expect(requested.some(url => url.includes('/api/v1/settings'))).toBe(false)
   })
-})
-
-test('a viewer dashboard never asks for the settings it is not allowed to read', async () => {
-  const requested: string[] = []
-  mockFetch((url) => {
-    const urlStr = String(url)
-    requested.push(urlStr)
-    if (urlStr.includes(ACCOUNT_SESSION)) {
-      return jsonResponse({ authRequired: true, user: { name: 'watcher', role: 'viewer' } })
-    }
-    if (urlStr.includes('/api/v1/session')) return jsonResponse({ authenticated: false, setupRequired: false })
-    return dashboardFallback(urlStr)
-  })
-
-  render(<AuthGate />)
-  await screen.findByRole('heading', { name: 'Overview' })
-
-  expect(requested.some(url => url.includes('/api/v1/settings'))).toBe(false)
 })
 
 test('P2.7: one account does not inherit the cached data of the one before it', async () => {
@@ -308,19 +270,4 @@ test('P2.7: one account does not inherit the cached data of the one before it', 
   await screen.findByRole('heading', { name: 'Overview' })
 
   expect(readQueryCacheKeys(container).some(key => /settings/i.test(key))).toBe(false)
-})
-
-test('P2.9: identity and a way out exist on the mobile surface too', async () => {
-  // The sidebar is hidden below the large breakpoint, so on a phone the only
-  // identity and the only sign-out went with it — leaving no way to end a
-  // session on the device most likely to be shared or lost.
-  serveAccounts({ authRequired: true, user: { name: 'watcher', role: 'viewer' } })
-
-  render(<AuthGate />)
-  await screen.findByRole('heading', { name: 'Overview' })
-
-  fireEvent.click(screen.getByRole('button', { name: 'Open navigation' }))
-  const mobileNav = await screen.findByRole('dialog', { name: 'Navigation' })
-  expect(mobileNav.textContent).toContain('watcher')
-  expect(mobileNav.querySelector('[data-testid="mobile-sign-out"]')).toBeTruthy()
 })

@@ -250,17 +250,23 @@ test('loads the scorecard and pages for a selected historical audit', async () =
   expect(fetchedUrls.filter((url) => url.includes('runId=audit_old'))).toHaveLength(2)
 })
 
-test.each([
-  { avgScore: 88, status: 'fail', pagesPassing: 49, pagesPartial: 0, pagesFailing: 1, label: 'Fail' },
-  { avgScore: 74, status: 'partial', pagesPassing: 49, pagesPartial: 1, pagesFailing: 0, label: 'Partial' },
-])('labels a factor by its API status $status instead of its $avgScore average', ({ label, ...factor }) => {
+test('factor results come from their server status even when the higher average failed', () => {
   const queryClient = makeClient()
   queryClient.setQueryData(auditRunsKey, [])
-  queryClient.setQueryData(scoreKey, { ...score('audit_old'), factors: [{ id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 20, ...factor }] })
+  queryClient.setQueryData(scoreKey, {
+    ...score('audit_old'), pagesAudited: 50, pagesDiscovered: 50,
+    factors: [
+      { id: 'ai-crawler-access', name: 'AI Crawler Access', weight: 4, avgScore: 88, status: 'fail', pagesPassing: 49, pagesPartial: 0, pagesFailing: 1 },
+      { id: 'content-depth', name: 'Content Depth', weight: 10, avgScore: 74, status: 'partial', pagesPassing: 49, pagesPartial: 1, pagesFailing: 0 },
+    ],
+  })
   render(<QueryClientProvider client={queryClient}><TechnicalAeoSection projectName={projectName} projectId={projectId} /></QueryClientProvider>)
-  const row = screen.getByRole('row', { name: /AI Crawler Access/ })
-  expect(within(row).getByText(String(factor.avgScore))).not.toBeNull()
-  expect(within(row).getByText(label)).not.toBeNull()
+  const failed = within(screen.getByRole('row', { name: /AI Crawler Access/ }))
+  const partial = within(screen.getByRole('row', { name: /Content Depth/ }))
+  expect(failed.getByText('88')).not.toBeNull()
+  expect(failed.getByText('Fail')).not.toBeNull()
+  expect(partial.getByText('74')).not.toBeNull()
+  expect(partial.getByText('Partial')).not.toBeNull()
 })
 
 test('shows a cross-cutting issue share as the API sent it, through formatPercent', () => {
@@ -670,7 +676,6 @@ test('keeps recommendation-free integrated findings truthful and single-column',
   expect(factorButton.hasAttribute('aria-controls')).toBe(false)
 })
 
-
 test.each([false, true])('managed standalone audit controls are role-aware (hasData=%s)', hasData => {
   for (const role of ['viewer', 'admin'] as const) {
     window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
@@ -838,7 +843,6 @@ test('names the site-score share of an expanded check, and nothing for a scan wi
     queryClient.clear()
   }
 })
-
 
 test('explains optional checks without opening their affected-page rows', () => {
   const queryClient = makeClient()
