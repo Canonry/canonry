@@ -1,6 +1,8 @@
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { Worker } from 'node:worker_threads'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as contracts from '@canonry/canonry-contracts'
@@ -201,6 +203,33 @@ describe('durable startup path repairs', () => {
     } finally {
       normalize.mockRestore()
       writer.$client.close()
+    }
+  })
+
+  it.each(REPAIRS)('waits out another process\u2019s write lock before repairing a $kind page', async ({ kind, name }) => {
+    seed(kind, 'locked')
+    // A second connection on its own thread holds the write lock, as a live
+    // server does while an operator runs the manual backfill.
+    const holder = new Worker(`
+      const { parentPort, workerData } = require('node:worker_threads')
+      const Database = require(workerData.driver)
+      const db = new Database(workerData.file)
+      db.exec('BEGIN IMMEDIATE')
+      db.prepare('UPDATE projects SET updated_at = updated_at').run()
+      parentPort.postMessage('locked')
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, workerData.holdMs)
+      db.exec('COMMIT')
+      db.close()
+    `, { eval: true, workerData: { driver: createRequire(import.meta.url).resolve('better-sqlite3'), file: databasePath, holdMs: 300 } })
+    const exited = new Promise(resolve => holder.once('exit', resolve))
+    await new Promise(resolve => holder.once('message', resolve))
+    try {
+      const repair = kind === 'traffic' ? backfillNormalizedPaths : backfillAiReferralPaths
+      expect(await repair(db)).toEqual({ examined: 1, updated: 1, unchanged: 0 })
+      expect(normalized(kind, 'locked')).toBe('/about')
+      expect(marker(name)).toBeUndefined()
+    } finally {
+      await exited
     }
   })
 

@@ -89,6 +89,8 @@ export async function repairStoredPaths(
       return row.landingPageNormalized === next ? [] : [{ row, next }]
     })
     if (changes.length > 0) {
+      // Take the write lock first: a transaction that reads before it writes
+      // fails at once when another connection writes, without waiting.
       const written = db.transaction((tx) => {
         // A newer host can start a different normalization between pages.
         // Read its marker in the same SQLite snapshot as the guarded writes.
@@ -111,7 +113,7 @@ export async function repairStoredPaths(
           )).run().changes
         }
         return written
-      })
+      }, { behavior: 'immediate' })
       updated += written
       if (written < changes.length) opts?.onConflict?.()
     }

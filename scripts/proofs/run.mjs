@@ -170,13 +170,20 @@ async function checkBindings() {
   console.log(`[prove] Checked ${sites.length} synchronous transaction callbacks`)
 }
 
-let lemmaCount = 0
+// Unset until the models build: a model that fails to bind is reported once, not as a lost count.
+let lemmaCount
 
-// A failed assertion in a model names the model file and line, since its message is short.
+// A failed assertion in a model names the model's own file and line, not the
+// shared syntax helper it called, and keeps the report to one line.
 function located(error) {
-  const frame = error.stack?.split('\n').find(line => /scripts\/proofs\/|test\/helpers\//.test(line))
-  const where = frame?.match(/((?:scripts\/proofs|packages\/canonry\/test\/helpers)\/[\w.-]+:\d+)/)?.[1]
-  return where && !error.message.includes(where) ? `${error.message} (${where})` : error.message
+  const frames = error.stack?.split('\n').flatMap(line =>
+    line.match(/((?:scripts\/proofs|packages\/canonry\/test\/helpers)\/[\w.-]+:\d+)/)?.[1] ?? []) ?? []
+  const where = frames.find(frame => !frame.startsWith('scripts/proofs/syntax.mjs:')) ?? frames[0]
+  const message = error.message.replace(/\s+/g, ' ').trim()
+  if (!where || message.includes(where)) return message
+  return error instanceof assert.AssertionError
+    ? `${where} no longer matches the production code it reads (${message}). Update the code or the model together.`
+    : `${message} (${where})`
 }
 
 async function settle(work) {
@@ -223,6 +230,6 @@ export async function prove() {
   } finally {
     rmSync(scratch, { recursive: true, force: true })
   }
-  failures.push(countProblem('lemmas', lemmaCount, proofs?.lemmas))
+  if (lemmaCount !== undefined) failures.push(countProblem('lemmas', lemmaCount, proofs?.lemmas))
   return failures.filter(Boolean)
 }

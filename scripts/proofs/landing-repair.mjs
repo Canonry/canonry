@@ -220,7 +220,9 @@ function write(changes, transaction, out, callback) {
   const counters = { 'changes.length': 'RepairChanges(xs)', 'written': 'RepairWritten(t,xs)', '0': '0' }
   out.TRANSACT = lower(branch(transaction), counters)
   const [commit, update, conflict] = block(transaction.thenStatement, 3)
-  const [tx] = method(local(commit, 'written'), 'db', 'transaction', 1)
+  // The marker read and the writes share one snapshot only under the write lock.
+  const [tx, behavior] = method(local(commit, 'written'), 'db', 'transaction', 2)
+  exact(behavior, "{ behavior: 'immediate' }")
   const [read, guard, start, each, end] = callback(tx, ['tx'], 5)
   completionRead(read, 'tx')
   out.NEWER = lower(branch(guard), {
