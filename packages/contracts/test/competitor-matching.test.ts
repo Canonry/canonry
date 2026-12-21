@@ -62,13 +62,17 @@ test('extractRecommendedCompetitors stores a name without the footnote or mark a
     // and `Harbor 21st` would be: never the project's own `Harbor 21`.
     '5. **Loadfoxᵖʳᵒ**: the same quotes for brokers.',
     '6. **Harbor 21ˢᵗ**: yard management.',
-    // A mark spelled in raised letters is still a mark: `Loadfox`, stored once.
+    // A mark spelled in raised letters, in either case, is still a mark:
+    // `Loadfox`, stored once. More raised letters than the mark are a word.
     '7. **Loadfoxᵀᴹ**: load boards.',
+    '8. **Loadfoxˢᴹ**: carrier vetting.',
+    '9. **Loadfoxᵗᵐ**: rate alerts.',
+    '10. **Loadfoxᵖʳᵒᵗᵐ**: broker tools.',
   ].join('\n')
 
   expect(
     extractRecommendedCompetitors(answer, [], [], ['shipwell.com', 'loadfox.com', 'vexlo2.com', 'harbor.example'], ['Harbor 21']),
-  ).toEqual(['Shipwell', 'Loadfox', 'Vexlo²', 'Loadfoxᵖʳᵒ', 'Harbor 21ˢᵗ'])
+  ).toEqual(['Shipwell', 'Loadfox', 'Vexlo²', 'Loadfoxᵖʳᵒ', 'Harbor 21ˢᵗ', 'Loadfoxᵖʳᵒᵗᵐ'])
 })
 
 test('computeCompetitorOverlap does not match a subdomain label as a brand word', () => {

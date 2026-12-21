@@ -45,6 +45,7 @@ describe('readMeasurementName', () => {
     expect(read('Harbor Paint™ leases', 'Harbor Point')).toBeNull()
     expect(read('Studio3 has lofts', 'Studio 3')).toBeNull()
     expect(read('Harbor Point⁽¹⁾ leases', 'Harbor Point1')).toBeNull()
+    expect(read('Harbor Point1 leases', 'Harbor Point⁽¹⁾')).toBeNull()
     expect(read('Harbor Point⁽¹⁾ leases', 'Harbor Point 1')).toEqual({ end: 3, rewritten: 0 })
     // A name ends where a word ends, before the marks after it, and never begins on one.
     expect(read('Harbor Point™ East', 'Harbor Point')).toEqual({ end: 2, rewritten: 0 })
@@ -83,6 +84,7 @@ describe('qualifiedNameIncludesName', () => {
   it('accepts a stored name as whole words plus at least one more word', () => {
     expect(qualifiedNameIncludesName('Elm Court Larkfield', ['Elm Court'])).toBe(true)
     expect(qualifiedNameIncludesName('The Elm Court on Main', ['Elm Court'])).toBe(true)
+    expect(qualifiedNameIncludesName('Larkfield Elm Court', ['Elm Court'])).toBe(true)
     // The matcher finds `Elm Court` in `Elm Court™ Larkfield`, so publishing accepts it.
     expect(qualifiedNameIncludesName('Elm Court™ Larkfield', ['Elm Court'])).toBe(true)
     expect(qualifiedNameIncludesName('Bayside 1 Harbor Larkfield', ['1 Harbor'])).toBe(true)

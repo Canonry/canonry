@@ -138,6 +138,12 @@ describe('property mentions read the answer prose, not its citations', () => {
     expect(mentioned('Bayside is on Bay Street. Which Loft 2 do you mean?')).toEqual([null, null])
     input.targets[1]!.aliases = ['Loft²']
     expect(mentioned('Loft 2 is on Bay Street. Which Loft² do you mean?')).toEqual([true, null])
+    // A qualified name reads its mark glued too: `Studio³ Larkfield` confirms "Studio3 Larkfield", and nothing else does.
+    input.targets[0]!.aliases = ['Studio³']
+    input.targets[0]!.identityAliases = ['Studio³ Larkfield']
+    input.targets[1]!.aliases = ['Sail Loft']
+    expect(mentioned('Studio3 Larkfield has lofts by the marina.')).toEqual([true, false])
+    expect(mentioned('Studio3 has lofts by the marina.')).toEqual([null, false])
   })
 
   it('counts group share of voice from the prose, never from a competitor or project chip', () => {
