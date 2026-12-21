@@ -625,21 +625,25 @@ function containsAnyAlias(prose: string, aliases: readonly string[]): boolean {
   return false
 }
 
-interface MentionAlias {
-  targetId: string
-  name: MeasurementNameWordList
+/**
+ * A Property name's words with the Property it names, on one object: the
+ * matcher can read thousands of names under one first word ("The"), so it
+ * reads each name straight off its alias, one object fewer per name.
+ */
+interface MentionAlias extends MeasurementNameWordList {
+  readonly targetId: string
 }
 
 function compiledMentionAliases(targets: readonly MeasurementTargetInput[]): MentionAlias[] {
-  return targets.flatMap(target => target.aliases.map(alias => ({ targetId: target.id, name: measurementNameWordList(alias) })))
-    .filter(alias => alias.name.words.length > 0)
+  return targets.flatMap(target => target.aliases.map(alias => ({ ...measurementNameWordList(alias), targetId: target.id })))
+    .filter(alias => alias.words.length > 0)
 }
 
 /** Aliases by each key they can begin under (`measurementNameStartKeys`), so a text word finds every alias that can begin on it. */
 function indexMentionAliases(aliases: readonly MentionAlias[]): ReadonlyMap<string, MentionAlias[]> {
   const byStartKey = new Map<string, MentionAlias[]>()
   for (const alias of aliases) {
-    for (const key of measurementNameStartKeys(alias.name, 0)) {
+    for (const key of measurementNameStartKeys(alias, 0)) {
       const rows = byStartKey.get(key) ?? []
       rows.push(alias)
       byStartKey.set(key, rows)
@@ -669,7 +673,7 @@ function mentionedTargetsForAliases(
     let owners: string[] = []
     for (const key of text.raised.has(start) ? [] : measurementNameStartKeys(text, start)) {
       for (const alias of aliases.get(key) ?? []) {
-        const read = readMeasurementName(text, start, alias.name)
+        const read = readMeasurementName(text, start, alias)
         if (read === null || read.end < end || (read.end === end && read.rewritten > rewritten)) continue
         if (read.end > end || read.rewritten < rewritten) owners = []
         end = read.end
