@@ -277,7 +277,8 @@ describe('a raised mark after a name', () => {
 
   it('never begins a name, so a footnote is not the first word of the next one', () => {
     const LEADS = ['Keeper', 'Kia', 'Northstar'] as const
-    const RAISED = [['¹', '1'], ['²', '2'], ['™', 'TM'], ['ᴾᴿᴼ', 'PRO'], ['⁽¹⁾', '1']] as const
+    // `™⁽¹⁾` is one raised run of two words: each is set apart, the last as much as the first.
+    const RAISED = [['¹', '1'], ['²', '2'], ['™', 'TM'], ['ᴾᴿᴼ', 'PRO'], ['⁽¹⁾', '1'], ['™⁽¹⁾', '1']] as const
     const TAILS = ['Password', 'Roofing', 'Cloud'] as const
     fc.assert(fc.property(
       fc.constantFrom(...LEADS), fc.constantFrom(...RAISED), fc.constantFrom(...TAILS), fc.boolean(),
@@ -291,12 +292,13 @@ describe('a raised mark after a name', () => {
         // Control: the brand written as a word of its own matches.
         expect(matcherMatchesText(matcher, `${lead} and ${written}${tail} managers sync.`)).toBe(true)
       },
-    ), { seed: 1977, numRuns: 40, examples: [['Keeper', ['¹', '1'], 'Password', true], ['Kia', ['⁽¹⁾', '1'], 'Roofing', false]] })
+    ), { seed: 1977, numRuns: 40, examples: [['Keeper', ['¹', '1'], 'Password', true], ['Kia', ['⁽¹⁾', '1'], 'Roofing', false], ['Kia', ['™⁽¹⁾', '1'], 'Roofing', false]] })
 
     // Only a raised run after a letter or digit is set apart. One that
     // stands alone reads as NFKC writes it, and a U+FDD0 the text holds
     // itself marks nothing, so the name after either still matches.
     expect(textContainsBrandAlias('Rooms at ⁵⁵ Harbor are open.', '55 Harbor')).toBe(true)
+    expect(textContainsBrandAlias('Rooms at (⁵⁵ Harbor) are open.', '55 Harbor')).toBe(true)
     expect(textContainsBrandAlias('Try \uFDD01Password today.', '1Password')).toBe(true)
   })
 })
