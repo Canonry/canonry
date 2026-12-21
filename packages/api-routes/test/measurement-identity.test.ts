@@ -143,9 +143,10 @@ describe('property mentions read the answer prose, not its citations', () => {
     expect(mentioned('Studio 3 has lofts by the marina. Which Studio³ do you mean?')).toEqual([true, null])
     expect(mentioned('Studio³ has lofts by the marina. Which Studio 3 do you mean?')).toEqual([null, true])
     // A question about words two Properties' names tie on asks about both, also one the answer names elsewhere.
+    input.targets[0]!.aliases = ['Loft 2 Studio³']
+    input.targets[1]!.aliases = ['Loft² Studio 3', 'Bayside']
+    expect(mentioned('Bayside is on Bay Street. Which Loft² Studio³ do you mean?')).toEqual([null, null])
     input.targets[0]!.aliases = ['Loft 2']
-    input.targets[1]!.aliases = ['Loft⁽²⁾', 'Bayside']
-    expect(mentioned('Bayside is on Bay Street. Which Loft 2 do you mean?')).toEqual([null, null])
     input.targets[1]!.aliases = ['Loft²']
     expect(mentioned('Loft 2 is on Bay Street. Which Loft² do you mean?')).toEqual([true, null])
     // A qualified name reads its mark glued too: `Studio³ Larkfield` confirms "Studio3 Larkfield", and nothing else does.
