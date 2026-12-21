@@ -484,14 +484,65 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
     const stmt = prior.shift()
     assert.ok(ts.isIfStatement(stmt) && !stmt.elseStatement && ts.isBlock(stmt.thenStatement))
     assert.equal(defined(stmt.expression), 'expectedRevision')
-    // Preflight reads webAnalyticsStatus without reassigning targetKey or expectedRevision.
-    const check = node => {
-      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
-        assert.ok(!['targetKey', 'expectedRevision'].includes(name(node.left)))
-      }
-      node.forEachChild(check)
-    }
-    check(stmt.thenStatement)
+    const stmts = stmt.thenStatement.statements
+    assert.equal(stmts.length, 5)
+    const [scopeName, scopeInit] = declaration(stmts[0])
+    assert.equal(scopeName, 'scope')
+    const [scopeLeft, scopeRight] = compare(scopeInit, ts.SyntaxKind.QuestionQuestionToken)
+    assert.equal(name(scopeLeft), 'targetKey')
+    assert.equal(scopeRight.kind, ts.SyntaxKind.NullKeyword)
+    const [statusName, statusInit] = declaration(stmts[1])
+    assert.equal(statusName, 'status')
+    assert.ok(ts.isAwaitExpression(statusInit) && ts.isCallExpression(statusInit.expression))
+    assert.ok(ts.isPropertyAccessExpression(statusInit.expression.expression)
+      && statusInit.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      && name(statusInit.expression.expression.name) === 'webAnalyticsStatus'
+      && statusInit.expression.arguments.length === 2
+      && name(statusInit.expression.arguments[0]) === 'project'
+      && statusInit.expression.arguments[1].kind === ts.SyntaxKind.TrueKeyword)
+    const [currentName, currentInit] = declaration(stmts[2])
+    assert.equal(currentName, 'current')
+    assert.ok(ts.isCallExpression(currentInit) && ts.isPropertyAccessExpression(currentInit.expression)
+      && name(currentInit.expression.name) === 'find'
+      && ts.isPropertyAccessExpression(currentInit.expression.expression)
+      && name(currentInit.expression.expression.expression) === 'status'
+      && name(currentInit.expression.expression.name) === 'connections'
+      && currentInit.arguments.length === 1 && ts.isArrowFunction(currentInit.arguments[0]))
+    const finder = currentInit.arguments[0]
+    assert.equal(finder.parameters.length, 1)
+    const itemName = name(finder.parameters[0].name)
+    const [matchProv, matchKey] = compare(finder.body, ts.SyntaxKind.AmpersandAmpersandToken)
+    const [provLeft, provRight] = compare(matchProv, ts.SyntaxKind.EqualsEqualsEqualsToken)
+    assert.equal(source(provLeft), itemName + '.provider')
+    assert.equal(name(provRight), 'provider')
+    const [keyLeft, keyRight] = compare(matchKey, ts.SyntaxKind.EqualsEqualsEqualsToken)
+    assert.equal(source(keyLeft), itemName + '.targetKey')
+    assert.equal(name(keyRight), 'scope')
+    const missing = stmts[3]
+    assert.ok(ts.isIfStatement(missing) && !missing.elseStatement && ts.isBlock(missing.thenStatement))
+    assert.ok(ts.isPrefixUnaryExpression(missing.expression)
+      && missing.expression.operator === ts.SyntaxKind.ExclamationToken
+      && name(missing.expression.operand) === 'current')
+    assert.equal(missing.thenStatement.statements.length, 2)
+    const [absentCheck, missingThrow] = missing.thenStatement.statements
+    assert.ok(ts.isIfStatement(absentCheck) && !absentCheck.elseStatement && ts.isReturnStatement(absentCheck.thenStatement))
+    const [revLeft, revRight] = compare(absentCheck.expression, ts.SyntaxKind.EqualsEqualsEqualsToken)
+    assert.equal(name(revLeft), 'expectedRevision')
+    literal(revRight, 'absent')
+    assert.ok(ts.isObjectLiteralExpression(absentCheck.thenStatement.expression)
+      && absentCheck.thenStatement.expression.properties.length === 3)
+    const [retProv, retKey, retDisc] = absentCheck.thenStatement.expression.properties
+    assert.ok(ts.isShorthandPropertyAssignment(retProv) && name(retProv.name) === 'provider')
+    assert.ok(ts.isPropertyAssignment(retKey) && name(retKey.name) === 'targetKey' && name(retKey.initializer) === 'scope')
+    assert.ok(ts.isPropertyAssignment(retDisc) && name(retDisc.name) === 'disconnected' && retDisc.initializer.kind === ts.SyntaxKind.FalseKeyword)
+    assert.ok(ts.isThrowStatement(missingThrow))
+    const noRev = stmts[4]
+    assert.ok(ts.isIfStatement(noRev) && !noRev.elseStatement && ts.isBlock(noRev.thenStatement))
+    assert.ok(ts.isPrefixUnaryExpression(noRev.expression)
+      && noRev.expression.operator === ts.SyntaxKind.ExclamationToken
+      && source(noRev.expression.operand) === 'current.revision')
+    assert.equal(noRev.thenStatement.statements.length, 1)
+    assert.ok(ts.isThrowStatement(noRev.thenStatement.statements[0]))
   }
   if (id === 'replyToGbpReview') {
     const [, failure] = declaration(prior.shift())
