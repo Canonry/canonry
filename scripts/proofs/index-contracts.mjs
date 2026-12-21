@@ -24,14 +24,11 @@ export const indexes = {
   ],
   'apps/web/src/components/project/DiscoverySection.tsx': [
     ['TrackedQueriesWorkspace', 'topicNames', 'topics', 'id', 'name'],
-    ['assignmentScopeLabel', 'targetLabels', 'workspace.targets', 'stableKey', 'label'],
-    ['assignmentScopeLabel', 'groupLabels', 'workspace.groups', 'stableKey', 'label'],
-    ['assignmentScopeLabel', 'marketLabels', 'workspace.markets', 'stableKey', 'label'],
-    ['assignmentScopeLabel', 'allTargetKeys', 'row.assignments', 'targetKey'],
-    ['assignmentScopeLabel', 'relevantTargetKeys', 'relevantAssignments', 'targetKey'],
-    ['assignmentRelationships', 'targetLabels', 'workspace.targets', 'stableKey', 'label'],
-    ['assignmentRelationships', 'groupLabels', 'workspace.groups', 'stableKey', 'label'],
-    ['assignmentRelationships', 'marketLabels', 'workspace.markets', 'stableKey', 'label'],
+    ['assignmentLabels', 'targetLabels', 'workspace.targets', 'stableKey', 'label'],
+    ['assignmentLabels', 'groupLabels', 'workspace.groups', 'stableKey', 'label'],
+    ['assignmentLabels', 'marketLabels', 'workspace.markets', 'stableKey', 'label'],
+    ['assignmentSummary', 'allTargetKeys', 'row.assignments', 'targetKey'],
+    ['assignmentSummary', 'targets', 'assignments', 'targetKey'],
     ['previewWorkloadLine', 'stillTracked', 'preview.tracked', 'queryId'],
     ['PreviewClassifications', 'propertyCount:size', 'row.assignments', 'targetKey'],
   ],
@@ -88,9 +85,6 @@ export const indexes = {
   ],
   'apps/web/src/pages/MeasurementPropertyPage.tsx': [
     ['MeasurementPropertyPage.useMemo', 'textById', '^planV2.querySnapshots', 'queryId', 'queryText'],
-  ],
-  'apps/web/src/queries/use-dashboard-overview.ts': [
-    ['useDashboardOverview.useMemo', 'projectsById', '^projects', 'id', '*'],
   ],
   'packages/api-routes/src/ads.ts': [
     ['adsRoutes.get /projects/:name/ads/live-delivery', 'storedAdGroupIds', 'storedAdGroupRows', 'id'],

@@ -1666,7 +1666,8 @@ function assignmentSummary(
   const target = [...targets][0]
   let property = !target ? 'Whole site' : targets.size === 1 ? targetLabels.get(target) ?? target : `${targets.size} properties`
   if (selection?.measurementScope === 'group' || selection?.measurementScope === 'property') {
-    const shared = new Set(row.assignments.map(assignment => assignment.targetKey)).size - targets.size
+    const allTargetKeys = new Set(row.assignments.map(assignment => assignment.targetKey))
+    const shared = allTargetKeys.size - targets.size
     property = selection.measurementScope === 'group'
       ? `${targets.size} ${targets.size === 1 ? 'property' : 'properties'} in this group`
       : shared ? 'This property' : 'This property only'
