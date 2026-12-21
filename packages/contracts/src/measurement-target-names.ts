@@ -14,34 +14,128 @@ export function measurementNameWords(value: string): string[] {
 }
 
 /**
- * `measurementNameWords`, with the words a raised mark wrote. A match never
- * begins on one: `Bayside¹ harbor` is not the Property `1 Harbor`.
+ * A Property name or an answer as `readMeasurementName` reads it: its words
+ * (`measurementNameWords`), the ones a raised mark wrote (`raised`: `tm` in
+ * `Harbor Point™`), where no name begins, and those of them written right
+ * against the word before (`joined`: `tm` in `Harbor Point™`, not `1` in
+ * `Harbor Point⁽¹⁾`, which a bracket keeps apart).
  */
-export function measurementNameWordList(value: string): { words: string[]; raised: ReadonlySet<number> } {
+export interface MeasurementNameWordList {
+  readonly words: readonly string[]
+  readonly raised: ReadonlySet<number>
+  readonly joined: ReadonlySet<number>
+}
+
+/** `measurementNameWords`, with the words a raised mark wrote. */
+export function measurementNameWordList(value: string): MeasurementNameWordList {
   return compatibilityWordRuns(value)
 }
 
-/** The exact token identity two Property names are compared by. */
+/**
+ * The exact token identity two Property names are compared by: NFKC's words,
+ * a raised mark glued to the word it follows (`Studio³` keys as `Studio3`,
+ * not as `Studio 3`), as names were always compared, so a plan that
+ * published before still publishes.
+ */
 export function measurementNameKey(value: string): string {
-  return measurementNameWords(value).join('\u0000')
+  return (value.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join('\u0000')
+}
+
+/** What sets word `index` apart from the word before it: a break, a raised word kept apart, or a raised word written against it. */
+function breakBefore(list: MeasurementNameWordList, index: number): 0 | 1 | 2 {
+  return list.joined.has(index) ? 2 : list.raised.has(index) ? 1 : 0
+}
+
+/**
+ * Where `name` ends when it is read in `text` from word `start`: the index
+ * after the last word of `text` it covers, and how many of its word breaks
+ * the text writes another way (a matcher prefers the name written as the
+ * text writes it). Null when it is not there.
+ *
+ * The letters must be the same. A raised word written against the word
+ * before it reads either way, on either side: glued to that word, as NFKC
+ * writes it, or as a word of its own. So `Studio³` reads as `Studio3` and as
+ * `Studio 3`, and `Harbor Point™` as `Harbor PointTM` and `Harbor Point TM`.
+ * Every other break must be a break on both sides: `Studio 3` is not
+ * `Studio3`. A name never begins on a raised word (`Bayside¹ Harbor` is not
+ * `1 Harbor`), and it ends where a word of the text ends, so the raised
+ * words after it (`™` in `Harbor Point™`) are not part of it.
+ */
+export function readMeasurementName(
+  text: MeasurementNameWordList,
+  start: number,
+  name: MeasurementNameWordList,
+): { end: number; rewritten: number } | null {
+  const last = name.words.length - 1
+  if (last < 0 || start >= text.words.length || text.raised.has(start)) return null
+  let t = start
+  let n = 0
+  let textAt = 0
+  let nameAt = 0
+  let rewritten = 0
+  for (;;) {
+    const textWord = text.words[t]!
+    const nameWord = name.words[n]!
+    const length = Math.min(textWord.length - textAt, nameWord.length - nameAt)
+    if (textWord.slice(textAt, textAt + length) !== nameWord.slice(nameAt, nameAt + length)) return null
+    textAt += length
+    nameAt += length
+    const textWordDone = textAt === textWord.length
+    const nameWordDone = nameAt === nameWord.length
+    if (nameWordDone && n === last) return textWordDone ? { end: t + 1, rewritten } : null
+    if (textWordDone && t + 1 === text.words.length) return null
+    if (textWordDone && nameWordDone) {
+      if (breakBefore(text, t + 1) !== breakBefore(name, n + 1)) rewritten++
+      t++
+      n++
+      textAt = 0
+      nameAt = 0
+    } else if (textWordDone) {
+      // The text's word ends inside the name's: only a raised word written against it continues it.
+      if (!text.joined.has(t + 1)) return null
+      rewritten++
+      t++
+      textAt = 0
+    } else {
+      if (!name.joined.has(n + 1)) return null
+      rewritten++
+      n++
+      nameAt = 0
+    }
+  }
+}
+
+/**
+ * The keys a name read at word `start` begins under: the word, then the word
+ * glued to each raised word written against it after it (`studio` and
+ * `studio3` in `Studio³`). A name `readMeasurementName` reads at a text's word
+ * shares one of its own keys at word 0 with one of the text's keys there, so
+ * a matcher can index names by these keys and look each word of a text up by
+ * its own.
+ */
+export function measurementNameStartKeys(list: MeasurementNameWordList, start: number): string[] {
+  let key = list.words[start]
+  if (key === undefined) return []
+  const keys = [key]
+  for (let next = start + 1; list.joined.has(next); next++) keys.push(key += list.words[next]!)
+  return keys
 }
 
 /**
  * Whether a qualified name contains one of the Property's names as whole words
  * plus at least one more word. Publishing refuses a qualified name that does
  * not: it could never confirm a mention the plain name had not already found.
- * The words are the matcher's: a name never begins on a word a raised mark
- * wrote, and that word is not the more word (`Elm Court™` adds nothing to
- * `Elm Court`; `Elm Court™ Larkfield` does).
+ * The name is read as the matcher reads it (`readMeasurementName`), so
+ * `Studio³ Larkfield` holds `Studio3`, and a raised word is not the more word
+ * (`Elm Court™` adds nothing to `Elm Court`; `Elm Court™ Larkfield` does).
  */
 export function qualifiedNameIncludesName(qualifiedName: string, names: readonly string[]): boolean {
   const qualified = measurementNameWordList(qualifiedName)
   const plainWords = qualified.words.length - qualified.raised.size
-  return names.some(name => {
-    const { words, raised } = measurementNameWordList(name)
-    if (words.length === 0 || plainWords <= words.length - raised.size) return false
-    return qualified.words.some((_, start) => !qualified.raised.has(start)
-      && words.every((word, offset) => qualified.words[start + offset] === word))
+  return names.some(value => {
+    const name = measurementNameWordList(value)
+    if (name.words.length === 0 || plainWords <= name.words.length - name.raised.size) return false
+    return qualified.words.some((_, start) => readMeasurementName(qualified, start, name) !== null)
   })
 }
 

@@ -247,20 +247,28 @@ function wordListOfNormalized(normalized: string): { words: string[]; raised: Re
  * apart, exactly as brand matching sets it (`compatibilityForm`), then
  * lowercased, with no accent fold and no word segmenter. `raised` holds
  * the runs a raised mark wrote (`tm` in `Acme™`); a match never begins on
- * one.
+ * one. `joined` holds those of them NFKC alone writes glued to the run
+ * before (`tm` in `Acme™`, not `1` in `Acme⁽¹⁾`, which a bracket keeps
+ * apart).
  */
-export function compatibilityWordRuns(value: string): { words: string[]; raised: ReadonlySet<number> } {
+export function compatibilityWordRuns(value: string): { words: string[]; raised: ReadonlySet<number>; joined: ReadonlySet<number> } {
   // Unicode's default lowercasing is locale-independent and matches the en
   // mapping brand matching uses; avoid invoking locale resolution per answer.
   const lower = compatibilityForm(value).toLowerCase()
-  if (!lower.includes(RAISED_WORD)) return { words: lower.match(WORD_RUNS) ?? [], raised: NO_RAISED_WORDS }
+  if (!lower.includes(RAISED_WORD)) return { words: lower.match(WORD_RUNS) ?? [], raised: NO_RAISED_WORDS, joined: NO_RAISED_WORDS }
   const words: string[] = []
   const raised = new Set<number>()
+  const joined = new Set<number>()
+  let previousEnd = -1
   for (const match of lower.matchAll(WORD_RUNS)) {
-    if (lower[match.index - 1] === RAISED_WORD) raised.add(words.length)
+    if (lower[match.index - 1] === RAISED_WORD) {
+      raised.add(words.length)
+      if (previousEnd === match.index - 1) joined.add(words.length)
+    }
     words.push(match[0])
+    previousEnd = match.index + match[0].length
   }
-  return { words, raised }
+  return { words, raised, joined }
 }
 
 /**

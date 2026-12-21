@@ -7,7 +7,7 @@
  * prevents a read from mutating or re-fetching evidence.
  */
 
-import { answerProseForMentions, escapeRegExp, measurementNameKey, measurementNameWordList, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, compareText, sortedUnique, type MentionIdentity } from '@canonry/canonry-contracts'
+import { answerProseForMentions, escapeRegExp, measurementNameKey, measurementNameStartKeys, measurementNameWordList, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, readMeasurementName, compareText, sortedUnique, type MeasurementNameWordList, type MentionIdentity } from '@canonry/canonry-contracts'
 
 export type MeasurementAttributionClass =
   | 'assigned'
@@ -606,9 +606,9 @@ export function normalizeMeasurementLocation(value: string | null): string | nul
 const words = measurementNameWords
 
 /** A text's words with the ones a raised mark wrote (`tm` in `Harbor Point™`), where no match begins. */
-type TextWords = ReturnType<typeof measurementNameWordList>
+type TextWords = MeasurementNameWordList
 
-const NO_TEXT_WORDS: TextWords = { words: [], raised: new Set() }
+const NO_TEXT_WORDS: TextWords = { words: [], raised: new Set(), joined: new Set() }
 
 /**
  * A text's words without the ones a raised mark wrote. The identity-question
@@ -625,44 +625,37 @@ export function measurementMentionAliasKey(value: string): string {
   return measurementNameKey(value)
 }
 
-function aliasMatchesAt(textWords: readonly string[], aliasWords: readonly string[], start: number): boolean {
-  if (aliasWords.length === 0 || start + aliasWords.length > textWords.length) return false
-  for (let index = 0; index < aliasWords.length; index++) {
-    if (textWords[start + index] !== aliasWords[index]) return false
-  }
-  return true
-}
-
 /** `prose` is an answer's `answerProseForMentions` text, never the raw answer. */
 function containsAnyAlias(prose: string, aliases: readonly string[]): boolean {
-  const { words: textWords, raised } = measurementNameWordList(prose)
-  const candidates = aliases.map(words).filter(alias => alias.length > 0)
-  for (let start = 0; start < textWords.length; start++) {
-    if (raised.has(start)) continue
-    if (candidates.some(alias => aliasMatchesAt(textWords, alias, start))) return true
+  const text = measurementNameWordList(prose)
+  const names = aliases.map(measurementNameWordList).filter(name => name.words.length > 0)
+  for (let start = 0; start < text.words.length; start++) {
+    if (names.some(name => readMeasurementName(text, start, name) !== null)) return true
   }
   return false
 }
 
 interface MentionAlias {
   targetId: string
-  words: string[]
+  name: MeasurementNameWordList
 }
 
 function compiledMentionAliases(targets: readonly MeasurementTargetInput[]): MentionAlias[] {
-  return targets.flatMap(target => target.aliases.map(alias => ({ targetId: target.id, words: words(alias) })))
-    .filter(alias => alias.words.length > 0)
+  return targets.flatMap(target => target.aliases.map(alias => ({ targetId: target.id, name: measurementNameWordList(alias) })))
+    .filter(alias => alias.name.words.length > 0)
 }
 
+/** Aliases by each key they can begin under (`measurementNameStartKeys`), so a text word finds every alias that can begin on it. */
 function indexMentionAliases(aliases: readonly MentionAlias[]): ReadonlyMap<string, MentionAlias[]> {
-  const byFirstWord = new Map<string, MentionAlias[]>()
+  const byStartKey = new Map<string, MentionAlias[]>()
   for (const alias of aliases) {
-    const firstWord = alias.words[0]!
-    const rows = byFirstWord.get(firstWord) ?? []
-    rows.push(alias)
-    byFirstWord.set(firstWord, rows)
+    for (const key of measurementNameStartKeys(alias.name, 0)) {
+      const rows = byStartKey.get(key) ?? []
+      rows.push(alias)
+      byStartKey.set(key, rows)
+    }
   }
-  return byFirstWord
+  return byStartKey
 }
 
 function mentionedTargetsForAliases(
@@ -673,19 +666,32 @@ function mentionedTargetsForAliases(
   const result = new Set<string>()
   const unknown = new Set<string>()
   if (answerText === null) return { mentioned: result, unknown }
-  const { words: textWords, raised } = prepared ?? measurementNameWordList(answerText)
+  const text = prepared ?? measurementNameWordList(answerText)
 
-  for (let start = 0; start < textWords.length;) {
-    const matches = raised.has(start) ? [] : (aliases.get(textWords[start]!) ?? []).filter(alias => aliasMatchesAt(textWords, alias.words, start))
-    if (matches.length === 0) {
+  for (let start = 0; start < text.words.length;) {
+    // The longest name wins, then the one written as the text writes it
+    // (`Studio 3` over `Studio³` in "Studio 3"); any tie left is ambiguous.
+    let end = -1
+    let rewritten = 0
+    let owners: string[] = []
+    for (const key of text.raised.has(start) ? [] : measurementNameStartKeys(text, start)) {
+      for (const alias of aliases.get(key) ?? []) {
+        const read = readMeasurementName(text, start, alias.name)
+        if (read === null || read.end < end || (read.end === end && read.rewritten > rewritten)) continue
+        if (read.end > end || read.rewritten < rewritten) owners = []
+        end = read.end
+        rewritten = read.rewritten
+        owners.push(alias.targetId)
+      }
+    }
+    if (end === -1) {
       start++
       continue
     }
-    const longest = Math.max(...matches.map(match => match.words.length))
-    const owners = sortedUnique(matches.filter(match => match.words.length === longest).map(match => match.targetId))
+    owners = sortedUnique(owners)
     if (owners.length === 1) result.add(owners[0]!)
     else for (const owner of owners) unknown.add(owner)
-    start += longest
+    start = end
   }
   for (const owner of result) unknown.delete(owner)
   return { mentioned: result, unknown }

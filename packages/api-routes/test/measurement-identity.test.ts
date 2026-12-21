@@ -82,6 +82,23 @@ describe('property mentions read the answer prose, not its citations', () => {
     input.targets[0]!.aliases = ['Harbor Point²']
     input.observations[0]!.answerText = 'Which Harbor Point² do you mean?'
     expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: null })
+    // A raised mark also reads glued to its word, as NFKC writes it: `Studio³` names `Studio3`, and `Studio3` names `Studio³`.
+    input.targets[1]!.aliases = ['Sail Loft']
+    input.targets[0]!.aliases = ['Studio3']
+    input.observations[0]!.answerText = 'Studio³ has lofts by the marina.'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: true })
+    input.targets[0]!.aliases = ['Studio³']
+    input.observations[0]!.answerText = 'Studio3 has lofts by the marina.'
+    expect(buildMeasurementEvidence(input).answers[0]).toMatchObject({ usageEdgeId: 'edge-harbor', mentioned: true })
+    // Two Properties one answer could name: the name written as the answer writes it wins.
+    input.targets[0]!.aliases = ['Studio 3']
+    input.targets[1]!.aliases = ['Studio³']
+    const mentioned = (answer: string) => {
+      for (const observation of input.observations) observation.answerText = answer
+      return buildMeasurementEvidence(input).answers.map(row => row.mentioned)
+    }
+    expect(mentioned('Studio 3 has lofts by the marina.')).toEqual([true, false])
+    expect(mentioned('Studio³ has lofts by the marina.')).toEqual([false, true])
   })
 
   it('counts group share of voice from the prose, never from a competitor or project chip', () => {

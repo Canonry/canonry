@@ -3,10 +3,13 @@ import {
   MEASUREMENT_TARGET_NAME_MIN_KEY_LENGTH,
   MeasurementTargetNameIssueCodes,
   measurementNameKey,
+  measurementNameStartKeys,
+  measurementNameWordList,
   measurementNameWords,
   measurementTargetNameIssueMessage,
   measurementTargetNameIssues,
   qualifiedNameIncludesName,
+  readMeasurementName,
 } from '../src/index.js'
 
 describe('measurementNameWords', () => {
@@ -17,6 +20,32 @@ describe('measurementNameWords', () => {
     expect(measurementNameWords('  ')).toEqual([])
     // A raised mark after a word is a word of its own, as competitor names read it.
     expect(measurementNameWords('Harbor Point™')).toEqual(['harbor', 'point', 'tm'])
+    // Names key as NFKC writes them, the mark glued to its word: to publishing, `Studio³` is `Studio3` and not `Studio 3`.
+    expect(measurementNameKey('Studio³')).toBe(measurementNameKey('Studio3'))
+    expect(measurementNameKey('Studio³')).not.toBe(measurementNameKey('Studio 3'))
+  })
+})
+
+describe('readMeasurementName', () => {
+  it('reads a raised mark glued to its word or apart, never begins on it, and ends before the marks after a name', () => {
+    const read = (text: string, name: string, start = 0) => readMeasurementName(measurementNameWordList(text), start, measurementNameWordList(name))
+    // Glued or apart, on either side, counting the breaks the text writes another way.
+    expect(read('Studio³ has lofts', 'Studio3')).toEqual({ end: 2, rewritten: 1 })
+    expect(read('Studio3 has lofts', 'Studio³')).toEqual({ end: 1, rewritten: 1 })
+    expect(read('Studio 3 has lofts', 'Studio³')).toEqual({ end: 2, rewritten: 1 })
+    expect(read('Studio³ has lofts', 'Studio³')).toEqual({ end: 2, rewritten: 0 })
+    expect(read('Harbor PointTM leases', 'Harbor Point™')).toEqual({ end: 2, rewritten: 1 })
+    // Every other break stays a break, and a bracket keeps a raised word apart.
+    expect(read('Studio3 has lofts', 'Studio 3')).toBeNull()
+    expect(read('Harbor Point⁽¹⁾ leases', 'Harbor Point1')).toBeNull()
+    expect(read('Harbor Point⁽¹⁾ leases', 'Harbor Point 1')).toEqual({ end: 3, rewritten: 1 })
+    // A name ends where a word ends, before the marks after it, and never begins on one.
+    expect(read('Harbor Point™ East', 'Harbor Point')).toEqual({ end: 2, rewritten: 0 })
+    expect(read('Harbor Pointe East', 'Harbor Point')).toBeNull()
+    expect(read('Bayside¹ Harbor', '1 Harbor', 1)).toBeNull()
+    expect(read('Bayside 1 Harbor', '1 Harbor', 1)).toEqual({ end: 3, rewritten: 0 })
+    // A name can begin under its word or that word glued to the raised words written against it.
+    expect(measurementNameStartKeys(measurementNameWordList('Studio³⁽¹⁾ lofts'), 0)).toEqual(['studio', 'studio3'])
   })
 })
 
@@ -27,6 +56,7 @@ describe('qualifiedNameIncludesName', () => {
     // The matcher finds `Elm Court` in `Elm Court™ Larkfield`, so publishing accepts it.
     expect(qualifiedNameIncludesName('Elm Court™ Larkfield', ['Elm Court'])).toBe(true)
     expect(qualifiedNameIncludesName('Bayside 1 Harbor Larkfield', ['1 Harbor'])).toBe(true)
+    expect(qualifiedNameIncludesName('Studio³ Larkfield', ['Studio3'])).toBe(true)
   })
 
   it('refuses the bare name, a partial word, and a phrase with no stored name in it', () => {
