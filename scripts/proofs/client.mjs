@@ -20,6 +20,7 @@ const clientPackage = '@canonry/canonry-api-client'
 // and the doctor branch (instance or project) are outside single dispatch.
 const indirect = new Set([
   'requestSignal', 'probeBasePath', 'refreshHeyClientBaseUrl', 'invoke', 'measurementDraftMutationHeaders',
+  'requireReviewField', 'requireGaRevisionSupport',
   'streamPost', 'downloadResultsExport', 'failedRun', 'getServerUpdateAvailable', 'runDoctor',
 ])
 
@@ -235,12 +236,27 @@ function preserve(method, bindings, call, invoke, client, projection) {
   const symbols = new Set([...uses].map(name))
   for (const parameter of method.parameters.slice(0, projection.size)) uses.add(parameter.name)
   const fallback = new Set(['getAnalyticsMetrics', 'getAnalyticsGaps', 'getAnalyticsSources'])
+  const preflightReads = new Map([
+    ['triggerRun', 'requireReviewField'],
+    ['triggerSiteAudit', 'requireReviewField'],
+    ['gaConnect', 'requireGaRevisionSupport'],
+    ['gaDisconnect', 'requireGaRevisionSupport'],
+    ['webAnalyticsDisconnect', 'webAnalyticsStatus'],
+  ])
   function visit(node) {
     const parent = node.parent
     if (node.kind === ts.SyntaxKind.ThisKeyword && parent !== invoke.expression && parent !== client) {
       assert.ok(ts.isPropertyAccessExpression(parent) && ts.isCallExpression(parent.parent) && parent.parent.expression === parent)
       const helper = name(parent.name)
-      if (helper !== 'measurementDraftMutationHeaders') {
+      if (helper === 'measurementDraftMutationHeaders') {
+        // Header helper reads non-path arguments only.
+      } else if (preflightReads.get(name(method.name)) === helper) {
+        if (helper !== 'requireReviewField') {
+          const project = parent.parent.arguments[0]
+          assert.equal(name(project), 'project')
+          uses.add(project)
+        }
+      } else {
         assert.ok(name(method.name) === 'getAnalyticsReport' && fallback.delete(helper))
         const project = parent.parent.arguments[0]
         assert.equal(name(project), 'project')
@@ -249,7 +265,12 @@ function preserve(method, bindings, call, invoke, client, projection) {
     }
     if (ts.isIdentifier(node) && !uses.has(node)) {
       const key = parent.name === node && (ts.isPropertyAssignment(parent) || ts.isPropertySignatureDeclaration(parent))
-      assert.ok(key || (!symbols.has(node.text) && !bindings.has(node.text) && node.text !== 'eval'),
+      const webAnalyticsCheck = name(method.name) === 'webAnalyticsDisconnect' && node.text === 'provider' && (
+        (ts.isPropertyAccessExpression(parent) && parent.name === node)
+        || (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken && parent.right === node)
+        || (ts.isShorthandPropertyAssignment(parent) && parent.name === node)
+      )
+      assert.ok(key || webAnalyticsCheck || (!symbols.has(node.text) && !bindings.has(node.text) && node.text !== 'eval'),
         name(method.name) + ' unexpected reference to ' + node.text)
     }
     node.forEachChild(visit)
@@ -317,7 +338,8 @@ export function verifyClient(catalog) {
     for (const id of bindings.values()) {
       if (!used.has(id)) {
         const operation = operations.get(id)
-        assert.ok(operation === 'GET /api/v1/doctor' || operation === 'GET /api/v1/projects/{name}/doctor',
+        assert.ok(operation === 'GET /api/v1/doctor' || operation === 'GET /api/v1/projects/{name}/doctor'
+          || operation === 'GET /api/v1/openapi.json',
           'No checked dispatch for ' + id)
       }
     }

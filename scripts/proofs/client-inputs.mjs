@@ -320,6 +320,8 @@ const payloadOrder = new Map([
   ['generateQueries', ['provider', 'count']],
   ['generateKeywords', ['provider', 'count']],
   ['setQueryTopicAssignments', ['topic', 'queries']],
+  ['putQueries', ['queries', 'expectedQueries']],
+  ['webAnalyticsDisconnect', ['targetKey', 'expectedRevision']],
   ['appendCompetitors', ['competitors', 'acknowledgeBulkAdd']],
   ['getMeasurementReport', ['revision', 'runId', 'queryClass']],
   ['listRuns', ['limit', 'kind', 'status', 'excludeKind', 'excludeKinds', 'since', 'until']],
@@ -346,13 +348,13 @@ function sources(params, fields) {
       continue
     }
     const symbol = name(param.name)
-    if (ts.isTypeLiteralNode(param.type)) {
+    if (param.type && ts.isTypeLiteralNode(param.type)) {
       for (const member of param.type.members) {
         const key = name(member.name)
         const wire = key.replace(/[A-Z]/g, c => '-' + c.toLowerCase())
         add(fields.has(wire) ? wire : key, symbol + (param.questionToken ? '?.' : '.') + key)
       }
-    } else if (symbol === 'query' && ts.isTypeReferenceNode(param.type)) {
+    } else if (symbol === 'query' && param.type && ts.isTypeReferenceNode(param.type)) {
       for (const key of fields) add(key, 'query.' + key)
     } else add(symbol === 'searchQuery' ? 'query' : symbol, symbol)
   }
@@ -413,7 +415,11 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
   const params = fn.parameters.slice(pathSize)
   for (const param of params) {
     assert.ok(!param.dotDotDotToken)
-    if (param.initializer) empty(param.initializer)
+    if (param.initializer) {
+      if (id === 'webAnalyticsStatus' && name(param.name) === 'includeConflicts') {
+        assert.equal(param.initializer.kind, ts.SyntaxKind.FalseKeyword)
+      } else empty(param.initializer)
+    }
   }
   const extra = headers(options.get('headers'), contract.headers)
   if (options.has('signal')) {
@@ -449,6 +455,44 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
     value = memory(prior.shift(), value, queryGuard)
     queryGuard = undefined
   }
+  if (id === 'triggerRun' || id === 'triggerSiteAudit') {
+    const field = id === 'triggerRun' ? 'previewToken' : 'expectedMainDomain'
+    const stmt = prior.shift()
+    assert.ok(ts.isIfStatement(stmt) && !stmt.elseStatement && ts.isExpressionStatement(stmt.thenStatement))
+    assert.equal(defined(stmt.expression), 'body?.' + field)
+    const awaited = stmt.thenStatement.expression
+    assert.ok(ts.isAwaitExpression(awaited) && ts.isCallExpression(awaited.expression))
+    assert.ok(ts.isPropertyAccessExpression(awaited.expression.expression)
+      && awaited.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      && name(awaited.expression.expression.name) === 'requireReviewField'
+      && awaited.expression.arguments.length === 1)
+    literal(awaited.expression.arguments[0], field)
+  }
+  if (id === 'gaConnect' || id === 'gaDisconnect') {
+    const stmt = prior.shift()
+    assert.ok(ts.isIfStatement(stmt) && !stmt.elseStatement && ts.isExpressionStatement(stmt.thenStatement))
+    assert.equal(defined(stmt.expression), id === 'gaConnect' ? 'body.expectedRevision' : 'expectedRevision')
+    const awaited = stmt.thenStatement.expression
+    assert.ok(ts.isAwaitExpression(awaited) && ts.isCallExpression(awaited.expression))
+    assert.ok(ts.isPropertyAccessExpression(awaited.expression.expression)
+      && awaited.expression.expression.expression.kind === ts.SyntaxKind.ThisKeyword
+      && name(awaited.expression.expression.name) === 'requireGaRevisionSupport'
+      && awaited.expression.arguments.length === 1
+      && name(awaited.expression.arguments[0]) === 'project')
+  }
+  if (id === 'webAnalyticsDisconnect') {
+    const stmt = prior.shift()
+    assert.ok(ts.isIfStatement(stmt) && !stmt.elseStatement && ts.isBlock(stmt.thenStatement))
+    assert.equal(defined(stmt.expression), 'expectedRevision')
+    // Preflight reads webAnalyticsStatus without reassigning targetKey or expectedRevision.
+    const check = node => {
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+        assert.ok(!['targetKey', 'expectedRevision'].includes(name(node.left)))
+      }
+      node.forEachChild(check)
+    }
+    check(stmt.thenStatement)
+  }
   if (id === 'replyToGbpReview') {
     const [, failure] = declaration(prior.shift())
     assert.ok(ts.isArrowFunction(failure))
@@ -479,6 +523,23 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
     return
   }
 
+  if (id === 'putQueries') {
+    assert.ok(!prior.length && !queryGuard && body && Array.isArray(contract.body.oneOf) && contract.body.oneOf.length === 2)
+    const inputs = sources(params, new Set())
+    assert.deepEqual([...inputs.keys()], payloadOrder.get(id), 'Payload argument order for ' + id)
+    assert.ok(!params[0].questionToken && params[1].questionToken)
+    assert.ok(ts.isConditionalExpression(value))
+    const reversed = ts.isBinaryExpression(value.condition)
+      && value.condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken
+    const guard = defined(value.condition, reversed ? ts.SyntaxKind.EqualsEqualsEqualsToken : ts.SyntaxKind.ExclamationEqualsEqualsToken)
+    assert.equal(guard, 'expectedQueries')
+    const plain = unwrap(reversed ? value.whenTrue : value.whenFalse)
+    const guardedReplace = unwrap(reversed ? value.whenFalse : value.whenTrue)
+    const [plainVariant, replaceVariant] = contract.body.oneOf
+    project(id, plain, new Map([['queries', 'queries']]), new Set(Object.keys(plainVariant.properties)))
+    project(id, guardedReplace, new Map([['replacement', 'queries'], ['expectedQueries', 'expectedQueries']]), new Set(Object.keys(replaceVariant.properties)))
+    return
+  }
   const inputs = sources(params, fields)
   if (params.length > 1 || payloadOrder.has(id)) {
     assert.deepEqual([...inputs.keys()], payloadOrder.get(id), 'Payload argument order for ' + id)
@@ -531,7 +592,7 @@ export function verifyInputs(fn, pathSize, options, queryGuard, prior, contract)
   if (queryGuard) {
     if (ts.isBinaryExpression(queryGuard)) guard = defined(queryGuard)
     else {
-      assert.ok(['locationName', 'release', 'kind', 'window', 'targetKey'].includes([...fields][0]))
+      assert.ok(['locationName', 'release', 'kind', 'window', 'targetKey', 'includeConflicts'].includes([...fields][0]))
       guard = source(queryGuard)
     }
   }
