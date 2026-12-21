@@ -1,8 +1,10 @@
 
-// int sequences generalize UTF-16 code units. The two boolean fields are
-// the actual short-name whole-word tests, one in each direction.
+// int sequences generalize UTF-16 code units. `wordsOnly` marks a short
+// domain label (under the domain floor) checked by whole written words instead
+// of key containment. The two boolean fields are the whole-word tests in each
+// direction.
 type AliasKey = seq<int>
-datatype AliasName = AliasName(key: AliasKey, ab: bool, ba: bool)
+datatype AliasName = AliasName(key: AliasKey, wordsOnly: bool, ab: bool, ba: bool)
 datatype AliasRow = AliasRow(idx: int, owner: AliasKey, stated: bool, added: bool,
                              domains: seq<AliasName>, curated: seq<AliasName>)
 datatype AliasPin = AliasPin(owner: AliasKey, names: seq<AliasName>)
@@ -32,72 +34,82 @@ lemma AliasPrefix(a: AliasKey, b: AliasKey, front: AliasKey)
   }
 }
 
-lemma AliasReadPrefix(ws: seq<AliasKey>, cur: AliasKey, keys: set<AliasKey>, cap: nat)
-  ensures AliasReadAt(ws, cur, keys, cap) ==>
+lemma AliasReadPrefix(ws: seq<AliasKey>, cur: AliasKey, loose: bool, start: nat, end: nat,
+                      keys: set<AliasKey>, cap: nat,
+                      tight: nat -> bool, endsHyphen: (nat, nat) -> bool, caps: (nat, nat) -> bool)
+  ensures AliasReadAt(ws, cur, loose, start, end, keys, cap, tight, endsHyphen, caps) ==>
     exists key :: key in keys && AliasContains(key, cur + AliasJoin(ws))
 {
-  if |ws| > 0 && AliasReadAt(ws, cur, keys, cap) {
+  if |ws| > 0 && AliasReadAt(ws, cur, loose, start, end, keys, cap, tight, endsHyphen, caps) {
+    var nextLoose := loose || (end > start && !tight(end));
     var next := cur + ws[0];
     assert cur + AliasJoin(ws) == next + AliasJoin(ws[1..]);
-    if next in keys {
+    if AliasKeyCounts(next, keys, nextLoose, endsHyphen(start, end), caps(start, end)) {
+      assert next in keys;
       assert (cur + AliasJoin(ws))[0..|next|] == next;
       assert AliasAt(next, cur + AliasJoin(ws), 0);
       assert AliasContains(next, cur + AliasJoin(ws));
     } else {
-      AliasReadPrefix(ws[1..], next, keys, cap);
+      AliasReadPrefix(ws[1..], next, nextLoose, start, end + 1, keys, cap, tight, endsHyphen, caps);
     }
   }
 }
 
-// This direction is independent of prefilter false negatives and the cap.
-lemma AliasReadHit(ws: seq<AliasKey>, keys: set<AliasKey>, cap: nat)
-  ensures AliasReads(ws, keys, cap) ==>
+// This direction is independent of prefilter false negatives, short-key
+// tight-join/capitals guards, and the cap.
+lemma AliasReadHit(ws: seq<AliasKey>, start: nat, keys: set<AliasKey>, cap: nat,
+                   tight: nat -> bool, endsHyphen: (nat, nat) -> bool, caps: (nat, nat) -> bool)
+  ensures AliasReadsFrom(ws, start, keys, cap, tight, endsHyphen, caps) ==>
     exists key :: key in keys && AliasContains(key, AliasJoin(ws))
 {
-  if |ws| > 0 && AliasReads(ws, keys, cap) {
-    if AliasReadAt(ws, [], keys, cap) {
-      AliasReadPrefix(ws, [], keys, cap);
+  if |ws| > 0 && AliasReadsFrom(ws, start, keys, cap, tight, endsHyphen, caps) {
+    if AliasReadAt(ws, [], false, start, start, keys, cap, tight, endsHyphen, caps) {
+      AliasReadPrefix(ws, [], false, start, start, keys, cap, tight, endsHyphen, caps);
       assert [] + AliasJoin(ws) == AliasJoin(ws);
     } else {
-      AliasReadHit(ws[1..], keys, cap);
+      AliasReadHit(ws[1..], start + 1, keys, cap, tight, endsHyphen, caps);
       var key :| key in keys && AliasContains(key, AliasJoin(ws[1..]));
       AliasPrefix(key, AliasJoin(ws[1..]), ws[0]);
     }
   }
 }
 
-// For arbitrary word breaks, crediting a second key of length >=3 forces
-// rejection in both directions. This includes every split of a joined name.
-lemma AliasSpelling(ws: seq<AliasKey>, keys: set<AliasKey>, cap: nat, ab: bool, ba: bool)
-  ensures (forall k :: k in keys ==> |k| >= 3) && AliasReads(ws, keys, cap) ==>
-    exists k :: k in keys && AliasOverlap(k, AliasJoin(ws), ab, ba) && AliasOverlap(AliasJoin(ws), k, ba, ab)
+// For arbitrary word breaks, crediting a non-wordsOnly key of length >=3
+// forces rejection in both directions. This includes every split of a joined name.
+lemma AliasSpelling(ws: seq<AliasKey>, keys: set<AliasKey>, cap: nat,
+                    tight: nat -> bool, endsHyphen: (nat, nat) -> bool, caps: (nat, nat) -> bool,
+                    otherWordsOnly: bool, ab: bool, ba: bool)
+  ensures (forall k :: k in keys ==> |k| >= 3) && AliasReads(ws, keys, cap, tight, endsHyphen, caps) ==>
+    exists k :: k in keys && AliasOverlap(k, false, AliasJoin(ws), otherWordsOnly, ab, ba)
+                          && AliasOverlap(AliasJoin(ws), otherWordsOnly, k, false, ba, ab)
 {
-  if (forall k :: k in keys ==> |k| >= 3) && AliasReads(ws, keys, cap) {
-    AliasReadHit(ws, keys, cap);
+  if (forall k :: k in keys ==> |k| >= 3) && AliasReads(ws, keys, cap, tight, endsHyphen, caps) {
+    AliasReadHit(ws, 0, keys, cap, tight, endsHyphen, caps);
     var k :| k in keys && AliasContains(k, AliasJoin(ws));
-    assert AliasFound(k, AliasJoin(ws), ab);
+    assert AliasFound(k, false, AliasJoin(ws), ab);
   }
 }
 
-lemma AliasShort(a: AliasKey, b: AliasKey, ab: bool, ba: bool)
-  ensures |a| == 0 ==> !AliasFound(a, b, ab)
-  ensures 0 < |a| < 3 ==> (AliasFound(a, b, ab) <==> ab)
-  ensures |a| >= 3 ==> (AliasFound(a, b, ab) <==> AliasContains(a, b))
-  ensures AliasOverlap(a, b, ab, ba) == AliasOverlap(b, a, ba, ab)
-  ensures |a| >= 3 && |b| >= 3 ==>
-    (AliasOverlap(a, b, ab, ba) <==> AliasContains(a, b) || AliasContains(b, a))
+lemma AliasShort(a: AliasKey, aWordsOnly: bool, b: AliasKey, bWordsOnly: bool, ab: bool, ba: bool)
+  ensures |a| == 0 ==> !AliasFound(a, aWordsOnly, b, ab)
+  ensures (0 < |a| < 3 || (|a| > 0 && aWordsOnly)) ==> (AliasFound(a, aWordsOnly, b, ab) <==> ab)
+  ensures |a| >= 3 && !aWordsOnly ==> (AliasFound(a, aWordsOnly, b, ab) <==> AliasContains(a, b))
+  ensures AliasOverlap(a, aWordsOnly, b, bWordsOnly, ab, ba) == AliasOverlap(b, bWordsOnly, a, aWordsOnly, ba, ab)
+  ensures |a| >= 3 && !aWordsOnly && |b| >= 3 && !bWordsOnly ==>
+    (AliasOverlap(a, aWordsOnly, b, bWordsOnly, ab, ba) <==> AliasContains(a, b) || AliasContains(b, a))
 {}
 
 lemma AliasSelection(a: AliasKey, xs: seq<AliasName>)
   ensures |a| >= 3 ==> (AliasAny(a, xs) <==>
-    exists b :: b in xs && AliasOverlap(a, b.key, b.ab, b.ba))
+    exists b :: b in xs && AliasOverlap(a, false, b.key, b.wordsOnly, b.ab, b.ba))
 {
   if |a| >= 3 && (exists b :: b in xs && b.key == a) {
     var b :| b in xs && b.key == a;
     assert b.key[0..|a|] == a;
     assert AliasAt(a, b.key, 0);
     assert AliasContains(a, b.key);
-    assert AliasOverlap(a, b.key, b.ab, b.ba);
+    assert AliasFound(a, false, b.key, b.ab);
+    assert AliasOverlap(a, false, b.key, b.wordsOnly, b.ab, b.ba);
   }
 }
 
@@ -163,36 +175,38 @@ lemma AliasAutoPair(x: AliasFresh, y: AliasFresh, xs: seq<AliasFresh>)
     (AliasAccepted(x, xs) <==> (forall z :: z in xs && z.owner != x.owner && z.idx != x.idx ==>
       !AliasContains(z.key, x.key) && !AliasContains(x.key, z.key)))
 {
-  AliasShort(x.key, y.key, false, false);
+  AliasShort(x.key, false, y.key, false, false, false);
 }
 
-// The same reader walks all accepted aliases. For any spelling of one
-// identity, no complete-word match can credit a conflicting identity.
-// Short exceptions stay with the stored-spelling rule in AliasShort.
+// The same reader walks all accepted aliases. For any spelling of an identity,
+// no complete-word match can credit a conflicting non-wordsOnly identity, and
+// a wordsOnly short domain label can never be spelled by an accepted curated
+// alias of length >=3. Short and wordsOnly exceptions stay with AliasShort.
 lemma AliasIsolation(a: AliasKey, b: AliasName, idx: int, owner: AliasKey, explicit: bool,
                      rows: seq<AliasRow>, pins: seq<AliasPin>, project: seq<AliasName>,
-                     ws: seq<AliasKey>, cap: nat)
+                     ws: seq<AliasKey>, cap: nat,
+                     tight: nat -> bool, endsHyphen: (nat, nat) -> bool, caps: (nat, nat) -> bool)
   ensures (|a| >= 3 && |b.key| >= 3 &&
     AliasDecision(a, idx, owner, explicit, rows, pins, project) == AliasKeep &&
     (b in project ||
      (exists p :: p in pins && p.owner != owner && b in p.names) ||
      (exists r :: r in rows && r.idx != idx && r.owner != owner &&
                   (b in r.domains || ((explicit || !r.stated) && b in r.curated))))) ==>
-    (AliasJoin(ws) == a ==> !AliasReads(ws, {b.key}, cap)) &&
-    (AliasJoin(ws) == b.key ==> !AliasReads(ws, {a}, cap))
+    ((!b.wordsOnly && AliasJoin(ws) == a) ==> !AliasReads(ws, {b.key}, cap, tight, endsHyphen, caps)) &&
+    (AliasJoin(ws) == b.key ==> !AliasReads(ws, {a}, cap, tight, endsHyphen, caps))
 {
   AliasManual(a, idx, owner, explicit, rows, pins, project);
-  AliasSpelling(ws, {a}, cap, b.ab, b.ba);
-  AliasSpelling(ws, {b.key}, cap, b.ba, b.ab);
+  AliasSpelling(ws, {a}, cap, tight, endsHyphen, caps, b.wordsOnly, b.ab, b.ba);
+  AliasSpelling(ws, {b.key}, cap, tight, endsHyphen, caps, false, b.ba, b.ab);
   if |a| >= 3 && AliasDecision(a, idx, owner, explicit, rows, pins, project) == AliasKeep {
     if b in project {
       AliasSelection(a, project);
-      assert !AliasOverlap(a, b.key, b.ab, b.ba);
+      assert !AliasOverlap(a, false, b.key, b.wordsOnly, b.ab, b.ba);
     }
     if exists p :: p in pins && p.owner != owner && b in p.names {
       var p :| p in pins && p.owner != owner && b in p.names;
       AliasSelection(a, p.names);
-      assert !AliasOverlap(a, b.key, b.ab, b.ba);
+      assert !AliasOverlap(a, false, b.key, b.wordsOnly, b.ab, b.ba);
     }
     if exists r :: r in rows && r.idx != idx && r.owner != owner &&
                   (b in r.domains || ((explicit || !r.stated) && b in r.curated)) {
@@ -200,7 +214,7 @@ lemma AliasIsolation(a: AliasKey, b: AliasName, idx: int, owner: AliasKey, expli
                (b in r.domains || ((explicit || !r.stated) && b in r.curated));
       AliasSelection(a, r.domains);
       AliasSelection(a, r.curated);
-      assert !AliasOverlap(a, b.key, b.ab, b.ba);
+      assert !AliasOverlap(a, false, b.key, b.wordsOnly, b.ab, b.ba);
     }
   }
 }
