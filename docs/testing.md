@@ -172,6 +172,8 @@ Some functions need an option in a last argument:
   comparisons and calls to other proved functions. Loops, `%`, `throw`,
   `Number.isFinite`, reassigned variables and casts that could hide `null`
   (anything but `as const` or a cast of a non-null value) are not supported.
+  Neither is `in`: JavaScript reads `x in list` as a property-key test, which
+  the prover would read as membership. Use `.includes()` or `.has()`.
 - A proof covers the function, not its callers or the stored data.
 
 If a function does not fit, keep ordinary tests. Change it only when the result
@@ -186,13 +188,14 @@ is also clearer production code.
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
 | `cannot be modelled`, `not supported` | Check the limits above. |
-| `the proof model X does not verify` | A [model](#models-beyond-the-registry) no longer matches the code it binds. Read its lemma. |
-| Any other `[prove] FAILED` line | A model's extractor no longer recognises the code. The message names the model file and line. |
+| `the proof model X in <file> does not verify` | A [model](#models-beyond-the-registry) no longer holds for the code it binds. Read its lemma in that file, then the production code its extractor names. |
+| `<file>:<line> no longer matches the production code it reads` | A model's extractor no longer recognises the code. Read that line, then update the code or the model together. The other proofs still run. |
 
 Never loosen a contract or delete a proof to get a passing run.
 
 **When it runs.** `pnpm check` runs the proofs if an uncommitted change touches
-a file with a proved function, `packages/contracts/src` or the proof code.
+any `src/` folder under `packages/` or `apps/`, `plugins/`, the proof code or the
+budget, because models read routes, CLI commands and SQL across the codebase.
 `pnpm verify` and contributor CI always run them. The pre-commit hook does not,
 so run `pnpm prove` at final validation. To see whether a function is proved,
 run `pnpm proof:inventory` or search for its name under `scripts/proofs`.
@@ -246,6 +249,7 @@ checks dimension selection, deduplication, projection, and conservation of
 sessions over every finite filtered input, before paging. It binds the
 selected columns, sum, grouping and tie-breaks to the production query.
 The SQL check keeps repeated keys, fallback paths, filters and pagination.
+It binds the project scope and each query filter to its own column as written.
 The proof assumes SQLite groups equal keys together and sums exactly.
 
 The [alias proofs](../scripts/proofs/alias-conflict.dfy) cover adjacent
@@ -310,10 +314,11 @@ subsequences and the abbreviation fallback after earlier affinity rules.
 The [route check](../scripts/proofs/route-params.mjs) binds documented
 operations to server path-parameter reads. It checks the names read when
 a handler runs. HTTP registration, reachability and subsequent use remain
-runtime boundaries. The [web cache checks](../scripts/proofs/web-keys.mjs)
+runtime boundaries, so a check that a row read by id belongs to the project
+needs a route test with the exact refusal code and a control. The [web cache checks](../scripts/proofs/web-keys.mjs)
 compare the dashboard predicates with the GET catalog over project and
-profile scope cases. They also check project detail key shape and request
-closures. Refetch timing and mounted subscriptions still need UI checks.
+profile scope cases. They also check that project detail keys name the
+project id second, and request closures. Refetch timing and mounted subscriptions still need UI checks.
 
 The [ownership proofs](../scripts/proofs/url-ownership.dfy) check raw
 domain and page comparisons in reports, measurement, attribution and
@@ -397,7 +402,8 @@ comparison. The literal model name `unknown` is an ordinary name.
 [Streaks](../scripts/proofs/streak.dfy) count the maximal matching suffix
 of the selected series. [Sweep ordering](../scripts/proofs/sweep-order.mjs)
 checks both window queries and the comparator that places late fills back
-in their original sweep. It assumes canonical UTC stamps and standard SQLite
+in their original sweep, and binds their filter to this project's non-probe
+visibility runs. It assumes canonical UTC stamps and standard SQLite
 ordering. Keep route and dashboard coverage for selection, merging and the
 displayed precision.
 

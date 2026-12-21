@@ -3,7 +3,7 @@
 // check a loose or empty contract would pass on broken code.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -103,7 +103,7 @@ export async function verify(rules, { program, models, alongside } = {}) {
       const found = rule && byId.get(id) === rule ? kind : 'function'
       const message = rule
         ? `${rule.file}#${rule.name}${rule.id ? ` (${rule.id})` : ''}: ${rule && owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
-        : `the proof model ${declared ?? `on generated line ${line}`} does not verify. Read its lemma in scripts/proofs/ and the code it binds.`
+        : `the proof model ${declared ? `${declared} in ${modelFile(declared) ?? 'scripts/proofs/'}` : `on generated line ${line}`} does not verify. Read its lemma and the production code that file binds it to.`
       const key = rule ? (rule.id ?? rule.name) : declared ?? line
       failures.set(key, { ...failures.get(key), [found]: message })
     }
@@ -113,6 +113,14 @@ export async function verify(rules, { program, models, alongside } = {}) {
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
+}
+
+// The file that declares a model lemma, so a failure names where to start reading.
+function modelFile(lemma) {
+  const folder = new URL('.', import.meta.url)
+  const declaration = new RegExp(`\\blemma ${lemma}\\b`)
+  const file = readdirSync(folder).sort().find(name => /\.(?:dfy|mjs)$/.test(name) && declaration.test(readFileSync(new URL(name, folder), 'utf8')))
+  return file && `scripts/proofs/${file}`
 }
 
 /** The proof counts are explicit, so a proof cannot disappear unnoticed. */

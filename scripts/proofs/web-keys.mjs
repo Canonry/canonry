@@ -357,6 +357,8 @@ function detailSite() {
           const key = tuple(fields[0].initializer, expr => expr)
           assert.ok(key.length > 1 && key.every(part => !ts.isSpreadElement(part)))
           assert.ok(ts.isStringLiteral(key[0]) && accepted.has(key[0].text))
+          // The owner slot keeps two projects' dashboards in separate cache entries.
+          assert.equal(key[1].getText(tree), 'project?.id ?? null', 'A dashboard query key must name the project id second')
           assert.ok(ts.isStringLiteral(key.at(-1)) && views.delete(key.at(-1).text))
         }
         n.forEachChild(visit)

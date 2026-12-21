@@ -210,7 +210,7 @@ export async function prove() {
   try {
     lowered = await lower(rules)
   } catch (error) {
-    return [...failures, ...(error.failures ?? [located(error)])]
+    return [...failures, ...(error.failures ?? [located(error)])].filter(Boolean)
   }
   ;({ exits, queryProof, socialProof } = lowered)
   const verifier = dafny()
@@ -223,7 +223,11 @@ export async function prove() {
       () => proveEquivalences(verifier, lowered.claims, scratch),
       () => verify(rules, {
         program: lowered.program,
-        models: () => withProofParser(historyProgram),
+        // A model that no longer binds is reported, and the rest still verify.
+        models: () => withProofParser(historyProgram).catch(error => {
+          failures.push(...error.failures ?? [located(error)])
+          return ''
+        }),
         alongside: overlap ? () => settle(checkBindings) : undefined,
       }),
     ))

@@ -20,6 +20,8 @@ export function casts(n: number | null): boolean { return (n as number) < 300 }
 export function narrows(s: string): boolean { return (s as 'a' | 'b') === 'a' }
 export function first(n: number): boolean { return second(n) }
 export function second(n: number): boolean { return first(n) }
+export function member(m: string): boolean { return m in ['a', 'b'] }
+export function listed(m: string): boolean { return ['a', 'b'].includes(m) }
 `)
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -49,6 +51,8 @@ it.each([
   ['a cast that hides null', 'casts(n)', ['outcome === (n !== null && n < 300)'], {}, 'Type casts are not supported'],
   ['a contract that names the function', 'reached(n)', ['outcome === reached(n)'], {}, 'The contract uses reached, which is not a parameter'],
   ['a mistyped option', 'reached(n)', ['outcome === (n >= 50)'], { uniqe: 'sign' }, 'Unknown option uniqe'],
+  // JavaScript's `in` tests property keys, so this is always false; the prover reads it as membership.
+  ['`in` on a list', 'member(m)', ['outcome === (m === "a" || m === "b")'], {}, "uses `in`, which tests property keys in JavaScript"],
 ])('refuses %s', async (_case, signature, ensures, options, message) => {
   await expect(translate([entry(signature, ensures, options)])).rejects.toThrow(`${file}#${parseSignature(signature).name}: ${message}`)
 })
@@ -57,6 +61,8 @@ it('reads another proved function only when the contracts do not depend on each 
   const helper = entry('helper(n)', ['outcome === (n > 1)'])
   // Controls: a proved helper may be called and named; a cast of a value that cannot be null is kept.
   await expect(translate([helper, entry('calls(n)', ['outcome === helper(n)']), entry('narrows(s)', ['outcome === (s === "a")'])])).resolves.toContain('function calls(')
+  // Control for the `in` refusal: the same membership written with includes translates.
+  await expect(translate([entry('listed(m)', ['outcome === (m === "a" || m === "b")'])])).resolves.toContain('function listed(')
   await expect(translate([entry('first(n)', ['outcome === second(n)']), entry('second(n)', ['outcome === first(n)'])]))
     .rejects.toThrow(`${file}#first: The contracts of first -> second -> first read each other in a circle`)
   await expect(translate([entry('helper(n)', ['outcome === (n > 1)'], { unique: 'sign' }), entry('calls(n)', ['outcome === helper(n)'])]))

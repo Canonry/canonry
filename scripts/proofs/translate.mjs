@@ -154,6 +154,9 @@ async function bindBody(file, fn, tree, proved) {
     // A cast can hide a null comparison, which JavaScript and the prover answer differently.
     assert.ok(!ts.isNonNullExpression(node), `Non-null assertions are not supported: ${node.getText(tree)}`)
     assert.ok(!ts.isAsExpression(node) || safeCast(node), `Type casts are not supported: ${node.getText(tree)}`)
+    // The prover reads \`x in list\` as membership; JavaScript reads it as a property-key test.
+    assert.ok(!(ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.InKeyword),
+      `uses \`in\`, which tests property keys in JavaScript, not membership: ${node.getText(tree)}. Use .includes() or .has()`)
     if ((ts.isVariableDeclaration(node) || ts.isParameterDeclaration(node) || ts.isBindingElement(node)) && ts.isIdentifier(node.name)) {
       assert.ok(!names.has(node.name.text) && (node.parent === fn || !parameters.has(node.name.text)), `${node.name.text} is declared twice`)
     }

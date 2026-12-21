@@ -168,6 +168,10 @@ function extract(tree) {
   const body = fn.body
   const helper = name => only(body.statements.filter(n => ts.isFunctionDeclaration(n) && n.name?.text === name), name)
   const reads = new Set()
+  // The order is proved over one project's visibility sweeps; bind that scope as written.
+  assert.equal(local(body, 'runKindFilter').getText(tree).replace(/\s+/g, ' '),
+    "and( eq(runs.projectId, project.id), notProbeRun(), eq(runs.kind, RunKinds['answer-visibility']), )",
+    'The timeline must read only this project\u2019s non-probe visibility runs')
   const window = local(body, 'projectRuns')
   assert.ok(ts.isConditionalExpression(window) && ts.isBinaryExpression(window.condition))
   assert.ok(id(window.condition.left) === 'requestedLimit' && window.condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken

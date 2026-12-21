@@ -101,6 +101,32 @@ describe('GET /insights filters', () => {
   })
 })
 
+describe('insight reads and dismissals by id stay inside their project', () => {
+  it('refuses another project\u2019s insight id with NOT_FOUND and leaves it undismissed', async () => {
+    seedProject(ctx.db, 'other', [['gain', 'low', '2026-06-11T00:00:00.000Z']])
+    const [own] = (await list('', 'other')).body
+    const [foreign] = (await list('')).body
+
+    // Control: the owning project reads and dismisses its own insight.
+    const read = await ctx.app.inject(`/api/v1/projects/other/insights/${own.id}`)
+    expect(read.statusCode).toBe(200)
+    expect((read.json() as InsightDto).id).toBe(own.id)
+
+    const crossRead = await ctx.app.inject(`/api/v1/projects/other/insights/${foreign.id}`)
+    expect(crossRead.statusCode).toBe(404)
+    expect(crossRead.json().error.code).toBe('NOT_FOUND')
+
+    const crossDismiss = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/other/insights/${foreign.id}/dismiss` })
+    expect(crossDismiss.statusCode).toBe(404)
+    expect(crossDismiss.json().error.code).toBe('NOT_FOUND')
+    expect((await list('')).body.map((i) => i.id)).toContain(foreign.id)
+
+    const dismiss = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/other/insights/${own.id}/dismiss` })
+    expect(dismiss.statusCode).toBe(200)
+    expect((await list('', 'other')).body).toEqual([])
+  })
+})
+
 describe('GET /insights order', () => {
   // One analysis stamps every insight it writes with the same createdAt, in the
   // order the generator emitted them; a real sweep stored its wins first.

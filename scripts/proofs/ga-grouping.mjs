@@ -164,6 +164,32 @@ function ordering(order, callback) {
   assert.ok(ts.isElementAccessExpression(value) && name(value.expression) === 'dimensions' && name(value.argumentExpression) === field)
 }
 
+// The proof groups whatever rows the filters keep, so bind the filters as
+// written: the project scope first, then each query field on its own column.
+const FIELD_FILTERS = {
+  channel: 'sql`lower(${acquisition.channelGroup}) = lower(${query.channel})`',
+  hostName: 'sql`lower(${acquisition.hostName}) = lower(${query.hostName})`',
+  source: 'eq(acquisition.source, query.source)',
+  medium: 'eq(acquisition.medium, query.medium)',
+}
+
+function filters(handler, values) {
+  assert.equal(values.windowFilters.getText(), '[eq(acquisition.projectId, project.id)]', 'GA acquisition must start from this project\u2019s rows')
+  const seen = new Set()
+  for (const stmt of handler.body.statements) {
+    if (!ts.isIfStatement(stmt) || stmt.elseStatement) continue
+    const test = stmt.expression
+    if (!ts.isBinaryExpression(test) || !ts.isPropertyAccessExpression(test.left) || test.left.expression.getText() !== 'query') continue
+    const field = name(test.left.name)
+    assert.ok(Object.hasOwn(FIELD_FILTERS, field) && !seen.has(field), 'Unexpected GA acquisition filter on ' + field)
+    assert.equal(test.getText(), `query.${field} !== undefined`)
+    const [push] = method(stmt.thenStatement.expression ?? stmt.thenStatement, 'filters', 'push', 1)
+    assert.equal(push.getText(), FIELD_FILTERS[field], `The ${field} filter must compare its own column`)
+    seen.add(field)
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(FIELD_FILTERS).sort())
+}
+
 // Reject extra uses of the collection or builders. A later mutation, alias
 // or scope change would invalidate the correspondence between the reads.
 function uses(handler) {
@@ -213,6 +239,7 @@ function model() {
       return [name(p.name), node.body]
     }
     assert.equal(values.query.getText(), 'parsed.data')
+    filters(handler, values)
     method(values.parsed, 'gaAcquisitionQuerySchema', 'safeParse', 1)
     selection(values.groupBy, callback)
     aggregation(values, callback)
