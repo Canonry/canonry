@@ -36,6 +36,20 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.202.0',
+    highlights: ({ canWrite }) => [
+      {
+        title: 'Next steps after your first result',
+        text: 'Your setup page now suggests what to do once either the Agent Readiness audit scan or the first AI Visibility check has a result.',
+        bullets: ['Schedule recurring checks', 'Connect Search Console or Google Analytics', 'Set up your agent'],
+      },
+      ...(canWrite ? [{
+        title: 'Schedule Agent Readiness audit scans',
+        text: 'Project settings now let you schedule the Agent Readiness audit scan alongside AI Visibility checks.',
+      }] : []),
+    ],
+  },
+  {
     version: '7.201.0',
     highlights: ({ whatsNewOnly }) => [
       {

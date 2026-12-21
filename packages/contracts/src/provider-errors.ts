@@ -134,8 +134,8 @@ export function classifyProviderErrorMessage(message: string): ProviderErrorCode
 /**
  * What an operator does about one engine's failed check, as one sentence that
  * names the engine (pass its display name). Null when the failure kind names
- * no step of its own: a parse error, an unknown failure, or an error stored
- * before kinds were recorded. Shared so the dashboard and the CLI say the same.
+ * no step of its own: a parse error, or an error stored before kinds were
+ * recorded. Shared so the dashboard and the CLI say the same.
  */
 export function providerFailureRemedy(code: ProviderErrorCode | null | undefined, engine: string): string | null {
   switch (code) {
@@ -150,8 +150,9 @@ export function providerFailureRemedy(code: ProviderErrorCode | null | undefined
     case ProviderErrorCodes.NETWORK:
     case ProviderErrorCodes.TIMEOUT:
       return `Canonry could not reach ${engine}. Check the network and the engine's endpoint, then run the check again.`
-    case ProviderErrorCodes.PARSE_ERROR:
     case ProviderErrorCodes.UNKNOWN:
+      return `${engine} returned an error Canonry could not classify. Read the engine message for details, or try another engine.`
+    case ProviderErrorCodes.PARSE_ERROR:
     case null:
     case undefined:
       return null

@@ -84,10 +84,11 @@ const failedCheck: ProjectSetupDto = {
     agentReadiness: finished.tracks.agentReadiness,
     aiVisibility: {
       ...finished.tracks.aiVisibility, state: 'failed', finishedAt: '2026-11-10T09:06:00.000Z', baselineRunId: null, result: null,
-      error: 'gemini: Unexpected token < in JSON • openrouter:vendor/model-a: OpenRouter request failed (HTTP 402): Insufficient credits',
+      error: 'gemini: Unexpected token < in JSON • openrouter:vendor/model-a: OpenRouter request failed (HTTP 402): Insufficient credits • claude: Upstream error',
       failedEngines: [
         { provider: 'gemini', code: 'PARSE_ERROR', message: 'Unexpected token < in JSON', skipped: false },
         { provider: 'openrouter:vendor/model-a', code: 'PROVIDER_BILLING', message: 'OpenRouter request failed (HTTP 402): Insufficient credits', skipped: false },
+        { provider: 'claude', code: 'UNKNOWN', message: 'Upstream error', skipped: false },
       ],
     },
   },
@@ -172,6 +173,8 @@ describe('project setup transports', () => {
       '                               openrouter:vendor/model-a: OpenRouter request failed (HTTP 402): Insufficient credits',
       // The credit belongs to the OpenRouter connection, not the model routed through it.
       '                               Your OpenRouter account is out of credit. Add credit at OpenRouter, then run the check again.',
+      '                               claude: Upstream error',
+      '                               Claude returned an error Canonry could not classify. Read the engine message for details, or try another engine.',
       'Next: see why the check failed, then fix the engine: cnry run show check-1',
     ].join('\n'))
   })

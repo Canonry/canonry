@@ -1,7 +1,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
+import type { MouseEventHandler, ReactNode } from 'react'
 import { RunKinds, onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetupDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSetupQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 
@@ -21,9 +21,23 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   return {
     ...actual,
     useNavigate: () => navigate,
-    Link: ({ children, to, search, className }: { children: ReactNode; to: string; search?: { siteHealthRunId?: string }; className?: string }) => (
-      <a href={search?.siteHealthRunId ? `${to}?siteHealthRunId=${encodeURIComponent(search.siteHealthRunId)}` : to} className={className}>{children}</a>
-    ),
+    Link: ({ children, to, search, hash, className, onClick }: {
+      children: ReactNode
+      to: string
+      search?: { siteHealthRunId?: string }
+      hash?: string
+      className?: string
+      onClick?: MouseEventHandler<HTMLAnchorElement>
+    }) => {
+      const query = search?.siteHealthRunId ? `?siteHealthRunId=${encodeURIComponent(search.siteHealthRunId)}` : ''
+      const fragment = hash ? `#${hash}` : ''
+      // The real Link navigates through the router; an anchor click here would only be a jsdom navigation error.
+      const handleClick: MouseEventHandler<HTMLAnchorElement> = (event) => {
+        event.preventDefault()
+        onClick?.(event)
+      }
+      return <a href={`${to}${query}${fragment}`} className={className} onClick={handleClick}>{children}</a>
+    },
   }
 })
 
@@ -50,8 +64,21 @@ const PROJECT = 'canonry-ai'
 
 type SetupOverrides = {
   complete?: boolean
+  firstResultAt?: string | null
   agentReadiness?: Partial<ProjectSetupDto['tracks']['agentReadiness']>
   aiVisibility?: Partial<ProjectSetupDto['tracks']['aiVisibility']>
+}
+
+/**
+ * When the first result arrived: the earliest finishedAt among the tracks, as
+ * the server computes it, unless the test states it outright.
+ */
+function derivedFirstResultAt(overrides: SetupOverrides): string | null {
+  if (overrides.firstResultAt !== undefined) return overrides.firstResultAt
+  const finished = [overrides.agentReadiness?.finishedAt, overrides.aiVisibility?.finishedAt]
+    .filter((value): value is string => typeof value === 'string')
+    .sort((a, b) => Date.parse(a) - Date.parse(b))
+  return finished[0] ?? null
 }
 
 /** A setup read as the server returns it, validated by the contract so the fixture cannot drift from it. */
@@ -59,7 +86,7 @@ function setupRead(overrides: SetupOverrides = {}): ProjectSetupDto {
   return projectSetupDtoSchema.parse({
     project: { name: PROJECT, displayName: 'Canonry', canonicalDomain: 'https://www.Canonry.ai/' },
     complete: overrides.complete ?? false,
-    firstResultAt: null,
+    firstResultAt: derivedFirstResultAt(overrides),
     nextAction: 'run_agent_readiness',
     tracks: {
       agentReadiness: { state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null, ...overrides.agentReadiness },
@@ -284,6 +311,88 @@ test('with both results, setup reads complete, the exit is primary, and the firs
   expect(statusLines()).toEqual(['Agent Readiness audit scan complete. Score 84 of 100.', 'AI Visibility check complete. 5 answers from 1 engine.'])
 })
 
+test('before any track has a result, the next steps stay hidden', async () => {
+  renderTracker({ setup: setupRead() })
+
+  await findRow('AI Visibility')
+  expect(screen.queryByRole('heading', { name: 'What else this project can do' })).toBeNull()
+})
+
+test.each([
+  {
+    name: 'only Agent Readiness completed',
+    overrides: {
+      agentReadiness: { state: 'completed' as const, runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
+    },
+  },
+  {
+    name: 'only AI Visibility completed',
+    overrides: {
+      aiVisibility: {
+        state: 'completed' as const, runId: 'run-ai', finishedAt: '2026-11-10T04:03:00.000Z', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'],
+        result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null },
+      },
+    },
+  },
+])('the next steps appear as soon as one track has a result ($name)', async ({ overrides }) => {
+  renderTracker({ setup: setupRead(overrides) })
+
+  await findRow('AI Visibility')
+  // Setup itself is not complete; one result already makes the suggestions useful.
+  expect(screen.getByText('Canonry · canonry.ai')).toBeTruthy()
+  expect(screen.queryByText(/Setup complete/)).toBeNull()
+  expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
+})
+
+test('a complete setup still shows the next steps when an older server reports no first result time', async () => {
+  renderTracker({ setup: setupRead({ complete: true, firstResultAt: null }) })
+
+  await findRow('AI Visibility')
+  expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
+})
+
+test('a legacy setup read without firstResultAt still shows the next steps once complete', async () => {
+  // JSON drops the undefined key, the way an older server omits the field.
+  const legacy = { ...setupRead({ complete: true }), firstResultAt: undefined }
+  renderTracker({ setup: () => jsonResponse(legacy) })
+
+  await findRow('AI Visibility')
+  expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
+})
+
+test('clicking Open project after a first result records the finish step once', async () => {
+  const { requests } = renderTracker({
+    setup: setupRead({
+      agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
+    }),
+  })
+
+  await findRow('AI Visibility')
+  const open = screen.getByRole('link', { name: 'Open project' })
+  fireEvent.click(open)
+  await waitFor(() => expect(telemetry(requests).some(event => event.event === 'onboarding.step_completed')).toBe(true))
+  fireEvent.click(open)
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  const completed = telemetry(requests).filter(event => event.event === 'onboarding.step_completed')
+  expect(completed).toHaveLength(1)
+  expect(completed[0]).toMatchObject({
+    event: 'onboarding.step_completed',
+    step: 'finish',
+    method: 'manual',
+    nextAction: 'open_project',
+    surface: 'platform',
+  })
+})
+
+test('clicking Open project before any result records no finish telemetry', async () => {
+  const { requests } = renderTracker({ setup: setupRead() })
+
+  await findRow('AI Visibility')
+  fireEvent.click(screen.getByRole('link', { name: 'Open project' }))
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  expect(telemetry(requests)).toEqual([])
+})
+
 test('a later check reads as the latest check, never as the baseline', async () => {
   renderTracker({
     setup: setupRead({
@@ -351,6 +460,27 @@ test('a failed check says what to do engine by engine, with each engine\'s own m
   // The one-line error is not repeated beside them.
   expect(within(ai).queryByText(/ • /)).toBeNull()
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run check again'])
+})
+
+test('a failed check with an unclassified engine error says what to read and keeps the raw message one step away', async () => {
+  const message = 'Something odd happened upstream'
+  renderTracker({
+    setup: setupRead({
+      aiVisibility: {
+        state: 'failed', runId: 'run-ai', blockedBy: null, engines: ['gemini'],
+        error: `gemini: ${message}`,
+        failedEngines: [{ provider: 'gemini', code: 'UNKNOWN', message, skipped: false }],
+      },
+    }),
+  })
+
+  const ai = await findRow('AI Visibility')
+  const remedy = within(ai).getByText('Gemini returned an error Canonry could not classify. Read the engine message for details, or try another engine.')
+  const details = remedy.parentElement!.querySelector('details')!
+  expect(details.open).toBe(false)
+  expect(within(details).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
+  const raw = within(details).getByText(`Gemini: ${message}`)
+  expect(raw.closest('details')).toBe(details)
 })
 
 test('a running scan stops only after a confirmation that says it keeps no score', async () => {

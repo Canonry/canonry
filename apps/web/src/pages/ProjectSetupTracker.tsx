@@ -88,6 +88,7 @@ export function ProjectSetupTracker({
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { canWrite, isAdmin } = useAccount()
+  const { onboardingSessionId: finishSession, emit: emitFinish } = useOnboardingTelemetry('platform')
   const setupQuery = useQuery({
     ...getApiV1ProjectsByNameSetupOptions({ client: heyClient, path: { name: projectName } }),
     retry: false,
@@ -180,6 +181,8 @@ export function ProjectSetupTracker({
   const ai = setup.tracks.aiVisibility
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
+  // Older servers omit firstResultAt; complete alone still means a result exists.
+  const hasFirstResult = setup.complete || (setup.firstResultAt ?? null) !== null
   // One primary per view: the open panel owns it; otherwise the first row, in
   // order, whose next step starts something.
   const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite
@@ -198,7 +201,21 @@ export function ProjectSetupTracker({
           <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
         <Button asChild variant={setup.complete ? 'default' : 'ghost'} className="shrink-0">
-          <Link to="/projects/$projectName" params={{ projectName }}>
+          <Link
+            to="/projects/$projectName"
+            params={{ projectName }}
+            onClick={() => {
+              if (!hasFirstResult) return
+              emitFinish({
+                flowVersion: ONBOARDING_FLOW_VERSION,
+                onboardingSessionId: finishSession,
+                event: 'onboarding.step_completed',
+                step: 'finish',
+                method: 'manual',
+                nextAction: 'open_project',
+              }, 'onboarding.step_completed:finish:open_project')
+            }}
+          >
             Open project
             {setup.complete ? null : <ArrowRight className="size-4" aria-hidden="true" />}
           </Link>
@@ -259,7 +276,7 @@ export function ProjectSetupTracker({
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {setup.complete ? <NextSteps projectName={projectName} /> : null}
+      {hasFirstResult ? <NextSteps projectName={projectName} onboardingSurface="platform" /> : null}
     </div>
   )
 }

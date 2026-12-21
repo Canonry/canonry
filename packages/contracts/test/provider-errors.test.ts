@@ -111,9 +111,9 @@ describe('providerFailureRemedy', () => {
     expect(providerFailureRemedy('TIMEOUT', 'Local')).toBe(providerFailureRemedy('NETWORK', 'Local'))
   })
 
-  it('names no step for a failure it cannot explain, or an error stored without a kind', () => {
+  it('names a next step for an unclassified failure, and none for a parse error or an error stored without a kind', () => {
+    expect(providerFailureRemedy('UNKNOWN', 'Gemini')).toBe('Gemini returned an error Canonry could not classify. Read the engine message for details, or try another engine.')
     expect(providerFailureRemedy('PARSE_ERROR', 'Gemini')).toBeNull()
-    expect(providerFailureRemedy('UNKNOWN', 'Gemini')).toBeNull()
     expect(providerFailureRemedy(null, 'Gemini')).toBeNull()
     expect(providerFailureRemedy(undefined, 'Gemini')).toBeNull()
   })
