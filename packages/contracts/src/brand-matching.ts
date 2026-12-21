@@ -122,9 +122,10 @@ const MARKS_ONLY = /^\p{M}*$/u
  * segmenter breaks words at it; NFKC, the accent fold and case mapping keep
  * it; and case mapping reads it as the end of a word, as it reads the end of
  * a word lowercased on its own, so the readers that lowercase the whole text
- * and the one that lowercases word by word see the same end there. All of
- * them write a sigma before a raised letter as the glued form has it
- * (`SIGMA_BEFORE_RAISED_LETTER`).
+ * and the one that lowercases word by word see the same end there. Each
+ * writes a sigma before a raised letter as the glued form has it
+ * (`SIGMA_BEFORE_RAISED_LETTER`), the word-by-word one looking no further
+ * than the raised word itself (`lowercaseBeforeRaisedWord`).
  */
 const RAISED_WORD = '\uFDD0'
 
@@ -155,8 +156,11 @@ function sigmaBeforeRaisedLetters(form: string): string {
  * `word` lowercased as the whole text lowercases it when the raised word
  * `next` is set against it, after `marks`, the combining marks between:
  * `ΟΔΟΣ` before `TM` is `οδοσ`, as `ΟΔΟΣTM` is `οδοσtm`, while a spacing
- * mark between ends the word in `ς`, as it does there. Writing a sigma `σ`
- * keeps every length, so the word is the first `word.length` characters.
+ * mark between ends the word in `ς`, as it does there. It sees no text
+ * after `next`, so where case mapping passes over all of `next` (`ː`,
+ * which NFKC writes for `𐞁`), the word can end in `ς` where the whole text
+ * has `σ`. Writing a sigma `σ` keeps every length, so the word is the first
+ * `word.length` characters.
  */
 function lowercaseBeforeRaisedWord(word: string, marks: string, next: string): string {
   return sigmaBeforeRaisedLetters(word + marks + RAISED_WORD + next).slice(0, word.length).toLocaleLowerCase('en')
