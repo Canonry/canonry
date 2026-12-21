@@ -16,6 +16,7 @@ const nodeCandidates = [
   'test/build-dashboard.test.ts',
   'test/design-tokens.test.ts',
   'test/embed.test.ts',
+  'test/embed-evidence-narrow-layout.test.ts',
   'test/evidence-detail-signals.test.ts',
   'test/evidence-table-signals.test.ts',
   'test/extract-error-message.test.ts',
