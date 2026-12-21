@@ -121,9 +121,10 @@ const MARKS_ONLY = /^\p{M}*$/u
  * it as raised. U+FDD0 is a noncharacter, which no text means to hold. The
  * segmenter breaks words at it; NFKC, the accent fold and case mapping keep
  * it; and case mapping reads it as the end of a word, as it reads the end of
- * a word lowercased on its own, so a reader that lowercases the whole text
- * and one that lowercases word by word agree. Both write a sigma before a
- * raised letter as the glued form has it (`SIGMA_BEFORE_RAISED_LETTER`).
+ * a word lowercased on its own, so the readers that lowercase the whole text
+ * and the one that lowercases word by word see the same end there. All of
+ * them write a sigma before a raised letter as the glued form has it
+ * (`SIGMA_BEFORE_RAISED_LETTER`).
  */
 const RAISED_WORD = '\uFDD0'
 
@@ -151,12 +152,14 @@ function sigmaBeforeRaisedLetters(form: string): string {
 }
 
 /**
- * `word` lowercased as it is with the raised word `next` set right against
- * it, as NFKC writes the two glued: `ΟΔΟΣ` before `TM` is `οδοσ`, as
- * `ΟΔΟΣTM` is `οδοσtm`.
+ * `word` lowercased as the whole text lowercases it when the raised word
+ * `next` is set against it, after `marks`, the combining marks between:
+ * `ΟΔΟΣ` before `TM` is `οδοσ`, as `ΟΔΟΣTM` is `οδοσtm`, while a spacing
+ * mark between ends the word in `ς`, as it does there. Writing a sigma `σ`
+ * keeps every length, so the word is the first `word.length` characters.
  */
-function lowercaseBeforeRaisedWord(word: string, next: string): string {
-  return sigmaBeforeRaisedLetters(word + RAISED_WORD + next).toLocaleLowerCase('en').split(RAISED_WORD, 1)[0]!
+function lowercaseBeforeRaisedWord(word: string, marks: string, next: string): string {
+  return sigmaBeforeRaisedLetters(word + marks + RAISED_WORD + next).slice(0, word.length).toLocaleLowerCase('en')
 }
 
 /**
@@ -497,6 +500,8 @@ export function matchedAliasKeys(
  */
 const INNER_APOSTROPHE = /^['‘’]$/
 
+const NO_MARKS_BEFORE: ReadonlyMap<number, string> = new Map()
+
 /**
  * The word runs of an already-normalized string (exactly
  * `wordListOfNormalized`'s runs and raised words, so matching sees the same
@@ -504,28 +509,39 @@ const INNER_APOSTROPHE = /^['‘’]$/
  * word, or null: the apostrophe of `Joe's` (the runs `Joe` and `s`, the
  * second joined by `'`), or nothing for a raised word set right against the
  * word before it, so `Steady™` is written `SteadyTM`, as NFKC writes it.
+ * `marksBefore` holds, for each raised word set against the word before
+ * it, the combining marks between them, usually none.
  */
-function wordRunsWithJoiners(normalized: string): { runs: string[]; joiners: (string | null)[]; raised: ReadonlySet<number> } {
+function wordRunsWithJoiners(normalized: string): {
+  runs: string[]
+  joiners: (string | null)[]
+  marksBefore: ReadonlyMap<number, string>
+  raised: ReadonlySet<number>
+} {
   const runs: string[] = []
   const joiners: (string | null)[] = []
+  let marksBefore: Map<number, string> | undefined
   let raised: Set<number> | undefined
   let lastRunEnd = -1
   for (const segment of WORD_SEGMENTER.segment(normalized)) {
     if (!segment.isWordLike) continue
     const afterRaisedMark = segment.index > 0 && normalized[segment.index - 1] === RAISED_WORD
-    const againstWordBefore = afterRaisedMark && lastRunEnd !== -1 && MARKS_ONLY.test(normalized.slice(lastRunEnd, segment.index - 1))
+    const gap = afterRaisedMark && lastRunEnd !== -1 ? normalized.slice(lastRunEnd, segment.index - 1) : null
+    // For a raised word set right against the word before it, the combining marks between, usually none.
+    const marksAgainst = gap !== null && MARKS_ONLY.test(gap) ? gap : null
     let previousEnd = -1
     for (const match of segment.segment.matchAll(WORD_RUNS)) {
       const opensRaised = previousEnd === -1 && afterRaisedMark
       if (opensRaised) (raised ??= new Set()).add(runs.length)
+      if (opensRaised && marksAgainst !== null) (marksBefore ??= new Map()).set(runs.length, marksAgainst)
       const between = previousEnd === -1 ? '' : segment.segment.slice(previousEnd, match.index)
-      joiners.push(opensRaised && againstWordBefore ? '' : previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
+      joiners.push(opensRaised && marksAgainst !== null ? '' : previousEnd !== -1 && INNER_APOSTROPHE.test(between) ? between : null)
       runs.push(match[0])
       previousEnd = match.index + match[0].length
     }
     if (previousEnd !== -1) lastRunEnd = segment.index + previousEnd
   }
-  return { runs, joiners, raised: raised ?? NO_RAISED_WORDS }
+  return { runs, joiners, marksBefore: marksBefore ?? NO_MARKS_BEFORE, raised: raised ?? NO_RAISED_WORDS }
 }
 
 /**
@@ -547,8 +563,11 @@ export function aliasOccurrencesAsWritten(
 ): Map<string, string[][]> {
   const found = new Map<string, string[][]>()
   if (!text || matcher.keys.size === 0) return found
-  const { runs, joiners, raised } = wordRunsWithJoiners(foldAccents(compatibilityForm(text)))
-  const lower = runs.map((word, at) => (joiners[at + 1] === '' ? lowercaseBeforeRaisedWord(word, runs[at + 1]!) : word.toLocaleLowerCase('en')))
+  const { runs, joiners, marksBefore, raised } = wordRunsWithJoiners(foldAccents(compatibilityForm(text)))
+  const lower = runs.map((word, at) => {
+    const marks = marksBefore.get(at + 1)
+    return marks === undefined ? word.toLocaleLowerCase('en') : lowercaseBeforeRaisedWord(word, marks, runs[at + 1]!)
+  })
   const writtenWords = (start: number, end: number): string[] => {
     const words: string[] = []
     for (let at = start; at <= end; at++) {

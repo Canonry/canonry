@@ -272,6 +272,8 @@ describe('a raised mark after a name', () => {
     // A character case mapping passes over is never the letter after the sigma, even one
     // with case (`ˀ`), so a mark elsewhere in the text changes no other word.
     expect(textContainsBrandAlias('ΟΔΟΣˀ is popular. Studio³ too.', 'ΟΔΟΣˀ')).toBe(true)
+    // Word by word, the marks between a word and its raised word count as the whole text counts them.
+    expect(aliasOccurrencesAsWritten(compileBrandAliases(['ΟΔΟΣ']), 'Try ΟΔΟΣ\u0903™ now.')).toEqual(new Map([['οδος', [['ΟΔΟΣ']]]]))
   })
 
   it('reads a run that carries many marks in one pass', () => {
