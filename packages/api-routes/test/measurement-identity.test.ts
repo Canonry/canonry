@@ -128,6 +128,13 @@ describe('property mentions read the answer prose, not its citations', () => {
     // answer or not: its question counts wherever it is found, even inside a longer name.
     input.targets[1]!.aliases = ['Harbor Point East']
     expect(mentioned('Harbor Point™ is the older tower. There are several places called Harbor Point East.')).toEqual([null, null])
+    // So does a marked name in plain words that write its mark as NFKC does: `Harbor PointTM`, and "Loft 2" for `Loft⁽²⁾`.
+    input.targets[0]!.aliases = ['Harbor Point™']
+    input.targets[1]!.aliases = ['East Harbor Point™']
+    expect(mentioned('Harbor PointTM has a pool. East Harbor PointTM is a name shared by two towers.')).toEqual([null, null])
+    input.targets[0]!.aliases = ['Loft⁽²⁾']
+    input.targets[1]!.aliases = ['The Loft 2']
+    expect(mentioned('Loft 2 has a pool. The Loft 2 is a name shared by two towers.')).toEqual([null, null])
     input.targets[0]!.aliases = ['Studio 3']
     input.targets[1]!.aliases = ['Studio³']
     expect(mentioned('Studio 3 has lofts by the marina. Which Studio³ do you mean?')).toEqual([true, null])

@@ -698,8 +698,8 @@ function mentionedTargetsForAliases(
 /** A question built around a name, over `measurementNameText`, with the name and the marks after it as group 1. */
 interface IdentityFrame {
   readonly pattern: RegExp
-  /** The Property name has a raised word of its own, so the frame reads it through a mark wherever it finds it. */
-  readonly markedName: boolean
+  /** The Property name's words when it has a raised word of its own, which the frame can find read another way than NFKC writes it; else null. */
+  readonly markedName: MeasurementNameWordList | null
 }
 
 /** Only explicit identity uncertainty is inferred for old revisions: no guessed geography. */
@@ -707,7 +707,8 @@ function identityAmbiguityPatterns(aliases: readonly string[]) {
   const patterns = aliases.flatMap(alias => {
     const name = measurementNamePattern(alias)
     if (!name) return []
-    const markedName = measurementNameWordList(alias).raised.size > 0
+    const words = measurementNameWordList(alias)
+    const markedName = words.raised.size > 0 ? words : null
     const frame = (source: string): IdentityFrame => ({ pattern: new RegExp(source, 'dgu'), markedName })
     // The input is the answer's words as `measurementNameText` joins them, and
     // the name, with any marks after it, is found where the matcher could
@@ -729,27 +730,29 @@ function identityAmbiguityPatterns(aliases: readonly string[]) {
 
 /**
  * Whether `frame` finds its name in the answer where the name is this
- * Property's. A name read through a mark, the Property's own or one the
- * answer writes in or after the name, is this Property's only where the
- * matcher credits it (`ownersByStart`), so `Which Harbor Point² do you
- * mean?` asks about `Harbor Point²` and not also about `Harbor Point`. A
- * plain name in plain words counts wherever the frame finds it, as it
- * always did.
+ * Property's. In plain words that write each of the name's marks as NFKC
+ * does (`Harbor PointTM` for `Harbor Point™`), the name counts wherever it
+ * is found, as a plain name does. Found only by reading a mark another way,
+ * the Property's own or one the answer writes in or after the name, it is
+ * this Property's only where the matcher credits it (`ownersByStart`), so
+ * `Which Harbor Point² do you mean?` asks about `Harbor Point²` and not
+ * also about `Harbor Point`.
  */
 function frameFindsTarget(
   frame: IdentityFrame,
+  text: MeasurementNameWordList,
   normalized: string,
   targetId: string,
   ownersByStart: ReadonlyMap<number, readonly string[]>,
 ): boolean {
-  const { pattern } = frame
+  const { pattern, markedName } = frame
   pattern.lastIndex = 0
   // Each search goes on from the end of the last match, which is never
   // empty, so it ends; a frame never overlaps another of the same name.
   for (let match = pattern.exec(normalized); match !== null; match = pattern.exec(normalized)) {
     const [from, to] = match.indices![1]!
     const { start, throughRaised } = measurementNameTextMatch(normalized, from, to)
-    if (!frame.markedName && !throughRaised) return true
+    if (!throughRaised && (markedName === null || readMeasurementName(text, start, markedName)?.rewritten === 0)) return true
     if (ownersByStart.get(start)?.includes(targetId)) return true
   }
   return false
@@ -832,7 +835,7 @@ function resolveMentionIdentity(
     const qualified = cited
       || ((target.identityAliases?.length ?? 0) > 0 && containsAnyAlias(text, target.identityAliases!))
     const clarified = cited || queryNamed.has(target.id)
-    const finds = (frame: IdentityFrame) => frameFindsTarget(frame, normalized, target.id, ownersByStart)
+    const finds = (frame: IdentityFrame) => frameFindsTarget(frame, textWords, normalized, target.id, ownersByStart)
     const unresolved = (!clarified && patterns.clarification.some(finds))
       || (!qualified && (patterns.multipleEntities.some(finds) || (target.identityAliases?.length ?? 0) > 0))
     if (unresolved) { state.mentioned.delete(target.id); state.unknown.add(target.id) }
