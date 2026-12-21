@@ -9,6 +9,17 @@ export const aggregateDefaults = {
 }
 export const testFiles = ['test/**/*.test.ts', 'test/**/*.test.tsx']
 
+// A VM pool needs synchronous ES module evaluation to run a CommonJS
+// require() of an ESM-only package: Fastify's inject loads `cookie` and
+// @fastify/static loads `content-disposition` that way. Node 22's vm cannot,
+// so those files fail with "Unexpected token 'export'" there. Node 24 and 26
+// can (the supported 24.22 and 26.12 lines). On Node 22 the same files run in
+// per-file forks, which isolate at least as strictly.
+export const vmPool = Number(process.versions.node.split('.')[0]) >= 24 ? 'vmForks' as const : 'forks' as const
+
+// The projects that use `vmPool`. Their Node 22 forks are reviewed by the rule above.
+const vmPoolProjects = new Set(['api-routes:isolated', 'canonry (sandbox)'])
+
 // Pin exceptions to individual files. A second file in a singleton project
 // should trigger a worker review, just like a new import-time module mock.
 const reviewedForks = new Set([
@@ -27,6 +38,7 @@ const reviewedForks = new Set([
 export function assertReviewedForks(root: string, specs: readonly TestSpecification[]) {
   const unexpected = specs
     .filter(spec => spec.pool === 'forks' && spec.project.config.isolate)
+    .filter(spec => !(vmPool === 'forks' && vmPoolProjects.has(spec.project.name)))
     .map(spec => path.relative(root, spec.moduleId).split(path.sep).join('/'))
     .filter(file => !reviewedForks.has(file))
   if (unexpected.length) {

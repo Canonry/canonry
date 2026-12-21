@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { configDefaults, defineConfig } from 'vitest/config'
-import { aggregateDefaults, assertReviewedForks, isolatedTests, testFiles } from './test-setup/workers.js'
+import { aggregateDefaults, assertReviewedForks, isolatedTests, testFiles, vmPool } from './test-setup/workers.js'
 
 /**
  * Workspace-level vitest config — defines every package + app as a
@@ -145,7 +145,7 @@ function nodeProjects(name: string, root: string) {
   const forks = mocking.filter(file => !vm.includes(file))
   return [
     { test: { ...base, name: `${name}:shared`, isolate: false, exclude: [...configDefaults.exclude, ...mocking] } },
-    ...(vm.length ? [{ test: { ...base, name: `${name}:isolated`, include: vm, pool: 'vmForks' as const } }] : []),
+    ...(vm.length ? [{ test: { ...base, name: `${name}:isolated`, include: vm, pool: vmPool } }] : []),
     ...(forks.length ? [{ test: { ...base, name: vm.length ? `${name}:forks` : `${name}:isolated`, include: forks, pool: 'forks' as const } }] : []),
   ]
 }
