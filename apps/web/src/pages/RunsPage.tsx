@@ -158,7 +158,8 @@ function isActiveStatus(status: RunStatus | null | undefined): boolean {
 }
 
 function pollInterval(runs: readonly { status: RunStatus }[] | undefined): number {
-  return Array.isArray(runs) && runs.some(run => isActiveStatus(run.status)) ? ACTIVE_POLL_MS : RUNS_STALE_MS
+  const safeRuns: readonly { status: RunStatus }[] = Array.isArray(runs) ? runs : []
+  return safeRuns.some(run => isActiveStatus(run.status)) ? ACTIVE_POLL_MS : RUNS_STALE_MS
 }
 
 function easternYear(date: Date): string {
