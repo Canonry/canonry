@@ -2,9 +2,9 @@ import crypto from 'node:crypto'
 import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, conflict, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
-import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
+import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaPageWindows, gaPageMetrics, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
+import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_OVERVIEW_WINDOW_DAYS, GA_PAGE_LOW_TRAFFIC_THRESHOLD, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, parseWindowIn, RatioUnits, roundRatio, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaPagesResponseSchema, gaPagesSortSchema, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, conflict, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaOverviewWindow, GaPageMetricsSyncResult, GaPagesSort, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, GaTrafficListCoverage, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
 import { requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
@@ -31,7 +31,9 @@ import {
   fetchAcquisitionByChannel,
   fetchKeyEventNames,
   fetchLeadEvents,
+  fetchPageMetrics,
   fetchSearchLandingPages,
+  GA4_PAGE_METRICS_REPORT_DEFINITION,
   verifyConnection,
   verifyConnectionWithToken,
   resolveGa4SyncDays,
@@ -39,6 +41,7 @@ import {
   listProperties,
   GA4ApiError,
   type GA4DateRange,
+  type GA4PageMetricsWindowReport,
 } from '@canonry/canonry-integration-google-analytics'
 import type { GoogleConnectionStore } from './google.js'
 import { connectionRoute } from './connection-telemetry.js'
@@ -517,6 +520,246 @@ function persistMeasurementError(
       updatedAt,
     },
   }).run()
+}
+
+function dateBoundsOf(dates: readonly string[]): { from: string; to: string } | null {
+  let from: string | null = null
+  let to: string | null = null
+  for (const date of dates) {
+    if (!date) continue
+    if (from === null || date < from) from = date
+    if (to === null || date > to) to = date
+  }
+  return from !== null && to !== null ? { from, to } : null
+}
+
+function pageMetricWindowsToFetch(
+  db: Pick<GaDatabase, 'select'>,
+  projectId: string,
+  propertyId: string,
+  timeZone: string | null,
+  requestedAt: string,
+): GaOverviewWindow[] {
+  if (!timeZone) return [...GA_OVERVIEW_WINDOWS]
+  const stored = db.select().from(gaPageWindows)
+    .where(eq(gaPageWindows.projectId, projectId)).all()
+  const now = Date.parse(requestedAt)
+  const requestedDate = new Date(requestedAt)
+  return GA_OVERVIEW_WINDOWS.filter(window => {
+    const snapshot = stored.find(row => row.windowKey === window)
+    if (!snapshot) return true
+    const age = now - Date.parse(snapshot.syncedAt)
+    const expected = gaOverviewComparisonRanges(window, requestedDate, timeZone).current
+    return snapshot.propertyId !== propertyId
+      || snapshot.reportDefinition !== GA4_PAGE_METRICS_REPORT_DEFINITION
+      || snapshot.timeZone !== timeZone
+      || snapshot.periodStart !== expected.startDate
+      || snapshot.periodEnd !== expected.endDate
+      || !(age >= 0 && age < 60 * 60_000)
+  })
+}
+
+function deleteGaPageRows(db: Pick<GaDatabase, 'delete'>, projectId: string): void {
+  db.delete(gaPageMetrics).where(eq(gaPageMetrics.projectId, projectId)).run()
+  db.delete(gaPageWindows).where(eq(gaPageWindows.projectId, projectId)).run()
+}
+
+function persistPageMetricsSnapshot(
+  db: Pick<GaDatabase, 'transaction'>,
+  input: {
+    projectId: string
+    propertyId: string
+    runId: string
+    syncedAt: string
+    windows: readonly GA4PageMetricsWindowReport[]
+    reuse: { windows: readonly GaOverviewWindow[]; timeZone: string | null; requestedAt: string }
+  },
+): GaPageMetricsSyncResult {
+  db.transaction((tx) => {
+    if (input.reuse.windows.length > 0) {
+      const missing = pageMetricWindowsToFetch(tx, input.projectId, input.propertyId, input.reuse.timeZone, input.reuse.requestedAt)
+      if (missing.some(window => input.reuse.windows.includes(window))) {
+        throw new Error('Page metric snapshots changed during sync; retry to refresh the missing windows')
+      }
+    }
+    const otherProperty = tx.select({ propertyId: gaPageWindows.propertyId })
+      .from(gaPageWindows).where(eq(gaPageWindows.projectId, input.projectId))
+      .all().some(row => row.propertyId !== input.propertyId)
+    if (otherProperty) deleteGaPageRows(tx, input.projectId)
+
+    for (const window of input.windows) {
+      tx.delete(gaPageMetrics).where(and(
+        eq(gaPageMetrics.projectId, input.projectId),
+        eq(gaPageMetrics.windowKey, window.window),
+      )).run()
+      tx.delete(gaPageWindows).where(and(
+        eq(gaPageWindows.projectId, input.projectId),
+        eq(gaPageWindows.windowKey, window.window),
+      )).run()
+      // Always insert the window row (even with 0 page rows) so reads
+      // distinguish synced-empty from not-yet-synced.
+      tx.insert(gaPageWindows).values({
+        id: crypto.randomUUID(),
+        projectId: input.projectId,
+        propertyId: input.propertyId,
+        windowKey: window.window,
+        periodStart: window.periodStart,
+        periodEnd: window.periodEnd,
+        timeZone: window.timeZone,
+        reportDefinition: GA4_PAGE_METRICS_REPORT_DEFINITION,
+        totalSessions: window.total.sessions,
+        totalActiveUsers: window.total.activeUsers,
+        totalViews: window.total.screenPageViews,
+        totalEngagementSeconds: window.total.userEngagementDuration,
+        reportRowCount: window.reportRowCount,
+        rowsCapped: window.rowsCapped,
+        subjectToThresholding: window.subjectToThresholding,
+        dataLossFromOtherRow: window.dataLossFromOtherRow,
+        syncedAt: input.syncedAt,
+        syncRunId: input.runId,
+        createdAt: input.syncedAt,
+      }).run()
+
+      for (const row of window.rows) {
+        tx.insert(gaPageMetrics).values({
+          id: crypto.randomUUID(),
+          projectId: input.projectId,
+          windowKey: window.window,
+          pagePath: row.pagePath,
+          sessions: row.sessions,
+          activeUsers: row.activeUsers,
+          views: row.screenPageViews,
+          engagementSeconds: row.userEngagementDuration,
+          syncedAt: input.syncedAt,
+          syncRunId: input.runId,
+          createdAt: input.syncedAt,
+        }).run()
+      }
+    }
+  })
+
+  const windows = input.windows.map((window) => ({
+    window: window.window,
+    rowCount: window.rows.length,
+    reportRowCount: window.reportRowCount,
+    rowsCapped: window.rowsCapped,
+  }))
+  return {
+    status: 'ready',
+    windows,
+    rowCount: windows.reduce((sum, window) => sum + window.rowCount, 0),
+  }
+}
+
+function persistPageMetricsFailure(
+  db: Pick<GaDatabase, 'transaction'>,
+  projectId: string,
+  propertyId: string,
+): void {
+  db.transaction((tx) => {
+    const otherProperty = tx.selectDistinct({ propertyId: gaPageWindows.propertyId })
+      .from(gaPageWindows)
+      .where(eq(gaPageWindows.projectId, projectId))
+      .all()
+      .some((stored) => stored.propertyId !== propertyId)
+    if (otherProperty) deleteGaPageRows(tx, projectId)
+  })
+}
+
+function resolveGaPagesWindow(days: string | undefined, window: string | undefined): GaOverviewWindow {
+  const hasDays = days !== undefined && days !== ''
+  const hasWindow = window !== undefined && window !== ''
+  if (hasDays && hasWindow) {
+    const fromDays = parseWindowIn(days, WINDOW_SETS.gaOverview, { field: 'days', fallback: '30d' })
+    const fromWindow = parseWindowIn(window, WINDOW_SETS.gaOverview, { field: 'window', fallback: '30d' })
+    if (fromDays !== fromWindow) {
+      throw validationError('Provide either "days" or "window", not conflicting values.')
+    }
+    return fromDays
+  }
+  if (hasDays) {
+    return parseWindowIn(days, WINDOW_SETS.gaOverview, { field: 'days', fallback: '30d' })
+  }
+  return parseWindowIn(window, WINDOW_SETS.gaOverview, { field: 'window', fallback: '30d' })
+}
+
+function parseGaPagesSort(value: string | undefined): GaPagesSort {
+  if (value === undefined || value === '') return 'views'
+  const parsed = gaPagesSortSchema.safeParse(value)
+  if (!parsed.success) {
+    throw validationError(`Invalid sort "${value}". Must be one of: ${gaPagesSortSchema.options.join(', ')}.`, {
+      field: 'sort',
+      value,
+      allowed: [...gaPagesSortSchema.options],
+    })
+  }
+  return parsed.data
+}
+
+function toGaPageTotals(
+  sessions: number,
+  activeUsers: number,
+  screenPageViews: number,
+  userEngagementDuration: number,
+) {
+  return {
+    sessions,
+    activeUsers,
+    screenPageViews,
+    userEngagementDuration,
+    averageEngagementSeconds: activeUsers > 0 ? userEngagementDuration / activeUsers : null,
+    pagesPerSession: sessions > 0 ? screenPageViews / sessions : null,
+  }
+}
+
+interface SortableGaPageRow {
+  pagePath: string
+  sessions: number
+  activeUsers: number
+  screenPageViews: number
+  averageEngagementSeconds: number | null
+  pagesPerSession: number | null
+  lowTraffic: boolean
+}
+
+function compareGaPages(a: SortableGaPageRow, b: SortableGaPageRow, sort: GaPagesSort): number {
+  const byPagePath = a.pagePath < b.pagePath ? -1 : a.pagePath > b.pagePath ? 1 : 0
+  const byViews = (b.screenPageViews - a.screenPageViews) || byPagePath
+  switch (sort) {
+    case 'views':
+      return byViews
+    case 'visitors':
+      return (b.activeUsers - a.activeUsers) || byViews
+    case 'sessions':
+      return (b.sessions - a.sessions) || byViews
+    case 'page':
+      return byPagePath
+    case 'time': {
+      const aRankable = !a.lowTraffic && a.averageEngagementSeconds !== null
+      const bRankable = !b.lowTraffic && b.averageEngagementSeconds !== null
+      if (aRankable !== bRankable) return aRankable ? -1 : 1
+      if (!aRankable) return byViews
+      return (b.averageEngagementSeconds! - a.averageEngagementSeconds!) || byViews
+    }
+    case 'time-asc': {
+      const aRankable = !a.lowTraffic && a.averageEngagementSeconds !== null
+      const bRankable = !b.lowTraffic && b.averageEngagementSeconds !== null
+      if (aRankable !== bRankable) return aRankable ? -1 : 1
+      if (!aRankable) return byViews
+      return (a.averageEngagementSeconds! - b.averageEngagementSeconds!) || byViews
+    }
+    case 'pages-per-session': {
+      const aRankable = !a.lowTraffic && a.pagesPerSession !== null
+      const bRankable = !b.lowTraffic && b.pagesPerSession !== null
+      if (aRankable !== bRankable) return aRankable ? -1 : 1
+      if (!aRankable) return byViews
+      return (b.pagesPerSession! - a.pagesPerSession!) || byViews
+    }
+    default: {
+      const _exhaustive: never = sort
+      return _exhaustive
+    }
+  }
 }
 
 export interface Ga4CredentialRecord {
@@ -1114,6 +1357,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const syncAi = !only || only === 'ai'
     const syncSocial = !only || only === 'social'
     const syncSearchLanding = !only || only === 'search-landing'
+    const syncPages = !only || only === 'traffic'
 
     const measurementState = app.db.select().from(gaMeasurementSyncStates)
       .where(eq(gaMeasurementSyncStates.projectId, project.id)).get()
@@ -1240,6 +1484,11 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const searchWindows = syncSearchLanding
         ? searchLandingWindowsToFetch(app.db, project.id, propertyId, searchTimeZone, searchRequestedAt.toISOString())
         : []
+      const pageRequestedAt = new Date()
+      const pageTimeZone = reportTimeZone ?? null
+      const pageWindowsToFetch = syncPages
+        ? pageMetricWindowsToFetch(app.db, project.id, propertyId, pageTimeZone, pageRequestedAt.toISOString())
+        : []
       // A component can fetch several disjoint ranges across separate awaits.
       function fetchCurrentRanges<T>(plan: GaSyncCoveragePlan, read: (range: GA4DateRange) => Promise<T>) {
         return fetchGaSyncRanges(plan, range => {
@@ -1258,6 +1507,13 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
               windows: searchWindows, now: searchRequestedAt, timeZone: searchTimeZone ?? undefined,
             })
             : Promise.resolve({ status: 'ready' as const, windows: [] })
+          : Promise.resolve(null),
+        syncPages
+          ? pageWindowsToFetch.length > 0
+            ? fetchPageMetrics(accessToken, propertyId, {
+              windows: pageWindowsToFetch, now: pageRequestedAt, timeZone: pageTimeZone ?? undefined,
+            })
+            : Promise.resolve({ windows: [] })
           : Promise.resolve(null),
       ])
       const [dailyReports, trafficReports, aiReports, socialReports] = await Promise.all([
@@ -1508,7 +1764,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         if (syncSocial) saveGaSyncCoverage(tx, socialPlan, socialReports.map(result => result.range), now, runId)
       })
 
-      const [acquisitionSettled, leadsSettled, searchLandingSettled] = await measurementFetch
+      const [acquisitionSettled, leadsSettled, searchLandingSettled, pageMetricsSettled] = await measurementFetch
       const measurementNow = new Date().toISOString()
 
       const recordMeasurementFailure = (
@@ -1645,15 +1901,60 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         }
       }
 
-      const { acquisitionResult, leadResult, searchLandingResult } = app.db.transaction(tx => {
+      const recordPageMetricsFailure = (reason: unknown): GaPageMetricsSyncResult => {
+        componentFailure ??= { error: reason }
+        const message = describeError(reason)
+        gaLog('warn', 'page-metrics.component-failed', {
+          projectId: project.id,
+          runId,
+          error: message,
+        })
+        try {
+          persistPageMetricsFailure(app.db, project.id, propertyId)
+        } catch (stateError) {
+          gaLog('error', 'page-metrics.state-write-failed', {
+            projectId: project.id,
+            runId,
+            error: describeError(stateError),
+          })
+        }
+        return { status: 'error', windows: [], rowCount: 0, error: message }
+      }
+
+      const savePageMetrics = (): GaPageMetricsSyncResult | undefined => {
+        if (pageMetricsSettled.status === 'rejected') {
+          return recordPageMetricsFailure(pageMetricsSettled.reason)
+        }
+        const report = pageMetricsSettled.value
+        if (report === null) return undefined
+        try {
+          return persistPageMetricsSnapshot(app.db, {
+            projectId: project.id,
+            propertyId,
+            runId,
+            syncedAt: measurementNow,
+            windows: report.windows,
+            reuse: {
+              windows: GA_OVERVIEW_WINDOWS.filter(window => !pageWindowsToFetch.includes(window)),
+              timeZone: pageTimeZone,
+              requestedAt: pageRequestedAt.toISOString(),
+            },
+          })
+        } catch (error) {
+          return recordPageMetricsFailure(error)
+        }
+      }
+
+      const { acquisitionResult, leadResult, searchLandingResult, pageMetricsResult } = app.db.transaction(tx => {
         assertCurrent()
         const acquisitionResult = saveAcquisition()
         const leadResult = saveLead()
         const searchLandingResult = saveSearchLanding()
+        const pageMetricsResult = savePageMetrics()
         const completed = tx.update(runs).set({ status: RunStatuses.completed, finishedAt: measurementNow })
           .where(running).run()
         if (!completed.changes) throw stopped()
-        return { acquisitionResult, leadResult, searchLandingResult }
+        return { acquisitionResult, leadResult, searchLandingResult, pageMetricsResult }
       })
 
       // List every component that was actually written this run. Foundation
@@ -1705,6 +2006,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
           acquisition: acquisitionResult,
           leads: leadResult,
           ...(searchLandingResult ? { searchLandingPages: searchLandingResult } : {}),
+          ...(pageMetricsResult ? { pageMetrics: pageMetricsResult } : {}),
         },
         ...(keptWindows.length > 0 ? { keptWindows } : {}),
         ...(syncedComponents ? { syncedComponents } : {}),
@@ -1901,6 +2203,16 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // Group by COALESCE(normalized, raw) so click-ID-fragmented variants
     // of the same page collapse, and partially-backfilled state (where
     // older rows have null normalized) still aggregates correctly.
+    const trafficCoverageRow = app.db
+      .select({
+        min: sql<string | null>`MIN(${gaTrafficSnapshots.date})`,
+        max: sql<string | null>`MAX(${gaTrafficSnapshots.date})`,
+        totalPages: sql<number>`COUNT(DISTINCT COALESCE(${gaTrafficSnapshots.landingPageNormalized}, ${gaTrafficSnapshots.landingPage}))`,
+      })
+      .from(gaTrafficSnapshots)
+      .where(and(...snapshotConditions))
+      .get()
+
     const rows = app.db
       .select({
         landingPage: sql<string>`COALESCE(${gaTrafficSnapshots.landingPageNormalized}, ${gaTrafficSnapshots.landingPage})`,
@@ -2078,6 +2390,48 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       totalSessions: total,
     })
 
+    const aiEngineDtos = groupAiEngines(aiReferralDtos)
+    const trafficBounds = trafficCoverageRow?.min && trafficCoverageRow.max
+      ? { from: trafficCoverageRow.min, to: trafficCoverageRow.max }
+      : null
+    const aiBounds = dateBoundsOf(aiRowsForTotals.map((row) => row.date))
+    const socialBounds = dateBoundsOf(socialDailyRows.map((row) => row.date))
+    const channelBounds = [trafficBounds, aiBounds, socialBounds]
+      .filter((bound): bound is { from: string; to: string } => bound !== null)
+    const channelFrom = channelBounds.map((bound) => bound.from).sort()[0] ?? null
+    const channelTo = channelBounds.map((bound) => bound.to).sort().at(-1) ?? null
+    const totalLandingPages = Number(trafficCoverageRow?.totalPages ?? 0)
+    const landingPagesCapped = totalLandingPages > rows.length
+    const listCoverage: GaTrafficListCoverage = {
+      traffic: trafficBounds,
+      ai: aiBounds,
+      social: socialBounds,
+      channels: {
+        from: channelFrom,
+        to: channelTo,
+        complete: true,
+        capped: false,
+        returnedCount: 5,
+        totalCount: 5,
+      },
+      aiAssistants: {
+        from: aiBounds?.from ?? null,
+        to: aiBounds?.to ?? null,
+        complete: true,
+        capped: false,
+        returnedCount: aiEngineDtos.length,
+        totalCount: aiEngineDtos.length,
+      },
+      landingPages: {
+        from: trafficBounds?.from ?? null,
+        to: trafficBounds?.to ?? null,
+        complete: !landingPagesCapped,
+        capped: landingPagesCapped,
+        returnedCount: rows.length,
+        totalCount: totalLandingPages,
+      },
+    }
+
     return {
       totalSessions: total,
       totalOrganicSessions,
@@ -2104,7 +2458,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       // Shares of the rows' own sum, which agrees with `aiSessionsDeduped`:
       // both count only the session lens across the same window.
       aiReferrals: aiReferralDtos,
-      aiEngines: groupAiEngines(aiReferralDtos),
+      aiEngines: aiEngineDtos,
       aiReferralLandingPages: aiReferralLandingPages.map((r) => ({
         source: r.source,
         medium: r.medium,
@@ -2167,7 +2521,120 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       // total sit under a 90-day channel count with a label that named neither.
       periodStart: windowStart,
       periodEnd: windowEnd,
+      listCoverage,
     }
+  })
+
+  // GET /projects/:name/ga/pages — per-page views, active users, sessions, and
+  // engaged time for one overview window (stored rows only; no Google call).
+  app.get<{
+    Params: { name: string }
+    Querystring: { days?: string; window?: string; targetKey?: string; sort?: string; q?: string }
+  }>('/projects/:name/ga/pages', async (request, _reply) => {
+    const project = resolveProject(app.db, request.params.name)
+    requireGa4Connection(opts, project.name, project.canonicalDomain)
+
+    const windowKey = resolveGaPagesWindow(request.query.days, request.query.window)
+    const days = GA_OVERVIEW_WINDOW_DAYS[windowKey]
+    const sort = parseGaPagesSort(request.query.sort)
+    const rawTargetKey = request.query.targetKey?.trim() ?? ''
+    const targetKey = rawTargetKey.length > 0 ? rawTargetKey : null
+    const rawQ = request.query.q?.trim() ?? ''
+    const q = rawQ.length > 0 ? rawQ : null
+
+    const storedWindow = app.db
+      .select()
+      .from(gaPageWindows)
+      .where(and(eq(gaPageWindows.projectId, project.id), eq(gaPageWindows.windowKey, windowKey)))
+      .get()
+    const currentPropertyId = resolveCurrentGa4PropertyId(opts, project.name, project.canonicalDomain)
+    const otherProperty = storedWindow !== undefined && storedWindow.propertyId !== currentPropertyId
+    const stored = otherProperty ? undefined : storedWindow
+
+    const scope = {
+      project: project.name,
+      targetKey,
+      attribution: 'project-only' as const,
+      unavailableDimensions: ['property', 'target', 'market'] as Array<'property' | 'target' | 'market'>,
+    }
+
+    if (!stored) {
+      return gaPagesResponseSchema.parse({
+        source: 'ga4-page-metrics',
+        window: windowKey,
+        days,
+        sort,
+        q,
+        scope,
+        period: null,
+        syncedAt: null,
+        total: null,
+        reportRowCount: null,
+        rowsCapped: false,
+        subjectToThresholding: false,
+        dataLossFromOtherRow: false,
+        totalRows: 0,
+        lowTrafficThreshold: GA_PAGE_LOW_TRAFFIC_THRESHOLD,
+        pages: [],
+      })
+    }
+
+    const conditions = [
+      eq(gaPageMetrics.projectId, project.id),
+      eq(gaPageMetrics.windowKey, windowKey),
+    ]
+    if (q !== null) {
+      const escaped = q.toLowerCase().replace(/[\\%_]/g, '\\$&')
+      conditions.push(sql`LOWER(${gaPageMetrics.pagePath}) LIKE ${`%${escaped}%`} ESCAPE '\\'`)
+    }
+
+    const rows = app.db
+      .select()
+      .from(gaPageMetrics)
+      .where(and(...conditions))
+      .all()
+
+    const total = toGaPageTotals(
+      stored.totalSessions,
+      stored.totalActiveUsers,
+      stored.totalViews,
+      stored.totalEngagementSeconds,
+    )
+    const pages = rows
+      .map((row) => {
+        const metrics = toGaPageTotals(row.sessions, row.activeUsers, row.views, row.engagementSeconds)
+        const rawViewShare = shareOf(row.views, total.screenPageViews)
+        return {
+          pagePath: row.pagePath,
+          ...metrics,
+          viewShare: rawViewShare === null ? null : roundRatio(rawViewShare, RatioUnits.fraction),
+          lowTraffic: row.sessions < GA_PAGE_LOW_TRAFFIC_THRESHOLD,
+        }
+      })
+      .sort((a, b) => compareGaPages(a, b, sort))
+
+    return gaPagesResponseSchema.parse({
+      source: 'ga4-page-metrics',
+      window: windowKey,
+      days,
+      sort,
+      q,
+      scope,
+      period: {
+        startDate: stored.periodStart,
+        endDate: stored.periodEnd,
+        timeZone: stored.timeZone,
+      },
+      syncedAt: stored.syncedAt,
+      total,
+      reportRowCount: stored.reportRowCount,
+      rowsCapped: stored.rowsCapped,
+      subjectToThresholding: stored.subjectToThresholding,
+      dataLossFromOtherRow: stored.dataLossFromOtherRow,
+      totalRows: pages.length,
+      lowTrafficThreshold: GA_PAGE_LOW_TRAFFIC_THRESHOLD,
+      pages,
+    })
   })
 
   // GET /projects/:name/ga/ai-referral-history

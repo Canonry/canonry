@@ -2817,13 +2817,13 @@ export class ApiClient {
     )
   }
 
-  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string, until?: string): Promise<RunDto[]> {
+  async listRuns(project: string, limit?: number, kind?: string, status?: string, excludeKind?: string, excludeKinds?: string[], since?: string, until?: string, includeProbe?: boolean): Promise<RunDto[]> {
     return this.invoke<RunDto[]>(() =>
       getApiV1ProjectsByNameRuns({
         client: this.heyClient,
         path: { name: project },
         // Filters arrive as free CLI strings; the server validates them against the enums.
-        query: { limit, kind, status, excludeKind, excludeKinds, since, until } as GetApiV1ProjectsByNameRunsData['query'],
+        query: { limit, kind, status, excludeKind, excludeKinds, since, until, includeProbe: includeProbe === undefined ? undefined : includeProbe ? '1' : '0' } as GetApiV1ProjectsByNameRunsData['query'],
       }),
     )
   }
@@ -4969,7 +4969,7 @@ export class ApiClient {
     project: string,
     params?: {
       since?: string; until?: string; kind?: string; limit?: number; sourceId?: string; granularity?: TrafficSeriesGranularity
-      path?: string; agent?: string; cursor?: string; groupBy?: string
+      path?: string; agent?: string; pathClass?: string; status?: string; cursor?: string; groupBy?: string
     },
   ): Promise<TrafficEventsResponse> {
     return this.invoke<TrafficEventsResponse>(() =>
@@ -4985,6 +4985,8 @@ export class ApiClient {
           granularity: params?.granularity,
           path: params?.path,
           agent: params?.agent,
+          pathClass: params?.pathClass,
+          status: params?.status,
           cursor: params?.cursor,
           groupBy: params?.groupBy,
         } as never,
@@ -6472,7 +6474,7 @@ export class ApiClient {
 
   async backlinksDomains(
     project: string,
-    opts: { limit?: number; offset?: number; release?: string; excludeCrawlers?: boolean; source?: BacklinkSource } = {},
+    opts: { limit?: number; offset?: number; release?: string; excludeCrawlers?: boolean; source?: BacklinkSource; q?: string; change?: 'all' | 'new' | 'gone' } = {},
   ): Promise<BacklinkListResponse> {
     return this.invoke<BacklinkListResponse>(() =>
       getApiV1ProjectsByNameBacklinksDomains({
@@ -6484,6 +6486,8 @@ export class ApiClient {
           release: opts.release,
           excludeCrawlers: opts.excludeCrawlers ? '1' : undefined,
           source: opts.source,
+          q: opts.q,
+          change: opts.change,
         },
       }),
     )

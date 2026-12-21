@@ -634,4 +634,12 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/technical-aeo/runs/{runId}/progress': 'excluded-protocol',
   'GET /api/v1/projects/{name}/technical-aeo/runs/{runId}/page-health-preview': 'excluded-protocol',
   'POST /api/v1/projects/{name}/technical-aeo/runs': 'excluded-protocol',
+  // New v8 reads/writes; CLI & MCP tool wiring follows in a dedicated parity commit.
+  'GET /api/v1/projects/{name}/history/summary': 'deferred',
+  'GET /api/v1/history/summary': 'deferred',
+  'GET /api/v1/projects/{name}/notes': 'deferred',
+  'POST /api/v1/projects/{name}/notes': 'deferred',
+  'PATCH /api/v1/projects/{name}/notes/{noteId}': 'deferred',
+  'DELETE /api/v1/projects/{name}/notes/{noteId}': 'deferred',
+  'GET /api/v1/projects/{name}/ga/pages': 'deferred',
 } as const satisfies Record<string, OpenApiMcpClassification>

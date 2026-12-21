@@ -27,7 +27,7 @@ export const httpRules = [
     'outcome === (method in ["DELETE", "PATCH", "POST", "PUT"])',
   ]),
   route('auth.ts', 'isOverviewRead(rest)', [
-    'outcome === (rest !== null && rest in ["overview", "overview-summary", "visibility-report", "queries", "timeline", "competitors", "competitor-suggestions", "analytics/competitors", "analytics/metrics", "insights", "citations/visibility", "google/gsc/coverage", "bing/coverage"])',
+    'outcome === (rest !== null && rest in ["overview", "overview-summary", "visibility-report", "queries", "timeline", "competitors", "competitor-suggestions", "analytics/competitors", "analytics/metrics", "insights", "citations/visibility", "google/gsc/coverage", "bing/coverage", "notes"])',
   ]),
   route('auth.ts', 'instanceAccess(role, projectBound, scopes)', [
     '(outcome === "viewer") === (role !== undefined && role !== "admin")',

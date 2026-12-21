@@ -1858,7 +1858,7 @@ describe('share of voice comparison policy', () => {
     const point = body.trend!.points[0]!
     expect(point.brands).toHaveLength(101)
     expect(point.mentionCredits).toBe(102)
-    expect(point.brands[0]).toEqual({ domain: 'northwind.example', mentionCount: 1, shareOfVoice: 0.980392 })
+    expect(point.brands[0]).toEqual({ domain: 'northwind.example', mentionCount: 1, citationCount: 0, shareOfVoice: 0.980392 })
   })
   it('breaks the line at an Advanced revision even with the same slots and model', async () => {
     seedVersion('first', 1, marketPlan('same-node', 'plan-rival.example', 'Plan Rival'))
@@ -1920,10 +1920,10 @@ describe('share of voice comparison policy', () => {
       ['check-3', dates[3], 0, false], ['check-4', dates[4], 1, false],
     ])
     expect(points[1]!.brands).toEqual([
-      { domain: 'northwind.example', mentionCount: 1, shareOfVoice: 25 },
-      { domain: 'elmpark.example', mentionCount: 1, shareOfVoice: 25 },
-      { domain: '1500arlington.com', mentionCount: 1, shareOfVoice: 25 },
-      { domain: 'oakgrove.example', mentionCount: 1, shareOfVoice: 25 },
+      { domain: 'northwind.example', mentionCount: 1, citationCount: 1, shareOfVoice: 25 },
+      { domain: 'elmpark.example', mentionCount: 1, citationCount: 0, shareOfVoice: 25 },
+      { domain: '1500arlington.com', mentionCount: 1, citationCount: 0, shareOfVoice: 25 },
+      { domain: 'oakgrove.example', mentionCount: 1, citationCount: 0, shareOfVoice: 25 },
     ])
     expect(points[3]!.brands.map(row => row.shareOfVoice)).toEqual([null, null, null, null])
     expect(points[4]!.brands.map(row => row.shareOfVoice)).toEqual([0, 100, 0, 0])

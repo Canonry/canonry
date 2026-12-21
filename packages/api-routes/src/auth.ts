@@ -123,6 +123,16 @@ declare module 'fastify' {
      * by the annotation.
      */
     readSemanticGrant?: boolean
+    /**
+     * True when an embed read restriction applies to this request — either
+     * because the request carried `x-canonry-embed-tabs` or because the server
+     * has `embedProjectTabs` configured. Used by read handlers (such as project
+     * notes) that must hide internal rows on embed surfaces.
+     *
+     * Write refusals remain keyed solely on `policy.fromEmbedSurface` (the
+     * header), never on this flag.
+     */
+    embedSurface?: boolean
   }
   interface FastifyContextConfig {
     /** Public routes and handlers that verify their own credentials opt out at registration. */
@@ -700,6 +710,17 @@ function requestEmbedProjectTabs(
   return { tabs: headerTabs.filter((tab) => configured.includes(tab)), fromEmbedSurface: true }
 }
 
+/**
+ * True when this request is scoped to an embed surface — either because
+ * `authPlugin` saw an active embed tab policy (header or configured
+ * `embedProjectTabs`), or (when `authPlugin` did not run, e.g. `skipAuth`)
+ * because the request carries `x-canonry-embed-tabs`.
+ */
+export function isEmbedSurfaceRequest(request: FastifyRequest): boolean {
+  if (request.embedSurface === true) return true
+  return requestEmbedProjectTabs(request, undefined) !== undefined
+}
+
 function projectRouteRest(url: string): string | null {
   const match = url.match(/\/projects\/[^/]+(?:\/([^?#]*))?$/)
   if (!match) return null
@@ -759,6 +780,7 @@ function isOverviewRead(rest: string | null): boolean {
     'bing/coverage',
     'insights',
     'citations/visibility',
+    'notes',
   ]).has(rest)
 }
 
@@ -793,6 +815,8 @@ function isAgentReadinessRead(request: FastifyRequest, url: string): boolean {
     || rest === 'agent-readiness/internal-links'
     || rest === 'agent-readiness/internal-links/neighbors'
     || rest === 'agent-readiness/dead-links'
+    || rest === 'agent-readiness/issues'
+    || Boolean(rest && /^agent-readiness\/issues\/[^/]+\/pages$/.test(rest))
 }
 
 /**
@@ -818,6 +842,7 @@ function isEmbedQueryRead(request: FastifyRequest, url: string): boolean {
 
 function enforceEmbedProjectTabs(request: FastifyRequest, configuredTabs: readonly string[] | undefined): void {
   const policy = requestEmbedProjectTabs(request, configuredTabs)
+  request.embedSurface = policy !== undefined
   // `undefined` is the only "nothing to enforce" value now. An empty ARRAY is
   // a real, maximally-narrow restriction (a header that named no tab the
   // install permits) and must fall through to the checks below, where an

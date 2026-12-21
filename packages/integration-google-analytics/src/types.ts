@@ -112,6 +112,46 @@ export type GA4SearchLandingReport =
   | { status: 'ready'; windows: GA4SearchLandingWindowReport[] }
   | { status: 'unavailable'; reason: string }
 
+/** One page's metrics, or the report's Total, as GA4 reported them for `pagePath`. */
+export interface GA4PageMetricsTotals {
+  sessions: number
+  activeUsers: number
+  screenPageViews: number
+  userEngagementDuration: number
+  /** `userEngagementDuration / activeUsers`; null when `activeUsers` is 0. */
+  averageEngagementSeconds: number | null
+  /** `screenPageViews / sessions`; null when `sessions` is 0. */
+  pagesPerSession: number | null
+}
+
+export interface GA4PageMetricRow extends GA4PageMetricsTotals {
+  /** Raw GA4 `pagePath`, exactly as reported (never normalized or merged). */
+  pagePath: string
+}
+
+export interface GA4PageMetricsWindowReport {
+  window: GaOverviewWindow
+  /** Inclusive first day, in the property's time zone. */
+  periodStart: string
+  /** Inclusive last day (yesterday at request time, in the property's time zone). */
+  periodEnd: string
+  /** `metadata.timeZone`; null when GA4 did not report one (dates then fall back to UTC). */
+  timeZone: string | null
+  /** GA4's own TOTAL row. Never a sum of `rows`. */
+  total: GA4PageMetricsTotals
+  rows: GA4PageMetricRow[]
+  /** Rows GA4 reported for the window (`rowCount`). */
+  reportRowCount: number
+  /** True when fewer rows were read than GA4 reported. */
+  rowsCapped: boolean
+  subjectToThresholding: boolean
+  dataLossFromOtherRow: boolean
+}
+
+export interface GA4PageMetricsReport {
+  windows: GA4PageMetricsWindowReport[]
+}
+
 export interface GA4TrafficRow {
   date: string
   landingPage: string
@@ -165,7 +205,7 @@ export interface GA4LeadEventReport {
 
 
 export type { AiReferralTrafficClass, GA4SourceDimension } from '@canonry/canonry-contracts'
-import type { AiReferralTrafficClass, GA4SourceDimension, GaSearchLandingWindow } from '@canonry/canonry-contracts'
+import type { AiReferralTrafficClass, GA4SourceDimension, GaOverviewWindow, GaSearchLandingWindow } from '@canonry/canonry-contracts'
 
 export interface GA4AiReferralRow {
   date: string

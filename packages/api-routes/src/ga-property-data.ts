@@ -7,6 +7,8 @@ import {
   gaSyncCoverage,
   gaLeadEventsDaily,
   gaMeasurementSyncStates,
+  gaPageMetrics,
+  gaPageWindows,
   gaSearchLandingPages,
   gaSearchLandingWindows,
   gaSocialReferrals,
@@ -69,6 +71,8 @@ const GA_PROPERTY_TABLES = [
   gaLeadEventsDaily,
   gaSearchLandingPages,
   gaSearchLandingWindows,
+  gaPageMetrics,
+  gaPageWindows,
   gaMeasurementSyncStates,
 ] as const
 

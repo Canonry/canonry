@@ -1,14 +1,25 @@
 import crypto from 'node:crypto'
-import { desc, eq, or, sql, type SQL } from 'drizzle-orm'
+import { and, desc, eq, inArray, notInArray, or, sql, type SQL } from 'drizzle-orm'
 import type { SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { aiReferralEventsHourly, aiUserFetchEventsHourly, crawlerEventsHourly, socialReferralEventsHourly } from '@canonry/canonry-db'
 import {
+  classifyTrafficPath,
+  socialPlatformLabel,
+  TrafficEventGroupFields,
   TrafficEventKinds,
   validationError,
+  type SocialPlatform,
   type TrafficEventGroup,
   type TrafficEventGroupField,
   type TrafficEventKind,
+  type TrafficPathClass,
 } from '@canonry/canonry-contracts'
+import {
+  countableReferralCondition,
+  countableSocialReferralCondition,
+  referralLandedCondition,
+  socialReferralLandedCondition,
+} from './ai-referral-status.js'
 
 /**
  * The columns the events read filters, pages and groups on, per hourly table.
@@ -24,9 +35,11 @@ export interface TrafficEventTable {
   /** Row property names of `keys`, in the same order: the cursor reads a row through these. */
   keyFields: readonly string[]
   keys: SQLiteColumn[]
-  /** Bot ID, or AI product on AI-referral rows. */
+  /** Bot ID, AI product on AI-referral rows, or platform on social-referral rows. */
   agent: SQLiteColumn
-  /** Fetched path, or landing path on AI-referral rows. */
+  /** Operator/company name, or platform on social-referral rows (mapped via `socialPlatformLabel`). */
+  operator: SQLiteColumn
+  /** Fetched path, or landing path on AI-referral and social-referral rows. */
   path: SQLiteColumn
   status: SQLiteColumn
   sourceId: SQLiteColumn
@@ -53,6 +66,7 @@ export const TRAFFIC_EVENT_TABLES: Record<TrafficEventKind, TrafficEventTable> =
     tsHour: crawlerEventsHourly.tsHour,
     ...keyColumns(crawlerEventsHourly, ['sourceId', 'botId', 'verificationStatus', 'pathNormalized', 'status']),
     agent: crawlerEventsHourly.botId,
+    operator: crawlerEventsHourly.operator,
     path: crawlerEventsHourly.pathNormalized,
     status: crawlerEventsHourly.status,
     sourceId: crawlerEventsHourly.sourceId,
@@ -65,6 +79,7 @@ export const TRAFFIC_EVENT_TABLES: Record<TrafficEventKind, TrafficEventTable> =
     tsHour: aiUserFetchEventsHourly.tsHour,
     ...keyColumns(aiUserFetchEventsHourly, ['sourceId', 'botId', 'verificationStatus', 'pathNormalized', 'status']),
     agent: aiUserFetchEventsHourly.botId,
+    operator: aiUserFetchEventsHourly.operator,
     path: aiUserFetchEventsHourly.pathNormalized,
     status: aiUserFetchEventsHourly.status,
     sourceId: aiUserFetchEventsHourly.sourceId,
@@ -77,6 +92,7 @@ export const TRAFFIC_EVENT_TABLES: Record<TrafficEventKind, TrafficEventTable> =
     tsHour: aiReferralEventsHourly.tsHour,
     ...keyColumns(aiReferralEventsHourly, ['sourceId', 'product', 'sourceDomain', 'evidenceType', 'landingPathNormalized', 'status']),
     agent: aiReferralEventsHourly.product,
+    operator: aiReferralEventsHourly.operator,
     path: aiReferralEventsHourly.landingPathNormalized,
     status: aiReferralEventsHourly.status,
     sourceId: aiReferralEventsHourly.sourceId,
@@ -89,6 +105,7 @@ export const TRAFFIC_EVENT_TABLES: Record<TrafficEventKind, TrafficEventTable> =
     tsHour: socialReferralEventsHourly.tsHour,
     ...keyColumns(socialReferralEventsHourly, ['sourceId', 'platform', 'sourceDomain', 'evidenceType', 'landingPathNormalized', 'status']),
     agent: socialReferralEventsHourly.platform,
+    operator: socialReferralEventsHourly.platform,
     path: socialReferralEventsHourly.landingPathNormalized,
     status: socialReferralEventsHourly.status,
     sourceId: socialReferralEventsHourly.sourceId,
@@ -101,6 +118,96 @@ export interface TrafficEventFilters {
   sourceId: string | null
   path: string | null
   agent: string | null
+  /** Path classes to keep; omitted, null or empty keeps every class. */
+  pathClasses?: TrafficPathClass[] | null
+  /** HTTP status codes to keep; omitted, null or empty keeps every status. */
+  statuses?: number[] | null
+}
+
+/** Max parameter count pushed into a SQL `IN` / `NOT IN` list (below SQLite's 32766 limit). */
+export const TRAFFIC_EVENT_PATH_IN_LIST_CAP = 20_000
+
+export type TrafficEventPathClassPlan =
+  | { kind: 'all' }
+  | { kind: 'none' }
+  | { kind: 'sql'; predicate: SQL }
+  | { kind: 'js' }
+
+/** True when a stored path belongs to the requested path classes (empty = every class). */
+export function matchesTrafficPathClasses(path: string, pathClasses: readonly TrafficPathClass[]): boolean {
+  return pathClasses.length === 0 || pathClasses.includes(classifyTrafficPath(path))
+}
+
+/**
+ * Classifies distinct stored paths once in JS and pushes whichever side is
+ * smaller into SQL, matching the crawler series scan. When both sides exceed
+ * `TRAFFIC_EVENT_PATH_IN_LIST_CAP`, falls back to JS filtering (`kind: 'js'`).
+ */
+export function planTrafficEventPathClasses(
+  distinctPaths: readonly string[],
+  column: SQLiteColumn,
+  pathClasses: readonly TrafficPathClass[],
+): TrafficEventPathClassPlan {
+  if (pathClasses.length === 0) return { kind: 'all' }
+  const matched: string[] = []
+  const excluded: string[] = []
+  for (const path of distinctPaths) {
+    if (matchesTrafficPathClasses(path, pathClasses)) matched.push(path)
+    else excluded.push(path)
+  }
+  if (matched.length === 0) return { kind: 'none' }
+  if (excluded.length === 0) return { kind: 'all' }
+  const useInclude = matched.length <= excluded.length
+  const listed = useInclude ? matched : excluded
+  if (listed.length > TRAFFIC_EVENT_PATH_IN_LIST_CAP) return { kind: 'js' }
+  return { kind: 'sql', predicate: useInclude ? inArray(column, listed) : notInArray(column, listed) }
+}
+
+/**
+ * Reads up to `take` matching rows in cursor order when `pathClass` cannot fit
+ * in a SQL `IN` / `NOT IN` list. Advances strictly past the last DB row seen
+ * in each batch so pages neither skip nor repeat a matching row.
+ */
+export function readPathClassFilteredTrafficEventRows<T extends { tsHour: string }>(
+  table: TrafficEventTable,
+  where: SQL | undefined,
+  initialCursor: TrafficEventCursor | null,
+  sinceIso: string,
+  untilIso: string,
+  take: number,
+  pathClasses: readonly TrafficPathClass[],
+  getPath: (row: T) => string,
+  read: (where: SQL | undefined, order: SQL[], batchLimit: number) => T[],
+): RankedTrafficEventRow<T>[] {
+  const order = trafficEventOrder(table)
+  const batchSize = Math.max(take * 2, 500)
+  const collected: RankedTrafficEventRow<T>[] = []
+  let cursor = initialCursor
+  while (collected.length < take) {
+    const batch = read(cursor ? and(where, trafficEventCursorPredicate(table, cursor)) : where, order, batchSize)
+    if (batch.length === 0) break
+    for (const row of batch) {
+      if (matchesTrafficPathClasses(getPath(row), pathClasses)) {
+        collected.push({
+          rank: table.rank,
+          tsHour: row.tsHour,
+          keys: table.keyFields.map((field) => (row as unknown as Record<string, string | number>)[field]!),
+          row,
+        })
+        if (collected.length >= take) return collected
+      }
+    }
+    if (batch.length < batchSize) break
+    const last = batch[batch.length - 1]!
+    cursor = {
+      since: sinceIso,
+      until: untilIso,
+      tsHour: last.tsHour,
+      rank: table.rank,
+      keys: table.keyFields.map((field) => (last as unknown as Record<string, string | number>)[field]!),
+    }
+  }
+  return collected
 }
 
 /**
@@ -118,11 +225,15 @@ export function trafficEventPathPredicate(column: SQLiteColumn, path: string): S
   return or(sql`${column} = ${page}`, sql`substr(cast(${column} as blob), 1, length(cast(${under} as blob))) = cast(${under} as blob)`)!
 }
 
-/** The path and agent predicates for one table; the route adds project, window and source. */
-export function trafficEventFilterPredicates(table: TrafficEventTable, filters: Pick<TrafficEventFilters, 'path' | 'agent'>): SQL[] {
+/** The path, agent and status predicates for one table; the route adds project, window, source and pathClass. */
+export function trafficEventFilterPredicates(
+  table: TrafficEventTable,
+  filters: Pick<TrafficEventFilters, 'path' | 'agent' | 'statuses'>,
+): SQL[] {
   const predicates: SQL[] = []
   if (filters.path !== null) predicates.push(trafficEventPathPredicate(table.path, filters.path))
   if (filters.agent !== null) predicates.push(eq(table.agent, filters.agent))
+  if (filters.statuses && filters.statuses.length > 0) predicates.push(inArray(table.status, filters.statuses))
   return predicates
 }
 
@@ -153,8 +264,13 @@ interface EncodedCursor {
 }
 
 function filterDigest(filters: TrafficEventFilters, since: string, until: string): string {
-  const basis = JSON.stringify([since, until, [...filters.kinds].sort(), filters.sourceId, filters.path, filters.agent])
-  return crypto.createHash('sha256').update(basis).digest('hex').slice(0, 16)
+  const pathClasses = [...(filters.pathClasses ?? [])].sort()
+  const statuses = [...(filters.statuses ?? [])].sort((a, b) => a - b)
+  const base: unknown[] = [since, until, [...filters.kinds].sort(), filters.sourceId, filters.path, filters.agent]
+  // Preserve the existing digest whenever the newer filters are inactive so
+  // cursors issued before pathClass/status existed stay valid.
+  if (pathClasses.length > 0 || statuses.length > 0) base.push(pathClasses, statuses)
+  return crypto.createHash('sha256').update(JSON.stringify(base)).digest('hex').slice(0, 16)
 }
 
 export function encodeTrafficEventCursor(filters: TrafficEventFilters, cursor: TrafficEventCursor): string {
@@ -181,7 +297,7 @@ export function readTrafficEventCursorWindow(raw: string): { since: string; unti
 export function decodeTrafficEventCursor(raw: string, filters: TrafficEventFilters, since: string, until: string): TrafficEventCursor {
   const body = parseCursor(raw)
   if (body.w[0] !== since || body.w[1] !== until || body.f !== filterDigest(filters, since, until)) {
-    throw validationError('"cursor" belongs to a read with different filters or a different window. Repeat the first page\'s kind, sourceId, path and agent (since and until may be left out).')
+    throw validationError('"cursor" belongs to a read with different filters or a different window. Repeat the first page\'s kind, sourceId, path, agent, pathClass and status (since and until may be left out).')
   }
   return { since, until, tsHour: body.t, rank: body.r, keys: body.k }
 }
@@ -254,10 +370,13 @@ export function mergeTrafficEventPages<T>(
 
 interface GroupRow {
   agent?: string
+  operator?: string
   path?: string
   status?: number
   sourceId?: string
   hits: number
+  landedHits?: number
+  nonHopHits?: number
   rows: number
   firstHour: string
   lastHour: string
@@ -266,11 +385,34 @@ interface GroupRow {
 /** Totals over the whole filtered window for one table, split by the asked fields. */
 export function trafficEventGroupColumns(table: TrafficEventTable, by: TrafficEventGroupField[]) {
   const columns: Record<string, SQLiteColumn> = {}
-  if (by.includes('agent')) columns.agent = table.agent
-  if (by.includes('path')) columns.path = table.path
-  if (by.includes('status')) columns.status = table.status
-  if (by.includes('source')) columns.sourceId = table.sourceId
+  if (by.includes(TrafficEventGroupFields.agent)) columns.agent = table.agent
+  if (by.includes(TrafficEventGroupFields.operator)) columns.operator = table.operator
+  if (by.includes(TrafficEventGroupFields.path)) columns.path = table.path
+  if (by.includes(TrafficEventGroupFields.status)) columns.status = table.status
+  if (by.includes(TrafficEventGroupFields.source)) columns.sourceId = table.sourceId
   return columns
+}
+
+/**
+ * Referral-only aggregate columns for `groupBy`: countable landed arrivals and
+ * non-hop hits, using the exact same SQL conditions as `totals` so
+ * `SUM(group.landedHits)` equals `totals.aiReferralLandedHits` (or
+ * `totals.socialReferralLandedHits`). Returns `{}` for crawler and user-fetch.
+ */
+export function trafficEventGroupReferralExpressions(table: TrafficEventTable): Record<string, SQL<number>> {
+  if (table.kind === TrafficEventKinds['ai-referral']) {
+    return {
+      landedHits: sql<number>`COALESCE(SUM(CASE WHEN ${countableReferralCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+      nonHopHits: sql<number>`COALESCE(SUM(CASE WHEN ${referralLandedCondition()} THEN ${aiReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+    }
+  }
+  if (table.kind === TrafficEventKinds['social-referral']) {
+    return {
+      landedHits: sql<number>`COALESCE(SUM(CASE WHEN ${countableSocialReferralCondition()} THEN ${socialReferralEventsHourly.sessionsOrHits} ELSE 0 END), 0)`,
+      nonHopHits: sql<number>`COALESCE(SUM(CASE WHEN ${socialReferralLandedCondition()} THEN ${socialReferralEventsHourly.rawHits} ELSE 0 END), 0)`,
+    }
+  }
+  return {}
 }
 
 export function toTrafficEventGroup(kind: TrafficEventKind, row: GroupRow): TrafficEventGroup {
@@ -282,17 +424,51 @@ export function toTrafficEventGroup(kind: TrafficEventKind, row: GroupRow): Traf
     lastHour: row.lastHour,
   }
   if (row.agent !== undefined) group.agent = row.agent
+  if (row.operator !== undefined) {
+    group.operator = kind === TrafficEventKinds['social-referral']
+      ? socialPlatformLabel(row.operator as SocialPlatform)
+      : row.operator
+  }
   if (row.path !== undefined) group.path = row.path
   if (row.status !== undefined) group.status = Number(row.status)
   if (row.sourceId !== undefined) group.sourceId = row.sourceId
+  if (row.landedHits !== undefined) group.landedHits = Number(row.landedHits)
+  if (row.nonHopHits !== undefined) group.redirectedHits = Math.max(0, Number(row.hits) - Number(row.nonHopHits))
   return group
+}
+
+/**
+ * Re-aggregates groups by `by` (plus `kind`) after JS-side `pathClass`
+ * filtering or social platform label mapping.
+ */
+export function mergeTrafficEventGroups(groups: readonly TrafficEventGroup[], by: readonly TrafficEventGroupField[]): TrafficEventGroup[] {
+  const merged = new Map<string, TrafficEventGroup>()
+  for (const group of groups) {
+    const keyParts: Array<string | number | null> = [group.kind]
+    for (const field of by) {
+      keyParts.push(field === TrafficEventGroupFields.source ? (group.sourceId ?? null) : (group[field] ?? null))
+    }
+    const key = JSON.stringify(keyParts)
+    const existing = merged.get(key)
+    if (!existing) {
+      merged.set(key, { ...group })
+      continue
+    }
+    existing.hits += group.hits
+    existing.rows += group.rows
+    if (group.landedHits !== undefined) existing.landedHits = (existing.landedHits ?? 0) + group.landedHits
+    if (group.redirectedHits !== undefined) existing.redirectedHits = (existing.redirectedHits ?? 0) + group.redirectedHits
+    if (group.firstHour < existing.firstHour) existing.firstHour = group.firstHour
+    if (group.lastHour > existing.lastHour) existing.lastHour = group.lastHour
+  }
+  return [...merged.values()]
 }
 
 /** Most hits first; ties in a fixed order so the cap cuts the same groups every time. */
 export function compareTrafficEventGroups(a: TrafficEventGroup, b: TrafficEventGroup): number {
   if (a.hits !== b.hits) return b.hits - a.hits
   if (a.kind !== b.kind) return TRAFFIC_EVENT_TABLES[a.kind].rank - TRAFFIC_EVENT_TABLES[b.kind].rank
-  for (const field of ['agent', 'path', 'sourceId'] as const) {
+  for (const field of ['agent', 'operator', 'path', 'sourceId'] as const) {
     const left = a[field] ?? ''
     const right = b[field] ?? ''
     if (left !== right) return left < right ? -1 : 1

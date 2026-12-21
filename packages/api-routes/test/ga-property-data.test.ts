@@ -194,6 +194,20 @@ async function mockGa4() {
       dataLossFromOtherRow: false,
     }],
   })
+  vi.spyOn(ga, 'fetchPageMetrics').mockResolvedValue({
+    windows: [{
+      window: '30d',
+      periodStart: daysAgo(30),
+      periodEnd: daysAgo(1),
+      timeZone: 'America/New_York',
+      total: { sessions: 12, activeUsers: 9, views: 20, engagementSeconds: 300 },
+      rows: [{ pagePath: '/', sessions: 12, activeUsers: 9, views: 20, engagementSeconds: 300 }],
+      reportRowCount: 1,
+      rowsCapped: false,
+      subjectToThresholding: false,
+      dataLossFromOtherRow: false,
+    }],
+  })
   vi.spyOn(ga, 'verifyConnection').mockResolvedValue(true)
   vi.spyOn(ga, 'verifyConnectionWithToken').mockResolvedValue(true)
 }

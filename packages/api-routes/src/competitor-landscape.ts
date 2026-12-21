@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, or, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, lte, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { ZodError } from 'zod'
 import {
@@ -26,6 +26,7 @@ import {
   COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT,
   hostOf,
   LATEST_RUN_ID,
+  parseInclusiveEndMs,
   parseStoredMeasurementPlanAnyVersion,
   parseWindow,
   percentOf,
@@ -68,6 +69,8 @@ import { simpleSweeps } from './visibility-report.js'
 
 type RawQuery = {
   window?: string
+  from?: string
+  to?: string
   groupKey?: string
   scope?: string
   provider?: string
@@ -130,7 +133,14 @@ export function selectLandscapePopulation(
   selection?: LandscapePopulationSelection,
 ) {
   const project = resolveProject(app.db, projectName)
-  const cutoff = windowCutoff(parseWindow(filters.window))
+  const lowerBound = filters.from !== undefined
+    ? `${filters.from}T00:00:00.000Z`
+    : windowCutoff(parseWindow(filters.window))
+  const upperBoundMs = filters.to !== undefined ? parseInclusiveEndMs(filters.to) : null
+  if (filters.to !== undefined && upperBoundMs === null) {
+    throw validationError('Invalid "to" date. Expected a calendar date as YYYY-MM-DD.')
+  }
+  const upperBound = upperBoundMs !== null ? new Date(upperBoundMs).toISOString() : null
   const latestRunIds = filters.runId === LATEST_RUN_ID
     ? latestSweepRuns(app.db, project.id).map(run => run.id)
     : null
@@ -139,7 +149,8 @@ export function selectLandscapePopulation(
     eq(runs.kind, RunKinds['answer-visibility']),
     selection?.runIds ? inArray(runs.id, [...selection.runIds]) : undefined,
     latestRunIds ? inArray(runs.id, latestRunIds) : filters.runId ? eq(runs.id, filters.runId) : undefined,
-    cutoff ? gte(runs.createdAt, cutoff) : undefined,
+    lowerBound ? gte(runs.createdAt, lowerBound) : undefined,
+    upperBound ? lte(runs.createdAt, upperBound) : undefined,
   )).all()
   const advanced = filters.groupKey || filters.scope === 'all-markets'
     ? resolveAdvancedScope(app, project.id, filters.groupKey ? 'group' : 'all-markets', filters.groupKey, candidateRuns)
@@ -577,6 +588,26 @@ function landscapeContext(
       ? identity?.marketNames ?? readMarketCompetitorNames(app.db, project.id)
       : new Map<string, string[]>()
     const pinned = selectLandscapePinnedIdentities(advanced, projectPins, marketNames)
+    const projectIdentity = {
+      domain: project.canonicalDomain,
+      label: project.displayName,
+      domains: [project.canonicalDomain, ...(project.ownedDomains ?? [])],
+      ownedUrlPrefixes: project.ownedUrlPrefixes,
+    }
+    const mapHistorySnapshots = (
+      selectedSnapshots: typeof snapshots,
+      projectMentionedAt: (index: number) => boolean,
+      trendRunIds?: ReadonlySet<string>,
+    ) => selectedSnapshots.map((snapshot, i) => ({
+      id: snapshot.id,
+      ...(trendRunIds?.has(snapshot.runId) ? { trendRunId: snapshot.runId } : {}),
+      createdAt: snapshot.createdAt,
+      answerText: snapshot.answerText,
+      projectMentioned: projectMentionedAt(i),
+      citedDomains: snapshot.citedDomains,
+      citedUrls: snapshot.sourceUrls,
+      ...(advanced ? { frozenCompetitors: advanced.runScopes.get(snapshot.runId)?.competitors ?? [] } : {}),
+    }))
     const buildHistory = (selectedSnapshots: typeof snapshots, observedFrame?: ObservedShareFrame, trendRunIds?: ReadonlySet<string>) => {
       const inputs = buildMentionShareInputs({ project, competitors: [], snapshots: selectedSnapshots, queryTextById })
       // Sorted by answer count, so the cap keeps the most-named. On a large
@@ -586,12 +617,7 @@ function landscapeContext(
         observedNames: allObservedNames.slice(0, COMPETITOR_LANDSCAPE_OBSERVED_NAME_LIMIT),
         observedNamesTotal: allObservedNames.length,
         ...buildCompetitorLandscapeHistory({
-          project: {
-            domain: project.canonicalDomain,
-            label: project.displayName,
-            domains: [project.canonicalDomain, ...(project.ownedDomains ?? [])],
-            ownedUrlPrefixes: project.ownedUrlPrefixes,
-          },
+          project: projectIdentity,
           pinned,
           classifications,
           // Share of voice needs one query class behind it. `all` pools branded
@@ -599,20 +625,21 @@ function landscapeContext(
           shareOfVoiceEligible: filters.queryClass !== undefined && filters.queryClass !== 'all',
           ...(filters.answers === 'not-mentioned' ? { shareOfVoiceUnavailableReason: 'answer-selection' as const } : {}),
           ...(observedFrame ? { observedFrame } : {}),
-          snapshots: selectedSnapshots.map((snapshot, i) => ({
-            id: snapshot.id,
-            ...(trendRunIds?.has(snapshot.runId) ? { trendRunId: snapshot.runId } : {}),
-            createdAt: snapshot.createdAt,
-            answerText: snapshot.answerText,
-            projectMentioned: inputs.snapshots[i]!.projectMentioned,
-            citedDomains: snapshot.citedDomains,
-            citedUrls: snapshot.sourceUrls,
-            ...(advanced ? { frozenCompetitors: advanced.runScopes.get(snapshot.runId)?.competitors ?? [] } : {}),
-          })),
+          snapshots: mapHistorySnapshots(selectedSnapshots, i => inputs.snapshots[i]!.projectMentioned, trendRunIds),
         }),
       }
     }
-    return { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory }
+    const countTrendCheck = (checkSnapshots: typeof snapshots) => buildCompetitorLandscapeHistory({
+      project: projectIdentity,
+      pinned,
+      classifications,
+      // Independent per-check evidence counts (answeredResults, sourceResults, citationCount).
+      // Mention counts and shareOfVoice come from mentionsByRun and the window's frame.
+      shareOfVoiceEligible: false,
+      sampleUrlLimit: 0,
+      snapshots: mapHistorySnapshots(checkSnapshots, () => false),
+    })
+    return { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory, countTrendCheck }
 }
 
 /** The scope a landscape read answered for, from its Advanced selection if any. */
@@ -631,7 +658,7 @@ export function readCompetitorLandscape(
   selection?: { runIds: readonly string[]; snapshotIds?: readonly string[]; autoAdvanced?: boolean },
   identity?: { projectCompetitors?: readonly CompetitorIdentityInput[]; marketNames?: ReadonlyMap<string, string[]> },
 ): CompetitorLandscapeResponse {
-    const { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory } = landscapeContext(app, projectName, query, selection, identity)
+    const { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory, countTrendCheck } = landscapeContext(app, projectName, query, selection, identity)
     const {
       candidateRuns,
       advanced,
@@ -754,6 +781,8 @@ export function readCompetitorLandscape(
         provider: filters.provider ?? null,
         ...(filters.model !== undefined ? { model: filters.model } : {}),
         ...(filters.groupBy !== undefined ? { groupBy: filters.groupBy } : {}),
+        ...(filters.from !== undefined ? { from: filters.from } : {}),
+        ...(filters.to !== undefined ? { to: filters.to } : {}),
         queryClass: filters.queryClass ?? 'all',
         location: filters.location ?? null,
         runId: filters.runId ?? null,
@@ -772,7 +801,7 @@ export function readCompetitorLandscape(
       ...(modelComparison ? { modelComparison } : {}),
     }
     if (trend && history.availability === 'measured') {
-      response.trend = landscapeTrend(app.db, population, trend, mentionsByRun, response)
+      response.trend = landscapeTrend(app.db, population, snapshots, trend, mentionsByRun, countTrendCheck, response)
     }
     return response
 }
@@ -782,14 +811,22 @@ export function readCompetitorLandscape(
 function landscapeTrend(
   db: DatabaseClient,
   population: ReturnType<typeof selectLandscapePopulation>,
+  snapshots: ReturnType<typeof selectLandscapePopulation>['eligibleSnapshots'],
   retained: NonNullable<ReturnType<typeof trendSweeps>>,
   mentionsByRun: ReadonlyMap<string, ReadonlyMap<string, number>> | undefined,
+  countCheck: (checkSnapshots: typeof snapshots) => ReturnType<typeof buildCompetitorLandscapeHistory>,
   response: CompetitorLandscapeResponse,
 ): NonNullable<CompetitorLandscapeResponse['trend']> {
   const frame = new Set([response.project.domain, ...(response.comparison ?? []).map(row => row.domain)])
   const rivals = response.basis === 'tracked' ? response.pinned : response.observed.filter(row => frame.has(row.domain))
   const domains = [response.project.domain, ...rivals.slice(0, COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT).map(row => row.domain)]
   const definitions = population.advanced ? null : frozenSimpleDefinitions(db, population.project.id, [...retained.runIds])
+  const snapshotsByRun = new Map<string, typeof snapshots>()
+  for (const snapshot of snapshots) {
+    const list = snapshotsByRun.get(snapshot.runId)
+    if (list) list.push(snapshot)
+    else snapshotsByRun.set(snapshot.runId, [snapshot])
+  }
 
   // A revision alone cannot detect partial coverage or a served model change.
   // Compare the actual slots of this selection, retaining duplicate observations.
@@ -846,12 +883,25 @@ function landscapeTrend(
       && ![response.competitorIdentityChangedAt, response.competitorSetChangedAt]
         .some(at => at && prior.at < at && at <= createdAt)
     previous = key === null ? null : { key, at: createdAt }
+    const checkSnapshots = check.flatMap(member => snapshotsByRun.get(member.id) ?? [])
+    const checkHistory = countCheck(checkSnapshots)
+    const citationCounts = new Map<string, number>()
+    for (const row of [checkHistory.project, ...checkHistory.pinned, ...checkHistory.observed, ...checkHistory.otherSources]) {
+      citationCounts.set(row.domain, row.citationCount)
+    }
     const brands = domains.map(domain => {
       const mentionCount = counts.get(domain) ?? 0
-      return { domain, mentionCount, shareOfVoice: percentOf(mentionCount, mentionCredits) }
+      const citationCount = citationCounts.get(domain) ?? 0
+      return { domain, mentionCount, citationCount, shareOfVoice: percentOf(mentionCount, mentionCredits) }
     })
     return {
-      runId, createdAt, comparableToPrevious, mentionCredits, brands,
+      runId,
+      createdAt,
+      comparableToPrevious,
+      mentionCredits,
+      answeredResults: checkHistory.evidence.answeredResults,
+      sourceResults: checkHistory.evidence.sourceResults,
+      brands,
       ...(check.length > 1 ? { runIds: check.slice(0, POOLED_RUN_ID_LIMIT).map(run => run.id) } : {}),
     }
   })

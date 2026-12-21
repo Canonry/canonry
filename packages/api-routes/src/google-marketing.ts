@@ -1146,10 +1146,12 @@ function googleAdsComparison(
   const priorStart = shiftIsoCalendarDate(priorEnd, -(windowDays - 1))
   if (priorStart < metrics.query.startDate) return null
   const prior: GoogleAdsClosedPeriod = { startDate: priorStart, endDate: priorEnd, days: windowDays }
-  const priorTotals = googleAdsMetricTotals(googleAdsSumOf(googleAdsRowsInPeriod(metrics.rows, prior)))
+  const priorRows = googleAdsRowsInPeriod(metrics.rows, prior)
+  const priorTotals = googleAdsMetricTotals(googleAdsSumOf(priorRows))
   return {
     days: windowDays,
     prior: { startDate: priorStart, endDate: priorEnd, days: windowDays, totals: priorTotals },
+    priorDaily: googleAdsDailySeries(priorRows, prior),
     change: {
       impressions: googleAdsChangeRatio(currentTotals.impressions, priorTotals.impressions),
       clicks: googleAdsChangeRatio(currentTotals.clicks, priorTotals.clicks),

@@ -5910,7 +5910,7 @@ describe('GET /traffic/events', () => {
       expect(body.totals).toEqual({
         crawlerHits: 20, crawlerContentHits: 20, crawlerInfraHits: 0,
         crawlerSegments: { content: 20, sitemap: 0, robots: 0, asset: 0, other: 0 },
-        aiUserFetchHits: 0, aiReferralHits: 1, aiReferralLandedHits: 1,
+        aiUserFetchHits: 0, aiUserFetchLikelyFakeHits: 0, aiReferralHits: 1, aiReferralLandedHits: 1,
         aiReferralRedirectedHits: 0, aiReferralPaidHits: 0,
         aiReferralOrganicHits: 1, aiReferralUnknownHits: 0,
       })
@@ -6176,7 +6176,7 @@ describe('crawler-hit content/infra segmentation', () => {
       expect(body.totals).toEqual({
         crawlerHits: 6, crawlerContentHits: 6, crawlerInfraHits: 0,
         crawlerSegments: { content: 6, sitemap: 0, robots: 0, asset: 0, other: 0 },
-        aiUserFetchHits: 2, aiReferralHits: 3, aiReferralLandedHits: 3,
+        aiUserFetchHits: 2, aiUserFetchLikelyFakeHits: 0, aiReferralHits: 3, aiReferralLandedHits: 3,
         aiReferralRedirectedHits: 0, aiReferralPaidHits: 0,
         aiReferralOrganicHits: 3, aiReferralUnknownHits: 0,
       })

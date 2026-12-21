@@ -3,6 +3,7 @@ import {
   AI_REFERRAL_ENGINE_DEFINITIONS,
   GA4_AI_ASSISTANT_CHANNEL_GROUP,
   GA_OVERVIEW_HISTORY_DAYS,
+  GA_OVERVIEW_WINDOWS,
   GA_OVERVIEW_WINDOW_DAYS,
   GA_SEARCH_LANDING_WINDOWS,
   GA_SEARCH_LANDING_WINDOW_DAYS,
@@ -55,6 +56,10 @@ import type {
   GA4ReportRow,
   GA4RunReportRequest,
   GA4RunReportResponse,
+  GA4PageMetricRow,
+  GA4PageMetricsReport,
+  GA4PageMetricsTotals,
+  GA4PageMetricsWindowReport,
   GA4SearchLandingMetrics,
   GA4SearchLandingPageRow,
   GA4SearchLandingReport,
@@ -2005,4 +2010,213 @@ export async function fetchSearchLandingPages(
     status: 'ready',
     windows: windows.map(({ emptyReason: _emptyReason, ...window }) => window),
   }
+}
+
+// --- Per-page metrics ---------------------------------------------------------
+// GA4 per-page report for `pagePath` × `screenPageViews`, `activeUsers`,
+// `userEngagementDuration`, and `sessions`. Kept raw (never normalized or
+// merged) because GA4 counts distinct users per row.
+
+/** Most page rows stored per window of the per-page metrics report. */
+export const GA4_PAGE_METRICS_MAX_ROWS = 10_000
+/** Rows requested per page of the per-page metrics report. */
+export const GA4_PAGE_METRICS_PAGE_SIZE = 10_000
+/** Change when the per-page report's request or parsing semantics invalidate stored window reuse. */
+export const GA4_PAGE_METRICS_REPORT_DEFINITION = 'page-metrics-v1'
+
+// Mirror `GA4_DIMENSIONS.pagePath` until the integrator adds it to `constants.ts`.
+const PAGE_PATH_DIMENSION = 'pagePath'
+const GA4_MAX_BATCH_REPORTS = 5
+
+const PAGE_METRIC_NAMES = [
+  MET.screenPageViews,
+  MET.activeUsers,
+  MET.userEngagementDuration,
+  MET.sessions,
+] as const
+type PageMetricName = typeof PAGE_METRIC_NAMES[number]
+
+function pageMetricIndex(response: GA4RunReportResponse): Record<PageMetricName, number> {
+  const headers = response.metricHeaders?.map((header) => header.name)
+  const index = {} as Record<PageMetricName, number>
+  for (const [position, name] of PAGE_METRIC_NAMES.entries()) {
+    if (!headers) {
+      index[name] = position
+      continue
+    }
+    const found = headers.indexOf(name)
+    if (found < 0) {
+      throw new Error(`GA4 page-metrics report is missing the ${name} metric`)
+    }
+    index[name] = found
+  }
+  return index
+}
+
+function parsePageMetrics(
+  row: GA4ReportRow,
+  index: Record<PageMetricName, number>,
+): GA4PageMetricsTotals {
+  const read = (name: PageMetricName) => row.metricValues[index[name]]?.value
+  const sessions = Math.max(0, parseOptionalCountMetric(read(MET.sessions)) ?? 0)
+  const activeUsers = Math.max(0, parseOptionalCountMetric(read(MET.activeUsers)) ?? 0)
+  const screenPageViews = Math.max(0, parseOptionalCountMetric(read(MET.screenPageViews)) ?? 0)
+  const rawDuration = parseOptionalMetric(read(MET.userEngagementDuration))
+  const userEngagementDuration = rawDuration !== null && rawDuration > 0 ? rawDuration : 0
+  return {
+    sessions,
+    activeUsers,
+    screenPageViews,
+    userEngagementDuration,
+    averageEngagementSeconds: activeUsers > 0 ? userEngagementDuration / activeUsers : null,
+    pagesPerSession: sessions > 0 ? screenPageViews / sessions : null,
+  }
+}
+
+const ZERO_PAGE_METRICS_TOTALS: GA4PageMetricsTotals = {
+  sessions: 0,
+  activeUsers: 0,
+  screenPageViews: 0,
+  userEngagementDuration: 0,
+  averageEngagementSeconds: null,
+  pagesPerSession: null,
+}
+
+function parsePageMetricsWindowResponse(
+  window: GaOverviewWindow,
+  rawRows: GA4ReportRow[],
+  firstPage: GA4RunReportResponse,
+  reportRowCount: number,
+  explicitRange: { startDate: string; endDate: string } | null,
+  requestedAt: Date,
+): GA4PageMetricsWindowReport {
+  const totalRow = firstPage.totals?.find((row) => row.dimensionValues[0]?.value === RESERVED_TOTAL)
+    ?? firstPage.totals?.[0]
+  if (!totalRow && rawRows.length > 0) {
+    throw new Error(`GA4 page-metrics report (${window}) returned rows without a TOTAL row`)
+  }
+
+  let rows: GA4PageMetricRow[] = []
+  let total: GA4PageMetricsTotals = ZERO_PAGE_METRICS_TOTALS
+  if (rawRows.length > 0 || totalRow) {
+    const index = pageMetricIndex(firstPage)
+    const seen = new Set<string>()
+    rows = []
+    for (const row of rawRows) {
+      // Keep `pagePath` raw and use `??` (never `||`) so '' and '(not set)' stay distinct.
+      const pagePath = row.dimensionValues[0]?.value ?? NOT_SET_LANDING_PAGE
+      if (seen.has(pagePath)) continue
+      seen.add(pagePath)
+      rows.push({ pagePath, ...parsePageMetrics(row, index) })
+    }
+    total = totalRow ? parsePageMetrics(totalRow, index) : ZERO_PAGE_METRICS_TOTALS
+  }
+
+  const timeZone = firstPage.metadata?.timeZone?.trim() || null
+  const range = explicitRange ?? gaOverviewComparisonRanges(window, requestedAt, timeZone ?? 'UTC').current
+  return {
+    window,
+    periodStart: range.startDate,
+    periodEnd: range.endDate,
+    timeZone,
+    total,
+    rows,
+    reportRowCount,
+    rowsCapped: rows.length < reportRowCount,
+    subjectToThresholding: firstPage.metadata?.subjectToThresholding === true,
+    dataLossFromOtherRow: firstPage.metadata?.dataLossFromOtherRow === true,
+  }
+}
+
+/**
+ * Fetch per-page GA4 metrics (`pagePath` × `screenPageViews`, `activeUsers`,
+ * `userEngagementDuration`, `sessions`) for the 7d, 30d, 90d, and 180d windows
+ * ending yesterday in the property's reporting time zone. Uses a single
+ * `batchRunReports` request when all windows fit within GA4's 5-report batch
+ * limit and a single page (`maxRows <= pageSize`); otherwise pages each window.
+ *
+ * Zero-row responses return cleanly with `rows: []`, `reportRowCount: 0`, and
+ * null ratios so callers can persist an explicit synced-empty window row.
+ */
+export async function fetchPageMetrics(
+  accessToken: string,
+  propertyId: string,
+  options: {
+    now?: Date
+    pageSize?: number
+    maxRows?: number
+    windows?: readonly GaOverviewWindow[]
+    timeZone?: string
+  } = {},
+): Promise<GA4PageMetricsReport> {
+  validateAccessToken(accessToken)
+  validatePropertyId(propertyId)
+  const requestedWindows = options.windows ?? GA_OVERVIEW_WINDOWS
+  if (requestedWindows.length === 0
+    || new Set(requestedWindows).size !== requestedWindows.length
+    || requestedWindows.some(window => !GA_OVERVIEW_WINDOWS.includes(window))) {
+    throw new GA4ApiError('Page metric windows must be a non-empty selection of unique supported windows', 400)
+  }
+  const requestedAt = options.now ?? new Date()
+  const pageSize = Math.max(1, Math.trunc(options.pageSize ?? GA4_PAGE_METRICS_PAGE_SIZE))
+  const maxRows = Math.max(1, Math.trunc(options.maxRows ?? GA4_PAGE_METRICS_MAX_ROWS))
+
+  const explicitRanges = requestedWindows.map((window) => (
+    options.timeZone === undefined
+      ? null
+      : gaOverviewComparisonRanges(window, requestedAt, options.timeZone).current
+  ))
+  const requests: Omit<GA4RunReportRequest, 'limit' | 'offset'>[] = requestedWindows.map((window, i) => {
+    const days = GA_OVERVIEW_WINDOW_DAYS[window]
+    const explicitRange = explicitRanges[i] ?? null
+    return {
+      dateRanges: [explicitRange ?? { startDate: ga4RelativeDate(days), endDate: 'yesterday' }],
+      dimensions: [{ name: PAGE_PATH_DIMENSION }],
+      metrics: PAGE_METRIC_NAMES.map((name) => ({ name })),
+      metricAggregations: ['TOTAL'],
+      orderBys: [
+        { metric: { metricName: MET.screenPageViews }, desc: true },
+        { dimension: { dimensionName: PAGE_PATH_DIMENSION } },
+      ],
+    }
+  })
+
+  ga4Log('info', 'fetch-page-metrics.start', { propertyId, windows: requestedWindows.join(',') })
+
+  let windows: GA4PageMetricsWindowReport[]
+  if (requestedWindows.length <= GA4_MAX_BATCH_REPORTS && maxRows <= pageSize) {
+    const responses = await batchRunReports(
+      accessToken,
+      propertyId,
+      requests.map((request) => ({ ...request, limit: maxRows, offset: 0 })),
+    )
+    if (!Array.isArray(responses) || responses.length !== requestedWindows.length) {
+      throw new GA4ApiError(
+        `GA4 batch page-metrics report returned ${Array.isArray(responses) ? responses.length : 0} reports for ${requestedWindows.length} requested windows`,
+        502,
+      )
+    }
+    windows = requestedWindows.map((window, i) => {
+      const response = responses[i]!
+      const rawRows = response.rows ?? []
+      const reportRowCount = Math.max(response.rowCount ?? rawRows.length, rawRows.length)
+      return parsePageMetricsWindowResponse(window, rawRows, response, reportRowCount, explicitRanges[i] ?? null, requestedAt)
+    })
+  } else {
+    windows = await Promise.all(requestedWindows.map(async (window, i) => {
+      const { rows: rawRows, firstPage, reportRowCount } = await fetchPagedReportWithTotals(
+        accessToken,
+        propertyId,
+        requests[i]!,
+        { pageSize, maxRows },
+      )
+      return parsePageMetricsWindowResponse(window, rawRows, firstPage, reportRowCount, explicitRanges[i] ?? null, requestedAt)
+    }))
+  }
+
+  ga4Log('info', 'fetch-page-metrics.done', {
+    propertyId,
+    rowCounts: windows.map((window) => `${window.window}:${window.rows.length}`).join(','),
+  })
+  return { windows }
 }

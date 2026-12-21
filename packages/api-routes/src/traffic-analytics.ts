@@ -1,6 +1,6 @@
 import { and, desc, eq, gte, lt, lte, ne, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { aiReferralEventsHourly, aiUserFetchEventsHourly, crawlerEventsHourly, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { aiReferralEventsHourly, aiUserFetchEventsHourly, aiUserFetchLikelyFakeHourly, crawlerEventsHourly, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import {
   aiReferralClassCounts,
   deltaPercent,
@@ -166,6 +166,19 @@ function readTrafficActivity(db: DatabaseClient, projectId: string, windowDays: 
   const unverifiedPrior = sumUnverifiedCrawlers(priorStart, headlineStart, true)
   const userFetchCurrent = sumUserFetches(headlineStart, headlineEnd)
   const userFetchPrior = sumUserFetches(priorStart, headlineStart, true)
+  const likelyFakeCurrent = Number(
+    db
+      .select({ total: sql<number>`COALESCE(SUM(${aiUserFetchLikelyFakeHourly.hits}), 0)` })
+      .from(aiUserFetchLikelyFakeHourly)
+      .where(
+        and(
+          eq(aiUserFetchLikelyFakeHourly.projectId, projectId),
+          gte(aiUserFetchLikelyFakeHourly.tsHour, headlineStart),
+          lte(aiUserFetchLikelyFakeHourly.tsHour, headlineEnd),
+        ),
+      )
+      .get()?.total ?? 0,
+  )
   const referralCurrent = sumReferrals(headlineStart, headlineEnd)
   // Arrivals blocked by a redirect in the current window, derived as
   // (all non-subresource hits) - (landed hits) so the redirect band lives in
@@ -487,6 +500,7 @@ function readTrafficActivity(db: DatabaseClient, projectId: string, windowDays: 
       prior: userFetchPrior,
       deltaPct: userFetchesComparable ? recordedChange(userFetchCurrent, userFetchPrior) : null,
     },
+    aiUserFetchLikelyFakeHits: likelyFakeCurrent,
     referralArrivals: {
       current: referralCurrent.total,
       prior: referralPrior.total,

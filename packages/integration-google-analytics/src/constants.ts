@@ -99,6 +99,7 @@ export const GA4_DIMENSIONS = {
   sessionDefaultChannelGroup: 'sessionDefaultChannelGroup',
   hostName: 'hostName',
   eventName: 'eventName',
+  pagePath: 'pagePath',
 } as const
 
 /** GA4 metric names used in `runReport` requests. Same rationale as `GA4_DIMENSIONS`. */

@@ -61,6 +61,7 @@ import { queryTrackingRoutes } from './query-tracking.js'
 import { applyRoutes } from './apply.js'
 import type { ApplyRoutesOptions } from './apply.js'
 import { historyRoutes } from './history.js'
+import { projectNotesRoutes } from './project-notes.js'
 import { analyticsRoutes } from './analytics.js'
 import { intelligenceRoutes } from './intelligence.js'
 import { trafficAnalyticsRoutes } from './traffic-analytics.js'
@@ -806,6 +807,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
     } satisfies ApplyRoutesOptions)
     await api.register(historyRoutes)
+    await api.register(projectNotesRoutes)
     await api.register(analyticsRoutes)
     await api.register(intelligenceRoutes)
     await api.register(trafficAnalyticsRoutes)

@@ -28,7 +28,7 @@ import {
   type TrendsResponse,
 } from '@canonry/canonry-contracts'
 import { compareReleaseIds, formatReleaseWindow, releaseWindowEndMonth } from '@canonry/canonry-integration-commoncrawl'
-import { computeFilteredReleaseTotals } from './backlinks.js'
+import { computeFilteredReleaseTotals, readDomainAuthorityForReleases } from './backlinks.js'
 import { resolveProject } from './helpers.js'
 import { surfaceableSiteAuditFilters } from './technical-aeo.js'
 
@@ -163,14 +163,21 @@ function readSurface(app: FastifyInstance, projectId: string, surface: TrendSurf
       // a release, so a trend never disagrees with the figure beside it. A
       // release whose domain rows are missing reads as unknown, never zero.
       const totals = computeFilteredReleaseTotals(app.db, projectId, BacklinkSources.commoncrawl)
-      const rows = app.db
-        .select({ release: backlinkSummaries.release, totalLinkingDomains: backlinkSummaries.totalLinkingDomains, queriedAt: backlinkSummaries.queriedAt })
+      const summaryRows = app.db
+        .select({
+          release: backlinkSummaries.release,
+          targetDomain: backlinkSummaries.targetDomain,
+          totalLinkingDomains: backlinkSummaries.totalLinkingDomains,
+          queriedAt: backlinkSummaries.queriedAt,
+        })
         .from(backlinkSummaries)
         .where(and(eq(backlinkSummaries.projectId, projectId), eq(backlinkSummaries.source, BacklinkSources.commoncrawl)))
         .all()
         // A release is a crawl window: it reads at the window's last month, in
         // crawl order, however late it was extracted.
         .sort((a, b) => compareReleaseIds(a.release, b.release))
+      const domainAuthorityByRelease = readDomainAuthorityForReleases(app.db, summaryRows)
+      const rows = summaryRows
         .map((row) => {
           const filtered = totals.get(row.release)
           const known = (filtered?.domainRows ?? 0) > 0 || row.totalLinkingDomains === 0
@@ -182,6 +189,7 @@ function readSurface(app: FastifyInstance, projectId: string, surface: TrendSurf
             linkingDomains: known ? filtered?.linkingDomains ?? 0 : null,
             hosts: known ? filtered?.hosts ?? 0 : null,
             top10HostsShare: known ? filtered?.top10HostsShare ?? 0 : null,
+            domainAuthority: domainAuthorityByRelease.get(row.release) ?? null,
           }
         })
       const readings = (value: (row: typeof rows[number]) => number | null): TrendReading[] =>
@@ -193,6 +201,8 @@ function readSurface(app: FastifyInstance, projectId: string, surface: TrendSurf
           { key: 'referring-domains', label: 'Referring domains', unit: TrendUnits.count, better: TrendBetter.higher, readings: readings(row => row.linkingDomains) },
           { key: 'hosts', label: 'Total linking hosts', unit: TrendUnits.count, better: TrendBetter.higher, readings: readings(row => row.hosts) },
           { key: 'top-10-concentration', label: 'Top-10 concentration', unit: TrendUnits.fraction, better: TrendBetter.neither, readings: readings(row => row.top10HostsShare) },
+          // Appended last so existing callers indexing the first three figures keep their positions.
+          { key: 'domain-authority', label: 'Domain authority', unit: TrendUnits.score, better: TrendBetter.higher, readings: readings(row => row.domainAuthority) },
         ],
       }]
     }

@@ -1253,7 +1253,7 @@ describe('readers of a log source', () => {
     expect((await status()).integrations).toEqual([{
       integration: 'traffic', label: 'Access log import', runKind: 'traffic-sync', sourceId, state: 'stale',
       lastSuccessAt: null, latestRunAt: null, latestRunId: null, latestStatus: null, latestTrigger: null,
-      consecutiveFailures: 0, latestError: null,
+      consecutiveFailures: 0, latestError: null, schedule: 'none',
       dataThrough: iso(fixture.at(13, 0, 0)).slice(0, 10), dataAgeDays: ageDays, doctorChecks: ['traffic.source.recent-data'],
     }])
     expect((await status()).state).toBe('stale')

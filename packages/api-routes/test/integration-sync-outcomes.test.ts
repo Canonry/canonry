@@ -264,6 +264,7 @@ describe('ga4 sync outcome', () => {
       ? [{ date: dateDaysAgo(2), source: 'facebook.com', medium: 'social', sessions: 4, users: 3, channelGroup: 'Organic Social' }]
       : [])
     vi.spyOn(ga, 'fetchSearchLandingPages').mockResolvedValue({ status: 'ready', windows: [] })
+    vi.spyOn(ga, 'fetchPageMetrics').mockResolvedValue({ windows: [] })
     vi.spyOn(ga, 'fetchLeadEvents').mockResolvedValue({ startDate: dateDaysAgo(90), endDate: dateDaysAgo(0), attributionScope: 'landing-page', rows: [] })
     const acquisition = vi.spyOn(ga, 'fetchAcquisitionByChannel')
     if (options.acquisition) acquisition.mockRejectedValue(options.acquisition)

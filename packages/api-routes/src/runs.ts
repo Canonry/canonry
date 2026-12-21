@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { and, eq, ne, asc, desc, inArray, notInArray, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { runs, querySnapshots, queries, projects, competitors, parseJsonColumn } from '@canonry/canonry-db'
+import { runs, querySnapshots, queries, projects, competitors, parseJsonColumn, type DatabaseClient } from '@canonry/canonry-db'
 import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
 import type { LocationContext, MeasurementExecutionIdentity, MeasurementRunScope, ProviderAccountStreak, ProviderDispatchMode, RunDispatchModes, RunListFilterQuery, RunSyncSummary } from '@canonry/canonry-contracts'
 import {
@@ -371,7 +371,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   // GET /projects/:name/runs — list runs for project
   app.get<{
     Params: { name: string }
-    Querystring: { limit?: string; since?: string; until?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
+    Querystring: { limit?: string; since?: string; until?: string; includeProbe?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
   }>('/projects/:name/runs', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
@@ -384,13 +384,17 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
     // window and push answer-visibility runs out — the same footgun GET /runs
     // guards against. ?kind= scopes the list to the one kind a caller needs;
     // ?excludeKind= and ?excludeKinds= remove noisy kinds before the limit;
-    // ?status= scopes to the one status (e.g. `running` for in-flight work).
+    // ?status= scopes to the one status (e.g. `running` for in-flight work);
+    // ?includeProbe=false|0 excludes probe runs before the limit while keeping
+    // the legacy default (omitted preserves probes) for existing callers.
+    const includeProbe = parseIncludeProbe(request.query.includeProbe)
     const { kind, excludeKind, excludeKinds, status } = parseListFilters(request.query)
     const filters = [eq(runs.projectId, project.id)]
     const since = parseListTimestamp(request.query.since, 'since')
     if (since) filters.push(gte(runs.createdAt, since))
     const until = parseListTimestamp(request.query.until, 'until')
     if (until) filters.push(lte(runs.createdAt, until))
+    if (includeProbe === false) filters.push(notProbeRun())
     if (kind) filters.push(eq(runs.kind, kind))
     if (excludeKind) filters.push(ne(runs.kind, excludeKind))
     if (excludeKinds?.length) filters.push(notInArray(runs.kind, excludeKinds))
@@ -413,7 +417,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
         .all()
         .reverse()
 
-    return reply.send(rows.map(formatRun))
+    return reply.send(formatRunList(app.db, rows))
   })
 
   // GET /projects/:name/runs/latest — latest run plus total run count.
@@ -545,7 +549,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
       .orderBy(desc(runs.createdAt), desc(runs.id))
       .limit(limit)
       .all()
-    return reply.send(rows.map(formatRun))
+    return reply.send(formatRunList(app.db, rows))
   })
 
   // GET /runs/attention — Overview's Activity: each job's latest run that
@@ -986,6 +990,68 @@ function parseListTimestamp(raw: string | undefined, field: 'since' | 'until', f
   return date.toISOString()
 }
 
+function parseIncludeProbe(raw: string | undefined): boolean | undefined {
+  if (raw === undefined) return undefined
+  if (raw === '1' || raw === 'true') return true
+  if (raw === '0' || raw === 'false') return false
+  throw validationError('"includeProbe" must be one of: true, false, 1, 0')
+}
+
+interface RunAnswerCounts {
+  answerCount: number
+  answersByProvider: Record<string, number>
+}
+
+const SNAPSHOT_COUNT_CHUNK_SIZE = 500
+
+function loadRunAnswerCounts(
+  db: DatabaseClient,
+  runIds: readonly string[],
+): Map<string, RunAnswerCounts> {
+  const result = new Map<string, RunAnswerCounts>()
+  for (let i = 0; i < runIds.length; i += SNAPSHOT_COUNT_CHUNK_SIZE) {
+    const chunk = runIds.slice(i, i + SNAPSHOT_COUNT_CHUNK_SIZE)
+    const rows = db
+      .select({
+        runId: querySnapshots.runId,
+        provider: querySnapshots.provider,
+        count: sql<number>`count(*)`,
+      })
+      .from(querySnapshots)
+      .where(inArray(querySnapshots.runId, chunk))
+      .groupBy(querySnapshots.runId, querySnapshots.provider)
+      .all()
+    for (const row of rows) {
+      const entry = result.get(row.runId) ?? { answerCount: 0, answersByProvider: Object.create(null) as Record<string, number> }
+      const count = Number(row.count)
+      entry.answerCount += count
+      entry.answersByProvider[row.provider] = (entry.answersByProvider[row.provider] ?? 0) + count
+      result.set(row.runId, entry)
+    }
+  }
+  return result
+}
+
+function summarizeSnapshotAnswerCounts(snapshots: readonly { provider: string }[]): RunAnswerCounts {
+  const answersByProvider = Object.create(null) as Record<string, number>
+  for (const snapshot of snapshots) {
+    answersByProvider[snapshot.provider] = (answersByProvider[snapshot.provider] ?? 0) + 1
+  }
+  return { answerCount: snapshots.length, answersByProvider }
+}
+
+function formatRunList(db: DatabaseClient, rows: readonly (typeof runs.$inferSelect)[]) {
+  const avRunIds = rows
+    .filter(row => row.kind === RunKinds['answer-visibility'])
+    .map(row => row.id)
+  const countsByRun = loadRunAnswerCounts(db, avRunIds)
+  return rows.map(row =>
+    row.kind === RunKinds['answer-visibility']
+      ? formatRun(row, countsByRun.get(row.id) ?? { answerCount: 0, answersByProvider: Object.create(null) as Record<string, number> })
+      : formatRun(row),
+  )
+}
+
 export function formatRun(row: {
   id: string
   projectId: string
@@ -1006,7 +1072,8 @@ export function formatRun(row: {
   skippedProviders?: Record<string, ProviderAccountStreak> | null
   syncSummary?: RunSyncSummary | null
   sourceId?: string | null
-}) {
+  plannedAnswers?: number | null
+}, answerCounts?: RunAnswerCounts) {
   const measurementManifest = row.measurementManifest !== null
     && typeof row.measurementManifest === 'object'
     && !Array.isArray(row.measurementManifest)
@@ -1042,6 +1109,10 @@ export function formatRun(row: {
     ...(row.skippedProviders && Object.keys(row.skippedProviders).length > 0 ? { skippedProviders: row.skippedProviders } : {}),
     // Only on a sync that recorded one, so other runs read as before.
     ...(row.syncSummary ? { syncSummary: row.syncSummary } : {}),
+    ...(row.plannedAnswers != null ? { plannedAnswers: row.plannedAnswers } : {}),
+    ...(answerCounts !== undefined
+      ? { answerCount: answerCounts.answerCount, answersByProvider: answerCounts.answersByProvider }
+      : {}),
     createdAt: row.createdAt,
   }
 }
@@ -1201,8 +1272,11 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
     project ? { id: run.projectId, ...project } : null,
     mappedSnapshots,
   )
+  const answerCounts = run.kind === RunKinds['answer-visibility']
+    ? summarizeSnapshotAnswerCounts(snapshots)
+    : undefined
   return {
-    ...formatRun(run),
+    ...formatRun(run, answerCounts),
     providerBatches: readRunProviderBatches(app.db, run.id),
     usage: summarizeRunUsage(snapshots),
     snapshots: mappedSnapshots,
@@ -1213,7 +1287,5 @@ function loadRunDetail(app: FastifyInstance, run: typeof runs.$inferSelect) {
       && run.providerFailures && Object.keys(run.providerFailures).length > 0
       ? run.providerFailures
       : null,
-    // Recorded when the sweep starts; absent before then and on older runs.
-    ...(run.plannedAnswers !== null ? { plannedAnswers: run.plannedAnswers } : {}),
   }
 }

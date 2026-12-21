@@ -210,7 +210,7 @@ const flags = new Map([
 ])
 
 function projection(id, key, input, node, guard) {
-  if (ts.isConditionalExpression(node) && ts.isBinaryExpression(node.condition) && key !== 'anchor') {
+  if (ts.isConditionalExpression(node) && ts.isBinaryExpression(node.condition) && key !== 'anchor' && !(id === 'listRuns' && key === 'includeProbe')) {
     assert.ok(!guard)
     const choice = guarded(node)
     return projection(id, key, input, choice.value, choice.guard)
@@ -223,6 +223,16 @@ function projection(id, key, input, node, guard) {
       const [flag, off] = compare(node.condition, ts.SyntaxKind.EqualsEqualsEqualsToken)
       assert.equal(source(flag), from)
       assert.equal(off.kind, ts.SyntaxKind.FalseKeyword)
+    } else if (id === 'listRuns' && key === 'includeProbe') {
+      const [flag, absent] = compare(node.condition, ts.SyntaxKind.EqualsEqualsEqualsToken)
+      assert.equal(source(flag), from)
+      assert.equal(name(absent), 'undefined')
+      assert.equal(name(node.whenTrue), 'undefined')
+      assert.ok(ts.isConditionalExpression(node.whenFalse))
+      assert.equal(source(node.whenFalse.condition), from)
+      literal(node.whenFalse.whenTrue, '1')
+      literal(node.whenFalse.whenFalse, '0')
+      return
     } else assert.equal(source(node.condition), from)
     if (key === 'targets') {
       assert.ok(ts.isArrayLiteralExpression(node.whenTrue) && node.whenTrue.elements.length === 1)
@@ -324,7 +334,7 @@ const payloadOrder = new Map([
   ['webAnalyticsDisconnect', ['targetKey', 'expectedRevision']],
   ['appendCompetitors', ['competitors', 'acknowledgeBulkAdd']],
   ['getMeasurementReport', ['revision', 'runId', 'queryClass']],
-  ['listRuns', ['limit', 'kind', 'status', 'excludeKind', 'excludeKinds', 'since', 'until']],
+  ['listRuns', ['limit', 'kind', 'status', 'excludeKind', 'excludeKinds', 'since', 'until', 'includeProbe']],
   ['getTimeline', ['location', 'limit']],
   ['getSnapshotDiff', ['run1', 'run2']],
   ['getAnalyticsMetrics', ['window', 'queryClass', 'topic']],

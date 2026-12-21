@@ -582,6 +582,27 @@ const competitorLandscapeGroupByParameter: OpenApiParameter = {
   schema: { type: 'string', enum: ['model'] },
 }
 
+const competitorLandscapeFromParameter: OpenApiParameter = {
+  name: 'from',
+  in: 'query',
+  description: 'Inclusive UTC lower bound (YYYY-MM-DD) on run creation time. Overrides window when supplied.',
+  schema: { type: 'string', format: 'date' },
+}
+
+const competitorLandscapeToParameter: OpenApiParameter = {
+  name: 'to',
+  in: 'query',
+  description: 'Inclusive UTC upper bound (YYYY-MM-DD) on run creation time. Includes the whole UTC day.',
+  schema: { type: 'string', format: 'date' },
+}
+
+const projectRunsIncludeProbeQueryParameter: OpenApiParameter = {
+  name: 'includeProbe',
+  in: 'query',
+  description: 'Set to "0" or "false" to exclude probe runs before the limit. Set to "1" or "true" to include them. Omitted preserves existing behavior (includes probes).',
+  schema: stringSchema,
+}
+
 const competitorLandscapeQueryClassParameter: OpenApiParameter = {
   name: 'queryClass',
   in: 'query',
@@ -1166,7 +1187,7 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter, ...seoEvidenceParameters,
       { name: 'marketKey', in: 'query', description: 'Only rows for this market (an Advanced market key or a Simple location label).', schema: stringSchema },
       { name: 'regionKey', in: 'query', description: "Only rows whose market sits under this top-level group.", schema: stringSchema },
-      { name: 'outcome', in: 'query', description: 'Only rows with this outcome. `partly-checked` is a partial search that did not reach the site, so ranks past its depth are unknown; `needs-work` is ranks 11 and deeper, not ranked or partly checked; `rival-ahead` is rows where a tracked competitor ranks above the site.', schema: { type: 'string', enum: [...seoMarketRankingFilterSchema.options] } },
+      { name: 'outcome', in: 'query', description: 'Only rows with this outcome. `lower` is ranks 11 and deeper (`ranks-11-20` or `ranks-21-plus`); `partly-checked` is a partial search that did not reach the site, so ranks past its depth are unknown; `needs-work` is ranks 11 and deeper, not ranked or partly checked; `rival-ahead` is rows where a tracked competitor ranks above the site.', schema: { type: 'string', enum: [...seoMarketRankingFilterSchema.options] } },
       { name: 'q', in: 'query', description: 'Only rows whose query, searched text or market label contains this text, ignoring case.', schema: { type: 'string', minLength: 1, maxLength: 200 } },
       { name: 'sort', in: 'query', description: '`market` (default): region, market, search text. `rank`: best rank first, then partly checked rows, then rows not in the results with the strongest rival first, then searches with no result. `-rank`: rows not in the results first, then partly checked rows, then the worst rank. `query` / `-query`: by query text.', schema: { type: 'string', enum: [...seoMarketRankingSortSchema.options], default: 'market' } },
     ],
@@ -2395,6 +2416,12 @@ const routeCatalog: OpenApiOperation[] = [
         description: 'Include operator/agent probe runs. Defaults to `false`.',
         schema: booleanSchema,
       },
+      {
+        name: 'queryClass',
+        in: 'query',
+        description: 'Restrict exported observations to branded or non-brand queries (default unfiltered / all). Active v2 measurement plans use frozen assignment classes; Simple projects use compileQueryClassifier over project brand names.',
+        schema: { type: 'string', enum: ['all', 'branded', 'non-brand'] },
+      },
     ],
     responses: {
       200: {
@@ -2950,6 +2977,8 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       { name: 'answers', in: 'query', description: 'not-mentioned selects only answers where none of their targeted subjects was named. all or omitted keeps the full population; answerSelection reports population and selected counts.', schema: { type: 'string', enum: ['all', 'not-mentioned'] } },
       analyticsWindowParameter,
+      competitorLandscapeFromParameter,
+      competitorLandscapeToParameter,
       competitorLandscapeGroupKeyParameter,
       competitorLandscapeScopeParameter,
       competitorLandscapeProviderParameter,
@@ -3097,7 +3126,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/runs',
     summary: 'List project runs',
     tags: ['runs'],
-    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter, projectRunsUntilQueryParameter],
+    parameters: [nameParameter, limitQueryParameter, runsListKindQueryParameter, runsListExcludeKindQueryParameter, runsListExcludeKindsQueryParameter, runsListStatusQueryParameter, projectRunsSinceQueryParameter, projectRunsUntilQueryParameter, projectRunsIncludeProbeQueryParameter],
     responses: {
       200: jsonArrayResponse('Runs returned.', 'RunDto'),
     },
@@ -3353,6 +3382,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'action', in: 'query', description: 'Exact audit action filter.', schema: stringSchema },
       { name: 'actor', in: 'query', description: 'Exact actor, or api for legacy API, API-key, and user actors.', schema: stringSchema },
       { name: 'entityType', in: 'query', description: 'Exact entity type filter.', schema: stringSchema },
+      { name: 'actorClass', in: 'query', description: 'Filter audit entries by origin class: person, automatic, or all (default).', schema: { type: 'string', enum: ['person', 'automatic', 'all'] } },
     ],
     responses: {
       200: jsonArrayResponse('Audit history returned.', 'AuditLogEntry'),
@@ -3374,9 +3404,125 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'action', in: 'query', description: 'Exact audit action filter.', schema: stringSchema },
       { name: 'actor', in: 'query', description: 'Exact actor, or api for legacy API, API-key, and user actors.', schema: stringSchema },
       { name: 'entityType', in: 'query', description: 'Exact entity type filter.', schema: stringSchema },
+      { name: 'actorClass', in: 'query', description: 'Filter audit entries by origin class: person, automatic, or all (default).', schema: { type: 'string', enum: ['person', 'automatic', 'all'] } },
     ],
     responses: {
       200: jsonArrayResponse('Audit history returned.', 'AuditLogEntry'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/history/summary',
+    summary: 'Summarize project audit history and team notes',
+    tags: ['history'],
+    parameters: [
+      nameParameter,
+      { name: 'since', in: 'query', description: 'Inclusive ISO 8601 lower bound.', schema: stringSchema },
+      { name: 'until', in: 'query', description: 'Inclusive ISO 8601 upper bound.', schema: stringSchema },
+      { name: 'actionPrefix', in: 'query', description: 'Literal audit action prefix.', schema: stringSchema },
+      { name: 'entityId', in: 'query', description: 'Exact entity identity filter.', schema: stringSchema },
+      { name: 'excludeEntityTypes', in: 'query', description: 'Exclude entity types; repeated or comma-separated.', style: 'form', explode: true, schema: { type: 'array', items: stringSchema } },
+      { name: 'action', in: 'query', description: 'Exact audit action filter.', schema: stringSchema },
+      { name: 'actor', in: 'query', description: 'Exact actor, or api for legacy API, API-key, and user actors.', schema: stringSchema },
+      { name: 'entityType', in: 'query', description: 'Exact entity type filter.', schema: stringSchema },
+      { name: 'tz', in: 'query', description: 'IANA time zone for per-day automatic grouping (default UTC).', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Project history summary returned.', 'ProjectHistorySummaryDto'),
+      400: errorResponse('Invalid filters or time zone.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/history/summary',
+    summary: 'Summarize global audit history',
+    tags: ['history'],
+    parameters: [
+      { name: 'since', in: 'query', description: 'Inclusive ISO 8601 lower bound.', schema: stringSchema },
+      { name: 'until', in: 'query', description: 'Inclusive ISO 8601 upper bound.', schema: stringSchema },
+      { name: 'actionPrefix', in: 'query', description: 'Literal audit action prefix.', schema: stringSchema },
+      { name: 'entityId', in: 'query', description: 'Exact entity identity filter.', schema: stringSchema },
+      { name: 'excludeEntityTypes', in: 'query', description: 'Exclude entity types; repeated or comma-separated.', style: 'form', explode: true, schema: { type: 'array', items: stringSchema } },
+      { name: 'action', in: 'query', description: 'Exact audit action filter.', schema: stringSchema },
+      { name: 'actor', in: 'query', description: 'Exact actor, or api for legacy API, API-key, and user actors.', schema: stringSchema },
+      { name: 'entityType', in: 'query', description: 'Exact entity type filter.', schema: stringSchema },
+      { name: 'tz', in: 'query', description: 'IANA time zone for per-day automatic grouping (default UTC).', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Workspace history summary returned.', 'HistorySummaryDto'),
+      400: errorResponse('Invalid filters or time zone.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/projects/{name}/notes',
+    summary: 'List project notes',
+    tags: ['history'],
+    parameters: [
+      nameParameter,
+      { name: 'from', in: 'query', description: 'Inclusive YYYY-MM-DD lower bound on occurredOn.', schema: stringSchema },
+      { name: 'to', in: 'query', description: 'Inclusive YYYY-MM-DD upper bound on occurredOn.', schema: stringSchema },
+      { name: 'since', in: 'query', description: 'Alias for from (inclusive YYYY-MM-DD lower bound).', schema: stringSchema },
+      { name: 'until', in: 'query', description: 'Alias for to (inclusive YYYY-MM-DD upper bound).', schema: stringSchema },
+      { name: 'clientVisible', in: 'query', description: 'Filter by client visibility (ignored on embed surfaces, which always force true).', schema: { type: 'string', enum: ['true', 'false'] } },
+    ],
+    responses: {
+      200: jsonResponse('Project notes returned.', 'ProjectNotesResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'post',
+    path: '/api/v1/projects/{name}/notes',
+    summary: 'Create a project note',
+    tags: ['history'],
+    parameters: [nameParameter],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/ProjectNoteCreateRequest' } } },
+    },
+    responses: {
+      201: jsonResponse('Project note created.', 'ProjectNoteDto'),
+      400: errorResponse('Invalid note payload.'),
+      403: errorResponse('Requires admin session and projects.write scope.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
+    method: 'patch',
+    path: '/api/v1/projects/{name}/notes/{noteId}',
+    summary: 'Update a project note',
+    tags: ['history'],
+    parameters: [
+      nameParameter,
+      { name: 'noteId', in: 'path', required: true, description: 'Project note ID.', schema: stringSchema },
+    ],
+    requestBody: {
+      required: true,
+      content: { 'application/json': { schema: { $ref: '#/components/schemas/ProjectNoteUpdateRequest' } } },
+    },
+    responses: {
+      200: jsonResponse('Project note updated.', 'ProjectNoteDto'),
+      400: errorResponse('Invalid note update payload.'),
+      403: errorResponse('Requires admin session and projects.write scope.'),
+      404: errorResponse('Project or note not found.'),
+    },
+  },
+  {
+    method: 'delete',
+    path: '/api/v1/projects/{name}/notes/{noteId}',
+    summary: 'Delete a project note',
+    tags: ['history'],
+    parameters: [
+      nameParameter,
+      { name: 'noteId', in: 'path', required: true, description: 'Project note ID.', schema: stringSchema },
+    ],
+    responses: {
+      204: { description: 'Project note deleted.' },
+      403: errorResponse('Requires admin session and projects.write scope.'),
+      404: errorResponse('Project or note not found.'),
     },
   },
   {
@@ -7970,6 +8116,25 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
   {
+    method: 'get',
+    path: '/api/v1/projects/{name}/ga/pages',
+    summary: 'Get stored GA4 per-page metrics for an overview window',
+    tags: ['ga4'],
+    parameters: [
+      nameParameter,
+      { name: 'days', in: 'query', description: 'Window days: 7, 30, 90, or 180.', schema: { type: 'string', enum: ['7', '30', '90', '180'], default: '30' } },
+      { name: 'window', in: 'query', description: 'Window key: 7d, 30d, 90d, or 180d.', schema: { type: 'string', enum: ['7d', '30d', '90d', '180d'], default: '30d' } },
+      { name: 'targetKey', in: 'query', description: 'Optional target key (echoed in scope; GA4 page metrics are project-only).', schema: stringSchema },
+      { name: 'sort', in: 'query', description: 'Sort column.', schema: { type: 'string', enum: ['views', 'sessions', 'activeUsers', 'averageEngagementSeconds', 'pagesPerSession', 'pagePath'], default: 'views' } },
+      { name: 'q', in: 'query', description: 'Case-insensitive page path substring filter.', schema: stringSchema },
+    ],
+    responses: {
+      200: jsonResponse('Stored GA4 per-page metrics returned.', 'GaPagesResponse'),
+      400: errorResponse('Invalid query parameters.'),
+      404: errorResponse('Project not found.'),
+    },
+  },
+  {
     method: 'post',
     path: '/api/v1/projects/{name}/ga/sync',
     summary: 'Sync GA4 traffic and AI referral data',
@@ -9077,6 +9242,8 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'limit', in: 'query', description: 'Max results (1-500).', schema: stringSchema },
       { name: 'offset', in: 'query', description: 'Pagination offset.', schema: stringSchema },
       { name: 'source', in: 'query', description: 'Stored source. Common Crawl is active; bing-webmaster is historical-only.', schema: stringSchema },
+      { name: 'q', in: 'query', description: 'Case-insensitive substring filter on linkingDomain.', schema: stringSchema },
+      { name: 'change', in: 'query', description: 'Diff against the previous release of the same source (returns empty when no previous release exists).', schema: { type: 'string', enum: ['all', 'new', 'gone'] } },
     ],
     responses: {
       200: jsonResponse('Domain list returned.', 'BacklinkListResponse'),
@@ -9586,8 +9753,10 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'granularity', in: 'query', description: 'Full-window series bucket size: "hour" (default), "day" or "month" (UTC calendar months).', schema: { type: 'string', enum: ['hour', 'day', 'month'] } },
       { name: 'path', in: 'query', description: 'A page and the pages under it: `/faq` matches `/faq` and `/faq/x`, never `/faqs`; case counts. The fetched path, or the landing path on AI-referral and social-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
       { name: 'agent', in: 'query', description: 'Exact bot ID (for example openai-searchbot), AI product on AI-referral rows, or social platform ID on social-referral rows. Totals, series, rows and groups all honor it.', schema: stringSchema },
-      { name: 'cursor', in: 'query', description: 'The previous page\'s `eventRows.nextCursor`. Repeat the first page\'s kind, sourceId, path and agent; the cursor keeps the first page\'s window.', schema: stringSchema },
-      { name: 'groupBy', in: 'query', description: 'Comma-separated totals over the whole filtered window: agent, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`.', schema: stringSchema },
+      { name: 'pathClass', in: 'query', description: '`all` or a comma-separated list of path classes: content, sitemap, robots, asset, other. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'status', in: 'query', description: 'Comma-separated HTTP status codes (integers 0-599, where 0 is unobserved), for example `404,410`. Totals, series, rows and groups all honor it.', schema: stringSchema },
+      { name: 'cursor', in: 'query', description: 'The previous page\'s `eventRows.nextCursor`. Repeat the first page\'s kind, sourceId, path, agent, pathClass (other than `all`) and status; the cursor keeps the first page\'s window.', schema: stringSchema },
+      { name: 'groupBy', in: 'query', description: 'Comma-separated totals over the whole filtered window: agent, operator, path, status, source. Groups are always split by kind, sorted most hits first and capped by `limit`. `ai-referral` and `social-referral` groups also carry `landedHits` and `redirectedHits`.', schema: stringSchema },
     ],
     responses: {
       200: jsonResponse('Events returned with windowed totals.', 'TrafficEventsResponse'),

@@ -45,7 +45,7 @@ import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integ
 import { computeGscPeriodComparison, type GscComparisonBasis } from './gsc-period-comparison.js'
 import { readGscReport } from './gsc-report.js'
 import { parseGbpMetricsDays, readGbpDailyMetrics } from './gbp-daily-metrics.js'
-import { buildGbpSummary } from './gbp-summary.js'
+import { buildGbpSummary, computeFreshness } from './gbp-summary.js'
 import {
   mergeGscDailyTotalsWithFallback, readGscDailyTotals,
   readGscQueryTotalsPage,
@@ -3075,6 +3075,16 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
 
     const metricRows = readGbpDailyMetrics(app.db, { projectId: project.id, locationNames })
+    const dailyMetrics = metricRows.map((r) => ({ metric: r.metric, date: r.date, value: r.value }))
+    const freshness = computeFreshness(dailyMetrics, today)
+    const window28Rows = freshness.dataThroughDate
+      ? readGbpDailyMetrics(app.db, {
+          projectId: project.id,
+          locationNames,
+          endDate: freshness.dataThroughDate,
+          days: 56,
+        })
+      : []
     const keywordRows = app.db.select().from(gbpKeywordImpressions)
       .where(and(eq(gbpKeywordImpressions.projectId, project.id), inArray(gbpKeywordImpressions.locationName, locationNames))).all()
     const placeActionRows = app.db.select().from(gbpPlaceActions)
@@ -3107,7 +3117,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       locationName,
       locationCount: locationNames.length,
       asOfDate: today,
-      dailyMetrics: metricRows.map((r) => ({ metric: r.metric, date: r.date, value: r.value })),
+      dailyMetrics,
+      window28DailyMetrics: window28Rows.map((r) => ({ metric: r.metric, date: r.date, value: r.value })),
       keywords: keywordRows.map((r) => ({ valueCount: r.valueCount ?? null, valueThreshold: r.valueThreshold ?? null })),
       placeActions: placeActionRows.map((r) => ({ placeActionType: r.placeActionType, providerType: r.providerType ?? null })),
       lodging: [...latestLodgingByLocation.values()],
