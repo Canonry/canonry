@@ -68,7 +68,22 @@ export function readMeasurementName(
   name: MeasurementNameWordList,
 ): { end: number; rewritten: number } | null {
   const last = name.words.length - 1
-  if (last < 0 || start >= text.words.length || text.raised.has(start)) return null
+  if (last < 0 || start >= text.words.length) return null
+  if (text.raised.size > 0 || name.raised.size > 0) return text.raised.has(start) ? null : readAcrossRaisedWords(text, start, name)
+  // No raised word on either side, so every break is a break: the same
+  // words. This is most names in most answers, read once per candidate name.
+  if (start + last >= text.words.length) return null
+  for (let index = 0; index <= last; index++) if (text.words[start + index] !== name.words[index]) return null
+  return { end: start + last + 1, rewritten: 0 }
+}
+
+/** `readMeasurementName` where either side has a raised word, from a start that is not one. */
+function readAcrossRaisedWords(
+  text: MeasurementNameWordList,
+  start: number,
+  name: MeasurementNameWordList,
+): { end: number; rewritten: number } | null {
+  const last = name.words.length - 1
   let t = start
   let n = 0
   let textAt = 0
@@ -78,7 +93,9 @@ export function readMeasurementName(
     const textWord = text.words[t]!
     const nameWord = name.words[n]!
     const length = Math.min(textWord.length - textAt, nameWord.length - nameAt)
-    if (textWord.slice(textAt, textAt + length) !== nameWord.slice(nameAt, nameAt + length)) return null
+    for (let index = 0; index < length; index++) {
+      if (textWord.charCodeAt(textAt + index) !== nameWord.charCodeAt(nameAt + index)) return null
+    }
     textAt += length
     nameAt += length
     const textWordDone = textAt === textWord.length
@@ -159,7 +176,10 @@ export function measurementNamePattern(value: string): string {
   for (let index = 1; index < name.words.length; index++) {
     pattern += (name.joined.has(index) ? `${ANY_BREAK}?` : ANY_BREAK) + letters(name.words[index]!)
   }
-  return `${pattern}(?:[${JOINED_BREAK}${APART_BREAK}][\\p{L}\\p{N}]+)*`
+  // A word of the text holds no break, so the raised words after the name
+  // are runs of anything else: a Unicode property class here would cost every
+  // one of a portfolio's patterns far more to build.
+  return `${pattern}(?:[${JOINED_BREAK}${APART_BREAK}][^ ${JOINED_BREAK}${APART_BREAK}]+)*`
 }
 
 /**
