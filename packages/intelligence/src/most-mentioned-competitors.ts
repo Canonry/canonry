@@ -3,7 +3,7 @@ import {
   answerProseForMentions,
   brandKeyFromText,
   brandLabelFromDomain,
-  brandWords,
+  brandWordList,
   compareText,
   compileBrandAliases,
   competitorBrandAliases,
@@ -123,12 +123,14 @@ function possibleNames(text: string): string[] {
 type Site = { name: string; domain: string; citingAnswers: number; trusted: boolean }
 
 /** A short name earns credit only when written independently of a longer
- * identity, including our own. Keep the canonical matcher's word boundaries. */
+ * identity, including our own. Keep the canonical matcher's word boundaries,
+ * never beginning a match on a raised mark's word. */
 function distinctMentionKeys(matcher: BrandAliasMatcher, prose: string): Set<string> {
   const found = new Set<string>()
   for (const line of prose.split('\n')) {
-    const words = brandWords(line)
+    const { words, raised } = brandWordList(line)
     for (let start = 0; start < words.length; start++) {
+      if (raised.has(start)) continue
       let candidate = ''
       let match = ''
       let last = start

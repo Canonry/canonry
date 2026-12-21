@@ -7,7 +7,7 @@
  * prevents a read from mutating or re-fetching evidence.
  */
 
-import { answerProseForMentions, escapeRegExp, measurementNameKey, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, compareText, sortedUnique, type MentionIdentity } from '@canonry/canonry-contracts'
+import { answerProseForMentions, measurementNameKey, measurementNamePattern, measurementNameStartKeys, measurementNameText, measurementNameTextMatch, measurementNameWordList, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, readMeasurementName, compareText, sortedUnique, type MeasurementNameWordList, type MentionIdentity } from '@canonry/canonry-contracts'
 
 export type MeasurementAttributionClass =
   | 'assigned'
@@ -605,93 +605,172 @@ export function normalizeMeasurementLocation(value: string | null): string | nul
 /** Shared with the Property name editor, so its warnings read the words this matcher reads. */
 const words = measurementNameWords
 
+/** A text's words with the ones a raised mark wrote (`tm` in `Harbor Point™`), where no match begins. */
+type TextWords = MeasurementNameWordList
+
+const NO_TEXT_WORDS: TextWords = measurementNameWordList('')
+
 /** The exact token identity used when deciding whether two Target aliases are ambiguous. */
 export function measurementMentionAliasKey(value: string): string {
   return measurementNameKey(value)
 }
 
-function aliasMatchesAt(textWords: readonly string[], aliasWords: readonly string[], start: number): boolean {
-  if (aliasWords.length === 0 || start + aliasWords.length > textWords.length) return false
-  for (let index = 0; index < aliasWords.length; index++) {
-    if (textWords[start + index] !== aliasWords[index]) return false
-  }
-  return true
-}
-
 /** `prose` is an answer's `answerProseForMentions` text, never the raw answer. */
 function containsAnyAlias(prose: string, aliases: readonly string[]): boolean {
-  const textWords = words(prose)
-  const candidates = aliases.map(words).filter(alias => alias.length > 0)
-  for (let start = 0; start < textWords.length; start++) {
-    if (candidates.some(alias => aliasMatchesAt(textWords, alias, start))) return true
+  const text = measurementNameWordList(prose)
+  const names = aliases.map(measurementNameWordList).filter(name => name.words.length > 0)
+  for (let start = 0; start < text.words.length; start++) {
+    if (names.some(name => readMeasurementName(text, start, name) !== null)) return true
   }
   return false
 }
 
-interface MentionAlias {
-  targetId: string
-  words: string[]
+/**
+ * A Property name's words with the Property it names, on one object: the
+ * matcher can read thousands of names under one first word ("The"), so it
+ * reads each name straight off its alias, one object fewer per name.
+ */
+interface MentionAlias extends MeasurementNameWordList {
+  readonly targetId: string
 }
 
 function compiledMentionAliases(targets: readonly MeasurementTargetInput[]): MentionAlias[] {
-  return targets.flatMap(target => target.aliases.map(alias => ({ targetId: target.id, words: words(alias) })))
+  return targets.flatMap(target => target.aliases.map(alias => ({ ...measurementNameWordList(alias), targetId: target.id })))
     .filter(alias => alias.words.length > 0)
 }
 
+/** Aliases by each key they can begin under (`measurementNameStartKeys`), so a text word finds every alias that can begin on it. */
 function indexMentionAliases(aliases: readonly MentionAlias[]): ReadonlyMap<string, MentionAlias[]> {
-  const byFirstWord = new Map<string, MentionAlias[]>()
+  const byStartKey = new Map<string, MentionAlias[]>()
   for (const alias of aliases) {
-    const firstWord = alias.words[0]!
-    const rows = byFirstWord.get(firstWord) ?? []
-    rows.push(alias)
-    byFirstWord.set(firstWord, rows)
+    for (const key of measurementNameStartKeys(alias, 0)) {
+      const rows = byStartKey.get(key) ?? []
+      rows.push(alias)
+      byStartKey.set(key, rows)
+    }
   }
-  return byFirstWord
+  return byStartKey
 }
 
+/** `ownersByStart`, when given, gets the Properties each name the matcher reads was credited to, by its first word. */
 function mentionedTargetsForAliases(
   answerText: string | null,
   aliases: ReadonlyMap<string, readonly MentionAlias[]>,
-  preparedWords?: readonly string[],
+  prepared?: TextWords,
+  ownersByStart?: Map<number, readonly string[]>,
 ): { mentioned: Set<string>; unknown: Set<string> } {
   const result = new Set<string>()
   const unknown = new Set<string>()
   if (answerText === null) return { mentioned: result, unknown }
-  const textWords = preparedWords ?? words(answerText)
+  const text = prepared ?? measurementNameWordList(answerText)
 
-  for (let start = 0; start < textWords.length;) {
-    const matches = (aliases.get(textWords[start]!) ?? []).filter(alias => aliasMatchesAt(textWords, alias.words, start))
-    if (matches.length === 0) {
+  for (let start = 0; start < text.words.length;) {
+    // The longest name wins, then the one NFKC reads there (`Studio 3` over
+    // `Studio³` in "Studio 3", `Studio3` over `Studio 3` in "Studio³"); any
+    // tie left is ambiguous.
+    let end = -1
+    let rewritten = 0
+    let owners: string[] = []
+    for (const key of text.raised.has(start) ? [] : measurementNameStartKeys(text, start)) {
+      for (const alias of aliases.get(key) ?? []) {
+        const read = readMeasurementName(text, start, alias)
+        if (read === null || read.end < end || (read.end === end && read.rewritten > rewritten)) continue
+        if (read.end > end || read.rewritten < rewritten) owners = []
+        end = read.end
+        rewritten = read.rewritten
+        owners.push(alias.targetId)
+      }
+    }
+    if (end === -1) {
       start++
       continue
     }
-    const longest = Math.max(...matches.map(match => match.words.length))
-    const owners = sortedUnique(matches.filter(match => match.words.length === longest).map(match => match.targetId))
+    owners = sortedUnique(owners)
+    ownersByStart?.set(start, owners)
     if (owners.length === 1) result.add(owners[0]!)
     else for (const owner of owners) unknown.add(owner)
-    start += longest
+    start = end
   }
   for (const owner of result) unknown.delete(owner)
   return { mentioned: result, unknown }
 }
 
+/** A question built around a name, over `measurementNameText`, with the name and the marks after it as group 1. */
+interface IdentityFrame {
+  readonly pattern: RegExp
+  /** The Property name's words when it has a raised word of its own, which the frame can find read another way than NFKC writes it; else null. */
+  readonly markedName: MeasurementNameWordList | null
+}
+
 /** Only explicit identity uncertainty is inferred for old revisions: no guessed geography. */
 function identityAmbiguityPatterns(aliases: readonly string[]) {
   const patterns = aliases.flatMap(alias => {
-    const name = escapeRegExp(words(alias).join(' '))
+    const name = measurementNamePattern(alias)
     if (!name) return []
-    // The input is normalized tokens joined by spaces. Space/end boundaries
-    // also support names whose final token is not an ASCII word character.
+    const words = measurementNameWordList(alias)
+    const markedName = words.raised.size > 0 ? words : null
+    const frame = (source: string): IdentityFrame => ({ pattern: new RegExp(source, 'dgu'), markedName })
+    // The input is the answer's words as `measurementNameText` joins them, and
+    // the name, with any marks after it, is found where the matcher could
+    // read it, so `Which Harbor Point™ do you mean?` and `Which Loft² do you
+    // mean?` (for `Loft 2`) ask which one is meant. Space/end boundaries also
+    // support names whose final token is not an ASCII word character.
     return [{
-      clarification: new RegExp(`(?:^| )which (?:specific )?${name} (?:(?:(?:do|did) )?you mean|(?:(?:are|were) you|you(?: re| are| were)?) (?:asking about|referring to|talking about))(?= |$)`, 'u'),
-      multipleEntities: [new RegExp(`(?:^| )${name} (?:turns out to |can |could |may )?refers? to (?:a )?(?:few |several |multiple |different )`, 'u'),
-      new RegExp(`(?:^| )${name} is (?:a |the )?name shared by(?= |$)`, 'u'),
-      new RegExp(`(?:^| )(?:several|multiple|different) (?:places|properties|businesses|communities|entities) (?:called|named) ${name}(?= |$)`, 'u')],
+      clarification: frame(`(?:^| )which (?:specific )?(${name}) (?:(?:(?:do|did) )?you mean|(?:(?:are|were) you|you(?: re| are| were)?) (?:asking about|referring to|talking about))(?= |$)`),
+      multipleEntities: [frame(`(?:^| )(${name}) (?:turns out to |can |could |may )?refers? to (?:a )?(?:few |several |multiple |different )`),
+        frame(`(?:^| )(${name}) is (?:a |the )?name shared by(?= |$)`),
+        frame(`(?:^| )(?:several|multiple|different) (?:places|properties|businesses|communities|entities) (?:called|named) (${name})(?= |$)`)],
     }]
   })
   return {
     clarification: patterns.map(pattern => pattern.clarification),
     multipleEntities: patterns.flatMap(pattern => pattern.multipleEntities),
+  }
+}
+
+/**
+ * Whether `frame` finds its name in the answer where the name is this
+ * Property's. In plain words that write each of the name's marks as NFKC
+ * does (`Harbor PointTM` for `Harbor Point™`), the name counts wherever it
+ * is found, as a plain name does. Found only by reading a mark another way,
+ * the Property's own or one the answer writes in or after the name, it is
+ * this Property's only where the matcher credits it (`ownersByStart`), so
+ * `Which Harbor Point² do you mean?` asks about `Harbor Point²` and not
+ * also about `Harbor Point`.
+ */
+function frameFindsTarget(
+  frame: IdentityFrame,
+  text: MeasurementNameWordList,
+  normalized: string,
+  targetId: string,
+  ownersByStart: ReadonlyMap<number, readonly string[]>,
+): boolean {
+  const { pattern, markedName } = frame
+  pattern.lastIndex = 0
+  // Each search goes on from the end of the last match, which is never
+  // empty, so it ends; a frame never overlaps another of the same name.
+  for (let match = pattern.exec(normalized); match !== null; match = pattern.exec(normalized)) {
+    const [from, to] = match.indices![1]!
+    const { start, throughRaised } = measurementNameTextMatch(normalized, from, to)
+    if (!throughRaised && (markedName === null || readMeasurementName(text, start, markedName)?.rewritten === 0)) return true
+    if (ownersByStart.get(start)?.includes(targetId)) return true
+  }
+  return false
+}
+
+type IdentityPatterns = ReturnType<typeof identityAmbiguityPatterns>
+
+/**
+ * Each Property's identity patterns, built the first time an answer names
+ * it. Only a named Property's patterns are read, and a large portfolio's
+ * patterns cost more to build than a report's reads of them.
+ */
+function identityPatternsByTarget(): (target: MeasurementTargetInput) => IdentityPatterns {
+  const built = new Map<string, IdentityPatterns>()
+  return target => {
+    let patterns = built.get(target.id)
+    if (patterns === undefined) built.set(target.id, patterns = identityAmbiguityPatterns(target.aliases))
+    return patterns
   }
 }
 
@@ -730,18 +809,19 @@ function resolveMentionIdentity(
   targets: readonly MeasurementTargetInput[],
   aliases: ReadonlyMap<string, readonly MentionAlias[]>,
   citedTargetIds: ReadonlySet<string>,
-  ambiguityPatterns = new Map(targets.map(target => [target.id, identityAmbiguityPatterns(target.aliases)])),
+  ambiguityPatterns = identityPatternsByTarget(),
   queryNamed: ReadonlySet<string> = NO_TARGETS,
   wrongSubjectTargetIds: ReadonlySet<string> = NO_TARGETS,
 ): { mentioned: Set<string>; unknown: Set<string>; wrongSubject: Set<string> } {
-  const textWords = text === null ? [] : words(text)
-  const state = { ...mentionedTargetsForAliases(text, aliases, textWords), wrongSubject: new Set<string>() }
+  const textWords = text === null ? NO_TEXT_WORDS : measurementNameWordList(text)
+  const ownersByStart = new Map<number, readonly string[]>()
+  const state = { ...mentionedTargetsForAliases(text, aliases, textWords, ownersByStart), wrongSubject: new Set<string>() }
   if (text === null) return state
   for (const targetId of wrongSubjectTargetIds) {
     if (!state.mentioned.delete(targetId) && !state.unknown.delete(targetId)) continue
     state.wrongSubject.add(targetId)
   }
-  const normalized = textWords.join(' ')
+  const normalized = measurementNameText(textWords)
   for (const target of targets) {
     if (!state.mentioned.has(target.id)) continue
     // A clarification question ("which Harbor Point do you mean?") repeats a
@@ -750,14 +830,14 @@ function resolveMentionIdentity(
     // named it: the engine was asked about this Property by name.
     // A multi-entity discussion can identify this Property through its own
     // source URL or an explicitly configured qualified identity phrase.
-    const patterns = ambiguityPatterns.get(target.id)
+    const patterns = ambiguityPatterns(target)
     const cited = citedTargetIds.has(target.id)
     const qualified = cited
       || ((target.identityAliases?.length ?? 0) > 0 && containsAnyAlias(text, target.identityAliases!))
     const clarified = cited || queryNamed.has(target.id)
-    const unresolved = (!clarified && patterns?.clarification.some(pattern => pattern.test(normalized)))
-      || (!qualified && (patterns?.multipleEntities.some(pattern => pattern.test(normalized))
-        || (target.identityAliases?.length ?? 0) > 0))
+    const finds = (frame: IdentityFrame) => frameFindsTarget(frame, textWords, normalized, target.id, ownersByStart)
+    const unresolved = (!clarified && patterns.clarification.some(finds))
+      || (!qualified && (patterns.multipleEntities.some(finds) || (target.identityAliases?.length ?? 0) > 0))
     if (unresolved) { state.mentioned.delete(target.id); state.unknown.add(target.id) }
   }
   return state
@@ -800,7 +880,7 @@ export function createTargetMentionReader(targets: readonly MeasurementTargetInp
   const compiledAliases = compiledMentionAliases(targets)
   const mentionableIds = new Set(compiledAliases.map(alias => alias.targetId))
   const aliases = indexMentionAliases(compiledAliases)
-  const ambiguityPatterns = new Map(targets.map(target => [target.id, identityAmbiguityPatterns(target.aliases)]))
+  const ambiguityPatterns = identityPatternsByTarget()
   const routes = compiledTargetRoutes(targets)
   const normalizedOwnedHosts = ownedHosts.map(normalizedHost)
   return (answerText, targetIds, citedUrls = [], query = null, wrongSubjectTargetIds = null) => {
@@ -858,7 +938,7 @@ function prepareReport(
   // answer while preserving the same longest/ambiguous matching algorithm.
   const mentionAliases = compiledMentionAliases(input.targets)
   const aliasesByFirstWord = indexMentionAliases(mentionAliases)
-  const ambiguityPatterns = new Map(input.targets.map(target => [target.id, identityAmbiguityPatterns(target.aliases)]))
+  const ambiguityPatterns = identityPatternsByTarget()
   const slotsByIdentity = new Map<string, MeasurementExpectedSlotInput[]>()
   const slotsByLegacyIdentity = new Map<string, MeasurementExpectedSlotInput[]>()
   for (const slot of input.expectedSlots) {

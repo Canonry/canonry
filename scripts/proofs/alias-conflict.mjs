@@ -87,8 +87,10 @@ function counted(loop, variable, from, list) {
 }
 
 // The prefix can be pruned arbitrarily. Every successful path must still
-// append one word at a time and end on an exact key. Check that no earlier
-// return can bypass the loop and that compilation only adds joined keys.
+// append one word at a time and end on an exact key. A start on a word a
+// raised mark wrote reads nothing; which words those are is segmentation, so
+// the lemmas hold for every set of them. Check that no earlier return can
+// bypass the loop and that compilation only adds joined keys.
 function readLoop(fn) {
   const key = params(fn('brandKeyFromText'), ['value']).statements
   assert.equal(key.length, 1)
@@ -131,11 +133,14 @@ function readLoop(fn) {
   const [possible] = prefilter.statement.statements
   statement(guard(possible), 'prepared.stripped.includes(key)')
   assert.deepEqual(possible.thenStatement.statements.map(node => node.getText()), ['possible = true', 'break'])
-  statement(local(body.at(-3), 'words'), 'wordsOfPreparedText(prepared)')
+  statement(body.at(-3), 'const { words, raised } = wordsOfPreparedText(prepared)')
   const outer = counted(body.at(-2), 'start', '0', 'words')
-  assert.equal(outer.length, 2)
-  statement(outer[0], "let candidate = ''")
-  const inner = counted(outer[1], 'end', 'start', 'words')
+  assert.equal(outer.length, 3)
+  const [raisedStart, open, read] = outer
+  const skip = expr(guard(raisedStart), { 'raised.has(start)': 'at in raised' })
+  assert.ok(ts.isContinueStatement(raisedStart.thenStatement) && !raisedStart.thenStatement.label)
+  statement(open, "let candidate = ''")
+  const inner = counted(read, 'end', 'start', 'words')
   assert.equal(inner.length, 3)
   const [append, hit, stop] = inner
   assert.ok(ts.isExpressionStatement(append) && ts.isBinaryExpression(append.expression))
@@ -154,8 +159,12 @@ ghost predicate AliasReadAt(ws: seq<AliasKey>, cur: AliasKey, keys: set<AliasKey
   if ${match} then true else if |next| >= cap then false else AliasReadAt(ws[1..], next, keys, cap)
 }
 
-ghost predicate AliasReads(ws: seq<AliasKey>, keys: set<AliasKey>, cap: nat) {
-  |ws| > 0 && (AliasReadAt(ws, [], keys, cap) || AliasReads(ws[1..], keys, cap))
+ghost predicate AliasReadsFrom(ws: seq<AliasKey>, raised: set<int>, at: int, keys: set<AliasKey>, cap: nat) {
+  |ws| > 0 && ((!(${skip}) && AliasReadAt(ws, [], keys, cap)) || AliasReadsFrom(ws[1..], raised, at + 1, keys, cap))
+}
+
+ghost predicate AliasReads(ws: seq<AliasKey>, raised: set<int>, keys: set<AliasKey>, cap: nat) {
+  AliasReadsFrom(ws, raised, 0, keys, cap)
 }
 `
 }
