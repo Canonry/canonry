@@ -343,6 +343,24 @@ export const runDtoSchema = z.object({
    * on every other run.
    */
   syncSummary: runSyncSummarySchema.optional(),
+  /**
+   * Number of stored answer snapshots for an `answer-visibility` run. Omitted
+   * on other run kinds and by older servers.
+   */
+  answerCount: z.number().int().nonnegative().optional(),
+  /**
+   * Answers an answer-visibility sweep set out to collect, recorded when it
+   * started: every query it asks times every engine it calls (a published
+   * plan's slots for those engines), leaving out engines it skips or cannot
+   * reach. Omitted before the sweep starts, on runs from before it was
+   * recorded, on other run kinds, and by older servers.
+   */
+  plannedAnswers: z.number().int().nonnegative().optional(),
+  /**
+   * Stored answer snapshot counts keyed by provider name for an
+   * `answer-visibility` run. Omitted on other run kinds and by older servers.
+   */
+  answersByProvider: z.record(z.string(), z.number().int().nonnegative()).optional(),
   createdAt: z.string(),
 })
 
@@ -825,14 +843,6 @@ export const runDetailDtoSchema = runDtoSchema.extend({
    * reports them); omitted by older servers.
    */
   providerFailures: z.record(z.string(), runProviderFailureSchema).nullable().optional(),
-  /**
-   * Answers an answer-visibility sweep set out to collect, recorded when it
-   * started: every query it asks times every engine it calls (a published
-   * plan's slots for those engines), leaving out engines it skips or cannot
-   * reach. Omitted before the sweep starts, on runs from before it was
-   * recorded, on other run kinds, and by older servers.
-   */
-  plannedAnswers: z.number().int().nonnegative().optional(),
   /** The run's provider batches, oldest first. Empty when nothing was batched. */
   providerBatches: z.array(providerBatchSummaryDtoSchema).optional(),
   /** Usage and estimated cost per provider and price tier. Empty when no answer carries usage. */

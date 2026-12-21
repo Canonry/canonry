@@ -2,6 +2,7 @@ import { integerParameter } from './decimal-integer.js'
 import { WINDOW_SETS, parseWindowIn, windowDays } from './time-window.js'
 import { shareOfVoiceContextFields } from './share-of-voice.js'
 import { z } from 'zod'
+import { calendarDateSchema } from './google-ads.js'
 import { fraction, percent } from './ratio-unit.js'
 import { validationError } from './errors.js'
 import { measurementExecutionIdentitySchema } from './measurement-run.js'
@@ -884,6 +885,10 @@ export type CompetitorLandscapeMode = z.infer<typeof competitorLandscapeModeSche
 /** Route query filters. `groupKey` scopes an Advanced Measurement market. */
 export const competitorLandscapeQuerySchema = z.object({
   window: metricsWindowSchema.optional(),
+  /** Optional inclusive UTC lower bound (`YYYY-MM-DD`). Overrides `window` when supplied. */
+  from: calendarDateSchema.optional(),
+  /** Optional inclusive UTC upper bound (`YYYY-MM-DD`). Includes the whole UTC day. */
+  to: calendarDateSchema.optional(),
   groupKey: z.string().trim().min(1).optional(),
   scope: competitorLandscapeModeSchema.optional(),
   provider: z.string().trim().min(1).optional(),
@@ -910,6 +915,13 @@ export const competitorLandscapeQuerySchema = z.object({
       code: 'custom',
       path: ['provider'],
       message: 'provider is required when filtering by model',
+    })
+  }
+  if (value.from !== undefined && value.to !== undefined && value.from > value.to) {
+    context.addIssue({
+      code: 'custom',
+      path: ['to'],
+      message: 'to must be on or after from',
     })
   }
 })
@@ -1028,9 +1040,13 @@ const competitorLandscapeTrendSchema = z.object({
     /** False at the start and across changes or gaps in comparable evidence. */
     comparableToPrevious: z.boolean(),
     mentionCredits: z.number().int().nonnegative(),
+    /** Results with answer prose in this check; the valid mention denominator. */
+    answeredResults: z.number().int().nonnegative(),
+    /** Results carrying any source-domain or source-URL evidence in this check. */
+    sourceResults: z.number().int().nonnegative(),
     /** The project first, then rivals. No credits means all shares are null. */
     brands: z.array(competitorLandscapeRowSchema.pick({
-      domain: true, mentionCount: true, shareOfVoice: true,
+      domain: true, mentionCount: true, citationCount: true, shareOfVoice: true,
     })).max(1 + COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT),
   }).strict()).max(POOLED_RUN_ID_LIMIT),
 }).strict()
@@ -1077,6 +1093,8 @@ export const competitorLandscapeResponseSchema = z.object({
     provider: z.string().nullable(),
     model: modelIdSchema.optional(),
     groupBy: z.literal('model').optional(),
+    from: calendarDateSchema.optional(),
+    to: calendarDateSchema.optional(),
     queryClass: competitorLandscapeQueryClassSchema,
     location: z.string().nullable(),
     runId: z.string().nullable(),

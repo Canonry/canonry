@@ -517,7 +517,7 @@ export type SeoKeywordGapQuery = z.infer<typeof seoKeywordGapQuerySchema>
  * Market-rankings outcome filters: one outcome, `needs-work` (ranks 11 and deeper, not
  * ranked or partly checked: everything off page 1 that has a result), or `rival-ahead`.
  */
-export const seoMarketRankingFilterSchema = z.enum(['needs-work', 'page-1', 'ranks-11-20', 'ranks-21-plus', 'not-ranked', 'partly-checked', 'rival-ahead', 'failed', 'cancelled'])
+export const seoMarketRankingFilterSchema = z.enum(['needs-work', 'page-1', 'ranks-11-20', 'ranks-21-plus', 'lower', 'not-ranked', 'partly-checked', 'rival-ahead', 'failed', 'cancelled'])
 export const SeoMarketRankingFilters = seoMarketRankingFilterSchema.enum
 export type SeoMarketRankingFilter = z.infer<typeof seoMarketRankingFilterSchema>
 /**

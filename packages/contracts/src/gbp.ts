@@ -382,6 +382,17 @@ export const gbpReviewListResponseSchema = z.object({
 })
 export type GbpReviewListResponse = z.infer<typeof gbpReviewListResponseSchema>
 
+// 28 complete days ending at `freshness.dataThroughDate`, with the preceding
+// 28-day window when all 28 earlier calendar days are stored.
+export const gbpWindow28Schema = z.object({
+  startDate: z.string(),
+  endDate: z.string(),
+  totals: z.record(z.string(), z.number()),
+  priorTotals: z.record(z.string(), z.number()).nullable(),
+  deltaPct: z.record(z.string(), percent().nullable()).nullable(),
+})
+export type GbpWindow28 = z.infer<typeof gbpWindow28Schema>
+
 // Composite summary — every field is computed server-side by gbp-summary.ts so
 // the dashboard renders without doing math (UI/CLI parity).
 export const gbpSummaryDtoSchema = z.object({
@@ -398,6 +409,10 @@ export const gbpSummaryDtoSchema = z.object({
     // `freshness.dataThroughDate`, never the lagging tail), so a
     // reporting-lag artifact is never shown as a real delta.
     deltaPct: z.record(z.string(), percent().nullable()),
+    // 28 complete days ending at `freshness.dataThroughDate` (null when no
+    // complete day exists). `priorTotals` / `deltaPct` are null when fewer than
+    // 28 earlier calendar days are stored in the preceding 28-day window.
+    window28: gbpWindow28Schema.nullable().optional(),
   }),
   // GBP Performance data lags a few days; the most recent stored days can be
   // not-yet-reported zeros. `freshness` lets every renderer mark the trailing

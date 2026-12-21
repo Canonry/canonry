@@ -1,0 +1,27 @@
+import { z } from 'zod'
+
+/**
+ * Canonry's log-scale Domain authority score derived from a site's harmonic
+ * centrality rank in Common Crawl's domain graph (`map-6.json` BL-03):
+ * `clamp(round(100 * (1 - ln(place) / ln(sites))), 0, 100)`.
+ *
+ * Returns `0` when the domain is unranked (`place === null`) or when either
+ * input is non-finite or outside the valid domain (`place <= 0`, `sites <= 1`).
+ */
+export function domainAuthorityScore(place: number | null, sites: number): number {
+  if (place === null) return 0
+  if (!Number.isFinite(place) || !Number.isFinite(sites)) return 0
+  if (place <= 0 || sites <= 1) return 0
+  const raw = 100 * (1 - Math.log(place) / Math.log(sites))
+  if (!Number.isFinite(raw)) return 0
+  return Math.max(0, Math.min(100, Math.round(raw)))
+}
+
+export const domainAuthoritySchema = z.object({
+  score: z.number().int().min(0).max(100),
+  /** 1-based harmonic centrality rank in the release; null means read and not ranked (score 0). */
+  place: z.number().int().positive().nullable(),
+  sitesInRelease: z.number().int().nonnegative(),
+  release: z.string(),
+})
+export type DomainAuthority = z.infer<typeof domainAuthoritySchema>

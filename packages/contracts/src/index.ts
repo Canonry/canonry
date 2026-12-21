@@ -179,3 +179,7 @@ export * from './query-topics.js'
 
 export * from './webflow-snapshot.js'
 export * from './csv.js'
+export * from './change-significance.js'
+export * from './domain-authority.js'
+export * from './sweep-grouping.js'
+export * from './project-notes.js'
