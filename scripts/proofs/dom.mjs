@@ -402,35 +402,61 @@ function rendered(tag, aliases, fn) {
 function localRefs(fn, decl) {
   assert.ok(ts.isIdentifier(decl.name))
   const varName = decl.name.text
+  assert.equal(decl.parent.declarations.length, 1, 'Multi-declarator JSX binding ' + varName)
   const stmt = decl.parent.parent
   const index = fn.body.statements.indexOf(stmt)
   assert.ok((decl.parent.flags & ts.NodeFlags.Const) && index >= 0, 'Non-const JSX binding ' + varName)
   const refs = []
-  function visit(node) {
+  function visit(node, beforeDecl) {
     if (ts.isIdentifier(node) && node.text === varName) {
       const p = node.parent
       if (ts.isPropertyAccessExpression(p) && p.name.pos === node.pos) return
       if (ts.isPropertyAssignment(p) && p.name.pos === node.pos) return
-      if (ts.isVariableDeclaration(p) && p.name.pos === node.pos) {
+      if (ts.isMethodDeclaration(p) && p.name.pos === node.pos) return
+      if (ts.isJsxAttribute(p) && p.name.pos === node.pos) return
+      if (
+        (ts.isJsxOpeningElement(p) || ts.isJsxClosingElement(p) || ts.isJsxSelfClosingElement(p))
+        && p.tagName.pos === node.pos && /^[a-z]/.test(varName)
+      ) return
+      if (
+        (ts.isVariableDeclaration(p) || p.kind === ts.SyntaxKind.Parameter || ts.isBindingElement(p) || ts.isFunctionDeclaration(p))
+        && p.name?.pos === node.pos
+      ) {
         assert.fail('Shadowed JSX binding ' + varName)
       }
+      assert.ok(!beforeDecl, 'Hoisted reference to JSX binding ' + varName)
       refs.push(node)
     }
-    node.forEachChild(visit)
+    node.forEachChild(child => visit(child, beforeDecl))
   }
-  for (let i = index + 1; i < fn.body.statements.length; i++) visit(fn.body.statements[i])
+  if (decl.initializer) visit(decl.initializer, true)
+  for (let i = 0; i < fn.body.statements.length; i++) {
+    if (i === index) continue
+    visit(fn.body.statements[i], i < index)
+  }
   assert.ok(refs.length > 0, 'Unrendered JSX binding ' + varName)
   return refs
 }
 
 function returnGuards(ret, fn, aliases) {
-  let enclosing = ret.parent
-  while (enclosing && !ts.isFunctionLikeDeclaration(enclosing)) enclosing = enclosing.parent
-  assert.ok(enclosing === fn, 'Nested callback in ' + fn.name.text)
-  if (ts.isIfStatement(ret.parent) && ret.parent.thenStatement === ret && ret.parent.parent === fn.body) {
-    return [condition(ret.parent.expression, aliases)]
+  const guards = []
+  for (let child = ret, parent = ret.parent; parent; child = parent, parent = parent.parent) {
+    if (parent.pos === fn.body.pos) return guards
+    if (ts.isBlock(parent)) continue
+    if (ts.isIfStatement(parent)) {
+      const term = condition(parent.expression, aliases)
+      if (child.pos === parent.thenStatement.pos) {
+        guards.push(term)
+      } else if (parent.elseStatement && child.pos === parent.elseStatement.pos) {
+        guards.push('(not ' + term + ')')
+      } else {
+        assert.fail('Unsupported if branch in ' + fn.name.text)
+      }
+      continue
+    }
+    assert.fail('Unsupported return branch in ' + fn.name.text + ': ' + ts.SyntaxKind[parent.kind])
   }
-  return []
+  assert.fail('Return outside function body in ' + fn.name.text)
 }
 
 function lockOf(element, gate, aliases) {
@@ -793,7 +819,7 @@ export function domClaims() {
     check(project + 'BingSection', 'BingSection', 'handleDisconnect', 'canWrite')
     check(project + 'BingSection', 'BingWorkspace', 'onDisconnect', 'canWrite')
     check(project + 'GbpSection', 'GbpSection', 'handleConnect',
-      '(and canWrite isAdmin (not (or isEmbed__called isPublicDemo__called connecting settingsQuery_isLoading)))',
+      '(and canWrite isAdmin (not (or gbpConnection isEmbed__called isPublicDemo__called connecting settingsQuery_isLoading)))',
       { branches: true, expand: ['canManage', 'canSetUp'] })
     check(project + 'GbpSection', 'GbpSection', 'syncMutation_mutate',
       '(and canWrite (not (or isEmbed__called syncMutation_isPending gbpSyncInFlight)))',
