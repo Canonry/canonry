@@ -2179,6 +2179,8 @@ function Ga4ServiceAccountForm({ projectName, days, expectedRevision, onConnecte
     }
   }
 
+  const validPropertyId = /^\d+$/.test(propertyId.trim())
+
   return (
     <div>
       {onGoogle && <Button type="button" size="sm" className="mb-4" disabled={connecting} onClick={onGoogle}>Connect with Google</Button>}
@@ -2246,7 +2248,7 @@ function Ga4ServiceAccountForm({ projectName, days, expectedRevision, onConnecte
       <Button
         variant="default"
         size="sm"
-        disabled={connecting || !/^\d+$/.test(propertyId.trim()) || !keyJson}
+        disabled={connecting || !validPropertyId || !keyJson}
         onClick={asyncHandler(handleConnect)}
       >
         {connecting ? 'Connecting & syncing…' : 'Connect GA4'}

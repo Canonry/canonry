@@ -360,9 +360,13 @@ function matchesAction(node, action) {
 
 function actions(fn, action) {
   if (action.startsWith('input:')) {
+    const field = action.slice(6)
     return tagsIn(fn, tag => tag.tagName.text === 'input' && ['value', 'checked'].some(name => {
       const value = prop(tag, name)
-      return value && ts.isIdentifier(value) && value.text === action.slice(6)
+      if (!value) return false
+      if (ts.isIdentifier(value)) return value.text === field
+      return ts.isConditionalExpression(value) && ts.isStringLiteral(value.whenTrue) && value.whenTrue.text === ''
+        && ts.isIdentifier(value.whenFalse) && value.whenFalse.text === field
     }))
   }
   return tagsIn(fn, tag => ['Button', 'WriteButton', 'button'].includes(tag.tagName.text) && matchesAction(tag, action))
@@ -395,24 +399,105 @@ function rendered(tag, aliases, fn) {
   throw new Error('Missing JSX return')
 }
 
+function localRefs(fn, decl) {
+  assert.ok(ts.isIdentifier(decl.name))
+  const varName = decl.name.text
+  const stmt = decl.parent.parent
+  const index = fn.body.statements.indexOf(stmt)
+  assert.ok((decl.parent.flags & ts.NodeFlags.Const) && index >= 0, 'Non-const JSX binding ' + varName)
+  const refs = []
+  function visit(node) {
+    if (ts.isIdentifier(node) && node.text === varName) {
+      const p = node.parent
+      if (ts.isPropertyAccessExpression(p) && p.name.pos === node.pos) return
+      if (ts.isPropertyAssignment(p) && p.name.pos === node.pos) return
+      if (ts.isVariableDeclaration(p) && p.name.pos === node.pos) {
+        assert.fail('Shadowed JSX binding ' + varName)
+      }
+      refs.push(node)
+    }
+    node.forEachChild(visit)
+  }
+  for (let i = index + 1; i < fn.body.statements.length; i++) visit(fn.body.statements[i])
+  assert.ok(refs.length > 0, 'Unrendered JSX binding ' + varName)
+  return refs
+}
+
+function returnGuards(ret, fn, aliases) {
+  let enclosing = ret.parent
+  while (enclosing && !ts.isFunctionLikeDeclaration(enclosing)) enclosing = enclosing.parent
+  assert.ok(enclosing === fn, 'Nested callback in ' + fn.name.text)
+  if (ts.isIfStatement(ret.parent) && ret.parent.thenStatement === ret && ret.parent.parent === fn.body) {
+    return [condition(ret.parent.expression, aliases)]
+  }
+  return []
+}
+
+function lockOf(element, gate, aliases) {
+  assert.ok(!element.attributes.properties.some(ts.isJsxSpreadAttribute))
+  const expr = condition(prop(element, 'disabled'), aliases)
+  return element.tagName.text === 'WriteButton' ? gate.replace(/\bdisabled\b/g, expr) : expr
+}
+
+function availableAt(node, gate, aliases, fn, branches, initialLocks = []) {
+  const guards = []
+  const locks = [...initialLocks]
+  for (let child = node, parent = child.parent; parent; child = parent, parent = parent.parent) {
+    if (ts.isJsxElement(parent)) {
+      const element = parent.openingElement
+      assert.notEqual(element.tagName.text, 'legend', 'fieldset exception needs a separate model')
+      if (element.tagName.text === 'fieldset') locks.push(lockOf(element, gate, aliases))
+    }
+    if (ts.isReturnStatement(parent)) {
+      const extra = branches ? returnGuards(parent, fn, aliases) : []
+      const allGuards = [...guards, ...extra]
+      const enable = '(not (or ' + locks.join(' ') + '))'
+      return allGuards.length ? '(and ' + allGuards.join(' ') + ' ' + enable + ')' : enable
+    }
+    if (ts.isVariableDeclaration(parent)) {
+      if (!branches && parent.parent.parent.parent !== fn.body) continue
+      const sites = localRefs(fn, parent).map(ref => availableAt(ref, gate, aliases, fn, branches, locks))
+      const placed = sites.length === 1 ? sites[0] : '(or ' + sites.join(' ') + ')'
+      return guards.length ? '(and ' + guards.join(' ') + ' ' + placed + ')' : placed
+    }
+    if (branches) {
+      if (ts.isConditionalExpression(parent)) {
+        assert.ok(child === parent.whenTrue || child === parent.whenFalse)
+        const term = condition(parent.condition, aliases)
+        guards.push(child === parent.whenTrue ? term : '(not ' + term + ')')
+      } else if (ts.isBinaryExpression(parent)) {
+        assert.ok(child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken)
+        guards.push(condition(parent.left, aliases))
+      } else {
+        assert.ok(ts.isJsxElement(parent) || ts.isJsxFragment(parent) || ts.isJsxExpression(parent) || ts.isParenthesizedExpression(parent),
+          'Unsupported JSX branch ' + ts.SyntaxKind[parent.kind])
+      }
+    }
+  }
+  if (!branches) return '(not (or ' + locks.join(' ') + '))'
+  throw new Error('Missing JSX return')
+}
+
 function enabled(tag, gate, aliases) {
   const locks = []
-  function lock(element) {
-    assert.ok(!element.attributes.properties.some(ts.isJsxSpreadAttribute))
-    const expr = condition(prop(element, 'disabled'), aliases)
-    locks.push(element.tagName.text === 'WriteButton' ? gate.replace(/\bdisabled\b/g, expr) : expr)
-  }
   if (tag.tagName.text === 'WriteButton') imported(aliases.tree, 'WriteButton', 'components/shared/AccessControls')
   if (tag.tagName.text === 'Button') imported(aliases.tree, 'Button', 'components/ui/button')
   assert.equal(prop(tag, 'asChild'), undefined)
-  lock(tag)
+  locks.push(lockOf(tag, gate, aliases))
   for (let parent = tag.parent; parent; parent = parent.parent) {
     if (!ts.isJsxElement(parent)) continue
     const element = parent.openingElement
     assert.notEqual(element.tagName.text, 'legend', 'fieldset exception needs a separate model')
-    if (element.tagName.text === 'fieldset') lock(element)
+    if (element.tagName.text === 'fieldset') locks.push(lockOf(element, gate, aliases))
   }
   return '(not (or ' + locks.join(' ') + '))'
+}
+
+function tagAvailability(tag, gate, aliases, fn, branches) {
+  if (tag.tagName.text === 'WriteButton') imported(aliases.tree, 'WriteButton', 'components/shared/AccessControls')
+  if (tag.tagName.text === 'Button') imported(aliases.tree, 'Button', 'components/ui/button')
+  assert.equal(prop(tag, 'asChild'), undefined)
+  return availableAt(tag, gate, aliases, fn, branches, [lockOf(tag, gate, aliases)])
 }
 
 // Follow callers that can defeat the child gate by passing stale admission,
@@ -516,7 +601,7 @@ function callerClaims(read, claim, gate) {
   assert.ok(ts.isCallExpression(impact.whenTrue) && impact.whenTrue.expression.text === 'assignmentImpactFor')
   assert.equal(path(only(impact.whenTrue.arguments, 'assignment preview')), 'assignmentPreview')
   claim('matching assignment impact', condition(impact.condition, {}),
-    '(and assignmentPreview assignmentPreview_draftEtag__equals__etag assignmentPreviewSelectionKey__equals__assignmentPreviewKey)')
+    '(and (not needsEngine) assignmentPreview assignmentPreview_draftEtag__equals__etag assignmentPreviewSelectionKey__equals__assignmentPreviewKey)')
   step('groups', 'AdvancedMeasurementGroupsStep')
 }
 
@@ -551,11 +636,8 @@ export function domClaims() {
       for (const key of expand) aliases.expanded.set(key, condition(local(fn.body, key), aliases))
       const tags = actions(fn, action)
       assert.equal(tags.length, count, name)
-      const terms = tags.map(tag => {
-        const available = enabled(tag, gate, aliases)
-        return branches ? '(and ' + rendered(tag, aliases, fn) + ' ' + available + ')' : available
-      })
-      if (branches) claim(name, '(or ' + terms.join(' ') + ')', allowed)
+      const terms = tags.map(tag => tagAvailability(tag, gate, aliases, fn, branches))
+      if (branches) claim(name, terms.length === 1 ? terms[0] : '(or ' + terms.join(' ') + ')', allowed)
       else terms.forEach((term, i) => claim(name + '#' + i, term, allowed))
     }
     const project = 'components/project/'
@@ -581,8 +663,9 @@ export function domClaims() {
     check(track, 'TopicGroupHeading', 'submit:submitRename', '(and draft__trim (not saving))')
     check(track, 'TopicGroupHeading', 'confirmDelete', '(not saving)')
     check(track, 'FindQueriesSection', 'startMutation_mutate', '(and canWrite (not (or isEmbed__called startMutation_isPending)))', { branches: true })
+    // One Edit and one Remove button per tracked query row.
     for (const action of ['openEdit', 'openRemoval']) {
-      check(track, 'TrackedQueriesWorkspace', action, '(and canWrite (not isCommitting))', { count: 2 })
+      check(track, 'TrackedQueriesWorkspace', action, '(and canWrite (not isCommitting))')
     }
     check(track, 'TrackedQueriesWorkspace', 'openAdd', '(and canWrite (not isCommitting))')
     check(track, 'ComposerActions', 'onReview', '(and canWrite canReview)')
@@ -597,14 +680,14 @@ export function domClaims() {
     check('pages/SetupPage', 'ReadySetupPage', 'handleSaveCompetitors', '(not competitorsSaving)')
     check('pages/SetupPage', 'ReadySetupPage', 'resetDraft',
       '(and (or (not resumeProjectName) resumeQueriesQuery_isSuccess) (not (or projectSaving queries_saving competitorsSaving runSaving)))')
-    check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_generate', '(and queries_selectedProvider (not queries_generating))')
-    check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_save', '(not (or queries_saving count__zero))')
+    check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_generate', '(and queries_selectedProvider (not (or queries_generating queries_saving)))')
+    check(setup + 'SetupQueriesForm', 'SetupQueriesForm', 'queries_save', '(not (or queries_saving queries_generating count__zero queries_conflictingQueries))')
     check(setup + 'AiEnginesSection', 'AiEnginesSection', 'connectionTests_test',
       '(and providerReadiness__true connectionNames_length__positive (not (or engines_providerFormVisible connectionTests_testing)))', { branches: true })
     check('pages/RunsPage', 'RunAllConfirmation', 'onConfirm', '(and canWrite (not pending))')
     check('pages/ProjectPage', 'ProjectSweepConfirmation', 'onConfirm',
       '(and canWrite preview__opt__canStart__true (not (or disabled previewPending previewFailed)))')
-    check('pages/ProjectPage', 'ProjectPageContent', 'handleAddQueries', '(and canWrite newQueryText__trim (not querySaving))')
+    check('pages/ProjectPage', 'ProjectPageContent', 'handleAddQueries', '(and canWrite queriesToAdd_length (not querySaving))')
     check('pages/ProjectPage', 'SearchConsoleSection', 'handleRefresh', '(and canWrite refreshState__string_idle (not loading))')
     check(project + 'ScheduleSection', 'ScheduleEditor', 'handleSave',
       '(and timingComplete preview_isSuccess preview_data_nextRunAt (not (or preview_isFetching scheduleChangedElsewhere schedulesQuery_isError schedulesQuery_isFetching saving)))',
@@ -679,9 +762,10 @@ export function domClaims() {
       check('components/server-traffic/AccessLogImportForm', 'AccessLogImportForm', action,
         action === 'upload_start' ? '(and hasQueued ' + unlocked + ')' : unlocked, { expand: ['locked'] })
     }
+    // The scan button and its confirmation both need a chosen scope.
     check(project + 'SiteHealthSection', 'SiteHealthSection', 'startScan',
-      '(and canWrite (not (or runMutation_isPending exactProgressActive exactProgressPending activeRunWithoutPublishedMap conflictingActiveAudit)))',
-      { expand: ['scanBusy'] })
+      '(and canWrite scanScope (not (or runMutation_isPending exactProgressActive exactProgressPending activeRunWithoutPublishedMap conflictingActiveAudit)))',
+      { count: 2, expand: ['scanBusy'] })
     check(project + 'TechnicalAeoSection', 'TechnicalAeoSection', 'startAudit',
       '(and canWrite (not (or runMutation_isPending trackedAudit activeAudit)))', { count: 2, expand: ['auditBusy'] })
     check(project + 'SentimentSection', 'SentimentSettingsEditor', 'submit_mutate',
@@ -726,30 +810,31 @@ export function domClaims() {
     check(project + 'GscSection', 'GscWorkspace', 'handleInspect',
       '(and inspectionUrl__trim gscConn__opt__propertyId (not inspecting))')
     check(project + 'GscSection', 'GscWorkspace', 'handleSaveProperty',
-      '(and selectedProperty properties__some_siteUrl_equals__selectedProperty (not (or propertiesLoading savingProperty)))', { expand: ['canSaveProperty'] })
+      '(and canQueryGoogle selectedProperty properties__some_siteUrl_equals__selectedProperty (not (or propertiesLoading savingProperty)))', { expand: ['canSaveProperty'] })
     check(project + 'GscSection', 'GscWorkspace', 'handleSync', '(and gscConn_propertyId (not triggerGscSyncMutation_isPending))')
-    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(not requestingIndexing)', { count: 2 })
-    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexingAllUnindexed', '(not requestingIndexing)')
-    check(project + 'ActivitySection', 'Ga4ConnectForm', 'handleConnect', '(and propertyId__trim keyJson (not connecting))')
+    check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(not requestingIndexing)', { count: 3 })
+    check(project + 'ActivitySection', 'Ga4ServiceAccountForm', 'handleConnect', '(and validPropertyId keyJson (not connecting))')
     check(project + 'SeoDataSection', 'SeoProfileWorkspace', 'refresh',
-      '(and overview_data context_available connection (not (or busy active)))')
+      '(and canRun (not (or busy active sourceIssue)) (or (and (not selectedRunId) overview_data) review))',
+      { branches: true, count: 2 })
     check(project + 'BacklinksSection', 'BacklinksSection', 'handleExtract',
       '(and activeRun__null (not extracting))', { count: 3 })
     check('pages/BacklinksPage', 'BacklinksPage', 'handleSync',
-      '(and status__opt__duckdbInstalled (or releaseInput__trim latestAvailable) (not syncing))')
+      '(and status__opt__duckdbInstalled (or releaseInput__trim latestAvailable) (not (or loading syncing)))')
     check(project + 'NotificationsSection', 'NotificationsSection', 'handleAdd',
       '(and webhookUrl__trim (not (or saving selectedEvents_length__zero)))')
-    check(project + 'ProjectEngineSettingsSection', 'ProjectEngineSettingsSection', 'save',
+    check(project + 'ProjectEngineSettingsSection', 'ProjectEngineEditor', 'save',
       '(and (not saving) (or automatic (not selected_length__zero)))')
     check(project + 'ProjectSettingsSection', 'ProjectSettingsSection', 'handleSave',
       '(and displayName__trim canonicalDomain__trim hasChanges (not saving))')
     check('components/shared/OpenRouterModelPicker', 'OpenRouterModelPicker', 'addManual',
       '(and manual__trim (not (or disabled submitting)))', { expand: ['busy'] })
     check('components/shared/OpenRouterModelPicker', 'OpenRouterModelPicker', 'submit',
-      '(not (or candidates_length__zero disabled submitting))', { expand: ['busy'] })
+      '(and (or inline open) (not (or disabled submitting)) (ite editor (and changed (or editor_canClear draft_length)) (not candidates_length__zero)))',
+      { branches: true, count: 2, expand: ['busy'] })
     check(providers, 'ProviderConnectionEditor', 'connectionTest_test',
       '(and connection_configured (not (or saving dirty connectionTest_testing)))', { branches: true })
-    check(providers, 'ProviderConnectionEditor', 'submit:save', '(and dirty (not saving))')
+    check(providers, 'ProviderConnectionEditor', 'submit:save', '(and dirty (not (or saving connectionTest_testing)))')
     check(providers, 'NewProviderConfigForm', 'handleSave',
       '(and (not saving) (or (and providerName__toLowerCase__string_local baseUrl__trim_length__positive) (and (not providerName__toLowerCase__string_local) apiKey__trim_length__positive)))',
       { expand: ['isLocal', 'canSave'] })
@@ -765,7 +850,7 @@ export function domClaims() {
       ['inheritEndpoint', '(and capabilities_resetBaseUrl (or capabilities_baseUrl connection_baseUrl))'],
       ['baseUrl', '(and capabilities_baseUrl (not inheritEndpoint))'],
       ['inheritModel', 'capabilities_model'],
-      ['model', '(and capabilities_model (not inheritModel))'],
+      ['model', '(and capabilities_model (or heading (not inheritModel)))'],
     ]) {
       check(providers, 'ProviderConnectionEditor', 'input:' + input, '(and ' + editable + ' ' + supported + ')',
         { branches: true, expand: ['batchPending'] })
