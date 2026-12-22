@@ -64,14 +64,18 @@ export async function proveEquivalences(dafny, claims, cwd) {
   })
   assert.ok(problems.length, 'Missing equivalence checks')
   async function solve({ name, file }) {
-    const output = (await promisify(execFile)(z3, ['-smt2', file], { cwd, timeout: DEADLINE_MINUTES * 60_000 }).then(
-      ({ stdout, stderr }) => `${stderr} ${stdout}`,
-      ({ stdout, stderr, killed, signal, code }) =>
-        `${stderr} ${stdout} ${killed ? `${DEADLINE_MINUTES}-minute limit reached` : `exit ${signal ?? code}`}`,
-    )).replace(/\s+/g, ' ').trim()
+    let output
+    try {
+      const { stdout, stderr } = await promisify(execFile)(z3, ['-smt2', file], { cwd, timeout: DEADLINE_MINUTES * 60_000 })
+      output = `${stderr} ${stdout}`
+    } catch ({ stdout = '', stderr = '', killed, signal, code }) {
+      // Also a solver that cannot start, for example without memory, so the others always finish first.
+      output = `${stderr} ${stdout} ${killed ? `${DEADLINE_MINUTES}-minute limit reached` : `exit ${signal ?? code}`}`
+    }
+    output = output.replace(/\s+/g, ' ').trim()
     const [, answer, reason, work] = /^(.*) \(:reason-unknown "(.*)"\) \(:rlimit (\d+)\)$/.exec(output) ?? [undefined, output]
-    if (answer === 'unsat' && work) return undefined
-    if (/^sat\b/.test(answer)) return `Failed to prove ${name}: ${answer}`
+    if (answer === 'unsat' && reason === '') return undefined
+    if (work && /(?:^| )sat\b/.test(answer)) return `Failed to prove ${name}: ${answer}`
     // At its limit Z3 gives different reasons, such as "canceled". Its count of the work is exact.
     return `Z3 could not decide ${name} (${Number(work) >= WORK_LIMIT ? 'resource limit reached' : reason || answer || 'no answer'}). ${UNDECIDED}`
   }
