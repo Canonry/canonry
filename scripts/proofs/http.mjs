@@ -165,6 +165,18 @@ export const httpRules = [
     '(outcome === "disabled") === (stored && syncsThis && !enabled)',
     '(outcome === "invalid") === (stored && syncsThis && enabled && !runs)',
   ]),
+  route('answerability.ts', 'staleByAge(runs, enabled, ageDays, limitDays)', [
+    // Only a schedule that runs stops the age from counting: one that is on but cannot run is reported, never trusted.
+    '(outcome === "current") === (runs || limitDays === null || ageDays <= limitDays)',
+    '(outcome === "cannot-run") === (!runs && enabled && limitDays !== null && ageDays > limitDays)',
+    '(outcome === "unscheduled") === (!runs && !enabled && limitDays !== null && ageDays > limitDays)',
+  ]),
+  route('doctor/checks/schedules.ts', 'stopOffer(rows, unknownZones)', [
+    // A row in an unknown timezone cannot be paused, so a pause is offered only while some other row can be.
+    '(outcome === "pause") === (unknownZones === 0)',
+    '(outcome === "remove") === (unknownZones !== 0 && unknownZones === rows)',
+    '(outcome === "either") === (unknownZones !== 0 && unknownZones !== rows)',
+  ]),
   route('content.ts', 'winnabilityClassRank(winnabilityClass)', [
     'winnabilityClass !== "ownable" ? outcome === 1 : outcome === 0',
   ], { strings: ['WinnabilityClass'], output: 'number' }),

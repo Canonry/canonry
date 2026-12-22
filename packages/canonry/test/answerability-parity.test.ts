@@ -95,6 +95,7 @@ describe('answerability guidance names only real MCP tools', () => {
       const steps = ANSWERABILITY_NEXT_STEPS[signal]
       texts.push(steps.setUp('example'), steps.refresh('example'))
       if ('refreshImported' in steps) texts.push(steps.refreshImported('example'))
+      if ('repairSchedule' in steps) texts.push(steps.repairSchedule())
     }
     const tools = texts.flatMap(named)
     expect(tools.length).toBeGreaterThan(40)
