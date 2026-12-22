@@ -274,7 +274,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
     setUp: (project: string) => `Connect Tag Manager on the project's Conversions page, then select a container (\`canonry gtm select ${shellQuote(project)} --account <account-id> --container <container-id>\`).`,
     refresh: () => `Sync Tag Manager (canonry_gtm_sync, ${APPROVAL}).`,
   },
-} as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string; refreshImported?: (project: string) => string }>
+} as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string; refreshImported?: (project: string) => string; repairSchedule?: () => string }>
 
 // ---------------------------------------------------------------------------
 // Small helpers
