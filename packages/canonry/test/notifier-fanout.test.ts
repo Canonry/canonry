@@ -31,6 +31,7 @@ const MICHIGAN: LocationContext = { label: 'michigan', city: 'Detroit', region: 
 /**
  * `Planned` runs carry a measurement manifest but no measurement plan version:
  * they take the project-level comparison with the incomplete-manifest gate.
+ * As in every plan run, only the answers say which location was asked from.
  * Sweeps of a schema v2 plan are covered in notifier-advanced.test.ts.
  */
 const MODES = ['Simple', 'Planned'] as const
@@ -39,11 +40,16 @@ const MODES = ['Simple', 'Planned'] as const
 interface StoredMention { answerText?: string | null; answerMentioned?: boolean | null; mentionIdentity?: MentionIdentity | null }
 /** Answers that never wrote the project's name, so every older harness case compares two equal mentions. */
 const NO_MENTION: StoredMention = { answerMentioned: false }
+/** How an answer is saved when its engine ignored the location its run asked from. OpenRouter always does. */
+const IGNORED = { location: null, supportedContext: { status: 'ignored' as const } }
+const IGNORES_LOCATION = 'openrouter:acme/scout-1'
 
 function notificationHarness(
   planned: boolean, locations: LocationContext[] = [LOCATION],
   events: WebhookPayload['event'][] = ['citation.gained', 'citation.lost'],
   tracked = [{ queryId: 'roof-query', query: 'roof coating' }],
+  /** Every seeded run holds the same answer from each of these engines. */
+  engines = ['gemini'],
 ) {
   const db = createSchemaFixture()
   const projectId = 'probe-notifications'
@@ -64,13 +70,13 @@ function notificationHarness(
   function snapshot(
     runId: string, createdAt: string, citationState: CitationState,
     context: LocationContext = LOCATION, provider = 'gemini',
-    executionId: string | null = planned ? 'roof-execution' : null,
+    executionId: string | null = planned ? `roof-${provider}-execution` : null,
     mention: StoredMention = NO_MENTION,
   ) {
     db.insert(querySnapshots).values({
       id: `${runId}${provider === 'gemini' ? '' : `-${provider}`}-snapshot`,
       runId, queryId: 'roof-query', queryText: 'roof coating', provider,
-      location: context.label, citationState,
+      ...(provider === IGNORES_LOCATION ? IGNORED : { location: context.label }), citationState,
       answerText: mention.answerText ?? null, answerMentioned: mention.answerMentioned ?? null,
       mentionIdentity: mention.mentionIdentity ?? null,
       citedDomains: citationState === CitationStates.cited ? ['coatings.example'] : [],
@@ -85,16 +91,17 @@ function notificationHarness(
     slot: { context?: LocationContext; provider?: string; mention?: StoredMention } = {},
   ) {
     const context = slot.context ?? LOCATION
-    const provider = slot.provider ?? 'gemini'
+    const providers = slot.provider ? [slot.provider] : engines
     db.insert(runs).values({
       id, projectId, kind: RunKinds['answer-visibility'], trigger, status,
-      location: context.label, createdAt, finishedAt,
+      location: planned ? null : context.label, createdAt, finishedAt,
       measurementManifest: planned ? {
         schemaVersion: 1,
-        expectedSlots: [{ executionId: 'roof-execution', queryText: 'roof coating', provider, context }],
+        expectedSlots: providers.map(provider => ({ executionId: `roof-${provider}-execution`, queryText: 'roof coating', provider, context })),
       } : null,
     }).run()
-    if (status === RunStatuses.completed) snapshot(id, createdAt, citationState, context, provider, undefined, slot.mention)
+    if (status !== RunStatuses.completed) return
+    for (const provider of providers) snapshot(id, createdAt, citationState, context, provider, undefined, slot.mention)
   }
 
   async function complete(runId = 'current', origin?: 'fill') {
@@ -102,10 +109,10 @@ function notificationHarness(
   }
 
   function assertDelivered(expected: WebhookPayload[]) {
-    // SQLite may return different queries in any order. Keep event order,
-    // multiplicity and every field of every delivered transition exact.
+    // SQLite may return different queries and engines in any order. Keep event
+    // order, multiplicity and every field of every delivered transition exact.
     const byQuery = (payload: WebhookPayload) => ({
-      ...payload, transitions: [...payload.transitions].sort((a, b) => a.query.localeCompare(b.query)),
+      ...payload, transitions: [...payload.transitions].sort((a, b) => a.query.localeCompare(b.query) || a.provider.localeCompare(b.provider)),
     })
     expect(vi.mocked(deliverWebhook).mock.calls.map(([, body]) => byQuery(body as WebhookPayload))).toEqual(expected.map(byQuery))
     expect(db.select().from(auditLog).all().map(row => ({
@@ -152,7 +159,11 @@ it.each(WINNER_CASES.flatMap((row, index) => [
   { ...row, mode: 'Planned', order: index === 0 ? 'loser first' : 'winner first' },
 ]))(
   '$mode delivers one combined fanout loss: $policy, $order', async ({ mode, order, flFinish, miFinish, winner, loser, winnerFinish }) => {
-    const { db, projectId, seed, complete, assertDelivered } = notificationHarness(mode === 'Planned', [LOCATION, MICHIGAN])
+    // The second engine ignores its location and moves as the first does: it
+    // lost Michigan's citation too, and nothing in Florida.
+    const { db, projectId, seed, complete, assertDelivered } = notificationHarness(
+      mode === 'Planned', [LOCATION, MICHIGAN], undefined, undefined, ['gemini', IGNORES_LOCATION],
+    )
     seed('previous-fl', PREVIOUS_AT, CitationStates['not-cited'])
     seed('previous-mi', PREVIOUS_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, PREVIOUS_AT, { context: MICHIGAN })
     seed('current-fl', CURRENT_AT, CitationStates['not-cited'], RunTriggers.manual, RunStatuses.completed, flFinish)
@@ -163,6 +174,7 @@ it.each(WINNER_CASES.flatMap((row, index) => [
     }).run()
     const expected = expectedPayload('citation.lost', { id: winner, status: 'completed', finishedAt: winnerFinish }, [
       { query: 'roof coating', provider: 'gemini', location: 'michigan', from: 'cited', to: 'not-cited' },
+      { query: 'roof coating', provider: IGNORES_LOCATION, location: null, from: 'cited', to: 'not-cited' },
     ])
     await complete(order === 'winner first' ? winner : loser)
     assertDelivered(order === 'winner first' ? [expected] : [])
@@ -176,7 +188,11 @@ it.each([
   { mode: 'Planned', status: RunStatuses.running },
 ])(
   '$mode waits for a $status fanout sibling before delivering its eligible loss', async ({ mode, status }) => {
-    const { db, seed, snapshot, complete, assertDelivered } = notificationHarness(mode === 'Planned', [LOCATION, MICHIGAN])
+    // Michigan stays cited, which never hides Florida's loss, also for the
+    // engine that ignores its location.
+    const { db, seed, snapshot, complete, assertDelivered } = notificationHarness(
+      mode === 'Planned', [LOCATION, MICHIGAN], undefined, undefined, ['gemini', IGNORES_LOCATION],
+    )
     seed('previous-fl', PREVIOUS_AT, CitationStates.cited)
     seed('previous-mi', PREVIOUS_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, PREVIOUS_AT, { context: MICHIGAN })
     seed('current-fl', CURRENT_AT, CitationStates['not-cited'], RunTriggers.manual, RunStatuses.completed, CURRENT_FINISHED_AT)
@@ -185,26 +201,30 @@ it.each([
     assertDelivered([])
     db.update(runs).set({ status: RunStatuses.completed, finishedAt: '2026-10-03T00:00:03.000Z' }).where(eq(runs.id, 'current-mi')).run()
     snapshot('current-mi', CURRENT_AT, CitationStates.cited, MICHIGAN)
+    snapshot('current-mi', CURRENT_AT, CitationStates.cited, MICHIGAN, IGNORES_LOCATION)
     await complete('current-mi')
     assertDelivered([expectedPayload('citation.lost', { id: 'current-mi', status: 'completed', finishedAt: '2026-10-03T00:00:03.000Z' }, [
       { query: 'roof coating', provider: 'gemini', location: 'florida', from: 'cited', to: 'not-cited' },
+      { query: 'roof coating', provider: IGNORES_LOCATION, location: null, from: 'cited', to: 'not-cited' },
     ])])
   },
 )
 
-it.each(MODES)('%s emits no citation event without a prior group, then uses the stored prior group', async mode => {
+it.each(MODES)('%s emits no citation event without a prior answer from that location, then uses the stored prior group', async mode => {
   const { seed, complete, assertDelivered } = notificationHarness(mode === 'Planned', [LOCATION, MICHIGAN])
   seed('current-fl', CURRENT_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, CURRENT_FINISHED_AT)
   seed('current-mi', CURRENT_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, CURRENT_FINISHED_AT, { context: MICHIGAN })
   await complete('current-mi')
   assertDelivered([])
+  const gained = (...locations: string[]) => expectedPayload('citation.gained', { id: 'current-mi', status: 'completed', finishedAt: CURRENT_FINISHED_AT },
+    locations.map(location => ({ query: 'roof coating', provider: 'gemini', location, from: 'not-cited', to: 'cited' })))
+  // Michigan was not asked before, so its first answer gains nothing.
   seed('previous-fl', PREVIOUS_AT, CitationStates['not-cited'])
+  await complete('current-mi')
+  assertDelivered([gained('florida')])
   seed('previous-mi', PREVIOUS_AT, CitationStates['not-cited'], RunTriggers.manual, RunStatuses.completed, PREVIOUS_AT, { context: MICHIGAN })
   await complete('current-mi')
-  assertDelivered([expectedPayload('citation.gained', { id: 'current-mi', status: 'completed', finishedAt: CURRENT_FINISHED_AT }, [
-    { query: 'roof coating', provider: 'gemini', location: 'florida', from: 'not-cited', to: 'cited' },
-    { query: 'roof coating', provider: 'gemini', location: 'michigan', from: 'not-cited', to: 'cited' },
-  ])])
+  assertDelivered([gained('florida'), gained('florida', 'michigan')])
 })
 
 it('holds a correctly bound missing-slot loss until stored fill, without sending run.completed twice', async () => {
@@ -319,7 +339,7 @@ it.each(MODES)('%s reports no transition into or out of a citation that was not 
   if (mode === 'Planned') {
     for (const runId of ['previous', 'current']) {
       db.update(runs).set({ measurementManifest: { schemaVersion: 1, expectedSlots: [
-        { executionId: 'roof-execution', queryText: 'roof coating', provider: 'gemini', context: LOCATION },
+        { executionId: 'roof-gemini-execution', queryText: 'roof coating', provider: 'gemini', context: LOCATION },
         { executionId: 'roof-local-execution', queryText: 'roof coating', provider: 'local', context: LOCATION },
       ] } }).where(eq(runs.id, runId)).run()
     }
@@ -376,7 +396,7 @@ it.each(MODES)('%s delivers exactly the lost and gained mentions across two swee
   for (const [id, createdAt, finishedAt] of [['previous', PREVIOUS_AT, PREVIOUS_AT], ['current', CURRENT_AT, CURRENT_FINISHED_AT]] as const) {
     db.insert(runs).values({
       id, projectId, kind: RunKinds['answer-visibility'], trigger: RunTriggers.manual, status: RunStatuses.completed,
-      location: LOCATION.label, createdAt, finishedAt,
+      location: planned ? null : LOCATION.label, createdAt, finishedAt,
       measurementManifest: planned ? { schemaVersion: 1, expectedSlots } : null,
     }).run()
     db.insert(querySnapshots).values(answers.map(row => ({
@@ -408,23 +428,32 @@ it.each(MODES)('%s reports a lost citation and a gained mention on one answer as
 })
 
 // Merging two spellings of a query moves both spellings' answers onto the
-// kept one, so the sweep before the merge holds two answers for one key. It
-// was cited, and mentioned, if either answer was; the order the two rows are
-// stored in never decides an alert.
+// kept one, so a sweep that asked both holds two answers for one key, here one
+// that used the location and one that ignored it. It was cited, and mentioned,
+// if either answer was, and an answer that was never measured or checked says
+// neither; the order the two rows are stored in never decides an alert.
 it.each([
-  { name: 'cited and named again: no change', citationState: CitationStates.cited, answerText: NAMES_BRAND, lost: false },
-  { name: 'neither now: both lost', citationState: CitationStates['not-cited'], answerText: NAMES_OTHER, lost: true },
-].flatMap(row => ['a', 'z'].map(order => ({ ...row, order }))))('reads a sweep that answered two merged spellings as one answer per engine: $name ($order)', async ({ citationState, answerText, lost, order }) => {
+  { name: 'cited and named again: no change', citationState: CitationStates.cited, answerText: NAMES_BRAND, mergedNow: {}, lost: false },
+  { name: 'neither now: both lost', citationState: CitationStates['not-cited'], answerText: NAMES_OTHER, mergedNow: { citationState: CitationStates['not-measured'], answerText: null }, lost: true },
+].flatMap(row => ['a', 'z'].map(order => ({ ...row, order }))))('reads a sweep that answered two merged spellings as one answer per engine: $name ($order)', async ({ citationState, answerText, mergedNow, lost, order }) => {
   const { db, seed, complete, assertDelivered } = notificationHarness(false, [LOCATION], ALL_RUN_EVENTS)
-  // The kept spelling was cited and named the brand; the merged one was
-  // neither. Its id sorts before or after the kept answer's, so either is read last.
+  // The kept spelling was cited and named the brand; the merged one never is
+  // or does. Its id sorts before or after the kept answer's, so either is read last.
   seed('previous', PREVIOUS_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, PREVIOUS_AT, { mention: { answerText: NAMES_BRAND } })
-  db.insert(querySnapshots).values({
-    id: `previous-${order}-merged-snapshot`, runId: 'previous', queryId: 'roof-query', queryText: 'Roof coating', provider: 'gemini',
-    location: LOCATION.label, citationState: CitationStates['not-cited'], answerText: NAMES_OTHER, citedDomains: [],
-    requestedContext: LOCATION, createdAt: PREVIOUS_AT,
-  }).run()
   seed('current', CURRENT_AT, citationState, RunTriggers.manual, RunStatuses.completed, CURRENT_FINISHED_AT, { mention: { answerText } })
+  db.update(querySnapshots).set(IGNORED).where(eq(querySnapshots.runId, 'previous')).run()
+  const merged = (runId: string, createdAt: string) => ({
+    id: `${runId}-${order}-merged-snapshot`, runId, queryId: 'roof-query', queryText: 'Roof coating', provider: 'gemini',
+    location: LOCATION.label, citationState: CitationStates['not-cited'], answerText: NAMES_OTHER, citedDomains: [],
+    requestedContext: LOCATION, createdAt,
+  })
+  // A deleted query's answers name no tracked query, so its loss is never sent.
+  const deleted = { queryId: null, queryText: 'roof paint' }
+  db.insert(querySnapshots).values([
+    merged('previous', PREVIOUS_AT), { ...merged('current', CURRENT_AT), ...IGNORED, ...mergedNow },
+    { ...merged('previous', PREVIOUS_AT), ...deleted, id: 'previous-deleted', citationState: CitationStates.cited, answerText: NAMES_BRAND },
+    { ...merged('current', CURRENT_AT), ...deleted, id: 'current-deleted' },
+  ]).run()
   await complete()
   const lostCitation = [{ query: 'roof coating', provider: 'gemini', location: 'florida', from: 'cited', to: 'not-cited' }]
   assertDelivered(lost

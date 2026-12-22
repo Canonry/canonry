@@ -1166,8 +1166,8 @@ export { webhookOutcomeTarget, webhookResponseReason, webhookTargetRefusalReason
 export { auditFromRequest, notProbeRun, writeAuditLog } from './helpers.js'
 // A spot check (a list of queries, or a slice of a plan) is never a whole sweep.
 export { isScopedRun, notScopedRun } from './run-scope.js'
-// The read-time mention of stored answers, null when never checked; the notifier compares two.
-export { snapshotMentionObserver } from './helpers.js'
+// The read-time mention of stored answers, null when never checked, and the place each counts at; the notifier compares two.
+export { answerPlace, snapshotMentionObserver } from './helpers.js'
 // Per-Property mention and citation changes of one Advanced sweep, read through the overview's rule.
 export { readAdvancedSignalTransitions, type AdvancedSignalTransition, type AdvancedSignalTransitions } from './advanced-signal-changes.js'
 // The class of each tracked query, as query lists report it.

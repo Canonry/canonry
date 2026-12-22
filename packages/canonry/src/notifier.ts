@@ -1,6 +1,6 @@
 import { deliverReviewEvent, drainReviewDeliveries, dueReviewDeliveryProjects, reviewEventId } from './review-webhook-delivery.js'
 import { eq, desc, and, inArray, or, isNull } from 'drizzle-orm'
-import { deliverWebhook, webhookUserAgent, isScopedRun, measurementRunCompleteness, notProbeRun, notScopedRun, readAdvancedSignalTransitions, SentimentService, readQueryClasses, redactNotificationUrl, resolveDestination, resolveWebhookTarget, snapshotMentionObserver, toAlertView, webhookOutcomeTarget, webhookResponseReason, webhookTargetRefusalReason } from '@canonry/canonry-api-routes'
+import { answerPlace, deliverWebhook, webhookUserAgent, isScopedRun, measurementRunCompleteness, notProbeRun, notScopedRun, readAdvancedSignalTransitions, SentimentService, readQueryClasses, redactNotificationUrl, resolveDestination, resolveWebhookTarget, snapshotMentionObserver, toAlertView, webhookOutcomeTarget, webhookResponseReason, webhookTargetRefusalReason } from '@canonry/canonry-api-routes'
 import type { AdvancedSignalTransition, AdvancedSignalTransitions, SentimentInstallState } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { auditLog, doctorHealthState, siteLivenessState, gbpLocations, gbpReviewRatings, gbpReviews, groupRunsByCreatedAt, insightNotifyState, notifications, projects, queries, querySnapshots, readNegativeReviewMaxStars, runs } from '@canonry/canonry-db'
@@ -1342,10 +1342,10 @@ export class Notifier {
     //            notifier invocations compute the same winner — only one
     //            actually fires the webhook.
     //
-    // The transition key is `(queryId, provider, location)` so a regression
-    // in florida doesn't get masked by an unchanged michigan reading. The
-    // webhook payload carries an optional `location` field on each transition
-    // for the same reason.
+    // The transition key is `(queryId, provider, place)` so a regression in
+    // florida doesn't get masked by an unchanged michigan reading. The webhook
+    // payload carries the location each answer used, null when its engine
+    // ignored the one it was given.
     //
     // Limitation: cross-process deployments (multiple canonry servers behind
     // a load balancer) would each compute "I'm the winner" — exactly-once
@@ -1454,15 +1454,13 @@ export class Notifier {
 
     if (currentGroup.length === 0 || previousGroup.length === 0) return none
 
-    const currentRunIds = currentGroup.map(r => r.id)
-    const previousRunIds = previousGroup.map(r => r.id)
-
-    const currentSnapshots = this.db
+    const answersOf = (group: typeof recentRuns) => this.db
       .select({
         queryId: querySnapshots.queryId,
         query: queries.query,
         provider: querySnapshots.provider,
         location: querySnapshots.location,
+        place: answerPlace,
         citationState: querySnapshots.citationState,
         retrievalStatus: querySnapshots.retrievalStatus,
         answerText: querySnapshots.answerText,
@@ -1470,33 +1468,12 @@ export class Notifier {
         mentionIdentity: querySnapshots.mentionIdentity,
       })
       .from(querySnapshots)
+      .innerJoin(runs, eq(querySnapshots.runId, runs.id))
       .leftJoin(queries, eq(querySnapshots.queryId, queries.id))
-      .where(inArray(querySnapshots.runId, currentRunIds))
+      .where(inArray(querySnapshots.runId, group.map(r => r.id)))
       .all()
+    type Answer = ReturnType<typeof answersOf>[number]
 
-    const previousSnapshots = this.db
-      .select({
-        queryId: querySnapshots.queryId,
-        provider: querySnapshots.provider,
-        location: querySnapshots.location,
-        citationState: querySnapshots.citationState,
-        retrievalStatus: querySnapshots.retrievalStatus,
-        answerText: querySnapshots.answerText,
-        answerMentioned: querySnapshots.answerMentioned,
-        mentionIdentity: querySnapshots.mentionIdentity,
-      })
-      .from(querySnapshots)
-      .where(inArray(querySnapshots.runId, previousRunIds))
-      .all()
-
-    // Key by (queryId, provider, location) so a florida regression is not
-    // masked by an unchanged michigan reading (or vice versa) when both
-    // locations are present in the current+previous groups.
-    //
-    // Orphan snapshots (queryId NULL, post-v58: tracked query was deleted)
-    // are skipped — they all collide under a null key and a transition on
-    // a no-longer-tracked query isn't useful to notify on.
-    //
     // States are read through `readCitationState`, and an answer whose
     // citation was not measured (the engine returns no sources) has no state
     // to move from or to. Comparing raw rows would turn the first sweep after
@@ -1506,52 +1483,68 @@ export class Notifier {
     // (`snapshotMentionObserver`: recomputed from the answer text under the
     // project's current brand names, a `wrong-subject` verdict not counted).
     // An answer whose mention was never checked has no state either.
-    const citationState = (s: typeof previousSnapshots[number]): CitationState | null => {
+    const citationState = (s: Answer): CitationState | null => {
       const state = readCitationState(s)
       return isCitationStateMeasured(state) ? state : null
     }
     const observeMention = snapshotMentionObserver(project)
-    const mentionState = (s: typeof previousSnapshots[number]): MentionState | null => {
+    const mentionState = (s: Answer): MentionState | null => {
       const mentioned = observeMention(s)
       return mentioned === null ? null : mentioned ? MentionStates.mentioned : MentionStates['not-mentioned']
     }
 
+    // Key by (queryId, provider, place) so a florida regression is not
+    // masked by an unchanged michigan reading (or vice versa) when both
+    // locations are present in the current+previous groups. An answer whose
+    // engine ignored its location counts where it was asked from: keyed
+    // without a place, florida's and michigan's would be compared.
+    //
+    // Orphan snapshots (queryId NULL, post-v58: tracked query was deleted)
+    // are skipped — they all collide under a null key and a transition on
+    // a no-longer-tracked query isn't useful to notify on.
+    //
     // Merging two spellings of a query moves both spellings' answers onto the
-    // kept one, so a sweep from before the merge can hold two answers for one
-    // key. It was cited, and mentioned, there if either answer was, as the
-    // timeline reads it; the order the rows are stored in never decides.
-    const prevCitation = new Map<string, CitationState>()
-    const prevMention = new Map<string, MentionState>()
-    for (const s of previousSnapshots) {
-      if (s.queryId == null) continue
-      const key = `${s.queryId}:${s.provider}:${s.location ?? ''}`
-      const cited = citationState(s)
-      if (cited !== null && prevCitation.get(key) !== CitationStates.cited) prevCitation.set(key, cited)
-      const mentioned = mentionState(s)
-      if (mentioned !== null && prevMention.get(key) !== MentionStates.mentioned) prevMention.set(key, mentioned)
+    // kept one, so a sweep that asked both can hold two answers for one key. It
+    // was cited, and mentioned, there if either answer was, as the timeline
+    // reads it; the order the rows are stored in never decides.
+    const slotsOf = (group: typeof recentRuns) => {
+      const slots = new Map<string, {
+        queryId: string; query: string; provider: string; location: string | null
+        cited: CitationState | null; mentioned: MentionState | null
+      }>()
+      for (const s of answersOf(group)) {
+        if (s.queryId == null) continue
+        const key = `${s.queryId}:${s.provider}:${s.place ?? ''}`
+        const cited = citationState(s)
+        const mentioned = mentionState(s)
+        const slot = slots.get(key)
+        if (!slot) {
+          slots.set(key, { queryId: s.queryId, query: s.query ?? s.queryId, provider: s.provider, location: s.location, cited, mentioned })
+          continue
+        }
+        slot.location ??= s.location
+        if (cited !== null && slot.cited !== CitationStates.cited) slot.cited = cited
+        if (mentioned !== null && slot.mentioned !== MentionStates.mentioned) slot.mentioned = mentioned
+      }
+      return slots
     }
 
+    const previous = slotsOf(previousGroup)
     const citation: SignalTransition[] = []
     const mention: SignalTransition[] = []
     // Tracked query of each transition, so only queries that changed are classed.
     const changedQueries = new Map<SignalTransition, { id: string; query: string }>()
-    for (const s of currentSnapshots) {
-      if (s.queryId == null) continue
-      const key = `${s.queryId}:${s.provider}:${s.location ?? ''}`
-      const query = s.query ?? s.queryId
-      const tracked = { id: s.queryId, query }
-      const change = (from: string | undefined, to: string): SignalTransition | null => {
-        if (from === undefined || from === to) return null
-        const transition: SignalTransition = { query, from, to, provider: s.provider, location: s.location, queryClass: null }
-        changedQueries.set(transition, tracked)
-        return transition
+    for (const [key, slot] of slotsOf(currentGroup)) {
+      const before = previous.get(key)
+      if (!before) continue
+      const compare = (changes: SignalTransition[], from: string | null, to: string | null) => {
+        if (from === null || to === null || from === to) return
+        const transition: SignalTransition = { query: slot.query, from, to, provider: slot.provider, location: slot.location, queryClass: null }
+        changedQueries.set(transition, { id: slot.queryId, query: slot.query })
+        changes.push(transition)
       }
-      const cited = citationState(s)
-      const citationChange = cited === null ? null : change(prevCitation.get(key), cited)
-      if (citationChange) citation.push(citationChange)
-      const mentioned = mentionState(s)
-      const mentionChange = mentioned === null ? null : change(prevMention.get(key), mentioned)
-      if (mentionChange) mention.push(mentionChange)
+      compare(citation, before.cited, slot.cited)
+      compare(mention, before.mentioned, slot.mentioned)
     }
 
     // The class each query carries where queries are listed, so a subscriber

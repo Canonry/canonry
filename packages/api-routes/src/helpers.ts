@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import { eq, ne, sql, type SQL } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { projects, runs, auditLog, usageCounters, parseJsonColumn } from '@canonry/canonry-db'
+import { projects, runs, auditLog, querySnapshots, usageCounters, parseJsonColumn } from '@canonry/canonry-db'
 import {
   compileAnswerMentionMatcher,
   countsAsMention,
@@ -304,6 +304,18 @@ export function snapshotMentionObserver(project: SnapshotVisibilityProject): (sn
   const resolver = compileSnapshotMentionResolver(project)
   return snapshot => resolver.observe(snapshot)
 }
+
+/**
+ * Where an answer counts: the location it used, else the one it was asked
+ * from. An engine that ignores its location leaves its answer without one, so
+ * comparing answers by their own location alone compares one place with
+ * another. A run stores the location it asked from, except a plan run: that
+ * asks from several, so only each answer's request names its own. Null when
+ * the answer was asked from none. The query must join `runs`. In the timeline
+ * (`placeOf` in `history.ts`, which a proof binds) a plan run's ignored
+ * answers share one history instead.
+ */
+export const answerPlace = sql<string | null>`COALESCE(${querySnapshots.location}, ${runs.location}, json_extract(${querySnapshots.requestedContext}, '$.label'))`
 
 export function resolveSnapshotVisibilityState(
   snapshot: SnapshotMentionInput,

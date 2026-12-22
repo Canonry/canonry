@@ -504,7 +504,11 @@ The notification system's events are `notificationEventSchema` in
 compares citation and mention apart (`citation.lost` / `citation.gained` from
 `readCitationState`, `mention.lost` / `mention.gained` from
 `resolveSnapshotMentionObservation`), and an answer with no measured state on
-a signal has no transition on it. A sweep of an active schema v2 plan sends
+a signal has no transition on it. Both sweeps are read as one answer per
+query, engine and place. An answer whose engine ignored its location counts
+where it was asked from (`answerPlace` in api-routes, shared with the
+overview's What changed), and its transition still carries `location: null`.
+A sweep of an active schema v2 plan sends
 per-Property transitions instead (`readAdvancedSignalTransitions` in
 api-routes, the overview's What changed rule), with `property` and `markets`;
 the project-level columns describe the project's own brand, not a Property.
