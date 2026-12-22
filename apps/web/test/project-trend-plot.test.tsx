@@ -46,6 +46,7 @@ const at = (iso: string) => Date.parse(iso)
 const checks = ['2026-11-07T14:05:00Z', '2026-11-21T14:02:00Z', '2026-12-05T14:10:00Z', '2026-12-19T14:01:00Z'].map(at)
 
 test('draws each series as one unbroken line through every measured check, and says on hover why a check is not compared', () => {
+  const newest = at('2026-12-26T14:00:00Z')
   render(<ProjectTrendPlot label="Share of voice over time" unit={RatioUnits.percent} series={[
     // You: the second check came with new AI models; the third measured nothing.
     { label: 'You', slot: 0, color: 'var(--chart-series-1)', points: [
@@ -53,24 +54,28 @@ test('draws each series as one unbroken line through every measured check, and s
       { time: checks[1]!, rate: 20, continuity: 'model-changed' },
       { time: checks[2]!, rate: null, continuity: 'comparable' },
       { time: checks[3]!, rate: 25, continuity: 'comparable' },
+      // The competitor results say that two checks cannot be compared, not why.
+      { time: newest, rate: 30, continuity: 'break' },
     ] },
-    // A competitor measured on every check, with a changed query set on the last.
+    // A competitor measured on every check, with a changed query set on the fourth.
     { label: 'toteme.com', slot: 1, color: 'var(--chart-neutral-text)', points: [
       { time: checks[0]!, rate: 30, continuity: 'comparable' },
       { time: checks[1]!, rate: 27.5, continuity: 'model-changed' },
       { time: checks[2]!, rate: 25, continuity: 'comparable' },
       { time: checks[3]!, rate: 22.5, continuity: 'definition-changed' },
+      { time: newest, rate: 20, continuity: 'comparable' },
     ] },
   ]} />)
 
   const chart = screen.getByRole('img', { name: 'Share of voice over time' })
   const lines = [...chart.querySelectorAll<SVGGElement>('[data-line]')].map(line => [line.dataset.line, line.dataset.values])
   // One line per series. The missing check gets no point; the line runs on to the next one.
-  expect(lines).toEqual([['line-0', '12.5,20,25'], ['line-1', '30,27.5,25,22.5']])
+  expect(lines).toEqual([['line-0', '12.5,20,25,30'], ['line-1', '30,27.5,25,22.5,20']])
 
   const hover = (time: number) => chart.querySelector(`[data-hover="${time}"]`)!.textContent
   expect(hover(checks[1]!)).toMatch(/· New AI models, so not compared with the check before$/)
   expect(hover(checks[3]!)).toMatch(/· Queries changed, so not compared with the check before$/)
+  expect(hover(newest)).toMatch(/· Not compared with the check before$/)
   expect(hover(checks[0]!)).not.toContain('not compared')
   expect(hover(checks[2]!)).not.toContain('not compared')
 })

@@ -564,7 +564,13 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
         // Finished after the report was read, so it is not the check on show.
         const late = share(1, 20)
         const lateCheck = { createdAt: '2026-04-12T14:20:00.000Z', runIds: ['late'] }
-        if (places === 'two') points.push({ ...points[0]!, runId: 'late', ...lateCheck, ...late.evidence, brands: late.brands })
+        if (places === 'two') {
+          const silent = { evidence: { ...late.evidence, mentionCredits: 0 }, brands: late.brands.map(brand => ({ ...brand, mentionCount: 0, shareOfVoice: null })) }
+          points.push(
+            { ...points[0]!, runId: 'late', ...lateCheck, comparableToPrevious: false, ...late.evidence, brands: late.brands },
+            { ...points[0]!, runId: 'silent', createdAt: '2026-04-13T14:20:00.000Z', runIds: ['silent'], comparableToPrevious: false, ...silent.evidence, brands: silent.brands },
+          )
+        }
         return jsonResponse({
           ...emptyLandscape('non-brand'), project: brands[0], pinned: [brands[1]], evidence: { ...emptyLandscape().evidence, ...evidence },
           latestCheck: places === 'two' ? lateCheck : { createdAt, runIds: ['york', 'leeds'] }, ...(runId ? {} : { trend: { truncated: places !== 'two', points } }),
@@ -638,6 +644,11 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
     expect(within(shareTab).getByText('6 of 12 brand mentions')).toBeTruthy()
     expect(within(shareTab).getByText('25.0 pts')).toBeTruthy()
     expect(runReads).toEqual(next === 'two' ? [] : ['york,leeds'])
+    if (next !== 'two') continue
+    // The API does not say why two checks cannot be compared: a new setup, or only an answer that is missing.
+    fireEvent.click(shareTab)
+    const rows = within(await screen.findByRole('table', { name: 'Share of voice at each check' })).getAllByRole('row').slice(1)
+    expect(rows.map(row => within(row).getAllByRole('cell').at(-1)!.textContent)).toEqual(['—', '—', 'Not compared', 'No brand named'])
   }
   places = 'one'
 
@@ -679,8 +690,11 @@ interface SavedRun {
   unfinished?: boolean
 }
 
-/** Answers every read AI Visibility makes from one table of saved runs, as the server derives them. The list of runs waits for `runsRead`. */
-function serveRuns(runs: SavedRun[], tracked: string[], runsRead?: Promise<void>) {
+/** Reads that wait: the list of runs, and the report for one place. */
+interface Waits { runs?: Promise<void>; placeReport?: Promise<void> }
+
+/** Answers every read AI Visibility makes from one table of saved runs, as the server derives them. */
+function serveRuns(runs: SavedRun[], tracked: string[], waits: Waits = {}) {
   const createdAt = (id: string) => runs.find(run => run.id === id)!.at
   const run = ({ id, at, status = 'completed', only, place = null }: SavedRun) => ({
     id, projectId: 'p1', kind: 'answer-visibility', status, trigger: 'manual', location: place, error: null,
@@ -698,11 +712,22 @@ function serveRuns(runs: SavedRun[], tracked: string[], runsRead?: Promise<void>
       runId, createdAt: createdAt(runId), answerMentioned, mentionState, citationState, location, transition: 'not-cited', mentionTransition: mentionState,
     }))
   const locations = [...new Set(runs.flatMap(({ place }) => place ?? []))].map(label => ({ label, city: label, region: '', country: 'GB' }))
+  /** The checks a read asks for, each with the answers it counts. */
+  const checksFor = (searchParams: URLSearchParams) => {
+    const [from, to, engine, location] = ['from', 'to', 'provider', 'location'].map(name => searchParams.get(name))
+    const checks = runs.filter(({ at, status, only, place }) => !only && status !== 'cancelled' && (!from || at >= from) && (!to || at <= to) && (!location || place === location))
+    // A check of several places is one run per place, all started together.
+    return [...new Set(checks.map(({ at }) => at))].map((at) => {
+      const asked = checks.filter(saved => saved.at === at)
+      const counted = asked.flatMap(answers).filter(answer => !engine || answer.provider === engine)
+      return { at, asked, counted, named: counted.filter(answer => answer.answerMentioned).length }
+    })
+  }
   return mockFetch(async (url) => {
     const { pathname, searchParams } = new URL(url, 'http://localhost')
     const path = pathname.replace(/^\/api\/v1/, '')
     if (path === '/projects/test-project') return jsonResponse({ id: 'p1', name: 'test-project', displayName: 'Northstar', canonicalDomain: 'test.example', country: 'US', language: 'en', tags: [], labels: {}, providers: ['gemini', 'openai'], locations })
-    if (path === '/projects/test-project/runs') { await runsRead; return jsonResponse(runs.map(run)) }
+    if (path === '/projects/test-project/runs') { await waits.runs; return jsonResponse(runs.map(run)) }
     if (path === '/projects/test-project/queries') return jsonResponse(tracked.map(query => ({ id: query, query, createdAt: '2026-01-01T00:00:00.000Z' })))
     if (path === '/projects/test-project/timeline') {
       const window = runs.slice(-Number(searchParams.get('limit')))
@@ -716,22 +741,32 @@ function serveRuns(runs: SavedRun[], tracked: string[], runsRead?: Promise<void>
       return jsonResponse({ ...run(saved), snapshots: answers(saved) })
     }
     if (path === '/projects/test-project/visibility-report') {
-      const [from, to, engine, location] = ['from', 'to', 'provider', 'location'].map(name => searchParams.get(name))
-      const checks = runs.filter(({ at, status, only, place }) => !only && status !== 'cancelled' && (!from || at >= from) && (!to || at <= to) && (!location || place === location))
+      if (searchParams.has('location')) await waits.placeReport
       return jsonResponse(makeV8Report({
         providers: ['gemini', 'openai'],
-        // A check of several places is one run per place, all started together.
-        trend: [...new Set(checks.map(({ at }) => at))].map((at) => {
-          const asked = checks.filter(saved => saved.at === at)
-          const counted = asked.flatMap(answers).filter(answer => !engine || answer.provider === engine)
-          return {
-            runId: asked[0]!.id, createdAt: at, mentionNum: counted.filter(answer => answer.answerMentioned).length, mentionDenom: counted.length, citedNum: 0, citedDenom: counted.length,
-            continuityState: 'comparable' as const, queryCount: new Set(asked.flatMap(saved => Object.keys(saved.answers))).size, unfinished: asked.some(saved => saved.unfinished),
-          }
-        }),
+        trend: checksFor(searchParams).map(({ at, asked, counted, named }) => ({
+          runId: asked[0]!.id, createdAt: at, mentionNum: named, mentionDenom: counted.length, citedNum: 0, citedDenom: counted.length,
+          continuityState: 'comparable' as const, queryCount: new Set(asked.flatMap(saved => Object.keys(saved.answers))).size, unfinished: asked.some(saved => saved.unfinished),
+        })),
       }))
     }
-    if (path === '/projects/test-project/analytics/competitors') return jsonResponse(emptyLandscape())
+    if (path === '/projects/test-project/analytics/competitors') {
+      // One competitor is named in every answer. A check without an answer to count is left out.
+      const points = checksFor(searchParams).filter(({ counted }) => counted.length > 0).map(({ at, asked, counted, named }, index) => {
+        const mentionCredits = named + counted.length
+        return {
+          runId: asked[0]!.id, runIds: asked.map(({ id }) => id), createdAt: at, comparableToPrevious: index > 0, mentionCredits,
+          answeredResults: counted.length, sourceResults: counted.length, citationMeasuredResults: counted.length,
+          brands: [['test.example', named] as const, ['rival.example', counted.length] as const].map(([domain, mentionCount]) => ({ domain, label: domain, mentionCount, citationCount: 0, shareOfVoice: 100 * mentionCount / mentionCredits })),
+        }
+      })
+      const newest = points.at(-1)
+      if (!newest) return jsonResponse(emptyLandscape())
+      return jsonResponse({
+        ...emptyLandscape(), project: newest.brands[0], pinned: [newest.brands[1]], latestCheck: { createdAt: newest.createdAt, runIds: newest.runIds }, trend: { truncated: false, points },
+        evidence: { ...emptyLandscape().evidence, mentionCredits: newest.mentionCredits, answeredResults: newest.answeredResults },
+      })
+    }
     if (path === '/projects/test-project/notes') return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   })
@@ -754,10 +789,12 @@ test('the change compares each answer with the check before, whatever else has a
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-14T14:00:00.000Z') })
   onTestFinished(() => { vi.useRealTimers() })
   Element.prototype.scrollIntoView = vi.fn()
-  const open = (runs: SavedRun[], tracked: string[], page = <AiVisibility />, runsRead?: Promise<void>) => {
+  const open = (runs: SavedRun[], tracked: string[], page = <AiVisibility />, waits?: Waits) => {
     cleanup()
-    onTestFinished(serveRuns(runs, tracked, runsRead))
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{page}</QueryClientProvider>)
+    onTestFinished(serveRuns(runs, tracked, waits))
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(<QueryClientProvider client={client}>{page}</QueryClientProvider>)
+    return client
   }
   const pick = (from: string, to: string) => {
     fireEvent.click(screen.getByRole('button', { name: from }))
@@ -805,6 +842,11 @@ test('the change compares each answer with the check before, whatever else has a
   await change('Change since Apr 3, on the 2 queries asked both times', '100% 2 of 2 answers, up 50.0 pts since Apr 3')
   endOn('2026-04-05')
   await change('Change since Mar 20', '25.0% 1 of 4 answers, down 25.0 pts since Mar 20')
+  // Only the first of the three checks. The next one already ran, so the trend does not wait for it.
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-03-25' } })
+  expect(await screen.findByText('First check')).toBeTruthy()
+  expect(screen.getByText('2 of 4 answers')).toBeTruthy()
+  expect(screen.getByText('One check in this period')).toBeTruthy()
 
   // Two queries were added since Apr 3.
   open([
@@ -834,21 +876,29 @@ test('the change compares each answer with the check before, whatever else has a
   await change('No earlier answers to compare with', '100% 1 of 1 answers')
 
   // Leeds was not asked again on Apr 11. An answer counts where its run asked, even one saved without a place.
-  open([
+  let readPlace!: () => void
+  const reads = open([
     { id: 'mar-27-york', at: '2026-03-27T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: true, openai: false } } },
     { id: 'mar-27-leeds', at: '2026-03-27T14:00:00.000Z', place: 'Leeds', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: false, openai: false } } },
     { id: 'apr-3-york', at: '2026-04-03T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: true, openai: false } } },
     { id: 'apr-3-leeds', at: '2026-04-03T14:00:00.000Z', place: 'Leeds', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: false, openai: true } } },
     { id: 'apr-11-york', at: '2026-04-11T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: false, openai: true } } },
-  ], ['metal roofs', 'roof repair'])
+  ], ['metal roofs', 'roof repair'], undefined, { placeReport: new Promise(resolve => { readPlace = resolve }) })
   const tabs = () => screen.getAllByRole('tab').map(tab => tab.textContent)
   const york = ['All2', 'Lost1', 'Gained2', 'Not mentioned0', 'Not cited2']
   await change('Change since Apr 3, on the 4 answers both checks have', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
   await waitFor(() => expect(tabs()).toEqual(york))
+  const figures = () => screen.getAllByRole('button', { name: /^(Mentioned|Cited|Share of voice) / })
+  expect(figures()[2]!.getAttribute('aria-label')).toBe('Share of voice 42.9% 3 of 7 brand mentions, up 4.4 pts since Apr 3')
   pick('All places', 'York')
-  // Until York's are read the numbers are still every place's, and York's answers say nothing about them.
-  expect(screen.getByRole('button', { name: 'Mentioned 75.0% 3 of 4 answers' })).toBeTruthy()
+  // Only York's report is still to come. Until it is read the numbers are every place's, dimmed, and nothing else of York's says how they changed.
+  await waitFor(() => expect(reads.isFetching()).toBe(1))
+  expect(figures().map(figure => figure.getAttribute('aria-label'))).toEqual(['Mentioned 75.0% 3 of 4 answers', 'Cited 0% 0 of 4 answers', 'Share of voice 42.9% 3 of 7 brand mentions'])
+  expect(figures()[0]!.closest('.opacity-60')).toBeTruthy()
+  readPlace()
   await change('Change since Apr 3', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
+  expect(figures()[2]!.getAttribute('aria-label')).toBe('Share of voice 42.9% 3 of 7 brand mentions, up 9.5 pts since Apr 3')
+  expect(figures()[0]!.closest('.opacity-60')).toBeNull()
   await waitFor(() => expect(tabs()).toEqual(york))
   pick('York', 'Leeds')
   await change('Change since Mar 27', '75.0% 3 of 4 answers, up 50.0 pts since Mar 27')
@@ -859,7 +909,7 @@ test('the change compares each answer with the check before, whatever else has a
   open([
     { id: 'jan-5', at: '2026-01-05T15:00:00.000Z', answers: { 'metal roofs': { gemini: true } } },
     { id: 'by-hand', at: '2026-04-08T20:00:00.000Z', only: ['metal roofs'], answers: { 'metal roofs': { gemini: true } } },
-  ], ['metal roofs'], undefined, new Promise(resolve => { readRuns = resolve }))
+  ], ['metal roofs'], undefined, { runs: new Promise(resolve => { readRuns = resolve }) })
   const head = () => screen.getByTestId('page-subtitle').textContent
   await waitFor(() => expect(head()).toMatch(/check/))
   expect(head()).toContain('No AI checks in the last 90 days')
@@ -891,14 +941,19 @@ test('the change compares each answer with the check before, whatever else has a
     { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: false }, 'slate roofs': { gemini: true, openai: false }, 'flat roofs': { gemini: false, openai: false } } },
   ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
   await change('Change since Apr 3, on the 5 answers both checks have', '50.0% 4 of 8 answers, no change since Apr 3')
-  // One answer missing out of twelve moves nothing worth a note.
+  // One answer missing out of twelve moves nothing worth a note. One out of nine does.
   const sixQueries = ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs', 'tile roofs', 'green roofs']
-  const everyAnswer = Object.fromEntries(sixQueries.map(query => [query, { gemini: true, openai: true }]))
-  open([
-    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { ...everyAnswer, 'metal roofs': { gemini: false } } },
-    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: everyAnswer },
-  ], sixQueries)
-  await change('Change since Apr 3', '100% 12 of 12 answers, up 9.1 pts since Apr 3')
+  for (const [fromOpenai, line, mentioned] of [
+    [6, 'Change since Apr 3', '100% 12 of 12 answers, up 9.1 pts since Apr 3'],
+    [3, 'Change since Apr 3, on the 8 answers both checks have', '100% 9 of 9 answers, up 12.5 pts since Apr 3'],
+  ] as const) {
+    const everyAnswer = Object.fromEntries(sixQueries.map((query, index) => [query, { gemini: true, ...(index < fromOpenai ? { openai: true } : {}) }]))
+    open([
+      { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { ...everyAnswer, 'metal roofs': { gemini: false } } },
+      { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: everyAnswer },
+    ], sixQueries)
+    await change(line, mentioned)
+  }
 
   // Stopped after two of its four queries. It has no rate, so nothing says it went up.
   open([

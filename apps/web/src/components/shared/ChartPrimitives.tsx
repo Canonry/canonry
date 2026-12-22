@@ -30,15 +30,11 @@ import {
 } from 'recharts'
 import { formatSweepDay, formatSweepInstant, type ObservedInstant } from '../../lib/format-helpers.js'
 
-/** Why a check can't be compared with the one before, in the words the hover box uses. */
-const CONTINUITY_REASONS: Record<string, string> = {
+/** Why a check can't be compared with the one before, in the words the hover box uses. Competitor results give no reason. */
+const CONTINUITY_REASONS: Record<string, string | undefined> = {
   'model-changed': 'New AI models',
   'definition-changed': 'Queries changed',
   'legacy-unknown': 'Older check without its setup',
-}
-
-function continuityReason(continuity: string): string {
-  return CONTINUITY_REASONS[continuity] ?? 'Setup changed'
 }
 
 // Re-export Recharts components that pages may need directly
@@ -891,7 +887,7 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
   // One unbroken line per series through every measured check: a trend line
   // never breaks. A missing check gets no point, and a check that can't be
   // compared with the one before stays on the line and says why on hover.
-  const unlike = new Map<number, string[]>()
+  const unlike = new Map<number, (string | undefined)[]>()
   const lines = series.map(({ label: name, slot, points, color }) => {
     const markers = new Map<number, 'last' | 'gap'>()
     const key = `line-${slot}`
@@ -899,10 +895,10 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
     // A setup change on a check that measured nothing still sits between the
     // two checks the line joins, so its reason waits for the next measured
     // check. Before the first measured check no line runs in, so nothing is named.
-    let pending: string[] = []
+    let pending: (string | undefined)[] = []
     let lineStarted = false
     for (const [index, point] of points.entries()) {
-      if (index > 0 && point.continuity !== 'comparable') pending.push(continuityReason(point.continuity))
+      if (index > 0 && point.continuity !== 'comparable') pending.push(CONTINUITY_REASONS[point.continuity])
       if (point.rate === null) continue
       if (point === measured.at(-1)) markers.set(point.time, 'last')
       else if (unit === RatioUnits.percent && measured.length <= 10) markers.set(point.time, 'gap')
@@ -924,8 +920,10 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
   const hoverLabel = (value: unknown) => {
     const time = Number(value)
     const when = formatSweepInstant(new Date(time).toISOString())
-    const reasons = [...new Set(unlike.get(time) ?? [])]
-    return reasons.length > 0 ? `${when} · ${reasons.join(', ')}, so not compared with the check before` : when
+    const marks = unlike.get(time)
+    if (!marks) return when
+    const reasons = [...new Set(marks.filter(Boolean))].join(', ')
+    return `${when} · ${reasons ? `${reasons}, so not` : 'Not'} compared with the check before`
   }
   return (
     <div role="img" aria-label={label} className="visibility-plot h-[216px] w-full">

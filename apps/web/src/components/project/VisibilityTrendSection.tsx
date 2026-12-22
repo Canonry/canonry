@@ -40,7 +40,7 @@ import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
-import { onePerDay, resultsPerDay } from '../../lib/visibility-checks.js'
+import { notCompared, onePerDay, resultsPerDay } from '../../lib/visibility-checks.js'
 import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
 import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
@@ -2578,7 +2578,8 @@ function V8AiVisibilitySection({
   const sovChangeInfo = useMemo(() => {
     const current = sharePoint?.brands[0]
     const previous = prevSharePoint?.brands[0]
-    if (!current || !previous || !sharePoint.comparableToPrevious || sharePoint.mentionCredits <= 0 || prevSharePoint.mentionCredits <= 0) {
+    // A new selection's competitors can be read before its report, which the numbers still wait for.
+    if (isSettling || !current || !previous || !sharePoint.comparableToPrevious || sharePoint.mentionCredits <= 0 || prevSharePoint.mentionCredits <= 0) {
       return { change: undefined, meta: undefined }
     }
     return {
@@ -2596,13 +2597,14 @@ function V8AiVisibilitySection({
         sameModels: sameModelsForChange,
       },
     }
-  }, [prevSharePoint, sameModelsForChange, sharePoint])
+  }, [isSettling, prevSharePoint, sameModelsForChange, sharePoint])
 
   const plottedChecks = chartMetric === 'mentionShare' ? competitorTrendPoints.length : collapsedChecks.length
   const hasChartData = plottedChecks >= 2
   // The server looks for an earlier check before the period too, so a short period never calls its one check the first.
   const isFirstCheck = population?.comparison?.state === 'unavailable' && population.comparison.reason === 'no-previous-run'
-  const trendStartsNext = plottedChecks === 0 ? periodPreset === '90d' && isTrailingAtLatest : isFirstCheck
+  // A period that ends in the past can hold the first check while later ones already ran.
+  const trendStartsNext = isTrailingAtLatest && (plottedChecks === 0 ? periodPreset === '90d' : isFirstCheck)
   // Checks without a share to plot are not a period without checks.
   const noShareText = chartMetric !== 'mentionShare' || plottedChecks > 0 || collapsedChecks.length === 0 ? null
     : noRivals ? 'No competitors are tracked' : 'No brand was named in this period'
@@ -2982,7 +2984,7 @@ function V8AiVisibilitySection({
           rival: rivalBrand?.shareOfVoice ?? null,
           rivalNum: rivalBrand?.mentionCount ?? null,
           rivalDenom: pt.mentionCredits > 0 ? pt.mentionCredits : null,
-          setupReason: pt.comparableToPrevious ? null : 'New setup',
+          setupReason: pt.comparableToPrevious ? null : notCompared(pt),
         }
       })
     } else {
