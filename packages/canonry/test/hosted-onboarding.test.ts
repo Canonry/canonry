@@ -1,4 +1,5 @@
 import crypto from 'node:crypto'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -11,6 +12,7 @@ import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, measurementPlans, measurementPlanVersions, projects, users } from '@canonry/canonry-db'
 import { measurementPlanV2Fixture } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { createServer } from '../src/server.js'
+import { listenOnUnusedPort } from './helpers/listen-on-unused-port.js'
 import { handoffTarget } from './oauth-handoff.js'
 
 const PASSWORD = 'hosted-onboarding-fixture-password'
@@ -70,10 +72,12 @@ async function buildHost(basePath: string) {
   const database = path.join(directory, 'test.db')
   const db = createTestDatabase(database)
   let app: Awaited<ReturnType<typeof createServer>> | undefined = undefined
+  let blocker: net.Server | undefined = undefined
   onTestFinished(async () => {
     try {
       await app?.close()
     } finally {
+      blocker?.close()
       db.$client.close()
       vi.unstubAllEnvs()
       fs.rmSync(directory, { recursive: true, force: true })
@@ -103,22 +107,21 @@ async function buildHost(basePath: string) {
     createdAt: now, updatedAt: now }).run()
 
   // The transport's inner REST hop needs the real listener address at construction.
-  // Reserve an ephemeral port, as the scheduled-sync server boundary suite does.
-  const reservation = net.createServer()
-  await new Promise<void>((resolve, reject) => {
-    reservation.once('error', reject)
-    reservation.listen(0, '127.0.0.1', resolve)
-  })
-  const address = reservation.address()
-  if (!address || typeof address === 'string') throw new Error('Expected a loopback TCP address')
-  await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
-  const origin = `http://127.0.0.1:${address.port}`
-  app = await createServer({
+  const build = (origin: string) => createServer({
     db, logger: false,
     config: { apiUrl: `${origin}${basePath}`, publicUrl: `${origin}${basePath}`, basePath,
       database, apiKey: rootKey, providers: {} },
   })
-  await app.listen({ host: '127.0.0.1', port: address.port })
+  const started = await listenOnUnusedPort(async port => {
+    // Another listener takes this row's first port, so its whole flow runs on the second.
+    if (basePath !== '/' && !blocker) {
+      blocker = net.createServer().listen(port, '127.0.0.1')
+      await once(blocker, 'listening').catch(() => {}) // Taken already: the same clash.
+    }
+    return build(`http://127.0.0.1:${port}`)
+  })
+  app = started.app
+  const origin = `http://127.0.0.1:${started.port}`
   return { origin, mcpUrl: `${origin}${basePath}api/v1/mcp` }
 }
 
