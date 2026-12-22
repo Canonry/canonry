@@ -39,8 +39,25 @@ export function isSameSearchSite(left: string | null | undefined, right: string 
 
 type Engine = keyof typeof searchSites
 
-/** Rows a running sync still writes would land in the next site's tables. */
-function refuseDuringSync(tx: Transaction, engine: Engine, projectIds: string[]): void {
+function siteRecord(engine: Engine, projectId: string) {
+  return and(eq(storedSearchSites.projectId, projectId), eq(storedSearchSites.engine, engine))
+}
+
+/** The site the project's live rows came from. Undefined for rows stored before sites were recorded. */
+function recordedSite(tx: Transaction, engine: Engine, projectId: string): string | undefined {
+  return tx.select().from(storedSearchSites).where(siteRecord(engine, projectId)).get()?.site
+}
+
+/**
+ * Rows a running sync still writes would land in the next site's tables. Selecting the
+ * selected site again is no change, unless the live rows came from another one: the
+ * config file can change outside the product.
+ */
+function refuseDuringSync(
+  tx: Transaction, engine: Engine, projectIds: string[], previousSite: string | null | undefined, nextSite: string | null | undefined,
+): void {
+  const next = siteIdentity(nextSite)
+  if (isSameSearchSite(previousSite, nextSite) && projectIds.every(projectId => (recordedSite(tx, engine, projectId) ?? next) === next)) return
   const active = tx.select({ id: runs.id }).from(runs).where(and(
     inArray(runs.projectId, projectIds),
     inArray(runs.kind, searchSites[engine].runs),
@@ -73,8 +90,7 @@ function moveHistory(
   tx: Transaction, engine: Engine, projectId: string, domain: string,
   selected: string | null | undefined, nextSite: string | null | undefined, actor: string,
 ): void {
-  const record = and(eq(storedSearchSites.projectId, projectId), eq(storedSearchSites.engine, engine))
-  const stored = tx.select().from(storedSearchSites).where(record).get()?.site
+  const stored = recordedSite(tx, engine, projectId)
   const next = siteIdentity(nextSite)
   if (stored === next) return
   const previous = stored ?? siteIdentity(selected)
@@ -83,7 +99,7 @@ function moveHistory(
     tx.delete(sitemapListSyncs).where(and(eq(sitemapListSyncs.projectId, projectId), eq(sitemapListSyncs.engine, engine))).run()
   }
   const moved = moveConnectionHistory(tx, searchSites[engine], projectId, previous, next)
-  tx.delete(storedSearchSites).where(record).run()
+  tx.delete(storedSearchSites).where(siteRecord(engine, projectId)).run()
   if (next) tx.insert(storedSearchSites).values({ projectId, engine, site: next }).run()
   recordMove(tx, engine, projectId, domain, actor, { previousSite: previous, nextSite: nextSite ?? null, ...moved })
 }
@@ -106,7 +122,7 @@ function projectsOnDomain(tx: Transaction, canonicalDomain: string): string[] {
 export function assertSearchSiteCanChange(
   tx: Transaction, engine: Engine, canonicalDomain: string, previousSite: string | null | undefined, nextSite: string | null | undefined,
 ): void {
-  if (!isSameSearchSite(previousSite, nextSite)) refuseDuringSync(tx, engine, projectsOnDomain(tx, canonicalDomain))
+  refuseDuringSync(tx, engine, projectsOnDomain(tx, canonicalDomain), previousSite, nextSite)
 }
 
 /** The site each engine's connection on a domain has selected, if any. */
@@ -124,8 +140,7 @@ export function moveSearchHistoryToDomain(
   for (const engine of ['google', 'bing'] as const) {
     const previousSite = siteOf(engine, previousDomain)
     const nextSite = siteOf(engine, nextDomain)
-    if (isSameSearchSite(previousSite, nextSite)) continue
-    refuseDuringSync(tx, engine, [projectId])
+    refuseDuringSync(tx, engine, [projectId], previousSite, nextSite)
     if (mode === 'commit') moveHistory(tx, engine, projectId, nextDomain, previousSite, nextSite, 'api')
   }
 }
@@ -150,9 +165,7 @@ export function changeSearchSite<T>(
 ): T {
   return db.transaction((tx) => {
     assertSearchSiteCanChange(tx, engine, canonicalDomain, previousSite, nextSite)
-    if (!isSameSearchSite(previousSite, nextSite)) {
-      for (const projectId of projectsOnDomain(tx, canonicalDomain)) moveHistory(tx, engine, projectId, canonicalDomain, previousSite, nextSite, actor)
-    }
+    for (const projectId of projectsOnDomain(tx, canonicalDomain)) moveHistory(tx, engine, projectId, canonicalDomain, previousSite, nextSite, actor)
     return write(tx)
   })
 }

@@ -405,9 +405,9 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       }
     }
 
-    if (connection.siteUrl === siteUrl) return { siteUrl }
     changeSearchSite(app.db, 'bing', project.canonicalDomain, connection.siteUrl, siteUrl, () => {
-      store.updateConnection(project.canonicalDomain, {
+      // `updatedAt` is the connection's revision: a new one drops the refreshes waiting for it.
+      if (connection.siteUrl !== siteUrl) store.updateConnection(project.canonicalDomain, {
         siteUrl,
         updatedAt: new Date().toISOString(),
       })
