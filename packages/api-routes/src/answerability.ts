@@ -213,12 +213,15 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
 export const ANSWERABILITY_ADVANCED_AI_READS: readonly string[] = ['canonry_measurement_portfolio_summary', 'canonry_measurement_data_quality']
 
 const APPROVAL = 'needs approval'
+/** For an enabled cron the scheduler cannot run. The schedule list shows it on, with nothing marked wrong; the doctor grades it. */
+const REPAIR_SCHEDULE = `Repair the schedule: canonry_doctor with check schedules.cron.runnable (${APPROVAL}) gives the cause and the command.`
 
 /** Every next step, by signal and need. Tests check each tool they name against the MCP catalog. */
 export const ANSWERABILITY_NEXT_STEPS = {
   'ai-answers': {
     setUp: () => 'Add tracked queries (canonry_queries_add), then run a check (canonry_run_trigger, ' + APPROVAL + ').',
     refresh: () => 'Run a check (canonry_run_trigger, ' + APPROVAL + '), or review the check schedule (canonry_schedules_list).',
+    repairSchedule: () => `${REPAIR_SCHEDULE} Then run a check (canonry_run_trigger, ${APPROVAL}).`,
   },
   sentiment: {
     setUp: () => 'An operator can turn sentiment on (canonry_sentiment_configure).',
@@ -249,6 +252,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
   'agent-readiness': {
     setUp: () => `Run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
     refresh: () => `Run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
+    repairSchedule: () => `${REPAIR_SCHEDULE} Then run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
   },
   'seo-estimates': {
     setUp: () => 'Save an SEO profile (canonry_seo_profile_set). A refresh is paid and needs approval.',
@@ -358,9 +362,10 @@ function checkPeriod(all: Span, inPeriod: Span): AnswerabilityPeriod {
  * with nothing newer saved. Without one, after `unscheduledStaleDays`, or
  * never when that is null. An enabled schedule the scheduler cannot run (a
  * stored cron it cannot read or no time matches, an unknown zone) has no next
- * run, so it counts as none.
+ * run, so it counts as none. `brokenCron` marks one the doctor's cron check
+ * grades, so repairing it comes first; that check reads no calendar.
  */
-function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): string | null {
+function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): { reason: string; brokenCron: boolean } | null {
   const enabled = db.select().from(schedules)
     .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind), eq(schedules.enabled, true)))
     .all()
@@ -371,7 +376,7 @@ function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, la
     if (!due) continue
     runs = true
     if (now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
-      return `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`
+      return { reason: `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`, brokenCron: false }
     }
   }
   if (runs || unscheduledStaleDays === null) return null
@@ -379,8 +384,8 @@ function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, la
   if (ageDays <= unscheduledStaleDays) return null
   const age = `${plural(ageDays, 'day')} old (${dayOf(lastAt)})`
   return enabled.length > 0
-    ? `The enabled schedule cannot run, and the latest ${noun} is ${age}.`
-    : `No ${noun} is scheduled, and the latest is ${age}.`
+    ? { reason: `The enabled schedule cannot run, and the latest ${noun} is ${age}.`, brokenCron: enabled.some(schedule => !schedule.recurrence) }
+    : { reason: `No ${noun} is scheduled, and the latest is ${age}.`, brokenCron: false }
 }
 
 // ---------------------------------------------------------------------------
@@ -536,7 +541,7 @@ function readAiAnswers(ctx: ReadContext): SignalRead {
       : { state: AnswerabilityStates.empty, reason: 'No check has finished yet.', nextStep: steps.refresh(), lastUpdatedAt: null }
   } else {
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['answer-visibility'], lastAt, ctx.now, ANSWERABILITY_UNSCHEDULED_STALE_DAYS)
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.brokenCron ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   return {
     ...checksRead(ctx, graded, read, checkTime, scope, all),
@@ -684,7 +689,7 @@ function readAgentReadiness(ctx: ReadContext): SignalRead {
     graded = { state: AnswerabilityStates.empty, reason: 'No scan has finished yet.', nextStep: steps.setUp(), lastUpdatedAt: null }
   } else {
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['site-audit'], lastAt, ctx.now, ANSWERABILITY_UNSCHEDULED_STALE_DAYS, 'scan')
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.brokenCron ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   return checksRead(ctx, graded, read, checkTime, null, all)
 }
@@ -707,7 +712,7 @@ function readSeoEstimates(ctx: ReadContext): SignalRead {
   } else {
     // Refreshes are paid and explicit, so only a missed scheduled one makes them behind.
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['seo-sync'], lastAt, ctx.now, null, 'refresh')
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   const scope = profiles > 0 ? `${plural(profiles, 'saved profile')}.` : null
   return checksRead(ctx, graded, read, finished, scope, all)

@@ -166,14 +166,34 @@ describe('GET /projects/:name/answerability', () => {
     expect(unscheduled.nextStep).toContain('canonry_run_trigger')
 
     // Turned on, but an older version saved a cron the scheduler cannot read, so
-    // no check is coming and the age still counts.
-    db.insert(schedules).values({ id: 's1', projectId: PROJECT_ID, kind: 'answer-visibility', cronExpr: '5/15 * * * *', timezone: 'UTC', enabled: true, createdAt: ago(60), updatedAt: ago(60) }).run()
-    expect(signal((await read()).body, 'ai-answers')).toMatchObject({ state: 'stale', reason: `The enabled schedule cannot run, and the latest check is 40 days old (${ago(40).slice(0, 10)}).` })
+    // nothing is coming and the age still counts. A run alone would not repair it.
+    addRun({ kind: 'site-audit', createdAt: ago(40) })
+    for (const kind of ['answer-visibility', 'site-audit']) {
+      db.insert(schedules).values({ id: kind, projectId: PROJECT_ID, kind, cronExpr: '5/15 * * * *', timezone: 'UTC', enabled: true, createdAt: ago(60), updatedAt: ago(60) }).run()
+    }
+    const broken = (await read()).body
+    for (const [id, noun] of [['ai-answers', 'check'], ['agent-readiness', 'scan']] as const) {
+      expect(signal(broken, id)).toMatchObject({
+        state: 'stale',
+        reason: `The enabled schedule cannot run, and the latest ${noun} is 40 days old (${ago(40).slice(0, 10)}).`,
+        nextStep: expect.stringMatching(/^Repair the schedule: canonry_doctor with check schedules\.cron\.runnable /),
+      })
+    }
 
-    db.update(schedules).set({ cronExpr: '0 6 * * *' }).run()
+    // That check grades no calendar, so a broken one keeps the general step.
+    db.update(schedules).set({ cronExpr: '', recurrence: { everyDays: 1, startDate: '2026-10-01', time: '06:00' }, timezone: 'Mars/Olympus_Mons' }).run()
+    expect(signal((await read()).body, 'ai-answers')).toMatchObject({ reason: expect.stringMatching(/^The enabled schedule cannot run/), nextStep: unscheduled.nextStep })
+
+    db.update(schedules).set({ cronExpr: '0 6 * * *', recurrence: null, timezone: 'UTC' }).run()
     const scheduled = signal((await read()).body, 'ai-answers')
     expect(scheduled.state).toBe('stale')
     expect(scheduled.reason).toMatch(/^A scheduled check was due \d{4}-\d{2}-\d{2}, and none has finished since/)
+    expect(scheduled.nextStep).toBe(unscheduled.nextStep)
+
+    // Turned on just now, it runs tomorrow, so an old check is not behind yet.
+    db.update(schedules).set({ enabledAt: NOW.toISOString() }).run()
+    expect(signal((await read()).body, 'ai-answers')).toMatchObject({ state: 'ready', reason: null })
+    db.update(schedules).set({ enabledAt: ago(60) }).run()
 
     addRun({ createdAt: ago(0.25) })
     expect(signal((await read()).body, 'ai-answers')).toMatchObject({ state: 'ready', reason: null })
