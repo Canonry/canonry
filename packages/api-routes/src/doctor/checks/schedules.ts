@@ -3,7 +3,7 @@ import { CheckCategories, CheckScopes, CheckStatuses, isScheduleEnabled, Schedul
 import { allSchedules as schedules } from '@canonry/canonry-db'
 import { schedulerCronRefusal } from '../../schedule-utils.js'
 import type { CheckDefinition, DoctorContext, ProjectInfo } from '../types.js'
-import { gradesDataRefreshSchedule, gradesTrafficSyncSchedule } from './sync-schedules.js'
+import { gradesDataRefreshSchedule, gradesTrafficSyncSchedule, listed } from './sync-schedules.js'
 
 /**
  * The check that grades the project's schedule of this kind instead, if one
@@ -17,10 +17,6 @@ function gradedElsewhere(ctx: DoctorContext, project: ProjectInfo, kind: string)
   if (kind === SchedulableRunKinds['traffic-sync']) return gradesTrafficSyncSchedule(ctx, project) ? 'traffic.source.sync-schedule' : null
   if (kind === SchedulableRunKinds['data-refresh']) return gradesDataRefreshSchedule(ctx, project) ? 'data-refresh.schedule' : null
   return null
-}
-
-function listed(words: readonly string[]): string {
-  return words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
 }
 
 /**

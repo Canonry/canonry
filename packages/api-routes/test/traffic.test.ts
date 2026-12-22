@@ -912,7 +912,10 @@ describe('traffic source cutover staging', () => {
 
     // A Cloud Run connect creates no schedule, so nothing would ever sync it.
     const cloudRun = await connect('cloud-run', { gcpProjectId: 'gcp-unscheduled', keyJson: SA_KEY })
-    expect(await check()).toMatchObject({ status: 'fail', code: 'traffic.sync-schedule.missing', summary: expect.stringContaining('it will not sync on its own (it has never synced)') })
+    expect(await check()).toMatchObject({
+      status: 'fail', code: 'traffic.sync-schedule.missing', summary: expect.stringContaining('it will not sync on its own (it has never synced)'),
+      alert: { line: expect.stringContaining('it will not sync on its own.') },
+    })
     await setSchedule(cloudRun.id, true)
     expect(await check()).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok' })
 
@@ -924,7 +927,7 @@ describe('traffic source cutover staging', () => {
     expect(activated.statusCode, activated.payload).toBe(200)
     expect(await check()).toMatchObject({ status: 'ok', summary: expect.stringContaining('"Vercel') })
     await setSchedule(vercel.id, false)
-    expect(await check()).toMatchObject({ status: 'fail', code: 'traffic.sync-schedule.disabled' })
+    expect(await check()).toMatchObject({ status: 'skipped', code: 'traffic.sync-schedule.disabled' })
 
     // Vercel fails and a direct push takes over, which removes the schedule. A failed source asks for one only while no other records.
     setSource(vercel.id, { status: TrafficSourceStatuses.error })

@@ -772,6 +772,8 @@ const syncLagCheck: CheckDefinition = {
           + 'Current lag may look healthy; the gap does not close on its own.',
         remediation,
         details,
+        // Only a backfill or a declared gap clears this, so a missing schedule must not hide it.
+        ownCause: true,
         alert: unrecoveredAlert(ctx.project!.name, unrecovered),
       }
     }

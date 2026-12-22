@@ -103,10 +103,12 @@ function recordingSources(sources: readonly SourceRow[]): SourceRow[] {
   return sources.filter(source => source.status === TrafficSourceStatuses.error)
 }
 
+/** What it means for a source that no schedule syncs it, and the same with the time of its last sync. */
+function stops(source: SourceRow): string {
+  return source.lastSyncedAt ? 'its traffic stops at its last sync' : 'it will not sync on its own'
+}
 function stopsAt(source: SourceRow): string {
-  return source.lastSyncedAt
-    ? `its traffic stops at its last sync (${source.lastSyncedAt})`
-    : 'it will not sync on its own (it has never synced)'
+  return `${stops(source)} (${source.lastSyncedAt ?? 'it has never synced'})`
 }
 
 /**
@@ -181,29 +183,33 @@ function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: S
   return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_CRON}"${unknownZoneFlag(schedule)}`
 }
 
-/** One finding: the same command, once in the fix and once in the alert, with the `schedule enable` it needs after it, if any. */
+/** One finding: the same command, once in the fix and once in the alert. */
 function finding(
   status: CheckOutput['status'],
   code: string,
-  text: { summary: string; label: string; line: string; fix: string; command: string; why?: string; thenEnable?: string },
+  text: { summary: string; label: string; line: string; fix: string; command: string },
   details: Record<string, unknown>,
 ): CheckOutput {
-  const { fix, command, why = '', thenEnable } = text
+  const { summary, label, line, fix, command } = text
   return {
     status,
     code,
-    summary: text.summary,
-    remediation: `${fix}${why}: \`${command}\`.${thenEnable ? ` Then turn it back on: \`${thenEnable}\`.` : ''}`,
+    summary,
+    remediation: `${fix}: \`${command}\`.`,
     details,
-    alert: {
-      label: text.label,
-      line: text.line,
-      next: `${fix} with \`${command}\`${thenEnable ? `, then turn it back on with \`${thenEnable}\`` : ''}.`,
-    },
+    alert: { label, line, next: `${fix} with \`${command}\`.` },
   }
 }
 
-const NOT_RESAVED = ', because its stored one cannot be saved again'
+/**
+ * A schedule that is turned off. Only a person turns one off, so this is their
+ * choice, not a fault: it says how to turn it back on, and skipped never alerts.
+ */
+function turnedOff(code: string, summary: string, remediation: string, details: Record<string, unknown>): CheckOutput {
+  return { status: CheckStatuses.skipped, code, summary, remediation, details }
+}
+
+const NOT_RESAVED = 'because its stored one cannot be saved again'
 
 /**
  * The project's traffic sources, newest first, with the ones that record its
@@ -267,34 +273,28 @@ const trafficSyncScheduleCheck: CheckDefinition = {
         return finding(CheckStatuses.fail, 'traffic.sync-schedule.missing', {
           summary: `No schedule syncs the traffic source "${name}", so ${stopsAt(source)}.`,
           label: 'Traffic sync not scheduled',
-          line: `No schedule syncs "${name}", so its traffic stops at its last sync.`,
+          line: `No schedule syncs "${name}", so ${stops(source)}.`,
           fix: 'Add one',
           command,
         }, details)
       case 'other-source':
         return finding(CheckStatuses.fail, 'traffic.sync-schedule.other-source', {
-          summary: `The traffic-sync schedule ${schedule!.sourceId ? `syncs source ${schedule!.sourceId}, not "${name}"` : 'names no source'}, so "${name}" stops at its last sync (${source.lastSyncedAt ?? 'never synced'}).`,
+          summary: `No schedule syncs the traffic source "${name}", so ${stopsAt(source)}. The traffic-sync schedule ${schedule!.sourceId ? `syncs source ${schedule!.sourceId} instead` : 'names no source'}.`,
           label: 'Traffic sync points elsewhere',
-          line: `The traffic-sync schedule does not sync "${name}", so its traffic stops at its last sync.`,
+          line: `The traffic-sync schedule does not sync "${name}", so ${stops(source)}.`,
           fix: 'Point it at this source',
           command,
         }, details)
-      case 'disabled': {
-        const text = {
-          summary: `The traffic-sync schedule for "${name}" is turned off, so ${stopsAt(source)}.`,
-          label: 'Traffic sync turned off',
-          line: `The schedule that syncs "${name}" is turned off, so its traffic stops at its last sync.`,
-        }
-        return finding(CheckStatuses.fail, 'traffic.sync-schedule.disabled', enableResavesTiming(schedule!)
-          ? { ...text, fix: 'Turn it back on', command: `canonry schedule enable ${shellQuote(project.name)} --kind traffic-sync` }
+      case 'disabled':
+        return turnedOff('traffic.sync-schedule.disabled', `The traffic-sync schedule for "${name}" is turned off, so ${stopsAt(source)}.`, enableResavesTiming(schedule!)
+          ? `To turn it back on: \`canonry schedule enable ${shellQuote(project.name)} --kind traffic-sync\`.`
           // `schedule set` turns a traffic-sync schedule back on.
-          : { ...text, fix: 'Turn it back on with a new timing', why: NOT_RESAVED, command }, details)
-      }
+          : `To turn it back on, give it a new timing, ${NOT_RESAVED}: \`${command}\`.`, details)
       case 'invalid':
         return finding(CheckStatuses.fail, 'traffic.sync-schedule.invalid', {
           summary: `The traffic-sync schedule for "${name}" has a timing the scheduler cannot run, so ${stopsAt(source)}.`,
           label: 'Traffic sync never runs',
-          line: `The schedule that syncs "${name}" has a timing the scheduler cannot run, so its traffic stops at its last sync.`,
+          line: `The schedule that syncs "${name}" has a timing the scheduler cannot run, so ${stops(source)}.`,
           fix: 'Set a timing that runs',
           command,
         }, details)
@@ -320,8 +320,8 @@ const REFRESHED_INTEGRATIONS = [
   { key: 'bing', label: 'Bing', jobs: [SchedulableRunKinds['bing-sync'], SchedulableRunKinds['bing-inspect-sitemap']], connection: bingConnection },
 ] as const
 
-function listed(labels: readonly string[]): string {
-  return labels.length <= 1 ? labels.join('') : `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`
+export function listed(words: readonly string[]): string {
+  return words.length <= 1 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words.at(-1)}`
 }
 
 /**
@@ -329,12 +329,23 @@ function listed(labels: readonly string[]): string {
  * (`integration-sync.ts`), with the jobs only the data-refresh schedule runs.
  * A job whose own schedule is on leaves the combined refresh, whether or not
  * the scheduler can run that schedule (`refresh-queue.ts`), and
- * `schedules.cron.runnable` reports one it cannot.
+ * `schedules.cron.runnable` reports a cron it cannot. One whose own schedule
+ * is off goes back to the combined refresh. With none stored to go back to,
+ * somebody turned that job off, so it is not asked about.
  */
 function refreshedIntegrations(ctx: DoctorContext, project: ProjectInfo) {
-  const own = new Set<string>(ctx.db.select().from(allSchedules).where(eq(allSchedules.projectId, project.id)).all().filter(isScheduleEnabled).map(row => row.kind))
+  // Only these columns: a corrupt recurrence on any other row would throw here.
+  const on = new Map<string, boolean>(ctx.db
+    .select({ kind: allSchedules.kind, enabled: allSchedules.enabled, integrationEnabled: allSchedules.integrationEnabled })
+    .from(allSchedules).where(eq(allSchedules.projectId, project.id)).all()
+    .map(row => [row.kind, isScheduleEnabled(row)]))
+  const hasCombined = on.has(SchedulableRunKinds['data-refresh'])
   return REFRESHED_INTEGRATIONS.map(({ key, label, jobs, connection }) => ({
-    key, label, state: connection(ctx, project).state, combined: jobs.filter(job => !own.has(job)),
+    key,
+    label,
+    state: connection(ctx, project).state,
+    combined: jobs.filter(job => (hasCombined ? on.get(job) !== true : !on.has(job))),
+    off: jobs.filter(job => on.get(job) === false),
   }))
 }
 
@@ -365,10 +376,11 @@ const dataRefreshScheduleCheck: CheckDefinition = {
     const refreshed = connected.filter(usesCombinedRefresh)
     if (refreshed.length === 0) {
       const names = listed(connected.map(integration => integration.label))
+      const off = connected.flatMap(integration => integration.off)
       return {
         status: CheckStatuses.skipped,
         code: 'data-refresh.schedule.own-schedules',
-        summary: `${names} ${connected.length === 1 ? 'runs on its own schedule, so it needs' : 'run on their own schedules, so they need'} no data-refresh schedule.`,
+        summary: `${names} ${connected.length === 1 ? 'has its own schedule, so it needs' : 'have their own schedules, so they need'} no data-refresh schedule.${off.length > 0 ? ` Turned off: ${listed(off)}.` : ''}`,
       }
     }
 
@@ -391,16 +403,11 @@ const dataRefreshScheduleCheck: CheckDefinition = {
           command: setDaily,
         }, details)
       case 'disabled': {
-        const text = {
-          summary: `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`,
-          label: 'Data refresh turned off',
-          line: `The schedule that refreshes ${names} is turned off, so ${their} data stops at the last sync.`,
-        }
         const enable = `canonry schedule enable ${shellQuote(project.name)} --kind data-refresh`
-        return finding(CheckStatuses.warn, 'data-refresh.schedule.disabled', enableResavesTiming(schedule!)
-          ? { ...text, fix: 'Turn it back on', command: enable }
+        return turnedOff('data-refresh.schedule.disabled', `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`, enableResavesTiming(schedule!)
+          ? `To turn it back on: \`${enable}\`.`
           // `schedule set` keeps a paused refresh schedule paused.
-          : { ...text, fix: 'Set a new timing', why: NOT_RESAVED, command: setDaily, thenEnable: enable }, details)
+          : `To turn it back on, first give it a new timing, ${NOT_RESAVED}: \`${setDaily}\`. Then: \`${enable}\`.`, details)
       }
       case 'invalid':
         return finding(CheckStatuses.warn, 'data-refresh.schedule.invalid', {

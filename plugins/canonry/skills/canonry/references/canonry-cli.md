@@ -920,7 +920,7 @@ Set one schedule per job in **Settings → Scheduled runs** for a Simple or Adva
 
 A new dedicated schedule takes over its job from the combined `data-refresh` while enabled. Pause or remove it to return the job to the next combined refresh.
 
-`cnry doctor --project <project> --check data-refresh.schedule` warns when a connected Search Console, GA4 or Bing job has neither, so its data would stop at the last sync, and names the command that fixes it.
+`cnry doctor --project <project> --check data-refresh.schedule` warns when a connected Search Console, GA4 or Bing job has neither, so its data would stop at the last sync, and names the command that fixes it. It never warns about a schedule you turned off, `data-refresh` or a job's own.
 
 If you already had both `data-refresh` and a Google Business Profile or ChatGPT Ads schedule in 7.172.0, both times still run. A shared time runs the job once. Editing either schedule keeps this behavior. To use only the dedicated time for that job, delete and recreate its dedicated schedule.
 

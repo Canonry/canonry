@@ -208,11 +208,27 @@ it('fails a traffic source nothing syncs again, in place of the checks its data 
   for (const [id, supersededCode] of Object.entries(later)) {
     expect(unscheduled[id]).toMatchObject({ status: 'skipped', code: `${id}.superseded`, details: { supersededBy: [TRAFFIC], supersededCode } })
   }
+  // Traffic already lost stays reported beside it: no schedule brings that back.
+  db.update(trafficSources).set({ skippedThroughAt: STORED_AT }).run()
+  expect(await read('example', [TRAFFIC, 'traffic.source.sync-lag'])).toMatchObject({
+    [TRAFFIC]: { status: 'fail' }, 'traffic.source.sync-lag': { status: 'fail', code: 'traffic.sync-lag.unrecovered-skip' },
+  })
+  db.update(trafficSources).set({ skippedThroughAt: null }).run()
 
   await putSchedule({ kind: 'traffic-sync', cron: '*/30 * * * *', sourceId: 'queue' })
   const scheduled = await read('example', [TRAFFIC, ...Object.keys(later)])
   expect(scheduled[TRAFFIC]).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok', summary: 'The traffic-sync schedule syncs "Example Queue" (*/30 * * * *, UTC).' })
   for (const [id, code] of Object.entries(later)) expect(scheduled[id]).toMatchObject({ status: 'warn', code })
+
+  // Turning it off is somebody's choice: shown without an alert, while the data checks go on as they did.
+  await putSchedule({ kind: 'traffic-sync', cron: '*/30 * * * *', sourceId: 'queue', enabled: false })
+  const paused = await read('example', [TRAFFIC, ...Object.keys(later)])
+  expect(paused[TRAFFIC]).toMatchObject({
+    status: 'skipped',
+    code: 'traffic.sync-schedule.disabled',
+    summary: `The traffic-sync schedule for "Example Queue" is turned off, so its traffic stops at its last sync (${lastSyncedAt}).`,
+  })
+  for (const [id, code] of Object.entries(later)) expect(paused[id]).toMatchObject({ status: 'warn', code })
 })
 
 it('keeps a stored traffic timing in the fix only when the schedule route saves it again', async () => {
@@ -240,7 +256,7 @@ it('keeps a stored traffic timing in the fix only when the schedule route saves 
     expect((await read('example', [TRAFFIC]))[TRAFFIC], label).toMatchObject({
       status: 'fail',
       code: 'traffic.sync-schedule.other-source',
-      summary: `The traffic-sync schedule syncs source archived, not "Example Queue", so "Example Queue" stops at its last sync (${STORED_AT}).`,
+      summary: `No schedule syncs the traffic source "Example Queue", so its traffic stops at its last sync (${STORED_AT}). The traffic-sync schedule syncs source archived instead.`,
       remediation: `Point it at this source: \`${set}\`.`,
     })
 
@@ -249,11 +265,11 @@ it('keeps a stored traffic timing in the fix only when the schedule route saves 
 
     db.update(schedules).set({ enabled: false }).run()
     expect((await read('example', [TRAFFIC]))[TRAFFIC], label).toMatchObject({
-      status: 'fail',
+      status: 'skipped',
       code: 'traffic.sync-schedule.disabled',
       remediation: resaves
-        ? 'Turn it back on: `canonry schedule enable example --kind traffic-sync`.'
-        : `Turn it back on with a new timing, because its stored one cannot be saved again: \`${set}\`.`,
+        ? 'To turn it back on: `canonry schedule enable example --kind traffic-sync`.'
+        : `To turn it back on, give it a new timing, because its stored one cannot be saved again: \`${set}\`.`,
     })
   }
 })
@@ -261,6 +277,14 @@ it('keeps a stored traffic timing in the fix only when the schedule route saves 
 it('warns about each connected integration only the combined refresh keeps current, until it can run', async () => {
   const refresh = async () => (await read('example', [REFRESH]))[REFRESH]
   const daily = 'canonry schedule set example --kind data-refresh --preset daily'
+  const storeless = Fastify()
+  storeless.register(apiRoutes, { db, skipAuth: true })
+  const unstored = await storeless.inject({ method: 'GET', url: `/api/v1/projects/example/doctor?check=${REFRESH}` })
+  await storeless.close()
+  expect(unstored.json<{ checks: Check[] }>().checks).toMatchObject([{ status: 'skipped', code: 'data-refresh.schedule.store-unavailable' }])
+  // A row of another kind whose calendar no longer parses must not break this check.
+  stored('example', 'site-audit', '', 'UTC')
+  db.$client.exec(`UPDATE schedules SET recurrence = '{' WHERE kind = 'site-audit'`)
   expect(await refresh()).toMatchObject({ status: 'skipped', code: 'data-refresh.schedule.not-connected' })
   connected.add('gsc')
   expect(await refresh()).toMatchObject({
@@ -283,16 +307,20 @@ it('warns about each connected integration only the combined refresh keeps curre
   expect(await refresh()).toMatchObject({
     status: 'skipped',
     code: 'data-refresh.schedule.own-schedules',
-    summary: 'Search Console, GA4 and Bing run on their own schedules, so they need no data-refresh schedule.',
+    summary: 'Search Console, GA4 and Bing have their own schedules, so they need no data-refresh schedule.',
   })
 
-  // Pausing its own schedule returns a job to the combined refresh.
+  // Pausing its own schedule turns a job off, or returns it to the combined refresh once there is one.
   await putSchedule({ kind: 'ga-sync', preset: 'daily', enabled: false })
-  expect(await refresh()).toMatchObject({ code: 'data-refresh.schedule.missing', details: { jobs: ['ga-sync'] } })
+  expect(await refresh()).toMatchObject({
+    status: 'skipped',
+    code: 'data-refresh.schedule.own-schedules',
+    summary: 'Search Console, GA4 and Bing have their own schedules, so they need no data-refresh schedule. Turned off: ga-sync.',
+  })
   await putSchedule({ kind: 'data-refresh', preset: 'daily' })
   expect(await refresh()).toMatchObject({ status: 'ok', code: 'data-refresh.schedule.ok', summary: 'The data-refresh schedule refreshes GA4 (0 6 * * *, UTC).' })
   await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
-  expect(await refresh()).toMatchObject({ status: 'warn', code: 'data-refresh.schedule.disabled', remediation: 'Turn it back on: `canonry schedule enable example --kind data-refresh`.' })
+  expect(await refresh()).toMatchObject({ status: 'skipped', code: 'data-refresh.schedule.disabled', remediation: 'To turn it back on: `canonry schedule enable example --kind data-refresh`.' })
   // As an older version could have stored it.
   const store = (row: Partial<typeof schedules.$inferInsert>) => db.update(schedules).set({ enabled: true, ...row }).where(eq(schedules.kind, 'data-refresh')).run()
   store({ timezone: 'Mars/Olympus_Mons' })
@@ -300,9 +328,9 @@ it('warns about each connected integration only the combined refresh keeps curre
   // `schedule set` keeps a paused refresh schedule paused, so this takes both commands.
   store({ enabled: false })
   expect(await refresh()).toMatchObject({
+    status: 'skipped',
     code: 'data-refresh.schedule.disabled',
-    remediation: `Set a new timing, because its stored one cannot be saved again: \`${daily} --timezone=UTC\`. Then turn it back on: \`canonry schedule enable example --kind data-refresh\`.`,
-    alert: { next: `Set a new timing with \`${daily} --timezone=UTC\`, then turn it back on with \`canonry schedule enable example --kind data-refresh\`.` },
+    remediation: `To turn it back on, first give it a new timing, because its stored one cannot be saved again: \`${daily} --timezone=UTC\`. Then: \`canonry schedule enable example --kind data-refresh\`.`,
   })
   store({ cronExpr: '', preset: null, timezone: 'UTC', recurrence: { everyDays: 1, startDate: '2026-11-01', time: '06:00' } })
   expect(await refresh()).toMatchObject({ status: 'ok', summary: 'The data-refresh schedule refreshes GA4 (every day at 06:00, UTC).' })

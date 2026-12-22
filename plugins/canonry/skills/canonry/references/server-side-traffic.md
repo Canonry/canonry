@@ -1365,7 +1365,7 @@ The doctor checks are adapter-agnostic. When they fail or warn:
 | `traffic.source.queue-backlog` | `traffic.queue-backlog.within-drain-budget` | 1–1,000 Queue messages remain. If no new messages arrive, the next scheduled sync can drain them. Run a manual sync to accelerate. |
 | `traffic.source.queue-backlog` | `traffic.queue-backlog.remaining` | More than 1,000 Queue messages remain. Run a manual sync. If the backlog persists, shorten the traffic-sync schedule. |
 | `traffic.source.sync-schedule` | `traffic.sync-schedule.missing` | Nothing syncs the source after its first sync: the Cloud Run and WordPress connects create no schedule. Add one with `cnry schedule set <project> --kind traffic-sync --source <id> --cron "*/30 * * * *"`. |
-| `traffic.source.sync-schedule` | `traffic.sync-schedule.disabled` | The source's schedule is turned off. Turn it back on with `cnry schedule enable <project> --kind traffic-sync`. |
+| `traffic.source.sync-schedule` | `traffic.sync-schedule.disabled` | The source's schedule is turned off. Only a person turns one off, so this is `skipped` and never alerts; it names the command that turns it back on. `traffic.source.sync-lag` still warns once the last sync is 3 hours old. |
 | `traffic.source.sync-schedule` | `traffic.sync-schedule.other-source` | The project's one traffic-sync schedule syncs another source. Run the `cnry schedule set` command the check names; it keeps the schedule's timing when the schedule route accepts it, and otherwise offers every 30 minutes. |
 | `traffic.source.sync-schedule` | `traffic.sync-schedule.invalid` | The schedule is on, but the scheduler will not run its timing: a cron node-cron refuses (such as `*/3O * * * *`, `5/15 * * * *` or February 31), or a corrupt calendar recurrence. Run the `cnry schedule set` command the check names. |
 | `traffic.source.credentials` | `traffic.credentials.resolve-failed` | Reconnect from the host that owns the source credentials. Queue pull requires a non-empty Account Queues Edit token paired by source ID. |
@@ -1377,7 +1377,9 @@ While `traffic.source.sync-schedule` fails, `traffic.source.sync-lag`,
 `traffic.source.recent-data` and `traffic.source.queue-backlog` report
 `skipped` with codes ending in `.superseded`; `details.supersededCode` keeps
 the code each would have reported. Fix the schedule first: once one syncs the
-source, each reports its own findings again.
+source, each reports its own findings again. A recorded gap
+(`traffic.sync-lag.unrecovered-skip`) is never set aside, because only a
+backfill or `cnry traffic declare-gap` clears it.
 
 Cloudflare doctor behavior is capability-driven: only
 `deliveryMode=direct-push` (and legacy Cloudflare rows with no mode) skips
@@ -1412,7 +1414,7 @@ Use these cadences only for Cloud Run, WordPress, and Vercel:
 |---|---|
 | `0 */6 * * *` (every 6h) | Production agencies tracking active client sites |
 | `0 0 * * *` (daily) | Lower-traffic sites or local dev |
-| Manual only | First few weeks while validating data |
+| Manual only | First few weeks while validating data. Set a schedule, then turn it off with `cnry schedule disable <project> --kind traffic-sync`: with none, `traffic.source.sync-schedule` fails |
 
 ## Telemetry
 
