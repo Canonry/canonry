@@ -66,6 +66,7 @@ export function visibilityChecks(runs: readonly ApiRun[]) {
   const times = onePerDay([...new Set(whole.map(run => run.createdAt))].map(createdAt => ({ createdAt })))
     .map(({ last }) => last.createdAt)
   const newestAt = times.at(-1)
+  const planned = (run: ApiRun) => run.measurementPlanVersionId != null
   return {
     finished,
     /** The runs whose answers a page shows: the newest check's, or the newest run's until there is a check. */
@@ -75,8 +76,8 @@ export function visibilityChecks(runs: readonly ApiRun[]) {
     askedSince: newestAt ? finished.filter(run => run.queries != null && run.createdAt > newestAt).reverse() : [],
     /** Every run that belongs to a check on the chart. */
     checkIds: new Set(whole.filter(run => times.includes(run.createdAt)).map(run => run.id)),
-    /** When the project's first check started. */
-    firstAt: whole[0]?.createdAt ?? null,
+    /** When the first check started, counting an Advanced plan's apart from those before it, as every read does. */
+    firstAt: whole.find(run => planned(run) === planned(whole.at(-1)!))?.createdAt ?? null,
     /** When the newest check started, and the one before it. */
     newestAt: newestAt ?? null,
     previousAt: times.at(-2) ?? null,

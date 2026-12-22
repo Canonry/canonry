@@ -157,6 +157,9 @@ describe('useProjectDashboard', () => {
     ]
     // Then York is asked again, and its check is the project's newest too.
     generations.push([...generations[4]!, { ...run('York-29', 'alpha', day(7, 29)), location: 'York' }])
+    // The site moved to an Advanced plan in June. Its checks are never compared with the ones from before.
+    const planned = (id: string, createdAt: string) => ({ ...run(id, 'alpha', createdAt), measurementPlanVersionId: 'plan-1' })
+    generations.push([run('simple', 'alpha', day(5, 1)), planned('advanced-1', day(6, 1)), planned('advanced-2', day(8, 1))])
     let generation = 0
     const paths: string[] = []
     const restoreFetch = installFetch(path => {
@@ -209,6 +212,9 @@ describe('useProjectDashboard', () => {
     paths.length = 0
     rerender({ place: 'york' })
     await waitForState(() => expect(paths.filter(path => /\/timeline/.test(path)).map(path => path.split('?')[1])).toEqual(['limit=27']))
+
+    await readsOf(6, `${day(8, 1)}:advanced-2`)
+    expect(result.current.firstCheckAt).toBe(day(6, 1))
   })
 
   test('refetching core state does not activate disabled optional queries', async () => {
