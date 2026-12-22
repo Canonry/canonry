@@ -272,6 +272,17 @@ test.each(['simple', 'advanced'] as const)('mounts the saved theme control in th
   fireEvent.click(within(menu).getByRole('menuitemradio', { name: 'Light' }))
   expectTheme('light')
   expect(localStorage.getItem(STORAGE_KEY)).toBe('light')
+
+  // The menu editor opens from the same menu, draws each page's real icon and saves a move.
+  fireEvent.click(accountMenuTrigger)
+  fireEvent.click(within(await screen.findByRole('menu', { name: 'Account menu' })).getByRole('menuitem', { name: 'Edit menu' }))
+  const editor = await screen.findByRole('dialog', { name: 'Edit menu' })
+  const shown = () => within(within(editor).getByRole('list', { name: 'In the menu' })).getAllByRole('listitem')
+  const firstPage = shown()[0]!
+  expect(firstPage.textContent).toContain('AI Visibility')
+  expect(firstPage.querySelector('svg.lucide-grip-vertical + span > svg')).not.toBeNull()
+  fireEvent.click(within(firstPage).getByRole('button', { name: 'Move AI Visibility down' }))
+  expect(shown()[1]!.textContent).toContain('AI Visibility')
 })
 
 test('keeps embedded hosts in control of the canvas and leaves out the standalone selector', async () => {

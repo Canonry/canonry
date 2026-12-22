@@ -1,12 +1,10 @@
 import {
-  isValidElement,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ComponentType,
   type DragEvent,
-  type ReactNode,
   type RefObject,
 } from 'react'
 import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react'
@@ -28,7 +26,7 @@ type MenuGroup = 'main' | 'more'
 export interface EditMenuItem {
   key: string
   label: string
-  icon: ReactNode | ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>
+  icon: ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>
 }
 
 export interface EditMenuPanelProps {
@@ -41,12 +39,6 @@ export interface EditMenuPanelProps {
 interface DropTarget {
   group: MenuGroup
   index: number
-}
-
-function renderItemIcon(icon: EditMenuItem['icon']): ReactNode {
-  if (isValidElement(icon) || typeof icon !== 'function') return icon
-  const Icon = icon
-  return <Icon className="size-[18px]" aria-hidden="true" />
 }
 
 export function EditMenuPanel({
@@ -233,6 +225,7 @@ export function EditMenuPanel({
           keys.map((key, index) => {
             const item = itemByKey.get(key)
             if (!item) return null
+            const Icon = item.icon
             const isFirstOverall = group === 'main' && index === 0
             const isLastOverall =
               (group === 'more' && index === resolved.more.length - 1) ||
@@ -274,7 +267,7 @@ export function EditMenuPanel({
                 )}
                 <GripVertical className="size-4 shrink-0 cursor-grab text-secondary" aria-hidden="true" />
                 <span className="inline-flex size-[18px] shrink-0 items-center justify-center text-secondary" aria-hidden="true">
-                  {renderItemIcon(item.icon)}
+                  <Icon className="size-[18px]" aria-hidden="true" />
                 </span>
                 <span className="min-w-0 flex-1 truncate text-copy-15-strong text-primary">
                   {item.label}
