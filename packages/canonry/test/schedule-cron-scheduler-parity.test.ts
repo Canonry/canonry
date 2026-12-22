@@ -4,6 +4,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { expect, it, vi } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
+import type { CalendarRecurrence } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, schedules, trafficSources } from '@canonry/canonry-db'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -29,10 +30,15 @@ it.each([
   { cronExpr: '0 6 31 2 *', timezone: 'UTC', runs: false },
   // The scheduler cannot read a step on a single minute; the parser reads it as 5, 20, 35 and 50.
   { cronExpr: '5/15 * * * *', timezone: 'UTC', runs: false },
-  // A calendar runs only while its stored recurrence is one this version reads.
-  { cronExpr: '', timezone: 'UTC', recurrence: { everyDays: 2, startDate: '2026-11-01', time: '09:00' }, runs: true },
-  { cronExpr: '', timezone: 'UTC', recurrence: { everyDays: 2, startDate: '2026-11-01', time: '09:00', weekday: 1 }, runs: false },
-])('grades a stored timing $cronExpr $recurrence in $timezone the way the scheduler does', async ({ cronExpr, timezone, recurrence = null, runs }) => {
+])('grades a stored cron $cronExpr in $timezone the way the scheduler does', gradesLikeTheScheduler)
+
+// A calendar runs only while its stored recurrence is one this version reads.
+it.each([
+  { timezone: 'UTC', recurrence: { everyDays: 2, startDate: '2026-11-01', time: '09:00' }, runs: true },
+  { timezone: 'UTC', recurrence: { everyDays: 2, startDate: '2026-11-01', time: '09:00', weekday: 1 }, runs: false },
+])('grades a stored calendar $recurrence the way the scheduler does', gradesLikeTheScheduler)
+
+async function gradesLikeTheScheduler({ cronExpr = '', timezone, recurrence = null, runs }: { cronExpr?: string; timezone: string; recurrence?: CalendarRecurrence | null; runs: boolean }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-schedule-cron-parity-'))
   const db = createTestDatabase(path.join(directory, 'test.db'))
   const now = new Date().toISOString()
@@ -84,4 +90,4 @@ it.each([
     db.$client.close()
     fs.rmSync(directory, { recursive: true, force: true })
   }
-})
+}
