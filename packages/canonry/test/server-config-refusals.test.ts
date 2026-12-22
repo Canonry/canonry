@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { users, type DatabaseClient } from '@canonry/canonry-db'
 import { createUserSession, USER_SESSION_COOKIE_NAME } from '@canonry/canonry-api-routes'
 import { googleOAuthNotConfigured, noSnapshotProvider, PROVIDER_SETUP_STEPS } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from '../src/config.js'
@@ -34,8 +35,7 @@ describe('requests that need configuration this instance lacks', () => {
     vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
     for (const name of AGENT_KEY_ENV) vi.stubEnv(name, '')
     const dbPath = path.join(tmpDir, 'test.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const config: CanonryConfig = { apiUrl: 'http://localhost:4100', database: dbPath, apiKey, providers: {} }
     app = await createServer({ config, db, logger: false })
@@ -51,6 +51,7 @@ describe('requests that need configuration this instance lacks', () => {
   afterEach(async () => {
     await app.close()
     vi.unstubAllEnvs()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 

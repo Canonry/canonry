@@ -4,15 +4,15 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, runs, queries, querySnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, queries, querySnapshots } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-latest-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true } satisfies ApiRoutesOptions)

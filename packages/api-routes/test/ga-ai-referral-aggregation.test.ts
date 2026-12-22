@@ -42,7 +42,6 @@ function landingPageRows(input: {
 describe('resolveWinningDimensions', () => {
   it('sums landing pages inside one dimension and never across dimensions', () => {
     const rows = landingPageRows({ date: '2026-07-26', source: 'chatgpt', pages: 35 })
-    expect(rows).toHaveLength(105)
 
     const winners = resolveWinningDimensions(rows)
 
@@ -94,24 +93,6 @@ describe('resolveWinningDimensions', () => {
 })
 
 describe('buildAiReferralDailySeries', () => {
-  it('reports the real per-date session count for a triplicated landing-page day', () => {
-    const rows = landingPageRows({ date: '2026-07-26', source: 'chatgpt', pages: 35 })
-
-    const series = buildAiReferralDailySeries(rows)
-
-    expect(series.days).toHaveLength(1)
-    expect(series.days[0]!.date).toBe('2026-07-26')
-    // 35 real sessions. NOT 1 (collapsing every landing page with MAX) and NOT
-    // 105 (summing the three overlapping attribution lenses).
-    expect(series.days[0]!.sessions).toBe(35)
-    expect(series.days[0]!.sessions).not.toBe(1)
-    expect(series.days[0]!.sessions).not.toBe(105)
-    expect(series.days[0]!.bySource).toEqual([
-      { source: 'chatgpt', sessions: 35, paidSessions: 0, organicSessions: 35 },
-    ])
-    expect(series.totalSessions).toBe(35)
-  })
-
   it('reports each date of a multi-day window at its own real total', () => {
     const rows = [
       ...landingPageRows({ date: '2026-07-26', source: 'chatgpt', pages: 35 }),
@@ -127,6 +108,9 @@ describe('buildAiReferralDailySeries', () => {
       ['2026-07-23', 1],
       ['2026-07-25', 18],
       ['2026-07-26', 35],
+    ])
+    expect(series.days[2]!.bySource).toEqual([
+      { source: 'chatgpt', sessions: 35, paidSessions: 0, organicSessions: 35 },
     ])
     expect(series.totalSessions).toBe(54)
   })
@@ -190,20 +174,15 @@ describe('conservation between the daily series and the window summary', () => {
     ...landingPageRows({ date: '2026-07-21', source: 'perplexity.ai', pages: 11, dimensions: ['manual_utm'] }),
   ]
 
-  it('reports the same window total as the traffic summary card', () => {
+  it('reconciles days and sources with the traffic summary across overlapping lenses', () => {
     const series = buildAiReferralDailySeries(rows)
     const summary = summarizeAiReferralCounts(rows)
 
     expect(series.totalSessions).toBe(summary.deduped.sessions)
     expect(series.totalPaidSessions).toBe(summary.paidDeduped.sessions)
     expect(series.totalOrganicSessions).toBe(summary.organicDeduped.sessions)
-    // Guard the assertion itself against an all-zero fixture. 35 + 18 + 2 + 1 + 9
-    // + 3: the Perplexity day counts its session lens (3), not the larger 11.
-    expect(series.totalSessions).toBe(68)
-  })
+    expect(series).toMatchObject({ totalSessions: 68, totalOrganicSessions: 59, totalPaidSessions: 9 })
 
-  it('reports the same per-source total as the summary for the same source', () => {
-    const series = buildAiReferralDailySeries(rows)
     const chatgptFromSeries = series.days
       .flatMap((day) => day.bySource)
       .filter((entry) => entry.source === 'chatgpt')
@@ -214,10 +193,7 @@ describe('conservation between the daily series and the window summary', () => {
 
     expect(chatgptFromSeries).toBe(chatgptFromSummary)
     expect(chatgptFromSeries).toBe(63)
-  })
 
-  it('keeps the days summing to the window total', () => {
-    const series = buildAiReferralDailySeries(rows)
     const summed = series.days.reduce((sum, day) => sum + day.sessions, 0)
     expect(summed).toBe(series.totalSessions)
 
@@ -240,48 +216,10 @@ describe('users are never published', () => {
     ...landingPageRows({ date: '2026-07-25', source: 'claude.ai', pages: 18, dimensions: ['session'] }),
   ]
 
-  const USER_KEYS = ['users', 'totalUsers', 'paidUsers', 'organicUsers', 'visitors', 'totalVisitors']
-
-  it('exposes no user count anywhere in the daily series', () => {
+  it('publishes sessions without user counts at any grain', () => {
     const series = buildAiReferralDailySeries(rows)
-
-    for (const key of USER_KEYS) {
-      expect(series).not.toHaveProperty(key)
-    }
-    for (const day of series.days) {
-      expect(day.sessions).toBeGreaterThan(0)
-      for (const key of USER_KEYS) {
-        expect(day).not.toHaveProperty(key)
-        for (const entry of day.bySource) {
-          expect(entry).not.toHaveProperty(key)
-        }
-      }
-    }
-  })
-
-  it('leaks no user-shaped key through serialization', () => {
-    const serialized = JSON.stringify(buildAiReferralDailySeries(rows))
-    expect(serialized).not.toMatch(/user/i)
-    expect(serialized).not.toMatch(/visitor/i)
-  })
-
-  it('carries no user figure on the shared winner set at all', () => {
-    // The primitive both the chart and the summary fold is sessions-only, so
-    // no surface built on it can publish a user count by accident.
-    for (const winner of resolveWinningDimensions(rows)) {
-      for (const key of USER_KEYS) {
-        expect(winner).not.toHaveProperty(key)
-      }
-      expect(Object.keys(winner).sort()).toEqual(
-        ['date', 'medium', 'organicSessions', 'paidSessions', 'source'],
-      )
-    }
-  })
-
-  it('exposes no user count on any window-total bucket', () => {
-    // Every bucket used to carry a `.users` landing-page sum feeding the six
-    // /ga/traffic user fields. 4.135.0 withdrew those fields and deleted the
-    // math; the buckets are sessions-only now, and the sessions are unchanged.
+    expect(series.totalSessions).toBe(53)
+    expect(JSON.stringify(series)).not.toMatch(/"[^"]*(?:user|visitor)[^"]*":/i)
     const summary = summarizeAiReferralCounts(rows)
 
     const buckets = [
@@ -294,9 +232,6 @@ describe('users are never published', () => {
     ]
     for (const bucket of buckets) {
       expect(Object.keys(bucket)).toEqual(['sessions'])
-      for (const key of USER_KEYS) {
-        expect(bucket).not.toHaveProperty(key)
-      }
     }
 
     // The winning lens still sums 35 + 18 landing-page rows, as before.

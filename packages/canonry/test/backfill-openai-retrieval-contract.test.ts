@@ -6,7 +6,8 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { RunKinds } from '@canonry/canonry-contracts'
 import type { RetrievalContract, RetrievalStatus } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
 
 // Every published canonry release has sent OpenAI tracked queries with
@@ -83,8 +84,7 @@ describe('backfill answer-visibility corrects the OpenAI retrieval contract', ()
     const configDir = path.join(tmpDir, 'config')
     fs.mkdirSync(configDir, { recursive: true })
     const dbPath = path.join(tmpDir, 'canonry.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     originalConfigDir = process.env.CANONRY_CONFIG_DIR
     process.env.CANONRY_CONFIG_DIR = configDir

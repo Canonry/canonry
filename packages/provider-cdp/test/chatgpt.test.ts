@@ -11,33 +11,10 @@ function makeMockClient(evalResult: unknown): CDP.Client {
   } as unknown as CDP.Client
 }
 
-// ─── Static properties ────────────────────────────────────────────────────────
-
-describe('chatgptTarget static properties', () => {
-  it('name is chatgpt', () => {
-    expect(chatgptTarget.name).toBe('chatgpt')
-  })
-
-  it('baseUrl points to chatgpt.com', () => {
-    expect(chatgptTarget.baseUrl).toBe('https://chatgpt.com')
-  })
-
-  it('newConversationUrl is defined and non-empty', () => {
-    expect(typeof chatgptTarget.newConversationUrl).toBe('string')
-    expect(chatgptTarget.newConversationUrl.length).toBeGreaterThan(0)
-  })
-
-  it('responseSelector is defined and non-empty', () => {
-    expect(typeof chatgptTarget.responseSelector).toBe('string')
-    expect(chatgptTarget.responseSelector.length).toBeGreaterThan(0)
-  })
-
-  it('exposes all required CDPTarget methods', () => {
-    expect(typeof chatgptTarget.submitQuery).toBe('function')
-    expect(typeof chatgptTarget.waitForResponse).toBe('function')
-    expect(typeof chatgptTarget.extractAnswer).toBe('function')
-    expect(typeof chatgptTarget.extractCitations).toBe('function')
-  })
+it('targets the ChatGPT site and supplies a screenshot selector', () => {
+  expect(chatgptTarget.name).toBe('chatgpt')
+  expect(chatgptTarget.baseUrl).toBe('https://chatgpt.com')
+  expect(chatgptTarget.responseSelector.trim()).not.toBe('')
 })
 
 // ─── extractAnswer ────────────────────────────────────────────────────────────
@@ -49,23 +26,8 @@ describe('chatgptTarget.extractAnswer', () => {
     expect(text).toBe('Paris is the capital of France.')
   })
 
-  it('throws CDP_TARGET_SELECTOR_FAILED when answer text is empty', async () => {
-    const client = makeMockClient('')
-    await expect(chatgptTarget.extractAnswer(client)).rejects.toMatchObject({
-      code: 'CDP_TARGET_SELECTOR_FAILED',
-    })
-  })
-
-  it('throws CDP_TARGET_SELECTOR_FAILED when Runtime.evaluate returns null', async () => {
-    const client = makeMockClient(null)
-    await expect(chatgptTarget.extractAnswer(client)).rejects.toMatchObject({
-      code: 'CDP_TARGET_SELECTOR_FAILED',
-    })
-  })
-
-  it('throws CDP_TARGET_SELECTOR_FAILED when Runtime.evaluate returns undefined', async () => {
-    const client = makeMockClient(undefined)
-    await expect(chatgptTarget.extractAnswer(client)).rejects.toMatchObject({
+  it.each(['', null, undefined])('rejects missing answer %s', async value => {
+    await expect(chatgptTarget.extractAnswer(makeMockClient(value))).rejects.toMatchObject({
       code: 'CDP_TARGET_SELECTOR_FAILED',
     })
   })

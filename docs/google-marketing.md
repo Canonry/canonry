@@ -113,6 +113,8 @@ The Google Ads sync stores conversion actions, effective campaign goals, and
 bounded metrics. The Tag Manager sync stores sanitized live and selected-draft
 graphs.
 
+Use schedule kind `google-ads-sync` or `gtm-sync` in **Settings → Scheduled runs** or with `cnry schedule set`. An enabled schedule takes that job out of the combined `data-refresh`. Enable it as an administrator or with a project-authorized key holding `write`, `google-marketing.read-live` and `google-marketing.write`. An active combined refresh also requires `ads.write`.
+
 ## Declare a conversion
 
 Use **Project → Conversions → Declare conversion** for the normal setup flow.

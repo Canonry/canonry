@@ -1,7 +1,8 @@
 import React from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
-import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { focusManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { act, cleanup, renderHook } from '@testing-library/react'
+import { waitForState } from './wait-for-state.js'
+import { focusManager, QueryClient, QueryClientProvider, useQueries, useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameAnalyticsCompetitorsQueryKey } from '@canonry/canonry-api-client/react-query'
 import { heyClient } from '../src/api.js'
 import { competitorEvidenceRevision, useCompetitorLandscapeRefresh } from '../src/queries/competitor-landscape-refresh.js'
@@ -33,42 +34,43 @@ test.each([false, true])('a revision change supersedes an in-flight old-history 
     initialProps: { revision: 'before-pin' },
     wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
   })
-  await waitFor(() => expect(fetchLandscape).toHaveBeenCalledTimes(1))
+  await waitForState(() => expect(fetchLandscape).toHaveBeenCalledTimes(1))
   rerender({ revision: 'after-pin' })
-  await waitFor(() => expect(client.getQueryData(key)).toEqual({ observed: ['fresh-rival'] }))
+  await waitForState(() => expect(client.getQueryData(key)).toEqual({ observed: ['fresh-rival'] }))
   expect(fetchLandscape).toHaveBeenCalledTimes(2)
   await act(async () => { finishOld?.({ observed: ['stale-rival'] }) })
   expect(client.getQueryData(key)).toEqual({ observed: ['fresh-rival'] })
 })
 
-for (const query of [{ window: '30d' as const }, { window: '30d' as const, groupKey: 'north' }, { window: '30d' as const, scope: 'all-markets' as const }]) {
-  test(`poll-driven completions, pins and publication refresh ${JSON.stringify(query)} once per revision`, async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
-    const fetchLandscape = vi.fn().mockResolvedValue({ observed: [] })
-    const key = getApiV1ProjectsByNameAnalyticsCompetitorsQueryKey({ client: heyClient, path: { name: 'demo' }, query })
-    const { rerender } = renderHook(({ revision }) => {
-      useQuery({ queryKey: key, queryFn: fetchLandscape, staleTime: 0, refetchOnWindowFocus: 'always' })
-      useCompetitorLandscapeRefresh('demo', revision, true)
-    }, {
-      initialProps: { revision: 'history-1/pins-1/active-1/draft-none' },
-      wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
-    })
-    await waitFor(() => expect(fetchLandscape).toHaveBeenCalledTimes(1))
-    await act(async () => { invalidateQueriesForRunKind(client, 'answer-visibility', 'demo') })
-    expect(fetchLandscape).toHaveBeenCalledTimes(1)
-    rerender({ revision: 'history-2/pins-1/active-1/draft-none' })
-    await waitFor(() => expect(fetchLandscape).toHaveBeenCalledTimes(2))
-    rerender({ revision: 'history-2/pins-1/active-1/draft-none' })
-    expect(fetchLandscape).toHaveBeenCalledTimes(2)
-    rerender({ revision: 'history-2/pins-2/active-1/draft-none' })
-    await waitFor(() => expect(fetchLandscape).toHaveBeenCalledTimes(3))
-    rerender({ revision: 'history-2/pins-2/active-1/draft-2' })
-    await waitFor(() => expect(fetchLandscape).toHaveBeenCalledTimes(4))
-    rerender({ revision: 'history-2/pins-2/active-2/draft-none' })
-    await waitFor(() => expect(fetchLandscape).toHaveBeenCalledTimes(5))
-    // Agent/CLI source classifications do not alter run identity. Focus is the
-    // explicit external-state refresh boundary, even with the app default off.
-    await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true) })
-    await waitFor(() => expect(fetchLandscape).toHaveBeenCalledTimes(6))
+test('each revision refreshes all and only the active scopes for this project once', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } })
+  const history = (name: string, scope: { groupKey?: string; scope?: 'all-markets' } = {}) => ({
+    queryKey: getApiV1ProjectsByNameAnalyticsCompetitorsQueryKey({ client: heyClient, path: { name }, query: { window: '30d', ...scope } }),
+    queryFn: vi.fn(async () => ({ observed: [] })),
+    refetchOnWindowFocus: 'always' as const,
   })
-}
+  const queries = [history('demo'), history('demo', { groupKey: 'north' }), history('demo', { scope: 'all-markets' }), history('neighbor')]
+  const reads = () => queries.map(query => query.queryFn.mock.calls.length)
+  const { rerender } = renderHook(({ revision }) => {
+    useQueries({ queries })
+    useCompetitorLandscapeRefresh('demo', revision, true)
+  }, {
+    initialProps: { revision: 'history-1/pins-1/active-1/draft-none' },
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+  })
+  await waitForState(() => expect(reads()).toEqual([1, 1, 1, 1]))
+  await act(async () => { invalidateQueriesForRunKind(client, 'answer-visibility', 'demo') })
+  expect(reads()).toEqual([1, 1, 1, 1])
+  rerender({ revision: 'history-2/pins-1/active-1/draft-none' })
+  await waitForState(() => expect(reads()).toEqual([2, 2, 2, 1]))
+  rerender({ revision: 'history-2/pins-1/active-1/draft-none' })
+  expect(reads()).toEqual([2, 2, 2, 1])
+  rerender({ revision: 'history-2/pins-2/active-1/draft-none' })
+  await waitForState(() => expect(reads()).toEqual([3, 3, 3, 1]))
+  rerender({ revision: 'history-2/pins-2/active-1/draft-2' })
+  await waitForState(() => expect(reads()).toEqual([4, 4, 4, 1]))
+  rerender({ revision: 'history-2/pins-2/active-2/draft-none' })
+  await waitForState(() => expect(reads()).toEqual([5, 5, 5, 1]))
+  await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true) })
+  await waitForState(() => expect(reads()).toEqual([6, 6, 6, 2]))
+})

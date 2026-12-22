@@ -2,19 +2,17 @@ import { describe, expect, it } from 'vitest'
 import { isDemoApiReadAllowed, listDemoReadRoutes } from '../src/demo/access.js'
 
 describe('public demo read boundary', () => {
-  it.each([
-    '/api/v1/projects', '/api/v1/projects/:name/overview',
-    '/api/v1/projects/:name/visibility-report', '/api/v1/projects/:name/measurement-property-evidence',
-    '/api/v1/projects/:name/google/gsc/performance', '/api/v1/projects/:name/ga/traffic',
-    '/api/v1/projects/:name/technical-aeo/graph', '/api/v1/projects/:name/ads/summary',
-    '/api/v1/projects/:name/conversion-tracking/contracts/:contractId/integrity',
-    '/api/v1/keys/self', '/api/v1/auth/session', '/api/v1/projects/:name/agent/preview',
-    '/api/v1/runs/attention',
-  ])('allows the stored read %s without opening writes', (route) => {
-    expect(isDemoApiReadAllowed('GET', route)).toBe(true)
-    expect(isDemoApiReadAllowed('HEAD', route)).toBe(true)
+  it('allows GET and HEAD only on the audited routes', () => {
+    const routes = listDemoReadRoutes()
+    // The other dashboard reads have live requests in demo-http, demo-server and demo-seed.
+    expect(routes).toEqual(expect.arrayContaining([
+      '/api/v1/auth/session', '/api/v1/projects/:name/google/gsc/performance',
+    ]))
+    for (const method of ['GET', 'HEAD']) {
+      expect(routes.filter(route => !isDemoApiReadAllowed(method, route)), method).toEqual([])
+    }
     for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
-      expect(isDemoApiReadAllowed(method, route)).toBe(false)
+      expect(routes.filter(route => isDemoApiReadAllowed(method, route)), method).toEqual([])
     }
   })
 
@@ -43,8 +41,7 @@ describe('public demo read boundary', () => {
 
   it('lists the audited routes as a copy that cannot widen access', () => {
     const routes = listDemoReadRoutes()
-    expect(routes).toContain('/api/v1/projects/:name/technical-aeo/graph')
-    expect(routes.every(route => route.startsWith('/api/v1/') && isDemoApiReadAllowed('GET', route))).toBe(true)
+    expect(routes.filter(route => !route.startsWith('/api/v1/'))).toEqual([])
     routes.push('/api/v1/settings')
     expect(isDemoApiReadAllowed('GET', '/api/v1/settings')).toBe(false)
     expect(listDemoReadRoutes()).not.toContain('/api/v1/settings')

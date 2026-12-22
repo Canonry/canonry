@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { auditLog, competitors, createClient, migrate, notifications, projects, queries, querySnapshots, runs, schedules } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, competitors, notifications, projects, queries, querySnapshots, runs, schedules } from '@canonry/canonry-db'
 import { SchedulableRunKinds } from '@canonry/canonry-contracts'
 import { expect, test } from 'vitest'
 import { apiRoutes } from '../src/index.js'
@@ -23,8 +24,7 @@ const config = (name: string, overrides: Record<string, unknown> = {}) => ({
 
 test('apply preview returns redacted per-resource changes and rolls back all writes', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const callbacks = { projectCreated: 0, schedule: 0, upserted: 0, aliases: 0, competitorAliases: 0, autoAliasRescan: 0 }
   const app = Fastify()
   app.register(apiRoutes, {
@@ -135,8 +135,7 @@ test('apply preview returns redacted per-resource changes and rolls back all wri
 
 test('previewing the current applied document reports no changes', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-current-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, allowLoopbackWebhooks: true })
   await app.ready()
@@ -160,8 +159,7 @@ test('previewing the current applied document reports no changes', async () => {
 
 test('preview reports omitted resource removals and measurement defaults without writing', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-omitted-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const callbacks = { projectUpserted: 0, schedule: 0 }
   const app = Fastify()
   app.register(apiRoutes, {
@@ -234,8 +232,7 @@ test('preview reports omitted resource removals and measurement defaults without
 
 test('preview and apply share the active planless sweep refusal', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-apply-preview-active-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
@@ -261,8 +258,7 @@ test('preview and apply share the active planless sweep refusal', async () => {
 
 test('apply refuses a schedule cron the scheduler never runs before any write, and applies one it runs', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-unrunnable-cron-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   let registered = 0
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, onScheduleUpdated: () => { registered++ } })
@@ -304,8 +300,7 @@ const rejectedDocuments = [
 
 test.each(rejectedDocuments)('preview preserves the apply verdict for invalid configuration %j', async overrides => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-preview-verdict-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, providerAdapters: [{ name: 'openai', displayName: 'OpenAI', mode: 'api', modelConfigurable: false, defaultModel: 'gpt-test', knownModels: [] }] })
   await app.ready()

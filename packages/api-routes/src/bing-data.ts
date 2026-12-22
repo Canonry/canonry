@@ -13,6 +13,7 @@ import {
   runs,
 } from '@canonry/canonry-db'
 import {
+  parseDecimalInteger,
   RatioUnits,
   RunKinds,
   RunStatuses,
@@ -102,8 +103,8 @@ function shiftDay(day: string, deltaDays: number): string {
 
 function parseDays(raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw === '') return fallback
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1 || n > MAX_WINDOW_DAYS) {
+  const n = parseDecimalInteger(raw)
+  if (n === null || n < 1 || n > MAX_WINDOW_DAYS) {
     throw validationError(`"days" must be an integer from 1 to ${MAX_WINDOW_DAYS}`)
   }
   return n
@@ -111,22 +112,22 @@ function parseDays(raw: string | undefined, fallback: number): number {
 
 function parseLimit(raw: string | undefined): number {
   if (raw === undefined || raw === '') return DEFAULT_LIST_LIMIT
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1) throw validationError('"limit" must be a positive integer')
+  const n = parseDecimalInteger(raw)
+  if (n === null || n < 1) throw validationError('"limit" must be a positive integer')
   return Math.min(n, MAX_LIST_LIMIT)
 }
 
 function parseOffset(raw: string | undefined): number {
   if (raw === undefined || raw === '') return 0
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 0) throw validationError('"offset" must be a non-negative integer')
+  const n = parseDecimalInteger(raw)
+  if (n === null || n < 0) throw validationError('"offset" must be a non-negative integer')
   return n
 }
 
 function parsePage(raw: string | undefined): number {
   if (raw === undefined || raw === '') return 0
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 0 || n > 65535) throw validationError('"page" must be an integer from 0 to 65535')
+  const n = parseDecimalInteger(raw)
+  if (n === null || n < 0 || n > 65535) throw validationError('"page" must be an integer from 0 to 65535')
   return n
 }
 

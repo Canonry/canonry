@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -10,11 +7,10 @@ import {
   measurementPlanResponseSchema,
   measurementReportResponseSchema,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -32,7 +28,6 @@ const READ_KEY = 'cnry_measurement_read'
 const CREATED_AT = '2026-08-01T12:00:00.000Z'
 const LEGACY_CREATED_AT = '2026-07-31T12:00:00.000Z'
 
-let directory: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let queryId: string
@@ -94,9 +89,7 @@ async function publishPlan() {
 }
 
 beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-service-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   seedKey('root', ROOT_KEY, ['*'])
   seedKey('plan', PLAN_KEY, ['measurement-plan.write'])
   seedKey('runs', RUNS_KEY, ['runs.write'])
@@ -138,7 +131,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('measurement discovery route', () => {

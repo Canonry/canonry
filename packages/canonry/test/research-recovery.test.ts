@@ -1,16 +1,14 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, researchRunQueries, researchRuns } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, researchRunQueries, researchRuns } from '@canonry/canonry-db'
 import { ResearchQueryStatuses, ResearchRunStatuses } from '@canonry/canonry-contracts'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 const cleanup: string[] = []
 afterEach(async () => {
@@ -22,8 +20,7 @@ describe('research run recovery', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-recovery-'))
     cleanup.push(dir)
     const dbPath = path.join(dir, 'data.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const now = new Date().toISOString()
     db.insert(projects).values({ id: 'project', name: 'project', displayName: 'Project', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
     db.insert(researchRuns).values({ id: 'run', projectId: 'project', status: ResearchRunStatuses.queued, provider: 'missing', resolvedModel: 'missing-model', totalQueries: 1, createdAt: now }).run()
@@ -43,7 +40,7 @@ describe('research run recovery', () => {
         expect(db.select().from(researchRunQueries).get()?.status).toBe(ResearchQueryStatuses.failed)
       })
       // Startup dispatched it, not a request.
-      expect(telemetry.trackEvent.mock.calls.filter(([event, properties]) => event === 'feature.completed' && (properties as { feature: string }).feature === 'research')).toEqual([[
+      expect(trackEvent.mock.calls.filter(([event, properties]) => event === 'feature.completed' && (properties as { feature: string }).feature === 'research')).toEqual([[
         'feature.completed',
         {
           feature: 'research', operation: 'run', status: 'failed', trigger: 'startup', surface: 'system', reasonCode: 'NOT_CONNECTED',
@@ -53,6 +50,7 @@ describe('research run recovery', () => {
       ]])
     } finally {
       await app.close()
+      db.$client.close()
     }
   })
 })

@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { waitForDispatch } from './helpers/wait-for-dispatch.js'
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { and, eq } from 'drizzle-orm'
 import { queries, seoBudgets, seoJobs, seoTasks } from '@canonry/canonry-db'
 import type { SeoMarketRanking, SeoTask } from '@canonry/canonry-contracts'
@@ -6,12 +8,17 @@ import type { SeoInstallConfig } from '@canonry/canonry-config'
 import { SeoRuntime } from '../src/seo-runtime.js'
 import { createSeoHarness, seoProfileFixture } from '../../api-routes/test/seo-fixture.js'
 
+const trackEvent = captureTelemetryEvents()
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map(close => close())); vi.unstubAllGlobals(); vi.useRealTimers() })
-async function setup(dailyLimit = 1_000_000, read?: (config: SeoInstallConfig) => SeoInstallConfig, fingerprint?: () => string) {
+async function setup(dailyLimit = 1_000_000, read?: (config: SeoInstallConfig) => SeoInstallConfig, fingerprint?: () => string, captureRouteOutcomes = false) {
   const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { primary: { provider: 'dataforseo', label: 'SEO data', enabled: true, login: 'operator@example.com', password: 'test-secret' } } }
   config.policy.accountDailyLimitMicros = dailyLimit
-  const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
+  const h = createSeoHarness({
+    getSeoRuntime: () => runtime.getRuntime(),
+    onSeoRunRequested: () => runtime.wake(),
+    ...(captureRouteOutcomes ? { onOutcome: event => trackEvent(event.event, event.properties, event.errorCode ? { errorCode: event.errorCode } : undefined) } : {}),
+  })
   const runtime = new SeoRuntime(h.db, () => read ? read(config) : config, fingerprint)
   cleanups.push(async () => { await runtime.stop(); await h.close() })
   const base = '/api/v1/projects/alpha/seo'
@@ -47,8 +54,35 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     expect(unchangedReads).toBe(1)
     unreadable = false; revision = 'repaired'
     h.runtime.start()
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('emits one cancelled outcome when a queued job is cancelled while another job is in flight', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const fetch = vi.fn(async () => {
+      if (fetch.mock.calls.length === 1) await gate
+      return success()
+    })
+    vi.stubGlobal('fetch', fetch)
+    const h = await setup(1_000_000, undefined, undefined, true)
+    const intent = (await h.app.inject({ method: 'POST', url: `${h.base}/refresh-intents`, payload: { profileId: 'main' } })).json()
+    const queued = await h.app.inject({ method: 'POST', url: `${h.base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'runtime-two' } })
+    expect(queued.statusCode, queued.body).toBe(202)
+    const secondId = queued.json().id as string
+
+    h.runtime.start()
+    await waitForDispatch(() => expect(fetch).toHaveBeenCalledTimes(1))
+    expect((await h.app.inject({ method: 'POST', url: `${h.base}/runs/${secondId}/cancel` })).statusCode).toBe(200)
+    release()
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
+    await h.runtime.stop()
+
+    const seoOutcomes = trackEvent.mock.calls
+      .filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo')
+      .map(([, props]) => (props as { status?: string }).status)
+    expect(seoOutcomes.sort()).toEqual(['cancelled', 'succeeded'])
   })
 
   it('retains the exact successful response across storage failure and shutdown without another paid call', async () => {
@@ -56,13 +90,13 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     const h = await setup()
     h.db.$client.exec("CREATE TRIGGER refuse_seo_receipt BEFORE UPDATE OF actual_micros ON seo_tasks BEGIN SELECT RAISE(FAIL, 'Storage temporarily unavailable'); END")
     h.runtime.start()
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    await waitForDispatch(() => expect(fetch).toHaveBeenCalledTimes(1))
     await h.runtime.stop()
     expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('running')
     expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[12120, 0], [12120, 0], [12120, 0]])
     h.db.$client.exec('DROP TRIGGER refuse_seo_receipt')
     h.runtime.start()
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(h.db.select().from(seoTasks).get()).toMatchObject({ actualMicros: 12120, receipts: [{ remoteTaskId: 'remote-1', statusCode: 20000, costMicros: 12120 }], results: { keywordMetrics: [{ keyword: 'solar installer', searchVolume: 0, keywordDifficulty: 25 }] } })
     expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 12120], [0, 12120], [0, 12120]])
@@ -72,12 +106,12 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     const fetch = vi.fn().mockResolvedValueOnce(Response.json({ status_code: 40200, cost: 0, tasks: [] })).mockImplementation(success)
     vi.stubGlobal('fetch', fetch)
     const h = await setup(); h.runtime.start()
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('failed'))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('failed'))
     expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 0], [0, 0], [0, 0]])
     const intent = (await h.app.inject({ method: 'POST', url: `${h.base}/refresh-intents`, payload: { profileId: 'main' } })).json()
     const next = await h.app.inject({ method: 'POST', url: `${h.base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'after-free-refusal' } })
     expect(next.statusCode).toBe(202)
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, next.json().id)).get()?.status).toBe('completed'))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, next.json().id)).get()?.status).toBe('completed'))
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
@@ -86,7 +120,7 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     const fetch = vi.fn((_url: string, options?: RequestInit) => { signal = options?.signal ?? undefined; return new Promise<Response>(() => {}) })
     vi.stubGlobal('fetch', fetch)
     const h = await setup(); h.runtime.start()
-    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    await waitForDispatch(() => expect(fetch).toHaveBeenCalledTimes(1))
     await h.runtime.stop()
     expect(signal?.aborted).toBe(true)
     expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('reconciliation-required')
@@ -101,12 +135,17 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     expect(fetch).not.toHaveBeenCalled()
     expect(h.db.select().from(seoBudgets).all().map(row => row.reservedMicros)).toEqual([12120, 12120, 12120])
     h.runtime.start()
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
     h.runtime.wake()
-    expect(fetch).toHaveBeenCalledTimes(1)
+    await waitForDispatch(() => expect(fetch).toHaveBeenCalledTimes(1))
     const rows = (await h.app.inject({ url: `${h.base}/keyword-metrics?profileId=main` })).json()
     expect(rows.items[0]).toMatchObject({ keyword: 'solar installer', searchVolume: 0, cpcUsd: null, keywordDifficulty: 25 })
     expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 12120], [0, 12120], [0, 12120]])
+    expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo')).toEqual([
+      ['feature.completed', expect.objectContaining({
+        feature: 'seo', operation: 'sync', status: 'succeeded', trigger: 'manual', counts: { targets: 1, costMicros: 12120 },
+      }), undefined],
+    ])
   })
 
   it('moves yesterday’s queued hold under the current cap and dispatches later projects without blocking', async () => {
@@ -125,7 +164,7 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     const accepted = await h.app.inject({ method: 'POST', url: `${beta}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'today-second-project' } })
     expect(accepted.statusCode, accepted.body).toBe(202)
     h.runtime.start()
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).all().map(row => row.status)).toEqual(['completed', 'completed']))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).all().map(row => row.status)).toEqual(['completed', 'completed']))
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(h.db.select().from(seoBudgets).where(eq(seoBudgets.scope, `account-day:${account}`)).all().map(row => [row.period, row.reservedMicros, row.spentMicros])).toEqual([['2026-10-21', 0, 0], ['2026-10-22', 0, 36360]])
     expect(h.db.select().from(seoBudgets).where(eq(seoBudgets.scope, `account-month:${account}`)).get()).toMatchObject({ reservedMicros: 0, spentMicros: 36360 })
@@ -143,16 +182,59 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     else if (changed === 'account') h.config.connections.primary!.login = 'different-account@example.com'
     else h.db.update(seoTasks).set({ catalogRevision: 'previous-release-catalog' }).run()
     h.runtime.start()
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('cancelled'))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('cancelled'))
+    await waitForDispatch(() => expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo')).toHaveLength(1))
     expect(fetch).not.toHaveBeenCalled()
     expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 0], [0, 0], [0, 0]])
+    const expectedReason = changed === 'catalog'
+      ? 'VALIDATION'
+      : changed === 'account'
+        ? 'NOT_CONNECTED'
+        : 'QUOTA_EXCEEDED'
+    expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo')).toEqual([
+      ['feature.completed', expect.objectContaining({
+        feature: 'seo', operation: 'sync', status: 'cancelled', reasonCode: expectedReason,
+      }), expect.objectContaining({ errorCode: expectedReason })],
+    ])
+  })
+
+  it('reports a budget-stopped partial refresh with the quota reason, never user cancellation', async () => {
+    const gapSuccess = () => Response.json({ status_code: 20000, tasks: [{ id: 'remote-1', status_code: 20000, cost: 0.01212, result: [{ target1: 'beta.com', target2: 'alpha.com', location_code: 2840, language_code: 'en', items: [] }] }] })
+    const fetch = vi.fn(async () => {
+      // Lower the daily budget after the first paid search succeeds.
+      h.config.policy.accountDailyLimitMicros = 1
+      return gapSuccess()
+    })
+    vi.stubGlobal('fetch', fetch)
+    const h = await setup()
+    const twoTasks = {
+      ...seoProfileFixture,
+      capabilities: ['keyword-gaps'],
+      targets: [{ kind: 'domain' as const, value: 'alpha.com', includeSubdomains: true }],
+      competitors: [{ kind: 'domain' as const, value: 'beta.com', includeSubdomains: true }],
+      keywords: [],
+    }
+    expect((await h.app.inject({ method: 'PUT', url: `${h.base}/profiles/main`, payload: twoTasks })).statusCode).toBe(200)
+    const intent = (await h.app.inject({ method: 'POST', url: `${h.base}/refresh-intents`, payload: { profileId: 'main' } })).json()
+    // The setup helper already queued one single-task refresh; queue a two-task one and run only it.
+    const second = await h.app.inject({ method: 'POST', url: `${h.base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'partial-budget' } })
+    expect(second.statusCode, second.body).toBe(202)
+    const partialId = second.json().id as string
+    // Cancel the setup job so the partial job runs first.
+    expect((await h.app.inject({ method: 'POST', url: `${h.base}/runs/${h.id}/cancel` })).statusCode).toBe(200)
+    h.runtime.start()
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, partialId)).get()?.status).toBe('partial'))
+    await waitForDispatch(() => expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo' && (props as { status?: string }).status === 'partial')).toHaveLength(1))
+    const partial = trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo' && (props as { status?: string }).status === 'partial')[0]![1]
+    expect(partial).toMatchObject({ feature: 'seo', operation: 'sync', status: 'partial', reasonCode: 'QUOTA_EXCEEDED' })
+    expect(partial).not.toMatchObject({ reasonCode: 'CANCELLED_BY_USER' })
   })
 
   it('records an unexpected charge without clamping it and blocks further account admission', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ status_code: 20000, tasks: [{ id: 'overage', status_code: 20000, cost: 0.5, result: [{ items: [] }] }] }))
     vi.stubGlobal('fetch', fetch)
     const h = await setup(); h.runtime.start()
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('reconciliation-required'))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('reconciliation-required'))
     expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 500000], [0, 500000], [0, 500000]])
     const intent = (await h.app.inject({ method: 'POST', url: `${h.base}/refresh-intents`, payload: { profileId: 'main' } })).json()
     const blocked = await h.app.inject({ method: 'POST', url: `${h.base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'after-overage' } })
@@ -163,7 +245,7 @@ describe('durable SEO runtime with the real upstream adapter', () => {
   it('preserves uncertain paid submissions through repeated wakeups without resubmitting', async () => {
     const fetch = vi.fn().mockRejectedValue(new Error('socket disconnected')); vi.stubGlobal('fetch', fetch)
     const h = await setup(); h.runtime.start()
-    await vi.waitFor(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('reconciliation-required'))
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('reconciliation-required'))
     h.runtime.wake(); h.runtime.wake()
     await h.runtime.stop()
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -221,7 +303,7 @@ describe('market-rankings retries with the real upstream adapter', () => {
   it('sends a search Google errored on once more after every first attempt, and the retry decides its row', async () => {
     const h = await rankingRefresh((keyword, attempt) => keyword === 'home battery' && attempt === 1 ? googleError(keyword) : ranked(keyword))
     h.runtime.start()
-    await vi.waitFor(() => expect(h.status()).toBe('completed'), { timeout: 5000 })
+    await waitForDispatch(() => expect(h.status()).toBe('completed'), { timeout: 5000 })
     expect(h.searched()).toHaveLength(3)
     expect(h.searched().slice(0, 2).sort()).toEqual(['home battery', 'solar installer'])
     expect(h.searched()[2]).toBe('home battery')
@@ -238,7 +320,7 @@ describe('market-rankings retries with the real upstream adapter', () => {
   it('retries a search only once', async () => {
     const h = await rankingRefresh(keyword => keyword === 'home battery' ? googleError(keyword) : ranked(keyword))
     h.runtime.start()
-    await vi.waitFor(() => expect(h.status()).toBe('partial'), { timeout: 5000 })
+    await waitForDispatch(() => expect(h.status()).toBe('partial'), { timeout: 5000 })
     expect(h.searched().filter(keyword => keyword === 'home battery')).toHaveLength(2)
     const detail = await h.detail()
     expect(detail).toMatchObject({ status: 'partial', taskCount: 2, completedTasks: 1, failedTasks: 1 })
@@ -251,7 +333,7 @@ describe('market-rankings retries with the real upstream adapter', () => {
     // A charged error leaves no room under a 4,000 daily limit for another 2,000 search.
     const h = await rankingRefresh(keyword => keyword === 'home battery' ? googleError(keyword, 0.002) : ranked(keyword), { accountDailyLimitMicros: 4000 })
     h.runtime.start()
-    await vi.waitFor(() => expect(h.status()).toBe('partial'), { timeout: 5000 })
+    await waitForDispatch(() => expect(h.status()).toBe('partial'), { timeout: 5000 })
     expect(h.fetch).toHaveBeenCalledTimes(2)
     expect(h.db.select().from(seoTasks).all()).toHaveLength(2)
     expect(h.holds()).toEqual([[0, 4000], [0, 4000], [0, 4000]])
@@ -265,7 +347,7 @@ describe('market-rankings retries with the real upstream adapter', () => {
       return googleError(keyword)
     })
     h.runtime.start()
-    await vi.waitFor(() => expect(h.status()).toBe('cancelled'), { timeout: 5000 })
+    await waitForDispatch(() => expect(h.status()).toBe('cancelled'), { timeout: 5000 })
     expect(h.searched()).toHaveLength(2)
     expect(h.db.select().from(seoTasks).all().filter(task => task.retryOf !== null).map(task => task.status)).toEqual(['cancelled', 'cancelled'])
     // The errors were free, and the withdrawn retries hold nothing.

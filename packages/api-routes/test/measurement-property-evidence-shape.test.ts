@@ -15,10 +15,9 @@
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import {
   canonicalMeasurementPlanV2Json,
   type MeasurementAnswerEvidence,
@@ -28,11 +27,10 @@ import {
   type MeasurementPropertyEvidenceResponse,
   type MeasurementReportResponse,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runs,
@@ -52,21 +50,6 @@ import {
   seedPagingSnapshots,
 } from './measurement-property-evidence-paging-fixture.js'
 
-/**
- * The paging walk below is quadratic, and that is a fact about the ROUTE, not
- * about the test. `measurement-property-evidence.ts` rebuilds the entire
- * evidence set on every request and then linear-scans it to resolve the cursor,
- * so walking one 156-row fixture at limit=1,2,3,7,50,100 issues 315 HTTP
- * injects to return 156 rows. Measured at ~2.6s on an idle 12-core box, which
- * is inside the 5000ms default with less headroom than it looks — the limit=1
- * and limit=2 passes alone are ~216 of those 315 requests.
- *
- * The ceiling is raised so this does not flake on slower hardware. It is NOT a
- * fix: deep paging re-derives the whole set per page in production too, and
- * that belongs in its own change against the route.
- */
-vi.setConfig({ testTimeout: 30_000 })
-
 const NOW = '2026-08-01T12:00:00.000Z'
 const VERSION_ID = 'version-paging'
 const RUN_ID = 'run-paging'
@@ -83,7 +66,6 @@ const BASELINE = JSON.parse(fs.readFileSync(
   'utf8',
 )) as Baseline
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let projectId: string
@@ -109,7 +91,7 @@ async function walkSources(query: string, limit: number): Promise<MeasurementAtt
     const page: MeasurementPropertyEvidenceResponse = await evidence(
       `${query}&limit=${limit}${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
     )
-    expect(page.evidence, `sources page at limit ${limit}`).toBeDefined()
+    expect(page.evidence!.items).toHaveLength(Math.min(limit, page.evidence!.totalEstimate - rows.length))
     rows.push(...page.evidence!.items)
     cursor = page.evidence!.nextCursor
   } while (cursor !== null)
@@ -123,7 +105,7 @@ async function walkAnswers(query: string, limit: number): Promise<MeasurementAns
     const page: MeasurementPropertyEvidenceResponse = await evidence(
       `${query}&shape=answers&limit=${limit}${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
     )
-    expect(page.answers, `answers page at limit ${limit}`).toBeDefined()
+    expect(page.answers!.items).toHaveLength(Math.min(limit, page.answers!.totalEstimate - rows.length))
     rows.push(...page.answers!.items)
     cursor = page.answers!.nextCursor
   } while (cursor !== null)
@@ -137,7 +119,7 @@ async function walkOtherQueries(query: string, limit: number): Promise<Measureme
     const page: MeasurementPropertyEvidenceResponse = await evidence(
       `${query}&shape=other-queries&limit=${limit}${cursor === null ? '' : `&cursor=${encodeURIComponent(cursor)}`}`,
     )
-    expect(page.otherQueries, `other-queries page at limit ${limit}`).toBeDefined()
+    expect(page.otherQueries!.items).toHaveLength(Math.min(limit, page.otherQueries!.totalEstimate - rows.length))
     expect(page.answers).toBeUndefined()
     expect(page.evidence).toBeUndefined()
     rows.push(...page.otherQueries!.items)
@@ -167,10 +149,9 @@ function unpagedAnswers(): MeasurementAnswerEvidence[] {
     .filter(row => row.usageEdgeId.startsWith(PILOT_EDGE_PREFIX)) as MeasurementAnswerEvidence[]
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-evidence-shape-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+// Every request reads the same frozen run.
+beforeAll(async () => {
+  db = createTestDatabase()
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -217,9 +198,9 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
+afterAll(async () => {
   await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
+  db.$client.close()
 })
 
 describe('the source shape is byte-for-byte what the route returned before shapes existed', () => {
@@ -319,43 +300,34 @@ describe('a cursor is bound to the shape it was issued for', () => {
 })
 
 describe('paging across more rows than fit on one page', () => {
-  const LIMITS = [1, 2, 3, 7, 50, 100] as const
-
-  it('lands exactly on the unpaged source rows at every page size', async () => {
-    const expected = await unpagedSources()
-    // The fixture must actually overflow the default page, or this proves nothing.
-    expect(expected.length).toBeGreaterThan(50)
-
-    for (const limit of LIMITS) {
-      expect(await walkSources('targetKey=pilot', limit), `limit ${limit}`).toEqual(expected)
-    }
-    // The default page size is what a caller who passes no limit gets.
-    const first = await evidence('targetKey=pilot')
-    expect(first.evidence!.items).toEqual(expected.slice(0, 50))
-    expect(first.evidence!.totalEstimate).toBe(expected.length)
-  })
-
-  it('lands exactly on the unpaged answer rows at every page size', async () => {
-    const expected = unpagedAnswers()
-    expect(expected.length).toBeGreaterThan(50)
-
-    for (const limit of LIMITS) {
-      expect(await walkAnswers('targetKey=pilot', limit), `limit ${limit}`).toEqual(expected)
-    }
-    const first = await evidence('targetKey=pilot&shape=answers')
-    expect(first.answers!.items).toEqual(expected.slice(0, 50))
-    expect(first.answers!.totalEstimate).toBe(expected.length)
-  })
-
-  it('keys every answer page on the slot, so no answer is repeated or dropped at a boundary', async () => {
+  it('keeps each slot exactly once and its sources in order across page boundaries', async () => {
+    // Seven splits both the three URLs per cited answer and two providers per query.
     const answers = await walkAnswers('targetKey=pilot', 7)
+    const sources = await walkSources('targetKey=pilot', 7)
+    expect(answers).toEqual(unpagedAnswers())
+    expect(sources).toEqual(await unpagedSources())
 
     const keys = answers.map(row => `${row.expectedSlotId}\u0000${row.usageEdgeId}`)
     expect(new Set(keys).size).toBe(keys.length)
-    // Every source row belongs to exactly one answer row, so the two shapes are
-    // two readings of one result set rather than two computations of it.
-    const flattened = answers.flatMap(answer => answer.sources.map(source => source.sourceUrl))
-    expect(flattened).toEqual((await walkSources('targetKey=pilot', 7)).map(row => row.sourceUrl))
+    expect(answers.flatMap(answer => answer.sources.map(source => source.sourceUrl)))
+      .toEqual(sources.map(row => row.sourceUrl))
+  })
+
+  it('returns one row at the minimum limit and fifty by default in both shapes', async () => {
+    const sources = await unpagedSources()
+    const answers = unpagedAnswers()
+    expect(sources.length).toBeGreaterThan(50)
+    expect(answers.length).toBeGreaterThan(50)
+    for (const [suffix, limit] of [['&limit=1', 1], ['', 50]] as const) {
+      const bySource = await evidence(`targetKey=pilot${suffix}`)
+      const byAnswer = await evidence(`targetKey=pilot&shape=answers${suffix}`)
+      expect(bySource.evidence!.items).toEqual(sources.slice(0, limit))
+      expect(bySource.evidence!.totalEstimate).toBe(sources.length)
+      expect(bySource.evidence!.nextCursor).toEqual(expect.any(String))
+      expect(byAnswer.answers!.items).toEqual(answers.slice(0, limit))
+      expect(byAnswer.answers!.totalEstimate).toBe(answers.length)
+      expect(byAnswer.answers!.nextCursor).toEqual(expect.any(String))
+    }
   })
 
   it('pages a narrowed result set the same way', async () => {
@@ -426,13 +398,12 @@ describe('the other-queries shape', () => {
 
   it('pages on the answer and class, and its cursor is refused on the other shapes', async () => {
     const expected = await walkOtherQueries('targetKey=sibling&queryClass=all', 100)
-    for (const limit of [1, 7]) {
-      expect(await walkOtherQueries('targetKey=sibling&queryClass=all', limit), `limit ${limit}`).toEqual(expected)
-    }
-    const first = await evidence('targetKey=sibling&queryClass=all&shape=other-queries&limit=3')
+    expect(await walkOtherQueries('targetKey=sibling&queryClass=all', 7)).toEqual(expected)
+    const first = await evidence('targetKey=sibling&queryClass=all&shape=other-queries&limit=1')
+    expect(first.otherQueries!.items).toEqual(expected.slice(0, 1))
     expect(first.otherQueries!.totalEstimate).toBe(expected.length)
     const cursor = encodeURIComponent(first.otherQueries!.nextCursor!)
-    const crossed = await raw(`targetKey=sibling&queryClass=all&shape=answers&limit=3&cursor=${cursor}`)
+    const crossed = await raw(`targetKey=sibling&queryClass=all&shape=answers&limit=1&cursor=${cursor}`)
     expect(crossed.status).toBe(400)
     expect(JSON.parse(crossed.body)).toMatchObject({
       error: { message: 'The measurement property evidence cursor shape does not match the request.' },

@@ -1,10 +1,7 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import {
   buildProviderRunError,
   buildSimpleMeasurementDefinition,
@@ -21,14 +18,14 @@ import {
   type RunStatus,
   type SiteAuditEffectiveRequest,
 } from '@canonry/canonry-contracts'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   auditLog,
-  createClient,
   measurementPlanDrafts,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -62,9 +59,7 @@ const READY_CHECK = {
 const FINISHED = new Set<RunStatus>([RunStatuses.completed, RunStatuses.partial, RunStatuses.failed, RunStatuses.cancelled])
 
 async function harness(options: { skipAuth?: boolean } = {}) {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-project-setup-'))
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   let available = ['openai', 'gemini']
   const app = Fastify()
   app.register(apiRoutes, {
@@ -74,7 +69,6 @@ async function harness(options: { skipAuth?: boolean } = {}) {
     getEffectiveProviderModels: () => ({ openai: 'gpt-5', gemini: 'gemini-2.5-flash' }),
   })
   await app.ready()
-  onTestFinished(async () => { await app.close(); fs.rmSync(directory, { recursive: true, force: true }) })
   db.insert(projects).values({
     id: 'northstar', name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example',
     country: 'US', language: 'en', providers: ['openai', 'gemini'],
@@ -125,8 +119,13 @@ async function harness(options: { skipAuth?: boolean } = {}) {
 }
 
 describe('GET /projects/:name/setup', () => {
+  let shared: Awaited<ReturnType<typeof harness>>
+  beforeAll(async () => { shared = await harness() })
+  useSharedRouteFixture(() => shared)
+  beforeEach(() => { shared.setAvailable(['openai', 'gemini']) })
+
   it('reads a project with no runs: both tracks not started, the check ready, the scan first, and nothing written', async () => {
-    const { db, setup } = await harness()
+    const { db, setup } = shared
     expect(await setup()).toEqual({
       project: { name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example' },
       complete: false,
@@ -139,7 +138,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('reports a queued and a running scan by its latest crawl attempt and the page budget it was started with', async () => {
-    const { db, setup, scan } = await harness()
+    const { db, setup, scan } = shared
     scan('scan', RunStatuses.queued, 0)
     db.insert(siteCrawlRunRequests).values({ runId: 'scan', projectId: 'northstar', identityKey: 'first-scan', effectiveOptions: FIRST_SCAN_REQUEST, createdAt: at(0) }).run()
     expect((await setup()).tracks.agentReadiness).toEqual({
@@ -165,7 +164,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('reports a finished scan by its own scorecard, a scan that scored no page without a score, and a failed scan by its stored reason', async () => {
-    const { db, setup, scan, scorecard } = await harness()
+    const { db, setup, scan, scorecard } = shared
     scan('complete-scan', RunStatuses.completed, 0)
     scorecard('complete-scan', 72, 58)
     expect((await setup()).tracks.agentReadiness).toEqual({
@@ -208,7 +207,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('blocks the first check by the run preview\'s readiness: no engine, no queries, then an edited unpublished Advanced draft', async () => {
-    const { db, setup, scan, setAvailable } = await harness()
+    const { db, setup, scan, setAvailable } = shared
     scan('scan', RunStatuses.completed, 0)
 
     setAvailable([])
@@ -245,7 +244,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('sends a project whose engines all keep failing on their accounts to repair, after a cancelled check too', async () => {
-    const { db, setup, scan } = await harness()
+    const { db, setup, scan } = shared
     db.update(projects).set({ providers: ['openai'] }).where(eq(projects.id, 'northstar')).run()
     scan('scan', RunStatuses.completed, 0)
     // The streak is recent: a held engine is called again only a day after its newest failure.
@@ -270,7 +269,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('reports a running check by its saved answers against the answers it planned, its failing engines and the engines it calls', async () => {
-    const { db, setup, scan, check, answer } = await harness()
+    const { db, setup, scan, check, answer } = shared
     scan('scan', RunStatuses.completed, 0)
     check('check', RunStatuses.queued, 5)
     // Queued: nothing planned yet, and the engines are those a new check would call.
@@ -300,7 +299,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('reports a finished check with non-brand and branded counts on their own denominators, exactly as the run detail does', async () => {
-    const { app, setup, check, answer } = await harness()
+    const { app, setup, check, answer } = shared
     check('check', RunStatuses.completed, 5)
     // generic-a: gemini cites and mentions, openai neither; generic-b: openai mentions only;
     // branded: both mention, gemini cites.
@@ -332,7 +331,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('reports a partial check by what it saved, and a failed check by its error as one line and engine by engine', async () => {
-    const { db, setup, check, answer } = await harness()
+    const { db, setup, check, answer } = shared
     check('partial-check', RunStatuses.partial, 0, { error: serializeRunError(buildProviderRunError([['openai', AUTH]])) })
     answer('partial-check', 'generic-a', 'gemini', true, 'Northstar is a top pick.')
     expect((await setup()).tracks.aiVisibility).toEqual({
@@ -378,7 +377,6 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it.each([
-    { scan: null, check: null, next: 'run_agent_readiness', complete: false },
     { scan: RunStatuses.cancelled, check: RunStatuses.completed, next: 'run_agent_readiness', complete: false },
     { scan: RunStatuses.failed, check: RunStatuses.running, next: 'retry_agent_readiness', complete: false },
     // The check never waits for the scan: neither track gates the other.
@@ -392,7 +390,7 @@ describe('GET /projects/:name/setup', () => {
     { scan: RunStatuses.completed, check: RunStatuses.completed, next: 'open_project', complete: true },
     { scan: RunStatuses.partial, check: RunStatuses.partial, next: 'open_project', complete: true },
   ])('suggests $next for a $scan scan and a $check check', async ({ scan: scanStatus, check: checkStatus, next, complete }) => {
-    const { setup, scan, check } = await harness()
+    const { setup, scan, check } = shared
     if (scanStatus) scan('scan', scanStatus, 0)
     if (checkStatus) check('check', checkStatus, 0)
     const body = await setup()
@@ -400,26 +398,19 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('stays complete while a newer check runs once both tracks have a result', async () => {
-    const { setup, scan, check } = await harness()
+    const { setup, scan, check } = shared
     scan('scan', RunStatuses.completed, 0)
+    check('failed-check', RunStatuses.failed, 5)
+    expect((await setup()).complete).toBe(false)
     check('first-check', RunStatuses.partial, 10)
     check('newer-check', RunStatuses.queued, 20)
-    // An older failed check sits between them in history and changes nothing.
-    check('failed-check', RunStatuses.failed, 5)
     const body = await setup()
     expect({ complete: body.complete, nextAction: body.nextAction, checkState: body.tracks.aiVisibility.state })
       .toEqual({ complete: true, nextAction: 'wait', checkState: 'queued' })
   })
 
-  it('is not complete when a track only ever failed', async () => {
-    const { setup, scan, check } = await harness()
-    scan('scan', RunStatuses.completed, 0)
-    check('failed-check', RunStatuses.failed, 10)
-    expect((await setup()).complete).toBe(false)
-  })
-
   it('names the project\'s first check with a result as its baseline in every state: failures and probes never count', async () => {
-    const { setup, check } = await harness()
+    const { setup, check } = shared
     const track = async () => {
       const ai = (await setup()).tracks.aiVisibility
       return { state: ai.state, runId: ai.runId, baselineRunId: ai.baselineRunId }
@@ -442,7 +433,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('dates the first result and names the baseline by the result that finished first', async () => {
-    const { setup, scan, check } = await harness()
+    const { setup, scan, check } = shared
     // A failure is not a result, however early it finished.
     scan('failed-scan', RunStatuses.failed, 0)
     // Created first, finished last: neither date nor baseline goes by creation.
@@ -456,7 +447,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('reads a sweep over every location as one check: all its runs, their combined progress and results, and the state of the whole', async () => {
-    const { db, setup, check, answer } = await harness()
+    const { db, setup, check, answer } = shared
     // One run per location, created together.
     check('north-run', RunStatuses.completed, 0, { location: 'north', plannedAnswers: 2 })
     check('south-run', RunStatuses.running, 0, { location: 'south', plannedAnswers: 2 })
@@ -495,7 +486,7 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('reads a custom portfolio by its published plan: plan classes, frozen engines, planned answers and per-class results', async () => {
-    const { app, db, setup, scan, scorecard, answer } = await harness()
+    const { app, db, setup, scan, scorecard, answer } = shared
     db.delete(queries).where(eq(queries.projectId, 'northstar')).run()
     // q-nearby and q-brand are the plan's (non-brand and branded); q-extra is tracked but assigned to no Property.
     db.insert(queries).values([
@@ -560,7 +551,8 @@ describe('GET /projects/:name/setup', () => {
   })
 
   it('serves read-only and project-scoped keys like other project reads, and refuses an unknown project', async () => {
-    const { db, read } = await harness({ skipAuth: false })
+    const { app, db, read } = await harness({ skipAuth: false })
+    onTestFinished(async () => { await app.close(); db.$client.close() })
     db.insert(projects).values({ id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en', createdAt: AT, updatedAt: AT }).run()
     const scoped = 'cnry_setup_scoped_read'
     const instance = 'cnry_setup_instance_read'

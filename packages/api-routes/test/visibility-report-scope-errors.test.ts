@@ -4,17 +4,17 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as reports from '../src/visibility-report-reader.js'
 import {
   canonicalMeasurementPlanV2Json,
   parseVisibilityReportScopeErrorDetails,
   type VisibilityReportScopeErrorDetails,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -28,21 +28,18 @@ type DefinitionOverride = (definition: VisibilityReportDefinitionInput) => Visib
  * when its membership lists it, so only a rewritten definition reaches the two
  * Group-membership throw sites. Everything else stays the real route.
  */
-const reader = vi.hoisted(() => ({ override: null as DefinitionOverride | null }))
+const reader = { override: null as DefinitionOverride | null }
 
-vi.mock('../src/visibility-report-reader.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/visibility-report-reader.js')>()
-  return {
-    ...actual,
-    buildVisibilityReport: (input: VisibilityReportReaderInput) => {
-      const override = reader.override
-      return actual.buildVisibilityReport(override === null ? input : {
-        ...input,
-        activeDefinition: override(input.activeDefinition),
-        runs: input.runs.map(run => ({ ...run, definition: override(run.definition) })),
-      })
-    },
-  }
+beforeEach(() => {
+  const build = reports.buildVisibilityReport
+  vi.spyOn(reports, 'buildVisibilityReport').mockImplementation((input: VisibilityReportReaderInput) => {
+    const override = reader.override
+    return build(override === null ? input : {
+      ...input,
+      activeDefinition: override(input.activeDefinition),
+      runs: input.runs.map(run => ({ ...run, definition: override(run.definition) })),
+    })
+  })
 })
 
 import { apiRoutes } from '../src/index.js'
@@ -103,8 +100,7 @@ function membershipLostAfterScopeResolution(): DefinitionOverride {
 
 beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-report-scope-errors-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(directory, 'test.db'))
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -149,8 +145,10 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.restoreAllMocks()
   reader.override = null
   await app.close()
+  db.$client.close()
   fs.rmSync(directory, { recursive: true, force: true })
 })
 

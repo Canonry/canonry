@@ -1,16 +1,12 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, desc, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
-  createClient,
   marketCompetitorNames,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -36,15 +32,12 @@ import { marketNameChanges } from '../src/market-competitor-names.js'
 
 const NOW = '2026-10-01T12:00:00.000Z'
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let projectId: string
 
 beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-identity-changed-markets-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
@@ -60,7 +53,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+  db.$client.close()
 })
 
 type Pin = { domain: string; label: string; aliases: string[] }

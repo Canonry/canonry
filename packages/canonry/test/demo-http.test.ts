@@ -3,7 +3,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AeroPreviewResponse } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDemoHttpServer } from '../src/demo/http.js'
 import { PACKAGE_VERSION } from '../src/package-version.js'
@@ -22,8 +23,7 @@ async function fixture(apiRateLimitMax?: number, extra: { trustProxy?: readonly 
   writeFileSync(join(dir, 'private.txt'), 'must-not-be-served')
   writeFileSync(join(dir, 'favicon.svg'), '<svg></svg>')
   writeFileSync(join(dir, 'demo-og.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   const now = new Date('2026-09-09T12:00:00.000Z')
   db.insert(projects).values({ id: 'demo-simple', name: 'summit-roofing', displayName: 'Summit Roofing', canonicalDomain: 'summit-roofing.example', country: 'US', language: 'en', createdAt: now.toISOString(), updatedAt: now.toISOString() }).run()
   const app = await createDemoHttpServer({ db, assetsDir: dir, now, apiRateLimitMax, ...network })

@@ -1,43 +1,39 @@
-import { describe, it, expect } from 'vitest'
-import { resolveAgentEnabled } from '../src/agent-config.js'
+import fc from 'fast-check'
+import { expect, it } from 'vitest'
+import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from '../src/agent-config.js'
 import type { CanonryConfig } from '../src/config.js'
 
-function cfg(agent?: CanonryConfig['agent']): CanonryConfig {
-  return {
-    apiUrl: 'http://localhost:4100',
-    database: ':memory:',
-    apiKey: 'cnry_test',
-    ...(agent ? { agent } : {}),
-  } as CanonryConfig
-}
+it('resolves independent Aero, proactive and viewer overrides without changing the other gates', () => {
+  const modes = fc.constantFrom(undefined, 'disabled' as const, 'prompt-only' as const)
+  const setting = fc.constantFrom(undefined, false, true)
+  const flag = fc.constantFrom(undefined, '', '   ', '1', 'TRUE', 'true', '0', 'false', '  TrUe  ', 'typo')
+  const truthy = new Set(['1', 'TRUE', 'true', '  TrUe  '])
+  const explicit = (value: string | undefined) => value?.trim() ? truthy.has(value) : undefined
 
-describe('resolveAgentEnabled', () => {
-  it('defaults to enabled with no env and no config', () => {
-    expect(resolveAgentEnabled({}, cfg())).toBe(true)
-  })
-
-  it('config agent.mode "disabled" disables', () => {
-    expect(resolveAgentEnabled({}, cfg({ mode: 'disabled' }))).toBe(false)
-  })
-
-  it('CANONRY_AGENT_DISABLED=1 disables (no config)', () => {
-    expect(resolveAgentEnabled({ CANONRY_AGENT_DISABLED: '1' }, cfg())).toBe(false)
-  })
-
-  it('CANONRY_AGENT_DISABLED=true disables (case-insensitive)', () => {
-    expect(resolveAgentEnabled({ CANONRY_AGENT_DISABLED: 'TRUE' }, cfg())).toBe(false)
-  })
-
-  it('CANONRY_AGENT_DISABLED=0 forces enabled, overriding a config disable', () => {
-    expect(resolveAgentEnabled({ CANONRY_AGENT_DISABLED: '0' }, cfg({ mode: 'disabled' }))).toBe(true)
-  })
-
-  it('CANONRY_AGENT_DISABLED=false forces enabled, overriding a config disable', () => {
-    expect(resolveAgentEnabled({ CANONRY_AGENT_DISABLED: 'false' }, cfg({ mode: 'disabled' }))).toBe(true)
-  })
-
-  it('empty / whitespace env falls through to config', () => {
-    expect(resolveAgentEnabled({ CANONRY_AGENT_DISABLED: '   ' }, cfg({ mode: 'disabled' }))).toBe(false)
-    expect(resolveAgentEnabled({ CANONRY_AGENT_DISABLED: '' }, cfg())).toBe(true)
+  fc.assert(fc.property(modes, setting, flag, flag, flag, (mode, allowViewers, disabled, promptOnly, viewers) => {
+    const config: CanonryConfig = {
+      apiUrl: 'http://localhost:4100', database: ':memory:', apiKey: 'cnry_test',
+      ...(mode || allowViewers !== undefined ? { agent: { mode, allowViewers } } : {}),
+    }
+    const env = {
+      CANONRY_AGENT_DISABLED: disabled,
+      CANONRY_AGENT_PROMPT_ONLY: promptOnly,
+      CANONRY_AGENT_ALLOW_VIEWERS: viewers,
+    }
+    expect(resolveAgentEnabled(env, config)).toBe(!(explicit(disabled) ?? (mode === 'disabled')))
+    expect(resolveAgentProactiveEnabled(env, config)).toBe(!(explicit(promptOnly) ?? (mode === 'prompt-only')))
+    expect(resolveAgentAllowViewers(env, config)).toBe(explicit(viewers) ?? allowViewers ?? false)
+  }), {
+    seed: 432, numRuns: 48,
+    examples: [
+      [undefined, undefined, undefined, undefined, undefined],
+      ['disabled', true, '   ', undefined, '0'],
+      ['prompt-only', false, '', '   ', '1'],
+      ['disabled', true, 'false', 'TRUE', undefined],
+      ['prompt-only', false, 'TRUE', '0', 'true'],
+      [undefined, undefined, '1', 'true', 'typo'],
+      ['disabled', undefined, '0', '1', undefined],
+      ['prompt-only', false, undefined, 'false', undefined],
+    ],
   })
 })

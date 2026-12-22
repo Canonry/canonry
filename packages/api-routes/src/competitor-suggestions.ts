@@ -6,20 +6,22 @@ import {
   COMPETITOR_SUGGESTION_COUNT_UNITS,
   competitorAliasProjectIdentity,
   competitorIdentityAliases,
+  effectiveBrandNames,
   hostOf,
   normalizeCompetitorDomain,
   parseWindow,
   surfaceClassFromCompetitorType,
+  type CompetitorIdentityInput,
   type CompetitorSuggestionsResponse,
   validationError,
 } from '@canonry/canonry-contracts'
 import { domainClassifications } from '@canonry/canonry-db'
-import { buildCompetitorSuggestions, type CompetitorLandscapeSurfaceClass } from '@canonry/canonry-intelligence'
+import { buildCompetitorSuggestions, mentionRankingAnswerBody, type CompetitorLandscapeSurfaceClass } from '@canonry/canonry-intelligence'
 import { claimedCompetitorAdds, readStoredCompetitors } from './competitor-writes.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { readMarketCompetitorNames } from './market-competitor-names.js'
 import { resolveProject } from './helpers.js'
-import { projectQueryClassifier } from './mention-share-inputs.js'
+import { buildMentionShareInputs, projectQueryClassifier } from './mention-share-inputs.js'
 import { COMPETITOR_SUGGESTION_MAX_ANSWER_ROWS, selectLandscapePinnedIdentities, selectLandscapePopulation } from './competitor-landscape.js'
 import { activeMeasurementPlan } from './measurement-overview.js'
 
@@ -95,11 +97,11 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
     }))
     const pins = readMarketCompetitorPins(app.db, project.id)
     const marketNames = readMarketCompetitorNames(app.db, project.id)
-    const trackedByDomain = new Map<string, { domain: string; aliases: string[] }>()
-    for (const competitor of storedTracked) trackedByDomain.set(competitor.domain, { domain: competitor.domain, aliases: [...competitor.aliases] })
+    const trackedByDomain = new Map<string, CompetitorIdentityInput>()
+    for (const { domain, aliases, blockedAliases } of storedTracked) trackedByDomain.set(domain, { domain, aliases, blockedAliases })
     for (const pin of pins) {
       const existing = trackedByDomain.get(pin.domain)
-      if (existing) existing.aliases = [...new Set([...existing.aliases, ...pin.names])]
+      if (existing) existing.aliases = [...new Set([...(existing.aliases ?? []), ...pin.names])]
       else trackedByDomain.set(pin.domain, { domain: pin.domain, aliases: [...pin.names] })
     }
     const tracked = [...trackedByDomain.values()]
@@ -155,6 +157,7 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
       project: { domain: project.canonicalDomain, label: project.displayName ?? project.name, domains: project.ownedDomains, ownedUrlPrefixes: project.ownedUrlPrefixes },
       answers: scopedAnswers,
       minAnswers,
+      ...(!advanced ? { mentionRanking: { limit, ownNames: effectiveBrandNames(project) } } : {}),
       classifications,
       tracked,
       claimedCompetitorAdds: new Set(claimed.keys()),
@@ -168,6 +171,23 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
     ))
     const excludedCounts: Record<string, number> = {}
     for (const candidate of candidates) if (candidate.reason) excludedCounts[candidate.reason] = (excludedCounts[candidate.reason] ?? 0) + 1
+    let mentionTotals: CompetitorSuggestionsResponse['mentionTotals']
+    if (built.competitorMentions !== undefined && built.competitorCount !== undefined) {
+      // Match the landscape's current brand identity, including wrong-subject
+      // exclusions, even if a project was renamed after an answer was saved.
+      const inputs = buildMentionShareInputs({
+        project,
+        competitors: [],
+        snapshots: answers.map(row => ({ ...row, answerText: mentionRankingAnswerBody(row.answerText) })),
+        queryTextById: population.queryTextById,
+      })
+      const projectMentions = inputs.snapshots.filter(row => row.answerText?.trim() && row.projectMentioned).length
+      mentionTotals = {
+        projectMentions,
+        totalMentions: projectMentions + built.competitorMentions,
+        competitorCount: built.competitorCount,
+      }
+    }
     const response: CompetitorSuggestionsResponse = {
       project: project.name,
       window,
@@ -178,6 +198,7 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
       thresholds: { minAnswers },
       candidates: candidates.slice(0, limit),
       candidatesTotal: candidates.length,
+      ...(built.mostMentioned && mentionTotals ? { mostMentioned: built.mostMentioned, mentionTotals } : {}),
       excludedCounts,
       unresolvedNames: built.unresolvedNames,
       evidence: {

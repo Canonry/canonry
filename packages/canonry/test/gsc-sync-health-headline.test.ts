@@ -3,7 +3,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { createClient, migrate, notifications, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { notifications, runs, type DatabaseClient } from '@canonry/canonry-db'
 import type { HealthWebhookPayload } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from '../src/config.js'
 import { Notifier } from '../src/notifier.js'
@@ -37,8 +38,7 @@ beforeEach(() => {
 async function healthAlertForGscSyncFailures(): Promise<{ payload: HealthWebhookPayload | undefined; report: DoctorReport }> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gsc-sync-headline-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db: DatabaseClient = createClient(dbPath)
-  migrate(db)
+  const db: DatabaseClient = createTestDatabase(dbPath)
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const now = '2026-09-21T06:00:00.000Z'
   const config = {
@@ -102,6 +102,7 @@ async function healthAlertForGscSyncFailures(): Promise<{ payload: HealthWebhook
     return { payload: sent[0], report }
   } finally {
     await app.close()
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
     if (previousConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
     else process.env.CANONRY_CONFIG_DIR = previousConfigDir

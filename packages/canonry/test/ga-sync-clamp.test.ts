@@ -1,11 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { GaSyncResponse } from '@canonry/canonry-contracts'
 
 const mockGaSync = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ gaSync: mockGaSync }),
-}))
+mockApiClient(() => ({ gaSync: mockGaSync }))
 
 /**
  * Capture stdout and stderr separately — the whole point of the warning is
@@ -58,6 +57,7 @@ describe('canonry ga sync — clamped window reporting', () => {
     await cap.run
 
     // The operator asked for 500 and must be told they got 90.
+    expect(mockGaSync).toHaveBeenCalledWith('acme-air', { days: 500 })
     expect(cap.stderr()).toMatch(/requested 500 days but synced 90/)
     // And the human table reports the effective window, not the request.
     expect(cap.stdout()).toMatch(/Period:\s+90 days \(requested 500\)/)
@@ -90,15 +90,19 @@ describe('canonry ga sync — clamped window reporting', () => {
     expect(parsed.clamped).toBe(true)
   })
 
-  it('forwards the raw --days request to the API rather than pre-clamping', async () => {
-    // The server owns the bound; a CLI-side clamp would hide the truncation
-    // from every other API consumer and make `requestedDays` a lie.
-    mockGaSync.mockResolvedValue(syncResponse({ days: 90, requestedDays: 500, clamped: true }))
-
-    const cap = captureStreams(() => gaSync('acme-air', { days: 500 }))
+  it('refuses partial days and forwards zero for server-side clamping', async () => {
+    const { GA_CLI_COMMANDS } = await import('../src/cli-commands/ga.js')
+    const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
+    const sync = (days: string) => dispatchRegisteredCommand(['ga', 'sync', 'acme-air', '--days', days], 'json', GA_CLI_COMMANDS)
+    await expect(sync('30.5')).rejects.toMatchObject({
+      code: 'CLI_USAGE_ERROR', details: { command: 'ga.sync', option: 'days', value: '30.5' },
+    })
+    expect(mockGaSync).not.toHaveBeenCalled()
+    mockGaSync.mockResolvedValue(syncResponse({ days: 1, requestedDays: 0, clamped: true }))
+    const cap = captureStreams(async () => { await sync('0') })
     await cap.run
-
-    expect(mockGaSync).toHaveBeenCalledWith('acme-air', { days: 500 })
+    expect(mockGaSync).toHaveBeenCalledWith('acme-air', { days: 0 })
+    expect(cap.stderr()).toMatch(/requested 0 days but synced 1/)
   })
 })
 

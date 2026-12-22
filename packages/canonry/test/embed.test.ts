@@ -29,95 +29,50 @@ describe('resolveEmbedConfig', () => {
     expect(resolveEmbedConfig({ CANONRY_EMBED: 'false' }, config).enabled).toBe(false)
   })
 
-  it('is disabled by default with no env and no config', () => {
+  it('defaults only enabled installs to overview and leaves their views unrestricted', () => {
     expect(resolveEmbedConfig({}, baseConfig())).toEqual({ enabled: false, allowedOrigins: [] })
+    expect(resolveEmbedConfig({ CANONRY_EMBED: '1' }, baseConfig())).toEqual({
+      enabled: true, allowedOrigins: [], projectTabs: ['overview'],
+    })
   })
 
-  it('CANONRY_EMBED enables even without config', () => {
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '1' }, baseConfig()).enabled).toBe(true)
-    expect(resolveEmbedConfig({ CANONRY_EMBED: 'true' }, baseConfig()).enabled).toBe(true)
-    expect(resolveEmbedConfig({ CANONRY_EMBED: 'TRUE' }, baseConfig()).enabled).toBe(true)
+  it('honors saved values when overrides are absent and an empty enable flag falls back', () => {
+    const config = baseConfig({
+      enabled: true, allowOrigins: ['https://A.example/', 'bogus', 'https://b.example'],
+      projectTabs: ['overview', 'technical-aeo'], theme: { accent: '#0af' },
+    })
+    expect(resolveEmbedConfig({}, config)).toEqual({
+      enabled: true, allowedOrigins: ['https://a.example', 'https://b.example'],
+      projectTabs: ['overview', 'agent-readiness'], theme: { accent: '#0af' },
+    })
+    expect(resolveEmbedConfig({ CANONRY_EMBED: '' }, config).enabled).toBe(true)
   })
 
-  it('CANONRY_EMBED=0/false overrides a config that enables embed', () => {
-    const cfg = baseConfig({ enabled: true })
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '0' }, cfg).enabled).toBe(false)
-    expect(resolveEmbedConfig({ CANONRY_EMBED: 'false' }, cfg).enabled).toBe(false)
+  it('replaces saved settings with normalized environment lists', () => {
+    const config = baseConfig({
+      enabled: false, allowOrigins: ['https://config.example'],
+      views: ['settings'], projectTabs: ['overview', 'backlinks'],
+    })
+    expect(resolveEmbedConfig({}, config).enabled).toBe(false)
+    expect(resolveEmbedConfig({
+      CANONRY_EMBED: 'TRUE', CANONRY_EMBED_ORIGINS: 'https://env.example',
+      CANONRY_EMBED_VIEWS: 'Overview, project  runs',
+      CANONRY_EMBED_PROJECT_TABS: 'Overview, technical-aeo  Overview Agent-Readiness',
+    }, config)).toEqual({
+      enabled: true, allowedOrigins: ['https://env.example'],
+      views: ['overview', 'project', 'runs'], projectTabs: ['overview', 'agent-readiness'],
+    })
   })
 
-  it('honors config.embed.enabled when no env var is set', () => {
-    expect(resolveEmbedConfig({}, baseConfig({ enabled: true })).enabled).toBe(true)
-    expect(resolveEmbedConfig({}, baseConfig({ enabled: false })).enabled).toBe(false)
-  })
-
-  it('treats an empty CANONRY_EMBED as unset (falls back to config)', () => {
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '' }, baseConfig({ enabled: true })).enabled).toBe(true)
-  })
-
-  it('CANONRY_EMBED_ORIGINS overrides config.allowOrigins (env wins)', () => {
-    const cfg = baseConfig({ enabled: true, allowOrigins: ['https://config.example'] })
-    expect(
-      resolveEmbedConfig({ CANONRY_EMBED: '1', CANONRY_EMBED_ORIGINS: 'https://env.example' }, cfg).allowedOrigins,
-    ).toEqual(['https://env.example'])
-  })
-
-  it('uses config.allowOrigins (normalized) when the env var is unset', () => {
-    const cfg = baseConfig({ enabled: true, allowOrigins: ['https://A.example/', 'bogus', 'https://b.example'] })
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '1' }, cfg).allowedOrigins).toEqual([
-      'https://a.example',
-      'https://b.example',
-    ])
-  })
-
-  it('an explicitly-empty CANONRY_EMBED_ORIGINS clears config origins (fail closed)', () => {
-    const cfg = baseConfig({ enabled: true, allowOrigins: ['https://config.example'] })
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '1', CANONRY_EMBED_ORIGINS: '' }, cfg).allowedOrigins).toEqual([])
-  })
-
-  it('parses CANONRY_EMBED_VIEWS on comma + whitespace and lowercases', () => {
-    const out = resolveEmbedConfig({ CANONRY_EMBED: '1', CANONRY_EMBED_VIEWS: 'Overview, project  runs' }, baseConfig())
-    expect(out.views).toEqual(['overview', 'project', 'runs'])
-  })
-
-  it('normalizes an empty / whitespace-only views list to undefined (= all views), never []', () => {
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '1', CANONRY_EMBED_VIEWS: '   ' }, baseConfig()).views).toBeUndefined()
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '1' }, baseConfig()).views).toBeUndefined()
-  })
-
-  it('carries config.embed.theme through verbatim', () => {
-    const cfg = baseConfig({ enabled: true, theme: { accent: '#0af' } })
-    expect(resolveEmbedConfig({}, cfg).theme).toEqual({ accent: '#0af' })
-  })
-
-  it('parses CANONRY_EMBED_PROJECT_TABS on comma + whitespace, lowercases, and reads the renamed technical-aeo key as agent-readiness', () => {
-    const out = resolveEmbedConfig(
-      { CANONRY_EMBED: '1', CANONRY_EMBED_PROJECT_TABS: 'Overview, technical-aeo  Overview Agent-Readiness' },
-      baseConfig(),
-    )
-    expect(out.projectTabs).toEqual(['overview', 'agent-readiness'])
-  })
-
-  it('CANONRY_EMBED_PROJECT_TABS overrides config.embed.projectTabs (env wins)', () => {
-    const cfg = baseConfig({ enabled: true, projectTabs: ['overview', 'backlinks'] })
-    expect(
-      resolveEmbedConfig({ CANONRY_EMBED: '1', CANONRY_EMBED_PROJECT_TABS: 'overview, agent-readiness' }, cfg).projectTabs,
-    ).toEqual(['overview', 'agent-readiness'])
-  })
-
-  it('uses config.embed.projectTabs when the env var is unset, keeping a saved technical-aeo grant as agent-readiness', () => {
-    const cfg = baseConfig({ enabled: true, projectTabs: ['overview', 'technical-aeo'] })
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '1' }, cfg).projectTabs).toEqual(['overview', 'agent-readiness'])
-  })
-
-  it('defaults an empty / whitespace-only projectTabs list to overview in embed mode', () => {
-    expect(
-      resolveEmbedConfig({ CANONRY_EMBED: '1', CANONRY_EMBED_PROJECT_TABS: '   ' }, baseConfig()).projectTabs,
-    ).toEqual(['overview'])
-    expect(resolveEmbedConfig({ CANONRY_EMBED: '1' }, baseConfig()).projectTabs).toEqual(['overview'])
-  })
-
-  it('does not default projectTabs when embed is disabled', () => {
-    expect(resolveEmbedConfig({}, baseConfig()).projectTabs).toBeUndefined()
+  it('clears origins, views and tab grants when their overrides are blank', () => {
+    const config = baseConfig({
+      enabled: true, allowOrigins: ['https://config.example'],
+      views: ['settings'], projectTabs: ['agent-readiness'],
+    })
+    expect(resolveEmbedConfig({
+      CANONRY_EMBED_ORIGINS: '', CANONRY_EMBED_VIEWS: '   ', CANONRY_EMBED_PROJECT_TABS: '   ',
+    }, config)).toEqual({ enabled: true, allowedOrigins: [], projectTabs: ['overview'] })
+    expect(resolveEmbedConfig({ CANONRY_EMBED: '0' }, config).enabled).toBe(false)
   })
 })
 

@@ -1,8 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { and, eq } from 'drizzle-orm'
 import {
   ga4StatusDtoSchema,
@@ -11,11 +9,15 @@ import {
   gaOverviewResponseSchema,
   gaSearchLandingPagesResponseSchema,
   gaTrafficResponseSchema,
+  RunKinds,
+  RunStatuses,
 } from '@canonry/canonry-contracts'
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
-import { auditLog, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, runs } from '@canonry/canonry-db'
 import type { GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
+import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
 import type { Ga4CredentialRecord, Ga4CredentialStore } from '../src/ga.js'
 import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
 import { dailyTotals } from './ga-sync-fixtures.js'
@@ -39,9 +41,7 @@ function daysAgo(days: number): string {
 }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-property-data-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),
@@ -70,16 +70,18 @@ function buildApp() {
     deleteConnection: (domain, type) => googleConnections.delete(`${domain}:${type}`),
   }
   const app = Fastify()
+  const outcomes: OutcomeTelemetryEvent[] = []
   app.register(apiRoutes, {
     db,
     skipAuth: true,
+    onOutcome: event => { outcomes.push(event) },
     ga4CredentialStore,
     googleConnectionStore,
     getGoogleAuthConfig: () => ({ clientId: 'test-client-id', clientSecret: 'test-client-secret' }),
     // The Google routes register only with a state secret.
     googleStateSecret: 'test-state-secret',
   })
-  return { app, db, credentials, googleConnections, tmpDir }
+  return { app, db, credentials, googleConnections, outcomes }
 }
 
 type Context = ReturnType<typeof buildApp> & { projectId: string; bystanderId: string }
@@ -114,7 +116,8 @@ function connectOAuth(ctx: Context, propertyId: string): void {
     connectionType: 'ga4',
     propertyId,
     accessToken: 'fake-access-token',
-    refreshToken: 'fake-refresh-token',
+    // Each setup represents a new connection, outside any earlier verification cache.
+    refreshToken: crypto.randomUUID(),
     tokenExpiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
     createdAt: now,
     updatedAt: now,
@@ -327,21 +330,72 @@ async function googleOAuthCallback(ctx: Context, payload: { type: string; proper
 describe('GA4 data belongs to one property', () => {
   let ctx: Context
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     const projectId = await createProject(base.app, PROJECT)
     // On another domain, with its own service account: no write below concerns it.
     const bystanderId = await createProject(base.app, BYSTANDER, 'example.org')
     ctx = { ...base, projectId, bystanderId }
+  })
+
+  useSharedRouteFixture(() => ctx)
+
+  beforeEach(async () => {
+    ctx.credentials.clear()
+    ctx.googleConnections.clear()
+    ctx.outcomes.length = 0
     connectServiceAccount(ctx, BYSTANDER, OLD_PROPERTY)
     await mockGa4()
   })
 
-  afterEach(async () => {
+  afterEach(() => {
     vi.restoreAllMocks()
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+  })
+
+  it.each([
+    ['returns late', false],
+    // A cancelled run cannot be marked failed, so the provider error is not the answer.
+    ['fails after the cancel', true],
+  ] as const)('preserves cancellation when a GA4 report %s and admits a subsequent sync', async (_case, fails) => {
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    const ga = await import('@canonry/canonry-integration-google-analytics')
+    const fetching = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    vi.mocked(ga.fetchAggregateSummary).mockImplementationOnce(async () => {
+      fetching.resolve()
+      await release.promise
+      if (fails) throw new Error('GA4 Data API error (503): backend unavailable')
+      return { periodStart: daysAgo(30), periodEnd: daysAgo(1), totalSessions: 12, totalOrganicSessions: 5, totalUsers: 9 }
+    })
+    const request = ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/sync`, payload: { days: 30 } }).then(res => res)
+    await fetching.promise
+    const active = ctx.db.select().from(runs).where(and(
+      eq(runs.projectId, ctx.projectId), eq(runs.kind, RunKinds['ga-sync']), eq(runs.status, RunStatuses.running),
+    )).get()!
+    const before = gaRowCounts(ctx, ctx.projectId)
+    const cancel = await ctx.app.inject({ method: 'POST', url: `/api/v1/runs/${active.id}/cancel` })
+    const cancelled = ctx.db.select().from(runs).where(eq(runs.id, active.id)).get()
+    release.resolve()
+    const result = await request
+    expect(cancel.statusCode).toBe(200)
+    expect(cancelled?.status).toBe(RunStatuses.cancelled)
+    expect(result.statusCode).toBe(409)
+    expect(result.json()).toMatchObject({ error: { code: 'RUN_CANCELLED', details: { runId: active.id, reason: 'cancelled' } } })
+    // The generated SDK types its errors from the spec, so the answer is declared there.
+    const spec = (await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })).json<{ paths: Record<string, { post?: { responses: Record<string, unknown> } }> }>()
+    expect(spec.paths['/api/v1/projects/{name}/ga/sync']?.post?.responses).toHaveProperty(String(result.statusCode))
+    expect(ctx.db.select().from(runs).where(eq(runs.id, active.id)).get()).toEqual(cancelled)
+    expect(ga.fetchTrafficByLandingPage).not.toHaveBeenCalled()
+    expect(gaRowCounts(ctx, ctx.projectId)).toEqual(before)
+    // The cancelled sync's one outcome says it was cancelled, never that it failed.
+    expect(ctx.outcomes.filter(row => row.properties.feature === 'ga4').map(row => row.properties)).toEqual([
+      expect.objectContaining({ operation: 'sync', status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }),
+    ])
+
+    await sync(ctx, PROJECT)
+    expect(ga.fetchTrafficByLandingPage).toHaveBeenCalled()
+    expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
   })
 
   it('deletes every row the syncs stored on ga disconnect, and every read shows the project as never synced', async () => {

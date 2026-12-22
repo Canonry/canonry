@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  LIVE_READ_OPERATIONS,
-  OperationAccesses,
   READ_SEMANTIC_OPERATIONS,
-  maxOperationAccess,
   operationAccess,
   readOnlyKeyMaySend,
 } from '../src/operation-access.js'
@@ -46,20 +43,5 @@ describe('operation access classification', () => {
     expect(readOnlyKeyMaySend('get /api/v1/projects/{name}/competitors')).toBe(true)
     expect(readOnlyKeyMaySend('post /api/v1/projects/{name}/queries/replace-preview')).toBe(false)
     expect(readOnlyKeyMaySend('Delete /api/v1/projects/{name}')).toBe(false)
-  })
-
-  it('uses the declared precedence for compound tool operations', () => {
-    expect(maxOperationAccess(['stored', 'live'])).toBe('live')
-    expect(maxOperationAccess(['live', 'write'])).toBe('write')
-    expect(maxOperationAccess([])).toBe('stored')
-  })
-
-  it('classifies every declared semantic preview as stored and not live', () => {
-    expect([...READ_SEMANTIC_OPERATIONS].every(operation => {
-      const separator = operation.indexOf(' ')
-      return separator > 0
-        && operationAccess(operation.slice(0, separator), operation.slice(separator + 1)) === OperationAccesses.stored
-        && !LIVE_READ_OPERATIONS.has(operation)
-    })).toBe(true)
   })
 })

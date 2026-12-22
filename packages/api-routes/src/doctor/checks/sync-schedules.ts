@@ -7,11 +7,12 @@ import {
   TrafficSourceStatuses,
   TrafficSourceTypes,
   calendarRecurrenceSchema,
+  isScheduleEnabled,
   shellQuote,
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
-import { schedules, trafficSources } from '@canonry/canonry-db'
-import { isValidTimezone, nextRunFromSchedule, schedulerRunsCron, validateCron } from '../../schedule-utils.js'
+import { allSchedules, trafficSources } from '@canonry/canonry-db'
+import { TRAFFIC_SYNC_CRON, isValidTimezone, nextRunFromSchedule, schedulerRunsCron, validateCron } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
 import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../types.js'
@@ -33,27 +34,29 @@ import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '.
  * Stored state only: no provider call, no scheduler call.
  */
 
-/** The cadence `traffic.ts` gives the traffic-sync schedule a connect creates (`DEFAULT_TRAFFIC_SYNC_CRON`). */
-export const TRAFFIC_SYNC_SCHEDULE_CRON = '*/30 * * * *'
-
-type ScheduleRow = typeof schedules.$inferSelect
+type ScheduleRow = typeof allSchedules.$inferSelect
 type SourceRow = typeof trafficSources.$inferSelect
 
 function projectSchedule(ctx: DoctorContext, projectId: string, kind: SchedulableRunKind): ScheduleRow | undefined {
-  // One schedule per (project, kind): `idx_schedules_project_kind`.
-  return ctx.db.select().from(schedules)
-    .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind)))
+  // One schedule per (project, kind) in each of the two tables this view reads, and a kind lives in only one.
+  return ctx.db.select().from(allSchedules)
+    .where(and(eq(allSchedules.projectId, projectId), eq(allSchedules.kind, kind)))
     .get()
+}
+
+/** What a project's one schedule of a kind does for the data it should keep current. */
+function scheduleState(stored: boolean, syncsThis: boolean, enabled: boolean, runs: boolean): 'missing' | 'other-source' | 'disabled' | 'invalid' | 'ok' {
+  if (!stored) return 'missing'
+  if (!syncsThis) return 'other-source'
+  if (!enabled) return 'disabled'
+  return runs ? 'ok' : 'invalid'
 }
 
 /**
  * Whether the scheduler ever fires this schedule (packages/canonry/src/scheduler.ts):
  * a calendar recurrence the strict schema parses, with a next date (it registers
  * a calendar with none, but never fires it), or a cron `schedulerRunsCron`
- * accepts, which node-cron reads and finds a next run for in the schedule's
- * zone. node-cron reads some crons no time matches (`0 0 1-7 * 1#5`), and older
- * versions of the route stored crons it cannot read (`5/15 * * * *`, February
- * 31). `sync-schedule-scheduler-parity.test.ts` holds the two reads together.
+ * accepts. `schedule-cron-scheduler-parity.test.ts` holds the two reads together.
  */
 function everRuns(schedule: ScheduleRow): boolean {
   if (schedule.recurrence) return calendarRecurrence(schedule) !== null && nextRunFromSchedule(schedule) !== null
@@ -109,7 +112,7 @@ function stopsAt(source: SourceRow): string {
 /**
  * A running cron schedule's cron, shell-quoted as one word, when the schedule
  * route would save it again. node-cron runs some crons `validateCron` refuses
- * (`0 0 * * MON`, `@daily`), which a row the route did not write can hold.
+ * (`0 0 * * MON`), which a row an older version saved can hold.
  */
 function keptCron(schedule: ScheduleRow): string | null {
   const cron = schedule.cronExpr.trim().split(/\s+/).join(' ')
@@ -175,8 +178,32 @@ function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: S
         : `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron ${cron}`
     }
   }
-  return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_SCHEDULE_CRON}"${unknownZoneFlag(schedule)}`
+  return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_CRON}"${unknownZoneFlag(schedule)}`
 }
+
+/** One finding: the same command, once in the fix and once in the alert, with the `schedule enable` it needs after it, if any. */
+function finding(
+  status: CheckOutput['status'],
+  code: string,
+  text: { summary: string; label: string; line: string; fix: string; command: string; why?: string; thenEnable?: string },
+  details: Record<string, unknown>,
+): CheckOutput {
+  const { fix, command, why = '', thenEnable } = text
+  return {
+    status,
+    code,
+    summary: text.summary,
+    remediation: `${fix}${why}: \`${command}\`.${thenEnable ? ` Then turn it back on: \`${thenEnable}\`.` : ''}`,
+    details,
+    alert: {
+      label: text.label,
+      line: text.line,
+      next: `${fix} with \`${command}\`${thenEnable ? `, then turn it back on with \`${thenEnable}\`` : ''}.`,
+    },
+  }
+}
+
+const NOT_RESAVED = ', because its stored one cannot be saved again'
 
 /**
  * The project's traffic sources, newest first, with the ones that record its
@@ -230,105 +257,88 @@ const trafficSyncScheduleCheck: CheckDefinition = {
     }
 
     const schedule = projectSchedule(ctx, project.id, SchedulableRunKinds['traffic-sync'])
+    const bound = pulled.find(source => source.id === schedule?.sourceId)
+    const source = bound ?? pulled[0]!
+    const name = source.displayName
     const details = { sources: pulled.map(sourceDetails), schedule: scheduleDetails(schedule) }
-    const name = shellQuote(project.name)
-    const bound = schedule ? pulled.find(source => source.id === schedule.sourceId) : undefined
-
-    if (schedule && bound) {
-      if (schedule.enabled && everRuns(schedule)) {
+    const command = trafficSyncCommand(project.name, source, schedule)
+    switch (scheduleState(schedule !== undefined, bound !== undefined, schedule?.enabled === true, schedule !== undefined && everRuns(schedule))) {
+      case 'missing':
+        return finding(CheckStatuses.fail, 'traffic.sync-schedule.missing', {
+          summary: `No schedule syncs the traffic source "${name}", so ${stopsAt(source)}.`,
+          label: 'Traffic sync not scheduled',
+          line: `No schedule syncs "${name}", so its traffic stops at its last sync.`,
+          fix: 'Add one',
+          command,
+        }, details)
+      case 'other-source':
+        return finding(CheckStatuses.fail, 'traffic.sync-schedule.other-source', {
+          summary: `The traffic-sync schedule ${schedule!.sourceId ? `syncs source ${schedule!.sourceId}, not "${name}"` : 'names no source'}, so "${name}" stops at its last sync (${source.lastSyncedAt ?? 'never synced'}).`,
+          label: 'Traffic sync points elsewhere',
+          line: `The traffic-sync schedule does not sync "${name}", so its traffic stops at its last sync.`,
+          fix: 'Point it at this source',
+          command,
+        }, details)
+      case 'disabled': {
+        const text = {
+          summary: `The traffic-sync schedule for "${name}" is turned off, so ${stopsAt(source)}.`,
+          label: 'Traffic sync turned off',
+          line: `The schedule that syncs "${name}" is turned off, so its traffic stops at its last sync.`,
+        }
+        return finding(CheckStatuses.fail, 'traffic.sync-schedule.disabled', enableResavesTiming(schedule!)
+          ? { ...text, fix: 'Turn it back on', command: `canonry schedule enable ${shellQuote(project.name)} --kind traffic-sync` }
+          // `schedule set` turns a traffic-sync schedule back on.
+          : { ...text, fix: 'Turn it back on with a new timing', why: NOT_RESAVED, command }, details)
+      }
+      case 'invalid':
+        return finding(CheckStatuses.fail, 'traffic.sync-schedule.invalid', {
+          summary: `The traffic-sync schedule for "${name}" has a timing the scheduler cannot run, so ${stopsAt(source)}.`,
+          label: 'Traffic sync never runs',
+          line: `The schedule that syncs "${name}" has a timing the scheduler cannot run, so its traffic stops at its last sync.`,
+          fix: 'Set a timing that runs',
+          command,
+        }, details)
+      case 'ok':
         return {
           status: CheckStatuses.ok,
           code: 'traffic.sync-schedule.ok',
-          summary: `The traffic-sync schedule syncs "${bound.displayName}" (${timingLabel(schedule)}).`,
+          summary: `The traffic-sync schedule syncs "${name}" (${timingLabel(schedule!)}).`,
           details,
         }
-      }
-      if (schedule.enabled) {
-        const command = trafficSyncCommand(project.name, bound, schedule)
-        return {
-          status: CheckStatuses.fail,
-          code: 'traffic.sync-schedule.invalid',
-          summary: `The traffic-sync schedule for "${bound.displayName}" has a timing the scheduler cannot run, so ${stopsAt(bound)}.`,
-          remediation: `Set a timing that runs: \`${command}\`.`,
-          details,
-          alert: {
-            label: 'Traffic sync never runs',
-            line: `The schedule that syncs "${bound.displayName}" has a timing the scheduler cannot run, so its traffic stops at its last sync.`,
-            next: `Set a timing that runs with \`${command}\`.`,
-          },
-        }
-      }
-      // A `schedule set` the route accepts also turns the schedule back on.
-      const resaves = enableResavesTiming(schedule)
-      const command = resaves ? `canonry schedule enable ${name} --kind traffic-sync` : trafficSyncCommand(project.name, bound, schedule)
-      return {
-        status: CheckStatuses.fail,
-        code: 'traffic.sync-schedule.disabled',
-        summary: `The traffic-sync schedule for "${bound.displayName}" is turned off, so ${stopsAt(bound)}.`,
-        remediation: resaves
-          ? `Turn it back on: \`${command}\`.`
-          : `Turn it back on with a new timing, because its stored one cannot be saved again: \`${command}\`.`,
-        details,
-        alert: {
-          label: 'Traffic sync turned off',
-          line: `The schedule that syncs "${bound.displayName}" is turned off, so its traffic stops at its last sync.`,
-          next: `Turn it back on with \`${command}\`.`,
-        },
-      }
-    }
-
-    const source = pulled[0]!
-    if (schedule) {
-      const command = trafficSyncCommand(project.name, source, schedule)
-      const target = schedule.sourceId ? `syncs source ${schedule.sourceId}, not "${source.displayName}"` : 'names no source'
-      return {
-        status: CheckStatuses.fail,
-        code: 'traffic.sync-schedule.other-source',
-        summary: `The traffic-sync schedule ${target}, so "${source.displayName}" stops at its last sync (${source.lastSyncedAt ?? 'never synced'}).`,
-        remediation: `Point it at this source: \`${command}\`.`,
-        details,
-        alert: {
-          label: 'Traffic sync points elsewhere',
-          line: `The traffic-sync schedule does not sync "${source.displayName}", so its traffic stops at its last sync.`,
-          next: `Point it here with \`${command}\`.`,
-        },
-      }
-    }
-
-    const command = trafficSyncCommand(project.name, source)
-    return {
-      status: CheckStatuses.fail,
-      code: 'traffic.sync-schedule.missing',
-      summary: `No schedule syncs the traffic source "${source.displayName}", so ${stopsAt(source)}.`,
-      remediation: `Add one: \`${command}\`.`,
-      details,
-      alert: {
-        label: 'Traffic sync not scheduled',
-        line: `No schedule syncs "${source.displayName}", so its traffic stops at its last sync.`,
-        next: `Add one with \`${command}\`.`,
-      },
     }
   },
 }
 
+/** The connections that create no schedule, with the jobs the combined data refresh runs for each. */
 const REFRESHED_INTEGRATIONS = [
-  { key: 'gsc', label: 'Search Console', connection: gscConnection },
-  { key: 'ga4', label: 'GA4', connection: gaConnection },
-  { key: 'bing', label: 'Bing', connection: bingConnection },
+  { key: 'gsc', label: 'Search Console', jobs: [SchedulableRunKinds['gsc-sync']], connection: gscConnection },
+  { key: 'ga4', label: 'GA4', jobs: [SchedulableRunKinds['ga-sync']], connection: gaConnection },
+  { key: 'bing', label: 'Bing', jobs: [SchedulableRunKinds['bing-sync'], SchedulableRunKinds['bing-inspect-sitemap']], connection: bingConnection },
 ] as const
 
 function listed(labels: readonly string[]): string {
   return labels.length <= 1 ? labels.join('') : `${labels.slice(0, -1).join(', ')} and ${labels.at(-1)}`
 }
 
-/** Each integration a data-refresh schedule refreshes, by the connection rules the sync failure checks use (`integration-sync.ts`). */
-function refreshedIntegrationStates(ctx: DoctorContext, project: ProjectInfo) {
-  return REFRESHED_INTEGRATIONS.map(integration => ({ ...integration, state: integration.connection(ctx, project).state }))
+/**
+ * Each integration by the connection rules the sync failure checks use
+ * (`integration-sync.ts`), with the jobs only the data-refresh schedule runs.
+ * A job whose own schedule is on leaves the combined refresh, whether or not
+ * the scheduler can run that schedule (`refresh-queue.ts`), and
+ * `schedules.cron.runnable` reports one it cannot.
+ */
+function refreshedIntegrations(ctx: DoctorContext, project: ProjectInfo) {
+  const own = new Set<string>(ctx.db.select().from(allSchedules).where(eq(allSchedules.projectId, project.id)).all().filter(isScheduleEnabled).map(row => row.kind))
+  return REFRESHED_INTEGRATIONS.map(({ key, label, jobs, connection }) => ({
+    key, label, state: connection(ctx, project).state, combined: jobs.filter(job => !own.has(job)),
+  }))
 }
+
+const usesCombinedRefresh = (integration: ReturnType<typeof refreshedIntegrations>[number]) => integration.state === 'connected' && integration.combined.length > 0
 
 /** Whether `data-refresh.schedule` grades the project's data-refresh schedule rather than skipping. */
 export function gradesDataRefreshSchedule(ctx: DoctorContext, project: ProjectInfo): boolean {
-  return refreshedIntegrationStates(ctx, project).some(integration => integration.state === 'connected')
+  return refreshedIntegrations(ctx, project).some(usesCombinedRefresh)
 }
 
 const dataRefreshScheduleCheck: CheckDefinition = {
@@ -341,73 +351,70 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       return { status: CheckStatuses.skipped, code: 'data-refresh.schedule.no-project', summary: 'Project context required.' }
     }
     const project = ctx.project
-    const states = refreshedIntegrationStates(ctx, project)
-    const connected = states.filter(integration => integration.state === 'connected')
+    const integrations = refreshedIntegrations(ctx, project)
+    const connected = integrations.filter(integration => integration.state === 'connected')
     if (connected.length === 0) {
-      return states.every(integration => integration.state === 'store-unavailable')
+      return integrations.every(integration => integration.state === 'store-unavailable')
         ? { status: CheckStatuses.skipped, code: 'data-refresh.schedule.store-unavailable', summary: 'No Search Console, GA4 or Bing connection store is configured for this deployment.' }
         : { status: CheckStatuses.skipped, code: 'data-refresh.schedule.not-connected', summary: 'Search Console, GA4 and Bing are not connected, so no data-refresh schedule is needed.' }
     }
+    const refreshed = connected.filter(usesCombinedRefresh)
+    if (refreshed.length === 0) {
+      const names = listed(connected.map(integration => integration.label))
+      return {
+        status: CheckStatuses.skipped,
+        code: 'data-refresh.schedule.own-schedules',
+        summary: `${names} ${connected.length === 1 ? 'runs on its own schedule' : 'run on their own schedules'}, so no data-refresh schedule is needed.`,
+      }
+    }
 
     const schedule = projectSchedule(ctx, project.id, SchedulableRunKinds['data-refresh'])
-    const names = listed(connected.map(integration => integration.label))
-    const details = { connected: connected.map(integration => integration.key), schedule: scheduleDetails(schedule) }
-    const name = shellQuote(project.name)
-
-    if (schedule?.enabled && everRuns(schedule)) {
-      return {
-        status: CheckStatuses.ok,
-        code: 'data-refresh.schedule.ok',
-        summary: `The data-refresh schedule refreshes ${names} (${timingLabel(schedule)}).`,
-        details,
-      }
+    const names = listed(refreshed.map(integration => integration.label))
+    const their = refreshed.length === 1 ? 'its' : 'their'
+    const details = {
+      connected: connected.map(integration => integration.key),
+      jobs: refreshed.flatMap(integration => integration.combined),
+      schedule: scheduleDetails(schedule),
     }
-    const their = connected.length === 1 ? 'its' : 'their'
-    const setDaily = `canonry schedule set ${name} --kind data-refresh --preset daily${unknownZoneFlag(schedule)}`
-    if (schedule?.enabled) {
-      return {
-        status: CheckStatuses.warn,
-        code: 'data-refresh.schedule.invalid',
-        summary: `The data-refresh schedule has a timing the scheduler cannot run, so ${names} data stops at its last sync.`,
-        remediation: `Set a timing that runs: \`${setDaily}\`.`,
-        details,
-        alert: {
-          label: 'Data refresh never runs',
-          line: `The schedule that refreshes ${names} has a timing the scheduler cannot run, so ${their} data stops at the last sync.`,
-          next: `Set a timing that runs with \`${setDaily}\`.`,
-        },
-      }
-    }
-    if (schedule) {
-      // A `schedule set` the route accepts also turns the schedule back on.
-      const resaves = enableResavesTiming(schedule)
-      const command = resaves ? `canonry schedule enable ${name} --kind data-refresh` : setDaily
-      return {
-        status: CheckStatuses.warn,
-        code: 'data-refresh.schedule.disabled',
-        summary: `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`,
-        remediation: resaves
-          ? `Turn it back on: \`${command}\`.`
-          : `Turn it back on with a new timing, because its stored one cannot be saved again: \`${command}\`.`,
-        details,
-        alert: {
+    const setDaily = `canonry schedule set ${shellQuote(project.name)} --kind data-refresh --preset daily${unknownZoneFlag(schedule)}`
+    switch (scheduleState(schedule !== undefined, true, schedule?.enabled === true, schedule !== undefined && everRuns(schedule))) {
+      case 'missing':
+        return finding(CheckStatuses.warn, 'data-refresh.schedule.missing', {
+          summary: `No data-refresh schedule exists, so ${names} data stops at its last sync.`,
+          label: 'Data refresh not scheduled',
+          line: `No schedule refreshes ${names}, so ${their} data stops at the last sync.`,
+          fix: 'Add one',
+          command: setDaily,
+        }, details)
+      case 'disabled': {
+        const text = {
+          summary: `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`,
           label: 'Data refresh turned off',
           line: `The schedule that refreshes ${names} is turned off, so ${their} data stops at the last sync.`,
-          next: `Turn it back on with \`${command}\`.`,
-        },
+        }
+        const enable = `canonry schedule enable ${shellQuote(project.name)} --kind data-refresh`
+        return finding(CheckStatuses.warn, 'data-refresh.schedule.disabled', enableResavesTiming(schedule!)
+          ? { ...text, fix: 'Turn it back on', command: enable }
+          // `schedule set` keeps a paused refresh schedule paused.
+          : { ...text, fix: 'Set a new timing', why: NOT_RESAVED, command: setDaily, thenEnable: enable }, details)
       }
-    }
-    return {
-      status: CheckStatuses.warn,
-      code: 'data-refresh.schedule.missing',
-      summary: `No data-refresh schedule exists, so ${names} data stops at its last sync.`,
-      remediation: `Add one: \`${setDaily}\`.`,
-      details,
-      alert: {
-        label: 'Data refresh not scheduled',
-        line: `No schedule refreshes ${names}, so ${their} data stops at the last sync.`,
-        next: `Add one with \`${setDaily}\`.`,
-      },
+      case 'invalid':
+        return finding(CheckStatuses.warn, 'data-refresh.schedule.invalid', {
+          summary: `The data-refresh schedule has a timing the scheduler cannot run, so ${names} data stops at its last sync.`,
+          label: 'Data refresh never runs',
+          line: `The schedule that refreshes ${names} has a timing the scheduler cannot run, so ${their} data stops at the last sync.`,
+          fix: 'Set a timing that runs',
+          command: setDaily,
+        }, details)
+      // A data-refresh schedule names no source, so it is never bound to another one.
+      case 'other-source':
+      case 'ok':
+        return {
+          status: CheckStatuses.ok,
+          code: 'data-refresh.schedule.ok',
+          summary: `The data-refresh schedule refreshes ${names} (${timingLabel(schedule!)}).`,
+          details,
+        }
     }
   },
 }

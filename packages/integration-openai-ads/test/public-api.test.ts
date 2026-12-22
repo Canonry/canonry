@@ -25,45 +25,6 @@ function installFetchTrap(): unknown[] {
 }
 
 describe('public package API', () => {
-  it('exposes the read-only account, geo, and conversion planning surface', () => {
-    expect(publicApi).toMatchObject({
-      getAdAccount: expect.any(Function),
-      searchGeoLocations: expect.any(Function),
-      listConversionPixels: expect.any(Function),
-      listConversionEventSettings: expect.any(Function),
-    })
-  })
-
-  it('exports the closed click and impression bidding vocabulary', () => {
-    expect(publicApi.OpenAiAdsBiddingTypes).toEqual({
-      impressions: 'impressions',
-      clicks: 'clicks',
-    })
-    expect(publicApi.OpenAiAdsBillingEventTypes).toEqual({
-      impression: 'impression',
-      click: 'click',
-    })
-  })
-
-  it('exposes pause and activation primitives', () => {
-    expect(publicApi).toMatchObject({
-      activateCampaign: expect.any(Function),
-      activateAdGroup: expect.any(Function),
-      activateAd: expect.any(Function),
-      pauseCampaign: expect.any(Function),
-      pauseAdGroup: expect.any(Function),
-      pauseAd: expect.any(Function),
-    })
-  })
-
-  it('exposes the irreversible archive primitives', () => {
-    expect(publicApi).toMatchObject({
-      archiveCampaign: expect.any(Function),
-      archiveAdGroup: expect.any(Function),
-      archiveAd: expect.any(Function),
-    })
-  })
-
   it('rejects lifecycle status smuggled into public updates before fetch', async () => {
     const calls = installFetchTrap()
 

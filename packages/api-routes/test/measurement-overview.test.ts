@@ -1,12 +1,9 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { and, eq } from 'drizzle-orm'
 
 import { measurementOutcomeCounts } from '../src/measurement-overview.js'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   canonicalMeasurementPlanJson,
   canonicalMeasurementPlanV2Json,
@@ -17,11 +14,10 @@ import {
   type MeasurementPropertyRow,
   type MetricValue,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runs,
@@ -39,7 +35,6 @@ import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
 const NOW = '2026-08-01T12:00:00.000Z'
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let projectId: string
@@ -158,47 +153,51 @@ async function overview(query: string): Promise<{ status: number; body: Measurem
   return { status: response.statusCode, body: response.json() as MeasurementOverviewResponse }
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-overview-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
-  projectId = crypto.randomUUID()
-  db.insert(projects).values({
-    id: projectId,
-    name: 'northstar',
-    displayName: 'Northstar',
-    canonicalDomain: 'current.example',
-    ownedDomains: ['current-owned.example'],
-    country: 'US',
-    language: 'en',
-    locations: [],
-    providers: [],
-    createdAt: NOW,
-    updatedAt: NOW,
-  }).run()
-  plan = measurementPlanV2Fixture()
-  overviewBuilds = 0
-  const backingOverviewCache = createMeasurementOverviewCache()
-  const measurementOverviewCache: MeasurementOverviewCache = {
-    getOrBuild(key, build) {
-      return backingOverviewCache.getOrBuild(key, () => {
-        overviewBuilds++
-        return build()
-      })
-    },
-  }
-
-  app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true, measurementOverviewCache })
-  await app.ready()
-})
-
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
-
 describe('measurement overview', () => {
+  let backingOverviewCache: MeasurementOverviewCache
+
+  beforeAll(async () => {
+    db = createTestDatabase()
+    projectId = crypto.randomUUID()
+    db.insert(projects).values({
+      id: projectId,
+      name: 'northstar',
+      displayName: 'Northstar',
+      canonicalDomain: 'current.example',
+      ownedDomains: ['current-owned.example'],
+      country: 'US',
+      language: 'en',
+      locations: [],
+      providers: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    }).run()
+    const measurementOverviewCache: MeasurementOverviewCache = {
+      getOrBuild(key, build) {
+        return backingOverviewCache.getOrBuild(key, () => {
+          overviewBuilds++
+          return build()
+        })
+      },
+    }
+
+    app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true, measurementOverviewCache })
+    await app.ready()
+  })
+
+  beforeEach(() => {
+    db.$client.exec('SAVEPOINT measurement_fixture')
+    plan = measurementPlanV2Fixture()
+    overviewBuilds = 0
+    backingOverviewCache = createMeasurementOverviewCache()
+  })
+  afterEach(() => { db.$client.exec('ROLLBACK TO measurement_fixture; RELEASE measurement_fixture') })
+  afterAll(async () => {
+    await app.close()
+    db.$client.close()
+  })
+
   it('refuses an indivisible oversized compact row with a typed error instead of returning an empty repeating page', async () => {
     plan.targets = [plan.targets[0]!]
     plan.targets[0]!.label = 'Harbor '.repeat(4_000).trim()

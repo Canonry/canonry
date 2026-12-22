@@ -64,7 +64,8 @@ describe('GA4 measurement reports', () => {
       })
     })
 
-    const report = await fetchAcquisitionByChannel('fake-token', '123456', 90, { pageSize: 1 })
+    // The first short page reports another row. Offset follows the rows returned.
+    const report = await fetchAcquisitionByChannel('fake-token', '123456', 90, { pageSize: 2 })
 
     expect(requests).toHaveLength(2)
     expect(requests.map(request => request.offset)).toEqual([0, 1])
@@ -289,7 +290,7 @@ describe('GA4 measurement reports', () => {
     // includes `movingDay` has a row inserted ahead of each later page, so
     // that page starts with the last row of the page before it. A read that
     // fits on one page comes back whole, as one GA4 response does.
-    function fakeGa4(pagesByDay: Record<string, string[]>, options: { movingDay?: string; settlesAfter?: number } = {}) {
+    function fakeGa4(pagesByDay: Record<string, string[]>, options: { movingDay?: string; shrinks?: boolean; settlesAfter?: number } = {}) {
       const requests: Array<{ startDate: string; endDate: string; offset: number }> = []
       let movingReads = 0
       fetchSpy.mockImplementation(async (_input, init) => {
@@ -305,6 +306,7 @@ describe('GA4 measurement reports', () => {
         const rows = days.flatMap(day => pagesByDay[day]!.map(page => acquisitionRow(day, page)))
         const moving = options.movingDay !== undefined && days.includes(options.movingDay) && rows.length > body.limit
         if (moving && offset > 0 && movingReads++ < (options.settlesAfter ?? Infinity)) {
+          if (options.shrinks) return jsonResponse({ rows: [], rowCount: offset })
           return jsonResponse({ rows: rows.slice(offset - 1, offset - 1 + body.limit), rowCount: rows.length + 1 })
         }
         return jsonResponse({ rows: rows.slice(offset, offset + body.limit), rowCount: rows.length })
@@ -355,7 +357,7 @@ describe('GA4 measurement reports', () => {
     })
 
     it('reads a moving day again when it spans pages, and keeps the rows of the read that held still', async () => {
-      const requests = fakeGa4({ '2026-11-27': ['/a', '/b', '/c'] }, { movingDay: '2026-11-27', settlesAfter: 1 })
+      const requests = fakeGa4({ '2026-11-27': ['/a', '/b', '/c'] }, { movingDay: '2026-11-27', shrinks: true, settlesAfter: 1 })
 
       const report = await acquisition('2026-11-27', '2026-11-27', 2)
 

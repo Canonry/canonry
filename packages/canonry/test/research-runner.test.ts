@@ -1,21 +1,15 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { registerRequestContext } from '@canonry/canonry-api-routes/request-context'
-import { competitors, createClient, migrate, projects, researchRunQueries, researchRuns, usageCounters } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { competitors, createClient, projects, researchRunQueries, researchRuns, usageCounters } from '@canonry/canonry-db'
 import { executeResearchRun } from '../src/research-runner.js'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { reserveDailyQueryQuota } from '../src/usage-quota.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
-beforeEach(() => trackEvent.mockReset())
-
-const cleanup: string[] = []
-afterEach(() => cleanup.splice(0).forEach(dir => fs.rmSync(dir, { recursive: true, force: true })))
+const trackEvent = captureTelemetryEvents()
 
 function setup(opts: {
   answer?: string
@@ -37,10 +31,7 @@ function setup(opts: {
 } = {}) {
   const provider = opts.provider ?? 'test'
   const connectionProvider = opts.connectionProvider ?? provider
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-runner-'))
-  cleanup.push(dir)
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Alpha', canonicalDomain: 'alpha.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   for (const domain of opts.competitorDomains ?? []) {
@@ -65,6 +56,7 @@ function setup(opts: {
       ...(opts.retrievedSources !== undefined ? { retrievedSources: opts.retrievedSources } : {}),
     }),
     healthcheck: async () => ({ ok: true, provider: 'test', message: 'ok' }),
+    modelRegistry: { defaultModel: 'exact-model', knownModels: [], validationPattern: /.+/, validationHint: 'fixture' },
   } as never, {
     provider: connectionProvider, model: 'wrong',
     quotaPolicy: { maxConcurrency: 2, maxRequestsPerMinute: 100, maxRequestsPerDay: 10 },
@@ -364,10 +356,10 @@ describe('research run outcome telemetry', () => {
     await executeResearchRun(partial.db, partial.registry, 'r', 'p')
 
     expect(trackEvent.mock.calls).toEqual([
-      ['feature.completed', { ...researched, trigger: 'manual', provider: 'gemini', status: 'succeeded', counts: { queries: 2, snapshots: 2, failures: 0 } }, undefined],
-      ['feature.completed', { ...researched, trigger: 'manual', provider: 'openrouter', status: 'succeeded', counts: { queries: 2, snapshots: 2, failures: 0 } }, undefined],
+      ['feature.completed', { ...researched, trigger: 'manual', provider: 'gemini', model: 'exact-model', status: 'succeeded', counts: { queries: 2, snapshots: 2, failures: 0 } }, undefined],
+      ['feature.completed', { ...researched, trigger: 'manual', provider: 'openrouter', model: 'exact-model', status: 'succeeded', counts: { queries: 2, snapshots: 2, failures: 0 } }, undefined],
       ['feature.completed', {
-        ...researched, trigger: 'manual', status: 'partial', reasonCode: 'INVALID_CREDENTIALS', errorName: 'Error',
+        ...researched, trigger: 'manual', model: 'exact-model', status: 'partial', reasonCode: 'INVALID_CREDENTIALS', errorName: 'Error',
         counts: { queries: 2, snapshots: 1, failures: 1 },
       }, { errorCode: 'INVALID_CREDENTIALS' }],
     ])
@@ -384,7 +376,7 @@ describe('research run outcome telemetry', () => {
     await executeResearchRun(unregistered.db, new ProviderRegistry(), 'r', 'p', { trigger: 'startup' })
 
     expect(trackEvent.mock.calls).toEqual([
-      ['feature.completed', { ...researched, trigger: 'manual', status: 'failed', reasonCode: 'QUOTA_EXCEEDED', counts: { queries: 2, snapshots: 0, failures: 2 } }, { errorCode: 'QUOTA_EXCEEDED' }],
+      ['feature.completed', { ...researched, trigger: 'manual', model: 'exact-model', status: 'failed', reasonCode: 'QUOTA_EXCEEDED', counts: { queries: 2, snapshots: 0, failures: 2 } }, { errorCode: 'QUOTA_EXCEEDED' }],
       ['feature.completed', {
         ...researched, trigger: 'startup', surface: 'system', status: 'failed', reasonCode: 'NOT_CONNECTED',
         counts: { queries: 2, snapshots: 0, failures: 2 },
@@ -408,7 +400,7 @@ describe('research run outcome telemetry', () => {
 
     expect(trackEvent.mock.calls).toEqual([
       ['feature.completed', {
-        ...researched, trigger: 'agent', surface: 'mcp-stdio', agent: 'claude', provider: 'gemini', status: 'succeeded',
+        ...researched, trigger: 'agent', surface: 'mcp-stdio', agent: 'claude', provider: 'gemini', model: 'exact-model', status: 'succeeded',
         counts: { queries: 2, snapshots: 2, failures: 0 },
       }, undefined],
     ])

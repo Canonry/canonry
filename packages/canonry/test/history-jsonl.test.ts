@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { AuditLogEntry } from '@canonry/canonry-contracts'
 import { CliError } from '../src/cli-error.js'
@@ -6,12 +7,10 @@ const mockClearResults = vi.fn()
 const mockGetHistory = vi.fn()
 const mockGetGlobalHistory = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getHistory: mockGetHistory,
-    clearResults: mockClearResults,
-    getGlobalHistory: mockGetGlobalHistory,
-  }),
+mockApiClient(() => ({
+  getHistory: mockGetHistory,
+  clearResults: mockClearResults,
+  getGlobalHistory: mockGetGlobalHistory,
 }))
 
 /** Capture `process.stdout.write` (the jsonl path) rather than console.log. */

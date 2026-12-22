@@ -1,6 +1,6 @@
-import { and, asc, eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses, SchedulableRunKinds } from '@canonry/canonry-contracts'
-import { schedules } from '@canonry/canonry-db'
+import { asc, eq } from 'drizzle-orm'
+import { CheckCategories, CheckScopes, CheckStatuses, isScheduleEnabled, SchedulableRunKinds } from '@canonry/canonry-contracts'
+import { allSchedules as schedules } from '@canonry/canonry-db'
 import { schedulerCronRefusal } from '../../schedule-utils.js'
 import type { CheckDefinition, DoctorContext, ProjectInfo } from '../types.js'
 import { gradesDataRefreshSchedule, gradesTrafficSyncSchedule } from './sync-schedules.js'
@@ -42,12 +42,12 @@ const scheduleCronCheck: CheckDefinition = {
       return { status: CheckStatuses.skipped, code: 'schedules.cron.no-project', summary: 'Project context required.' }
     }
     const rows = ctx.db
-      .select({ kind: schedules.kind, cronExpr: schedules.cronExpr, timezone: schedules.timezone, recurrence: schedules.recurrence })
+      .select({ enabled: schedules.enabled, integrationEnabled: schedules.integrationEnabled, kind: schedules.kind, cronExpr: schedules.cronExpr, timezone: schedules.timezone, recurrence: schedules.recurrence })
       .from(schedules)
-      .where(and(eq(schedules.projectId, project.id), eq(schedules.enabled, true)))
+      .where(eq(schedules.projectId, project.id))
       .orderBy(asc(schedules.kind))
       .all()
-      .filter(row => !row.recurrence)
+      .filter(row => isScheduleEnabled(row) && !row.recurrence)
       .map(row => ({ ...row, gradedBy: gradedElsewhere(ctx, project, row.kind) }))
     const crons = rows.filter(row => !row.gradedBy)
     const elsewhere = rows.flatMap(row => (row.gradedBy ? [{ kind: row.kind, check: row.gradedBy }] : []))

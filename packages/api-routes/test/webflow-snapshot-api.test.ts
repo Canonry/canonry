@@ -1,20 +1,13 @@
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import Fastify from 'fastify'
-import { expect, test, vi } from 'vitest'
+import { expect, onTestFinished, test, vi } from 'vitest'
+import * as publicHtml from '../src/webflow-seo-html.js'
 import type { WebflowChangesDto, WebflowPublicHtmlDto, WebflowSeoContextDto, WebflowSyncDto } from '@canonry/canonry-contracts'
-import { createClient, gscDailyTotals, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gscDailyTotals, projects } from '@canonry/canonry-db'
+import { useWebflowProvider } from './webflow-provider.js'
 import { apiRoutes } from '../src/index.js'
 
-const fetchWebflow = vi.hoisted(() => vi.fn<(url: URL, init?: RequestInit) => Promise<Response>>())
-const readPublic = vi.hoisted(() => vi.fn<(input: { url: string }) => Promise<WebflowPublicHtmlDto>>())
-vi.mock('../src/guarded-fetch.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/guarded-fetch.js')>()
-  return { ...actual, createGuardedFetch: (options?: Parameters<typeof actual.createGuardedFetch>[0]) =>
-    options?.honorErrorRedirect ? fetchWebflow : actual.createGuardedFetch(options) }
-})
-vi.mock('../src/webflow-seo-html.js', () => ({ readWebflowPublicHtml: readPublic }))
+const fetchWebflow = useWebflowProvider()
 
 const host = 'www.example.test'
 const siteId = 'abcdef0123456789abcdef01'
@@ -38,9 +31,9 @@ function evidence(url: string, status: number): WebflowPublicHtmlDto {
 }
 
 test('resumes a paused Webflow collection and reads pinned public snapshots without provider calls', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'webflow-sync-route-'))
-  const db = createClient(join(dir, 'test.db'))
-  migrate(db)
+  const readPublic = vi.spyOn(publicHtml, 'readWebflowPublicHtml')
+  onTestFinished(() => { readPublic.mockRestore(); fetchWebflow.mockReset() })
+  const db = createTestDatabase()
   for (const id of ['fixture', 'other']) db.insert(projects).values({
     id, name: id, displayName: id, canonicalDomain: 'example.test', country: 'US',
     language: 'en', createdAt: at, updatedAt: at,
@@ -148,6 +141,6 @@ test('resumes a paused Webflow collection and reads pinned public snapshots with
     expect(fetchWebflow.mock.calls.length + readPublic.mock.calls.length).toBe(hits)
   } finally {
     await app.close()
-    rmSync(dir, { recursive: true, force: true })
+    db.$client.close()
   }
 })

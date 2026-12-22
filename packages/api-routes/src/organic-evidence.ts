@@ -1,5 +1,5 @@
 import { countableReferralCondition } from './ai-referral-status.js'
-import { and, desc, eq, gte, lte, or, sql } from 'drizzle-orm'
+import { and, eq, gte, lte, or, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   aiReferralEventsHourly,
@@ -12,7 +12,6 @@ import {
   gscQueryDailyTotals,
   gscSearchData,
   querySnapshots,
-  runs,
   trafficSources,
 } from '@canonry/canonry-db'
 import {
@@ -23,8 +22,6 @@ import {
   deltaPercent,
   formatSignedPercent,
   RatioUnits,
-  RunKinds,
-  RunStatuses,
   VerificationStatuses,
   hostOf,
   hostMatchesAnyDomain,
@@ -33,7 +30,8 @@ import {
   type OrganicEvidenceDto,
 } from '@canonry/canonry-contracts'
 import { buildBrandTokens, categorizeQueryByIntent } from '@canonry/canonry-intelligence'
-import { notProbeRun, resolveProject } from './helpers.js'
+import { resolveProject } from './helpers.js'
+import { recentMeasuredSweeps } from './measured-sweeps.js'
 import { buildGaMeasurementAnalysis } from './ga-measurement-analysis.js'
 
 const zero = () => ({ clicks: 0, impressions: 0 })
@@ -375,12 +373,8 @@ export function buildOrganicEvidence(
   const serverSummary = summarizeServer(crawlers, fetches, referrals)
   const server = serverSources.length ? serverSummary.summary : null
 
-  const latest = db.select().from(runs).where(and(
-    eq(runs.projectId, project.id),
-    eq(runs.kind, RunKinds['answer-visibility']),
-    eq(runs.status, RunStatuses.completed),
-    notProbeRun(),
-  )).orderBy(desc(runs.createdAt)).get()
+  // This DTO names one completed run, the representative of the latest measured sweep.
+  const latest = recentMeasuredSweeps(db, project.id, { limit: 1, includePartial: false }).at(0)
   const snapshots = latest
     ? db
       .select({

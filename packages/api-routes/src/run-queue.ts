@@ -17,6 +17,7 @@ import {
   measurementRunScopeIsEmpty,
   measurementRunScopeSchema,
   normalizeMeasurementExecutionQueryText,
+  ownValue,
   parseRunError,
   parseStoredMeasurementPlanAnyVersion,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
@@ -298,11 +299,11 @@ function effectiveModels(
   providers: readonly string[],
 ): Record<string, string> {
   const overrides = tx.select({ models: projects.providerModels }).from(projects)
-    .where(eq(projects.id, params.projectId)).get()?.models ?? {}
-  const instance = params.providerModels ?? {}
-  const resolved: Record<string, string> = {}
+    .where(eq(projects.id, params.projectId)).get()?.models
+  const resolved = Object.create(null) as Record<string, string>
   for (const provider of providers) {
-    const model = resolveProviderRoute(provider, params.routeFamilies ?? undefined)?.selection ?? overrides[provider] ?? instance[provider]
+    const model = resolveProviderRoute(provider, params.routeFamilies ?? undefined)?.selection
+      ?? ownValue(overrides, provider) ?? ownValue(params.providerModels, provider)
     // An override stored before its id was retired names the engine that
     // answers now, so the frozen slot, the snapshot, and the identity agree.
     if (model) resolved[provider] = resolveProviderModel(provider, model)
@@ -418,7 +419,7 @@ function materializeV2ExecutionNodes(
       if (pinned && declared.has(provider) && declared.get(provider) !== pinned) {
         throw validationError(`${route.connection === ProviderNames.openrouter ? 'OpenRouter' : 'The'} route "${provider}" cannot override its pinned ${route.family.selectionKind}.`)
       }
-      const model = pinned ?? declared.get(provider) ?? instanceModels[provider]
+      const model = pinned ?? declared.get(provider) ?? ownValue(instanceModels, provider)
       if (model) resolved.set(provider, model)
     }
 
@@ -770,7 +771,7 @@ function dispatchAfterProviderAdmission(
   // A completely held roster is refused with PROVIDERS_FAILING instead.
   if (admission.refused) return dispatch
   const skippedProviders = admission.skipped
-  const modes = Object.fromEntries(Object.entries(dispatch.modes).filter(([provider]) => !(provider in skippedProviders)))
+  const modes = Object.fromEntries(Object.entries(dispatch.modes).filter(([provider]) => !Object.hasOwn(skippedProviders, provider)))
   if (params.dispatchMode === ProviderDispatchModes.batch && Object.keys(modes).length === 0) {
     throw validationError(
       `${batchDispatchRefusalMessage(dispatch.ineligible)} Held back after repeated account failures: ${Object.keys(skippedProviders).join(', ')}. `
@@ -1202,7 +1203,7 @@ export function previewManualRun(db: DatabaseClient, params: Pick<QueueRunParams
     }))
   }
   const available = new Set(providersARunWouldCall(slots.map(slot => slot.provider), params.runnableProviders, params.routeFamilies))
-  const called = slots.filter(slot => available.has(slot.provider) && admission.providers[slot.provider] === undefined)
+  const called = slots.filter(slot => available.has(slot.provider) && !Object.hasOwn(admission.providers, slot.provider))
   const engines = sortedUnique(slots.map(slot => slot.provider)).map(provider => ({
     provider,
     models: sortedUnique(slots.filter(slot => slot.provider === provider).flatMap(slot => slot.requestedModel ? [resolveProviderModel(provider, slot.requestedModel)] : [])),

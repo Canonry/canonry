@@ -67,15 +67,17 @@ class Browser {
     const cookies = [...this.cookies.values()].filter(item => item.origin === target.origin && target.pathname.startsWith(item.path))
     if (cookies.length) headers.set('cookie', cookies.map(item => `${item.name}=${item.value}`).join('; '))
     const response = await fixtureFetch(target, { ...init, headers, redirect: 'manual' })
-    for (const value of response.headers.getSetCookie()) {
-      const [pair, ...attributes] = value.split(';').map(part => part.trim())
-      const separator = pair!.indexOf('=')
-      const name = pair!.slice(0, separator)
-      const content = pair!.slice(separator + 1)
-      const path = attributes.find(item => item.toLowerCase().startsWith('path='))?.slice(5) ?? '/'
-      this.cookies.set(`${target.origin}:${path}:${name}`, { origin: target.origin, name, value: content, path })
-    }
+    for (const value of response.headers.getSetCookie()) this.setCookie(target.origin, value)
     return response
+  }
+
+  setCookie(origin: string, value: string): void {
+    const [pair, ...attributes] = value.split(';').map(part => part.trim())
+    const separator = pair!.indexOf('=')
+    const name = pair!.slice(0, separator)
+    const content = pair!.slice(separator + 1)
+    const path = attributes.find(item => item.toLowerCase().startsWith('path='))?.slice(5) ?? '/'
+    this.cookies.set(`${origin}:${path}:${name}`, { origin, name, value: content, path })
   }
 
   post(url: URL, fields: Record<string, string>): Promise<Response> {
@@ -213,15 +215,23 @@ describe('gateway with two real isolated Canonry engines', () => {
     expect(handoff.querySelector('a')?.getAttribute('href')).toBe(upstream.toString())
     return { browser, verifier, state, upstream, interaction, resource }
   }
-  async function signIn(attempt: AuthorizationAttempt, instance: SyntheticMcpInstance, user = instance.user): Promise<URL> {
+  async function approveUpstream(attempt: AuthorizationAttempt, instance: SyntheticMcpInstance, user?: SyntheticMcpInstance['user']): Promise<URL> {
     expect(attempt.upstream.origin).toBe(instance.origin)
     expect(attempt.upstream.searchParams.get('resource')).toBe(instance.resource)
     expect(attempt.upstream.searchParams.get('scope')).toBe('read offline_access')
-    const signInPage = await attempt.browser.request(attempt.upstream)
-    expect(signInPage.status).toBe(200)
-    expect(await signInPage.text()).toContain('name="password"')
-    const loggedIn = await attempt.browser.post(attempt.upstream, { name: user.name, password: user.password })
-    const consentUrl = redirect(loggedIn, attempt.upstream)
+    // Exercise password login for both installations and distinct identities.
+    // Other scenarios start with the fixture's real signed-in browser session,
+    // then obtain their own consent, authorization code and token family.
+    let consentUrl = attempt.upstream
+    if (user) {
+      const signInPage = await attempt.browser.request(attempt.upstream)
+      expect(signInPage.status).toBe(200)
+      expect(await signInPage.text()).toContain('name="password"')
+      const loggedIn = await attempt.browser.post(attempt.upstream, { name: user.name, password: user.password })
+      consentUrl = redirect(loggedIn, attempt.upstream)
+    } else {
+      attempt.browser.setCookie(instance.origin, `${instance.sessionCookie}; Path=${instance.basePath || '/'}`)
+    }
     const consent = await attempt.browser.request(consentUrl)
     expect(consent.status).toBe(200)
     const token = csrf(await consent.text())
@@ -259,9 +269,9 @@ describe('gateway with two real isolated Canonry engines', () => {
   async function token(fields: Record<string, string>, resource = `${issuer}/mcp`): Promise<Response> {
     return fixtureFetch(`${issuer}/oauth/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: clientId, resource, ...fields }) })
   }
-  async function login(id: string, instance: SyntheticMcpInstance, user = instance.user, ownAddress = false): Promise<TokenPair> {
+  async function login(id: string, instance: SyntheticMcpInstance, user?: SyntheticMcpInstance['user'], ownAddress = false): Promise<TokenPair> {
     const attempt = await begin(id, ownAddress)
-    const code = await complete(attempt, await signIn(attempt, instance, user))
+    const code = await complete(attempt, await approveUpstream(attempt, instance, user))
     const response = await token({ grant_type: 'authorization_code', redirect_uri: callback, code, code_verifier: attempt.verifier }, attempt.resource)
     expect(response.status).toBe(200)
     const tokens = await response.json() as TokenPair
@@ -330,12 +340,10 @@ describe('gateway with two real isolated Canonry engines', () => {
     const unauthorized = await fixtureFetch(`${issuer}/mcp`)
     expect(unauthorized.status).toBe(401)
     expect(unauthorized.headers.get('www-authenticate')).toContain(`${issuer}/.well-known/oauth-protected-resource/mcp`)
-    const alphaTokens = await login('alpha', alpha)
-    const betaTokens = await login('beta', beta)
-    const a = await connect(`${issuer}/mcp`, alphaTokens.access_token, '2026-07-28')
-    const b = await connect(`${issuer}/mcp`, betaTokens.access_token)
-    const alphaIdentity = await gatewayProfile(a)
-    const betaIdentity = await gatewayProfile(b)
+    const alphaTokens = await login('alpha', alpha, alpha.user)
+    const betaTokens = await login('beta', beta, beta.user)
+    const [a, b] = await Promise.all([connect(`${issuer}/mcp`, alphaTokens.access_token, '2026-07-28'), connect(`${issuer}/mcp`, betaTokens.access_token)])
+    const [alphaIdentity, betaIdentity] = await Promise.all([gatewayProfile(a), gatewayProfile(b)])
     expect(alphaIdentity.id).not.toBe(betaIdentity.id)
     expect(alphaIdentity.id).not.toContain(alpha.user.id)
     expect(betaIdentity.id).not.toContain(beta.user.id)
@@ -349,8 +357,7 @@ describe('gateway with two real isolated Canonry engines', () => {
     const equalLocalProjects = await projectList(equalLocalId)
     expect(equalLocalProjects).toContain('tenant-beta')
     expect(equalLocalProjects).not.toContain('tenant-alpha')
-    const alphaProjects = await projectList(a)
-    const betaProjects = await projectList(b)
+    const [alphaProjects, betaProjects] = await Promise.all([projectList(a), projectList(b)])
     expect(alphaProjects).toContain('tenant-alpha')
     expect(alphaProjects).not.toContain('tenant-beta')
     expect(betaProjects).toContain('tenant-beta')
@@ -359,15 +366,13 @@ describe('gateway with two real isolated Canonry engines', () => {
     const direct = await connect(alpha.transportUrl, upstreamTokens.access_token, '2026-07-28')
     for (const name of ['canonry_measurement_plan_get', 'canonry_measurement_setup']) {
       const params = { name, arguments: { project: 'alpha-advanced' } }
-      const expected = await rpc(direct, 'tools/call', params)
-      const actual = await rpc(a, 'tools/call', params)
+      const [expected, actual] = await Promise.all([rpc(direct, 'tools/call', params), rpc(a, 'tools/call', params)])
       expect(actual.message.result?.isError).not.toBe(true)
       expect(businessResult(actual.message.result)).toEqual(businessResult(expected.message.result))
     }
     for (const scope of [{ scope: 'property', targetKey: 'harbor' }, { scope: 'group', groupKey: 'regional' }]) {
       const params = { name: 'canonry_measurement_overview', arguments: { project: 'alpha-advanced', ...scope, provider: 'openai', queryClass: 'non-brand', compact: true, limit: 1 } }
-      const expected = await rpc(direct, 'tools/call', params)
-      const actual = await rpc(a, 'tools/call', params)
+      const [expected, actual] = await Promise.all([rpc(direct, 'tools/call', params), rpc(a, 'tools/call', params)])
       expect(actual.message.result?.isError).not.toBe(true)
       expect(businessResult(actual.message.result)).toEqual(businessResult(expected.message.result))
       const overview = measurementOverviewResponseSchema.parse(actual.message.result?.structuredContent)
@@ -380,9 +385,10 @@ describe('gateway with two real isolated Canonry engines', () => {
     }
     const foreignPortfolio = await rpc(b, 'tools/call', { name: 'canonry_measurement_plan_get', arguments: { project: 'alpha-advanced' } })
     expect(foreignPortfolio.message.result?.isError).toBe(true)
+    let resources: Array<{ uri: string }> = []
     for (const method of ['tools/list', 'resources/list', 'resources/templates/list', 'prompts/list']) {
-      const expected = await rpc(direct, method)
-      const proxied = await rpc(a, method)
+      const [expected, proxied] = await Promise.all([rpc(direct, method), rpc(a, method)])
+      if (method === 'resources/list') resources = proxied.message.result?.resources as Array<{ uri: string }>
       if (method === 'tools/list') {
         expect(businessCatalog(proxied.message.result)).toEqual(businessCatalog(expected.message.result))
         const tools = proxied.message.result?.tools as Array<Record<string, unknown>>
@@ -396,8 +402,6 @@ describe('gateway with two real isolated Canonry engines', () => {
       } else expect(businessResult(proxied.message.result)).toEqual(businessResult(expected.message.result))
       expect(proxied.message.error?.code).toEqual(expected.message.error?.code)
     }
-    const listed = await rpc(a, 'resources/list')
-    const resources = listed.message.result?.resources as Array<{ uri: string }>
     expect(resources.length).toBeGreaterThan(0)
     const uri = resources[0]!.uri
     expect(businessResult((await rpc(a, 'resources/read', { uri })).message.result)).toEqual(businessResult((await rpc(direct, 'resources/read', { uri })).message.result))
@@ -466,13 +470,13 @@ describe('gateway with two real isolated Canonry engines', () => {
 
   it('rejects a different upstream issuer, wrong outer PKCE and callback reuse', async () => {
     const badIssuer = await begin('alpha')
-    const validCallback = await signIn(badIssuer, alpha)
+    const validCallback = await approveUpstream(badIssuer, alpha)
     validCallback.searchParams.set('iss', beta.origin)
     const intermediate = await badIssuer.browser.request(validCallback)
     const rejectedIssuer = await badIssuer.browser.request(redirect(intermediate, validCallback))
     expect(rejectedIssuer.status).toBe(403)
     const attempt = await begin('alpha')
-    const completedCallback = await signIn(attempt, alpha)
+    const completedCallback = await approveUpstream(attempt, alpha)
     const code = await complete(attempt, completedCallback)
     const badPkce = await token({ grant_type: 'authorization_code', redirect_uri: callback, code, code_verifier: 'wrong-verifier-that-is-long-enough-to-be-valid-syntax' })
     expect(badPkce.status).toBe(400)
@@ -565,7 +569,7 @@ describe('gateway with two real isolated Canonry engines', () => {
     try {
       for (const revocationUnavailable of [false, true]) {
         const attempt = await begin('alpha')
-        const callbackUrl = await signIn(attempt, alpha)
+        const callbackUrl = await approveUpstream(attempt, alpha)
         const server = alpha.app.server
         const listeners = server.listeners('request') as RequestListener[]
         let issuedAccessToken: string | undefined
@@ -638,8 +642,9 @@ describe('gateway with two real isolated Canonry engines', () => {
       await listen()
       for (const clientProtocol of ['2025-11-25', '2026-07-28']) {
         const connection = await connect(`${issuer}/mcp`, tokens.access_token, clientProtocol)
-        expect(await projectList(connection)).toContain('tenant-beta')
-        expect(await projectList(connection)).not.toContain('tenant-alpha')
+        const projects = await projectList(connection)
+        expect(projects).toContain('tenant-beta')
+        expect(projects).not.toContain('tenant-alpha')
         if (clientProtocol === '2026-07-28') {
           expect(connection.sessionId).toBeUndefined()
           const listed = await rpc(connection, 'tools/list')
@@ -701,8 +706,9 @@ describe('gateway with two real isolated Canonry engines', () => {
       expect(disconnected.status).toBe(200)
       expect((await rpc(disconnectedSession, 'tools/list')).status).toBe(401)
     } finally { await beta.restart() }
-    expect(await projectList(connection)).toContain('tenant-beta')
-    expect(await projectList(connection)).not.toContain('tenant-alpha')
+    const restoredProjects = await projectList(connection)
+    expect(restoredProjects).toContain('tenant-beta')
+    expect(restoredProjects).not.toContain('tenant-alpha')
     expect((await rpc(disconnectedSession, 'tools/list')).status).toBe(401)
   }, 120_000)
 
@@ -751,14 +757,21 @@ describe('gateway with two real isolated Canonry engines', () => {
   }, 120_000)
 
   it('rechecks current user identity and authority after role changes and deletion', async () => {
-    const otherTenantTokens = await login('beta', beta, betaSameIdUser)
+    // Only delete a test-owned user. Keep equal IDs across tenants without
+    // invalidating the shared alpha browser session for the next grant.
+    const temporary = { id: beta.user.id, name: 'Temporary admin', password: alpha.user.password }
+    const credential = alpha.db.$client.prepare('SELECT password_hash FROM users WHERE id = ?').get(alpha.user.id) as { password_hash: string }
+    alpha.db.insert(users).values({
+      id: temporary.id, name: temporary.name, nameKey: temporary.name.toLowerCase(),
+      passwordHash: credential.password_hash, role: UserRoles.admin, createdAt: new Date().toISOString(),
+    }).run()
+    const otherTenantTokens = await login('beta', beta)
     const otherTenant = await connect(`${issuer}/mcp`, otherTenantTokens.access_token)
-    alpha.db.$client.prepare('UPDATE users SET role = ? WHERE id = ?').run(UserRoles.admin, alpha.user.id)
-    const tokens = await login('alpha', alpha)
+    const tokens = await login('alpha', alpha, temporary)
     const connection = await connect(`${issuer}/mcp`, tokens.access_token)
     const identity = await gatewayProfile(connection)
     expect(await projectList(connection)).toContain('tenant-alpha')
-    alpha.db.$client.prepare('UPDATE users SET role = ?, name = ? WHERE id = ?').run(UserRoles.viewer, 'Updated synthetic reader', alpha.user.id)
+    alpha.db.$client.prepare('UPDATE users SET role = ?, name = ? WHERE id = ?').run(UserRoles.viewer, 'Updated synthetic reader', temporary.id)
     const profile = await rpc(connection, 'tools/call', { name: 'canonry_mcp_profile', arguments: {} })
     expect(JSON.stringify(profile.message.result)).toContain('Updated synthetic reader')
     const updatedIdentity = await gatewayProfile(connection)
@@ -766,7 +779,7 @@ describe('gateway with two real isolated Canonry engines', () => {
     expect(updatedIdentity.name).toBe('Updated synthetic reader')
     expect((await rpc(connection, 'tools/call', { name: 'canonry_provider_settings_update', arguments: {} })).message.error?.code).toBe(-32602)
     expect(await projectList(connection)).toContain('tenant-alpha')
-    alpha.db.$client.prepare('DELETE FROM users WHERE id = ?').run(alpha.user.id)
+    alpha.db.$client.prepare('DELETE FROM users WHERE id = ?').run(temporary.id)
     const response = await rpc(connection, 'tools/list')
     expect([400, 401, 403]).toContain(response.status)
     expect(response.message.result).toBeUndefined()

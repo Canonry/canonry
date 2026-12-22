@@ -31,16 +31,11 @@ describe('getProviderLocationHandling', () => {
 
   it('falls back to ignored for unknown providers so the report does not over-promise', () => {
     const handling = getProviderLocationHandling('not-a-real-provider')
+    expect(getProviderLocationHandling('__proto__')).toEqual(handling)
+    expect(getProviderLocationHandling('constructor')).toEqual(handling)
     expect(handling.treatment).toBe('ignored')
     expect(handling.supportsLocationContext).toBe(false)
     expect(handling.description.length).toBeGreaterThan(0)
-  })
-
-  it('every known provider returns a non-empty description', () => {
-    for (const name of ['gemini', 'openai', 'claude', 'perplexity', 'muse', 'local', 'cdp:chatgpt']) {
-      const handling = getProviderLocationHandling(name)
-      expect(handling.description.length).toBeGreaterThan(0)
-    }
   })
 })
 

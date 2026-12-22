@@ -105,17 +105,13 @@ async function typeAndAdd(text: string) {
   fireEvent.click(addButton())
 }
 
-test('lists the questions with the count and how results arrive, naming no date', async () => {
+test('shows the query count, adds a query with one review and save, then clears the field', async () => {
   renderSection()
   expect(await screen.findByText('best hvac company in denver')).toBeTruthy()
   expect(screen.getByText('3 of 10 queries')).toBeTruthy()
   expect(screen.getByText(/New queries show results after the next check/)).toBeTruthy()
   expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(3)
-})
 
-test('adds a question with one review and one save, then clears the field', async () => {
-  renderSection()
-  await screen.findByText('best hvac company in denver')
   await typeAndAdd('  Who installs heat pumps near Aurora?  ')
 
   expect(await screen.findByText('Who installs heat pumps near Aurora?')).toBeTruthy()

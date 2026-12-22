@@ -1,7 +1,7 @@
 import { test, expect, onTestFinished, describe, vi } from 'vitest'
 import { postApiV1ProjectsByNameQueryTrackingPreview } from '@canonry/canonry-api-client'
 
-import { appendEmbedRenderToken, connectServerTrafficWordpress, fetchProjects, heyClient, installBacklinks, loginWithPassword, recordOnboardingEvent, triggerGscSync } from '../src/api.js'
+import { appendEmbedRenderToken, connectServerTrafficWordpress, fetchProjects, fetchSchedules, heyClient, installBacklinks, loginWithPassword, recordOnboardingEvent, triggerGscSync } from '../src/api.js'
 
 /**
  * After the hey-api migration the SDK calls `fetch(new Request(...))` —
@@ -58,6 +58,22 @@ function withEmbedRenderToken(token: string): () => void {
     window.__CANONRY_CONFIG__ = previous
   }
 }
+
+test('the dashboard requests independent timers only for schedule lists', async () => {
+  const capability = 'x-canonry-integration-schedules'
+  const observed: Observed[] = []
+  onTestFinished(mockFetch(request => {
+    observed.push(request)
+    return jsonResponse([])
+  }))
+  onTestFinished(withEmbedRenderToken('render-token'))
+  await fetchSchedules('demo site')
+  await fetchProjects()
+  expect(observed.map(request => [request.path, request.headers.get(capability)])).toEqual([
+    ['/api/v1/projects/demo%20site/schedules?token=render-token', 'true'],
+    ['/api/v1/projects?token=render-token', null],
+  ])
+})
 
 describe('apiFetch Content-Type header', () => {
   test('omits Content-Type on POST without body (Fastify rejects empty JSON bodies)', async () => {

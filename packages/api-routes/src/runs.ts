@@ -5,6 +5,7 @@ import { runs, querySnapshots, queries, projects, competitors, parseJsonColumn }
 import { compileCompetitiveSignalResolver } from '@canonry/canonry-intelligence'
 import type { LocationContext, MeasurementExecutionIdentity, MeasurementRunScope, ProviderAccountStreak, ProviderDispatchMode, RunDispatchModes, RunListFilterQuery, RunSyncSummary } from '@canonry/canonry-contracts'
 import {
+  parseDecimalInteger,
   ProviderWorkflows,
   SEO_RUN_SCOPE,
   type ProviderRouteFamily,
@@ -55,7 +56,7 @@ import { activeRevisionProviders, assertMeasurementRunStampable, assertPublished
 import { queueRunFill, readRunCompleteness } from './run-fill.js'
 import { readRunProviderBatches } from './provider-batches.js'
 import { summarizeRunQueryCounts } from './run-query-counts.js'
-import { cancelSeoRefresh } from './seo.js'
+import { cancelSeoRefresh, emitSeoJobOutcome } from './seo.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies } from './provider-models.js'
 import type { ProviderAdapterInfo } from './settings.js'
@@ -373,8 +374,10 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   }>('/projects/:name/runs', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
 
-    const parsedLimit = parseInt(request.query.limit ?? '', 10)
-    const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? undefined : parsedLimit
+    // Empty or nonpositive limits request full history. Malformed values must not widen the read.
+    const parsedLimit = request.query.limit ? parseDecimalInteger(request.query.limit) : 0
+    if (parsedLimit === null) throw validationError('"limit" must be an integer')
+    const limit = parsedLimit > 0 ? parsedLimit : undefined
 
     // Per-URL integration runs (bing-inspect especially) can fill the limit
     // window and push answer-visibility runs out — the same footgun GET /runs
@@ -518,7 +521,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
   app.get<{
     Querystring: { limit?: string; since?: string; includeProbe?: string; kind?: string; excludeKind?: string; excludeKinds?: string | string[]; status?: string }
   }>('/runs', async (request, reply) => {
-    const limit = parseListLimit(request.query.limit, 500, 5000)
+    const limit = parseListLimit(request.query.limit)
     const since = parseListTimestamp(request.query.since, 'since', new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString())
     const includeProbe = request.query.includeProbe === '1' || request.query.includeProbe === 'true'
     const { kind, excludeKind, excludeKinds, status } = parseListFilters(request.query)
@@ -778,6 +781,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
       requireScope(request, SEO_RUN_SCOPE)
       requireAdminSession(request)
       cancelSeoRefresh(app.db, run.projectId, run.id)
+      emitSeoJobOutcome(app, run.id)
       return reply.send(formatRun(app.db.select().from(runs).where(eq(runs.id, run.id)).get()!))
     }
 
@@ -919,13 +923,17 @@ function parseRunTriggerRequest(value: unknown) {
  * tuned for the home-page use case (dashboard wants ~latest 100 per project
  * × 5 projects worst case = ~500 rows).
  */
-function parseListLimit(raw: string | undefined, defaultValue: number, max: number): number {
-  if (raw === undefined) return defaultValue
-  const parsed = Number(raw)
-  if (!Number.isFinite(parsed) || parsed < 1 || !Number.isInteger(parsed)) {
-    throw validationError('"limit" must be a positive integer')
-  }
-  return Math.min(parsed, max)
+function parseListLimit(raw: string | undefined): number {
+  const limit = runListLimit(raw === undefined ? undefined : parseDecimalInteger(raw))
+  if (limit === null) throw validationError('"limit" must be a positive integer')
+  return limit
+}
+
+/** An absent limit takes the default. An invalid value must never fall back to it. */
+function runListLimit(parsed: number | null | undefined): number | null {
+  if (parsed === undefined) return 500
+  if (parsed === null || parsed < 1) return null
+  return parsed > 5000 ? 5000 : parsed
 }
 
 /**

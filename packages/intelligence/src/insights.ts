@@ -1,3 +1,4 @@
+import { queryProviderKey } from './snapshot-key.js'
 import { randomUUID } from 'node:crypto'
 import type {
   Regression,
@@ -32,7 +33,7 @@ export function generateInsights(input: GenerateInsightsInput): Insight[] {
   const id = () => `ins_${randomUUID().slice(0, 8)}`
 
   for (const reg of input.regressions) {
-    const cause = input.causes.get(`${reg.query}:${reg.provider}`)
+    const cause = input.causes.get(queryProviderKey(reg))
     insights.push({
       id: id(),
       type: 'regression',

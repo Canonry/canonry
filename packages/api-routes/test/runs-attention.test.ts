@@ -1,9 +1,8 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers, runsAttentionDtoSchema, type RunKind, type RunStatus, type RunTrigger } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -15,17 +14,14 @@ import { apiRoutes } from '../src/index.js'
  * and every run of the window counts, however many newer runs exist.
  */
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 
 const NOW = Date.now()
 const daysAgo = (days: number, minutes = 0) => new Date(NOW - days * 86_400_000 - minutes * 60_000).toISOString()
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-runs-attention-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
@@ -33,10 +29,7 @@ beforeEach(async () => {
   seedProject('proj_beta', 'beta', 'Beta Roofing')
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ({ app, db }))
 
 function seedProject(id: string, name: string, displayName: string) {
   db.insert(projects).values({ id, name, displayName, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: daysAgo(60), updatedAt: daysAgo(60) }).run()

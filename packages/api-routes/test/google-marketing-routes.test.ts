@@ -1,7 +1,4 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import Fastify from 'fastify'
+import Fastify, { type FastifyInstance, type LightMyRequestResponse } from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -14,13 +11,13 @@ import {
   UserRoles,
   type ConversionTrackingIntegrityAssessmentDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
   googleAdsConnections,
   googleAdsRawSnapshots,
   gtmConnections,
   gtmRawSnapshots,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -35,9 +32,8 @@ const NOW = '2026-08-14T12:00:00.000Z'
 const SHA = 'a'.repeat(64)
 
 interface TestContext {
-  app: ReturnType<typeof Fastify>
+  app: FastifyInstance
   db: ReturnType<typeof createClient>
-  tmpDir: string
   credentials: Map<string, GoogleMarketingStoredCredential>
   credentialWrites: GoogleMarketingStoredCredential[]
   oauthExchanges: string[]
@@ -61,7 +57,7 @@ function credentialKey(projectId: string, provider: string): string {
   return `${projectId}:${provider}`
 }
 
-function oauthBindingCookie(response: { headers: Record<string, string | string[] | undefined> }): string {
+function oauthBindingCookie(response: LightMyRequestResponse): string {
   const raw = response.headers['set-cookie']
   const cookies = Array.isArray(raw) ? raw : raw ? [raw] : []
   const binding = cookies.find(cookie => cookie.startsWith('canonry_google_marketing_oauth_'))
@@ -108,9 +104,7 @@ function buildApp({
   publicUrl = 'https://canonry.example',
   routePrefix,
 }: BuildAppOptions = {}): TestContext {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-marketing-routes-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: 'project_acme', name: 'acme', displayName: 'Acme',
     canonicalDomain: 'https://acme.example', country: 'US', language: 'en',
@@ -250,7 +244,7 @@ function buildApp({
   })
 
   return {
-    app, db, tmpDir, credentials, credentialWrites, oauthExchanges, liveCalls, syncRequests, outcomes,
+    app, db, credentials, credentialWrites, oauthExchanges, liveCalls, syncRequests, outcomes,
     setScopes(next) { scopes = next },
     setProjectScopedKey(value) { projectScopedKey = value },
     setViewer(value) { viewer = value },
@@ -296,7 +290,7 @@ describe('Google Marketing routes', () => {
     while (contexts.length > 0) {
       const context = contexts.pop()!
       await context.app.close()
-      fs.rmSync(context.tmpDir, { recursive: true, force: true })
+      context.db.$client.close()
     }
   })
 
@@ -929,7 +923,11 @@ describe('Google Marketing routes', () => {
     expect(connected.json()).toMatchObject({
       connected: true, status: 'connected', selectedCustomer: { customerId: '1234567890' },
     })
-    const list = await context.app.inject({ method: 'GET', url: '/projects/acme/google-ads/snapshots?limit=1' })
+    const page = (limit: string) => context.app.inject({ method: 'GET', url: '/projects/acme/google-ads/snapshots?limit=' + limit })
+    const rounded = await page('1.0000000000000001')
+    expect(rounded.statusCode).toBe(400)
+    expect(rounded.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    const list = await page('1')
     expect(list.statusCode).toBe(200)
     expect(list.json()).toMatchObject({ total: 1, snapshots: [{ id: 'ads-snapshot-1' }] })
     const snapshot = await context.app.inject({ method: 'GET', url: '/projects/acme/google-ads/snapshots/ads-snapshot-1' })
@@ -1298,87 +1296,60 @@ describe('Google Marketing routes', () => {
       scopes: [], lastInventorySnapshotAt: NOW, lastInventorySnapshotId: 'integrity-ads-snapshot',
       createdAt: NOW, updatedAt: NOW,
     }).run()
-    context.db.insert(googleAdsRawSnapshots).values({
-      id: 'integrity-ads-snapshot', projectId: 'project_acme',
-      connectionId: 'integrity-ads-connection', runId: 'integrity-ads-run', kind: 'inventory',
+    // The lexically last snapshot is stale even with the same capture time.
+    context.db.insert(googleAdsRawSnapshots).values(['integrity-ads-snapshot', 'integrity-ads-zzz-stale'].map(id => ({
+      id, projectId: 'project_acme',
+      connectionId: 'integrity-ads-connection', runId: 'integrity-ads-run', kind: 'inventory' as const,
       customerId: '123', payloadChecksum: SHA, rawPayloadSha256: null, rawPayloadBytes: null,
       redactedFieldCount: 0, capturedAt: NOW, createdAt: NOW,
       payload: {
-        kind: 'inventory',
+        kind: 'inventory' as const,
         data: {
           customerId: '123', fetchedAt: NOW, campaigns: [], conversionActions: [],
           customerConversionGoals: [], campaignConversionGoals: [], customConversionGoals: [],
           campaignGoalConfigurations: [],
         },
       },
-    }).run()
-    // Sort order must not substitute for current-generation provenance when
-    // two append-only observations share the same captured millisecond.
-    context.db.insert(googleAdsRawSnapshots).values({
-      id: 'integrity-ads-zzz-stale', projectId: 'project_acme',
-      connectionId: 'integrity-ads-connection', runId: 'integrity-ads-run', kind: 'inventory',
-      customerId: '123', payloadChecksum: SHA, rawPayloadSha256: null, rawPayloadBytes: null,
-      redactedFieldCount: 0, capturedAt: NOW, createdAt: NOW,
-      payload: {
-        kind: 'inventory',
-        data: {
-          customerId: '123', fetchedAt: NOW, campaigns: [], conversionActions: [],
-          customerConversionGoals: [], campaignConversionGoals: [], customConversionGoals: [],
-          campaignGoalConfigurations: [],
-        },
-      },
-    }).run()
+    }))).run()
     context.db.insert(gtmConnections).values({
       id: 'integrity-gtm-connection', projectId: 'project_acme', selectedAccountId: 'account_1',
       selectedContainerId: 'container_1', scopes: [], lastSnapshotAt: NOW,
       lastSnapshotId: 'integrity-gtm-snapshot', createdAt: NOW, updatedAt: NOW,
     }).run()
-    context.db.insert(gtmRawSnapshots).values({
-      id: 'integrity-gtm-snapshot', projectId: 'project_acme',
-      connectionId: 'integrity-gtm-connection', runId: 'integrity-gtm-run', kind: 'container',
+    context.db.insert(gtmRawSnapshots).values([
+      { id: 'integrity-gtm-snapshot', account: 'Acme', container: 'Web', publicId: 'GTM-ACME' },
+      { id: 'integrity-gtm-zzz-stale', account: 'Stale', container: 'Stale', publicId: 'GTM-STALE' },
+    ].map(({ id, account, container, publicId }) => ({
+      id, projectId: 'project_acme',
+      connectionId: 'integrity-gtm-connection', runId: 'integrity-gtm-run', kind: 'container' as const,
       accountId: 'account_1', containerId: 'container_1', workspaceId: null,
       payloadChecksum: SHA, rawPayloadSha256: null, rawPayloadBytes: null,
       redactedFieldCount: 0, capturedAt: NOW, createdAt: NOW,
       payload: {
-        kind: 'container',
+        kind: 'container' as const,
         data: {
-          account: { id: 'account_1', path: 'accounts/account_1', name: 'Acme', shareData: null },
+          account: { id: 'account_1', path: 'accounts/account_1', name: account, shareData: null },
           container: {
             accountId: 'account_1', id: 'container_1',
-            path: 'accounts/account_1/containers/container_1', name: 'Web', publicId: 'GTM-ACME',
+            path: 'accounts/account_1/containers/container_1', name: container, publicId,
             domainName: 'acme.example', usageContexts: ['web'],
           },
           workspaces: [], live: null, draft: null, fetchedAt: NOW,
         },
       },
-    }).run()
-    context.db.insert(gtmRawSnapshots).values({
-      id: 'integrity-gtm-zzz-stale', projectId: 'project_acme',
-      connectionId: 'integrity-gtm-connection', runId: 'integrity-gtm-run', kind: 'container',
-      accountId: 'account_1', containerId: 'container_1', workspaceId: null,
-      payloadChecksum: SHA, rawPayloadSha256: null, rawPayloadBytes: null,
-      redactedFieldCount: 0, capturedAt: NOW, createdAt: NOW,
-      payload: {
-        kind: 'container',
-        data: {
-          account: { id: 'account_1', path: 'accounts/account_1', name: 'Stale', shareData: null },
-          container: {
-            accountId: 'account_1', id: 'container_1',
-            path: 'accounts/account_1/containers/container_1', name: 'Stale', publicId: 'GTM-STALE',
-            domainName: 'acme.example', usageContexts: ['web'],
-          },
-          workspaces: [], live: null, draft: null, fetchedAt: NOW,
-        },
-      },
-    }).run()
-    const integrity = await context.app.inject({
-      method: 'GET', url: `/projects/acme/conversion-tracking/contracts/${contract.id}/integrity`,
-    })
-    expect(integrity.statusCode).toBe(200)
-    expect(integrity.json()).toMatchObject({
+    }))).run()
+    const readIntegrity = async () => {
+      const res = await context.app.inject({
+        method: 'GET', url: `/projects/acme/conversion-tracking/contracts/${contract.id}/integrity`,
+      })
+      expect(res.statusCode).toBe(200)
+      return res.json()
+    }
+    const currentGtm = { id: 'integrity-gtm-snapshot', kind: 'container' }
+    expect(await readIntegrity()).toMatchObject({
       assessment: { contract: { id: contract.id }, status: 'statically-consistent' },
       googleAdsSnapshot: { id: 'integrity-ads-snapshot', kind: 'inventory' },
-      gtmSnapshot: { id: 'integrity-gtm-snapshot', kind: 'container' },
+      gtmSnapshot: currentGtm,
     })
 
     // Re-selecting creates a new durable selection generation. Its snapshot
@@ -1391,15 +1362,12 @@ describe('Google Marketing routes', () => {
       lastMetricsSnapshotAt: null, lastMetricsSnapshotId: null,
     })
       .where(eq(googleAdsConnections.id, 'integrity-ads-connection')).run()
+    expect(await readIntegrity()).toMatchObject({ googleAdsSnapshot: null, gtmSnapshot: currentGtm })
     context.db.update(gtmConnections).set({
       selectionGeneration: 1, lastValidatedAt: reselectedAt, lastSnapshotAt: null, lastSnapshotId: null,
     })
       .where(eq(gtmConnections.id, 'integrity-gtm-connection')).run()
-    const staleIntegrity = await context.app.inject({
-      method: 'GET', url: `/projects/acme/conversion-tracking/contracts/${contract.id}/integrity`,
-    })
-    expect(staleIntegrity.statusCode).toBe(200)
-    expect(staleIntegrity.json()).toMatchObject({ googleAdsSnapshot: null, gtmSnapshot: null })
+    expect(await readIntegrity()).toMatchObject({ googleAdsSnapshot: null, gtmSnapshot: null })
   })
 
   it('surfaces the provider cause when discovery fails, instead of a dead end', async () => {

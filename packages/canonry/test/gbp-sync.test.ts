@@ -1,11 +1,12 @@
+import * as places from '@canonry/canonry-integration-google-places'
+import * as google from '@canonry/canonry-integration-google'
+import * as businessProfile from '@canonry/canonry-integration-google-business-profile'
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { describe, test, expect, beforeEach, vi } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { and, count, eq, max, min } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   runs,
   gbpLocations,
@@ -21,15 +22,12 @@ import {
 } from '@canonry/canonry-db'
 import { hashPlaceDetails } from '@canonry/canonry-integration-google-places'
 import { hashLodging, countPopulatedGroups, hashAttributes, GbpApiError, type GbpLocation } from '@canonry/canonry-integration-google-business-profile'
-import { GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
+import { RunStatuses, GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
+import { addLogListener } from '../src/logger.js'
 import { executeGbpSync } from '../src/gbp-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 // --- mock the integration HTTP clients (no network in unit tests) ---
 const listLocationsMock = vi.fn()
@@ -43,37 +41,19 @@ const listReviewsMock = vi.fn()
 const getPlaceReviewSignalsMock = vi.fn()
 const refreshAccessTokenMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google-business-profile', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-business-profile')>(
-    '@canonry/canonry-integration-google-business-profile',
-  )
-  return {
-    ...actual,
-    listLocations: (...a: unknown[]) => listLocationsMock(...a),
-    fetchDailyMetrics: (...a: unknown[]) => fetchDailyMetricsMock(...a),
-    listMonthlyKeywords: (...a: unknown[]) => listMonthlyKeywordsMock(...a),
-    listPlaceActionLinks: (...a: unknown[]) => listPlaceActionLinksMock(...a),
-    getLodging: (...a: unknown[]) => getLodgingMock(...a),
-    getAttributes: (...a: unknown[]) => getAttributesMock(...a),
-    listReviews: (...a: unknown[]) => listReviewsMock(...a),
-  }
-})
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>(
-    '@canonry/canonry-integration-google',
-  )
-  return { ...actual, refreshAccessToken: (...a: unknown[]) => refreshAccessTokenMock(...a) }
-})
-// Keep hashPlaceDetails real (snapshot-on-change depends on it); mock only the network call.
-vi.mock('@canonry/canonry-integration-google-places', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-places')>(
-    '@canonry/canonry-integration-google-places',
-  )
-  return {
-    ...actual,
-    getPlaceDetails: (...a: unknown[]) => getPlaceDetailsMock(...a),
-    getPlaceReviewSignals: (...a: unknown[]) => getPlaceReviewSignalsMock(...a),
-  }
+// Keep snapshot hashing real and replace only the network calls.
+beforeEach(() => {
+  vi.spyOn(businessProfile, 'listLocations').mockImplementation(listLocationsMock)
+  vi.spyOn(businessProfile, 'fetchDailyMetrics').mockImplementation(fetchDailyMetricsMock)
+  vi.spyOn(businessProfile, 'listMonthlyKeywords').mockImplementation(listMonthlyKeywordsMock)
+  vi.spyOn(businessProfile, 'listPlaceActionLinks').mockImplementation(listPlaceActionLinksMock)
+  vi.spyOn(businessProfile, 'getLodging').mockImplementation(getLodgingMock)
+  vi.spyOn(businessProfile, 'getAttributes').mockImplementation(getAttributesMock)
+  vi.spyOn(businessProfile, 'listReviews').mockImplementation(listReviewsMock)
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation(refreshAccessTokenMock)
+  vi.spyOn(places, 'getPlaceDetails').mockImplementation(getPlaceDetailsMock)
+  vi.spyOn(places, 'getPlaceReviewSignals').mockImplementation(getPlaceReviewSignalsMock)
+  return () => { vi.restoreAllMocks() }
 })
 
 /** The gated-v4 response most installs get: the legacy API is not enabled for the Cloud project. */
@@ -92,13 +72,6 @@ function monthsAgoKey(n: number): string {
   d.setUTCDate(1) // anchor before shifting months to avoid short-month overflow
   d.setUTCMonth(d.getUTCMonth() - n)
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`
-}
-
-function createTempDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gbp-sync-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  return { db, tmpDir }
 }
 
 function listedLocation(opts: { placeId?: string | null; description?: string | null } = {}): GbpLocation {
@@ -201,7 +174,7 @@ beforeEach(() => {
 
 describe('executeGbpSync — selected location profile refresh', () => {
   test('refreshes owner profile fields from the Business Information API during sync', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { description: null })
       listLocationsMock.mockResolvedValue([{
@@ -237,14 +210,152 @@ describe('executeGbpSync — selected location profile refresh', () => {
       expect(row!.openingDate).toBe('2012')
       expect(row!.syncedAt).toBeTruthy()
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
 
+test.each(['cancelled', 'grant', 'selection', 'domain', 'sibling', 'persist-error', 'unchanged'] as const)('binds a GBP sync to its scope while OAuth refreshes (%s)', async change => {
+  const db = createTestDatabase()
+  try {
+    seedProject(db)
+    seedRun(db, 'refresh')
+    const config = testConfig()
+    const current = config.google!.connections![0]!
+    current.tokenExpiresAt = '2000-01-01T00:00:00.000Z'
+    const saveConfigPatch = vi.fn(() => {
+      if (change === 'persist-error') throw new Error('disk full')
+    })
+    refreshAccessTokenMock.mockImplementationOnce(async () => {
+      if (change === 'cancelled') {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'refresh')).run()
+      }
+      if (change === 'grant') config.google!.connections![0] = { ...current, grantId: 'replacement', accessToken: 'new-grant' }
+      if (change === 'selection') {
+        db.update(gbpLocations).set({ selected: false }).run()
+        const first = db.select().from(gbpLocations).get()!
+        db.insert(gbpLocations).values({ ...first, id: 'other', locationName: 'locations/67890', selected: true }).run()
+      }
+      if (change === 'domain') {
+        db.update(projects).set({ canonicalDomain: 'moved.example.com' }).where(eq(projects.id, 'proj_gbp')).run()
+      }
+      if (change === 'sibling') {
+        config.google!.connections![0] = {
+          ...current,
+          accessToken: 'sibling-grant',
+          tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+        }
+      }
+      return { access_token: 'old-grant', expires_in: 3600 }
+    })
+    const result = executeGbpSync(db, 'refresh', 'proj_gbp', { config, saveConfigPatch })
+    if (change === 'unchanged' || change === 'sibling') {
+      await expect(result).resolves.toBe(true)
+      const expectedToken = change === 'sibling' ? 'sibling-grant' : 'old-grant'
+      expect(config.google!.connections![0]!.accessToken).toBe(expectedToken)
+      if (change === 'sibling') {
+        expect(saveConfigPatch).not.toHaveBeenCalled()
+      } else {
+        expect(saveConfigPatch).toHaveBeenCalledOnce()
+        expect(saveConfigPatch).toHaveBeenCalledWith({ google: config.google })
+      }
+      expect(listLocationsMock).toHaveBeenCalledWith(expectedToken, 'accounts/1')
+      expect(fetchDailyMetricsMock).toHaveBeenCalledOnce()
+    } else if (change === 'cancelled') {
+      await expect(result).resolves.toBe(false)
+      expect(config.google!.connections![0]!.accessToken).toBe('tok')
+      expect(saveConfigPatch).not.toHaveBeenCalled()
+      expect(listLocationsMock).not.toHaveBeenCalled()
+    } else if (change === 'persist-error') {
+      await expect(result).rejects.toThrow('disk full')
+      expect(db.select().from(runs).get()?.status).toBe('failed')
+      expect(config.google!.connections![0]!.accessToken).toBe('tok')
+      expect(listLocationsMock).not.toHaveBeenCalled()
+      expect(fetchDailyMetricsMock).not.toHaveBeenCalled()
+    } else {
+      await expect(result).rejects.toThrow('Business Profile connection or locations changed during authorization')
+      expect(db.select().from(runs).get()?.status).toBe('failed')
+      expect(config.google!.connections![0]!.accessToken).toBe(change === 'grant' ? 'new-grant' : 'tok')
+      expect(saveConfigPatch).not.toHaveBeenCalled()
+      expect(listLocationsMock).not.toHaveBeenCalled()
+      expect(fetchDailyMetricsMock).not.toHaveBeenCalled()
+    }
+  } finally {
+    db.$client.close()
+  }
+})
+
+test.each(['write failure', 'cancelled', 'cancelled during fetch', 'active'] as const)('GBP profile updates are atomic per account and stop between accounts (%s)', async scenario => {
+  const db = createTestDatabase()
+  try {
+    seedProject(db, { description: 'Original' })
+    seedRun(db, 'profiles')
+    const first = db.select().from(gbpLocations).get()!
+    db.insert(gbpLocations).values([
+      { ...first, id: 'loc_2', locationName: 'locations/67890' },
+      { ...first, id: 'loc_3', accountName: 'accounts/2', locationName: 'locations/99999' },
+    ]).run()
+    const updated = listedLocation({ description: 'Updated' })
+    listLocationsMock.mockImplementation(async (_token: string, account: string) => {
+      if (scenario === 'cancelled during fetch') {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'profiles')).run()
+      }
+      return account === 'accounts/1'
+        ? [updated, { ...updated, name: 'locations/67890' }]
+        : [{ ...updated, name: 'locations/99999' }]
+    })
+    if (scenario === 'write failure') {
+      db.$client.exec(`CREATE TRIGGER reject_profile BEFORE UPDATE OF description ON gbp_locations
+        WHEN NEW.id = 'loc_2' BEGIN SELECT RAISE(ABORT, 'profile rejected'); END`)
+    } else if (scenario === 'cancelled') {
+      db.$client.exec(`CREATE TRIGGER cancel_after_account AFTER UPDATE OF description ON gbp_locations
+        WHEN NEW.id = 'loc_2' BEGIN UPDATE runs SET status = 'cancelled' WHERE id = 'profiles'; END`)
+    }
+    const sync = executeGbpSync(db, 'profiles', 'proj_gbp', { config: testConfig() })
+    if (scenario === 'write failure') await expect(sync).rejects.toThrow('profile rejected')
+    else await expect(sync).resolves.toBe(scenario === 'active')
+
+    expect(listLocationsMock.mock.calls.map(call => call[1])).toEqual(scenario === 'active' ? ['accounts/1', 'accounts/2'] : ['accounts/1'])
+    const descriptions = db.select().from(gbpLocations).orderBy(gbpLocations.id).all().map(loc => loc.description)
+    const firstAccount = scenario === 'write failure' || scenario === 'cancelled during fetch' ? 'Original' : 'Updated'
+    expect(descriptions).toEqual([firstAccount, firstAccount, scenario === 'active' ? 'Updated' : 'Original'])
+  } finally {
+    db.$client.close()
+  }
+})
+
+test.for(['late response', 'late rejection'])('a cancelled GBP request cannot replace its successor or report a location failure (%s)', async (outcome, { onTestFinished }) => {
+  const errors: string[] = []
+  onTestFinished(addLogListener(entry => {
+    if (entry.module === 'GbpSync' && entry.level === 'error') errors.push(entry.action)
+  }))
+  const db = createTestDatabase()
+  try {
+    seedProject(db)
+    seedRun(db, 'first')
+    const config = testConfig()
+    const metric = { date: '2026-05-01', metric: 'WEBSITE_CLICKS', value: 7 }
+    fetchDailyMetricsMock.mockImplementationOnce(async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'first')).run()
+      seedRun(db, 'replacement')
+      fetchDailyMetricsMock.mockResolvedValueOnce([metric])
+      await executeGbpSync(db, 'replacement', 'proj_gbp', { config })
+      if (outcome === 'late rejection') throw new Error('Metrics request timed out')
+      return [{ ...metric, value: 1 }]
+    })
+    await expect(executeGbpSync(db, 'first', 'proj_gbp', { config })).resolves.toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, 'first')).get()?.status).toBe(RunStatuses.cancelled)
+    expect(errors).toEqual([])
+    expect(db.select().from(gbpDailyMetrics).all()).toMatchObject([{ syncRunId: 'replacement', value: 7 }])
+    expect(db.select().from(gbpKeywordMonthly).where(eq(gbpKeywordMonthly.syncRunId, 'first')).all()).toEqual([])
+  } finally {
+    db.$client.close()
+  }
+})
+
 describe('executeGbpSync when a location is deselected mid-sync', () => {
   test('writes nothing for it, so a deselect that already cleared its data stays cleared', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_deselect')
@@ -266,14 +377,14 @@ describe('executeGbpSync when a location is deselected mid-sync', () => {
       expect(location?.syncedAt).toBeNull()
       expect(db.select().from(runs).where(eq(runs.id, 'run_deselect')).get()?.status).toBe('completed')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
 
 describe('executeGbpSync without a selected location', () => {
   test('fails with the shared no-locations error, stored as the doctor sync check matches it', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       db.update(gbpLocations).set({ selected: false }).where(eq(gbpLocations.id, 'loc_1')).run()
@@ -288,14 +399,14 @@ describe('executeGbpSync without a selected location', () => {
       })
       expect(listLocationsMock).not.toHaveBeenCalled()
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
 
 describe('executeGbpSync — keyword monthly accumulate', () => {
   test('writes a per-month keyword series into gbp_keyword_monthly (one row per fetched month)', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -325,12 +436,12 @@ describe('executeGbpSync — keyword monthly accumulate', () => {
       const runRow = db.select().from(runs).where(eq(runs.id, 'run_1')).get()
       expect(runRow!.status).toBe('completed')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('accumulates — preserves older in-retention months, prunes beyond retention, idempotent on re-run', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       const now = new Date().toISOString()
@@ -371,7 +482,7 @@ describe('executeGbpSync — keyword monthly accumulate', () => {
           .where(and(eq(gbpKeywordMonthly.projectId, 'proj_gbp'), eq(gbpKeywordMonthly.month, preserved))).all(),
       ).toHaveLength(1)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
@@ -391,7 +502,7 @@ describe('executeGbpSync: daily metrics history', () => {
 
   test('a sync updates the days Google sent, never deletes a stored day and leaves no gap after a pause', async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     const sync = async (runId: string, daysOfMetrics?: number) => {
       seedRun(db, runId)
       await executeGbpSync(db, runId, 'proj_gbp', { config: testConfig(), daysOfMetrics })
@@ -463,7 +574,7 @@ describe('executeGbpSync: daily metrics history', () => {
       expect(fetchDailyMetricsMock.mock.lastCall![2].startDate.toISOString().slice(0, 10)).toBe('2026-09-08')
     } finally {
       vi.useRealTimers()
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
@@ -480,8 +591,27 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
     return db.select().from(gbpPlaceDetails).where(eq(gbpPlaceDetails.projectId, 'proj_gbp')).all()
   }
 
+  test('discards the entire location write if cancelled during Place Details', async () => {
+    const db = createTestDatabase()
+    try {
+      seedProject(db, { placeId: PLACE_ID })
+      seedRun(db, 'stopped')
+      getLodgingMock.mockResolvedValue(LODGING)
+      getPlaceDetailsMock.mockImplementationOnce(async () => {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'stopped')).run()
+        return { id: PLACE_ID, servesBreakfast: true }
+      })
+      const result = await executeGbpSync(db, 'stopped', 'proj_gbp', { config: placesConfig({ apiKey: 'K', tier: 'atmosphere' }) })
+      expect(placeRows(db)).toEqual([])
+      expect(db.select().from(gbpLodgingSnapshots).all()).toEqual([])
+      expect(result).toBe(false)
+    } finally {
+      db.$client.close()
+    }
+  })
+
   test('snapshots Place Details for a lodging location with a placeId + key', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       seedRun(db, 'run_1')
@@ -499,12 +629,12 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       expect((rows[0]!.attributes as { servesBreakfast?: boolean }).servesBreakfast).toBe(true)
       expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()!.status).toBe('completed')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('does NOT call Places when no API key is configured', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       seedRun(db, 'run_1')
@@ -515,12 +645,12 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       expect(getPlaceDetailsMock).not.toHaveBeenCalled()
       expect(placeRows(db)).toHaveLength(0)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('does NOT call Places when tier is off', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       seedRun(db, 'run_1')
@@ -531,12 +661,12 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       expect(getPlaceDetailsMock).not.toHaveBeenCalled()
       expect(placeRows(db)).toHaveLength(0)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('does NOT call Places for a non-lodging location', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       seedRun(db, 'run_1')
@@ -547,12 +677,12 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       expect(getPlaceDetailsMock).not.toHaveBeenCalled()
       expect(placeRows(db)).toHaveLength(0)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('does NOT call Places when the location has no placeId', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db) // no placeId
       seedRun(db, 'run_1')
@@ -563,12 +693,12 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       expect(getPlaceDetailsMock).not.toHaveBeenCalled()
       expect(placeRows(db)).toHaveLength(0)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('refresh cadence: skips the Places call on an immediate re-run within the interval', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       getLodgingMock.mockResolvedValue(LODGING)
@@ -583,12 +713,12 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       expect(getPlaceDetailsMock).toHaveBeenCalledTimes(1)
       expect(placeRows(db)).toHaveLength(1)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('refresh cadence: a stable listing past the interval is not re-fetched on every sync', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       getLodgingMock.mockResolvedValue(LODGING)
@@ -619,12 +749,12 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       expect(getPlaceDetailsMock).toHaveBeenCalledTimes(1)
       expect(placeRows(db)).toHaveLength(1)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('snapshot-on-change: re-fetch with identical content adds no new row; changed content does', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       getLodgingMock.mockResolvedValue(LODGING)
@@ -645,12 +775,12 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       await executeGbpSync(db, 'run_3', 'proj_gbp', { config: cfg })
       expect(placeRows(db)).toHaveLength(2)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('a Places API error does not fail the run (supplemental, best-effort)', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       seedRun(db, 'run_1')
@@ -663,7 +793,7 @@ describe('executeGbpSync — Places enrichment (#648)', () => {
       expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()!.status).toBe('completed')
       expect(placeRows(db)).toHaveLength(0)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
@@ -676,7 +806,7 @@ describe('executeGbpSync — lodging snapshot freshness', () => {
   }
 
   test('an unchanged lodging re-fetch re-stamps the latest snapshot (no new row, syncedAt advances)', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       getLodgingMock.mockResolvedValue(LODGING)
@@ -707,12 +837,12 @@ describe('executeGbpSync — lodging snapshot freshness', () => {
       // Freshness advanced: the row no longer reads as 30 days stale.
       expect(new Date(rows[0]!.syncedAt).getTime()).toBeGreaterThan(new Date(oldSyncedAt).getTime())
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('changed lodging content appends a new snapshot (snapshot-on-change preserved)', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
 
@@ -728,12 +858,12 @@ describe('executeGbpSync — lodging snapshot freshness', () => {
       await executeGbpSync(db, 'run_2', 'proj_gbp', { config: testConfig() })
       expect(lodgingRows(db)).toHaveLength(2)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('first-ever lodging sync inserts a snapshot (no prior row to touch)', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       getLodgingMock.mockResolvedValue(LODGING)
@@ -745,7 +875,7 @@ describe('executeGbpSync — lodging snapshot freshness', () => {
       expect(rows).toHaveLength(1)
       expect(rows[0]!.syncRunId).toBe('run_1')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
@@ -761,7 +891,7 @@ describe('executeGbpSync — owner-set attributes snapshot', () => {
   }
 
   test('first sync writes a snapshot with the owner attributes + count', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       getAttributesMock.mockResolvedValue(ATTRS)
@@ -775,12 +905,12 @@ describe('executeGbpSync — owner-set attributes snapshot', () => {
       expect(rows[0]!.syncRunId).toBe('run_1')
       expect(rows[0]!.attributes).toEqual(ATTRS)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('unchanged attributes re-stamp the latest row (no duplicate)', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       getAttributesMock.mockResolvedValue(ATTRS)
@@ -805,12 +935,12 @@ describe('executeGbpSync — owner-set attributes snapshot', () => {
       expect(rows[0]!.syncRunId).toBe('run_1')
       expect(new Date(rows[0]!.syncedAt).getTime()).toBeGreaterThan(new Date(oldSyncedAt).getTime())
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('changed attributes append a new snapshot', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       getAttributesMock.mockResolvedValue(ATTRS)
@@ -825,12 +955,12 @@ describe('executeGbpSync — owner-set attributes snapshot', () => {
       expect(rows).toHaveLength(2)
       expect(Math.max(...rows.map((r) => r.attributeCount))).toBe(3)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('changed REPEATED_ENUM unset values append a new snapshot', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       getAttributesMock.mockResolvedValue([{ name: 'attributes/payments', valueType: 'REPEATED_ENUM', values: ['cash'], unsetValues: ['check'], uris: [] }])
@@ -850,7 +980,7 @@ describe('executeGbpSync — owner-set attributes snapshot', () => {
       expect(rows).toHaveLength(2)
       expect(rows.map((r) => r.contentHash).sort()).toEqual(expectedHashes.sort())
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
@@ -916,7 +1046,7 @@ describe('executeGbpSync — reviews', () => {
   }
 
   test('the first Business Profile sync records a silent baseline, even for a recent 1-star review', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       seedRun(db, 'run_1')
@@ -939,12 +1069,12 @@ describe('executeGbpSync — reviews', () => {
       // With Business Profile access, the paid Places fallback is not called.
       expect(getPlaceReviewSignalsMock).not.toHaveBeenCalled()
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('a later sync queues only the new negative review and pages back to a week before the newest stored one', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -970,12 +1100,12 @@ describe('executeGbpSync — reviews', () => {
       // A falling Business Profile average never alerts on its own: each review already does.
       expect(ratingRows(db).map((r) => [r.rating, r.alertState])).toEqual([[5, 'baseline'], [3.7, 'none']])
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('an edit that lowers the rating queues an alert; a new timestamp or an owner reply alone does not', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -1003,12 +1133,12 @@ describe('executeGbpSync — reviews', () => {
       expect(reviews.get('edited')).toMatchObject({ alertState: 'pending', starRating: 2, comment: 'Changed my mind.' })
       expect(reviews.get('replied')).toMatchObject({ alertState: 'baseline', replyComment: 'We are sorry.' })
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test("the project's threshold decides which new reviews queue an alert", async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       writeNegativeReviewMaxStars(db, 'proj_gbp', 2, new Date().toISOString())
@@ -1029,12 +1159,12 @@ describe('executeGbpSync — reviews', () => {
       expect(reviews.get('two')!.alertState).toBe('pending')
       expect(reviews.get('three')!.alertState).toBe('none')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('a negative review first seen after the alert window is recorded as stale', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -1048,12 +1178,12 @@ describe('executeGbpSync — reviews', () => {
       // A location with no reviews still gets a baseline marker, so its first review is not swallowed as baseline.
       expect(reviewsByName(db).get('old')!.alertState).toBe('stale')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('gated v4 is recorded on the location, does not fail the run, and falls back to Places', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       seedRun(db, 'run_1')
@@ -1072,7 +1202,28 @@ describe('executeGbpSync — reviews', () => {
       expect(reviewsByName(db).get('p1')).toMatchObject({ origin: 'places', alertState: 'baseline', reviewUri: 'https://www.google.com/maps/reviews/p1' })
       expect(ratingRows(db)).toMatchObject([{ origin: 'places', rating: 4.6, reviewCount: 212, alertState: 'baseline' }])
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
+    }
+  })
+
+  test('does not start a paid Places fallback after cancellation during a reviews request', async () => {
+    const db = createTestDatabase()
+    try {
+      seedProject(db, { placeId: PLACE_ID })
+      seedRun(db, 'first')
+      listReviewsMock.mockImplementationOnce(async () => {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'first')).run()
+        throw serviceDisabled()
+      })
+      await expect(executeGbpSync(db, 'first', 'proj_gbp', { config: placesOn() })).resolves.toBe(false)
+      expect(getPlaceReviewSignalsMock).not.toHaveBeenCalled()
+      expect(ratingRows(db)).toEqual([])
+
+      seedRun(db, 'current')
+      await executeGbpSync(db, 'current', 'proj_gbp', { config: placesOn() })
+      expect(getPlaceReviewSignalsMock).toHaveBeenCalledExactlyOnceWith(PLACE_ID, 'K')
+    } finally {
+      db.$client.close()
     }
   })
 
@@ -1082,7 +1233,7 @@ describe('executeGbpSync — reviews', () => {
       [{ ...testConfig(), places: { tier: 'atmosphere' } }, PLACE_ID],
       [placesOn(), undefined],
     ] as Array<[CanonryConfig, string | undefined]>) {
-      const { db, tmpDir } = createTempDb()
+      const db = createTestDatabase()
       try {
         getPlaceReviewSignalsMock.mockClear()
         seedProject(db, { placeId })
@@ -1091,13 +1242,13 @@ describe('executeGbpSync — reviews', () => {
         expect(getPlaceReviewSignalsMock).not.toHaveBeenCalled()
         expect(ratingRows(db)).toHaveLength(0)
       } finally {
-        fs.rmSync(tmpDir, { recursive: true, force: true })
+        db.$client.close()
       }
     }
   })
 
   test('Places: a falling rating and a new low review are queued; an old one surfacing by relevance is stale', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db, { placeId: PLACE_ID })
       seedRun(db, 'run_1')
@@ -1137,12 +1288,12 @@ describe('executeGbpSync — reviews', () => {
       expect(latest).toHaveLength(2)
       expect(latest[1]).toMatchObject({ rating: 4.5, alertState: 'pending', syncRunId: 'run_4' })
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('a transient v4 failure is recorded as an error and leaves the rest of the sync intact', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -1154,7 +1305,7 @@ describe('executeGbpSync — reviews', () => {
       expect(location(db)).toMatchObject({ reviewsAccess: 'error', reviewsAccessReason: 'HTTP_500' })
       expect(db.select().from(gbpReviews).all()).toHaveLength(0)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
@@ -1165,7 +1316,7 @@ describe('executeGbpSync outcome telemetry', () => {
   }
 
   test('reports the sync with rows and locations, and v4 reviews Google has not enabled as skipped', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -1187,12 +1338,65 @@ describe('executeGbpSync outcome telemetry', () => {
         ],
       ])
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
+    }
+  })
+
+  // Each case stops at a different place: the profile write's run check, a
+  // request that fails after the cancel, and the final run write.
+  test.each([
+    ['while Google lists its locations', 'answers'],
+    ['while Google lists its locations', 'fails'],
+    ['while a location loads', 'answers'],
+  ] as const)('reports a sync cancelled %s as cancelled, once, when the request %s', async (when, answer) => {
+    const db = createTestDatabase()
+    try {
+      seedProject(db)
+      seedRun(db, 'run_1')
+      const cancel = () => db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'run_1')).run()
+      if (when === 'while a location loads') {
+        fetchDailyMetricsMock.mockImplementationOnce(async () => {
+          cancel()
+          return []
+        })
+      } else {
+        listLocationsMock.mockImplementationOnce(async () => {
+          cancel()
+          if (answer === 'fails') throw new GbpApiError('Backend Error', 500, null, {})
+          return [listedLocation()]
+        })
+      }
+
+      await expect(executeGbpSync(db, 'run_1', 'proj_gbp', { config: testConfig() })).resolves.toBe(false)
+
+      expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, error: null })
+      expect(outcomes()).toEqual([[
+        { operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'gbp', operation: 'sync', trigger: 'manual', status: 'cancelled', reasonCode: 'CANCELLED_BY_USER', durationBucket: 'under_1s' },
+        { errorCode: 'CANCELLED_BY_USER' },
+      ]])
+    } finally {
+      db.$client.close()
+    }
+  })
+
+  test('reports nothing for a sync cancelled before it started', async () => {
+    const db = createTestDatabase()
+    try {
+      seedProject(db)
+      seedRun(db, 'run_1')
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, 'run_1')).run()
+
+      await expect(executeGbpSync(db, 'run_1', 'proj_gbp', { config: testConfig() })).resolves.toBe(false)
+
+      expect(listLocationsMock).not.toHaveBeenCalled()
+      expect(outcomes()).toEqual([])
+    } finally {
+      db.$client.close()
     }
   })
 
   test('reports the reviews Business Profile returned, and a transient v4 failure by its HTTP class', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -1222,12 +1426,12 @@ describe('executeGbpSync outcome telemetry', () => {
         ],
       ])
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('reports a location that failed, the API access gate, and an unselected location by reason, with no reviews outcome', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -1265,20 +1469,26 @@ describe('executeGbpSync outcome telemetry', () => {
         ],
       ])
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
-  test('reports a scheduled sync as the server acting on its schedule', async () => {
-    const { db, tmpDir } = createTempDb()
+  test('executes and reports a scheduled sync once across concurrent and late delivery', async () => {
+    const db = createTestDatabase()
     try {
       seedProject(db)
       db.insert(runs).values({
         id: 'run_scheduled', projectId: 'proj_gbp', kind: 'gbp-sync', status: 'queued', trigger: 'scheduled', createdAt: new Date().toISOString(),
       }).run()
 
-      await executeGbpSync(db, 'run_scheduled', 'proj_gbp', { config: testConfig() })
+      const dispatch = () => executeGbpSync(db, 'run_scheduled', 'proj_gbp', { config: testConfig() })
+      const claims = await Promise.all([dispatch(), dispatch()])
+      const replay = await dispatch()
+      expect(fetchDailyMetricsMock).toHaveBeenCalledTimes(1)
+      expect(claims).toEqual([true, false])
+      expect(replay).toBe(false)
 
+      expect(outcomes()).toHaveLength(2) // One sync and one reviews outcome.
       expect(outcomes()[0]).toEqual([
         {
           operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'gbp', operation: 'sync', trigger: 'scheduled', surface: 'system', status: 'succeeded',
@@ -1287,7 +1497,7 @@ describe('executeGbpSync outcome telemetry', () => {
         undefined,
       ])
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })

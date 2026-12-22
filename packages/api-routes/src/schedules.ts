@@ -1,8 +1,12 @@
 import crypto from 'node:crypto'
-import { and, asc, eq } from 'drizzle-orm'
-import type { FastifyInstance } from 'fastify'
-import { schedules, seoProfiles, trafficSources } from '@canonry/canonry-db'
+import { and, asc, eq, inArray, isNull, ne } from 'drizzle-orm'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { allSchedules, carryScheduledRefreshes, scheduledRefreshes, schedules as legacySchedules, scheduleTableForKind, seoProfiles, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import {
+  ADS_WRITE_SCOPE,
+  GOOGLE_MARKETING_LIVE_READ_SCOPE,
+  GOOGLE_MARKETING_WRITE_SCOPE,
+  INTEGRATION_SCHEDULES_HEADER,
   ProviderWorkflows,
   SEO_RUN_SCOPE,
   type ScheduleDto,
@@ -12,6 +16,9 @@ import {
   type SiteAuditScheduleChecks,
   SchedulableRunKinds,
   TrafficSourceTypes,
+  isIndependentRefreshKind,
+  isRefreshKind,
+  isScheduleEnabled,
   siteAuditScheduleChecks,
   schedulableRunKindSchema,
   nextScheduleUpdatedAt,
@@ -20,8 +27,11 @@ import {
   scheduleUpsertRequestSchema,
   schedulePreviewRequestSchema,
   scheduleVersionConflict,
+  conflict,
+  shellQuote,
   validationError,
   notFound,
+  providersNotApplicable,
 } from '@canonry/canonry-contracts'
 import { requireAdminSession, requireScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
@@ -48,6 +58,40 @@ function parseExpectedUpdatedAtParam(raw: unknown): string | undefined {
   const parsed = scheduleExpectedUpdatedAtSchema.safeParse(raw)
   if (!parsed.success) throw validationError('Invalid expectedUpdatedAt timestamp')
   return parsed.data
+}
+
+// Stdio adapters before independent schedules reject new kinds and turn
+// an omitted enabled field into true. This identifies behavior, never grants.
+function legacyScheduleAdapter(request: FastifyRequest): boolean {
+  return request.headers['user-agent'] === 'canonry-mcp' && request.headers[INTEGRATION_SCHEDULES_HEADER] !== 'true'
+}
+
+/** Authorize the job that this write will schedule, including a transfer back to the bundle. */
+function requireRefreshAuthority(
+  tx: Pick<DatabaseClient, 'select'>,
+  request: FastifyRequest,
+  projectId: string,
+  kind: SchedulableRunKind,
+  enabled: boolean,
+  existing: typeof legacySchedules.$inferSelect | undefined,
+): void {
+  const bundle = kind === SchedulableRunKinds['data-refresh']
+  const googleMarketing = bundle || kind === SchedulableRunKinds['google-ads-sync'] || kind === SchedulableRunKinds['gtm-sync']
+  const openAiAds = bundle || kind === SchedulableRunKinds['ads-sync']
+  if (!googleMarketing && !openAiAds) return
+  if (!enabled) {
+    if (bundle || !existing || !isScheduleEnabled(existing)) return
+    const activeBundle = tx.select({ id: legacySchedules.id }).from(legacySchedules).where(and(
+      eq(legacySchedules.projectId, projectId), eq(legacySchedules.kind, SchedulableRunKinds['data-refresh']), eq(legacySchedules.enabled, true),
+    )).get()
+    if (!activeBundle) return
+  }
+  if (googleMarketing) {
+    requireAdminSession(request)
+    requireScope(request, GOOGLE_MARKETING_LIVE_READ_SCOPE)
+    requireScope(request, GOOGLE_MARKETING_WRITE_SCOPE)
+  }
+  if (openAiAds) requireScope(request, ADS_WRITE_SCOPE)
 }
 
 export interface ScheduleRoutesOptions {
@@ -116,20 +160,22 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         )
       }
       if (providers && providers.length > 0) {
-        throw validationError('"providers" is not valid for kind "traffic-sync"')
+        throw providersNotApplicable(kind)
       }
     } else if (sourceId) {
       throw validationError(`"sourceId" is only valid when kind is "traffic-sync"`)
     }
 
+    // An integration sync calls no answer engine, so there is no provider to pick.
+    if (isIndependentRefreshKind(kind) && providers.length > 0) throw providersNotApplicable(kind)
     // backlinks-sync is workspace-global (re-probes Common Crawl): no providers.
     if (kind === SchedulableRunKinds['backlinks-sync'] && providers && providers.length > 0) {
-      throw validationError('"providers" is not valid for kind "backlinks-sync"')
+      throw providersNotApplicable(kind)
     }
 
     // site-audit (Agent Readiness) crawls the sitemap — no answer-engine providers.
     if (kind === SchedulableRunKinds['site-audit'] && providers && providers.length > 0) {
-      throw validationError('"providers" is not valid for kind "site-audit"')
+      throw providersNotApplicable(kind)
     }
     if (siteAudit !== undefined && kind !== SchedulableRunKinds['site-audit']) {
       throw validationError('"siteAudit" is only valid when kind is "site-audit"')
@@ -137,7 +183,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
 
     if (kind === SchedulableRunKinds['seo-sync']) {
       if (providers && providers.length > 0) {
-        throw validationError('"providers" is not valid for kind "seo-sync"')
+        throw providersNotApplicable(kind)
       }
       // An enabled seo-sync schedule is a standing approval to spend on the
       // paid SEO source, so it needs the same authority as a manual refresh.
@@ -164,10 +210,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     }
 
     assertProviderRouteScope(request, providers ?? [], project.providers, routeFamilies)
-    const enabledBool = enabled !== false
-    const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool })
-    const { cronExpr } = timing
-    const nextRunAt = enabledBool ? timing.nextRunAt : null
+    const schedules = scheduleTableForKind(kind)
     const mutation = app.db.transaction((tx) => {
       const existing = tx
         .select()
@@ -179,6 +222,20 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         throw scheduleVersionConflict(expectedUpdatedAt, actualUpdatedAt)
       }
 
+      // Older CLI timing edits omit enabled. Resolve it against the same row
+      // we authorize and update, after checking its version.
+      const refresh = isRefreshKind(kind) || kind === SchedulableRunKinds['data-refresh']
+      const enabledBool = enabled ?? (refresh && existing ? isScheduleEnabled(existing) : true)
+      requireRefreshAuthority(tx, request, project.id, kind, enabledBool, existing)
+      if (refresh && enabled && existing && !isScheduleEnabled(existing) && legacyScheduleAdapter(request)) {
+        const resume = `canonry schedule enable ${shellQuote(project.name)} --kind ${kind}`
+        throw conflict(`This MCP adapter defaults to enabled=true. Send enabled=false to keep the schedule paused. To resume, upgrade the adapter or run ${resume}`, {
+          reason: 'legacy-mcp-resume', kind,
+        })
+      }
+      const timing = previewScheduleTiming({ preset, cron, recurrence, timezone }, { requireFuture: enabledBool, storedCron: existing?.cronExpr })
+      const { cronExpr } = timing
+      const nextRunAt = enabledBool ? timing.nextRunAt : null
       const now = nextScheduleUpdatedAt(existing?.updatedAt)
       const scheduleId = existing?.id ?? crypto.randomUUID()
       // Omitted keeps the current checks, so a client that only moves, pauses or
@@ -188,6 +245,9 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         : siteAudit === undefined
           ? existing?.siteAuditChecks ?? null
           : siteAudit === null ? null : siteAuditScheduleChecks(siteAudit)
+      // Only pre-upgrade GBP, Ads and combined timers keep a NULL marker.
+      // They still use enabled, even when an older server edits them.
+      const marker = existing ? existing.integrationEnabled : refresh ? false : null
       const values = {
         cronExpr,
         recurrence: recurrence ?? null,
@@ -197,8 +257,9 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         providers: (providers ?? []) as ProviderName[],
         sourceId: sourceId ?? null,
         siteAuditChecks,
-        enabled: enabledBool,
-        enabledAt: scheduleEnabledAt(existing, enabledBool, now),
+        enabled: !isIndependentRefreshKind(kind) && enabledBool,
+        integrationEnabled: isIndependentRefreshKind(kind) ? enabledBool : marker,
+        enabledAt: scheduleEnabledAt(existing && { enabled: isScheduleEnabled(existing), enabledAt: existing.enabledAt }, enabledBool, now),
         updatedAt: now,
       }
 
@@ -212,6 +273,9 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
           const actual = tx.select().from(schedules).where(eq(schedules.id, existing.id)).get()
           throw scheduleVersionConflict(expectedUpdatedAt ?? existing.updatedAt, actual?.updatedAt ?? null)
         }
+        // A save that keeps the timer running keeps the refreshes it already
+        // fired. A pause leaves them on the old version, so the queue drops them.
+        if (refresh && enabledBool && isScheduleEnabled(existing)) carryScheduledRefreshes(tx, existing.id, existing.updatedAt, now)
       } else {
         const insert = tx.insert(schedules).values({
           id: scheduleId,
@@ -228,6 +292,23 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
             .where(and(eq(schedules.projectId, project.id), eq(schedules.kind, kind))).get()
           throw scheduleVersionConflict(null, actual?.updatedAt ?? null)
         }
+      }
+
+      // A later pause or deletion hands the job back on the next bundle
+      // occurrence. Keep the old receipt so the same slot cannot be replayed.
+      // The queue can mark that receipt started while its Bing job is still
+      // waiting, so finish it too. The waiting claim then stops before Bing.
+      const takesOver = enabledBool && isRefreshKind(kind) && (
+        values.integrationEnabled !== null || tx.select({ id: legacySchedules.id }).from(legacySchedules).where(and(
+          eq(legacySchedules.projectId, project.id), eq(legacySchedules.kind, SchedulableRunKinds['data-refresh']), eq(legacySchedules.integrationEnabled, false),
+        )).get()
+      )
+      if (takesOver) {
+        tx.update(scheduledRefreshes).set({ finishedAt: now }).where(and(
+          eq(scheduledRefreshes.projectId, project.id), eq(scheduledRefreshes.kind, kind),
+          ne(scheduledRefreshes.scheduleId, scheduleId),
+          isNull(scheduledRefreshes.finishedAt),
+        )).run()
       }
 
       writeAuditLog(tx, {
@@ -254,7 +335,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     return reply.status(mutation.existed ? 200 : 201).send(formatSchedule(schedule))
   })
 
-  // GET /projects/:name/schedules — list every configured schedule.
+  // Older REST clients reject the entire list if one kind falls outside their enum.
   // An empty project returns [] rather than a 404 so discovery callers can
   // distinguish "none configured" without treating expected absence as a
   // failed resource load. The singular route below keeps its legacy contract.
@@ -262,12 +343,16 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
     const project = resolveProject(app.db, request.params.name)
     const rows = app.db
       .select()
-      .from(schedules)
-      .where(eq(schedules.projectId, project.id))
-      .orderBy(asc(schedules.kind))
+      .from(allSchedules)
+      .where(and(eq(allSchedules.projectId, project.id), inArray(allSchedules.kind, schedulableRunKindSchema.options)))
+      .orderBy(asc(allSchedules.kind))
       .all()
 
-    return reply.send(rows.map(formatSchedule))
+    reply.header('vary', INTEGRATION_SCHEDULES_HEADER)
+    const listed = request.headers[INTEGRATION_SCHEDULES_HEADER] === 'true'
+      ? rows
+      : rows.filter(row => !isIndependentRefreshKind(row.kind))
+    return reply.send(listed.map(formatSchedule))
   })
 
   // GET /projects/:name/schedule[?kind=...] — get one schedule.
@@ -277,6 +362,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
   app.get<{ Params: { name: string }; Querystring: { kind?: string } }>('/projects/:name/schedule', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const kind = parseKindParam(request.query?.kind)
+    const schedules = scheduleTableForKind(kind)
 
     const schedule = app.db
       .select()
@@ -294,6 +380,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
   app.delete<{ Params: { name: string }; Querystring: { kind?: string; expectedUpdatedAt?: string } }>('/projects/:name/schedule', async (request, reply) => {
     const project = resolveProject(app.db, request.params.name)
     const kind = parseKindParam(request.query?.kind)
+    const schedules = scheduleTableForKind(kind)
     const expectedUpdatedAt = parseExpectedUpdatedAtParam(request.query?.expectedUpdatedAt)
 
     app.db.transaction((tx) => {
@@ -307,6 +394,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
         throw scheduleVersionConflict(expectedUpdatedAt, schedule.updatedAt)
       }
 
+      requireRefreshAuthority(tx, request, project.id, kind, false, schedule)
       const deleted = tx.delete(schedules).where(
         expectedUpdatedAt === undefined
           ? eq(schedules.id, schedule.id)
@@ -333,7 +421,7 @@ export async function scheduleRoutes(app: FastifyInstance, opts: ScheduleRoutesO
   })
 }
 
-function formatSchedule(row: typeof schedules.$inferSelect): ScheduleDto {
+function formatSchedule(row: typeof legacySchedules.$inferSelect): ScheduleDto {
   return {
     id: row.id,
     projectId: row.projectId,
@@ -342,7 +430,7 @@ function formatSchedule(row: typeof schedules.$inferSelect): ScheduleDto {
     recurrence: row.recurrence,
     preset: row.preset,
     timezone: row.timezone,
-    enabled: row.enabled,
+    enabled: isScheduleEnabled(row),
     providers: row.providers,
     sourceId: row.sourceId,
     siteAudit: row.kind === SchedulableRunKinds['site-audit'] ? siteAuditScheduleChecks(row.siteAuditChecks) : null,

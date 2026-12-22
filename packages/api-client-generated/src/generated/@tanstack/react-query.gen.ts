@@ -2034,7 +2034,7 @@ export const getApiV1ProjectsByNameVisibilityReportQueryKey = (options: Options<
 /**
  * Read a consistently scoped AI visibility report
  *
- * Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. All classes returns separate populations, never a pooled rate. Market scopes select frozen execution edges; groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.
+ * Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. With queryClass=all, a selected Simple sweep also returns engine coverage across all queries in allQueryProviders. Market scopes select frozen execution edges. Groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.
  */
 export const getApiV1ProjectsByNameVisibilityReportOptions = (options: Options<GetApiV1ProjectsByNameVisibilityReportData>) => queryOptions<GetApiV1ProjectsByNameVisibilityReportResponse, GetApiV1ProjectsByNameVisibilityReportError, GetApiV1ProjectsByNameVisibilityReportResponse, ReturnType<typeof getApiV1ProjectsByNameVisibilityReportQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -2054,7 +2054,7 @@ export const getApiV1ProjectsByNameVisibilityReportInfiniteQueryKey = (options: 
 /**
  * Read a consistently scoped AI visibility report
  *
- * Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. All classes returns separate populations, never a pooled rate. Market scopes select frozen execution edges; groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.
+ * Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. With queryClass=all, a selected Simple sweep also returns engine coverage across all queries in allQueryProviders. Market scopes select frozen execution edges. Groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.
  */
 export const getApiV1ProjectsByNameVisibilityReportInfiniteOptions = (options: Options<GetApiV1ProjectsByNameVisibilityReportData>) => {
     const opts = infiniteQueryOptions<GetApiV1ProjectsByNameVisibilityReportResponse, GetApiV1ProjectsByNameVisibilityReportError, InfiniteData<GetApiV1ProjectsByNameVisibilityReportResponse>, QueryKey<Options<GetApiV1ProjectsByNameVisibilityReportData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameVisibilityReportData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
@@ -3341,7 +3341,7 @@ export const getApiV1ProjectsByNameCompetitorSuggestionsQueryKey = (options: Opt
 /**
  * Suggest competitors from stored evidence
  *
- * Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.
+ * Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. mentionTotals counts the project and all detected competitors once per brand per answer before limit and minAnswers. The tracked comparison stays separate. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.
  */
 export const getApiV1ProjectsByNameCompetitorSuggestionsOptions = (options: Options<GetApiV1ProjectsByNameCompetitorSuggestionsData>) => queryOptions<GetApiV1ProjectsByNameCompetitorSuggestionsResponse, GetApiV1ProjectsByNameCompetitorSuggestionsError, GetApiV1ProjectsByNameCompetitorSuggestionsResponse, ReturnType<typeof getApiV1ProjectsByNameCompetitorSuggestionsQueryKey>>({
     queryFn: async ({ queryKey, signal }) => {
@@ -4669,7 +4669,7 @@ export const getApiV1ProjectsByNameScheduleOptions = (options: Options<GetApiV1P
 /**
  * Create or update a schedule
  *
- * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.
+ * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.
  */
 export const putApiV1ProjectsByNameScheduleMutation = (options?: Partial<Options<PutApiV1ProjectsByNameScheduleData>>): UseMutationOptions<PutApiV1ProjectsByNameScheduleResponse, PutApiV1ProjectsByNameScheduleError, Options<PutApiV1ProjectsByNameScheduleData>> => {
     const mutationOptions: UseMutationOptions<PutApiV1ProjectsByNameScheduleResponse, PutApiV1ProjectsByNameScheduleError, Options<PutApiV1ProjectsByNameScheduleData>> = {
@@ -5845,14 +5845,14 @@ export const getApiV1ProjectsByNameGoogleGscPerformanceInfiniteQueryKey = (optio
  * Get GSC search performance data
  */
 export const getApiV1ProjectsByNameGoogleGscPerformanceInfiniteOptions = (options: Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameGoogleGscPerformanceResponse, GetApiV1ProjectsByNameGoogleGscPerformanceError, InfiniteData<GetApiV1ProjectsByNameGoogleGscPerformanceResponse>, QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameGoogleGscPerformanceResponse, GetApiV1ProjectsByNameGoogleGscPerformanceError, InfiniteData<GetApiV1ProjectsByNameGoogleGscPerformanceResponse>, QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>, number | Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
     // @ts-ignore
     {
         queryFn: async ({ pageParam, queryKey, signal }) => {
             // @ts-ignore
             const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameGoogleGscPerformanceData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
                 query: {
-                    page: pageParam
+                    offset: pageParam
                 }
             };
             const params = createInfiniteParams(queryKey, page);
@@ -7617,14 +7617,14 @@ export const getApiV1ProjectsByNameBingPagesInfiniteQueryKey = (options: Options
  * Get stored Bing page stats (weekly buckets summed over the window)
  */
 export const getApiV1ProjectsByNameBingPagesInfiniteOptions = (options: Options<GetApiV1ProjectsByNameBingPagesData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameBingPagesResponse, GetApiV1ProjectsByNameBingPagesError, InfiniteData<GetApiV1ProjectsByNameBingPagesResponse>, QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
+    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameBingPagesResponse, GetApiV1ProjectsByNameBingPagesError, InfiniteData<GetApiV1ProjectsByNameBingPagesResponse>, QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>, number | Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
     // @ts-ignore
     {
         queryFn: async ({ pageParam, queryKey, signal }) => {
             // @ts-ignore
             const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPagesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
                 query: {
-                    page: pageParam
+                    offset: pageParam
                 }
             };
             const params = createInfiniteParams(queryKey, page);
@@ -7731,36 +7731,6 @@ export const getApiV1ProjectsByNameBingPageQueriesOptions = (options: Options<Ge
     queryKey: getApiV1ProjectsByNameBingPageQueriesQueryKey(options)
 });
 
-export const getApiV1ProjectsByNameBingPageQueriesInfiniteQueryKey = (options: Options<GetApiV1ProjectsByNameBingPageQueriesData>): QueryKey<Options<GetApiV1ProjectsByNameBingPageQueriesData>> => createQueryKey('getApiV1ProjectsByNameBingPageQueries', options, true);
-
-/**
- * Read live from Bing: the queries one page showed for
- */
-export const getApiV1ProjectsByNameBingPageQueriesInfiniteOptions = (options: Options<GetApiV1ProjectsByNameBingPageQueriesData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameBingPageQueriesResponse, GetApiV1ProjectsByNameBingPageQueriesError, InfiniteData<GetApiV1ProjectsByNameBingPageQueriesResponse>, QueryKey<Options<GetApiV1ProjectsByNameBingPageQueriesData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPageQueriesData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
-    // @ts-ignore
-    {
-        queryFn: async ({ pageParam, queryKey, signal }) => {
-            // @ts-ignore
-            const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameBingPageQueriesData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
-                query: {
-                    page: pageParam
-                }
-            };
-            const params = createInfiniteParams(queryKey, page);
-            const { data } = await getApiV1ProjectsByNameBingPageQueries({
-                ...options,
-                ...params,
-                signal,
-                throwOnError: true
-            });
-            return data;
-        },
-        queryKey: getApiV1ProjectsByNameBingPageQueriesInfiniteQueryKey(options)
-    });
-    return opts as Omit<typeof opts, 'initialData'>;
-};
-
 export const getApiV1ProjectsByNameBingQueryHistoryQueryKey = (options: Options<GetApiV1ProjectsByNameBingQueryHistoryData>) => createQueryKey('getApiV1ProjectsByNameBingQueryHistory', options);
 
 /**
@@ -7778,36 +7748,6 @@ export const getApiV1ProjectsByNameBingQueryHistoryOptions = (options: Options<G
     },
     queryKey: getApiV1ProjectsByNameBingQueryHistoryQueryKey(options)
 });
-
-export const getApiV1ProjectsByNameBingQueryHistoryInfiniteQueryKey = (options: Options<GetApiV1ProjectsByNameBingQueryHistoryData>): QueryKey<Options<GetApiV1ProjectsByNameBingQueryHistoryData>> => createQueryKey('getApiV1ProjectsByNameBingQueryHistory', options, true);
-
-/**
- * Read live from Bing: one query per day, or per week on one page
- */
-export const getApiV1ProjectsByNameBingQueryHistoryInfiniteOptions = (options: Options<GetApiV1ProjectsByNameBingQueryHistoryData>) => {
-    const opts = infiniteQueryOptions<GetApiV1ProjectsByNameBingQueryHistoryResponse, GetApiV1ProjectsByNameBingQueryHistoryError, InfiniteData<GetApiV1ProjectsByNameBingQueryHistoryResponse>, QueryKey<Options<GetApiV1ProjectsByNameBingQueryHistoryData>>, string | Pick<QueryKey<Options<GetApiV1ProjectsByNameBingQueryHistoryData>>[0], 'body' | 'headers' | 'path' | 'query'>>(
-    // @ts-ignore
-    {
-        queryFn: async ({ pageParam, queryKey, signal }) => {
-            // @ts-ignore
-            const page: Pick<QueryKey<Options<GetApiV1ProjectsByNameBingQueryHistoryData>>[0], 'body' | 'headers' | 'path' | 'query'> = typeof pageParam === 'object' ? pageParam : {
-                query: {
-                    page: pageParam
-                }
-            };
-            const params = createInfiniteParams(queryKey, page);
-            const { data } = await getApiV1ProjectsByNameBingQueryHistory({
-                ...options,
-                ...params,
-                signal,
-                throwOnError: true
-            });
-            return data;
-        },
-        queryKey: getApiV1ProjectsByNameBingQueryHistoryInfiniteQueryKey(options)
-    });
-    return opts as Omit<typeof opts, 'initialData'>;
-};
 
 export const getApiV1ProjectsByNameBingUrlTrafficQueryKey = (options: Options<GetApiV1ProjectsByNameBingUrlTrafficData>) => createQueryKey('getApiV1ProjectsByNameBingUrlTraffic', options);
 

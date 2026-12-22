@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -6,10 +7,7 @@ import path from 'node:path'
 const mockApply = vi.fn()
 const mockPreviewApply = vi.fn()
 
-vi.mock('../src/client.js', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../src/client.js')>()
-  return { ...actual, createApiClient: () => ({ apply: mockApply, previewApply: mockPreviewApply }) }
-})
+mockApiClient(() => ({ apply: mockApply, previewApply: mockPreviewApply }))
 
 const { applyConfigs } = await import('../src/commands/apply.js')
 const { CliError } = await import('../src/cli-error.js')

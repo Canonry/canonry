@@ -77,9 +77,10 @@ export const gscReportTextParamsSchema = gscReportParamsSchema.extend({
   offset: reportInteger.pipe(gscReportParamsSchema.shape.offset.unwrap()).optional(),
 })
 
-export function gscReportValidationError({ scope, type, dimension }: {
+export function gscReportValidationError(input: {
   scope: GscReportScope; type: GscReportType; dimension: GscReportDimension
 }): string | null {
+  const { scope, type, dimension } = input
   const ai = scope === GscReportScopes.generativeAi
   if (ai && type !== GscReportTypes.web && type !== GscReportTypes.webMultimodal && type !== GscReportTypes.discover) {
     return 'Generative AI performance is available for web, webMultimodal and discover only.'

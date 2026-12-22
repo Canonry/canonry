@@ -6,7 +6,8 @@ import { expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, runs } from '@canonry/canonry-db'
 import { doctorReportSchema } from '@canonry/canonry-contracts'
 import { ApiClient } from '../src/client.js'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
@@ -16,8 +17,7 @@ import { DOCTOR_CLI_COMMANDS } from '../src/cli-commands/doctor.js'
 it('smokes report month across authenticated API, CLI dispatch and MCP over a temp database', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-report-smoke-'))
   const database = path.join(dir, 'test.db')
-  const db = createClient(database)
-  migrate(db)
+  const db = createTestDatabase(database)
   const now = new Date().toISOString()
   for (const name of ['demo', 'other']) db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en', providers: ['openai'], createdAt: '2026-01-01T00:00:00Z', updatedAt: now }).run()
   const token = 'cnry_report_smoke'

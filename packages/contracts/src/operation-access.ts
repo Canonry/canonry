@@ -375,14 +375,25 @@ export const STORED_READ_OPERATIONS: ReadonlySet<string> = new Set(withLegacyAge
  * complete local catalog may provide a different fallback explicitly.
  */
 export function operationAccess(method: string, pathTemplate: string, unknownGetAccess: OperationAccess = OperationAccesses.live): OperationAccess {
-  const operation = `${method.toUpperCase()} ${pathTemplate}`
-  if (WRITE_OPERATIONS.has(operation)) return OperationAccesses.write
-  if (method.toUpperCase() !== 'GET' && READ_SEMANTIC_OPERATIONS.has(operation)) return OperationAccesses.stored
-  if (STORED_READ_OPERATIONS.has(operation)) return OperationAccesses.stored
-  if (method.toUpperCase() === 'GET' && LIVE_READ_OPERATIONS.has(operation)) return OperationAccesses.live
-  if (LIVE_READ_OPERATIONS.has(operation)) return OperationAccesses.live
-  if (method.toUpperCase() !== 'GET') return OperationAccesses.write
-  return unknownGetAccess
+  const verb = method.toUpperCase()
+  const operation = `${verb} ${pathTemplate}`
+  return classifyOperation(verb, {
+    write: WRITE_OPERATIONS.has(operation),
+    preview: READ_SEMANTIC_OPERATIONS.has(operation),
+    stored: STORED_READ_OPERATIONS.has(operation),
+    live: LIVE_READ_OPERATIONS.has(operation),
+  }, unknownGetAccess)
+}
+
+function classifyOperation(
+  method: string,
+  listed: { write: boolean; preview: boolean; stored: boolean; live: boolean },
+  fallback: OperationAccess,
+): OperationAccess {
+  if (listed.write) return OperationAccesses.write
+  if (listed.stored || (method !== 'GET' && listed.preview)) return OperationAccesses.stored
+  if (listed.live) return OperationAccesses.live
+  return method === 'GET' ? fallback : OperationAccesses.write
 }
 
 export function maxOperationAccess(accesses: readonly OperationAccess[]): OperationAccess {

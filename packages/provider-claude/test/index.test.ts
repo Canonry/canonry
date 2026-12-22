@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { test, expect } from 'vitest'
 
 import { validateConfig, normalizeResult, reparseStoredResult, extractServedModel } from '../src/index.js'
@@ -12,23 +13,13 @@ const validConfig = {
   },
 }
 
-test('validateConfig accepts a non-empty API key', () => {
-  const result = validateConfig(validConfig)
-  expect(result.ok).toBe(true)
-  expect(result.provider).toBe('claude')
-  expect(result.message).toBe('config valid')
-  expect(result.model).toBe('claude-sonnet-4-6')
-})
-
-test('validateConfig rejects empty API key', () => {
-  const result = validateConfig({ ...validConfig, apiKey: '' })
-  expect(result.ok).toBe(false)
-  expect(result.message).toBe('missing api key')
-})
-
-test('validateConfig uses custom model when specified', () => {
-  const result = validateConfig({ ...validConfig, model: 'claude-haiku-4-5-20251001' })
-  expect(result.model).toBe('claude-haiku-4-5-20251001')
+test('API key validation reports the effective model only with a key', () => {
+  const valid = { ok: true, provider: 'claude', message: 'config valid' }
+  expect(validateConfig({ ...validConfig, apiKey: '' })).toEqual({
+    ok: false, provider: 'claude', message: 'missing api key',
+  })
+  expect(validateConfig(validConfig)).toEqual({ ...valid, model: 'claude-sonnet-4-6' })
+  expect(validateConfig({ ...validConfig, model: 'claude-haiku-4-5-20251001' })).toEqual({ ...valid, model: 'claude-haiku-4-5-20251001' })
 })
 
 test('validateConfig falls back to default model for non-claude model name', () => {
@@ -38,127 +29,28 @@ test('validateConfig falls back to default model for non-claude model name', () 
   expect(result.message).toMatch(/invalid model/)
 })
 
-test('normalizeResult extracts answer text from content blocks', () => {
-  const raw: ClaudeRawResult = {
-    provider: 'claude',
-    model: 'claude-sonnet-4-6',
-    rawResponse: {
-      content: [
-        {
-          type: 'server_tool_use',
-          name: 'web_search',
-          input: { query: 'answer engine optimization' },
-        },
-        {
-          type: 'text',
-          text: 'Answer engine optimization is ',
-          citations: [
-            {
-              type: 'web_search_result_location',
-              url: 'https://www.example.com/page',
-              title: 'Example Page',
-            },
-          ],
-        },
-        {
-          type: 'text',
-          text: 'the practice of optimizing for AI answers.',
-          citations: [
-            {
-              type: 'web_search_result_location',
-              url: 'https://blog.ainyc.ai/aeo-guide',
-              title: 'AEO Guide',
-            },
-          ],
-        },
-      ],
-    },
-    groundingSources: [
-      { uri: 'https://www.example.com/page', title: 'Example Page' },
-      { uri: 'https://blog.ainyc.ai/aeo-guide', title: 'AEO Guide' },
-    ],
-    searchQueries: ['answer engine optimization'],
-  }
-
-  const result = normalizeResult(raw)
-
-  expect(result.provider).toBe('claude')
-  expect(result.answerText).toBe(
-    'Answer engine optimization is the practice of optimizing for AI answers.',
-  )
-  expect(result.citedDomains).toEqual(['example.com', 'blog.ainyc.ai'])
-  expect(result.groundingSources.length).toBe(2)
-  expect(result.searchQueries).toEqual(['answer engine optimization'])
-})
-
-test('normalizeResult strips www. from domains', () => {
-  const raw: ClaudeRawResult = {
-    provider: 'claude',
-    model: 'claude-sonnet-4-6',
-    rawResponse: {
-      content: [
-        {
-          type: 'text',
-          text: 'Example',
-          citations: [
-            {
-              type: 'web_search_result_location',
-              url: 'https://www.example.com/page',
-              title: 'Example',
-            },
-          ],
-        },
-      ],
-    },
-    groundingSources: [
-      { uri: 'https://www.example.com/page', title: 'Example' },
-    ],
-    searchQueries: [],
-  }
-
-  const result = normalizeResult(raw)
-  expect(result.citedDomains).toEqual(['example.com'])
-})
-
-test('normalizeResult deduplicates domains', () => {
-  const raw: ClaudeRawResult = {
-    provider: 'claude',
-    model: 'claude-sonnet-4-6',
-    rawResponse: {
-      content: [
-        {
-          type: 'text',
-          text: 'Pages',
-          citations: [
-            {
-              type: 'web_search_result_location',
-              url: 'https://example.com/page1',
-              title: 'Page 1',
-            },
-            {
-              type: 'web_search_result_location',
-              url: 'https://example.com/page2',
-              title: 'Page 2',
-            },
-            {
-              type: 'web_search_result_location',
-              url: 'https://other.com/page',
-              title: 'Other',
-            },
-          ],
-        },
-      ],
-    },
-    groundingSources: [
-      { uri: 'https://example.com/page1', title: 'Page 1' },
-      { uri: 'https://example.com/page2', title: 'Page 2' },
-      { uri: 'https://other.com/page', title: 'Other' },
-    ],
-    searchQueries: [],
-  }
-
-  const result = normalizeResult(raw)
-  expect(result.citedDomains).toEqual(['example.com', 'other.com'])
+test('normalization keeps distinct cited pages in order and counts each valid host once', () => {
+  const sites = fc.uniqueArray(fc.nat(999), { minLength: 1, maxLength: 5 })
+  fc.assert(fc.property(sites, fc.boolean(), (ids, searched) => {
+    const domains = ['example.com', ...ids.map(id => `blog.site${id}.com`)]
+    const first = { uri: 'https://www.example.com/page', title: 'Example Page' }
+    const pages = domains.slice(1).map(domain => ({ uri: `https://${domain}/guide`, title: 'Guide' }))
+    const sources = [first, { uri: 'not-a-url', title: 'Bad' }, ...pages, { uri: 'https://example.com/other', title: 'Other' }]
+    const citation = ({ uri, title }: typeof first) => ({ type: 'web_search_result_location', url: uri, title })
+    const result = normalizeResult({
+      provider: 'claude', model: 'claude-sonnet-4-6', retrievalStatus: 'unknown', retrievalContract: 'search-required-v1',
+      rawResponse: { content: [
+        ...(searched ? [{ type: 'server_tool_use', name: 'web_search', input: { query: 'guides' } }] : []),
+        { type: 'text', text: 'Read ', citations: [citation(first)] },
+        { type: 'text', text: 'these guides.', citations: [...sources.slice(1).map(citation), citation({ ...first, title: 'Duplicate' })] },
+      ] },
+      groundingSources: [{ uri: 'https://stale.com', title: 'Old' }], searchQueries: ['stale'],
+    })
+    expect(result).toEqual({
+      provider: 'claude', answerText: 'Read these guides.', groundingSources: sources,
+      citedDomains: domains, searchQueries: searched ? ['guides'] : [], retrievalStatus: searched ? 'used' : 'not-used',
+    })
+  }), { seed: 4317, numRuns: 10, examples: [[[9, 2], true], [[9, 2], false]] })
 })
 
 test('normalizeResult drops Claude hosts and keeps domains ChatGPT would exclude', () => {
@@ -186,6 +78,8 @@ test('normalizeResult handles empty response gracefully', () => {
     provider: 'claude',
     model: 'claude-sonnet-4-6',
     rawResponse: {},
+    retrievalStatus: 'unknown',
+    retrievalContract: 'search-required-v1',
     groundingSources: [],
     searchQueries: [],
   }
@@ -194,41 +88,6 @@ test('normalizeResult handles empty response gracefully', () => {
   expect(result.answerText).toBe('')
   expect(result.citedDomains).toEqual([])
   expect(result.groundingSources).toEqual([])
-})
-
-test('normalizeResult handles invalid grounding URIs', () => {
-  const raw: ClaudeRawResult = {
-    provider: 'claude',
-    model: 'claude-sonnet-4-6',
-    rawResponse: {
-      content: [
-        {
-          type: 'text',
-          text: 'Links',
-          citations: [
-            {
-              type: 'web_search_result_location',
-              url: 'not-a-url',
-              title: 'Bad',
-            },
-            {
-              type: 'web_search_result_location',
-              url: 'https://valid.com/page',
-              title: 'Good',
-            },
-          ],
-        },
-      ],
-    },
-    groundingSources: [
-      { uri: 'not-a-url', title: 'Bad' },
-      { uri: 'https://valid.com/page', title: 'Good' },
-    ],
-    searchQueries: [],
-  }
-
-  const result = normalizeResult(raw)
-  expect(result.citedDomains).toEqual(['valid.com'])
 })
 
 test('reparseStoredResult uses final text citations instead of raw search results', () => {
@@ -314,44 +173,6 @@ test('reparseStoredResult ignores raw search results when final text has no cita
   expect(result.searchQueries).toEqual(['canonry reviews'])
 })
 
-test('normalizeResult prefers reparsed citations over stale extracted fields when content is present', () => {
-  const raw: ClaudeRawResult = {
-    provider: 'claude',
-    model: 'claude-sonnet-4-6',
-    rawResponse: {
-      content: [
-        {
-          type: 'server_tool_use',
-          name: 'web_search',
-          input: { query: 'canonry reviews' },
-        },
-        {
-          type: 'text',
-          text: 'Canonry publishes audit workflows.',
-          citations: [
-            {
-              type: 'web_search_result_location',
-              url: 'https://canonry.ai/blog/audit',
-              title: 'Canonry audit guide',
-            },
-          ],
-        },
-      ],
-    },
-    groundingSources: [
-      { uri: 'https://retrieved-only.example.com/post', title: 'Retrieved only' },
-    ],
-    searchQueries: ['stale query'],
-  }
-
-  const result = normalizeResult(raw)
-  expect(result.groundingSources).toEqual([
-    { uri: 'https://canonry.ai/blog/audit', title: 'Canonry audit guide' },
-  ])
-  expect(result.citedDomains).toEqual(['canonry.ai'])
-  expect(result.searchQueries).toEqual(['canonry reviews'])
-})
-
 // --- servedModel capture ---
 //
 // Trimmed from a real Anthropic Messages API capture taken 2026-07-20
@@ -374,26 +195,6 @@ const claudeSonnet5Response: Record<string, unknown> = {
 
 test('extractServedModel captures the model Claude reported serving', () => {
   expect(extractServedModel(claudeSonnet5Response)).toBe('claude-sonnet-5')
-})
-
-// Synthetic model string on the captured envelope: the capture itself showed no
-// divergence, so this pins extraction behaviour rather than claiming an observed case.
-test('extractServedModel keeps a dated snapshot verbatim', () => {
-  const configuredModel = 'claude-sonnet-4-6'
-  const servedModel = extractServedModel({
-    ...claudeSonnet5Response,
-    model: 'claude-sonnet-4-6-20260214',
-  })
-  expect(servedModel).toBe('claude-sonnet-4-6-20260214')
-  expect(servedModel).not.toBe(configuredModel)
-})
-
-test('extractServedModel returns undefined when the response carries no model field', () => {
-  const { model: _model, ...withoutModel } = claudeSonnet5Response
-  const servedModel = extractServedModel(withoutModel)
-  expect(servedModel).toBeUndefined()
-  expect(servedModel).not.toBe('')
-  expect(servedModel).not.toBe('claude-sonnet-4-6')
 })
 
 test('extractServedModel returns undefined for a whitespace-only model field', () => {

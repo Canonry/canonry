@@ -1,11 +1,12 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq, sql } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   bingCrawlStats,
   bingKeywordDemand,
@@ -16,7 +17,6 @@ import {
   sitemapListSyncs,
   bingTrafficDaily,
   createClient,
-  migrate,
   projects,
   queries,
   runs,
@@ -25,11 +25,7 @@ import { BingApiError, __resetBingThrottleCooldownForTest } from '@canonry/canon
 import { BING_KEYWORD_DEMAND_MAX_PER_SYNC, executeBingSync } from '../src/bing-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 // The integration package's fixtures are captured live Bing responses
 // (anonymised), so the sync is exercised against Bing's real field names.
@@ -70,15 +66,12 @@ function mockBing(override: Responder = () => undefined): string[] {
 }
 
 describe('executeBingSync', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   let projectId: string
   let originalFetch: typeof globalThis.fetch
 
   beforeAll(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-sync-test-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -106,11 +99,10 @@ describe('executeBingSync', () => {
   })
 
   afterAll(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   beforeEach(() => {
-    trackEvent.mockReset()
     originalFetch = globalThis.fetch
     __resetBingThrottleCooldownForTest()
     for (const table of [bingTrafficDaily, bingQueryStats, bingPageStats, bingCrawlStats, bingSitemaps, sitemapListSyncs, bingSiteSnapshots, bingKeywordDemand, runs]) {
@@ -181,6 +173,59 @@ describe('executeBingSync', () => {
     expect(new Set(demand.map((row) => row.query))).toEqual(new Set(['garage floor coating', 'epoxy contractor near me']))
     expect(demand.every((row) => row.country === 'us' && row.language === 'en-US')).toBe(true)
     expect(demand.filter((row) => row.query === 'garage floor coating')).toHaveLength(3)
+  })
+
+  it('keeps the replacement Bing data when a cancelled traffic request returns late', async () => {
+    const replacementCalls = mockBing()
+    const replacementFetch = globalThis.fetch
+    const pending = Promise.withResolvers<Response>()
+    const requested = Promise.withResolvers<string>()
+    globalThis.fetch = (input) => {
+      requested.resolve(new URL(String(input)).pathname.split('/').pop()!)
+      return pending.promise
+    }
+
+    const first = queueRun()
+    const opts = { config: buildConfig(), sleep: instantSleep }
+    const work = executeBingSync(db, first, projectId, opts)
+    expect(await Promise.race([requested.promise, work])).toBe('GetRankAndTrafficStats')
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, first)).run()
+    globalThis.fetch = replacementFetch
+
+    const replacement = queueRun()
+    await expect(executeBingSync(db, replacement, projectId, opts)).resolves.toBe(true)
+    const calls = replacementCalls.length
+    pending.resolve(new Response(fixture('GetRankAndTrafficStats.json'), { status: 200 }))
+    await expect(work).resolves.toBe(false)
+
+    expect(replacementCalls).toHaveLength(calls)
+    expect(run(first)).toMatchObject({ status: RunStatuses.cancelled, finishedAt })
+    // Each sync reports one outcome: the replacement's, then the cancelled one.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }),
+    ])
+    const traffic = db.select().from(bingTrafficDaily).all()
+    expect(traffic).toHaveLength(4)
+    expect(new Set(traffic.map(row => row.syncRunId))).toEqual(new Set([replacement]))
+  })
+
+  it('reports nothing for a sync cancelled before it started, and one outcome for the next sync', async () => {
+    const calls = mockBing()
+    const cancelled = queueRun()
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, cancelled)).run()
+    await expect(executeBingSync(db, cancelled, projectId, { config: buildConfig(), sleep: instantSleep })).resolves.toBe(false)
+    expect(calls).toEqual([])
+    expect(run(cancelled)).toMatchObject({ status: RunStatuses.cancelled, startedAt: null, finishedAt })
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([])
+
+    // The same sync, queued and not cancelled, reports its one outcome.
+    await expect(executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep })).resolves.toBe(true)
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+    ])
   })
 
   it('upserts on a re-sync and drops a sitemap Bing stopped listing', async () => {

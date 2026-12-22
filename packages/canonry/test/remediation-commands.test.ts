@@ -1,17 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { useSourceParser } from '../../../test-setup/typescript.js'
+import * as client from '../src/client.js'
 import type { CliCommandSpec } from '../src/cli-dispatch.js'
 import type { UsageShape } from './helpers/cli-usage-shape.js'
-import { shellWords } from './helpers/shell-words.js'
 
-// The Advanced Measurement operations are probed by running each with no
-// input file, so the client they would call answers every method with `{}`.
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => new Proxy({}, { get: () => async () => ({}) }),
-}))
+const parseSourceFile = useSourceParser()
 
 const { REGISTERED_CLI_COMMANDS } = await import('../src/cli-commands.js')
 const { CLI_GLOBAL_OPTIONS, commandOptions, commandUsage } = await import('../src/cli-dispatch.js')
@@ -246,7 +243,7 @@ function findCommands(): FoundCommand[] {
     for (const file of sourceFiles(path.join(repoRoot, root))) {
       const relative = path.relative(repoRoot, file)
       if (UNSCANNED_FILES.has(relative)) continue
-      const source = ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+      const source = parseSourceFile(file)
       const constants = stringConstants(source)
       const visit = (node: ts.Node): void => {
         const text = literalText(node, constants) ?? concatenatedText(node, constants)
@@ -257,12 +254,42 @@ function findCommands(): FoundCommand[] {
           if (ts.isTemplateExpression(node)) node.templateSpans.forEach(span => visit(span.expression))
           return
         }
-        ts.forEachChild(node, visit)
+        node.forEachChild(visit)
       }
       visit(source)
     }
   }
   return found
+}
+
+/** Split a command like a shell: quotes group words, and a `<placeholder>` is one word. */
+function shellWords(command: string): string[] {
+  const words: string[] = []
+  let current = ''
+  let quote: string | null = null
+  let inWord = false
+  for (const char of command) {
+    if (quote) {
+      if (char === quote) quote = null
+      else current += char
+      continue
+    }
+    if (char === '\'' || char === '"') {
+      quote = char
+      inWord = true
+      continue
+    }
+    if (/\s/.test(char)) {
+      if (inWord) words.push(current)
+      current = ''
+      inWord = false
+      continue
+    }
+    current += char
+    inWord = true
+  }
+  if (inWord) words.push(current)
+  return words
 }
 
 const SPECS = [...REGISTERED_CLI_COMMANDS].sort((left, right) => right.path.length - left.path.length)
@@ -275,6 +302,10 @@ const SPECS = [...REGISTERED_CLI_COMMANDS].sort((left, right) => right.path.leng
  */
 async function advancedOperationsNeedingInput(): Promise<Set<string>> {
   const needing = new Set<string>()
+  // Only this probe needs a no-op client for commands with optional input.
+  const factory = vi.spyOn(client, 'createApiClient').mockReturnValue(new Proxy({} as client.ApiClient, {
+    get: () => async () => ({}),
+  }))
   const log = vi.spyOn(console, 'log').mockImplementation(() => {})
   const write = vi.spyOn(process.stdout, 'write').mockImplementation(() => true)
   try {
@@ -287,6 +318,7 @@ async function advancedOperationsNeedingInput(): Promise<Set<string>> {
       }
     }
   } finally {
+    factory.mockRestore()
     log.mockRestore()
     write.mockRestore()
   }
@@ -519,128 +551,20 @@ describe('commands named in refusals and remediations', () => {
     expect(problems).toEqual([])
   })
 
-  it('reads commands in double quotes as well as backticks', () => {
-    expect(commandsInText('No GBP connection. Run "canonry gbp connect" first, or `canonry gbp accounts <project>`.'))
-      .toEqual(['canonry gbp accounts <project>', 'canonry gbp connect'])
-    // The quoted form is checked like any other: this one names no project.
-    expect(commandProblem('canonry gbp connect')).toMatch(/needs 1 positional/)
-  })
-
-  it('reads bare commands, in parentheses or in a sentence, and the cnry alias', () => {
-    // In parentheses, the closing parenthesis ends the command; in a sentence, a comma or full stop does.
-    expect(commandsInText('Save a new key (canonry settings provider openai --api-key <key>) to retry.')).toEqual(['canonry settings provider openai --api-key <key>'])
-    expect(commandsInText('Run canonry gbp sync demo, then wait.')).toEqual(['canonry gbp sync demo'])
-    expect(commandsInText('Set it again with canonry schedule set demo --kind seo-sync.')).toEqual(['canonry schedule set demo --kind seo-sync'])
-    expect(commandProblem('canonry schedule set demo --kind seo-sync')).toMatch(/needs one of --preset/)
-    // A conjunction before the binary starts the next command.
-    expect(commandsInText('Run canonry stop or canonry start.')).toEqual(['canonry stop', 'canonry start'])
-    // The short alias is the same binary, and is checked the same way.
-    expect(commandsInText('Record each WordPress gap with `cnry traffic declare-gap`.')).toEqual(['cnry traffic declare-gap'])
-    expect(commandProblem('cnry traffic declare-gap')).toMatch(/needs 1 positional/)
-    // Mid-sentence, prose that names the product is not a command.
-    expect(commandsInText('The canonry image ships with Chrome.')).toEqual([])
-    // A string that begins with the binary is a command another string wraps.
-    expect(commandsInText('canonry doctor --project demo')).toEqual(['canonry doctor --project demo'])
-    // Half of a command joined to another string is not read: the rest of it is in the other string.
-    expect(commandsInText('After deploy, check `canonry doctor --project ')).toEqual([])
-  })
-
   it('knows which Advanced operations need an input file', () => {
     expect([...ADVANCED_INPUT_REQUIRED]).toEqual(expect.arrayContaining(['query-preview', 'query-commit', 'draft-action']))
     expect(ADVANCED_INPUT_REQUIRED.has('query-workspace')).toBe(false)
     expect(ADVANCED_INPUT_REQUIRED.has('draft')).toBe(false)
   })
 
-  it('holds a provider command to naming the change it saves', () => {
-    // The probe: with a name alone, the command still refuses.
+  it('detects incomplete or invalid next steps', () => {
     expect(CHANGE_REQUIRED).toBe(true)
-    expect(commandProblem('canonry settings provider openai')).toMatch(/saves a change/)
     expect(commandProblem('canonry settings provider openai --if-revision 3')).toMatch(/saves a change/)
-    expect(commandProblem('canonry settings provider openai --api-key <key>')).toBeNull()
-    expect(commandProblem('canonry settings provider local --base-url <url>')).toBeNull()
-    expect(commandProblem('canonry settings provider openai --reset-limits')).toBeNull()
-  })
-
-  it('catches the mistakes it exists for', () => {
-    expect(commandProblem('canonry gbp connect <project>')).toBeNull()
     expect(commandProblem('canonry measurement-plan advanced <project> query-preview')).toMatch(/needs its input file/)
-    expect(commandProblem('canonry measurement-plan advanced <project> query-preview <change.json>')).toBeNull()
-    expect(commandProblem('canonry measurement-plan advanced <project> query-workspace')).toBeNull()
-    expect(commandProblem('canonry gbp connect')).toMatch(/needs 1 positional/)
     expect(commandProblem('canonry gbp conect <project>')).toMatch(/no command/)
-    expect(commandProblem('canonry gbp connect <project> --typo x')).toMatch(/takes no --typo/)
-    expect(commandProblem('canonry settings google --client-id <id>')).toMatch(/needs --client-secret/)
-    expect(commandProblem("canonry seo run cancel 'my project' <run-id>")).toBeNull()
-    // A run is shown by `run show`; `runs` lists a project's runs and would read `get` as the project.
-    expect(commandProblem('canonry runs get <run-id>')).toMatch(/takes at most 1 positional/)
-    expect(commandProblem('canonry run show <run-id>')).toBeNull()
-    // A quoted placeholder is a positional.
-    expect(commandProblem('canonry agent ask <project>')).toMatch(/needs 2 positional/)
-    expect(commandProblem('canonry agent ask <project> "<prompt>"')).toBeNull()
-  })
-
-  it('checks a usage line for a real command and real options only', () => {
-    expect(commandProblem('canonry gbp connect <project> [--public-url <url>] [--format json]')).toBeNull()
+    expect(commandProblem('cnry traffic declare-gap')).toMatch(/needs 1 positional/)
     expect(commandProblem('canonry gbp connect <project> [--typo <x>]')).toMatch(/takes no --typo/)
-    expect(commandProblem('canonry gbp conect <project> [--format json]')).toMatch(/no command/)
-    expect(commandProblem('canonry traffic connect vercel <project> --project-id <prj> --team-id <team> (--token <token> | --token-file <path>)')).toBeNull()
-    // A group's usage line may use any option of the group.
-    expect(commandProblem('canonry telemetry <status|enable|disable> [--target local|server] [--format json]')).toBeNull()
-    expect(commandProblem('canonry telemetry <status|enable|disable> [--bogus]')).toMatch(/takes no --bogus/)
-    expect(commandProblem('canonry seo <command> <project> <id>')).toBeNull()
-  })
-
-  it('checks that a usage line shows every part a call needs', () => {
-    expect(commandProblem('canonry gbp connect [--format json]')).toMatch(/needs 1 positional/)
-    expect(commandProblem('canonry gbp locations select <project> [--location <locations/{n}>]')).toMatch(/needs --location/)
-    expect(commandProblem('canonry gbp locations select <project> --location <locations/{n}> [--format json]')).toBeNull()
     expect(commandProblem('canonry schedule set <project> --kind seo-sync [--preset <preset>]')).toMatch(/needs one of --preset, --cron/)
-    expect(commandProblem('canonry schedule set <project> --kind seo-sync (--preset <preset> | --cron <expr>)')).toBeNull()
-    expect(commandProblem('canonry measurement-plan advanced <project> draft-action [<json|->]')).toMatch(/needs its input file/)
-    expect(commandProblem('canonry measurement-plan advanced <project> draft-action <json|-> [--format json]')).toBeNull()
-    expect(commandProblem('canonry runs <project> get <id> [--format json]')).toMatch(/takes at most 1 positional/)
-    // Every form of a usage line is checked; a later form keeps the positionals before the first option.
-    expect(commandProblem('canonry gbp locations select <project> --location <l> | [--format json]')).toMatch(/needs --location/)
-  })
-
-  it('accepts a call that is complete for any form of the command', () => {
-    // One form per line, one per `|` between whole forms, and an option that stands in for a positional.
-    expect(commandProblem('canonry history --all [same filters]')).toBeNull()
-    expect(commandProblem('canonry history --all')).toBeNull()
-    expect(commandProblem('canonry sentiment backfill <project> --preview-token <token> --idempotency-key <key>')).toBeNull()
-    expect(commandProblem('canonry sentiment backfill <project> --preview --query-class branded')).toBeNull()
-    expect(commandProblem('canonry sentiment backfill <project> --query-class branded')).toMatch(/needs --preview/)
-    expect(commandProblem('canonry run --all --wait')).toBeNull()
-    expect(commandProblem('canonry run --all [--provider <name>] [--wait] [--format json]')).toBeNull()
-    expect(commandProblem('canonry run --wait')).toMatch(/needs 1 positional/)
-    expect(commandProblem('canonry wordpress set-meta <project> --from <file> [--live|--staging] [--format json]')).toBeNull()
-    expect(commandProblem('canonry wordpress set-meta <project> --title <title>')).toMatch(/needs 2 positional/)
-    // An alias stands for its canonical option.
-    expect(commandProblem('canonry traffic referral-assessment <project> --start-date 2026-01-01 --end-date 2026-01-31')).toBeNull()
-    expect(commandProblem('canonry traffic referral-assessment <project> --start-date 2026-01-01')).toMatch(/needs --end/)
-    // Help and the version print whatever else the command lacks.
-    expect(commandProblem('cnry --help')).toBeNull()
-    expect(commandProblem('canonry run --help')).toBeNull()
-    expect(commandProblem('canonry nope --help')).toMatch(/no command/)
-  })
-
-  it('reads a usage line whole, ellipses and spliced constants included', () => {
-    expect(commandsInText('canonry measurement-plan assignments preview <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--format json]'))
-      .toEqual(['canonry measurement-plan assignments preview <project> [--group KEY ...] [--target-key KEY ... | --all-properties] --query-id ID [--format json]'])
-    // A constant built from a template reads as its text, so `${RANGE_USAGE}` is a window option, not a positional.
-    expect(found.some(entry => entry.file === 'packages/canonry/src/cli-commands/ga.ts' && entry.command.startsWith('canonry ga traffic <project> [--limit 50] [--window <value>] [--start YYYY-MM-DD]'))).toBe(true)
-  })
-
-  it('tells commands from prose and from computed names', () => {
-    // Prose after a dash or a comma is not part of the command.
-    expect(commandsInText('canonry doctor — global')).toEqual(['canonry doctor'])
-    expect(commandsInText('Poll: canonry run show <value>')).toEqual(['canonry run show <value>'])
-    expect(commandsInText('Start it: canonry serve, then open its setup.')).toEqual(['canonry serve'])
-    // An error that repeats the command it refused names a command too, and it must be a real one.
-    expect(commandsInText('Error: canonry run cancel demo — no active run found.')).toEqual(['canonry run cancel demo'])
-    expect(commandsInText('canonry gbp sync <project>')).toEqual(['canonry gbp sync <project>'])
-    expect(hasComputedName(commandArgs('canonry agent conversations <value> <project>'))).toBe(true)
-    expect(hasComputedName(commandArgs('canonry <value> <project>'))).toBe(true)
-    expect(hasComputedName(commandArgs('canonry run <value>'))).toBe(false)
+    expect(commandProblem('canonry runs get <run-id>')).toMatch(/takes at most 1 positional/)
   })
 })

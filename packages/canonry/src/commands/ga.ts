@@ -188,7 +188,7 @@ export async function gaProperties(project: string, format?: string): Promise<vo
 export async function gaSync(project: string, opts?: { days?: number; only?: string; format?: string }): Promise<void> {
   const client = getClient()
   const body: { days?: number; only?: string } = {}
-  if (opts?.days) body.days = opts.days
+  if (opts?.days !== undefined) body.days = opts.days
   if (opts?.only) body.only = opts.only
   const result: GaSyncResponse = await client.gaSync(project, body)
 
@@ -362,7 +362,7 @@ export async function gaSearchLandingPages(project: string, opts?: {
 
 export async function gaTraffic(project: string, opts?: GaRangeOptions & { limit?: number }): Promise<void> {
   const client = getClient()
-  const params = rangeParams(opts, opts?.limit ? { limit: String(opts.limit) } : undefined)
+  const params = rangeParams(opts, opts?.limit !== undefined ? { limit: String(opts.limit) } : undefined)
 
   const result: GaTrafficResponse = await client.gaTraffic(project, params)
 
@@ -589,7 +589,7 @@ export async function gaMeasurementAnalysis(project: string, opts?: {
   if (opts?.window) params.window = opts.window
   if (opts?.hostScope) params.hostScope = opts.hostScope
   if (opts?.pathPrefix) params.pathPrefix = opts.pathPrefix
-  if (opts?.limit) params.limit = String(opts.limit)
+  if (opts?.limit !== undefined) params.limit = String(opts.limit)
   const result: GaMeasurementAnalysisDto = await client.gaMeasurementAnalysis(
     project,
     Object.keys(params).length > 0 ? params : undefined,

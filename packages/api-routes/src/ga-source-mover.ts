@@ -39,6 +39,12 @@ export function buildSourceMover(source: string, sessions7d: number, sessionsPre
   }
 }
 
+/** Sources arrive in label order. An equal movement must preserve the earlier source. */
+function moverOutranks(current: number, prior: number, incumbent: number | null): boolean {
+  const size = Math.abs(current - prior)
+  return size > 0 && (incumbent === null || size > Math.abs(incumbent))
+}
+
 /**
  * The source whose sessions moved the most, in either direction, from the
  * prior period to the current one.
@@ -68,8 +74,7 @@ export function findBiggestMover(
   const sources = [...bySource.keys()].sort(compareText)
   for (const source of sources) {
     const sessions = bySource.get(source)!
-    const size = Math.abs(sessions.current - sessions.prior)
-    if (size > 0 && (mover === null || size > Math.abs(mover.changeSessions))) {
+    if (moverOutranks(sessions.current, sessions.prior, mover?.changeSessions ?? null)) {
       mover = buildSourceMover(source, sessions.current, sessions.prior)
     }
   }

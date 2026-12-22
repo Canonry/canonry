@@ -1,11 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { TrendsResponse } from '@canonry/canonry-contracts'
 
 const getTrends = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ getTrends }),
-}))
+mockApiClient(() => ({ getTrends }))
 
 const { trendsCommand } = await import('../src/commands/trends.js')
 

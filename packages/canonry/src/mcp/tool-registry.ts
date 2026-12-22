@@ -91,6 +91,8 @@ import {
   organicEvidencePeriodSchema,
   trafficAnalyticsPeriodSchema,
   schedulableRunKindSchema,
+  isLegacyRefreshSchedule,
+  scheduleVersionConflict,
   scheduleUpsertRequestSchema,
   scheduleDtoSchema,
   siteAuditPageBudgetSchema,
@@ -327,7 +329,7 @@ const measurementPortfolioSummaryInputSchema = measurementPortfolioSummaryQueryS
   groupKey: measurementPortfolioSummaryQuerySchema.shape.groupKey
     .describe('A market stable key (a row\'s metro.groupKey or a markets row\'s groupKey). Scopes rows to that market and lists its direct submarkets.'),
   list: measurementPortfolioSummaryQuerySchema.shape.list.describe('Select one complete compact list. Default cursor walks weakest-properties; other first-page lists are bounded summaries. observed-names and cited-domains require answers=not-mentioned. Keep list unchanged across cursors.'),
-  limit: measurementPortfolioSummaryQuerySchema.shape.limit.describe('Maximum selected-list rows; omitted auto-sizes up to 50 under the byte budget. nextCursor advances only pageList; use list to enumerate another ranking, market or evidence list.'),
+  limit: measurementPortfolioSummaryQuerySchema.shape.limit.describe('Maximum selected-list rows; omitted auto-sizes up to 50 within the formatted JSON limit. nextCursor advances only pageList; use list to enumerate another ranking, market or evidence list.'),
   compact: z.boolean().default(true).describe('Defaults to true. Omits detailed evidence with explicit detailsOmitted and returns bounded cursor pages.'),
   includeNestedMarkets: measurementPortfolioSummaryQuerySchema.shape.includeNestedMarkets.describe('Include every market level; compact pages preserve market totals and page the rows.'),
 }).strict()
@@ -4773,7 +4775,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_overview',
     title: 'Get Advanced Measurement overview',
-    description: 'Compact pages are byte-bounded whole rows by default; use nextCursor with unchanged filters. For best/worst Property mention rankings, prefer canonry_measurement_portfolio_summary and its mentionRanking. An unavailable aggregate does not invalidate available Property metrics. Return stored, revision-pinned Advanced Measurement metrics and a bounded page of Property rows for all Properties, one group, one market, or one Property. Defaults to non-brand queries: read branded as a separate call, state the returned queryClass, and never report queryClass all (both classes pooled) as one class. A group is every query of its Properties; a market is only its own queries, the dashboard\'s market population. Use market scope for a market\'s figures, and quote the returned scope kind and label: a group figure is never a market\'s figure. Filter by query class, provider, location, date window, run, or Property search; search filters rows without changing metric denominators. On a schema-v2 plan each Property row carries its metro (and otherMetros when it is in several). It ranks one run snapshot only and never infers a trend or compares across revisions. Choose label-asc (default), label-desc, citationCoverage-asc/desc, or mentionCoverage-asc/desc. For a coverage sort, unavailable rows form the first bucket in either direction; available rows then follow the requested numeric direction. The cursor is sort-aware, pins pagination to the active revision, displayed run, evidence snapshot, and filters even if a newer run completes, and must be reused unchanged with the same sort and filters. Legacy label cursors work only when sort is omitted, while any explicit sort needs a new sort-bound cursor. It never starts provider work or incurs provider cost; page size is at most 100, and it refuses invalid scope keys, cursor combinations, appended evidence, or a run pinned to another revision.',
+    description: 'Compact pages return whole rows within 18,000 UTF-16 code units of formatted JSON by default; use nextCursor with unchanged filters. For best/worst Property mention rankings, prefer canonry_measurement_portfolio_summary and its mentionRanking. An unavailable aggregate does not invalidate available Property metrics. Return stored, revision-pinned Advanced Measurement metrics and a bounded page of Property rows for all Properties, one group, one market, or one Property. Defaults to non-brand queries: read branded as a separate call, state the returned queryClass, and never report queryClass all (both classes pooled) as one class. A group is every query of its Properties; a market is only its own queries, the dashboard\'s market population. Use market scope for a market\'s figures, and quote the returned scope kind and label: a group figure is never a market\'s figure. Filter by query class, provider, location, date window, run, or Property search; search filters rows without changing metric denominators. On a schema-v2 plan each Property row carries its metro (and otherMetros when it is in several). It ranks one run snapshot only and never infers a trend or compares across revisions. Choose label-asc (default), label-desc, citationCoverage-asc/desc, or mentionCoverage-asc/desc. For a coverage sort, unavailable rows form the first bucket in either direction; available rows then follow the requested numeric direction. The cursor is sort-aware, pins pagination to the active revision, displayed run, evidence snapshot, and filters even if a newer run completes, and must be reused unchanged with the same sort and filters. Legacy label cursors work only when sort is omitted, while any explicit sort needs a new sort-bound cursor. It never starts provider work or incurs provider cost; page size is at most 100, and it refuses invalid scope keys, cursor combinations, appended evidence, or a run pinned to another revision.',
     access: 'read',
     tier: 'setup',
     inputSchema: measurementOverviewInputSchema,
@@ -4805,7 +4807,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_portfolio_summary',
     title: 'Summarize measured Properties',
-    description: 'Read revision-pinned Property rankings and market rollups from stored answers. Start here for portfolio headlines: metrics.propertiesMentioned, propertiesNeverMentioned, mentionCoverage and citationCoverage. Defaults to non-brand; report branded separately. A never-mentioned Property may still be cited. Compact weakestMarkets ranks actual full top-level market rates; use it for weakest metros. tiedAtWeakest requires both zero mentions and zero citations; its byMetro rows describe only that Property cohort, not full metro rates, and its count is not the never-mentioned count. Compact pages are byte-bounded whole rows by default. nextCursor advances only pageList, default weakest-properties. Other lists are bounded first-page summaries, then omitted; totals remain complete. To enumerate another list, set list to strongest-mentions, weakest-mentions, excluded-mentions, markets, observed-names or cited-domains. Selected-list mode omits sibling row bodies; without limit, pages auto-size up to 50 rows. Follow nextCursor as cursor with unchanged list and filters; detailsOmitted names evidence available on drill-down tools. Mention and citation denominators are independent; preserve unattributed and unchecked counts. answers=not-mentioned returns answerEvidence names and registrable cited domains only from answers naming none of their targeted Properties, with populationSize, answerCount and unknownMentionAnswers. Counts for names and domains count distinct answers. Markets can overlap and must not be summed. Group rows by returned metro/submarkets rather than label. No provider calls.',
+    description: 'Read revision-pinned Property rankings and market rollups from stored answers. Start here for portfolio headlines: metrics.propertiesMentioned, propertiesNeverMentioned, mentionCoverage and citationCoverage. Defaults to non-brand; report branded separately. A never-mentioned Property may still be cited. Compact weakestMarkets ranks actual full top-level market rates; use it for weakest metros. tiedAtWeakest requires both zero mentions and zero citations; its byMetro rows describe only that Property cohort, not full metro rates, and its count is not the never-mentioned count. Compact pages return whole rows within 18,000 UTF-16 code units of formatted JSON by default. nextCursor advances only pageList, default weakest-properties. Other lists are bounded first-page summaries, then omitted; totals remain complete. To enumerate another list, set list to strongest-mentions, weakest-mentions, excluded-mentions, markets, observed-names or cited-domains. Selected-list mode omits sibling row bodies; without limit, pages auto-size up to 50 rows. Follow nextCursor as cursor with unchanged list and filters; detailsOmitted names evidence available on drill-down tools. Mention and citation denominators are independent; preserve unattributed and unchecked counts. answers=not-mentioned returns answerEvidence names and registrable cited domains only from answers naming none of their targeted Properties, with populationSize, answerCount and unknownMentionAnswers. Counts for names and domains count distinct answers. Markets can overlap and must not be summed. Group rows by returned metro/submarkets rather than label. No provider calls.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: measurementPortfolioSummaryInputSchema,
@@ -5286,18 +5288,30 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_schedule_set',
     title: 'Set schedule',
-    description: 'Create or replace the scheduled run configuration for a Canonry project. For kind "site-audit", `siteAudit` sets what each scheduled scan checks ({ checkDeadLinks, includeGeo, includeAgentSkills }); omit it to keep the current checks, or pass null to reset them to the defaults.',
+    description: 'Create or replace a project schedule. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times. For kind "site-audit", `siteAudit` sets what each scheduled scan checks ({ checkDeadLinks, includeGeo, includeAgentSkills }); omit it to keep the current checks, or pass null to reset them to the defaults.',
     access: 'write',
     tier: 'setup',
     inputSchema: scheduleSetInputSchema,
     annotations: writeAnnotations({ idempotentHint: true }),
-    openApiOperations: ['PUT /api/v1/projects/{name}/schedule'],
-    handler: (client, input) => client.putSchedule(input.project, input.schedule),
+    openApiOperations: ['GET /api/v1/projects/{name}/schedules', 'PUT /api/v1/projects/{name}/schedule'],
+    handler: async (client, { project, schedule }) => {
+      const { kind, enabled, expectedUpdatedAt } = schedule
+      if (!isLegacyRefreshSchedule(kind) || enabled !== undefined || expectedUpdatedAt === null) return client.putSchedule(project, schedule)
+
+      // 7.172.0 defaults omitted enabled to true. Bind the state to the revision we read, including absence.
+      const current = (await client.listSchedules(project)).find(row => row.kind === kind)
+      const revision = current?.updatedAt ?? null
+      if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== revision) {
+        const err = scheduleVersionConflict(expectedUpdatedAt, revision)
+        throw new CliError({ code: err.code, message: err.message, details: { ...err.details, httpStatus: err.statusCode } })
+      }
+      return client.putSchedule(project, { ...schedule, enabled: current ? z.boolean().parse(current.enabled) : true, expectedUpdatedAt: revision })
+    },
   }),
   defineTool({
     name: 'canonry_schedule_delete',
     title: 'Delete schedule',
-    description: 'Delete the scheduled run configuration for a Canonry project. Pass `kind` to delete a non-default schedule (e.g. "traffic-sync"); defaults to "answer-visibility".',
+    description: 'Delete a project schedule. Pass `kind` to select the schedule. The default is "answer-visibility". Deleting a dedicated integration schedule returns its job to the next run of an enabled data-refresh schedule.',
     access: 'write',
     tier: 'setup',
     inputSchema: scheduleReadInputSchema.extend({ expectedUpdatedAt: z.string().min(1).optional().describe('Refuse deletion if the schedule has changed since this saved timestamp.') }),

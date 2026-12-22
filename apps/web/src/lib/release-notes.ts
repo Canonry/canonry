@@ -36,12 +36,66 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.168.0',
+    version: '7.202.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Doctor flags data that nothing keeps syncing',
       text: 'Doctor now fails a traffic source with no sync schedule, warns when Search Console, GA4 or Bing has no refresh schedule, and names the command that adds one.',
       command: 'canonry doctor --project <project>',
     }] : [],
+  },
+  {
+    version: '7.201.0',
+    highlights: ({ whatsNewOnly }) => [
+      {
+        title: 'Portfolio figures from finished checks only',
+        text: 'Advanced portfolio overview, health and history figures now leave out a check that is still running or stopped early, so a partial check no longer lowers them.',
+      },
+      ...(whatsNewOnly ? [] : [{
+        title: 'Whole numbers for limits and counts',
+        text: 'The CLI and API now refuse a value such as 2.5, 2.0 or 10abc for a limit, page size or count instead of rounding or cutting it. Pass a whole number.',
+      }]),
+    ],
+  },
+  {
+    version: '7.200.0',
+    highlights: ({ canWrite }) => [
+      ...(canWrite ? [{
+        title: 'Separate refresh schedules',
+        text: 'In project settings, give GA4, web analytics or another integration its own schedule to run it separately from the combined refresh.',
+      }] : []),
+      {
+        title: 'AI Visibility reports for large portfolios',
+        text: 'Results by Group, Property, and competitor load faster when you track many queries.',
+      },
+    ],
+  },
+  {
+    version: '7.172.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'One view for all tracked queries',
+      text: 'Embedded dashboards now show all queries together in trends, competitor rankings and engine results. Open a query to see each saved answer.',
+    }],
+  },
+  {
+    version: '7.171.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Clearer answers in embedded dashboards',
+      text: 'See which engines answered the latest check and compare competitors by their share of mentions. When adding a local query, include the city or service area.',
+    }],
+  },
+  {
+    version: '7.170.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Next check in embedded dashboards',
+      text: 'Open AI Visibility in a Simple embedded dashboard to see the next scheduled check in your local time.',
+    }],
+  },
+  {
+    version: '7.169.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Mention share in embedded dashboards',
+      text: 'Simple embedded dashboards now show your brand alongside the most mentioned competitors, with counts and percentages for the selected period.',
+    }],
   },
   {
     version: '7.167.0',

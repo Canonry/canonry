@@ -1,3 +1,5 @@
+/// <reference lib="es2024.promise" />
+
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,9 +8,11 @@ import Fastify from 'fastify'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq, getTableName, type Table } from 'drizzle-orm'
 import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, type WebAnalyticsConnectResponse, type WebAnalyticsStatusResponse, type WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
-import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, measurementPlans, measurementPlanVersions, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
 import { amplitudeProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
 import { createFakeWebAnalyticsProvider, fakeAmplitude, FAKE_WEB_ANALYTICS_PROVIDER_ID } from '@canonry/canonry-integration-web-analytics/testing'
+import { openApiRoutes } from '../src/openapi.js'
 import { webAnalyticsRoutes, type WebAnalyticsCredentialStore, type WebAnalyticsStoredConnection } from '../src/web-analytics.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from './measurement-plan-v2-fixture.js'
 
@@ -50,8 +54,7 @@ function memoryStore(): WebAnalyticsCredentialStore & { entries: WebAnalyticsSto
 async function buildApp(options: { withoutStore?: boolean; providers?: WebAnalyticsProviderDefinition[]; fetchImpl?: typeof fetch; claimScheduledSync?: (projectName: string, kind: string) => boolean } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-analytics-routes-'))
   tmpDirs.push(tmpDir)
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -79,6 +82,8 @@ async function buildApp(options: { withoutStore?: boolean; providers?: WebAnalyt
     ...(options.claimScheduledSync ? { claimScheduledSync: options.claimScheduledSync } : {}),
     now: () => NOW,
   })
+  // The spec at the path the host serves it, so a test can check an answer is declared.
+  await app.register(openApiRoutes, { prefix: '/api/v1' })
   await app.ready()
   return { app, db, store, projectId, amplitude }
 }
@@ -356,6 +361,9 @@ describe('web analytics sync ownership', () => {
     expect(response.statusCode).toBe(409)
     const error = response.json<{ error: { code: string; details: { runId: string; reason: string } } }>().error
     expect(error).toMatchObject({ code: 'RUN_CANCELLED', details: { reason: 'cancelled' } })
+    // The generated SDK types its errors from the spec, so the answer is declared there.
+    const spec = (await app.inject({ method: 'GET', url: '/api/v1/openapi.json' })).json<{ paths: Record<string, { post?: { responses: Record<string, unknown> } }> }>()
+    expect(spec.paths['/api/v1/projects/{name}/web-analytics/sync']?.post?.responses).toHaveProperty(String(response.statusCode))
     expect(db.select().from(runs).where(eq(runs.id, error.details.runId)).get()).toMatchObject({ status: RunStatuses.cancelled, error: 'Cancelled by user' })
     expect(db.select().from(webAnalyticsDailyTotals).all()).toEqual([])
     expect(db.select().from(webAnalyticsAiReferrals).all()).toEqual([])
@@ -528,8 +536,9 @@ describe('web analytics ai-referrals read', () => {
     await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 1 } })
     const measured = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-11-30&endDate=2026-11-30' })).json<WebAnalyticsAiReferralsResponse>()
     expect(measured).toMatchObject({ countUnit: 'sessions', measuredDays: 1, totals: { aiReferrals: 0, siteTotal: 40, aiShare: 0 } })
-    const unsynced = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-10-01&endDate=2026-10-02' })).json<WebAnalyticsAiReferralsResponse>()
+    const unsynced = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=9999-12-30&endDate=9999-12-31' })).json<WebAnalyticsAiReferralsResponse>()
     expect(unsynced).toMatchObject({ measuredDays: 0, totals: { aiReferrals: 0, siteTotal: null, aiShare: null } })
+    expect(unsynced.days.map(day => day.date)).toEqual(['9999-12-30', '9999-12-31'])
     expect(unsynced.days.every(day => !day.measured && day.aiReferrals === null)).toBe(true)
   })
 

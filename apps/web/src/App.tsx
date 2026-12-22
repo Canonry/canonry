@@ -976,9 +976,9 @@ export function RootLayout() {
                 Run queued, waiting for execution slot…
               </div>
             ) : runDetail && runDetail.error ? (
-              <div className="rounded-md border border-negative-800/40 bg-negative-950/20 p-3">
-                <p className="text-copy-14-strong text-negative mb-2">Run failed</p>
-                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-copy-13-mono text-negative">{formatErrorLog(runDetail.error)}</pre>
+              <div className={`rounded-md border p-3 ${runDetail.status === RunStatuses.partial ? 'border-caution-800/40 bg-caution-950/20 text-caution' : 'border-negative-800/40 bg-negative-950/20 text-negative'}`}>
+                <p className="text-copy-14-strong mb-2">{runDetail.status === RunStatuses.partial ? 'Partly finished' : 'Run failed'}</p>
+                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-copy-13-mono">{formatErrorLog(runDetail.error)}</pre>
               </div>
             ) : selectedRun.kind !== RunKinds['answer-visibility'] ? (
               <p className="text-copy-14 text-secondary">

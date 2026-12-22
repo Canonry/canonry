@@ -1,10 +1,10 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import * as sitemapClient from '../src/measurement-sitemap-fetch.js'
+import { useSharedRouteFixture } from './route-fixture.js'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
   createClient,
@@ -12,7 +12,6 @@ import {
   measurementPlanDrafts,
   measurementPlanVersions,
   measurementPlans,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -24,11 +23,12 @@ import { measurementDiscoveryIdentity } from '../src/measurement-discovery-v2.js
 // The route reaches the network through this module. Mocking it keeps the
 // happy paths off a socket while leaving the real, hardened implementation
 // available to the egress test below.
+const realSitemap = sitemapClient.fetchMeasurementSitemap
 const fetchSitemap = vi.fn()
-vi.mock('../src/measurement-sitemap-fetch.js', async () => {
-  const actual = await vi.importActual<typeof import('../src/measurement-sitemap-fetch.js')>('../src/measurement-sitemap-fetch.js')
-  return { ...actual, fetchMeasurementSitemap: (...args: unknown[]) => fetchSitemap(...args) }
+beforeAll(() => {
+  vi.spyOn(sitemapClient, 'fetchMeasurementSitemap').mockImplementation((...args) => fetchSitemap(...args))
 })
+afterAll(() => { vi.restoreAllMocks() })
 
 const NOW = '2026-08-01T00:00:00.000Z'
 const HOST = 'northstar.example'
@@ -52,7 +52,6 @@ function sitemap(pathTemplate: string, slugs: readonly string[], bytesChecksum =
 
 let app: ReturnType<typeof Fastify>
 let db: ReturnType<typeof createClient>
-let tmpDir: string
 
 function seedDraft(authoring: MeasurementDraftAuthoring = emptyAuthoring, etagVersion = 1) {
   db.delete(measurementPlanDrafts).run()
@@ -90,11 +89,8 @@ async function importSitemap(payload: unknown = { sitemapUrl: `https://${HOST}/s
   return await post('import-sitemap', payload, headers)
 }
 
-beforeEach(async () => {
-  fetchSitemap.mockReset().mockResolvedValue(sitemap('/locations/{slug}', ['north-park', 'harbour-quay']))
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-discovery-v2-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({
     id: 'prj_1',
     name: 'northstar',
@@ -112,9 +108,10 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  fetchSitemap.mockReset().mockResolvedValue(sitemap('/locations/{slug}', ['north-park', 'harbour-quay']))
 })
 
 describe('guards', () => {
@@ -323,8 +320,7 @@ describe('import', () => {
   })
 
   test('refuses to dereference an internal URL', async () => {
-    const actual = await vi.importActual<typeof import('../src/measurement-sitemap-fetch.js')>('../src/measurement-sitemap-fetch.js')
-    fetchSitemap.mockImplementation(actual.fetchMeasurementSitemap)
+    fetchSitemap.mockImplementation(realSitemap)
 
     const response = await importSitemap({ sitemapUrl: 'http://169.254.169.254/latest/meta-data', rule: RULE })
     expect(response.statusCode).toBe(400)

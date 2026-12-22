@@ -1,6 +1,6 @@
 import { withRetry, isRetryableHttpError, retryAfterDelayMs, escapeRegExp, describeFetchError } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
-import { BING_WMT_API_BASE, BING_SUBMIT_URL_BATCH_LIMIT, BING_SUBMIT_URL_DAILY_LIMIT, BING_REQUEST_TIMEOUT_MS, BING_MAX_RETRIES, BING_RETRY_BASE_DELAY_MS, BING_RETRY_MAX_DELAY_MS, BING_THROTTLE_COOLDOWN_MS } from './constants.js'
+import { BING_WMT_API_BASE, BING_SUBMIT_URL_BATCH_LIMIT, BING_SUBMIT_URL_DAILY_LIMIT, BING_REQUEST_TIMEOUT_MS, BING_MAX_RETRIES, BING_RETRY_BASE_DELAY_MS, BING_RETRY_MAX_DELAY_MS, BING_MINUTE_TURN_MARGIN_MS, BING_THROTTLE_COOLDOWN_MS } from './constants.js'
 import type {
   BingSite,
   BingUrlInfo,
@@ -230,6 +230,19 @@ export function __resetBingThrottleCooldownForTest(now?: () => number): void {
 }
 
 /**
+ * How long to wait before retrying a refused page check.
+ *
+ * Bing refuses one because its minute's checks are used up, so only the next
+ * minute helps. The backoff's four waits can all end inside the same minute,
+ * and the call then gave up seconds early and paused the whole key. Count from
+ * when the check was sent: a slow refusal can arrive after the minute turned.
+ */
+function nextMinuteDelayMs(sentAt: number): number {
+  const minuteTurns = sentAt - (sentAt % 60_000) + 60_000
+  return Math.max(0, minuteTurns + BING_MINUTE_TURN_MARGIN_MS - Date.now())
+}
+
+/**
  * Every Bing call goes through here, so retry is the default rather than
  * something each call site remembers.
  *
@@ -255,7 +268,7 @@ export function __resetBingThrottleCooldownForTest(now?: () => number): void {
  *     replaying a POST could submit the same URLs twice and burn quota that
  *     cannot be reclaimed. A read costs nothing to repeat.
  */
-async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: string; body?: unknown; idempotent?: boolean }): Promise<T> {
+async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: string; body?: unknown; idempotent?: boolean; perMinute?: boolean }): Promise<T> {
   // A few Bing reads only accept POST (`GetChildrenUrlInfo`); they pass
   // `idempotent: true` so a 5xx is retried like any other read.
   const isIdempotent = opts?.idempotent ?? (opts?.method ?? 'GET') === 'GET'
@@ -274,8 +287,12 @@ async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: 
 
   let retryCount = 0
   let retryWaitMs = 0
+  let sentAt = 0
   try {
-    const result = await withRetry(() => bingFetchOnce<T>(apiKey, endpoint, opts), {
+    const result = await withRetry(() => {
+      sentAt = Date.now()
+      return bingFetchOnce<T>(apiKey, endpoint, opts)
+    }, {
       maxRetries: BING_MAX_RETRIES,
       baseDelayMs: BING_RETRY_BASE_DELAY_MS,
       maxDelayMs: BING_RETRY_MAX_DELAY_MS,
@@ -283,7 +300,8 @@ async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: 
         if (err instanceof BingApiError && err.isThrottle) return true
         return isIdempotent && isRetryableHttpError(err)
       },
-      computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs,
+      computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err)
+        ?? (opts?.perMinute && err instanceof BingApiError && err.bingErrorCode !== null && err.isThrottle ? nextMinuteDelayMs(sentAt) : defaultMs),
       onRetry: ({ attempt, err, delayMs }) => {
         retryCount += 1
         retryWaitMs += delayMs
@@ -330,7 +348,7 @@ export async function getUrlInfo(apiKey: string, siteUrl: string, url: string): 
   validateUrl(url)
   const encodedSite = encodeURIComponent(siteUrl)
   const encodedUrl = encodeURIComponent(url)
-  return bingFetch<BingUrlInfo>(apiKey, `GetUrlInfo?siteUrl=${encodedSite}&url=${encodedUrl}`)
+  return bingFetch<BingUrlInfo>(apiKey, `GetUrlInfo?siteUrl=${encodedSite}&url=${encodedUrl}`, { perMinute: true })
 }
 
 export async function submitUrl(apiKey: string, siteUrl: string, url: string): Promise<void> {
