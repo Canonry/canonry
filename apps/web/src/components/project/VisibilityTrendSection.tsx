@@ -2612,6 +2612,8 @@ function V8AiVisibilitySection({
   // The server looks for an earlier check before the period too, so a short period never calls its one check the first.
   const isFirstCheck = population?.comparison?.state === 'unavailable' && population.comparison.reason === 'no-previous-run'
   const trendStartsNext = plottedChecks === 0 ? periodPreset === '90d' && isTrailingAtLatest : isFirstCheck
+  // Checks that named nobody have no share to plot, which is not a period without checks.
+  const nobodyNamed = chartMetric === 'mentionShare' && plottedChecks === 0 && collapsedChecks.length > 0
 
   const figures: TrendCardFigure[] = useMemo(() => {
     const list: TrendCardFigure[] = []
@@ -3530,7 +3532,7 @@ function V8AiVisibilitySection({
           ) : (
             <div className="space-y-8">
               <p className="solo py-4 text-copy-15 text-secondary">
-                {(chartMetric === 'mentionShare' && shareTrendUnread) || (trendStartsNext
+                {(chartMetric === 'mentionShare' && shareTrendUnread) || (nobodyNamed ? 'No brand was named in this period' : trendStartsNext
                   ? 'The trend starts with the next check'
                   : plottedChecks === 0 ? 'No checks in this period' : 'One check in this period')}
               </p>

@@ -536,6 +536,7 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   let release!: () => void
   const slow = new Promise<void>(resolve => { release = resolve })
   let failing = true
+  let nobodyNamed = false
   let periodReads = 0
   const restore = mockFetch(async (url) => {
     const path = url.split('?')[0]!
@@ -544,6 +545,7 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
     if (path.endsWith('/projects/test-project/analytics/competitors')) {
       await slow
       if (failing) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+      if (nobodyNamed) return jsonResponse(emptyLandscape('non-brand'))
       if (url.includes('window=')) periodReads += 1
       return jsonResponse({
         ...emptyLandscape('non-brand'),
@@ -612,6 +614,13 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last 30 days' }))
   expect(await screen.findByText('Could not load', { selector: 'p' })).toBeTruthy()
   expect(screen.queryByText(/^(No checks in this period|The trend starts with the next check)$/)).toBeNull()
+
+  // That period had checks, and no answer in them named a brand.
+  failing = false
+  nobodyNamed = true
+  fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('No brand was named in this period')).toBeTruthy()
+  expect(screen.queryByText('No checks in this period')).toBeNull()
 })
 
 type Engine = 'gemini' | 'openai'
