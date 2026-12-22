@@ -2322,6 +2322,20 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
 ])
 
 /**
+ * The site a disconnected project's kept search history came from, one row per
+ * (project, engine). Stored search rows do not name their site, so connecting a
+ * different one must clear them first. Removed once a site is selected again.
+ */
+export const disconnectedSearchSites = sqliteTable('disconnected_search_sites', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  engine: text('engine').notNull(),
+  siteUrl: text('site_url').notNull(),
+  disconnectedAt: text('disconnected_at').notNull(),
+}, (table) => [
+  uniqueIndex('idx_disconnected_search_sites_project_engine').on(table.projectId, table.engine),
+])
+
+/**
  * The latest read of each Bing site setting (crawl settings, submission
  * quotas, blocked URLs, URL parameters, geo-targeting, sitelink and preview
  * blocks, Fetch as Bingbot history, crawl issues, connected pages, roles), one

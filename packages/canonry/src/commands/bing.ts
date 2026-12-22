@@ -103,7 +103,7 @@ export async function bingDisconnect(project: string, format?: string): Promise<
     return
   }
 
-  console.log(`Bing Webmaster Tools disconnected from project "${project}".`)
+  console.log(`Bing Webmaster Tools disconnected from project "${project}". Saved Bing history is kept.`)
 }
 
 export async function bingStatus(project: string, format?: string): Promise<void> {
@@ -118,6 +118,9 @@ export async function bingStatus(project: string, format?: string): Promise<void
   if (!result.connected) {
     console.log(`No Bing connection for project "${project}".`)
     console.log(`Run "canonry bing connect ${shellQuote(project)} --api-key <key>" to connect.`)
+    if (result.keptHistory) {
+      console.log(`Saved history for ${result.keptHistory.siteUrl} is kept. Select that site again to continue it. A different site clears it.`)
+    }
     return
   }
 

@@ -335,6 +335,13 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
     )
   }
 
+  // Rows from two sites cannot be told apart, so say which one the history is from.
+  const keptHistory = connection?.keptHistory && (
+    <p className="mt-2 text-copy-14 text-secondary">
+      Saved Bing history for {siteHost(connection.keptHistory.siteUrl)} is kept. Connect that site again to continue it. A different site clears it.
+    </p>
+  )
+
   if (!connection?.connected) {
     return (
       <BingFrame>
@@ -350,6 +357,7 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
           ) : (
             <>
               <p className="text-copy-14 text-neutral">Connect Bing Webmaster Tools to inspect URLs, monitor index coverage, and submit pages for indexing.</p>
+              {keptHistory}
               <div className="mt-3">
                 <label className="text-label-12 text-muted" htmlFor="bing-api-key">
                   API Key
@@ -414,6 +422,7 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
               <p className="mt-2 text-copy-13 text-muted">
                 The API key is connected, but no Bing site is selected yet. A verified site is required for inspections and indexing requests.
               </p>
+              {keptHistory}
             </div>
             <div className="grid gap-3 lg:grid-cols-2">
               <div className="min-w-0">

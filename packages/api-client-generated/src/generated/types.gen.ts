@@ -4995,6 +4995,10 @@ export type BingStatusDto = {
     siteUrl: string | null;
     createdAt: string | null;
     updatedAt: string | null;
+    keptHistory?: {
+        siteUrl: string;
+        disconnectedAt: string;
+    } | null;
 };
 
 export type BingUrlInspectionDto = {

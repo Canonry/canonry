@@ -149,6 +149,7 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | **bing_url_inspections** | URL inspection results from Bing |
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
+| **disconnected_search_sites** | The site a disconnected project's kept Bing history came from (migration 243). Selecting that site again continues the history. Selecting another clears it, because the stored rows do not name their site. Unique `(project_id, engine)`. |
 
 ### Integrations — IndexNow
 

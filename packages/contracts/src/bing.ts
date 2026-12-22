@@ -141,6 +141,11 @@ export const bingStatusDtoSchema = z.object({
   siteUrl: z.string().nullable(),
   createdAt: z.string().nullable(),
   updatedAt: z.string().nullable(),
+  /**
+   * The site the saved history belongs to while no site is selected, or null.
+   * Selecting that site again continues the history; another site clears it.
+   */
+  keptHistory: z.object({ siteUrl: z.string(), disconnectedAt: z.string() }).nullable().optional(),
 })
 export type BingStatusDto = z.infer<typeof bingStatusDtoSchema>
 

@@ -5,7 +5,7 @@ import {
   bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
   gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
-  gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
+  disconnectedSearchSites, gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
 import { writeAuditLog } from './helpers.js'
 
@@ -34,7 +34,21 @@ export function isSameSearchSite(left: string | null | undefined, right: string 
   return siteIdentity(left) === siteIdentity(right)
 }
 
-/** Site-specific evidence has no property ID. Retire it in the caller's transaction. */
+/** The site a project's kept history belongs to while its connection is removed. */
+export function keptSearchHistory(db: Database | Transaction, engine: keyof typeof searchSites, projectId: string) {
+  return db.select({ siteUrl: disconnectedSearchSites.siteUrl, disconnectedAt: disconnectedSearchSites.disconnectedAt })
+    .from(disconnectedSearchSites)
+    .where(and(eq(disconnectedSearchSites.projectId, projectId), eq(disconnectedSearchSites.engine, engine)))
+    .get()
+}
+
+/**
+ * Site-specific evidence has no property ID. Retire it in the caller's transaction.
+ *
+ * Disconnecting Bing (no next site) keeps the evidence and records its site, so
+ * selecting that site again continues it. Any other site clears it: rows from
+ * two sites cannot be told apart. Search Console still clears on disconnect.
+ */
 export function retireSearchSiteEvidence(
   tx: Transaction,
   engine: keyof typeof searchSites,
@@ -53,10 +67,21 @@ export function retireSearchSiteEvidence(
   )).get()
   if (active) throw operationInProgress('A site sync or inspection is in progress. Retry the connection change when it finishes.', { runId: active.id })
 
+  const disconnectedAt = new Date().toISOString()
   for (const project of sharing.all()) {
+    // Which sitemaps an engine holds is a current fact, so it goes either way.
     let removed = tx.delete(sitemapListSyncs).where(and(
       eq(sitemapListSyncs.projectId, project.id), eq(sitemapListSyncs.engine, engine),
     )).run().changes
+    const kept = keptSearchHistory(tx, engine, project.id)
+    tx.delete(disconnectedSearchSites).where(and(
+      eq(disconnectedSearchSites.projectId, project.id), eq(disconnectedSearchSites.engine, engine),
+    )).run()
+    if (engine === 'bing' && previousSite && !nextSite) {
+      tx.insert(disconnectedSearchSites).values({ projectId: project.id, engine, siteUrl: previousSite, disconnectedAt }).run()
+      continue
+    }
+    if (!previousSite && kept && isSameSearchSite(kept.siteUrl, nextSite)) continue
     for (const table of searchSites[engine].tables) {
       removed += tx.delete(table).where(eq(table.projectId, project.id)).run().changes
     }

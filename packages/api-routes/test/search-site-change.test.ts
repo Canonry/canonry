@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, bingKeywordDemand, bingQueryStats, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
+  apiKeys, bingCoverageSnapshots, bingKeywordDemand, bingQueryStats, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
  projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
@@ -142,6 +142,42 @@ describe('stored evidence after selecting a search property', () => {
     expect(db.select().from(sitemapListSyncs).where(eq(sitemapListSyncs.engine, isGoogle ? 'bing' : 'google')).all()).toHaveLength(3)
     expect(db.select().from(gscDataWatermarks).all()).toHaveLength(isGoogle ? 1 : 3)
     expect(db.select().from(bingKeywordDemand).all()).toHaveLength(3)
+  })
+
+  it('keeps Bing history through a disconnect, continues it on the same site and clears it on another', async () => {
+    const { app, db } = context
+    const bing = '/api/v1/projects/owner/bing'
+    const stored = () => db.select({ id: bingQueryStats.projectId }).from(bingQueryStats).orderBy(bingQueryStats.projectId).all().map(row => row.id)
+    const disconnect = async () => (await app.inject({ method: 'DELETE', url: `${bing}/disconnect` })).statusCode
+    const kept = async (project: string) => (await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/bing/status` })).json().keptHistory
+    const coverage = async () => (await app.inject({ method: 'GET', url: '/api/v1/projects/owner/overview' })).json().scores.indexCoverage.value
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ d: [{ Url: oldSite, IsVerified: true }] }))
+    const connect = async (siteUrl: string) => {
+      expect((await app.inject({ method: 'POST', url: `${bing}/connect`, payload: { apiKey: 'another key' } })).statusCode).toBe(200)
+      return (await app.inject({ method: 'POST', url: `${bing}/set-site`, payload: { siteUrl } })).statusCode
+    }
+    db.insert(bingCoverageSnapshots).values({ id: 'c', projectId: 'owner', date, indexed: 3, notIndexed: 1, unknown: 0, createdAt: now }).run()
+    expect([await kept('owner'), await coverage()]).toEqual([null, '75.0%'])
+
+    expect(await disconnect()).toBe(204)
+    expect(stored()).toEqual(['owner', 'sibling', 'unrelated'])
+    // Both projects shared the site. Its coverage and sitemap list are no longer today's.
+    for (const project of ['owner', 'sibling']) expect(await kept(project)).toMatchObject({ siteUrl: oldSite })
+    expect([await kept('unrelated'), await coverage()]).toEqual([null, 'No data'])
+    expect(db.select().from(sitemapListSyncs).where(eq(sitemapListSyncs.engine, 'bing')).all().map(row => row.projectId)).toEqual(['unrelated'])
+
+    expect(await connect('https://EXAMPLE.com')).toBe(200)
+    expect(stored()).toEqual(['owner', 'sibling', 'unrelated'])
+    expect([await kept('owner'), await kept('sibling'), await coverage()]).toEqual([null, null, '75.0%'])
+
+    expect(await disconnect()).toBe(204)
+    expect(await connect(newSite)).toBe(200)
+    expect(stored()).toEqual(['unrelated'])
+    expect([await kept('owner'), await coverage()]).toEqual([null, 'No data'])
+
+    // Search Console still clears on disconnect, as its setup guide says.
+    expect((await app.inject({ method: 'DELETE', url: '/api/v1/projects/owner/google/connections/gsc' })).statusCode).toBe(204)
+    expect(db.select().from(gscDailyTotals).all().map(row => row.projectId)).toEqual(['unrelated'])
   })
 
   it('keeps a platform profile out of the shared website selection and consent flow', async () => {

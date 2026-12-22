@@ -6287,6 +6287,19 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE INDEX IF NOT EXISTS idx_measurement_query_set_items_query ON measurement_query_set_items(query_id)`,
     ],
   },
+  {
+    version: 243,
+    name: 'disconnected-search-sites',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS disconnected_search_sites (
+        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        engine          TEXT NOT NULL,
+        site_url        TEXT NOT NULL,
+        disconnected_at TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_disconnected_search_sites_project_engine ON disconnected_search_sites(project_id, engine)`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {
