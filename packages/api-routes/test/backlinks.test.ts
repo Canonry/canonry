@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
+  backlinkDomainRanks,
   backlinkDomains,
   backlinkSummaries,
   ccReleaseSyncs,
@@ -718,11 +719,16 @@ describe('Backlinks routes', () => {
         totalLinkingDomains: 5, totalHosts: 100, top10HostsShare: '0.800000',
         queriedAt: now, createdAt: now,
       }).run()
+      db.insert(backlinkDomainRanks).values({
+        domain: 'roots.io', releaseId: 'cc-main-2026-jan-feb-mar', rank: 1_234_567, domainAuthority: 25, fetchedAt: now,
+      }).run()
       const res = await app.inject({ method: 'GET', url: '/projects/roots/backlinks/history' })
-      const body = res.json() as Array<{ release: string; totalLinkingDomains: number }>
-      expect(body).toHaveLength(2)
-      expect(body[0]!.release).toBe('cc-main-2025-oct-nov-dec')
-      expect(body[1]!.release).toBe('cc-main-2026-jan-feb-mar')
+      const body = res.json() as Array<{ release: string; domainAuthority: number | null }>
+      // Ranks were never read for the older release, which is not a score of 0.
+      expect(body.map(entry => [entry.release, entry.domainAuthority])).toEqual([
+        ['cc-main-2025-oct-nov-dec', null],
+        ['cc-main-2026-jan-feb-mar', 25],
+      ])
     })
   })
 

@@ -25,18 +25,23 @@ export const RELEASE_ID_REGEX = new RegExp(`^cc-main-(\\d{4})-(${CC_MONTH}-${CC_
 export interface ReleasePaths {
   vertexUrl: string
   edgesUrl: string
+  ranksUrl: string
   vertexFilename: string
   edgesFilename: string
+  ranksFilename: string
 }
 
 export function ccReleasePaths(release: string): ReleasePaths {
   const base = `${CC_BASE_URL}/${release}/domain`
   const vertexFilename = `${release}-domain-vertices.txt.gz`
   const edgesFilename = `${release}-domain-edges.txt.gz`
+  const ranksFilename = `${release}-domain-ranks.txt.gz`
   return {
     vertexUrl: `${base}/${vertexFilename}`,
     edgesUrl: `${base}/${edgesFilename}`,
+    ranksUrl: `${base}/${ranksFilename}`,
     vertexFilename,
     edgesFilename,
+    ranksFilename,
   }
 }

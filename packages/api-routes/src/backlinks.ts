@@ -21,8 +21,6 @@ import {
   RunTriggers,
   backlinkDomainChangeFilterSchema,
   backlinkSourceSchema,
-  describeError,
-  domainAuthorityScore,
   escapeLikePattern,
   missingDependency,
   normalizeProjectDomain,
@@ -47,9 +45,6 @@ import {
 import {
   compareReleaseIds,
   isValidReleaseId,
-  queryDomainRanks,
-  type DomainRankRecord,
-  type QueryDomainRanksOptions,
 } from '@canonry/canonry-integration-commoncrawl'
 import { resolveProject } from './helpers.js'
 import { backlinkCrawlerExclusionClause } from './backlinks-filter.js'
@@ -113,79 +108,6 @@ function mapSyncRow(row: typeof ccReleaseSyncs.$inferSelect): CcReleaseSyncDto {
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
-}
-
-/**
- * Converts a Common Crawl harmonic-centrality rank and total ranked sites into
- * Canonry's 0..100 log-scale domain authority score.
- */
-export function domainAuthorityFromRank(rank: number | null, sitesInRelease: number | null): number | null {
-  if (rank === null || sitesInRelease === null) return null
-  return domainAuthorityScore(rank, sitesInRelease)
-}
-
-export interface FetchAndPersistDomainRankOptions {
-  rankQueryOptions?: QueryDomainRanksOptions
-  queryDomainRanksImpl?: typeof queryDomainRanks
-  now?: () => Date
-}
-
-export interface FetchAndPersistDomainRankResult {
-  domainAuthority: number | null
-  record: DomainRankRecord | null
-  error?: string
-}
-
-/**
- * Fetches a domain's Common Crawl rank BEFORE opening a DB transaction and
- * persists it into `backlink_domain_ranks`. A 404/miss or fetch error is
- * non-fatal and leaves existing stored ranks untouched.
- */
-export async function fetchAndPersistDomainRank(
-  db: DatabaseClient,
-  targetDomain: string,
-  releaseId: string,
-  opts: FetchAndPersistDomainRankOptions = {},
-): Promise<FetchAndPersistDomainRankResult> {
-  const domain = normalizeProjectDomain(targetDomain)
-  if (!domain || !isValidReleaseId(releaseId)) {
-    return { domainAuthority: null, record: null }
-  }
-
-  const fetchRank = opts.queryDomainRanksImpl ?? queryDomainRanks
-  let record: DomainRankRecord | null
-  try {
-    record = await fetchRank(domain, releaseId, opts.rankQueryOptions)
-  } catch (err) {
-    return { domainAuthority: null, record: null, error: describeError(err) }
-  }
-  if (!record) {
-    return { domainAuthority: null, record: null }
-  }
-
-  const domainAuthority = domainAuthorityFromRank(record.rank, record.sitesInRelease)
-  const fetchedAt = (opts.now?.() ?? new Date()).toISOString()
-
-  db.transaction((tx) => {
-    tx.insert(backlinkDomainRanks).values({
-      domain,
-      releaseId,
-      rank: record.rank,
-      harmonicCentrality: record.harmonicCentrality,
-      domainAuthority,
-      fetchedAt,
-    }).onConflictDoUpdate({
-      target: [backlinkDomainRanks.domain, backlinkDomainRanks.releaseId],
-      set: {
-        rank: record.rank,
-        harmonicCentrality: record.harmonicCentrality,
-        domainAuthority,
-        fetchedAt,
-      },
-    }).run()
-  })
-
-  return { domainAuthority, record }
 }
 
 /** Reads stored `domainAuthority` values keyed by `releaseId` for one domain. */
