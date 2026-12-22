@@ -357,13 +357,23 @@ function checkPeriod(all: Span, inPeriod: Span): AnswerabilityPeriod {
 // Freshness of checks
 
 /**
+ * Whether the latest check's age makes it behind. A schedule that runs is
+ * judged by its missed checks instead, and one the scheduler cannot run counts
+ * as none. Proved in `scripts/proofs/http.mjs`.
+ */
+function staleByAge(runs: boolean, enabled: boolean, ageDays: number, limitDays: number | null): 'current' | 'cannot-run' | 'unscheduled' {
+  if (runs || limitDays === null || ageDays <= limitDays) return 'current'
+  return enabled ? 'cannot-run' : 'unscheduled'
+}
+
+/**
  * Why a series of checks is behind, or null when it is current. With an
  * enabled schedule, a check is behind once a scheduled one is a day past due
  * with nothing newer saved. Without one, after `unscheduledStaleDays`, or
  * never when that is null. An enabled schedule the scheduler cannot run (a
  * stored cron it cannot read or no time matches, an unknown zone) has no next
- * run, so it counts as none. `brokenCron` marks one the doctor's cron check
- * grades, so repairing it comes first; that check reads no calendar.
+ * run. `brokenCron` marks one the doctor's cron check grades, so repairing it
+ * comes first; that check reads no calendar.
  */
 function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): { reason: string; brokenCron: boolean } | null {
   const enabled = db.select().from(schedules)
@@ -379,11 +389,11 @@ function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, la
       return { reason: `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`, brokenCron: false }
     }
   }
-  if (runs || unscheduledStaleDays === null) return null
   const ageDays = Math.floor((now.getTime() - Date.parse(lastAt)) / DAY_MS)
-  if (ageDays <= unscheduledStaleDays) return null
+  const standing = staleByAge(runs, enabled.length > 0, ageDays, unscheduledStaleDays)
+  if (standing === 'current') return null
   const age = `${plural(ageDays, 'day')} old (${dayOf(lastAt)})`
-  return enabled.length > 0
+  return standing === 'cannot-run'
     ? { reason: `The enabled schedule cannot run, and the latest ${noun} is ${age}.`, brokenCron: enabled.some(schedule => !schedule.recurrence) }
     : { reason: `No ${noun} is scheduled, and the latest is ${age}.`, brokenCron: false }
 }
