@@ -9,8 +9,8 @@ describe('rankedDomain', () => {
       ['wordpress.com', 'wordpress.com'], ['vercel.app', 'vercel.app'], ['maps.google.com', 'google.com'],
     ])
     // Neither the platform's own score nor a 0 says anything about these sites.
-    expect(ranked(['harbor.wordpress.com', 'harbor.vercel.app', 'blog.harbor.github.io', 'sites.google.com'])).toEqual([
-      ['harbor.wordpress.com', ''], ['harbor.vercel.app', ''], ['blog.harbor.github.io', ''], ['sites.google.com', ''],
+    expect(ranked(['harbor.wordpress.com', 'harbor.strikingly.com', 'harbor.vercel.app', 'blog.harbor.github.io', 'sites.google.com'])).toEqual([
+      ['harbor.wordpress.com', ''], ['harbor.strikingly.com', ''], ['harbor.vercel.app', ''], ['blog.harbor.github.io', ''], ['sites.google.com', ''],
     ])
   })
 })

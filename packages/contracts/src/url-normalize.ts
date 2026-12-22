@@ -202,10 +202,15 @@ export function normalizeCompetitorDomain(input: string): string {
 
 /** Platforms that give each customer a site under their own domain and are not on the Public Suffix List. */
 const SHARED_PLATFORMS = [
-  'beehiiv.com', 'bigcartel.com', 'business.site', 'canva.site', 'ghost.io', 'godaddysites.com', 'hashnode.dev', 'hs-sites.com',
-  'jimdofree.com', 'jimdosite.com', 'livejournal.com', 'medium.com', 'mykajabi.com', 'mystrikingly.com', 'negocio.site',
-  'sites.google.com', 'squarespace.com', 'substack.com', 'teachable.com', 'thinkific.com', 'tilda.ws', 'tumblr.com', 'ueniweb.com',
-  'webnode.com', 'webnode.page', 'weebly.com', 'weeblysite.com', 'wordpress.com', 'wpengine.com', 'zendesk.com',
+  'atlassian.net', 'bandcamp.com', 'beehiiv.com', 'bigcartel.com', 'business.site', 'canva.site', 'clickfunnels.com',
+  'edublogs.org', 'eklablog.com', 'etsy.com', 'freshdesk.com', 'ghost.io', 'glide.page', 'glideapp.io', 'godaddysites.com',
+  'guestybookings.com', 'hashnode.dev', 'holidayfuture.com', 'homestead.com', 'hs-sites.com', 'itch.io', 'jimdofree.com',
+  'jimdosite.com', 'kinsta.cloud', 'libsyn.com', 'livejournal.com', 'lodgify.com', 'medium.com', 'multiscreensite.com',
+  'mybigcommerce.com', 'mykajabi.com', 'mystrikingly.com', 'negocio.site', 'over-blog.com', 'podbean.com', 'site123.me',
+  'sites.google.com', 'softr.app', 'squarespace.com', 'strikingly.com', 'substack.com', 'super.site', 'teachable.com',
+  'thinkific.com', 'tilda.ws', 'tumblr.com', 'typeform.com', 'typepad.com', 'ueniweb.com', 'unbouncepages.com',
+  'vistaprintdigital.com', 'webnode.com', 'webnode.page', 'webs.com', 'weebly.com', 'weeblysite.com', 'wordpress.com',
+  'wpcomstaging.com', 'wpengine.com', 'zendesk.com',
 ] as const
 
 /** Whether a site is one customer's space on a platform many share: `name.github.io`, `name.wordpress.com`. */
