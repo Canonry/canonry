@@ -86,8 +86,11 @@ describe('executeReleaseSync', () => {
   it('drives status downloading → querying → ready and populates rows per project', async () => {
     insertProject('p1', 'roots', 'roots.io')
     insertProject('p2', 'laravel', 'laravel.com')
-    // A release ranks whole domains, so a site on a subdomain is read as its domain.
-    db.insert(competitors).values({ id: 'c2', projectId: 'p2', domain: 'docs.framework.example', createdAt: iso(1) }).run()
+    // A release ranks whole domains, so a site on a subdomain is read as its domain, and one on a shared platform not at all.
+    db.insert(competitors).values([
+      { id: 'c2', projectId: 'p2', domain: 'docs.framework.example', createdAt: iso(1) },
+      { id: 'c3', projectId: 'p2', domain: 'framework.wordpress.com', createdAt: iso(1) },
+    ]).run()
 
     const syncId = crypto.randomUUID()
     const release = 'cc-main-2026-jan-feb-mar'

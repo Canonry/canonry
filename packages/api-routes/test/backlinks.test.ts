@@ -730,6 +730,18 @@ describe('Backlinks routes', () => {
         ['cc-main-2025-oct-nov-dec', null],
         ['cc-main-2026-jan-feb-mar', 25],
       ])
+      // The newest release's score is the same one wherever it is read.
+      const latest = async () => [
+        (await app.inject({ method: 'GET', url: '/projects/roots/backlinks/summary' })).json().domainAuthority,
+        (await app.inject({ method: 'GET', url: '/projects/roots/backlinks/domains' })).json().summary.domainAuthority,
+      ]
+      expect(await latest()).toEqual([25, 25])
+      // A site on a shared platform never shows the platform's score.
+      db.update(backlinkSummaries).set({ targetDomain: 'roots.wordpress.com' }).run()
+      db.insert(backlinkDomainRanks).values(['wordpress.com', 'roots.wordpress.com'].map(domain => ({
+        domain, releaseId: 'cc-main-2026-jan-feb-mar', rank: 30, domainAuthority: 82, fetchedAt: now,
+      }))).run()
+      expect(await latest()).toEqual([null, null])
     })
   })
 

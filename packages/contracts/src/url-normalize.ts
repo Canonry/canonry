@@ -200,6 +200,24 @@ export function normalizeCompetitorDomain(input: string): string {
   return registrableDomain(input) || normalizeProjectDomain(input)
 }
 
+/** Platforms that give each customer a site under their own domain and are not on the Public Suffix List. */
+const SHARED_PLATFORMS = [
+  'beehiiv.com', 'bigcartel.com', 'business.site', 'canva.site', 'ghost.io', 'godaddysites.com', 'hashnode.dev', 'hs-sites.com',
+  'jimdofree.com', 'jimdosite.com', 'livejournal.com', 'medium.com', 'mykajabi.com', 'mystrikingly.com', 'negocio.site',
+  'sites.google.com', 'squarespace.com', 'substack.com', 'teachable.com', 'thinkific.com', 'tilda.ws', 'tumblr.com', 'ueniweb.com',
+  'webnode.com', 'webnode.page', 'weebly.com', 'weeblysite.com', 'wordpress.com', 'wpengine.com', 'zendesk.com',
+] as const
+
+/** Whether a site is one customer's space on a platform many share: `name.github.io`, `name.wordpress.com`. */
+export function isOnSharedPlatform(site: string): boolean {
+  const host = hostOf(site)
+  // The registered domain, reading no private suffix, so `name.github.io` gives `github.io`.
+  const domain = host && getDomain(host)
+  if (!domain) return false
+  return normalizeCompetitorDomain(host) !== domain
+    || (host !== domain && SHARED_PLATFORMS.some(platform => hostMatchesDomain(host, platform)))
+}
+
 /** The registrable domain without its public suffix. */
 export function brandLabelFromDomain(value: string | null | undefined): string {
   if (value == null || value.trim() === '') return ''

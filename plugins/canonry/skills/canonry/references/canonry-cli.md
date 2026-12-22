@@ -2200,7 +2200,7 @@ Databases created by older Canonry versions can retain historical `source=bing-w
 
 Common Crawl publishes the hyperlink graph as **rolling, monthly-stepped, overlapping 3-month windows** named by the window's first month's year: `cc-main-YYYY-<mon>-<mon>-<mon>` (e.g. `cc-main-2026-mar-apr-may`). Omit `--release` to auto-discover the newest published window.
 
-**Domain authority** is Canonry's own 0 to 100 score. The sync reads the release's domain ranking once, for every project and tracked competitor, and stores each site's score. Summary and list reads return it as `domainAuthority`; `null` means the release was not read for that site. It is a place in Common Crawl's link graph, not another vendor's score, so never compare it with one.
+**Domain authority** is Canonry's own 0 to 100 score. The sync reads the release's domain ranking once, for every project and tracked competitor, and stores each site's score. A release ranks whole domains, so a site on a subdomain gets its domain's score. Summary and list reads return it as `domainAuthority`; `null` means the release was not read for that site, or the site is on a shared platform (`name.wordpress.com`, `name.vercel.app`), which a release ranks only as a whole. It is a place in Common Crawl's link graph, not another vendor's score, so never compare it with one.
 
 ```bash
 cnry backlinks install                         # install bundled DuckDB binary

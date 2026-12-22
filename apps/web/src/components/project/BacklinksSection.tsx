@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import {
+  rankedDomain,
   RunKinds,
   TrendSurfaces,
   type TrendsResponse,
@@ -404,6 +405,11 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
   }
 
   const domainLabel = summary?.targetDomain ?? (projectDomain || projectName)
+  // A release lists whole domains. A site on a subdomain has its domain's score, one on a shared platform
+  // has none, and neither has its links listed, so a 0 there is a count nobody made.
+  const scoredDomain = rankedDomain(domainLabel)
+  const linksCounted = scoredDomain === domainLabel || (summary?.totalLinkingDomains ?? 0) > 0
+  const scoreName = scoredDomain && scoredDomain !== domainLabel ? `Domain authority of ${scoredDomain}` : 'Domain authority'
   const runningSync = isRunningSync(latestSync)
   const runningRelease = latestSync?.release ? formatReleaseName(latestSync.release) : summary?.release ? formatReleaseName(summary.release) : 'newest'
   const showRunningLine = Boolean(activeRun || runningSync)
@@ -427,7 +433,7 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
   )
 
   const daMeasured = daSeries.filter((p) => p.value !== null)
-  const sitesMeasured = sitesSeries.filter((p) => p.value !== null)
+  const sitesMeasured = linksCounted ? sitesSeries.filter((p) => p.value !== null) : []
   const daInteractive = daMeasured.length >= 2
   const sitesInteractive = sitesMeasured.length >= 2
   const activeMetric: BacklinkMetric =
@@ -446,13 +452,13 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
   const prevSitesReading = sitesMeasured.length >= 2 ? sitesMeasured[sitesMeasured.length - 2] : undefined
 
   const daBase = useMemo(() => {
-    if (currentDomainAuthority === null) return 'Comes with the next release'
+    if (currentDomainAuthority === null) return scoredDomain ? 'Comes with the next release' : 'Only whole domains are ranked'
     if (trend === null) return 'out of 100'
     if (!prevDaReading || prevDaReading.value === null) return 'out of 100, first reading'
     const mon = formatReleaseMonth(prevDaReading.date)
     if (prevDaReading.value === currentDomainAuthority) return `out of 100, same as ${mon}`
     return `out of 100, was ${prevDaReading.value} in ${mon}`
-  }, [currentDomainAuthority, prevDaReading, trend])
+  }, [currentDomainAuthority, prevDaReading, scoredDomain, trend])
 
   const sitesBase = useMemo(() => {
     if (!summary || trend === null) return ''
@@ -599,7 +605,7 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
                   <span className="k flex min-h-6 items-center gap-1.5 self-start text-copy-15 font-medium text-secondary">
                     <InfoTooltip trigger="word" text={daHelpText}>
                       <span className={activeMetric === 'score' && daInteractive ? 'text-primary' : 'text-secondary'}>
-                        Domain authority
+                        {scoreName}
                       </span>
                     </InfoTooltip>
                   </span>
@@ -610,7 +616,7 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
                       role="tab"
                       aria-selected={activeMetric === 'score'}
                       aria-controls={`${numbersId}-panel`}
-                      aria-label={`Domain authority ${currentDomainAuthority !== null ? `${currentDomainAuthority} out of 100` : 'Not measured'}`}
+                      aria-label={`${scoreName} ${currentDomainAuthority !== null ? `${currentDomainAuthority} out of 100` : 'Not measured'}`}
                       onClick={() => setSelectedMetric('score')}
                       className="block w-full cursor-pointer text-left focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)"
                     >
@@ -657,11 +663,13 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
                     <span className="k flex min-h-6 items-center self-start text-copy-15 font-medium text-secondary">
                       Sites linking to you
                     </span>
-                    <span className="v flex items-center text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
-                      {summary.totalLinkingDomains.toLocaleString('en-US')}
-                    </span>
+                    {linksCounted ? (
+                      <span className="v flex items-center text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                        {summary.totalLinkingDomains.toLocaleString('en-US')}
+                      </span>
+                    ) : <NotMeasured />}
                     <span className="b mt-1 block min-h-6 self-end whitespace-nowrap text-copy-14 text-secondary">
-                      {sitesBase}
+                      {linksCounted ? sitesBase : 'Only whole domains are counted'}
                     </span>
                   </div>
                 )}
@@ -797,14 +805,16 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
                       <span>Release history could not be loaded</span>
                       <button type="button" onClick={() => { void loadSummaryAndTrends() }} className="link text-copy-15">Try again</button>
                     </p>
-                  ) : <p>The trend starts with the next release</p>}
+                  ) : (
+                    <p>{scoredDomain ? 'The trend starts with the next release' : `Common Crawl lists whole domains, so it has nothing for ${domainLabel}`}</p>
+                  )}
                 </div>
               )}
             </div>
           </div>
 
           {/* Sites list */}
-          {(summary.totalLinkingDomains > 0 || listTotal > 0 || debouncedQuery.length > 0 || newTotal !== 0 || goneTotal !== 0) && (
+          {linksCounted && (summary.totalLinkingDomains > 0 || listTotal > 0 || debouncedQuery.length > 0 || newTotal !== 0 || goneTotal !== 0) && (
             <section className="pt-4" aria-label="Sites linking to you">
               <div className="flex flex-wrap items-center justify-between gap-4 pb-4">
                 {listTabs.length > 1 ? (
@@ -941,14 +951,16 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
   )
 }
 
+function NotMeasured() {
+  return (
+    <span className="v flex min-h-12 items-center">
+      <span className="soft v8-soft text-copy-15 font-medium text-secondary">Not measured</span>
+    </span>
+  )
+}
+
 function DomainAuthorityValue({ score, release }: { score: number | null; release: string }) {
-  if (score === null) {
-    return (
-      <span className="v flex min-h-12 items-center">
-        <span className="soft v8-soft text-copy-15 font-medium text-secondary">Not measured</span>
-      </span>
-    )
-  }
+  if (score === null) return <NotMeasured />
 
   const clamped = Math.max(0, Math.min(100, Math.round(score)))
   const tip = clamped === 0

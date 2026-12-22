@@ -1,9 +1,12 @@
 import { z } from 'zod'
-import { normalizeCompetitorDomain } from './url-normalize.js'
+import { isOnSharedPlatform, normalizeCompetitorDomain } from './url-normalize.js'
 
-/** The domain a score belongs to. A release ranks whole domains, so a site on a subdomain has its domain's score. */
+/**
+ * The domain a site's score belongs to. A release ranks whole domains, so a site on a subdomain has its
+ * domain's score. A site on a shared platform has none, and gives '': the release ranks the platform alone.
+ */
 export function rankedDomain(site: string): string {
-  return normalizeCompetitorDomain(site)
+  return isOnSharedPlatform(site) ? '' : normalizeCompetitorDomain(site)
 }
 
 /**
