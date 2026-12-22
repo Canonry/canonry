@@ -50,8 +50,8 @@ it.skipIf(process.platform === 'win32')('installs only the pinned archive, in th
   const binary = provide('release', digest, [file, cache]) // No folder fits in a file.
   expect([binary, readdirSync(cache)]).toEqual([join(cache, 'release/dafny'), ['release']])
   expect([readFileSync(binary, 'utf8'), statSync(binary).mode & 0o700]).toEqual(['Dafny', 0o700])
-  rmSync(join(dir, 'curl'))
-  expect(provide('release', digest, [next, cache])).toBe(binary) // Installed already, so no download.
+  writeFileSync(join(dir, 'curl'), '#!/bin/sh\nexit 6') // Offline.
+  expect(provide('release', digest, [next, cache])).toBe(binary)
 })
 
 const entry = (signature: string, ensures: string[], options = {}) => ({ file, ...parseSignature(signature), ensures, ...options })
