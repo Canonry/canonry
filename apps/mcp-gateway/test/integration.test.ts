@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { RequestListener } from 'node:http'
-import { createServer } from 'node:net'
+import type { ListenOptions, Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -15,6 +15,7 @@ import { handoffTarget } from '../../../packages/canonry/test/oauth-handoff.js'
 import { measurementPlanV2Fixture } from '../../../packages/api-routes/test/measurement-plan-v2-fixture.js'
 import { createGateway } from '../src/server.js'
 import { GatewayStore } from '../src/store.js'
+import { holdPort } from './hold-port.js'
 
 interface TokenPair { access_token: string; refresh_token: string; token_type: string; scope: string }
 interface RpcMessage { result?: Record<string, unknown>; error?: { code: number; message: string }; id?: number }
@@ -95,14 +96,6 @@ function csrf(html: string): string {
   if (!value) throw new Error('Expected an explicit consent form with CSRF token')
   return value
 }
-async function reservePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('No fixture listener address')
-  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-  return address.port
-}
 async function body(response: Response): Promise<RpcMessage> {
   const text = await response.text()
   if (!text) return {}
@@ -168,9 +161,9 @@ describe('gateway with two real isolated Canonry engines', () => {
   const callback = 'http://127.0.0.1:55999/client/callback'
   const secrets = { vaultKey: randomBytes(32), cookieKeys: [randomBytes(32).toString('hex')] }
 
-  async function listen(): Promise<void> {
+  async function listen(on: Server | ListenOptions = { host: '127.0.0.1', port: config.port }): Promise<void> {
     gateway = createGateway(config, secrets)
-    await new Promise<void>((resolve, reject) => { gateway.server.once('error', reject); gateway.server.listen(config.port, '127.0.0.1', resolve) })
+    await new Promise<void>((resolve, reject) => { gateway.server.once('error', reject); gateway.server.listen(on, resolve) })
   }
   async function seedAdvanced(instance: SyntheticMcpInstance, name: string): Promise<void> {
     const response = await fixtureFetch(`${instance.origin}${instance.basePath}/api/v1/projects/${name}`, {
@@ -309,7 +302,8 @@ describe('gateway with two real isolated Canonry engines', () => {
     beta.db.insert(users).values({ id: betaSameIdUser.id, name: betaSameIdUser.name, nameKey: betaSameIdUser.name.toLowerCase(), passwordHash: betaCredential.password_hash, role: UserRoles.viewer, createdAt: new Date().toISOString() }).run()
     await seedAdvanced(alpha, 'alpha-advanced')
     await seedAdvanced(beta, 'beta-advanced')
-    const port = await reservePort()
+    // Alpha is already on the first port tried, so every run checks that a taken port is given up for another.
+    const { held, port } = await holdPort(Number(new URL(alpha.origin).port))
     issuer = `http://127.0.0.1:${port}`
     const tenants = []
     for (const [id, instance] of [['alpha', alpha], ['beta', beta]] as const) {
@@ -322,7 +316,7 @@ describe('gateway with two real isolated Canonry engines', () => {
       { client_id: clientId, client_name: 'Integration client', redirect_uris: [callback] },
       { client_id: otherClientId, client_name: 'Independent integration client', redirect_uris: [callback] },
     ], tenants, rateLimitPerMinute: 10_000 })
-    await listen()
+    await listen(held)
   }, 120_000)
   afterAll(async () => {
     if (gateway) await gateway.close()
