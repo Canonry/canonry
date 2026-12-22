@@ -6292,6 +6292,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     name: 'archived-connection-history',
     statements: [
       `CREATE TABLE IF NOT EXISTS archived_connection_history (
+        id          INTEGER PRIMARY KEY,
         project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
         connection  TEXT NOT NULL,
         property_id TEXT NOT NULL,

@@ -2329,6 +2329,7 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
  * of those tables, or adds a required one, must update the archived rows too.
  */
 export const archivedConnectionHistory = sqliteTable('archived_connection_history', {
+  id: integer('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   /** `gsc` or `bing`. */
   connection: text('connection').notNull(),
