@@ -264,11 +264,13 @@ The **Search Console** tab on each project page provides:
 
 ### CLI
 
-A sync starts at the last stored day when that is more than 30 days ago, so
-days missed while disconnected are filled. It reads about a month at a time,
-oldest first, and each report for that month can hold up to 1,000,000 rows.
-Over that limit the read fails before replacing that dataset. Retry with fewer
-days, such as `--days 7`, which also reads fewer days at a time.
+A sync goes back to the last day it collected when that is more than 30 days
+ago, so days missed while disconnected are filled. It reads about a month at a
+time: from that day on to today, then further back. A long sync that stops part
+way therefore leaves no gap in the stored days. Each report for a month can hold
+up to 1,000,000 rows. Over that limit the read fails before replacing that
+dataset. Retry with fewer days, such as `--days 7`, which also reads fewer days
+at a time.
 
 For a separate Search Console cadence, use `canonry schedule set <project> --kind gsc-sync --preset daily`. While enabled, it takes over the Search Console sync from the combined `data-refresh`.
 

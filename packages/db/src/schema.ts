@@ -2332,7 +2332,7 @@ export const archivedConnectionHistory = sqliteTable('archived_connection_histor
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   /** `gsc` or `bing`. */
   connection: text('connection').notNull(),
-  /** The Search Console property or Bing site the rows came from. */
+  /** The Search Console property or Bing site the rows came from. Empty when unknown, or when newer rows replaced these: nothing brings them back. */
   propertyId: text('property_id').notNull(),
   tableName: text('table_name').notNull(),
   columns: text('columns', { mode: 'json' }).$type<string[]>().notNull(),
