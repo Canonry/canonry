@@ -28,7 +28,7 @@ import {
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 import { cn } from '../../lib/utils.js'
-import { onePerDay } from '../../lib/visibility-checks.js'
+import { notCompared, onePerDay } from '../../lib/visibility-checks.js'
 import { citedRateBase } from '../../lib/visibility-trend-helpers.js'
 
 type History = NonNullable<CompetitorLandscapeResponse['trend']>
@@ -48,8 +48,8 @@ export interface CompetitorCrowdChartProps {
   project: CompetitorTrendBrandMeta
   competitors: readonly CompetitorTrendBrandMeta[]
   focusedDomain?: string | null
-  /** The one check on the chart is the project's first. */
-  isFirstCheck?: boolean
+  /** The one check on the chart is the project's only one. */
+  isOnlyCheck?: boolean
   notes?: readonly ChartTeamNote[]
   ariaLabel?: string
 }
@@ -237,7 +237,7 @@ export function CompetitorCrowdChart({
   project,
   competitors,
   focusedDomain = null,
-  isFirstCheck = false,
+  isOnlyCheck = false,
   notes = [],
   ariaLabel,
 }: CompetitorCrowdChartProps) {
@@ -332,11 +332,11 @@ export function CompetitorCrowdChart({
   const chartLabel = ariaLabel ?? `${metricName} at each check, by brand`
 
   if (plottedChecks.length < 2) {
-    const emptyCopy = plottedChecks.length === 0
-      ? 'No checks in this period'
-      : isFirstCheck
-        ? 'The trend starts with the next check'
-        : 'One check in this period'
+    let emptyCopy = isOnlyCheck ? 'The trend starts with the next check' : 'One check in this period'
+    if (checks.length === 0) emptyCopy = 'No checks in this period'
+    // A check without this number is still a check.
+    else if (plottedChecks.length === 0) emptyCopy = 'Not measured in this period'
+    else if (checks.length > 1) emptyCopy = `Only one check in this period ${metric === 'share' ? 'named a brand' : 'was measured'}`
     return (
       <div ref={containerRef} className="mt-8">
         <p className="solo grid min-h-[280px] place-items-center text-center text-copy-15 text-secondary">
@@ -452,8 +452,7 @@ export function CompetitorCrowdChart({
   const reasonRanges: [number, number][] = []
   const visibleReasonIndices = visibleDateIndices.filter((idx) => {
     if (idx === 0 || checks[idx]!.comparableToPrevious) return false
-    const text = 'Setup changed'
-    const textWidth = text.length * 7
+    const textWidth = notCompared(checks[idx]!.point).length * 7
     const { left } = anchorFor(xOf(idx), textWidth)
     return fitsRange(left, left + textWidth, 14, reasonRanges)
   })
@@ -531,7 +530,8 @@ export function CompetitorCrowdChart({
       tooltipWhyItems.push({
         key: 'continuity',
         label: activeCheck.dayLabel,
-        detail: 'Setup changed, so not compared with check before',
+        detail: activeCheck.point.mentionCredits === 0
+          ? 'No brand named, so not compared with the check before' : 'Not compared with the check before',
       })
     }
     if (activeCheck.extraChecks.length > 0) {
@@ -710,7 +710,7 @@ export function CompetitorCrowdChart({
           })}
 
           {visibleReasonIndices.map((idx) => {
-            const text = 'Setup changed'
+            const text = notCompared(checks[idx]!.point)
             const { anchor, x } = anchorFor(xOf(idx), text.length * 7)
             return (
               <text
@@ -827,7 +827,7 @@ export function CompetitorCrowdChart({
                     </td>
                   )
                 })}
-                <td>{idx > 0 && !c.comparableToPrevious ? 'Setup changed' : ''}</td>
+                <td>{idx > 0 && !c.comparableToPrevious ? notCompared(c.point) : ''}</td>
               </tr>
             ))}
           </tbody>

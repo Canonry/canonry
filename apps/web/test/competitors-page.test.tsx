@@ -6,6 +6,7 @@ import { competitorLandscapeResponseSchema, measurementPlanResponseSchema } from
 
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { CompetitorsPage } from '../src/pages/CompetitorsPage.js'
+import { pinClockIn2026 } from './date-display.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(cleanup)
@@ -54,7 +55,7 @@ const cited = (domain: string, citationCount: number) => ({ ...NO_CHECKS.project
 const failure = (message: string, code = 'INTERNAL_ERROR', status = 500) => jsonResponse({ error: { code, message } }, status)
 
 /** Mounts the page over stored reads, with any others in `reads`. `writes` is every write it sends; `failReads` makes the next results read fail. */
-async function mount(plan: () => unknown, competitors: () => unknown, results: (query: URLSearchParams) => Response | Promise<Response> = () => jsonResponse(NO_CHECKS), refuse: () => Response | null = () => null, reads: Record<string, unknown> = {}, firstCheckAt: string | null = null) {
+async function mount(plan: () => unknown, competitors: () => unknown, results: (query: URLSearchParams) => Response | Promise<Response> = () => jsonResponse(NO_CHECKS), refuse: () => Response | null = () => null, reads: Record<string, unknown> = {}, [firstCheckAt, newestCheckAt = firstCheckAt]: (string | null)[] = [null]) {
   const writes: { path: string; body: unknown }[] = []
   const answer = (body: unknown) => body instanceof Response ? body.clone() : jsonResponse(body)
   let failing = false
@@ -75,7 +76,7 @@ async function mount(plan: () => unknown, competitors: () => unknown, results: (
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   const root = createRootRoute({ validateSearch: (search: Record<string, unknown>) => search })
-  const route = createRoute({ getParentRoute: () => root, path: '/projects/$projectName/competitors', component: () => <CompetitorsPage firstCheckAt={firstCheckAt} /> })
+  const route = createRoute({ getParentRoute: () => root, path: '/projects/$projectName/competitors', component: () => <CompetitorsPage firstCheckAt={firstCheckAt!} newestCheckAt={newestCheckAt} /> })
   const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: ['/projects/stays/competitors'] }) })
   await router.load()
   render(<AccountProvider account={{ name: 'Sam', role: 'admin' }}><QueryClientProvider client={client}><RouterProvider router={router as never} /></QueryClientProvider></AccountProvider>)
@@ -173,6 +174,7 @@ test('a site without an Advanced plan adds to its one list, and keeps it on scre
 })
 
 test('the numbers wait for the latest check in every location, and a failed read is an error rather than Not measured', async () => {
+  pinClockIn2026()
   const project = { ...NO_CHECKS.project, mentionCount: 3, citationCount: 1, shareOfVoice: 75, answeredResults: 4 }
   const results = competitorLandscapeResponseSchema.parse({
     ...NO_CHECKS, runCount: 2, runIds: ['south', 'north'], latestCheck: { createdAt, runIds: ['south', 'north'] }, project,
@@ -229,16 +231,54 @@ test('the numbers wait for the latest check in every location, and a failed read
   expect(await screen.findByText('2 of 2')).toBeTruthy()
 
   // One point on the chart. It is the first check only when none came before it, earlier that day or a year ago.
-  for (const [firstCheckAt, checks, change, chart] of [
-    [createdAt, 1, 'First check', 'The trend starts with the next check'],
-    ['2026-08-01T04:00:00.000Z', 2, 'One check in this period', 'One check in this period'],
-    ['2025-08-01T04:00:00.000Z', 1, 'One check in this period', 'One check in this period'],
+  // A trend starts with the next check only when no later one ran, outside the chosen dates or without the picked engine.
+  const [before, asked] = results.trend!.points.slice(-2)
+  const trend = (points: unknown[] | null, project = results.project, evidence = results.evidence) => () =>
+    jsonResponse({ ...results, project, evidence, trend: points ? { truncated: false, points } : undefined })
+  for (const [checks, points, change, chart] of [
+    [[createdAt], [asked], 'First check', 'The trend starts with the next check'],
+    [[createdAt], null, 'First check', 'The trend starts with the next check'],
+    [[createdAt, '2026-08-20T04:00:00.000Z'], [asked], 'First check', 'One check in this period'],
+    [[createdAt, '2026-08-20T04:00:00.000Z'], null, 'First check', 'One check in this period'],
+    [['2026-08-01T04:00:00.000Z', createdAt], [before, asked], 'One check in this period', 'One check in this period'],
+    [['2025-08-01T04:00:00.000Z', createdAt], [asked], 'One check in this period', 'One check in this period'],
   ] as const) {
     cleanup()
-    const trend = { truncated: false, points: results.trend!.points.slice(-checks) }
-    await mount(() => ({ active: null }), tracked, () => jsonResponse({ ...results, trend }), undefined, {}, firstCheckAt)
+    await mount(() => ({ active: null }), tracked, trend(points && [...points]), undefined, {}, [...checks])
     expect((await screen.findAllByText(/^(First check|One check in this period|The trend starts with the next check)$/)).map(line => line.textContent)).toEqual([change, chart])
   }
+
+  // The API never compares a check that named no brand, though nothing about the checks changed.
+  cleanup()
+  const nobody = { mentionCount: 0, citationCount: 0, shareOfVoice: null }
+  const silentCheck = { ...asked!, comparableToPrevious: false, mentionCredits: 0, brands: asked!.brands.map(brand => ({ ...brand, ...nobody })) }
+  const july = results.trend!.points[0]!
+  await mount(() => ({ active: null }), tracked, trend([july, silentCheck], { ...project, ...nobody }, { ...results.evidence, mentionCredits: 0 }))
+  expect(await screen.findByText('No brand was named on Aug 1, so no change is shown')).toBeTruthy()
+  expect(screen.getByText('Only one check in this period named a brand')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /^Mentioned/ }))
+  /** What the chart prints under its newest check, says on hover, and has in its table. */
+  const newest = () => {
+    const chart = screen.getByRole('img', { name: /at each check/ })
+    fireEvent.keyDown(chart, { key: 'End' })
+    return [chart.querySelector('svg')!.textContent, within(chart).getAllByRole('list').at(-1)!.textContent, within(screen.getByRole('table', { name: /at each check/ })).getAllByRole('row').at(-1)!.textContent]
+  }
+  expect(newest()).toEqual([
+    expect.stringContaining('No brand named'), 'Aug 1No brand named, so not compared with the check before', 'Aug 10%, 0 of 4No brand named',
+  ])
+
+  // Checks that differ, or that miss an answer: the API gives no reason, so the page claims none. Neither listed its sources.
+  cleanup()
+  const unlisted = { sourceResults: 0, citationMeasuredResults: 0 }
+  await mount(() => ({ active: null }), tracked, trend([{ ...july, ...unlisted }, { ...asked!, ...unlisted, comparableToPrevious: false }]))
+  fireEvent.click(await screen.findByRole('button', { name: 'The last two checks differ, so no change is shown' }))
+  expect(document.querySelector('.material-tooltip')!.textContent)
+    .toBe('Queries, AI models, places, brand names or competitors changed between Jul 4 and Aug 1, or an answer is missing')
+  expect(newest()).toEqual([
+    expect.stringContaining('Not compared'), 'Aug 1Not compared with the check before', 'Aug 175.0%, 3 of 4Not compared',
+  ])
+  fireEvent.click(screen.getByRole('button', { name: /^Cited/ }))
+  expect(screen.getByText('Not measured in this period')).toBeTruthy()
 
   // Three checks that named nobody. The last asked chosen queries only, which the sources read refuses.
   cleanup()

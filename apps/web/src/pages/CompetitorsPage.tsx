@@ -427,8 +427,9 @@ function CompetitorsSkeleton() {
 export function CompetitorsPage(props: {
   projectName?: string
   hasPageTitle?: boolean
-  /** When the project's first check started, however long ago. */
+  /** When the project's first check started, however long ago, and its newest one. */
   firstCheckAt: string | null
+  newestCheckAt: string | null | undefined
 }) {
   const hasPageTitle = Boolean(props.hasPageTitle)
   const params = useParams({ strict: false }) as { projectName?: string }
@@ -955,14 +956,19 @@ export function CompetitorsPage(props: {
     && (periodLandscape.runCount ?? 0) > (periodLandscape.latestCheck?.runIds.length ?? 0)
 
   // One check on the chart is not the first when another came before the period, or earlier that day.
-  const isFirstCheck = props.firstCheckAt !== null && periodLandscape?.latestCheck?.createdAt === props.firstCheckAt
+  const isFirstCheck = periodLandscape?.latestCheck?.createdAt === props.firstCheckAt
+  // Later checks can be outside the chosen dates, or have no answers from the picked engine.
+  const isOnlyCheck = isFirstCheck && props.newestCheckAt === props.firstCheckAt
 
   const asideNode = useMemo(() => {
     if (nobodyNamed) return 'No brand was named in this period'
     if (trendPoints.length < 2) return isFirstCheck ? 'First check' : 'One check in this period'
     if (!comparable && prevPoint && latestPoint) {
-      // The server gives no reason: a new setup, or only an answer that is missing.
-      const tip = `Queries, AI models, places or competitors changed between ${formatEasternDay(prevPoint.createdAt)} and ${formatEasternDay(latestPoint.createdAt)}, or an answer is missing`
+      // A check that named no brand has no share, so the API compares neither it nor the next one.
+      const silent = [latestPoint, prevPoint].find(point => point.mentionCredits === 0)
+      if (silent) return `No brand was named on ${formatEasternDay(silent.createdAt)}, so no change is shown`
+      // Otherwise it gives no reason: a new setup, or only an answer that is missing.
+      const tip = `Queries, AI models, places, brand names or competitors changed between ${formatEasternDay(prevPoint.createdAt)} and ${formatEasternDay(latestPoint.createdAt)}, or an answer is missing`
       return <InfoTooltip text={tip}>The last two checks differ, so no change is shown</InfoTooltip>
     }
     if (prevPoint) {
@@ -1413,13 +1419,13 @@ export function CompetitorsPage(props: {
                       project={{ domain: projectDomain, label: projectLabel }}
                       competitors={brandMetaList}
                       focusedDomain={expandedCompetitor}
-                      isFirstCheck={isFirstCheck}
+                      isOnlyCheck={isOnlyCheck}
                       notes={notesQuery.data?.notes}
                       ariaLabel={`${metric === 'share' ? 'Share of voice' : metric === 'mentioned' ? 'Mentioned' : 'Cited'} at each check, by brand`}
                     />
                   ) : (
                     <p className="solo grid min-h-[280px] place-items-center text-center text-copy-15 text-secondary">
-                      {nobodyNamed ? 'No brand was named in this period' : isFirstCheck ? 'The trend starts with the next check' : 'One check in this period'}
+                      {nobodyNamed ? 'No brand was named in this period' : isOnlyCheck ? 'The trend starts with the next check' : 'One check in this period'}
                     </p>
                   )
                 }
