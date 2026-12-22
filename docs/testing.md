@@ -407,8 +407,9 @@ check both denominators. A query's classification must stay fixed for a read.
 The [timeline](../scripts/proofs/location-history.dfy) and
 [model history](../scripts/proofs/model-history.dfy) proofs compare each
 point with a backwards scan of the same location. In the timeline an answer
-saved without a location counts at its run's location. Missing models interrupt
-comparison. The literal model name `unknown` is an ordinary name.
+saved without a location counts at its run's location, if the run has one.
+Missing models interrupt comparison. The literal model name `unknown` is an
+ordinary name.
 [Streaks](../scripts/proofs/streak.dfy) count the maximal matching suffix
 of the selected series. [Sweep ordering](../scripts/proofs/sweep-order.mjs)
 checks both window queries and the comparator that places late fills back
