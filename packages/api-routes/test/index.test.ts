@@ -46,17 +46,32 @@ describe('api-routes', () => {
   })
 
   it('PUT /api/v1/projects/:name creates a project', async () => {
-    const res = await app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/my-site',
-      payload: {
-        displayName: 'My Site',
-        canonicalDomain: 'example.com',
-        ownedDomains: ['docs.example.com'],
-        country: 'US',
-        language: 'en',
-      },
-    })
+    const payload = {
+      displayName: 'My Site',
+      canonicalDomain: 'example.com',
+      ownedDomains: ['docs.example.com'],
+      country: 'US',
+      language: 'en',
+    }
+    // The CLI reads a name that starts with `-` as an option, so no printed
+    // command could name the project. A project stored with one still updates.
+    const refused = await app.inject({ method: 'PUT', url: '/api/v1/projects/-my-site', payload })
+    expect(refused.statusCode).toBe(400)
+    const remediation = 'Choose a name that starts with a letter or number.'
+    expect(refused.json()).toMatchObject({ error: {
+      code: 'VALIDATION_ERROR',
+      message: `A project name cannot start with "-": the CLI reads "-my-site" as an option. ${remediation}`,
+      details: { reason: 'name-leading-dash', remediation, name: '-my-site' },
+    } })
+    expect(db.select().from(projects).all()).toEqual([])
+    const now = new Date().toISOString()
+    db.insert(projects).values({ id: 'stored-dash', name: '-my-site', displayName: 'Stored', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+    const updated = await app.inject({ method: 'PUT', url: '/api/v1/projects/-my-site', payload })
+    expect(updated.statusCode, updated.body).toBe(200)
+    expect(updated.json()).toMatchObject({ name: '-my-site', displayName: 'My Site' })
+    db.delete(projects).where(eq(projects.name, '-my-site')).run()
+
+    const res = await app.inject({ method: 'PUT', url: '/api/v1/projects/my-site', payload })
     expect(res.statusCode).toBe(201)
     const body = JSON.parse(res.payload)
     expect(body.name).toBe('my-site')

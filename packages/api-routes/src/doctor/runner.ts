@@ -42,6 +42,7 @@ export async function runChecks(
   })
 
   const results: CheckResultDto[] = []
+  const ownCauses = new Set<string>()
   for (const definition of selected) {
     const checkStarted = Date.now()
     let output
@@ -59,6 +60,7 @@ export async function runChecks(
         details: { error: message },
       }
     }
+    if (output.ownCause) ownCauses.add(definition.id)
     results.push({
       id: definition.id,
       category: definition.category,
@@ -77,7 +79,7 @@ export async function runChecks(
   }
 
   const failedCauses = new Set(results.filter((result, index) => namesCause(selected[index]!, result)).map(result => result.id))
-  const graded = results.map((result, index) => supersede(selected[index]!, result, failedCauses))
+  const graded = results.map((result, index) => (ownCauses.has(result.id) ? result : supersede(selected[index]!, result, failedCauses)))
 
   return {
     scope: targetScope,

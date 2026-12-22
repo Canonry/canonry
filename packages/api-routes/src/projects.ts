@@ -87,6 +87,19 @@ export interface ProjectRoutesOptions {
   providerAdapters?: ProviderAdapterInfo[]
 }
 
+/**
+ * The CLI's parser reads an argument that starts with `-` as an option, so a
+ * command naming such a project fails with "Unknown option" however it is
+ * quoted, and every fix the doctor prints names the project. POST /projects
+ * strips leading dashes and `apply` refuses them, so only this route could
+ * create one. A project stored with such a name before still updates here.
+ */
+function refuseOptionLikeProjectName(name: string): void {
+  if (!name.startsWith('-')) return
+  const remediation = 'Choose a name that starts with a letter or number.'
+  throw validationError(`A project name cannot start with "-": the CLI reads "${name}" as an option. ${remediation}`, { reason: 'name-leading-dash', remediation, name })
+}
+
 export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOptions) {
   const routeFamilies = providerRouteFamilies(opts.providerAdapters)
   const notifyProjectCreated = (projectId: string, projectName: string): void => {
@@ -480,7 +493,10 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
 
     const existing = app.db.select().from(projects).where(eq(projects.name, name)).get()
     // A new name creates a project: the same gate as POST /projects.
-    if (!existing) requireProjectCreation(request)
+    if (!existing) {
+      requireProjectCreation(request)
+      refuseOptionLikeProjectName(name)
+    }
     const prepared = prepareProjectUpdate(request, body, existing)
 
     if (existing) {

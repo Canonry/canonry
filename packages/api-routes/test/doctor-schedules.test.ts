@@ -1,16 +1,41 @@
+import { eq, inArray } from 'drizzle-orm'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
+import type { CalendarRecurrence } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { projects, schedules, type DatabaseClient } from '@canonry/canonry-db'
-import { apiRoutes } from '../src/index.js'
+import { integrationSchedules, projects, schedules, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import type { BingConnectionStore } from '../src/bing.js'
+import { apiRoutes, type GoogleConnectionStore } from '../src/index.js'
 
 const STORED_AT = '2026-03-01T00:00:00.000Z'
+/** Each row was edited after it was created, so a printed version names this one. */
+const EDITED_AT = '2026-03-08T09:30:00.000Z'
 const matchStep = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
 const formatStep = 'Separate its five fields with single spaces, and write each as `*`, a number, a range (`1-5`) or a list (`1,15`), with a step only after `*` or a range (`*/15`), on dates that exist.'
 const timezoneStep = 'Use an IANA timezone name, such as `UTC` or `America/New_York`.'
 
 let db: DatabaseClient
 let app: FastifyInstance
+/** The integrations connected for `example.test`. */
+let connected: Set<'gsc' | 'ga4' | 'bing'>
+
+const googleConnectionStore: GoogleConnectionStore = {
+  listConnections: () => [],
+  getConnection: (domain, connectionType) => (domain === 'example.test' && connectionType !== 'gbp' && connected.has(connectionType)
+    ? { domain, connectionType, propertyId: 'sc-domain:example.test', createdAt: STORED_AT, updatedAt: STORED_AT }
+    : undefined),
+  upsertConnection: connection => connection,
+  updateConnection: () => undefined,
+  deleteConnection: () => false,
+}
+const bingConnectionStore: BingConnectionStore = {
+  getConnection: domain => (domain === 'example.test' && connected.has('bing')
+    ? { domain, apiKey: 'test-bing-key', siteUrl: 'https://example.test/', createdAt: STORED_AT, updatedAt: STORED_AT }
+    : undefined),
+  upsertConnection: connection => connection,
+  updateConnection: () => undefined,
+  deleteConnection: () => false,
+}
 
 beforeEach(async () => {
   db = createTestDatabase()
@@ -20,8 +45,9 @@ beforeEach(async () => {
       country: 'US', language: 'en', createdAt: STORED_AT, updatedAt: STORED_AT,
     }).run()
   }
+  connected = new Set()
   app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true })
+  app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore, bingConnectionStore })
   await app.ready()
 })
 
@@ -31,29 +57,47 @@ afterEach(async () => {
 })
 
 /** A schedule row as an older version saved it, before the writers refused crons the scheduler cannot run. */
-function stored(projectId: string, kind: string, cronExpr: string, timezone: string, extra: { enabled?: boolean; recurrence?: { everyDays: number; startDate: string; time: string } } = {}) {
+function stored(projectId: string, kind: string, cronExpr: string, timezone: string, extra: { enabled?: boolean; recurrence?: CalendarRecurrence | null; sourceId?: string } = {}) {
   db.insert(schedules).values({
-    id: `${projectId}-${kind}`, projectId, kind, cronExpr, timezone, recurrence: extra.recurrence ?? null,
-    enabled: extra.enabled ?? true, enabledAt: STORED_AT, providers: [], createdAt: STORED_AT, updatedAt: STORED_AT,
+    id: `${projectId}-${kind}`, projectId, kind, cronExpr, timezone, recurrence: extra.recurrence ?? null, sourceId: extra.sourceId ?? null,
+    enabled: extra.enabled ?? true, enabledAt: STORED_AT, providers: [], createdAt: STORED_AT, updatedAt: EDITED_AT,
   }).run()
 }
 
-async function grade(project: string) {
-  const response = await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/doctor?check=schedules.cron.runnable` })
-  expect(response.statusCode, response.body).toBe(200)
-  const [check] = response.json<{ checks: Array<Record<string, unknown>> }>().checks
-  return check
+/** A connected source that pulls Cloudflare's Queue, as its connect stores it, with its last sync. */
+function connectQueue(id: string, lastSyncedAt: string, backlog = 0) {
+  db.insert(trafficSources).values({
+    id, projectId: 'example', sourceType: 'cloudflare', displayName: 'Example Queue', status: 'connected', lastSyncedAt,
+    queueBacklogCount: backlog, queueBacklogObservedAt: lastSyncedAt, createdAt: STORED_AT, updatedAt: STORED_AT,
+    configJson: {
+      schemaVersion: 1, deliveryMode: 'queue-pull', workerVersion: '2026-11-01', expectedBotListVersion: '2026-11-01', zoneId: null,
+      forwardPageViews: false, accountId: 'account', queueId: 'queue', queueName: 'canonry', retentionSeconds: 86_400,
+    },
+  }).run()
 }
+
+type Check = { id: string; status: string; code: string } & Record<string, unknown>
+
+async function read(project: string, ids: readonly string[]): Promise<Record<string, Check>> {
+  const response = await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/doctor?check=${ids.join(',')}` })
+  expect(response.statusCode, response.body).toBe(200)
+  return Object.fromEntries(response.json<{ checks: Check[] }>().checks.map(check => [check.id, check]))
+}
+const grade = async (project: string) => (await read(project, ['schedules.cron.runnable']))['schedules.cron.runnable']
+const TRAFFIC = 'traffic.source.sync-schedule'
+const REFRESH = 'data-refresh.schedule'
 
 async function putSchedule(payload: Record<string, unknown>) {
   const response = await app.inject({ method: 'PUT', url: '/api/v1/projects/example/schedule', payload })
   expect(response.statusCode, response.body).toBeLessThan(300)
 }
 
+/** `schedule remove` as the check prints it: with the version the row had then. */
+const removeSchedule = (kind: string) => app.inject({ method: 'DELETE', url: `/api/v1/projects/example/schedule?kind=${kind}&expectedUpdatedAt=${encodeURIComponent(EDITED_AT)}` })
+
 it('warns about each stored schedule the scheduler cannot run until its named fix is applied', async () => {
   stored('example', 'answer-visibility', '0 0 1-7 * 1#5', 'UTC')
   stored('example', 'gbp-sync', '5/15 * * * *', 'UTC')
-  stored('example', 'backlinks-sync', '0 3 * * *', 'Mars/Olympus_Mons')
   stored('example', 'data-refresh', '30 12 * * *', 'UTC')
   // Graded elsewhere or not due to run: the SEO refresh check grades its own
   // cron, a paused schedule never runs, and a calendar row has no cron.
@@ -61,11 +105,15 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
   stored('example', 'site-audit', '0 6 31 2 *', 'UTC', { enabled: false })
   stored('example', 'ads-sync', '', 'UTC', { recurrence: { everyDays: 7, startDate: '2026-03-02', time: '06:00' } })
 
+  // In zones the scheduler knows, each can be paused, so nothing offers a remove or names a zone.
+  expect((await grade('example'))!.remediation).toBe("Each schedule's reason is in details, which the doctor prints with `--format json`. Set each again with `canonry schedule set example --kind <kind> --cron <expr>`, or pause each with `canonry schedule disable example --kind <kind>`.")
+  stored('example', 'backlinks-sync', '0 3 * * *', 'Mars/Olympus_Mons')
+
   expect(await grade('example')).toMatchObject({
     status: 'warn',
     code: 'schedules.cron.unrunnable',
     summary: 'The scheduler cannot run 3 enabled schedules, so they never start: answer-visibility, backlinks-sync, gbp-sync.',
-    remediation: "Each schedule's reason is in details. Set each again with `canonry schedule set example --kind <kind> --cron <expr> --timezone <tz>`, or pause it with `canonry schedule disable example --kind <kind>`.",
+    remediation: "Each schedule's reason and updatedAt are in details, which the doctor prints with `--format json`. Set each again with `canonry schedule set example --kind <kind> --cron <expr> --timezone <tz>`, or pause each with `canonry schedule disable example --kind <kind>`; one in an unknown timezone can be paused only once it is set again with a zone, or removed with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`.",
     details: {
       checked: 4,
       schedules: [
@@ -84,31 +132,238 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
   // The two fixes it names, as the CLI sends them: `schedule set` with a cron
   // the scheduler runs, and `schedule disable`, which resends the stored cron.
   await putSchedule({ kind: 'answer-visibility', cron: '0 0 1-7 * 1', timezone: 'UTC' })
-  await putSchedule({ kind: 'gbp-sync', cron: '5/15 * * * *', timezone: 'UTC', enabled: false, expectedUpdatedAt: STORED_AT })
+  await putSchedule({ kind: 'gbp-sync', cron: '5/15 * * * *', timezone: 'UTC', enabled: false, expectedUpdatedAt: EDITED_AT })
+  // Pausing resends the stored zone, which the route refuses when the scheduler
+  // does not know it, so with only such rows left the check offers no pause.
+  stored('example', 'doctor', '0 4 * * *', 'Not/AZone')
+  const zones = await grade('example')
+  expect(zones).toMatchObject({ status: 'warn', summary: 'The scheduler cannot run 2 enabled schedules, so they never start: backlinks-sync, doctor.' })
+  expect(zones!.remediation).toContain('or remove each with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`.')
+  expect(zones!.remediation).not.toContain('schedule disable')
+  const pause = await app.inject({ method: 'PUT', url: '/api/v1/projects/example/schedule', payload: { kind: 'doctor', cron: '0 4 * * *', timezone: 'Not/AZone', enabled: false, expectedUpdatedAt: EDITED_AT } })
+  expect(pause.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: 'Invalid timezone: Not/AZone' } })
+  expect((await removeSchedule('doctor')).statusCode).toBe(204)
   expect(await grade('example')).toMatchObject({
     status: 'warn',
     code: 'schedules.cron.unrunnable',
     summary: 'The scheduler cannot run the backlinks-sync schedule (cron `0 3 * * *` in Mars/Olympus_Mons), so it never starts.',
-    remediation: `The scheduler does not know the timezone \`Mars/Olympus_Mons\` of cron \`0 3 * * *\`. ${timezoneStep} Then set it again with \`canonry schedule set example --kind backlinks-sync --cron <expr> --timezone <tz>\`, or pause it with \`canonry schedule disable example --kind backlinks-sync\`.`,
-    details: { checked: 3, schedules: [{ kind: 'backlinks-sync', reason: 'timezone-unknown' }] },
+    remediation: `The scheduler does not know the timezone \`Mars/Olympus_Mons\` of cron \`0 3 * * *\`. ${timezoneStep} Then set it again with \`canonry schedule set example --kind backlinks-sync --cron <expr> --timezone <tz>\`, or remove it with \`canonry schedule remove example --kind backlinks-sync --expected-updated-at ${EDITED_AT}\`.`,
+    details: { checked: 3, schedules: [{ kind: 'backlinks-sync', reason: 'timezone-unknown', updatedAt: EDITED_AT }] },
     alert: { line: 'The scheduler cannot run the backlinks-sync schedule, so it never starts.', next: 'Set it again with `canonry schedule set example --kind backlinks-sync --cron <expr> --timezone <tz>`.' },
   })
 
   await putSchedule({ kind: 'backlinks-sync', cron: '0 3 * * *', timezone: 'UTC' })
+  // The remove printed above, run late from an old alert, keeps the repaired row.
+  const late = await removeSchedule('backlinks-sync')
+  expect(late.statusCode).toBe(409)
+  expect(late.json()).toMatchObject({ error: { code: 'SCHEDULE_VERSION_CONFLICT' } })
   expect(await grade('example')).toEqual(expect.objectContaining({
     status: 'ok',
     code: 'schedules.cron.ok',
-    summary: 'All 3 enabled cron schedules can run.',
-    details: { checked: 3 },
+    // The SEO check still grades the seo-sync row stored at the start, so the pass names it.
+    summary: 'All 3 enabled cron schedules checked here can run. The seo-sync schedule has its own check, seo.data.recent-refresh.',
+    details: { checked: 3, gradedElsewhere: [{ kind: 'seo-sync', check: 'seo.data.recent-refresh' }] },
   }))
 })
 
 it('skips a project with no enabled cron schedule to grade', async () => {
   stored('quiet', 'answer-visibility', '0 0 1-7 * 1#5', 'UTC', { enabled: false })
+  expect(await grade('quiet')).toMatchObject({ status: 'skipped', code: 'schedules.cron.none', summary: 'No enabled cron schedule to check.' })
+  // The SEO check grades an enabled seo-sync row.
   stored('quiet', 'seo-sync', '5/15 * * * *', 'UTC')
-  expect(await grade('quiet')).toMatchObject({ status: 'skipped', code: 'schedules.cron.none' })
+  expect(await grade('quiet')).toMatchObject({
+    status: 'skipped',
+    code: 'schedules.cron.none',
+    summary: 'No enabled cron schedule to check here. The seo-sync schedule has its own check, seo.data.recent-refresh.',
+  })
   // Control: the same project with one enabled cron is graded.
   const created = await app.inject({ method: 'PUT', url: '/api/v1/projects/quiet/schedule', payload: { kind: 'bing-sync', cron: '0 */6 * * *' } })
   expect(created.statusCode, created.body).toBe(201)
-  expect(await grade('quiet')).toMatchObject({ status: 'ok', code: 'schedules.cron.ok', summary: 'The enabled cron schedule can run.' })
+  expect(await grade('quiet')).toMatchObject({
+    status: 'ok',
+    code: 'schedules.cron.ok',
+    summary: 'The enabled cron schedule checked here can run. The seo-sync schedule has its own check, seo.data.recent-refresh.',
+  })
+})
+
+it('reports an unrunnable sync schedule once, by its own check while something needs it', async () => {
+  const codes = async () => {
+    const checks = await read('example', ['schedules.cron.runnable', TRAFFIC, REFRESH])
+    const cron = checks['schedules.cron.runnable']!.details as { schedules?: Array<{ kind: string }> } | undefined
+    return { cron: cron?.schedules?.map(row => row.kind) ?? [], traffic: checks[TRAFFIC]!.code, refresh: checks[REFRESH]!.code }
+  }
+  stored('example', 'traffic-sync', '5/15 * * * *', 'UTC', { sourceId: 'queue' })
+  stored('example', 'data-refresh', '0 0 1-7 * 1#5', 'UTC')
+  // Nothing is connected for either to sync, so only the general check reports them.
+  expect(await codes()).toEqual({ cron: ['data-refresh', 'traffic-sync'], traffic: 'traffic.sync-schedule.no-source', refresh: 'data-refresh.schedule.not-connected' })
+
+  connectQueue('queue', STORED_AT)
+  connected.add('gsc')
+  expect(await codes()).toEqual({ cron: [], traffic: 'traffic.sync-schedule.invalid', refresh: 'data-refresh.schedule.invalid' })
+  expect((await grade('example'))?.summary).toBe('No enabled cron schedule to check here. The data-refresh and traffic-sync schedules have their own checks: data-refresh.schedule and traffic.source.sync-schedule.')
+
+  // Search Console leaves the combined refresh for its own schedule, so nothing needs the combined one. Neither can run.
+  await putSchedule({ kind: 'gsc-sync', cron: '0 6 * * *' })
+  db.update(integrationSchedules).set({ cronExpr: '5/15 * * * *' }).run()
+  expect(await codes()).toEqual({ cron: ['data-refresh', 'gsc-sync'], traffic: 'traffic.sync-schedule.invalid', refresh: 'data-refresh.schedule.own-schedules' })
+})
+
+it('fails a traffic source nothing syncs again, in place of the checks its data trips later', async () => {
+  // As its connect and one pull left it four hours ago, with 5,000 messages still waiting.
+  const lastSyncedAt = new Date(Date.now() - 4 * 60 * 60_000).toISOString()
+  connectQueue('queue', lastSyncedAt, 5_000)
+  const later = { 'traffic.source.sync-lag': 'traffic.sync-lag.behind', 'traffic.source.recent-data': 'traffic.recent-data.stale', 'traffic.source.queue-backlog': 'traffic.queue-backlog.remaining' }
+  const command = 'canonry schedule set example --kind traffic-sync --source queue --cron "*/30 * * * *"'
+  const unscheduled = await read('example', [TRAFFIC, ...Object.keys(later)])
+  expect(unscheduled[TRAFFIC]).toMatchObject({
+    status: 'fail',
+    code: 'traffic.sync-schedule.missing',
+    summary: `No schedule syncs the traffic source "Example Queue", so its traffic stops at its last sync (${lastSyncedAt}).`,
+    remediation: `Add one: \`${command}\`.`,
+    alert: {
+      label: 'Traffic sync not scheduled',
+      line: 'No schedule syncs "Example Queue", so its traffic stops at its last sync.',
+      next: `Add one with \`${command}\`.`,
+    },
+  })
+  // Their own fixes shorten a schedule that does not exist yet.
+  for (const [id, supersededCode] of Object.entries(later)) {
+    expect(unscheduled[id]).toMatchObject({ status: 'skipped', code: `${id}.superseded`, details: { supersededBy: [TRAFFIC], supersededCode } })
+  }
+  // Traffic already lost stays reported beside it: no schedule brings that back.
+  db.update(trafficSources).set({ skippedThroughAt: STORED_AT }).run()
+  expect(await read('example', [TRAFFIC, 'traffic.source.sync-lag'])).toMatchObject({
+    [TRAFFIC]: { status: 'fail' }, 'traffic.source.sync-lag': { status: 'fail', code: 'traffic.sync-lag.unrecovered-skip' },
+  })
+  db.update(trafficSources).set({ skippedThroughAt: null }).run()
+
+  await putSchedule({ kind: 'traffic-sync', cron: '*/30 * * * *', sourceId: 'queue' })
+  const scheduled = await read('example', [TRAFFIC, ...Object.keys(later)])
+  expect(scheduled[TRAFFIC]).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok', summary: 'The traffic-sync schedule syncs "Example Queue" (*/30 * * * *, UTC).' })
+  for (const [id, code] of Object.entries(later)) expect(scheduled[id]).toMatchObject({ status: 'warn', code })
+
+  // Turning it off is somebody's choice: shown without an alert, while the data checks go on as they did.
+  await putSchedule({ kind: 'traffic-sync', cron: '*/30 * * * *', sourceId: 'queue', enabled: false })
+  const paused = await read('example', [TRAFFIC, ...Object.keys(later)])
+  expect(paused[TRAFFIC]).toMatchObject({
+    status: 'skipped',
+    code: 'traffic.sync-schedule.disabled',
+    summary: `The traffic-sync schedule for "Example Queue" is turned off, so its traffic stops at its last sync (${lastSyncedAt}).`,
+  })
+  for (const [id, code] of Object.entries(later)) expect(paused[id]).toMatchObject({ status: 'warn', code })
+})
+
+it('keeps a stored traffic timing in the fix only when the schedule route saves it again', async () => {
+  connectQueue('queue', STORED_AT)
+  const everyOtherDay = { everyDays: 2, startDate: '2026-11-01', time: '09:00' }
+  const connectCadence = '--cron "*/30 * * * *"'
+  for (const { cron = '', timezone = 'UTC', recurrence = null, runs, resaves, timing } of [
+    { cron: '*/15 * * * *', timezone: 'America/New_York', runs: true, resaves: true, timing: "--cron '*/15 * * * *' --timezone=America/New_York" },
+    // Hours that wrap past midnight, which the next-run parser refuses, in a zone the CLI would read as a flag without the `=`.
+    { cron: '*/30 22-6 * * *', timezone: '-03:00', runs: true, resaves: true, timing: "--cron '*/30 22-6 * * *' --timezone=-03:00" },
+    { recurrence: everyOtherDay, runs: true, resaves: true, timing: '--every-days 2 --start-date 2026-11-01 --at 09:00' },
+    { recurrence: everyOtherDay, timezone: 'America/New_York', runs: true, resaves: true, timing: '--every-days 2 --start-date 2026-11-01 --at 09:00 --timezone=America/New_York' },
+    // The scheduler runs a day name, but the route refuses it.
+    { cron: '0 0 * * MON', runs: true, resaves: false, timing: connectCadence },
+    // An older route stored text the scheduler cannot read. No command repeats it.
+    { cron: '0$(id) * * * *', runs: false, resaves: false, timing: connectCadence },
+    // The CLI resends the stored zone unless the command names one.
+    { cron: '*/15 * * * *', timezone: 'Mars/Olympus_Mons', runs: false, resaves: false, timing: `${connectCadence} --timezone=UTC` },
+    { recurrence: everyOtherDay, timezone: 'Mars/Olympus_Mons', runs: false, resaves: false, timing: `${connectCadence} --timezone=UTC` },
+  ]) {
+    const label = `${cron || 'calendar'} in ${timezone}`
+    const set = `canonry schedule set example --kind traffic-sync --source queue ${timing}`
+    db.delete(schedules).run()
+    stored('example', 'traffic-sync', cron, timezone, { recurrence, sourceId: 'archived' })
+    expect((await read('example', [TRAFFIC]))[TRAFFIC], label).toMatchObject({
+      status: 'fail',
+      code: 'traffic.sync-schedule.other-source',
+      summary: `No schedule syncs the traffic source "Example Queue", so its traffic stops at its last sync (${STORED_AT}). The traffic-sync schedule is set to source archived instead.`,
+      remediation: `Point it at this source: \`${set}\`.`,
+    })
+
+    db.update(schedules).set({ sourceId: 'queue' }).run()
+    expect((await read('example', [TRAFFIC]))[TRAFFIC]?.code, label).toBe(runs ? 'traffic.sync-schedule.ok' : 'traffic.sync-schedule.invalid')
+
+    db.update(schedules).set({ enabled: false }).run()
+    expect((await read('example', [TRAFFIC]))[TRAFFIC], label).toMatchObject({
+      status: 'skipped',
+      code: 'traffic.sync-schedule.disabled',
+      remediation: resaves
+        ? 'To turn it back on: `canonry schedule enable example --kind traffic-sync`.'
+        : `To turn it back on, give it a new timing, because its stored one cannot be saved again: \`${set}\`.`,
+    })
+  }
+})
+
+it('warns about each connected integration only the combined refresh keeps current, until it can run', async () => {
+  const refresh = async () => (await read('example', [REFRESH]))[REFRESH]
+  const daily = 'canonry schedule set example --kind data-refresh --preset daily'
+  const storeless = Fastify()
+  storeless.register(apiRoutes, { db, skipAuth: true })
+  const unstored = await storeless.inject({ method: 'GET', url: `/api/v1/projects/example/doctor?check=${REFRESH}` })
+  await storeless.close()
+  expect(unstored.json<{ checks: Check[] }>().checks).toMatchObject([{ status: 'skipped', code: 'data-refresh.schedule.store-unavailable' }])
+  // A row of another kind whose calendar no longer parses must not break this check.
+  stored('example', 'site-audit', '', 'UTC')
+  db.$client.exec(`UPDATE schedules SET recurrence = '{' WHERE kind = 'site-audit'`)
+  expect(await refresh()).toMatchObject({ status: 'skipped', code: 'data-refresh.schedule.not-connected' })
+  connected.add('gsc')
+  expect(await refresh()).toMatchObject({
+    status: 'warn',
+    code: 'data-refresh.schedule.missing',
+    summary: 'No data-refresh schedule exists, so Search Console data stops at its last sync.',
+    remediation: `Add one: \`${daily}\`.`,
+    alert: { label: 'Data refresh not scheduled', line: 'No schedule refreshes Search Console, so its data stops at the last sync.', next: `Add one with \`${daily}\`.` },
+  })
+
+  // A job with its own schedule leaves the combined refresh. Bing has two jobs, and this gives one of them a schedule.
+  connected.add('ga4').add('bing')
+  for (const kind of ['ga-sync', 'bing-sync']) await putSchedule({ kind, preset: 'daily' })
+  expect(await refresh()).toMatchObject({
+    code: 'data-refresh.schedule.missing',
+    alert: { line: 'No schedule refreshes Search Console and Bing index coverage, so their data stops at the last sync.' },
+    details: { connected: ['gsc', 'ga4', 'bing'], jobs: ['gsc-sync', 'bing-inspect-sitemap'] },
+  })
+  for (const kind of ['gsc-sync', 'bing-inspect-sitemap']) await putSchedule({ kind, preset: 'daily' })
+  expect(await refresh()).toMatchObject({
+    status: 'skipped',
+    code: 'data-refresh.schedule.own-schedules',
+    summary: 'Search Console, GA4 and Bing have their own schedules, so they need no data-refresh schedule.',
+  })
+
+  // Pausing its own schedule turns a job off, or returns it to the combined refresh once there is one.
+  await putSchedule({ kind: 'ga-sync', preset: 'daily', enabled: false })
+  expect(await refresh()).toMatchObject({
+    status: 'skipped',
+    code: 'data-refresh.schedule.own-schedules',
+    summary: 'Search Console, GA4 and Bing have their own schedules, so they need no data-refresh schedule. Turned off: ga-sync.',
+    remediation: 'To turn it back on: `canonry schedule enable example --kind ga-sync`.',
+  })
+  // A combined refresh would restart that job, so the fix gives each job that has no schedule its own.
+  db.delete(integrationSchedules).where(inArray(integrationSchedules.kind, ['gsc-sync', 'bing-sync'])).run()
+  expect(await refresh()).toMatchObject({
+    status: 'warn',
+    code: 'data-refresh.schedule.missing',
+    summary: 'No data-refresh schedule exists, so Search Console and Bing search data stops at its last sync.',
+    remediation: 'Add one each: `canonry schedule set example --kind gsc-sync --preset daily` and `canonry schedule set example --kind bing-sync --preset daily`.',
+  })
+  for (const kind of ['gsc-sync', 'bing-sync']) await putSchedule({ kind, preset: 'daily' })
+  await putSchedule({ kind: 'data-refresh', preset: 'daily' })
+  expect(await refresh()).toMatchObject({ status: 'ok', code: 'data-refresh.schedule.ok', summary: 'The data-refresh schedule refreshes GA4 (0 6 * * *, UTC).' })
+  await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
+  expect(await refresh()).toMatchObject({ status: 'skipped', code: 'data-refresh.schedule.disabled', remediation: 'To turn it back on: `canonry schedule enable example --kind data-refresh`.' })
+  // As an older version could have stored it.
+  const store = (row: Partial<typeof schedules.$inferInsert>) => db.update(schedules).set({ enabled: true, ...row }).where(eq(schedules.kind, 'data-refresh')).run()
+  store({ timezone: 'Mars/Olympus_Mons' })
+  expect(await refresh()).toMatchObject({ status: 'warn', code: 'data-refresh.schedule.invalid', remediation: `Set a timing that runs: \`${daily} --timezone=UTC\`.` })
+  // `schedule set` keeps a paused refresh schedule paused, so this takes both commands.
+  store({ enabled: false })
+  expect(await refresh()).toMatchObject({
+    status: 'skipped',
+    code: 'data-refresh.schedule.disabled',
+    remediation: `To turn it back on, first give it a new timing, because its stored one cannot be saved again: \`${daily} --timezone=UTC\`. Then: \`canonry schedule enable example --kind data-refresh\`.`,
+  })
+  store({ cronExpr: '', preset: null, timezone: 'UTC', recurrence: { everyDays: 1, startDate: '2026-11-01', time: '06:00' } })
+  expect(await refresh()).toMatchObject({ status: 'ok', summary: 'The data-refresh schedule refreshes GA4 (every day at 06:00, UTC).' })
 })

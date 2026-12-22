@@ -7,7 +7,8 @@ import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 const mockGetSchedule = vi.fn()
 const mockPutSchedule = vi.fn()
 const mockPreviewSchedule = vi.fn()
-mockApiClient(() => ({ getSchedule: mockGetSchedule, putSchedule: mockPutSchedule, previewSchedule: mockPreviewSchedule }))
+const mockDeleteSchedule = vi.fn()
+mockApiClient(() => ({ getSchedule: mockGetSchedule, putSchedule: mockPutSchedule, previewSchedule: mockPreviewSchedule, deleteSchedule: mockDeleteSchedule }))
 
 const { disableSchedule, enableSchedule, setSchedule } = await import('../src/commands/schedule.js')
 
@@ -93,5 +94,10 @@ describe('schedule command recurrence payloads', () => {
     }
     expect(mockPutSchedule.mock.calls[1]![1]).toMatchObject({ enabled: true })
     expect(mockPutSchedule.mock.calls[2]![1]).toMatchObject({ enabled: false })
+
+    // The doctor prints a remove with the row's version. Dropping it here would
+    // let one run late, from an old alert, delete a schedule repaired since.
+    await dispatchRegisteredCommand(['schedule', 'remove', 'project', '--kind', 'traffic-sync', '--expected-updated-at', schedule.updatedAt], 'json', SCHEDULE_CLI_COMMANDS)
+    expect(mockDeleteSchedule).toHaveBeenCalledExactlyOnceWith('project', 'traffic-sync', schedule.updatedAt)
   })
 })
