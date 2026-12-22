@@ -807,13 +807,16 @@ describe('operator CLI installation changes', () => {
     const recurrence = { everyDays: 2, startDate: '2026-11-01', time: '09:00' }
     const timers = 'schedules.cron.runnable'
     // Here setting a schedule again and stopping it are two choices, so each runs on the row as it was stored.
-    // Nothing is connected for the traffic-sync row to pull, and the route refuses to set or pause it.
+    // Nothing is connected for the traffic-sync row to pull, and the route refuses to set or pause it. Nor does it pause an empty cron.
+    // The doctor row's cron never runs in UTC either, so its fix needs a new timing and a new zone.
     const choices: Array<{ stored: Row; set?: Omit<Row, 'kind'>; stopped: Omit<Row, 'kind'> | null }> = [
       { stored: { kind: 'answer-visibility', cronExpr: '5/15 * * * *', providers: ['gemini'] }, set: { preset: 'weekly', enabled: true, providers: ['gemini'] }, stopped: { cronExpr: '5/15 * * * *', enabled: false } },
       { stored: { kind: 'backlinks-sync', cronExpr: '0 3 * * *', timezone: 'Not/AZone' }, set: { cronExpr: '0 3 * * *', timezone: 'UTC' }, stopped: null },
       { stored: { kind: 'site-audit', recurrence, timezone: 'Not/AZone' }, set: { recurrence, timezone: 'UTC' }, stopped: null },
       { stored: { kind: 'gsc-sync', recurrence: { ...recurrence, weekday: 1 } as CalendarRecurrence }, set: { preset: 'daily', recurrence: null, enabled: true }, stopped: null },
       { stored: { kind: 'traffic-sync', cronExpr: '5/15 * * * *', sourceId: 'gone' }, stopped: null },
+      { stored: { kind: 'doctor', cronExpr: '0 0 1-7 * 1#5', timezone: 'Not/AZone' }, set: { preset: 'daily', timezone: 'UTC', enabled: true }, stopped: null },
+      { stored: { kind: 'bing-sync', cronExpr: '' }, set: { preset: 'daily', enabled: true }, stopped: null },
     ]
     for (const { stored, set, stopped } of choices) {
       store([stored])
@@ -828,6 +831,12 @@ describe('operator CLI installation changes', () => {
         expect((await grade(timers)).code, printed[index]!.join(' ')).toBe(after?.enabled === false || !after ? 'schedules.cron.none' : 'schedules.cron.ok')
         expect(rows(), printed[index]!.join(' ')).toEqual(after ? [expect.objectContaining({ kind: stored.kind, ...after })] : [])
       }
+      // Run late, from an old alert, setting it again turns nothing back on: the schedule is paused or gone by now.
+      if (!set) continue
+      const left = rows()
+      const late = await invokeCli([...printed[0]!, '--format', 'json'])
+      expect([late.exitCode, JSON.parse(late.stderr)], stored.kind).toEqual([1, { error: expect.objectContaining({ code: 'SCHEDULE_VERSION_CONFLICT' }) }])
+      expect(rows(), stored.kind).toEqual(left)
     }
     // For several, the alert names the doctor command that prints every fix.
     store(choices.map(choice => choice.stored))
@@ -854,6 +863,9 @@ describe('operator CLI installation changes', () => {
       { check: refresh, stored: [{ kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'Not/AZone', enabled: false }], finding: 'disabled', after: [{ kind: 'data-refresh', preset: 'daily', timezone: 'UTC', enabled: true }] },
       // Somebody turned Business Profile off, so GA4 gets a schedule of its own and that one stays off.
       { check: refresh, stored: [{ kind: 'gbp-sync', cronExpr: '0 6 * * *', enabled: false }], finding: 'missing', cleared: 'skipped', after: [{ kind: 'ga-sync', preset: 'daily', enabled: true }, { kind: 'gbp-sync', cronExpr: '0 6 * * *', enabled: false }] },
+      // The same with a combined refresh that never runs: repairing it would start Business Profile again, so it goes.
+      { check: refresh, stored: [{ kind: 'gbp-sync', cronExpr: '0 6 * * *', enabled: false }, { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'Not/AZone' }], finding: 'invalid', cleared: 'skipped', after: [{ kind: 'ga-sync', preset: 'daily', enabled: true }, { kind: 'gbp-sync', cronExpr: '0 6 * * *', enabled: false }] },
+      { check: refresh, stored: [{ kind: 'data-refresh', cronExpr: '5/15 * * * *', timezone: 'Not/AZone' }], finding: 'invalid', after: [{ kind: 'data-refresh', preset: 'daily', timezone: 'UTC', enabled: true }] },
       { check: refresh, stored: [{ kind: 'ga-sync', cronExpr: '5/15 * * * *', timezone: 'Not/AZone', enabled: false }], finding: 'own-schedules', cleared: 'skipped', after: [{ kind: 'ga-sync', preset: 'daily', timezone: 'UTC', enabled: true }] },
     ]
     for (const { check, stored, finding, cleared = 'ok', after } of cases) {

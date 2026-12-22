@@ -177,14 +177,17 @@ function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: S
   return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_CRON}"${unknownZoneFlag(schedule)}`
 }
 
-/** One finding: the same commands, once in the fix and once in the alert. */
+/** Chat receivers cut a long field, and half a command is worse than none. Three fit even with the longest project name. */
+const MAX_ALERT_COMMANDS = 3
+
+/** One finding: the same commands, once in the fix and once in the alert. When there are too many for that, the alert names `doctor`, the command that prints them. */
 function finding(
   status: CheckOutput['status'],
   code: string,
-  text: { summary: string; label: string; line: string; fix: string; commands: readonly string[] },
+  text: { summary: string; label: string; line: string; fix: string; commands: readonly string[]; doctor?: string },
   details: Record<string, unknown>,
 ): CheckOutput {
-  const { summary, label, line, fix } = text
+  const { summary, label, line, fix, doctor } = text
   const commands = quoted(text.commands)
   return {
     status,
@@ -192,7 +195,7 @@ function finding(
     summary,
     remediation: `${fix}: ${commands}.`,
     details,
-    alert: { label, line, next: `${fix} with ${commands}.` },
+    alert: { label, line, next: doctor && text.commands.length > MAX_ALERT_COMMANDS ? `Run \`${doctor}\` for the ${text.commands.length} commands that fix it.` : `${fix} with ${commands}.` },
   }
 }
 
@@ -317,7 +320,7 @@ const trafficSyncScheduleCheck: CheckDefinition = {
           label: 'Traffic sync never runs',
           line: `The schedule that syncs "${name}" has a timing the scheduler cannot run, so ${stops(source)}.`,
           fix: 'Set a timing that runs',
-          commands: [command],
+          commands: [`${command} --expected-updated-at ${shellQuote(schedule!.updatedAt)}`],
         }, details)
       case 'ok':
         return {
@@ -359,13 +362,23 @@ const REFRESHED_INTEGRATIONS = [
  * Whether only the combined refresh keeps a job's data current. A job whose
  * own schedule is on leaves it, whether or not the scheduler can run that
  * schedule (`refresh-queue.ts`), and `schedules.cron.runnable` reports one it
- * cannot. One whose own schedule is off goes back to the combined refresh.
- * With none stored to go back to, somebody turned that job off, so it is not
- * asked about.
+ * cannot. One whose own schedule is off is back in a combined refresh that
+ * runs. While none runs, somebody turned that job off, so nothing asks about it.
  */
-function reliesOnCombinedRefresh(combinedStored: boolean, ownStored: boolean, ownOn: boolean): boolean {
+function reliesOnCombinedRefresh(combinedRuns: boolean, ownStored: boolean, ownOn: boolean): boolean {
   if (!ownStored) return true
-  return combinedStored && !ownOn
+  return combinedRuns && !ownOn
+}
+
+/**
+ * How to refresh the jobs that have no schedule. A combined refresh also runs
+ * each job whose own schedule is off, so while any is, no fix sets one or turns
+ * it on: each job gets a schedule of its own, and a combined one that is on but
+ * cannot run is removed, so that nobody repairs it later.
+ */
+function refreshFix(anyOff: boolean, combinedOn: boolean): 'combined' | 'own' | 'own-and-remove' {
+  if (!anyOff) return 'combined'
+  return combinedOn ? 'own-and-remove' : 'own'
 }
 
 /** Each integration by its connection rule (`integration-sync.ts`), with the jobs that rely on the combined refresh and the ones turned off. */
@@ -379,20 +392,21 @@ function refreshedIntegrations(ctx: DoctorContext, project: ProjectInfo) {
     })
     .from(allSchedules).where(eq(allSchedules.projectId, project.id)).all()
     .map(row => [row.kind, { ...row, recurrence: parseJsonColumn<unknown>(row.recurrence, row.recurrence), on: isScheduleEnabled(row) }]))
-  const combinedStored = stored.has(SchedulableRunKinds['data-refresh'])
+  const combined = stored.get(SchedulableRunKinds['data-refresh'])
+  const combinedRuns = combined !== undefined && combined.on && everRuns(combined)
   return {
     integrations: REFRESHED_INTEGRATIONS.map(({ key, label, jobs, connection }) => ({
       key,
       label,
       state: connection(ctx, project).state,
       jobs,
-      combined: jobs.filter(job => reliesOnCombinedRefresh(combinedStored, stored.has(job.kind), stored.get(job.kind)?.on === true)),
+      combined: jobs.filter(job => reliesOnCombinedRefresh(combinedRuns, stored.has(job.kind), stored.get(job.kind)?.on === true)),
       off: jobs.flatMap((job) => {
         const own = stored.get(job.kind)
         return own && !own.on ? [own] : []
       }),
     })),
-    /** Whether any refresh job is turned off, connected or not. A new combined refresh would run it again. */
+    /** Whether any refresh job is turned off, connected or not. A combined refresh would run it again. */
     anyOff: refreshKinds.some(kind => stored.get(kind)?.on === false),
   }
 }
@@ -442,25 +456,41 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       jobs: relying,
       schedule: scheduleDetails(schedule),
     }
-    const setDaily = `canonry schedule set ${shellQuote(project.name)} --kind data-refresh --preset daily${unknownZoneFlag(schedule)}`
+    const name = shellQuote(project.name)
+    const doctor = `canonry doctor --project ${name} --check data-refresh.schedule`
+    // A stored row's command names its version, for the same reason as in `schedules.cron.runnable`.
+    const version = schedule ? ` --expected-updated-at ${shellQuote(schedule.updatedAt)}` : ''
+    const own = relying.map(kind => `canonry schedule set ${name} --kind ${kind} --preset daily`)
+    const fix = refreshFix(anyOff, schedule?.enabled === true)
+    const commands = {
+      combined: [`canonry schedule set ${name} --kind data-refresh --preset daily${unknownZoneFlag(schedule)}${version}`],
+      own,
+      'own-and-remove': [...own, `canonry schedule remove ${name} --kind data-refresh${version}`],
+    }[fix]
     switch (scheduleState(schedule !== undefined, true, schedule?.enabled === true, schedule !== undefined && everRuns(schedule))) {
       case 'missing':
         return finding(CheckStatuses.warn, 'data-refresh.schedule.missing', {
           summary: `No data-refresh schedule exists, so ${names} data stops at its last sync.`,
           label: 'Data refresh not scheduled',
           line: `No schedule refreshes ${names}, so ${their} data stops at the last sync.`,
-          fix: anyOff && relying.length > 1 ? 'Add one each' : 'Add one',
-          commands: anyOff ? relying.map(kind => `canonry schedule set ${shellQuote(project.name)} --kind ${kind} --preset daily`) : [setDaily],
+          fix: commands.length > 1 ? 'Add one each' : 'Add one',
+          commands,
+          doctor,
         }, details)
       case 'disabled':
-        return turnedOff('data-refresh.schedule.disabled', `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`, turnBackOn(project.name, [schedule!]), details)
+        return turnedOff('data-refresh.schedule.disabled', `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`, fix === 'combined'
+          ? turnBackOn(project.name, [schedule!])
+          : `To refresh ${names} without the jobs that are turned off: ${quoted(commands)}.`, details)
       case 'invalid':
         return finding(CheckStatuses.warn, 'data-refresh.schedule.invalid', {
           summary: `The data-refresh schedule has a timing the scheduler cannot run, so ${names} data stops at its last sync.`,
           label: 'Data refresh never runs',
           line: `The schedule that refreshes ${names} has a timing the scheduler cannot run, so ${their} data stops at the last sync.`,
-          fix: 'Set a timing that runs',
-          commands: [setDaily],
+          fix: fix === 'combined'
+            ? 'Set a timing that runs'
+            : `Repairing it would also run a job that is turned off, so give ${names} ${their} own schedule${relying.length === 1 ? '' : 's'} and remove it`,
+          commands,
+          doctor,
         }, details)
       // A data-refresh schedule names no source, so it is never bound to another one.
       case 'other-source':

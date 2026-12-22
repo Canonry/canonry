@@ -184,11 +184,17 @@ export const httpRules = [
     '(outcome === "cannot-run") === (!runs && enabled && limitDays !== null && ageDays > limitDays)',
     '(outcome === "unscheduled") === (!runs && !enabled && limitDays !== null && ageDays > limitDays)',
   ]),
-  route('doctor/checks/sync-schedules.ts', 'reliesOnCombinedRefresh(combinedStored, ownStored, ownOn)', [
-    // A job with no schedule of its own has nothing else. One turned off goes back only to a combined refresh that exists.
+  route('doctor/checks/sync-schedules.ts', 'reliesOnCombinedRefresh(combinedRuns, ownStored, ownOn)', [
+    // A job with no schedule of its own has nothing else. One somebody turned off counts only while a combined refresh runs it.
     '!ownStored ==> outcome',
     'ownStored && ownOn ==> !outcome',
-    'ownStored && !ownOn ==> outcome === combinedStored',
+    'ownStored && !ownOn ==> outcome === combinedRuns',
+  ]),
+  route('doctor/checks/sync-schedules.ts', 'refreshFix(anyOff, combinedOn)', [
+    // A combined refresh restarts every job that is off, so it is offered only while none is. A broken one never stays on beside the jobs' own schedules.
+    '(outcome === "combined") === !anyOff',
+    '(outcome === "own-and-remove") === (anyOff && combinedOn)',
+    '(outcome === "own") === (anyOff && !combinedOn)',
   ]),
   route('schedule-utils.ts', 'calendarRefusalReason(zoneKnown, readable, hasNextDate)', [
     // A calendar fires only with all three. An unknown zone is named first, because no other fix helps until it is known.
@@ -198,7 +204,7 @@ export const httpRules = [
     '(outcome === "calendar-never-runs") === (zoneKnown && readable && !hasNextDate)',
   ], { output: 'string | null' }),
   route('doctor/checks/schedules.ts', 'offeredFix(needed, pausable)', [
-    // A pause is offered only where the schedule route accepts one, and a schedule nothing needs is never set again.
+    // Only a row `canPause` accepts is offered a pause, and a schedule nothing needs is never set again.
     '(outcome === "remove") === !needed',
     '(outcome === "set-or-pause") === (needed && pausable)',
     '(outcome === "set-or-remove") === (needed && !pausable)',

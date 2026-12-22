@@ -22,8 +22,8 @@ let db: DatabaseClient
 let app: FastifyInstance
 /** The integrations connected for `example`. */
 let connected: Set<'gsc' | 'ga4' | 'bing' | 'gbp' | 'ads' | 'google-ads' | 'gtm' | 'web-analytics'>
-/** Whether a sync has something to read: a selected location, customer or container, a key, a config file that opens. */
-let ready: boolean
+/** The two things a sync needs of a source. OpenAI ads: the account row and its key. Tag Manager: an account and a container. The others need one. */
+let has: { first: boolean; second: boolean }
 
 const googleConnectionStore: GoogleConnectionStore = {
   listConnections: () => [],
@@ -44,7 +44,7 @@ const bingConnectionStore: BingConnectionStore = {
 }
 
 const adsCredentialStore: AdsCredentialStore = {
-  getConnection: projectName => (projectName === 'example' && connected.has('ads') && ready
+  getConnection: projectName => (projectName === 'example' && connected.has('ads') && has.second
     ? { projectName, apiKey: 'test-ads-key', createdAt: STORED_AT, updatedAt: STORED_AT }
     : undefined),
   upsertConnection: entry => entry,
@@ -52,17 +52,17 @@ const adsCredentialStore: AdsCredentialStore = {
 }
 const getGoogleMarketingDoctorInput: GoogleMarketingDoctorInputResolver = ({ project }) => {
   const grant = { credentialsPresent: true, grantedScopes: [], latestSnapshotAt: STORED_AT }
-  const selected = ready ? '1234567890' : null
+  const pick = (made: boolean) => (made ? '1234567890' : null)
   return {
-    googleAds: project?.name === 'example' && connected.has('google-ads') ? { ...grant, selectedLoginCustomerId: '9876543210', selectedCustomerId: selected } : null,
-    gtm: project?.name === 'example' && connected.has('gtm') ? { ...grant, selectedAccountId: '9876543210', selectedContainerId: selected, selectedWorkspaceId: null } : null,
+    googleAds: project?.name === 'example' && connected.has('google-ads') ? { ...grant, selectedLoginCustomerId: '9876543210', selectedCustomerId: pick(has.first && has.second) } : null,
+    gtm: project?.name === 'example' && connected.has('gtm') ? { ...grant, selectedAccountId: pick(has.first), selectedContainerId: pick(has.second), selectedWorkspaceId: null } : null,
   }
 }
 const webAnalyticsCredentialStore: WebAnalyticsCredentialStore = {
   // As the server's store answers once config.yaml is edited under it: only what it already knew is left.
   get: () => { throw new Error('The web analytics connection changed.') },
   list: () => { throw new Error('The web analytics connection changed.') },
-  hasConnection: projectId => projectId === 'example' && connected.has('web-analytics') && ready,
+  hasConnection: projectId => projectId === 'example' && connected.has('web-analytics') && has.first && has.second,
   upsert: () => undefined,
   delete: () => false,
 }
@@ -79,7 +79,7 @@ beforeEach(async () => {
   db.insert(gbpLocations).values({ id: 'location', projectId: 'example', accountName: 'accounts/1', locationName: 'locations/1', displayName: 'Example', selected: true, createdAt: STORED_AT, updatedAt: STORED_AT }).run()
   db.insert(adsConnections).values({ id: 'account', projectId: 'example', adAccountId: 'account', createdAt: STORED_AT, updatedAt: STORED_AT }).run()
   connected = new Set()
-  ready = true
+  has = { first: true, second: true }
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore, bingConnectionStore, adsCredentialStore, getGoogleMarketingDoctorInput, webAnalyticsCredentialStore })
   await app.ready()
@@ -139,10 +139,12 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
   // schedule, and a paused one never runs.
   stored('example', 'seo-sync', '0 0 1-7 * 1#5', 'UTC')
   stored('example', 'site-audit', '', 'Mars/Olympus_Mons', { enabled: false, recurrence: weekly })
+  // Nor may a paused calendar that no longer parses hide the ones that are on.
+  db.$client.exec(`UPDATE schedules SET recurrence = '{' WHERE kind = 'site-audit'`)
 
   // In zones the scheduler knows, each can be paused, so nothing offers a remove or names a zone.
-  const crons = "answer-visibility: Set it again, for example with `canonry schedule set example --kind answer-visibility --preset weekly`, or pause it with `canonry schedule disable example --kind answer-visibility`."
-  const gbp = 'gbp-sync: Set it again, for example with `canonry schedule set example --kind gbp-sync --preset daily`, or pause it with `canonry schedule disable example --kind gbp-sync`.'
+  const crons = `answer-visibility: Set it again, for example with \`canonry schedule set example --kind answer-visibility --preset weekly --expected-updated-at ${EDITED_AT}\`, or pause it with \`canonry schedule disable example --kind answer-visibility\`.`
+  const gbp = `gbp-sync: Set it again, for example with \`canonry schedule set example --kind gbp-sync --preset daily --expected-updated-at ${EDITED_AT}\`, or pause it with \`canonry schedule disable example --kind gbp-sync\`.`
   const intro = "Each schedule's reason is in details, which the doctor prints with `--format json`."
   expect((await grade('example'))!.remediation).toBe(`${intro} ${crons} ${gbp}`)
 
@@ -150,8 +152,8 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
   stored('example', 'backlinks-sync', '0 3 * * *', 'Mars/Olympus_Mons')
   stored('example', 'doctor', '', 'Not/AZone', { recurrence: weekly })
   // Only the zone is wrong in these two, so each keeps its own timing.
-  const backlinks = `backlinks-sync: Set it again with \`canonry schedule set example --kind backlinks-sync --cron '0 3 * * *' --timezone=UTC\`, or remove it with \`canonry schedule remove example --kind backlinks-sync --expected-updated-at ${EDITED_AT}\`.`
-  const calendarFix = `Set it again with \`canonry schedule set example --kind doctor --every-days 7 --start-date 2026-03-02 --at 06:00 --timezone=UTC\`, or remove it with \`canonry schedule remove example --kind doctor --expected-updated-at ${EDITED_AT}\`.`
+  const backlinks = `backlinks-sync: Set it again with \`canonry schedule set example --kind backlinks-sync --cron '0 3 * * *' --timezone=UTC --expected-updated-at ${EDITED_AT}\`, or remove it with \`canonry schedule remove example --kind backlinks-sync --expected-updated-at ${EDITED_AT}\`.`
+  const calendarFix = `Set it again with \`canonry schedule set example --kind doctor --every-days 7 --start-date 2026-03-02 --at 06:00 --timezone=UTC --expected-updated-at ${EDITED_AT}\`, or remove it with \`canonry schedule remove example --kind doctor --expected-updated-at ${EDITED_AT}\`.`
   expect(await grade('example')).toMatchObject({
     status: 'warn',
     code: 'schedules.cron.unrunnable',
@@ -185,7 +187,7 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
     summary: 'The scheduler cannot run the doctor schedule (every 7 days at 06:00 in Not/AZone), so it never starts.',
     remediation: `The scheduler does not know the timezone \`Not/AZone\`. ${timezoneStep} ${calendarFix}`,
     details: { checked: 5, schedules: [{ kind: 'doctor', updatedAt: EDITED_AT }] },
-    alert: { line: 'The scheduler cannot run the doctor schedule, so it never starts.', next: 'Set it again with `canonry schedule set example --kind doctor --every-days 7 --start-date 2026-03-02 --at 06:00 --timezone=UTC`.' },
+    alert: { line: 'The scheduler cannot run the doctor schedule, so it never starts.', next: `Set it again with \`canonry schedule set example --kind doctor --every-days 7 --start-date 2026-03-02 --at 06:00 --timezone=UTC --expected-updated-at ${EDITED_AT}\`.` },
   })
   // No pause is offered for it, because pausing resends the stored zone, which the route refuses.
   const pause = (timing: Record<string, unknown>) => app.inject({ method: 'PUT', url: '/api/v1/projects/example/schedule', payload: { kind: 'doctor', ...timing, enabled: false, expectedUpdatedAt: EDITED_AT } })
@@ -196,7 +198,7 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
   db.update(schedules).set({ recurrence: unread, timezone: 'UTC' }).where(eq(schedules.kind, 'doctor')).run()
   expect(await grade('example')).toMatchObject({
     summary: 'The scheduler cannot run the doctor schedule (a calendar it cannot read), so it never starts.',
-    remediation: `The scheduler cannot read the stored calendar. ${calendarStep} Set it again, for example with \`canonry schedule set example --kind doctor --preset daily\`, or remove it with \`canonry schedule remove example --kind doctor --expected-updated-at ${EDITED_AT}\`.`,
+    remediation: `The scheduler cannot read the stored calendar. ${calendarStep} Set it again, for example with \`canonry schedule set example --kind doctor --preset daily --expected-updated-at ${EDITED_AT}\`, or remove it with \`canonry schedule remove example --kind doctor --expected-updated-at ${EDITED_AT}\`.`,
     details: { schedules: [{ kind: 'doctor', recurrence: unread, reason: 'calendar-unreadable' }] },
   })
   expect((await pause({ recurrence: unread, timezone: 'UTC' })).json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: 'Invalid schedule payload' } })
@@ -246,10 +248,10 @@ it('reports an unrunnable sync schedule once, by its own check while something n
   stored('example', 'data-refresh', '', calendar.timezone, { recurrence: calendar.recurrence })
   // Nothing is connected for either to sync, so only the general check reports them.
   expect(await codes()).toEqual({ cron: ['data-refresh', 'traffic-sync'], traffic: 'traffic.sync-schedule.no-source', refresh: 'data-refresh.schedule.not-connected' })
-  // The route sets or pauses a traffic-sync schedule only for a source that still exists, so its one fix is a remove.
-  const fix = String((await grade('example'))!.remediation)
-  expect(fix).toContain(`traffic-sync: No traffic source needs it, so remove it with \`canonry schedule remove example --kind traffic-sync --expected-updated-at ${EDITED_AT}\`.`)
-  expect(fix).not.toMatch(/schedule (set|disable) example --kind traffic-sync/)
+  // Nothing needs them, so the one fix for each is a remove. The route refuses to set or pause a traffic-sync schedule whose source is gone.
+  const remove = (kind: string) => `remove it with \`canonry schedule remove example --kind ${kind} --expected-updated-at ${EDITED_AT}\`.`
+  expect((await grade('example'))!.remediation).toBe("Each schedule's reason is in details, which the doctor prints with `--format json`. "
+    + `data-refresh: No connected source needs it, so ${remove('data-refresh')} traffic-sync: No traffic source needs it, so ${remove('traffic-sync')}`)
   const paused = { kind: 'traffic-sync', cron: '5/15 * * * *', sourceId: 'queue', enabled: false }
   expect((await app.inject({ method: 'PUT', url: '/api/v1/projects/example/schedule', payload: paused })).json()).toMatchObject({ error: { code: 'NOT_FOUND' } })
 
@@ -410,12 +412,15 @@ it('warns about each connected integration only the combined refresh keeps curre
   for (const kind of ['gsc-sync', 'bing-sync']) await putSchedule({ kind, preset: 'daily' })
   await putSchedule({ kind: 'data-refresh', preset: 'daily' })
   expect(await refresh()).toMatchObject({ status: 'ok', code: 'data-refresh.schedule.ok', summary: 'The data-refresh schedule refreshes GA4 (0 6 * * *, UTC).' })
+  // Once the combined one is off too, that job is off for good, and its own schedule is what turns it back on.
   await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
+  expect(await refresh()).toMatchObject({ status: 'skipped', code: 'data-refresh.schedule.own-schedules', remediation: 'To turn it back on: `canonry schedule enable example --kind ga-sync`.' })
+  db.delete(integrationSchedules).where(eq(integrationSchedules.kind, 'ga-sync')).run()
   expect(await refresh()).toMatchObject({ status: 'skipped', code: 'data-refresh.schedule.disabled', remediation: 'To turn it back on: `canonry schedule enable example --kind data-refresh`.' })
   // As an older version could have stored it.
-  const store = (row: Partial<typeof schedules.$inferInsert>) => db.update(schedules).set({ enabled: true, ...row }).where(eq(schedules.kind, 'data-refresh')).run()
+  const store = (row: Partial<typeof schedules.$inferInsert>) => db.update(schedules).set({ enabled: true, updatedAt: EDITED_AT, ...row }).where(eq(schedules.kind, 'data-refresh')).run()
   store({ timezone: 'Mars/Olympus_Mons' })
-  expect(await refresh()).toMatchObject({ status: 'warn', code: 'data-refresh.schedule.invalid', remediation: `Set a timing that runs: \`${daily} --timezone=UTC\`.` })
+  expect(await refresh()).toMatchObject({ status: 'warn', code: 'data-refresh.schedule.invalid', remediation: `Set a timing that runs: \`${daily} --timezone=UTC --expected-updated-at ${EDITED_AT}\`.` })
   // `schedule set` keeps a paused refresh schedule paused, so this takes both commands.
   store({ enabled: false })
   expect(await refresh()).toMatchObject({
@@ -437,16 +442,20 @@ it('asks for a schedule for every other source a data refresh covers, unless som
     ['gtm', 'gtm-sync', 'Tag Manager'],
     ['web-analytics', 'web-analytics-sync', 'web analytics'],
   ] as const
-  const setReady = (value: boolean) => {
-    ready = value
-    db.update(gbpLocations).set({ selected: value }).run()
+  const give = (first: boolean, second: boolean) => {
+    has = { first, second }
+    db.update(gbpLocations).set({ selected: first && second }).run()
+    db.update(adsConnections).set({ projectId: first ? 'example' : 'quiet' }).run()
   }
+  const alone = 'Add one: `canonry schedule set example --kind gsc-sync --preset daily`.'
   for (const [source, kind, name] of sources) {
     connected = new Set([source])
-    // Every sync would be refused, and the source's own checks name what is missing.
-    setReady(false)
-    expect(await refresh(), source).toMatchObject({ status: 'skipped', code: 'data-refresh.schedule.not-connected' })
-    setReady(true)
+    // Without either half every sync would be refused.
+    for (const [first, second] of [[false, true], [true, false]] as const) {
+      give(first, second)
+      expect(await refresh(), source).toMatchObject({ status: 'skipped', code: 'data-refresh.schedule.not-connected' })
+    }
+    give(true, true)
     expect(await refresh(), source).toMatchObject({
       status: 'warn',
       code: 'data-refresh.schedule.missing',
@@ -465,17 +474,38 @@ it('asks for a schedule for every other source a data refresh covers, unless som
       remediation: `To turn it back on: \`canonry schedule enable example --kind ${kind}\`.`,
     })
     expect(off!.alert, source).toBeUndefined()
-    // A combined refresh would run that job again, even one whose source is disconnected for now.
+    // Nor does a combined refresh that never runs bring the job up, and repairing that one would run the job again.
+    stored('example', 'data-refresh', '5/15 * * * *', 'UTC')
+    expect(await refresh(), source).toEqual({ ...off, durationMs: expect.any(Number) })
+    const remove = `canonry schedule remove example --kind data-refresh --expected-updated-at ${EDITED_AT}`
+    expect((await grade('example'))!.remediation, source).toBe(`No connected source needs it, so remove it with \`${remove}\`.`)
+
+    // A combined refresh would run that job again, even one whose source is disconnected for now. So no fix sets, repairs or enables one.
     connected = new Set(['gsc'])
     expect(await refresh(), source).toMatchObject({
       status: 'warn',
-      code: 'data-refresh.schedule.missing',
-      remediation: 'Add one: `canonry schedule set example --kind gsc-sync --preset daily`.',
+      code: 'data-refresh.schedule.invalid',
+      remediation: `Repairing it would also run a job that is turned off, so give Search Console its own schedule and remove it: \`canonry schedule set example --kind gsc-sync --preset daily\` and \`${remove}\`.`,
     })
+    db.update(schedules).set({ enabled: false }).where(eq(schedules.kind, 'data-refresh')).run()
+    expect(await refresh(), source).toMatchObject({
+      status: 'skipped',
+      code: 'data-refresh.schedule.disabled',
+      remediation: 'To refresh Search Console without the jobs that are turned off: `canonry schedule set example --kind gsc-sync --preset daily`.',
+    })
+    db.delete(schedules).where(eq(schedules.kind, 'data-refresh')).run()
+    expect(await refresh(), source).toMatchObject({ status: 'warn', code: 'data-refresh.schedule.missing', remediation: alone })
     for (const table of [schedules, integrationSchedules]) db.delete(table).run()
   }
 
   connected = new Set(sources.map(([source]) => source))
+  // With one job off, each of these needs a command of its own. Chat receivers would cut that many.
+  await putSchedule({ kind: 'gsc-sync', preset: 'daily', enabled: false })
+  expect(await refresh()).toMatchObject({
+    code: 'data-refresh.schedule.missing',
+    remediation: expect.stringMatching(/^Add one each: (`canonry schedule set example --kind [a-z-]+-sync --preset daily`(, | and |\.$)){5}$/),
+    alert: { next: 'Run `canonry doctor --project example --check data-refresh.schedule` for the 5 commands that fix it.' },
+  })
   await putSchedule({ kind: 'data-refresh', preset: 'daily' })
   expect(await refresh()).toMatchObject({
     status: 'ok',

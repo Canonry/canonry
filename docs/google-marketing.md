@@ -115,7 +115,7 @@ graphs.
 
 Use schedule kind `google-ads-sync` or `gtm-sync` in **Settings → Scheduled runs** or with `cnry schedule set`. An enabled schedule takes that job out of the combined `data-refresh`. Enable it as an administrator or with a project-authorized key holding `write`, `google-marketing.read-live` and `google-marketing.write`. An active combined refresh also requires `ads.write`.
 
-Connecting creates no schedule. Once a customer or container is selected, `cnry doctor --project <project> --check data-refresh.schedule` warns until something syncs it again.
+Connecting creates no schedule. Once a customer or container is selected, `cnry doctor --project <project> --check data-refresh.schedule` warns until it has a schedule, its own or a `data-refresh`. A manual sync does not clear that.
 
 ## Declare a conversion
 
