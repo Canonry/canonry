@@ -16,7 +16,7 @@ import { buildAiReferralDailySeries, normalizeAiTrafficClass, pickWinningAttribu
 import { groupAiEngines, groupSocialPlatforms, paidSocialSummary, socialPlatformDailySeries } from './ga-referral-groups.js'
 import { loadSocialPlatformPerformance } from './ga-social-platform-performance.js'
 import { moveGaHistory, resolveCurrentGa4PropertyId, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
-import { GA_PAGED_DEFINITION, planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
+import { GA_PAGED_DEFINITION, planGaSyncCoverage, readMissedGaDays, saveGaSyncCoverage, fetchGaSyncRanges, type GaMissedReport, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
 import { keptGaWindows, settleGaWindows } from './ga-sync-windows.js'
 import { persistSearchLandingFailure, persistSearchLandingSnapshot, searchLandingWindowsToFetch } from './ga-search-landing-pages.js'
 import {
@@ -284,6 +284,114 @@ function keepWinningDimensionRows<T extends { sessions: number | null, sourceDim
 }
 
 type GaDatabase = FastifyInstance['db']
+type GaTransaction = Parameters<Parameters<GaDatabase['transaction']>[0]>[0]
+
+/** The project and sync that rows are stored for. */
+interface GaRowsOf {
+  projectId: string
+  runId: string
+  syncedAt: string
+}
+
+/** Replaces the landing-page rows of the days a report covers. */
+function replaceTrafficRows(
+  tx: GaTransaction,
+  { projectId, runId, syncedAt }: GaRowsOf,
+  range: GA4DateRange,
+  rows: Awaited<ReturnType<typeof fetchTrafficByLandingPage>>,
+): void {
+  tx.delete(gaTrafficSnapshots)
+    .where(and(
+      eq(gaTrafficSnapshots.projectId, projectId),
+      sql`${gaTrafficSnapshots.date} >= ${range.startDate}`,
+      sql`${gaTrafficSnapshots.date} <= ${range.endDate}`,
+    ))
+    .run()
+  for (const row of rows) {
+    tx.insert(gaTrafficSnapshots).values({
+      id: crypto.randomUUID(),
+      projectId,
+      date: row.date,
+      landingPage: row.landingPage,
+      landingPageNormalized: normalizeUrlPath(row.landingPage),
+      sessions: row.sessions,
+      organicSessions: row.organicSessions,
+      directSessions: row.directSessions,
+      users: row.users,
+      syncedAt,
+      syncRunId: runId,
+    }).run()
+  }
+}
+
+/** Replaces the AI referral rows of the days a report covers. */
+function replaceAiReferralRows(
+  tx: GaTransaction,
+  { projectId, runId, syncedAt }: GaRowsOf,
+  range: GA4DateRange,
+  rows: Awaited<ReturnType<typeof fetchAiReferrals>>,
+): void {
+  tx.delete(gaAiReferrals)
+    .where(and(
+      eq(gaAiReferrals.projectId, projectId),
+      sql`${gaAiReferrals.date} >= ${range.startDate}`,
+      sql`${gaAiReferrals.date} <= ${range.endDate}`,
+    ))
+    .run()
+  for (const row of rows) {
+    tx.insert(gaAiReferrals).values({
+      id: crypto.randomUUID(),
+      projectId,
+      date: row.date,
+      source: row.source,
+      medium: row.medium,
+      trafficClass: row.trafficClass ?? classifyAiReferralTrafficClass({
+        source: row.source,
+        medium: row.medium,
+        channelGroup: row.channelGroup,
+        landingPage: row.landingPage,
+      }),
+      sourceDimension: row.sourceDimension,
+      channelGroup: row.channelGroup,
+      landingPage: row.landingPage,
+      landingPageNormalized: normalizeUrlPath(row.landingPage),
+      sessions: row.sessions,
+      users: row.users,
+      syncedAt,
+      syncRunId: runId,
+    }).run()
+  }
+}
+
+/** Replaces the social referral rows of the days a report covers. */
+function replaceSocialReferralRows(
+  tx: GaTransaction,
+  { projectId, runId, syncedAt }: GaRowsOf,
+  range: GA4DateRange,
+  rows: Awaited<ReturnType<typeof fetchSocialReferrals>>,
+): void {
+  tx.delete(gaSocialReferrals)
+    .where(and(
+      eq(gaSocialReferrals.projectId, projectId),
+      sql`${gaSocialReferrals.date} >= ${range.startDate}`,
+      sql`${gaSocialReferrals.date} <= ${range.endDate}`,
+    ))
+    .run()
+  for (const row of rows) {
+    tx.insert(gaSocialReferrals).values({
+      id: crypto.randomUUID(),
+      projectId,
+      date: row.date,
+      source: row.source,
+      medium: row.medium,
+      channelGroup: row.channelGroup,
+      sessions: row.sessions,
+      users: row.users,
+      syncedAt,
+      syncRunId: runId,
+    }).run()
+  }
+}
 
 function persistAcquisitionMeasurement(
   db: Pick<GaDatabase, 'transaction'>,
@@ -1175,10 +1283,15 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
           return read(range)
         })
       }
+      const readTraffic = (range: GA4DateRange) => fetchTrafficByLandingPage(accessToken, propertyId, days, range)
+      const readAi = (range: GA4DateRange) => fetchAiReferrals(accessToken, propertyId, days, range)
+      const readSocial = (range: GA4DateRange) => fetchSocialReferrals(accessToken, propertyId, days, range)
+      const readAcquisition = (range: GA4DateRange) => fetchAcquisitionByChannel(accessToken, propertyId, acquisitionDays, { dateRange: range })
+      const readLeads = (range: GA4DateRange) => fetchLeadEvents(accessToken, propertyId, leadEventNames, leadDays, range)
       const measurementFetch = Promise.allSettled([
-        fetchCurrentRanges(acquisitionPlan, range => fetchAcquisitionByChannel(accessToken, propertyId, acquisitionDays, { dateRange: range })),
+        fetchCurrentRanges(acquisitionPlan, readAcquisition),
         leadEventNames.length > 0
-          ? fetchCurrentRanges(leadPlan, range => fetchLeadEvents(accessToken, propertyId, leadEventNames, leadDays, range))
+          ? fetchCurrentRanges(leadPlan, readLeads)
           : Promise.resolve(null),
         syncSearchLanding
           ? searchWindows.length > 0
@@ -1190,9 +1303,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       ])
       const [dailyReports, trafficReports, aiReports, socialReports] = await Promise.all([
         fetchCurrentRanges(dailyPlan, range => fetchDailyTotals(accessToken, propertyId, undefined, { dateRange: range })),
-        fetchCurrentRanges(trafficPlan, range => fetchTrafficByLandingPage(accessToken, propertyId, days, range)),
-        syncAi ? fetchCurrentRanges(aiPlan, range => fetchAiReferrals(accessToken, propertyId, days, range)) : Promise.resolve([]),
-        syncSocial ? fetchCurrentRanges(socialPlan, range => fetchSocialReferrals(accessToken, propertyId, days, range)) : Promise.resolve([]),
+        fetchCurrentRanges(trafficPlan, readTraffic),
+        syncAi ? fetchCurrentRanges(aiPlan, readAi) : Promise.resolve([]),
+        syncSocial ? fetchCurrentRanges(socialPlan, readSocial) : Promise.resolve([]),
       ])
       rows = trafficReports.flatMap(result => result.report)
       aiReferrals = aiReports.flatMap(result => result.report)
@@ -1205,34 +1318,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       // Wrapped in a transaction to ensure atomicity — a crash mid-insert won't lose data
       app.db.transaction((tx) => {
         assertCurrent()
+        const rowsOf = { projectId: project.id, runId, syncedAt: now }
         if (syncTraffic) {
-          for (const { range } of trafficReports) {
-            tx.delete(gaTrafficSnapshots)
-              .where(
-                and(
-                  eq(gaTrafficSnapshots.projectId, project.id),
-                  sql`${gaTrafficSnapshots.date} >= ${range.startDate}`,
-                  sql`${gaTrafficSnapshots.date} <= ${range.endDate}`,
-                ),
-              )
-              .run()
-          }
-
-          for (const row of rows) {
-            tx.insert(gaTrafficSnapshots).values({
-              id: crypto.randomUUID(),
-              projectId: project.id,
-              date: row.date,
-              landingPage: row.landingPage,
-              landingPageNormalized: normalizeUrlPath(row.landingPage),
-              sessions: row.sessions,
-              organicSessions: row.organicSessions,
-              directSessions: row.directSessions,
-              users: row.users,
-              syncedAt: now,
-              syncRunId: runId,
-            }).run()
-          }
+          for (const { range, report } of trafficReports) replaceTrafficRows(tx, rowsOf, range, report)
         }
 
         // Deduplicated per-day totals. Written on every sync (not gated on
@@ -1318,70 +1406,11 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         }
 
         if (syncAi) {
-          for (const { range } of aiReports) {
-            tx.delete(gaAiReferrals)
-              .where(
-                and(
-                  eq(gaAiReferrals.projectId, project.id),
-                  sql`${gaAiReferrals.date} >= ${range.startDate}`,
-                  sql`${gaAiReferrals.date} <= ${range.endDate}`,
-                ),
-              )
-              .run()
-          }
-
-          for (const row of aiReferrals) {
-            tx.insert(gaAiReferrals).values({
-              id: crypto.randomUUID(),
-              projectId: project.id,
-              date: row.date,
-              source: row.source,
-              medium: row.medium,
-              trafficClass: row.trafficClass ?? classifyAiReferralTrafficClass({
-                source: row.source,
-                medium: row.medium,
-                channelGroup: row.channelGroup,
-                landingPage: row.landingPage,
-              }),
-              sourceDimension: row.sourceDimension,
-              channelGroup: row.channelGroup,
-              landingPage: row.landingPage,
-              landingPageNormalized: normalizeUrlPath(row.landingPage),
-              sessions: row.sessions,
-              users: row.users,
-              syncedAt: now,
-              syncRunId: runId,
-            }).run()
-          }
+          for (const { range, report } of aiReports) replaceAiReferralRows(tx, rowsOf, range, report)
         }
 
         if (syncSocial) {
-          for (const { range } of socialReports) {
-            tx.delete(gaSocialReferrals)
-              .where(
-                and(
-                  eq(gaSocialReferrals.projectId, project.id),
-                  sql`${gaSocialReferrals.date} >= ${range.startDate}`,
-                  sql`${gaSocialReferrals.date} <= ${range.endDate}`,
-                ),
-              )
-              .run()
-          }
-
-          for (const row of socialReferrals) {
-            tx.insert(gaSocialReferrals).values({
-              id: crypto.randomUUID(),
-              projectId: project.id,
-              date: row.date,
-              source: row.source,
-              medium: row.medium,
-              channelGroup: row.channelGroup,
-              sessions: row.sessions,
-              users: row.users,
-              syncedAt: now,
-              syncRunId: runId,
-            }).run()
-          }
+          for (const { range, report } of socialReports) replaceSocialReferralRows(tx, rowsOf, range, report)
         }
 
         if (syncSummary) {
@@ -1573,16 +1602,42 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         }
       }
 
-      const { acquisitionResult, leadResult, searchLandingResult } = app.db.transaction(tx => {
+      const { acquisitionResult, leadResult, searchLandingResult } = app.db.transaction(() => {
         assertCurrent()
-        const acquisitionResult = saveAcquisition()
-        const leadResult = saveLead()
-        const searchLandingResult = saveSearchLanding()
-        const completed = tx.update(runs).set({ status: RunStatuses.completed, finishedAt: measurementNow })
-          .where(running).run()
-        if (!completed.changes) throw stopped()
-        return { acquisitionResult, leadResult, searchLandingResult }
+        return { acquisitionResult: saveAcquisition(), leadResult: saveLead(), searchLandingResult: saveSearchLanding() }
       })
+
+      // Only reports whose own days this sync just read.
+      const ifSynced = <T>(
+        synced: boolean,
+        plan: GaSyncCoveragePlan,
+        read: (range: GA4DateRange) => Promise<T>,
+        store: (tx: GaTransaction, rowsOf: GaRowsOf, range: GA4DateRange, report: T) => void,
+      ): GaMissedReport[] => synced ? [{
+        plan,
+        read: async range => {
+          const report = await read(range)
+          return (tx, syncedAt) => { store(tx, { projectId: project.id, runId, syncedAt }, range, report) }
+        },
+      }] : []
+      const missed = await readMissedGaDays(app.db, [
+        ...ifSynced(syncTraffic, trafficPlan, readTraffic, replaceTrafficRows),
+        ...ifSynced(syncAi, aiPlan, readAi, replaceAiReferralRows),
+        ...ifSynced(syncSocial, socialPlan, readSocial, replaceSocialReferralRows),
+        ...ifSynced(acquisitionResult.status === 'ready', acquisitionPlan, readAcquisition,
+          (tx, rowsOf, _range, report) => { persistAcquisitionMeasurement(tx, { ...rowsOf, report }) }),
+        ...ifSynced(leadResult.status === 'ready', leadPlan, readLeads,
+          (tx, rowsOf, _range, report) => { persistLeadMeasurement(tx, { ...rowsOf, report, eventNames: leadEventNames }) }),
+      ], runId, assertCurrent)
+      const missedDays = missed && { startDate: missed.startDate, endDate: missed.endDate, error: describeError(missed.error) }
+      if (missed) {
+        componentFailure ??= { error: missed.error }
+        gaLog('warn', 'missed-days.failed', { projectId: project.id, runId, ...missedDays })
+      }
+
+      const completed = app.db.update(runs).set({ status: RunStatuses.completed, finishedAt: new Date().toISOString() })
+        .where(running).run()
+      if (!completed.changes) throw stopped()
 
       // List every component that was actually written this run. Foundation
       // (traffic + summary) always syncs, so it always appears when `only`
@@ -1635,6 +1690,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
           ...(searchLandingResult ? { searchLandingPages: searchLandingResult } : {}),
         },
         ...(keptWindows.length > 0 ? { keptWindows } : {}),
+        ...(missedDays ? { missedDays } : {}),
         ...(syncedComponents ? { syncedComponents } : {}),
       }
     } catch (e) {

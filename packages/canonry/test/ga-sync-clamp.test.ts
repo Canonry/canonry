@@ -161,3 +161,16 @@ describe('canonry ga sync: Search Console landing pages line', () => {
     expect(other.stdout()).not.toMatch(/Search Console landing pages/)
   })
 })
+
+it('ga sync names the earlier days that are still missing, with GA4\'s error, and only then', async () => {
+  const print = async (response: GaSyncResponse) => {
+    mockGaSync.mockResolvedValueOnce(response)
+    const cap = captureStreams(() => gaSync('acme-air'))
+    await cap.run
+    return cap.stdout()
+  }
+  const missedDays = { startDate: '2026-04-01', endDate: '2026-05-31', error: 'GA4 API error (503): backend unavailable' }
+  expect(await print(syncResponse({ missedDays }))).toContain(
+    '2026-04-01 to 2026-05-31 are still missing, the next sync asks for them again: GA4 API error (503): backend unavailable')
+  expect(await print(syncResponse())).not.toContain('missing')
+})

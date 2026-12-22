@@ -3931,7 +3931,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_sync',
     title: 'Sync GA4 data',
-    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates.',
+    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow or the property was away for months. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates; missedDays names the days from time away that GA4 did not answer, which the next sync asks for again.',
     access: 'write',
     tier: 'ga',
     inputSchema: gaSyncInputSchema,

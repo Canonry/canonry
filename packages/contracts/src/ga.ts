@@ -718,6 +718,13 @@ export const ga4SyncResponseDtoSchema = z.object({
     window: z.enum(WINDOW_SETS.gaOverview),
     error: z.string(),
   })).optional(),
+  /**
+   * Days before the synced window that are still missing: no sync read them
+   * while the property was away, and reading them failed now, with this error.
+   * The window itself synced, and the next sync asks for these days again.
+   * Absent when none is missing.
+   */
+  missedDays: z.object({ startDate: z.string(), endDate: z.string(), error: z.string() }).optional(),
 })
 export type GA4SyncResponseDto = z.infer<typeof ga4SyncResponseDtoSchema>
 /** Legacy alias retained for callers that still import `GaSyncResponse`. */

@@ -232,6 +232,10 @@ export async function gaSync(project: string, opts?: { days?: number; only?: str
   for (const kept of result.keptWindows ?? []) {
     console.log(`  ${kept.window} totals: GA4 did not answer, kept the earlier totals: ${kept.error}`)
   }
+  if (result.missedDays) {
+    const { startDate, endDate, error } = result.missedDays
+    console.log(`  Earlier days:  ${startDate} to ${endDate} are still missing, the next sync asks for them again: ${error}`)
+  }
   console.log(`  Synced at:   ${result.syncedAt}`)
 }
 
