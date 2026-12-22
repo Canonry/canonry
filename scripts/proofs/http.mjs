@@ -14,6 +14,7 @@ const queryFlag = [
 const declaredGrant = '(declared !== undefined && declared !== "" && declared in scopes)'
 const operatorAllowed = '(!operatorOnly || operatorAccess)'
 const adsGrant = '("ads.activate" in scopes || "ads.approve" in scopes || "ads.write" in scopes)'
+const mayReplaceBing = 'isCurrent && projectKeepsDomain && !ownedByAnotherProject && (!needsAdministrator || instanceAdministrator)'
 const sitemapErrors = '(row.errors !== null && row.errors > 0)'
 const sitemapWarnings = '(row.warnings !== null && row.warnings > 0)'
 
@@ -103,6 +104,34 @@ export const httpRules = [
     '(outcome === "preserve-unmatched-browser") === (hasFlow && requiresBrowserBinding && !browserCookieMatches)',
     '(outcome === "accept") === (hasFlow && (!requiresBrowserBinding || browserCookieMatches) && isCurrentGeneration && fieldsMatch && !expired)',
     'outcome in ["missing", "preserve-unmatched-browser", "reject-and-burn", "accept"]',
+  ]),
+  // A sign-in to Bing is saved only while it is the newest one, on a project that
+  // still has its domain, over no other project's connection. A connection that
+  // another project made or uses changes only with an administrator's authority,
+  // and an account without the connection's site never replaces one that has it.
+  route('bing-sign-in.ts', 'bingSignInAction(isCurrent, projectKeepsDomain, ownedByAnotherProject, needsAdministrator, instanceAdministrator, accountLacksSite)', [
+    `(outcome === "save") === (${mayReplaceBing} && !accountLacksSite)`,
+    `(outcome === "wrong-account") === (${mayReplaceBing} && accountLacksSite)`,
+    '(outcome === "replaced") === !isCurrent',
+    '(outcome === "project-changed") === (isCurrent && !projectKeepsDomain)',
+    '(outcome === "owned-elsewhere") === (isCurrent && projectKeepsDomain && ownedByAnotherProject)',
+    'outcome in ["replaced", "project-changed", "owned-elsewhere", "needs-administrator", "wrong-account", "save"]',
+  ]),
+  // While Bing does not list the account's sites, nobody can say that one is missing.
+  route('bing-sign-in.ts', 'bingAccountLacksSite(hasChosenSite, sitesListed, siteIsVerified)', [
+    'outcome === (hasChosenSite && sitesListed && !siteIsVerified)',
+  ]),
+  // Signing in never moves a site that is already chosen. Without an
+  // administrator it selects the project's own, unshared site or nothing.
+  route('bing-sign-in.ts', 'bingSiteChoice(hasChosenSite, hasOwnSite, ownSiteIsShared, sitesOnHost, instanceAdministrator)', [
+    '(outcome === "keep") === hasChosenSite',
+    '(outcome === "own") === (!hasChosenSite && hasOwnSite && (!ownSiteIsShared || instanceAdministrator))',
+    '(outcome === "only-on-host") === (!hasChosenSite && !hasOwnSite && instanceAdministrator && sitesOnHost === 1)',
+    'outcome in ["keep", "own", "only-on-host", "none"]',
+  ]),
+  // A URL that Bing cannot have got is never reported as sent.
+  route('bing.ts', 'bingMayHaveActed(gotCall, isThrottle, sentByStatus)', [
+    'outcome === (gotCall && !isThrottle && sentByStatus)',
   ]),
   route('google.ts', 'googleOAuthDisconnectShouldRevoke(hasExistingConnection, isAdmin, sharingProjectCount)', [
     'outcome === (hasExistingConnection || isAdmin || sharingProjectCount <= 1)',

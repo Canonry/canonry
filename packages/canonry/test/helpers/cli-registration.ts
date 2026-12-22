@@ -700,8 +700,8 @@ function checkRecognizer(analyses: Analysis[]): void {
   required('ga.connect', '--property-id')
   required('wordpress.connect', oneOf('app-password', 'app-password-env', 'app-password-stdin'))
   required('ads.campaign.create', '--input')
-  // One of two options.
-  required('bing.connect', '--api-key or --use-saved-key')
+  // One of three options.
+  required('bing.connect', oneOf('api-key', 'use-saved-key', 'sign-in'))
   // One of several, through a check that every value is missing, where one
   // value stands for several options (`--max-concurrent` or the other quota
   // limits), and through `(list?.length ?? 0) === 0`.

@@ -6,10 +6,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { bingConnectionChanged, bingSignInEnded, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import type { BingProject } from '@canonry/canonry-api-routes'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { bingCoverageSnapshots, bingUrlInspections, createClient, projects, runs, storedSearchSites } from '@canonry/canonry-db'
 import { BingApiError } from '@canonry/canonry-integration-bing'
+import { bingCredentialFor } from '../src/bing-config.js'
 import { BING_INSPECT_RUN_MAX_URLS, executeBingInspectSitemap } from '../src/bing-inspect-sitemap.js'
 import { runBingJob } from '../src/bing-job-lane.js'
 import type { CanonryConfig } from '../src/config.js'
@@ -742,6 +744,43 @@ describe('executeBingInspectSitemap', () => {
       ])
       expect(db.select().from(runs).where(eq(runs.id, resumed)).get()).toMatchObject({ status: RunStatuses.completed, error: null })
       expect(db.select().from(bingUrlInspections).all()).toHaveLength(7)
+    })
+
+    it.each([
+      { what: 'the sign-in ends', cause: bingSignInEnded('harborline-coatings'), reasonCode: 'INVALID_CREDENTIALS' },
+      { what: 'somebody connects an API key meanwhile', cause: bingConnectionChanged(), reasonCode: 'OPERATION_IN_PROGRESS' },
+    ])('stops when $what, and gives that as the first reason', async ({ cause, reasonCode }) => {
+      const s = await startSitemapServer({ '/sitemap.xml': sitemapOf(4) })
+      server = s.server
+      const bingModule = await import('@canonry/canonry-integration-bing')
+      const read = vi.spyOn(bingModule, 'getUrlInfo').mockImplementation(async (_credential, _site, url) => {
+        if (url.endsWith('/p1')) throw cause
+        return { Url: url, HttpStatus: 200, DocumentSize: 1000 }
+      })
+      const config = buildConfig('harborline-coatings.example.com', s.baseUrl)
+      const connection = config.bing!.connections![0]!
+      delete connection.apiKey
+      connection.oauth = { grantId: 'grant', accountKey: 'account', accessToken: 'access', refreshToken: 'refresh', tokenExpiresAt: '2999-01-01T00:00:00Z' }
+      const getCredential = (project: BingProject) => bingCredentialFor(db, config, project, vi.fn())
+      const opts = { sitemapUrl: `${s.baseUrl}/sitemap.xml`, config, getCredential, pacedDeps: instant }
+
+      const cutShort = await queueRun()
+      await executeBingInspectSitemap(db, cutShort, projectId, opts)
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(read.mock.lastCall![0]).toMatchObject({ accountKey: 'account' })
+      expect(db.select().from(runs).where(eq(runs.id, cutShort)).get()).toMatchObject({
+        status: RunStatuses.partial, error: expect.stringContaining(`${cause.message} Stopped after provider failures; 3 of 4 pages`),
+      })
+
+      // The next run reads the crawl issues first. That read may fail for any other reason, but not for this one.
+      vi.spyOn(bingModule, 'getCrawlIssues').mockRejectedValue(cause)
+      const refused = await queueRun()
+      await expect(executeBingInspectSitemap(db, refused, projectId, opts)).rejects.toThrow(cause)
+      expect(read).toHaveBeenCalledTimes(2)
+      expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+        expect.objectContaining({ status: 'partial', reasonCode }),
+        expect.objectContaining({ status: 'failed', reasonCode }),
+      ])
     })
 
     it('checks one batch per run, completes it, and rotates the rest in on later runs', async () => {

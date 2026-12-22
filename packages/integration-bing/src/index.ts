@@ -45,5 +45,9 @@ export {
   __resetBingThrottleCooldownForTest,
 } from './bing-client.js'
 export type { BingKeywordMarket } from './bing-client.js'
+export { BingAuthError, bingAuthorizeUrl, exchangeBingCode } from './oauth.js'
+export type { BingOAuthClient, BingTokens } from './oauth.js'
+export { bingAccountKey, bingSignIn, bingSignInAccountKey, bingTokenExpiry } from './sign-in.js'
+export type { BingCredential, BingGrant, BingGrantStore, BingSignIn } from './sign-in.js'
 export * from './constants.js'
 export * from './types.js'

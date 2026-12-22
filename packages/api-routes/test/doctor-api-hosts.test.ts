@@ -8,14 +8,15 @@ import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/googl
 import { GOOGLE_TOKEN_URL, GSC_API_BASE, INDEXING_API_BASE, URL_INSPECTION_API } from '../../integration-google/src/constants.js'
 import { GA4_ADMIN_API_BASE, GA4_DATA_API_BASE, GOOGLE_TOKEN_URL as GA_TOKEN_URL } from '../../integration-google-analytics/src/constants.js'
 import { GBP_ACCOUNT_MANAGEMENT_BASE, GBP_BUSINESS_INFO_BASE, GBP_LEGACY_V4_BASE, GBP_LODGING_BASE, GBP_PERFORMANCE_BASE, GBP_PLACE_ACTIONS_BASE } from '../../integration-google-business-profile/src/constants.js'
-import { BING_WMT_API_BASE } from '../../integration-bing/src/constants.js'
+import type { BingConnectionRecord } from '../src/bing.js'
+import { BING_OAUTH_TOKEN_URL, BING_WMT_API_BASE } from '../../integration-bing/src/constants.js'
 import { API_HOST_TABLE } from '../src/doctor/checks/api-hosts.js'
 
 const cleanups: Array<() => Promise<void>> = []
 
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup() })
 
-function buildApp(probe: (host: string) => Promise<{ kind: 'reachable' | 'null-routed' | 'private-address' | 'no-address' | 'resolver-unavailable' | 'connect-failed' | 'tls-failed'; host: string; addresses: string[]; durationMs: number }>, connected = true, integration: 'gsc' | 'gbp' = 'gsc') {
+function buildApp(probe: (host: string) => Promise<{ kind: 'reachable' | 'null-routed' | 'private-address' | 'no-address' | 'resolver-unavailable' | 'connect-failed' | 'tls-failed'; host: string; addresses: string[]; durationMs: number }>, connected = true, integration: 'gsc' | 'gbp' = 'gsc', bing?: () => BingConnectionRecord) {
   const db = createTestDatabase()
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()
@@ -32,7 +33,8 @@ function buildApp(probe: (host: string) => Promise<{ kind: 'reachable' | 'null-r
     deleteConnection: () => true,
   }
   const app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore: store, googleStateSecret: 'api-host-test-secret-long-enough', probeApiHost: probe })
+  const bingConnectionStore = bing && { getConnection: bing, upsertConnection: bing, updateConnection: bing, deleteConnection: () => true }
+  app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore: store, bingConnectionStore, googleStateSecret: 'api-host-test-secret-long-enough', probeApiHost: probe })
   cleanups.push(async () => { await app.close(); db.$client.close() })
   return app
 }
@@ -47,7 +49,7 @@ describe('provider API host doctor checks', () => {
     expect(API_HOST_TABLE.gsc).not.toContain(new URL(INDEXING_API_BASE).hostname)
     expect(API_HOST_TABLE.ga).toEqual([new URL(GA4_DATA_API_BASE).hostname, new URL(GA4_ADMIN_API_BASE).hostname, new URL(GA_TOKEN_URL).hostname])
     expect(API_HOST_TABLE.gbp).toEqual([new URL(GBP_ACCOUNT_MANAGEMENT_BASE).hostname, new URL(GBP_BUSINESS_INFO_BASE).hostname, new URL(GBP_PLACE_ACTIONS_BASE).hostname, new URL(GBP_PERFORMANCE_BASE).hostname, new URL(GBP_LEGACY_V4_BASE).hostname, new URL(GBP_LODGING_BASE).hostname, new URL(GA_TOKEN_URL).hostname])
-    expect(API_HOST_TABLE.bing).toEqual([new URL(BING_WMT_API_BASE).hostname])
+    expect(API_HOST_TABLE.bing).toEqual([new URL(BING_WMT_API_BASE).hostname, new URL(BING_OAUTH_TOKEN_URL).hostname])
     expect(API_HOST_TABLE['google-ads']).toEqual(['googleads.googleapis.com', 'oauth2.googleapis.com'])
     expect(API_HOST_TABLE.gtm).toEqual(['tagmanager.googleapis.com', 'oauth2.googleapis.com'])
     expect(API_HOST_TABLE.ads).toEqual(['api.ads.openai.com'])
@@ -85,6 +87,18 @@ describe('provider API host doctor checks', () => {
     expect(check.details.hosts).toContainEqual(result(placeActionsHost, 'null-routed', ['0.0.0.0']))
     expect(check.summary).toContain(placeActionsHost)
     expect(check.remediation).toContain('canonry gbp sync demo')
+  })
+
+  // A sign-in asks another host for its tokens. An API key never does, so a blocked token host is no fault of it.
+  it('reports a blocked Bing token host for a sign-in and not for an API key', async () => {
+    const tokenHost = new URL(BING_OAUTH_TOKEN_URL).hostname
+    const connection = { domain: 'example.com', siteUrl: 'https://example.com/', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' }
+    let access: Partial<BingConnectionRecord> = { apiKey: 'key' }
+    const app = buildApp(async host => host === tokenHost ? result(host, 'null-routed', ['0.0.0.0']) : result(host, 'reachable'), false, 'gsc', () => ({ ...connection, ...access }))
+    const check = async () => (await app.inject({ url: '/api/v1/projects/demo/doctor?check=bing.api.reachable' })).json().checks[0]
+    expect(await check()).toMatchObject({ status: 'ok', code: 'bing.api.ok' })
+    access = { oauth: { grantId: 'grant', accountKey: 'account', accessToken: 'access', refreshToken: 'refresh', tokenExpiresAt: '2026-12-01T01:00:00Z' } }
+    expect(await check()).toMatchObject({ status: 'fail', code: 'bing.api.dns-blocked', summary: expect.stringContaining(tokenHost) })
   })
 
   it('names a null-routed host and skips disconnected integrations', async () => {

@@ -52,7 +52,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`providers/local.md`](providers/local.md) | current | engineers | Local provider behavior and constraints |
 | [`providers/perplexity.md`](providers/perplexity.md) | current | engineers | Perplexity provider behavior and constraints |
 | [`google-search-console-setup.md`](google-search-console-setup.md) | current | operators | Google Search Console OAuth setup and usage |
-| [`bing-webmaster-setup.md`](bing-webmaster-setup.md) | current | operators | Bing Webmaster Tools credentials and usage |
+| [`bing-webmaster-setup.md`](bing-webmaster-setup.md) | current | operators | Bing Webmaster Tools setup with an API key or a sign-in, and usage |
 | [`google-analytics-setup.md`](google-analytics-setup.md) | current | operators | Google Analytics 4 service account setup and usage |
 | [`web-analytics.md`](web-analytics.md) | current | operators, engineers | Web analytics layer: AI-referral counts from a site's own analytics tool, privacy rules, adding a provider |
 | [`web-analytics/amplitude.md`](web-analytics/amplitude.md) | current | operators | Amplitude setup: keys, region, tracked events, query plan and limits |

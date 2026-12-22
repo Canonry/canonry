@@ -46,6 +46,8 @@ function request(
 }
 
 export const marketingDispatch: readonly NativeDispatchCase[] = [
+  request('canonry_bing_sign_in', { project }, 'POST', 'bing/oauth/connect', null,
+    { authUrl: 'https://www.bing.com/webmasters/oauth/authorize?state=signed', redirectUri: 'http://canonry.localhost:4100/api/v1/bing/callback' }),
   request('canonry_bing_url_children', { project, url, page: 0 }, 'GET', 'bing/url-children', null,
     { url, page: 0, rows: [] }, [['page', '0'], ['url', url]]),
   request('canonry_bing_links', { project, url, page: 3 }, 'GET', 'bing/links', null,

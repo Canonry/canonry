@@ -191,6 +191,7 @@ export { credentialFailure } from './feature-outcome.js'
 export { claimSearchSite } from './search-site-change.js'
 export { SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS } from './doctor/checks/site-reachability.js'
 export { runChecks } from './doctor/runner.js'
+export type { BingProject } from './bing.js'
 export type { IndexNowKeyRecord, IndexNowKeyStore } from './indexnow.js'
 export { scheduledHealthCheckIds } from './doctor/registry.js'
 export * from './notifications/alert.js'
@@ -430,6 +431,8 @@ export interface ApiRoutesOptions {
   adsAccountVerificationCacheTtlMs?: AdsRoutesOptions['adsAccountVerificationCacheTtlMs']
   /** Bing Webmaster Tools connection store */
   bingConnectionStore?: BingRoutesOptions['bingConnectionStore']
+  /** Lets people sign in to Bing: the instance's Bing app and the address Bing sends them back to */
+  bingSignIn?: BingRoutesOptions['bingSignIn']
   /** IndexNow keys, kept in config.yaml by `canonry serve`. */
   indexNowKeyStore?: IndexNowRoutesOptions['indexNowKeyStore']
   /** Bing settings summary for settings endpoint */
@@ -901,6 +904,9 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onInspectSitemapRequested: opts.onBingInspectSitemapRequested,
       onSyncRequested: opts.onBingSyncRequested,
       claimScheduledSync: opts.claimScheduledSync,
+      bingSignIn: opts.bingSignIn,
+      oauthStateSecret: opts.googleStateSecret,
+      routePrefix: opts.routePrefix,
     } satisfies BingRoutesOptions)
     await api.register(indexNowRoutes, {
       indexNowKeyStore: opts.indexNowKeyStore,

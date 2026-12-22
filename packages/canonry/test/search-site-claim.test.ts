@@ -1,10 +1,11 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, expect, test, vi } from 'vitest'
-import { claimSearchSite } from '@canonry/canonry-api-routes'
+import { claimSearchSite, type BingProject } from '@canonry/canonry-api-routes'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { archivedConnectionHistory, bingUrlInspections, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
 import * as google from '@canonry/canonry-integration-google'
+import { bingCredentialFor } from '../src/bing-config.js'
 import { executeBingInspectSitemap } from '../src/bing-inspect-sitemap.js'
 import { executeBingSync } from '../src/bing-sync.js'
 import type { CanonryConfig } from '../src/config.js'
@@ -21,15 +22,19 @@ afterEach(() => { vi.restoreAllMocks() })
 
 test('every job puts another site\'s rows away before it asks for its own', async () => {
   const connection = { domain: project.canonicalDomain, createdAt: now, updatedAt: now }
-  // An older copy of the file: it names `selected`, while the rows stored since came from `former`.
-  const config = {
-    google: { clientId: 'id', clientSecret: 'secret', connections: [{ ...connection, connectionType: 'gsc', propertyId: selected, refreshToken: 'r', accessToken: 'a', tokenExpiresAt: '2099-01-01T00:00:00Z' }] },
-    bing: { connections: [{ ...connection, apiKey: 'claim-test-key', siteUrl: selected }] },
-  } as unknown as CanonryConfig
-  for (const [kind, execute] of [
-    [RunKinds['gsc-sync'], executeGscSync], [RunKinds['inspect-sitemap'], executeInspectSitemap],
-    [RunKinds['bing-sync'], executeBingSync], [RunKinds['bing-inspect-sitemap'], executeBingInspectSitemap],
+  const bingKey = { apiKey: 'claim-test-key' }
+  // A sign-in asks for a new token before anything else.
+  const bingSignIn = { oauth: { grantId: 'g', accountKey: 'claim-test-account', accessToken: 'a', refreshToken: 'r', tokenExpiresAt: now } }
+  for (const [kind, execute, bingAccess] of [
+    [RunKinds['gsc-sync'], executeGscSync, bingKey], [RunKinds['inspect-sitemap'], executeInspectSitemap, bingKey],
+    [RunKinds['bing-sync'], executeBingSync, bingKey], [RunKinds['bing-sync'], executeBingSync, bingSignIn],
+    [RunKinds['bing-inspect-sitemap'], executeBingInspectSitemap, bingKey],
   ] as const) {
+    // An older copy of the file: it names `selected`, while the rows stored since came from `former`.
+    const config = {
+      google: { clientId: 'id', clientSecret: 'secret', connections: [{ ...connection, connectionType: 'gsc', propertyId: selected, refreshToken: 'r', accessToken: 'a', tokenExpiresAt: '2099-01-01T00:00:00Z' }] },
+      bing: { clientId: 'id', clientSecret: 'secret', connections: [{ ...connection, ...bingAccess, siteUrl: selected }] },
+    } as unknown as CanonryConfig
     const engine = kind.startsWith('bing') ? 'bing' : 'google'
     const table = engine === 'bing' ? bingUrlInspections : gscUrlInspections
     const db = createTestDatabase()
@@ -50,7 +55,8 @@ test('every job puts another site\'s rows away before it asks for its own', asyn
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => refuse().catch(() => new Response('{}', { status: 401 })))
     vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(refuse)
     vi.spyOn(sitemaps, 'fetchAndParseSitemap').mockImplementation(refuse)
-    await execute(db, 'run', project.id, { config, sleep: async () => {} }).catch(() => {})
+    const getCredential = (signedIn: BingProject) => bingCredentialFor(db, config, signedIn, vi.fn())
+    await execute(db, 'run', project.id, { config, getCredential, sleep: async () => {} }).catch(() => {})
 
     expect(atFirstRequest[0], kind).toEqual([{ url: selected }])
     expect(db.select({ site: archivedConnectionHistory.propertyId }).from(archivedConnectionHistory).where(eq(archivedConnectionHistory.projectId, project.id)).all(), kind)

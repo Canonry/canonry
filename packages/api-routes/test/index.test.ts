@@ -1593,4 +1593,38 @@ describe('api-routes', () => {
       fs.rmSync(settingsCtx.tmpDir, { recursive: true, force: true })
     }
   })
+
+  it('PUT /api/v1/settings/bing takes a key, a whole OAuth client, or both', async () => {
+    const saved: unknown[] = []
+    const summary = { configured: true, oauth: { configured: true, redirectUri: 'http://canonry.localhost:4100/api/v1/bing/callback' } }
+    const settingsCtx = buildApp({
+      bingSettingsSummary: summary,
+      onBingSettingsUpdate: (update) => {
+        saved.push(update)
+        return summary
+      },
+    })
+    const put = (payload?: object) => settingsCtx.app.inject({ method: 'PUT', url: '/api/v1/settings/bing', payload })
+    try {
+      const key = { apiKey: 'bing-key' }
+      const client = { clientId: 'bing-client-id', clientSecret: 'bing-client-secret' }
+      const accepted = [key, client, { ...key, ...client }]
+      for (const payload of accepted) {
+        const res = await put(payload)
+        expect(res.statusCode).toBe(200)
+        expect(res.json()).toEqual(summary)
+      }
+      // Half a client would leave an instance that nobody can sign in with.
+      for (const payload of [undefined, {}, { apiKey: '' }, { clientId: 'bing-client-id' }, { ...key, clientSecret: 'bing-client-secret' }]) {
+        const res = await put(payload)
+        expect(res.statusCode).toBe(400)
+        expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: 'Supply apiKey, or clientId and clientSecret together.' } })
+      }
+      expect(saved).toEqual(accepted)
+      expect((await settingsCtx.app.inject({ method: 'GET', url: '/api/v1/settings' })).json<{ bing: unknown }>().bing).toEqual(summary)
+    } finally {
+      await settingsCtx.app.close()
+      fs.rmSync(settingsCtx.tmpDir, { recursive: true, force: true })
+    }
+  })
 })

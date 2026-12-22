@@ -5,7 +5,7 @@ import { oauthStartAttribution } from './connection-telemetry.js'
 import { buildSignedGoogleOAuthState, GOOGLE_OAUTH_STATE_MAX_AGE_MS } from './google-oauth-state.js'
 import { cookieIsSecure, parseCookieHeader } from './user-session.js'
 
-// A sign-in that a project starts and the provider's public callback finishes (`google.ts`).
+// A sign-in that a project starts and the provider's public callback finishes (`google.ts`, `bing-sign-in.ts`).
 
 const OAUTH_PENDING_FLOW_MAX = 256
 const OPAQUE_NONCE_PATTERN = /^[\w-]{43}$/
@@ -42,7 +42,7 @@ export interface OAuthFlowState<T extends string> {
   projectId: string
   projectName: string
   domain: string
-  /** The connection this sign-in makes, such as `gsc`. */
+  /** The connection this sign-in makes, such as `gsc` or `bing`. */
   type: T
   propertyId: string | undefined
   redirectUri: string

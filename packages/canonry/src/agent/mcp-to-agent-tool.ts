@@ -1061,6 +1061,7 @@ export const AERO_EXCLUDED_MCP_TOOLS: ReadonlySet<CanonryMcpToolName> = new Set(
   CanonryMcpToolNames.canonry_ga_oauth_start,
   CanonryMcpToolNames.canonry_ga_connect,
   CanonryMcpToolNames.canonry_bing_connect,
+  CanonryMcpToolNames.canonry_bing_sign_in,
   CanonryMcpToolNames.canonry_bing_sites,
   CanonryMcpToolNames.canonry_bing_set_site,
   // The IndexNow key must match the file the operator serves on the site.

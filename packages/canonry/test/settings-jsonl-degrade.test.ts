@@ -70,6 +70,12 @@ describe('showSettings — jsonl degrades to the json document', () => {
     expect(out).toMatch(/Google OAuth:/)
     expect(out).toMatch(/not configured/)
     expect(() => JSON.parse(out)).toThrow()
+
+    // This server is older than the Bing sign-in. The next one has nothing for Bing yet, and says what is missing.
+    expect(out).toMatch(/Bing Webmaster Tools:\s+Access: +configured$/)
+    mockGetSettings.mockResolvedValue({ ...settings, bing: { configured: false, oauth: { configured: false, redirectUri: null } } })
+    expect(await captureLog(() => showSettings(undefined)))
+      .toMatch(/Access: +no saved API key and no connected project\s+Sign-in: +not configured\s+Redirect URI: unknown; set publicUrl in config\.yaml/)
   })
 })
 

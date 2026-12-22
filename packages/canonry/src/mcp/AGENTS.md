@@ -140,10 +140,11 @@ Use `canonry_webflow_onboard` to preview mappings and `canonry_webflow_onboard_a
 Webflow item release and withdrawal require `webflow.publish`. Pass the reviewed staged timestamp to publish and preserve the distinct API and public outcomes.
 
 The `connections` help workflow discovers project setup in the `gsc`, `ga`,
-`bing` and `traffic` toolkits. Google returns a browser consent URL. Bing
-uses the saved Settings key. Cloud Run reuses a credential bound to the exact
-target or returns the dashboard form for private setup. Keep help filtered
-to the caller's catalog and keep account credentials out of agent prompts.
+`bing` and `traffic` toolkits. Google and `canonry_bing_sign_in` return a
+browser consent URL. `canonry_bing_connect` uses the saved Settings key. Cloud
+Run reuses a credential bound to the exact target or returns the dashboard form
+for private setup. Keep help filtered to the caller's catalog and keep account
+credentials out of agent prompts.
 
 Keep `canonry_answer_mentions`, `canonry_run_get`, `canonry_citation_social`
 and `canonry_citation_urls` in core. Use `canonry_answer_mentions` for counts
