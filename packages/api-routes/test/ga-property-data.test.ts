@@ -1,8 +1,9 @@
 import Fastify from 'fastify'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useSharedRouteFixture } from './route-fixture.js'
 import { and, eq } from 'drizzle-orm'
 import {
+  calendarDateRange,
   ga4StatusDtoSchema,
   gaAcquisitionResponseSchema,
   gaMeasurementAnalysisDtoSchema,
@@ -14,18 +15,20 @@ import {
 } from '@canonry/canonry-contracts'
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { auditLog, gaSearchLandingWindows, runs } from '@canonry/canonry-db'
-import type { GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
+import {
+  archivedConnectionHistory, auditLog, gaMeasurementSyncStates, gaSearchLandingPages, gaSearchLandingWindows, gaSyncCoverage, gaTrafficSnapshots, projects, runs,
+} from '@canonry/canonry-db'
+import type { GA4DateRange, GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
 import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
 import type { Ga4CredentialRecord, Ga4CredentialStore } from '../src/ga.js'
 import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
 import { dailyTotals } from './ga-sync-fixtures.js'
 
-// GA4 rows carry no property, so a project's GA data is only ever one
+// GA4 rows carry no property, so a project's GA tables only ever hold one
 // property's: every write that moves a project to another property, or to
-// none, clears it. These tests sync one property into every GA table, make
-// each such write, and read everything back.
+// none, puts them away until that property is selected again. These tests sync
+// one property into every GA table, make each such write, and read everything back.
 
 const PROJECT = 'switching'
 const BYSTANDER = 'bystander'
@@ -126,7 +129,7 @@ function connectOAuth(ctx: Context, propertyId: string): void {
 
 /** GA4's totals for a window and the period before it, both ending inside the synced days. */
 function windowMetrics(windowKey: GaOverviewWindow): GA4WindowMetrics {
-  const days = windowKey === '7d' ? 7 : windowKey === '30d' ? 30 : 90
+  const days = Number.parseInt(windowKey, 10)
   const period = (start: number, end: number): GA4WindowMetricsPeriod => ({
     startDate: daysAgo(start),
     endDate: daysAgo(end),
@@ -198,8 +201,88 @@ async function mockGa4() {
   vi.spyOn(ga, 'verifyConnectionWithToken').mockResolvedValue(true)
 }
 
-async function sync(ctx: Context, project: string): Promise<void> {
-  const response = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${project}/ga/sync`, payload: { days: 30 } })
+const DAY = 86_400_000
+/** The tables that hold a row a day, by the report that fills them. */
+const DAILY_TABLES = {
+  traffic: 'ga_traffic_snapshots',
+  ai: 'ga_ai_referrals',
+  social: 'ga_social_referrals',
+  acquisition: 'ga_acquisition_daily',
+  leads: 'ga_lead_events_daily',
+}
+type DailyReport = keyof typeof DAILY_TABLES
+
+/** Each daily report with the same value. */
+function each<T>(value: T): Record<DailyReport, T> {
+  return { traffic: value, ai: value, social: value, acquisition: value, leads: value }
+}
+
+/**
+ * GA4 on a property with visits every day, as of now: a daily report answers one
+ * row for each day it is asked for. Answers those ranges in order, in days ago:
+ * `30..0` is from 30 days ago through today. `before` runs ahead of an answer,
+ * and what it throws is the answer.
+ */
+async function dailyGa4(before: (report: DailyReport, range: string, days: number) => Promise<unknown> | void = () => {}) {
+  vi.restoreAllMocks()
+  await mockGa4()
+  const ga = await import('@canonry/canonry-integration-google-analytics')
+  const asked: Record<DailyReport, string[]> = { traffic: [], ai: [], social: [], acquisition: [], leads: [] }
+  const today = Date.parse(daysAgo(0))
+  const answer = async <T>(report: DailyReport, { startDate, endDate }: GA4DateRange, row: (date: string) => T): Promise<T[]> => {
+    const range = [startDate, endDate].map(date => (today - Date.parse(date)) / DAY).join('..')
+    asked[report].push(range)
+    const dates = calendarDateRange(startDate, endDate)
+    await before(report, range, dates.length)
+    return dates.map(row)
+  }
+  const page = { channelGroup: 'Referral', landingPage: '/', hostName: DOMAIN }
+  vi.mocked(ga.fetchAggregateSummary).mockImplementation(async (_token, _property, days) => ({
+    periodStart: daysAgo(days!), periodEnd: daysAgo(0), totalSessions: 12, totalOrganicSessions: 5, totalUsers: 9,
+  }))
+  vi.mocked(ga.fetchDailyTotals).mockImplementation(async (_token, _property, _days, options) => dailyTotals(
+    calendarDateRange(options!.dateRange!.startDate, options!.dateRange!.endDate)
+      .map(date => ({ date, sessions: 12, users: 9, engagementRate: 0.6, newUsers: 4 }))))
+  vi.mocked(ga.fetchTrafficByLandingPage).mockImplementation((_token, _property, _days, range) => answer('traffic', range!, date => (
+    { date, landingPage: '/', sessions: 12, organicSessions: 5, directSessions: 3, users: 9 })))
+  vi.mocked(ga.fetchAiReferrals).mockImplementation((_token, _property, _days, range) => answer('ai', range!, date => (
+    { ...page, date, source: 'chatgpt.com', medium: 'referral', trafficClass: 'organic', sessions: 2, users: 2, sourceDimension: 'session' })))
+  vi.mocked(ga.fetchSocialReferrals).mockImplementation((_token, _property, _days, range) => answer('social', range!, date => (
+    { date, source: 'facebook.com', medium: 'social', channelGroup: 'Organic Social', sessions: 1, users: 1 })))
+  vi.mocked(ga.fetchAcquisitionByChannel).mockImplementation(async (_token, _property, _days, options) => ({
+    ...options!.dateRange!,
+    rows: await answer('acquisition', options!.dateRange!, date => ({ ...page, date, source: 'chatgpt.com', medium: 'referral', sessions: 5 })),
+  }))
+  vi.mocked(ga.fetchLeadEvents).mockImplementation(async (_token, _property, _names, _days, range) => ({
+    ...range!,
+    attributionScope: 'landing-page',
+    rows: await answer('leads', range!, date => ({ ...page, date, source: 'chatgpt.com', medium: 'referral', eventName: 'generate_lead', eventCount: 1 })),
+  }))
+  return asked
+}
+
+/** The day of each row of each daily report, oldest first. */
+function storedDays(ctx: Context, where = '1'): Record<DailyReport, string[]> {
+  return Object.fromEntries(Object.entries(DAILY_TABLES).map(([report, table]) => [report, ctx.db.$client
+    .prepare(`SELECT date FROM ${table} WHERE project_id = ? AND ${where} ORDER BY date`).pluck().all(ctx.projectId)])) as Record<DailyReport, string[]>
+}
+
+/** Every daily report holds each day once, from its first through today, and none older than two weeks as it was while filling. */
+function expectWhole(ctx: Context): void {
+  for (const [report, days] of Object.entries(storedDays(ctx))) expect(days, report).toEqual(calendarDateRange(days[0]!, daysAgo(0)))
+  expect(ctx.db.$client.prepare('SELECT component, date FROM ga_sync_coverage WHERE project_id = ? AND NOT settled AND date < ?')
+    .all(ctx.projectId, daysAgo(13))).toEqual([])
+}
+
+/** Move the clock without a timer: only `Date` is fake. */
+function startClock(now: string): (days: number) => void {
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.parse(now) })
+  onTestFinished(() => { vi.useRealTimers() })
+  return days => { vi.setSystemTime(Date.now() + days * DAY) }
+}
+
+async function sync(ctx: Context, project: string, payload: { days: number; only?: string } = { days: 30 }): Promise<void> {
+  const response = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${project}/ga/sync`, payload })
   expect(response.statusCode).toBe(200)
 }
 
@@ -218,7 +301,14 @@ function gaRowCounts(ctx: Context, projectId: string): Record<string, number> {
   }))
 }
 
-/** Row counts after a sync, which filled every GA table, so a later 0 proves a clear. */
+/** Every row of the project in every `ga_*` table. */
+function gaRows(ctx: Context, projectId: string): Record<string, unknown[]> {
+  return Object.fromEntries(Object.keys(gaRowCounts(ctx, projectId)).map(name => [name, ctx.db.$client
+    .prepare(`SELECT * FROM "${name}" WHERE project_id = ?`).all(projectId)
+    .map(row => JSON.stringify(row)).sort()]))
+}
+
+/** Row counts after a sync, which filled every GA table, so a later 0 proves the rows left. */
 function syncedRowCounts(ctx: Context, projectId: string): Record<string, number> {
   const counts = gaRowCounts(ctx, projectId)
   expect(Object.keys(counts)).toEqual(expect.arrayContaining([
@@ -295,12 +385,16 @@ function neverSynced(propertyId: string | null) {
   return { ...stored, trafficSessions: 0, overview: { syncedAt: null, sessions: null, daysWithSessions: 0 } }
 }
 
-function dataClearedAudits(ctx: Context, projectId: string) {
+function historyMovedAudits(ctx: Context, projectId: string) {
   return ctx.db.select({ actor: auditLog.actor, entityId: auditLog.entityId, diff: auditLog.diff })
     .from(auditLog)
-    .where(and(eq(auditLog.projectId, projectId), eq(auditLog.action, 'ga4.data-cleared')))
+    .where(and(eq(auditLog.projectId, projectId), eq(auditLog.action, 'ga4.history-moved')))
     .all()
     .map(entry => ({ ...entry, diff: JSON.parse(entry.diff ?? 'null') as unknown }))
+}
+
+function total(counts: Record<string, number>): number {
+  return Object.values(counts).reduce((sum, count) => sum + count, 0)
 }
 
 function serviceAccountKey(privateKey = 'fake-key'): string {
@@ -398,12 +492,13 @@ describe('GA4 data belongs to one property', () => {
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
   })
 
-  it('deletes every row the syncs stored on ga disconnect, and every read shows the project as never synced', async () => {
+  it('puts away every row the syncs stored on ga disconnect, and brings them back with the property', async () => {
     connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
     connectOAuth(ctx, OLD_PROPERTY)
     await sync(ctx, PROJECT)
     await sync(ctx, BYSTANDER)
     const before = syncedRowCounts(ctx, ctx.projectId)
+    const rows = gaRows(ctx, ctx.projectId)
     const bystander = syncedRowCounts(ctx, ctx.bystanderId)
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
 
@@ -413,13 +508,274 @@ describe('GA4 data belongs to one property', () => {
     expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
     expect(await gaReads(ctx, PROJECT)).toEqual(neverSynced(null))
     expect(gaRowCounts(ctx, ctx.bystanderId)).toEqual(bystander)
+
+    // Another property starts empty, and never sees what was put away.
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(await gaReads(ctx, PROJECT)).toEqual(neverSynced(NEW_PROPERTY))
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+    expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
+    expect(gaRowCounts(ctx, ctx.bystanderId)).toEqual(bystander)
+    expect(historyMovedAudits(ctx, ctx.projectId).map(entry => entry.diff)).toEqual([
+      { previousPropertyId: OLD_PROPERTY, propertyId: null, archived: total(before), restored: 0 },
+      { previousPropertyId: NEW_PROPERTY, propertyId: OLD_PROPERTY, archived: 0, restored: total(before) },
+    ])
+  })
+
+  it('puts away the rows of a removed service account when the project reads on through a shared sign-in', async () => {
+    connectOAuth(ctx, OLD_PROPERTY)
+    ctx.googleConnections.get(`${DOMAIN}:ga4`)!.createdByProjectId = await createProject(ctx.app, 'sibling')
+    await sync(ctx, PROJECT)
+    const signInRows = gaRows(ctx, ctx.projectId)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    await sync(ctx, PROJECT)
+    const ownRows = gaRows(ctx, ctx.projectId)
+    const disconnect = async () => expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
+
+    await disconnect()
+    expect(gaRows(ctx, ctx.projectId)).toEqual(signInRows)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(ownRows)
+
+    // Both read the same property: the rows stay.
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    await disconnect()
+    expect(gaRows(ctx, ctx.projectId)).toEqual(signInRows)
+    expect(historyMovedAudits(ctx, ctx.projectId)).toHaveLength(4)
+  })
+
+  it('keeps rows stored before syncs recorded their property, and takes it from the connection', async () => {
+    const forgetProperty = () => { for (const table of [gaSyncCoverage, gaSearchLandingPages, gaSearchLandingWindows]) ctx.db.delete(table).run() }
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    ctx.db.update(gaTrafficSnapshots).set({ date: '2026-01-01' }).where(eq(gaTrafficSnapshots.projectId, ctx.projectId)).run()
+    const old = gaRows(ctx, ctx.projectId).ga_traffic_snapshots!
+    forgetProperty()
+    await dailyGa4()
+    await sync(ctx, PROJECT)
+    expect(gaRows(ctx, ctx.projectId).ga_traffic_snapshots).toEqual(expect.arrayContaining(old))
+
+    const before = syncedRowCounts(ctx, ctx.projectId)
+    forgetProperty()
+    const rows = gaRows(ctx, ctx.projectId)
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
+    expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+  })
+
+  it('puts away rows of another property before a sync stores its own, when no request moved them', async () => {
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    const rows = gaRows(ctx, ctx.projectId)
+
+    // A hand-edited config, or a connection saved by a request that then failed.
+    connectServiceAccount(ctx, PROJECT, NEW_PROPERTY)
+    await sync(ctx, PROJECT)
+    const properties = ctx.db.$client.prepare('SELECT DISTINCT property_id FROM ga_sync_coverage WHERE project_id = ?').pluck()
+    expect(properties.all(ctx.projectId)).toEqual([NEW_PROPERTY])
+    expect(syncedRowCounts(ctx, ctx.projectId)).toEqual(Object.fromEntries(Object.entries(rows).map(([name, stored]) => [name, stored.length])))
+    expect(Object.values(gaRows(ctx, ctx.projectId)).flat().filter(row => Object.values(rows).flat().includes(row))).toEqual([])
+
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+  })
+
+  it('brings back what was kept before a sync, when no request selected the property again', async () => {
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    const coverage = gaRows(ctx, ctx.projectId).ga_sync_coverage!
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
+
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    // The days this sync did not read again are the ones that were kept, and
+    // nothing stays behind for a later disconnect to replace.
+    const kept = gaRows(ctx, ctx.projectId).ga_sync_coverage!.filter(row => coverage.includes(row))
+    expect(kept).not.toEqual([])
+    expect(ctx.db.select().from(archivedConnectionHistory).all()).toEqual([])
+  })
+
+  it('reads the days it missed after time away, and each day once more when GA4 has settled it', async () => {
+    const pass = startClock('2026-06-01T12:00:00Z')
+    /** Syncs `later` days later, and answers the ranges each daily report asked for. */
+    const syncAfter = async (later: number, payload?: { days: number; only?: string }) => {
+      pass(later)
+      const asked = await dailyGa4()
+      await sync(ctx, PROJECT, payload)
+      return asked
+    }
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    expect(await syncAfter(0)).toEqual({ ...each(['30..0']), acquisition: ['180..0'], leads: ['180..0'] })
+    // Day to day: the last two weeks, and the day that just left them, also when a sync asks for less.
+    expect(await syncAfter(1)).toEqual(each(['14..0']))
+    expect(await syncAfter(1, { days: 7 })).toEqual(each(['7..0', '14..14']))
+    expectWhole(ctx)
+
+    // Away for as long as a sync goes back: no day is unread, but the last two weeks were read while they were filling.
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(await syncAfter(30)).toEqual(each(['30..0', '43..37', '36..31']))
+    expectWhole(ctx)
+    expect(await syncAfter(1)).toEqual(each(['14..0']))
+    expect(await syncAfter(80)).toEqual(each(['30..0', '93..87', '86..80', '79..73', '72..66', '65..59', '58..52', '51..45', '44..38', '37..31']))
+    expectWhole(ctx)
+    const aiMonths = async (startDate: string, endDate: string) => {
+      const { months, trend } = (await ctx.app.inject({
+        method: 'GET', url: `/api/v1/projects/${PROJECT}/ga/ai-referral-daily?startDate=${startDate}&endDate=${endDate}`,
+      })).json<{ months: Array<{ month: string; sessions: number | null; complete: boolean }>; trend: unknown }>()
+      return { months: months.map(({ month, sessions, complete }) => [month, sessions, complete]), trend }
+    }
+    // Each report catches up from its own last day. Until then its days are unread, whatever the others read.
+    await syncAfter(40, { days: 30, only: 'traffic' })
+    expect((await aiMonths('2026-08-01', '2026-10-31')).months).toEqual([['2026-08', 62, true], ['2026-09', 44, false], ['2026-10', null, false]])
+    const missed = ['30..0', '54..48', '47..41', '40..34', '33..31']
+    expect(await syncAfter(1)).toEqual({ ...each(['14..0']), ai: missed, social: missed })
+    expectWhole(ctx)
+
+    // Back after more than a year. GA4 detail goes back 180 days, daily totals 360.
+    expect((await syncAfter(400)).ai.slice(0, 2)).toEqual(['30..0', '180..174'])
+    expect(storedDays(ctx).ai).toEqual([...calendarDateRange('2026-05-02', '2026-11-02'), ...calendarDateRange('2027-06-10', '2027-12-07')])
+    // The site had visits on the days between, but no sync asked which of them came from AI.
+    expect(await aiMonths('2026-10-01', '2027-08-31')).toMatchObject({
+      months: [
+        ['2026-10', 62, true], ['2026-11', 4, false], ['2026-12', null, false], ['2027-01', null, false], ['2027-02', null, false],
+        ['2027-03', null, false], ['2027-04', null, false], ['2027-05', null, false], ['2027-06', 42, false], ['2027-07', 62, true], ['2027-08', 62, true],
+      ],
+      trend: { start: 2, end: 2 },
+    })
+  })
+
+  it.each([
+    {
+      name: 'GA4 fails',
+      during: () => { throw new Error('GA4 Data API error (503): backend unavailable') },
+      status: 200, run: RunStatuses.completed, outcome: 'partial',
+    },
+    {
+      name: 'the sync is cancelled',
+      during: (c: Context, runId: string) => c.app.inject({ method: 'POST', url: `/api/v1/runs/${runId}/cancel` }).then(),
+      status: 409, run: RunStatuses.cancelled, outcome: 'cancelled',
+    },
+    {
+      name: 'the project moves to another property',
+      during: (c: Context) => gaConnect(c, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() }),
+      status: 400, run: RunStatuses.failed, outcome: 'failed',
+    },
+  ])('saves the days of a busy property, then the ones it missed week by week, until $name', async ({ during, status, run, outcome }) => {
+    const pass = startClock('2026-06-01T12:00:00Z')
+    // Two months of this property are more rows than GA4 gives for one report.
+    const busy = (days: number) => { if (days > 31) throw new Error('GA4 report truncated: page limit (50) reached before all rows were fetched') }
+    const latestRun = () => ctx.db.$client.prepare('SELECT id, status FROM runs WHERE project_id = ? ORDER BY rowid DESC LIMIT 1')
+      .get(ctx.projectId) as { id: string; status: string }
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await dailyGa4()
+    await sync(ctx, PROJECT)
+
+    pass(60)
+    await dailyGa4((report, range, days) => {
+      busy(days)
+      if (report === 'ai' && range === '66..60') return during(ctx, latestRun().id)
+    })
+    const response = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/sync`, payload: { days: 30 } })
+    expect(response.statusCode, response.body).toBe(status)
+    expect(response.json<{ missedDays?: unknown }>().missedDays).toEqual(status === 200
+      ? { startDate: daysAgo(66), endDate: daysAgo(31), error: 'GA4 Data API error (503): backend unavailable' }
+      : undefined)
+    const { id, status: ended } = latestRun()
+    expect(ended).toBe(run)
+    expect(ctx.outcomes.findLast(event => event.properties.operation === 'sync')?.properties.status).toBe(outcome)
+    // Another property never sees them. For this one, all that came before is saved, and of that week no report.
+    if (run === RunStatuses.failed) expect(storedDays(ctx)).toEqual(each([]))
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(storedDays(ctx, `sync_run_id = '${id}'`)).toEqual(each([
+      ...calendarDateRange(daysAgo(73), daysAgo(67)), ...calendarDateRange(daysAgo(30), daysAgo(0)),
+    ]))
+
+    pass(1)
+    const asked = await dailyGa4((_report, _range, days) => busy(days))
+    await sync(ctx, PROJECT)
+    expect(asked.ai.slice(0, 2)).toEqual(['14..0', '67..61'])
+    expectWhole(ctx)
+  })
+
+  it('catches up on channel sessions and lead events only together, because lead rates divide one by the other', async () => {
+    const pass = startClock('2026-06-01T12:00:00Z')
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await dailyGa4()
+    await sync(ctx, PROJECT)
+    const caughtUp = each(['30..0', '73..67', '66..60', '59..53', '52..46', '45..39', '38..32', '31..31'])
+    for (const failing of ['acquisition', 'leads'] as const) {
+      pass(60)
+      const asked = await dailyGa4(report => { if (report === failing) throw new Error('GA4 Data API error (503): backend unavailable') })
+      await sync(ctx, PROJECT)
+      expect(asked, failing).toEqual({ ...caughtUp, acquisition: ['30..0'], leads: ['30..0'] })
+      pass(1)
+      await dailyGa4()
+      await sync(ctx, PROJECT)
+      expectWhole(ctx)
+    }
+    // A project that counts no lead events has no rate to spoil, and asks for none, even if its stored state names an empty list.
+    ctx.db.update(projects).set({ measurement: { marketingHosts: [], brandTerms: [], leadEventNames: [] } }).where(eq(projects.id, ctx.projectId)).run()
+    ctx.db.update(gaMeasurementSyncStates).set({ leadEventNames: [] }).run()
+    pass(60)
+    const asked = await dailyGa4()
+    await sync(ctx, PROJECT)
+    expect(asked).toEqual({ ...caughtUp, leads: [] })
+  })
+
+  it('goes on from the days an older version read, which recorded neither them nor their property', async () => {
+    const pass = startClock('2026-06-01T12:00:00Z')
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await dailyGa4()
+    await sync(ctx, PROJECT)
+    ctx.db.delete(gaSyncCoverage).run()
+
+    pass(60)
+    const asked = await dailyGa4()
+    await sync(ctx, PROJECT)
+    expect(asked.traffic.slice(0, 2)).toEqual(['30..0', '73..67'])
+    expectWhole(ctx)
+
+    // Only the landing-page snapshot names the property now, and the connection already names another one.
+    ctx.db.delete(gaSyncCoverage).run()
+    const rows = gaRows(ctx, ctx.projectId)
+    connectServiceAccount(ctx, PROJECT, NEW_PROPERTY)
+    await sync(ctx, PROJECT)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+  })
+
+  it.each([
+    { name: 'a service account', connect: connectServiceAccount, key: { keyJson: serviceAccountKey() } },
+    { name: 'a Google sign-in', connect: (c: Context, _project: string, propertyId: string) => connectOAuth(c, propertyId), key: {} },
+  ])('finishes a move that failed when $name connects the same property again', async ({ connect, key }) => {
+    connect(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    const before = syncedRowCounts(ctx, ctx.projectId)
+    const rows = gaRows(ctx, ctx.projectId)
+    ctx.db.$client.exec("CREATE TRIGGER full_disk BEFORE INSERT ON archived_connection_history BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, ...key })).toBe(500)
+    // The connection names the new property, and the rows are still the old one's: no sync stores beside them.
+    const refused = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/sync`, payload: { days: 30 } })
+    expect(refused.statusCode).toBe(500)
+    expect(ctx.db.select({ status: runs.status, error: runs.error }).from(runs)
+      .where(eq(runs.id, refused.json<{ error: { details: { runId: string } } }>().error.details.runId)).get())
+      .toEqual({ status: RunStatuses.failed, error: expect.stringContaining('archived_connection_history') })
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+    ctx.db.$client.exec('DROP TRIGGER full_disk')
+
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, ...key })).toBe(200)
+    expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, ...key })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
   })
 
   it.each([
     {
       name: 'a service-account connect to another property',
       connect: (c: Context) => connectServiceAccount(c, PROJECT, OLD_PROPERTY),
-      write: (c: Context) => gaConnect(c, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() }),
+      write: (c: Context, propertyId: string) => gaConnect(c, PROJECT, { propertyId, keyJson: serviceAccountKey() }),
       status: 200,
       propertyId: NEW_PROPERTY,
       actor: 'api',
@@ -427,7 +783,7 @@ describe('GA4 data belongs to one property', () => {
     {
       name: 'an OAuth property selection (ga connect)',
       connect: (c: Context) => connectOAuth(c, OLD_PROPERTY),
-      write: (c: Context) => gaConnect(c, PROJECT, { propertyId: NEW_PROPERTY }),
+      write: (c: Context, propertyId: string) => gaConnect(c, PROJECT, { propertyId }),
       status: 200,
       propertyId: NEW_PROPERTY,
       actor: 'api',
@@ -435,10 +791,10 @@ describe('GA4 data belongs to one property', () => {
     {
       name: 'a property set on the OAuth connection',
       connect: (c: Context) => connectOAuth(c, OLD_PROPERTY),
-      write: async (c: Context) => (await c.app.inject({
+      write: async (c: Context, propertyId: string) => (await c.app.inject({
         method: 'PUT',
         url: `/api/v1/projects/${PROJECT}/google/connections/ga4/property`,
-        payload: { propertyId: NEW_PROPERTY },
+        payload: { propertyId },
       })).statusCode,
       status: 200,
       propertyId: NEW_PROPERTY,
@@ -447,7 +803,7 @@ describe('GA4 data belongs to one property', () => {
     {
       name: 'an OAuth callback that names another property',
       connect: (c: Context) => connectOAuth(c, OLD_PROPERTY),
-      write: (c: Context) => googleOAuthCallback(c, { type: 'ga4', propertyId: NEW_PROPERTY }),
+      write: (c: Context, propertyId: string) => googleOAuthCallback(c, { type: 'ga4', propertyId }),
       status: 200,
       propertyId: NEW_PROPERTY,
       actor: 'oauth',
@@ -460,23 +816,34 @@ describe('GA4 data belongs to one property', () => {
       propertyId: null,
       actor: 'api',
     },
-  ])('clears the old property\'s rows after $name, and every read shows the project as never synced', async (move) => {
+  ])('puts away the old property\'s rows after $name, and brings back exactly them with it', async (move) => {
     move.connect(ctx)
     await sync(ctx, PROJECT)
     await sync(ctx, BYSTANDER)
     const before = syncedRowCounts(ctx, ctx.projectId)
+    const oldRows = gaRows(ctx, ctx.projectId)
     const bystander = syncedRowCounts(ctx, ctx.bystanderId)
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
 
-    expect(await move.write(ctx)).toBe(move.status)
+    expect(await move.write(ctx, NEW_PROPERTY)).toBe(move.status)
 
     expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
     expect(await gaReads(ctx, PROJECT)).toEqual(neverSynced(move.propertyId))
-    expect(dataClearedAudits(ctx, ctx.projectId)).toEqual([{
+    expect(historyMovedAudits(ctx, ctx.projectId)).toEqual([{
       actor: move.actor,
       entityId: move.propertyId,
-      diff: { previousPropertyId: OLD_PROPERTY, propertyId: move.propertyId },
+      diff: { previousPropertyId: OLD_PROPERTY, propertyId: move.propertyId, archived: total(before), restored: 0 },
     }])
+
+    // Without a property there is nothing to sync. Its connection comes back as it was made.
+    const select = move.propertyId ? move.write : (c: Context, propertyId: string) => googleOAuthCallback(c, { type: 'ga4', propertyId })
+    if (move.propertyId) await sync(ctx, PROJECT)
+    const newRows = gaRows(ctx, ctx.projectId)
+    expect(await select(ctx, OLD_PROPERTY)).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(oldRows)
+    expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
+    expect(await select(ctx, NEW_PROPERTY)).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(newRows)
     expect(gaRowCounts(ctx, ctx.bystanderId)).toEqual(bystander)
   })
 
@@ -514,7 +881,7 @@ describe('GA4 data belongs to one property', () => {
 
     expect(gaRowCounts(ctx, ctx.projectId)).toEqual(before)
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
-    expect(dataClearedAudits(ctx, ctx.projectId)).toEqual([])
+    expect(historyMovedAudits(ctx, ctx.projectId)).toEqual([])
   })
 
   it.each([
@@ -530,7 +897,7 @@ describe('GA4 data belongs to one property', () => {
       status: 204,
       propertyId: null,
     },
-  ])('clears another project on the same domain that $name moves, and keeps one its service account pins', async (write) => {
+  ])('moves the rows of another project on the domain that $name moves, and keeps one its service account pins', async (write) => {
     // All three share the domain's OAuth connection with PROJECT. Only `pinned`
     // has its own service account, and `unsynced` never synced.
     const siblingId = await createProject(ctx.app, 'sibling')
@@ -540,6 +907,7 @@ describe('GA4 data belongs to one property', () => {
     connectServiceAccount(ctx, 'pinned', OLD_PROPERTY)
     for (const project of [PROJECT, 'sibling', 'pinned']) await sync(ctx, project)
     const sibling = syncedRowCounts(ctx, siblingId)
+    const siblingRows = gaRows(ctx, siblingId)
     const pinned = syncedRowCounts(ctx, pinnedId)
 
     // PROJECT made the sign-in. Another project removes only its own service account, and never the sign-in or its rows.
@@ -547,8 +915,8 @@ describe('GA4 data belongs to one property', () => {
     signIn.createdByProjectId = ctx.projectId
     connectServiceAccount(ctx, 'unsynced', NEW_PROPERTY)
     const disconnect = () => ctx.app.inject({ method: 'DELETE', url: '/api/v1/projects/unsynced/ga/disconnect' })
-    // The sibling's pages come from an older property. A write to the sign-in clears them, this one does not touch it.
-    const storedFrom = (propertyId: string) => ctx.db.update(gaSearchLandingWindows).set({ propertyId }).where(eq(gaSearchLandingWindows.projectId, siblingId)).run()
+    // The sibling's rows come from an older property. A write to the sign-in puts them away, this one does not touch it.
+    const storedFrom = (propertyId: string) => ctx.db.update(gaSyncCoverage).set({ propertyId }).where(eq(gaSyncCoverage.projectId, siblingId)).run()
     storedFrom('older-property')
     expect((await disconnect()).statusCode).toBe(204)
     expect(syncedRowCounts(ctx, siblingId)).toEqual(sibling)
@@ -563,14 +931,16 @@ describe('GA4 data belongs to one property', () => {
     expect(await write.write(ctx)).toBe(write.status)
 
     expect(gaRowCounts(ctx, siblingId)).toEqual(emptied(sibling))
-    expect(dataClearedAudits(ctx, siblingId)).toEqual([{
+    expect(historyMovedAudits(ctx, siblingId)).toEqual([{
       actor: 'api',
       entityId: write.propertyId,
-      diff: { previousPropertyId: OLD_PROPERTY, propertyId: write.propertyId },
+      diff: { previousPropertyId: OLD_PROPERTY, propertyId: write.propertyId, archived: total(sibling), restored: 0 },
     }])
+    expect(await googleOAuthCallback(ctx, { type: 'ga4', propertyId: OLD_PROPERTY })).toBe(200)
+    expect(gaRows(ctx, siblingId)).toEqual(siblingRows)
     expect(gaRowCounts(ctx, pinnedId)).toEqual(pinned)
-    expect(dataClearedAudits(ctx, pinnedId)).toEqual([])
-    // Its property moved too, but it had no rows to lose.
-    expect(dataClearedAudits(ctx, unsyncedId)).toEqual([])
+    expect(historyMovedAudits(ctx, pinnedId)).toEqual([])
+    // Its property moved too, but it had no rows to put away.
+    expect(historyMovedAudits(ctx, unsyncedId)).toEqual([])
   })
 })

@@ -2743,9 +2743,11 @@ describe('GA4 routes', () => {
     // the tests after this one.
     try {
       // GA4 site totals for January through April, as the daily-totals sync
-      // keeps them; the AI sync reached back only to March 18.
+      // keeps them; the AI sync reached back only to March 18, and with it
+      // landing-page traffic. Nobody came on April 12.
       for (const date of calendarDateRange('2026-01-01', '2026-04-30')) {
-        db.insert(gaDailyTotals).values({ id: crypto.randomUUID(), projectId, date, sessions: 100, users: 90, syncedAt: now, createdAt: now }).run()
+        const sessions = date === '2026-04-12' ? 0 : 100
+        db.insert(gaDailyTotals).values({ id: crypto.randomUUID(), projectId, date, sessions, users: 90, syncedAt: now, createdAt: now }).run()
       }
       for (const date of ['2026-03-18', '2026-04-02', '2026-04-20']) {
         db.insert(gaAiReferrals).values({
@@ -2753,6 +2755,17 @@ describe('GA4 routes', () => {
           channelGroup: 'Referral', trafficClass: 'organic', landingPage: '/', landingPageNormalized: '/', sessions: 5, users: 5, syncedAt: now,
         }).run()
       }
+      const traffic = (from: string, to: string) => {
+        for (const date of calendarDateRange(from, to)) {
+          db.insert(gaTrafficSnapshots).values({
+            id: crypto.randomUUID(), projectId, date, landingPage: '/', sessions: 40, organicSessions: 10, users: 35, syncedAt: now,
+          }).run()
+        }
+      }
+      traffic('2026-03-18', '2026-04-11')
+      traffic('2026-04-13', '2026-04-19')
+      // GA4 withheld the landing pages of April 20, but it named an AI visit.
+      traffic('2026-04-21', '2026-04-30')
       const months = async () => {
         const res = await app.inject({
           method: 'GET',
@@ -2763,9 +2776,7 @@ describe('GA4 routes', () => {
         return body.months.map(m => [m.month, m.sessions, m.complete])
       }
 
-      // With nothing else to go on, the first stored AI row is as far back as the
-      // sync is known to have reached: January and February were never fetched,
-      // and March only from the 18th.
+      // January and February were never fetched, and March only from the 18th.
       expect(await months()).toEqual([
         ['2026-01', null, false],
         ['2026-02', null, false],
@@ -2781,8 +2792,8 @@ describe('GA4 routes', () => {
           db.insert(gaSyncCoverage).values({ projectId, component, syncRunId: runId, date, propertyId: '999888', definition: 'v1', settled: true, syncedAt: now }).run()
         }
       }
-      receipt('ai', '2026-03-01', '2026-03-31')
-      receipt('traffic', '2026-03-01', '2026-03-31')
+      receipt('ai', '2026-03-01', '2026-04-30')
+      receipt('traffic', '2026-03-01', '2026-04-30')
       expect(await months()).toEqual([
         ['2026-01', null, false],
         ['2026-02', null, false],
@@ -2791,11 +2802,9 @@ describe('GA4 routes', () => {
       ])
 
       // Before receipts were kept, one sync fetched landing-page traffic and AI
-      // referrals for the same days: traffic from February 1 means February was
+      // referrals for the same days: traffic in February means February was
       // read, and it had no AI visits.
-      db.insert(gaTrafficSnapshots).values({
-        id: crypto.randomUUID(), projectId, date: '2026-02-01', landingPage: '/', sessions: 40, organicSessions: 10, users: 35, syncedAt: now,
-      }).run()
+      traffic('2026-02-01', '2026-02-28')
       expect(await months()).toEqual([
         ['2026-01', null, false],
         ['2026-02', 0, true],

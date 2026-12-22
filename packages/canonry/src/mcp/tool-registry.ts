@@ -3940,7 +3940,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_sync',
     title: 'Sync GA4 data',
-    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates.',
+    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow or the property was away for months. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates; missedDays names the range from time away that this sync did not finish, where the next one goes on.',
     access: 'write',
     tier: 'ga',
     inputSchema: gaSyncInputSchema,
@@ -3976,7 +3976,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_connect',
     title: 'Connect a Google Analytics 4 property',
-    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties clears stored GA4 data for projects using the previous property on this shared connection. Check canonry_ga_status for the effective property.',
+    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties archives stored GA4 data for projects using the previous property on this shared connection; it returns when that property is selected again. Check canonry_ga_status for the effective property.',
     access: 'write',
     tier: 'ga',
     inputSchema: projectInputSchema.extend({ propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.') }).strict(),

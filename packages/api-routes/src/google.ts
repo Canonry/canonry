@@ -55,7 +55,7 @@ import {
 } from './gsc-totals.js'
 import { assertNotProjectScoped, requireAdminSession, requirePaidReadScope, isInstanceAdministrator, requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
 import type { Ga4CredentialStore } from './ga.js'
-import { clearGaDataOnPropertyChange, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
+import { moveGaHistory, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
 import { changeSearchSite, claimSearchSite, isSameSearchSite } from './search-site-change.js'
 import { madeByAnotherProject, ownsConnectionAlone, reconnectProject, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
@@ -680,7 +680,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
 
   // A write to a domain's OAuth `ga4` connection can move every project on
   // that domain to another GA4 property, or to none. Read where each stands
-  // first, so `clearGaDataOnPropertyChange` can clear the ones that moved.
+  // first, so `moveGaHistory` can put away the rows of the ones that moved.
   function ga4PropertiesBefore(type: string, domain: string) {
     return type === 'ga4' ? readGa4Properties(opts, projectsSharingGoogleConnection(app.db, domain)) : []
   }
@@ -956,7 +956,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           createdAt: existing?.createdAt ?? now,
           updatedAt: now,
         })
-        clearGaDataOnPropertyChange(tx, opts, ga4Before, 'oauth')
+        moveGaHistory(tx, opts, ga4Before, 'oauth')
         writeAuditLog(tx, {
           projectId: null,
           actor: 'oauth',
@@ -1017,7 +1017,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         attempt.failed(undefined, 'NOT_CONNECTED')
         throw notFound('Google connection', type)
       }
-      clearGaDataOnPropertyChange(tx, opts, ga4Before)
+      moveGaHistory(tx, opts, ga4Before)
       if (type === 'gbp') {
         for (const affected of sharing) clearGbpProjectData(tx, affected.id)
       }
@@ -2277,7 +2277,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         attempt.failed(undefined, 'NOT_CONNECTED')
         throw notFound('Google connection', type)
       }
-      clearGaDataOnPropertyChange(tx, opts, ga4Before)
+      moveGaHistory(tx, opts, ga4Before)
       return googleConnectionDto(conn)
     })
   }))
