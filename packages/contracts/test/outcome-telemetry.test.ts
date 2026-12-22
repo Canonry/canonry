@@ -187,6 +187,7 @@ describe('install.state', () => {
       usage24h: { sweeps: 1e9, audits: 1e9, providerCalls: 1e9, inputTokens: 1e9, outputTokens: 1e9, costMicros: 1e9,
         aeroTurns: 1e9, aeroModelCalls: 1e9, aeroInputTokens: 1e9, aeroOutputTokens: 1e9, aeroCostMicros: 1e9, webhookDeliveries: 1e9 },
       providerCalls24h: { gemini: 1e6, openai: 1e6, claude: 1e6, perplexity: 1e6, muse: 1e6, local: 1e6, 'cdp:chatgpt': 1e6 },
+      seoProfiles: 1e6,
       agentProvider: 'p'.repeat(32),
       agentModel: 'm'.repeat(100),
       uptimeBucket: '30m_or_more',

@@ -85,6 +85,8 @@ import {
   GoogleMarketingProviders,
   FeatureNames,
   OutcomeReasonCodes,
+  OutcomeStatuses,
+  OutcomeSurfaces,
   OPERATION_ACCESS_HEADER,
   OperationAccesses,
   type AdsCampaignBiddingType,
@@ -285,7 +287,7 @@ import {
 } from "@canonry/canonry-db";
 import { ProviderRegistry, type RegisteredProvider } from "./provider-registry.js";
 import { batchEligibleProviderNames, providersWithUnsupportedBatch } from "./provider-batch-config.js";
-import { handleRouteOutcome, outcomeAttribution } from "./outcome-telemetry.js";
+import { handleRouteOutcome, outcomeAttribution, trackFeatureCompleted } from "./outcome-telemetry.js";
 import { startInstallStateTelemetry } from "./install-state-telemetry.js";
 import { trackTrafficIngested, trackTrafficSynced } from "./traffic-telemetry.js";
 import { reportUnstartedRun } from "./sync-outcome.js";
@@ -2250,6 +2252,14 @@ export async function createServer(opts: {
         for (const outcome of outcomes) {
           if (outcome.status === "skipped") {
             app.log.warn({ projectId, profileId: outcome.profileId, runId: outcome.runId, reason: outcome.reason, detail: outcome.detail }, "Scheduled SEO refresh did not start");
+            trackFeatureCompleted({
+              feature: FeatureNames.seo,
+              operation: 'sync',
+              status: OutcomeStatuses.failed,
+              trigger: OutcomeTriggers.scheduled,
+              surface: OutcomeSurfaces.system,
+              reasonCode: outcome.reasonCode ?? OutcomeReasonCodes.UNKNOWN,
+            });
           } else {
             app.log.info({ projectId, profileId: outcome.profileId, runId: outcome.runId, status: outcome.status }, "Scheduled SEO refresh admitted");
           }

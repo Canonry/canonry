@@ -13,6 +13,7 @@ import {
   describeError,
   serializeRunError,
   type RunKind,
+  type FeatureCompletedProperties,
   type FeatureName,
   type FeatureOperation,
   type OutcomeCountKey,
@@ -43,6 +44,9 @@ export interface RunOutcome {
   status: OutcomeStatus
   reasonCode?: OutcomeReasonCode
   errorName?: string
+  provider?: FeatureCompletedProperties['provider']
+  modelProvider?: FeatureCompletedProperties['modelProvider']
+  model?: FeatureCompletedProperties['model']
   counts?: Partial<Record<OutcomeCountKey, number>>
 }
 
@@ -90,6 +94,9 @@ export function startRunOutcome<F extends FeatureName>(
         status: outcome.status,
         reasonCode: outcome.reasonCode,
         errorName: outcome.errorName,
+        ...(outcome.provider ? { provider: outcome.provider } : {}),
+        ...(outcome.modelProvider ? { modelProvider: outcome.modelProvider } : {}),
+        ...(outcome.model ? { model: outcome.model } : {}),
         durationBucket: elapsed(),
         counts: compactCounts(outcome.counts),
       })

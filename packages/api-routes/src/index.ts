@@ -1490,4 +1490,5 @@ function buildTrafficSourceValidators(opts: ApiRoutesOptions): Record<string, Tr
 }
 
 export type { SeoRoutesOptions, SeoConnection, SeoPolicy, ScheduledSeoRefreshOutcome } from './seo.js'
-export { startScheduledSeoRefreshes } from './seo.js'
+export { emitSeoJobOutcome, startScheduledSeoRefreshes } from './seo.js'
+export { buildSeoOutcome, claimSeoOutcome, readSeoOutcome, resetSeoOutcomeClaimsForTest, seoFailureReason, type SeoOutcomeInput, type SeoOutcomeJob, type SeoOutcomeRun, type SeoOutcomeTask } from './seo-outcome.js'

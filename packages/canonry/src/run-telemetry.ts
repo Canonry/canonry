@@ -8,6 +8,7 @@ import {
   median,
   mostActionableProviderErrorCode,
   isBrowserProvider,
+  modelIdSchema,
   providerConnectionName,
   summarizeRunUsage,
   type ProviderDispatchMode,
@@ -114,6 +115,8 @@ export interface RunTelemetryProps {
   usage?: RunUsageTelemetry
   /** Median latency of each provider's sync calls; batch-only providers are absent. */
   providerLatencyMs?: Record<string, number>
+  /** Exact model ids each provider served in this run, keyed `provider/model`. Flat and capped for the collector. */
+  providerModels?: Record<string, number>
 }
 
 /**
@@ -134,6 +137,8 @@ export interface RunAnswerUsage {
   provider: string
   usage: SnapshotUsage | null
   dispatchMode: ProviderDispatchMode | null
+  model?: string | null
+  servedModel?: string | null
 }
 
 const KNOWN_PROVIDERS: ReadonlySet<string> = new Set(PROVIDER_NAMES)
@@ -152,6 +157,8 @@ export function buildRunCompletedProps(input: {
   answers?: readonly RunAnswerUsage[]
   /** Each provider's sync call latencies in this run, in ms. */
   callLatencies?: ReadonlyMap<string, readonly number[]>
+  /** Public catalog model ids allowed per telemetry provider connection; anything else is reported as `custom`. */
+  allowedModels?: ReadonlyMap<string, ReadonlySet<string>>
 }): RunTelemetryProps {
   const totalMs = input.phases?.total_ms ?? Date.now() - input.startTime
   const props: RunTelemetryProps = {
@@ -166,17 +173,61 @@ export function buildRunCompletedProps(input: {
   if (domainHash) props.domainHash = domainHash
   if (input.phases) props.phases = input.phases
   if (input.location) props.location = input.location
-  Object.assign(props, runUsageProps(input.answers ?? []), providerLatencyProps(input.callLatencies))
+  Object.assign(props, runUsageProps(input.answers ?? [], input.allowedModels), providerLatencyProps(input.callLatencies))
   return props
 }
 
-function runUsageProps(answers: readonly RunAnswerUsage[]): Pick<RunTelemetryProps, 'providerCalls' | 'usage'> {
+const MAX_PROVIDER_MODEL_KEYS = 12
+const MAX_PROVIDER_MODEL_KEY_LENGTH = 64
+/** Conservative serialized budget for providerModels; with the envelope and every other run property this stays under 2048 bytes. */
+const MAX_PROVIDER_MODELS_BYTES = 340
+const CUSTOM_MODEL = 'custom'
+
+/** A served model is public only when it is a catalog id or a dated/variant suffix of one. */
+function isCatalogModel(value: string, allowed: ReadonlySet<string> | undefined): boolean {
+  if (!allowed || allowed.size === 0) return false
+  const candidate = value.toLowerCase()
+  for (const known of allowed) {
+    const id = known.toLowerCase()
+    if (candidate === id) return true
+    if (candidate.startsWith(`${id}-`) || candidate.startsWith(`${id}@`) || candidate.startsWith(`${id}:`) || candidate.startsWith(`${id}.`)) {
+      const suffix = candidate.slice(id.length + 1)
+      if (/^[a-z0-9][a-z0-9._-]{0,29}$/.test(suffix)) return true
+    }
+  }
+  return false
+}
+
+function runUsageProps(
+  answers: readonly RunAnswerUsage[],
+  allowedModels?: ReadonlyMap<string, ReadonlySet<string>>,
+): Pick<RunTelemetryProps, 'providerCalls' | 'usage' | 'providerModels'> {
   const counted = answers.map(answer => ({ ...answer, provider: telemetryConnectionName(answer.provider) }))
     .filter(answer => KNOWN_PROVIDERS.has(answer.provider))
   if (counted.length === 0) return {}
   const providerCalls: Record<string, number> = {}
+  const modelCounts = new Map<string, number>()
   for (const answer of [...counted].sort((left, right) => compareText(left.provider, right.provider))) {
     providerCalls[answer.provider] = (providerCalls[answer.provider] ?? 0) + 1
+    const rawModel = answer.servedModel ?? answer.model
+    const parsed = rawModel === null || rawModel === undefined ? null : modelIdSchema.safeParse(rawModel)
+    const model = parsed?.success && isCatalogModel(parsed.data, allowedModels?.get(answer.provider))
+      ? parsed.data
+      : CUSTOM_MODEL
+    const candidate = `${answer.provider}/${model}`
+    const key = candidate.length <= MAX_PROVIDER_MODEL_KEY_LENGTH ? candidate : `${answer.provider}/${CUSTOM_MODEL}`
+    modelCounts.set(key, (modelCounts.get(key) ?? 0) + 1)
+  }
+  const rankedModels = [...modelCounts]
+    .sort(([leftKey, leftCount], [rightKey, rightCount]) => rightCount - leftCount || compareText(leftKey, rightKey))
+  const providerModels: Record<string, number> = {}
+  let bytesUsed = 0
+  for (const [key, count] of rankedModels) {
+    if (Object.keys(providerModels).length >= MAX_PROVIDER_MODEL_KEYS) break
+    const entryBytes = JSON.stringify(key).length + String(count).length + 2
+    if (bytesUsed + entryBytes > MAX_PROVIDER_MODELS_BYTES) break
+    providerModels[key] = count
+    bytesUsed += entryBytes
   }
   const usage: RunUsageTelemetry = {
     batchCalls: counted.filter(answer => answer.dispatchMode === ProviderDispatchModes.batch).length,
@@ -189,7 +240,7 @@ function runUsageProps(answers: readonly RunAnswerUsage[]): Pick<RunTelemetryPro
       usage.costMicros = rows.reduce((sum, row) => sum + (row.estimatedCostMicros ?? 0), 0)
     }
   }
-  return { providerCalls, usage }
+  return { providerCalls, usage, providerModels }
 }
 
 function providerLatencyProps(latencies: ReadonlyMap<string, readonly number[]> | undefined): Pick<RunTelemetryProps, 'providerLatencyMs'> {

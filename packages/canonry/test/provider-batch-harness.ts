@@ -262,6 +262,8 @@ export interface FakeAdapterOptions {
   onSyncCall?: (input: TrackedQueryInput, config: ProviderConfig) => void
   /** Make a sync call fail with this message. */
   syncFailure?: (input: TrackedQueryInput) => string | null
+  /** Additional public catalog model ids the adapter recognizes for telemetry. */
+  knownModels?: readonly string[]
 }
 
 /**
@@ -278,7 +280,7 @@ export function fakeAdapter(name: string, options: FakeAdapterOptions = {}): Pro
     displayName: name,
     mode: 'api',
     supportsLocationContext: true,
-    modelRegistry: { defaultModel: `${name}-default`, validationPattern: /./, validationHint: 'any', knownModels: [] },
+    modelRegistry: { defaultModel: `${name}-default`, validationPattern: /./, validationHint: 'any', knownModels: (options.knownModels ?? []).map(id => ({ id, displayName: id, tier: 'standard' as const })) },
     validateConfig(): ProviderHealthcheckResult { return { ok: true, provider: name, message: 'ok' } },
     async healthcheck(): Promise<ProviderHealthcheckResult> { return { ok: true, provider: name, message: 'ok' } },
     buildTrackedQueryRequest: build,

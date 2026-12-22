@@ -22,7 +22,11 @@ import {
   withRetry,
   LlmCapabilities,
   AgentProviderIds,
+  modelIdSchema,
+  modelProviderSchema,
+  PROVIDER_NAMES,
   type DiscoveryCompetitorType,
+  type FeatureCompletedProperties,
   type LocationContext,
   describeError,
   canGenerateText,
@@ -242,8 +246,16 @@ export async function executeDiscoveryRun(opts: ExecuteDiscoveryRunOptions): Pro
       buckets: result.buckets,
       competitorCount: result.competitorMap.length,
     })
+    const telemetryProvider = (PROVIDER_NAMES as readonly string[]).includes(result.seedProvider)
+      ? result.seedProvider as FeatureCompletedProperties['provider']
+      : undefined
+    const telemetryModelProvider = result.modelProvider === undefined ? null : modelProviderSchema.safeParse(result.modelProvider)
+    const telemetryModel = result.model === undefined ? null : modelIdSchema.safeParse(result.model)
     reportOutcome({
       status: OutcomeStatuses.succeeded,
+      ...(telemetryProvider ? { provider: telemetryProvider } : {}),
+      ...(telemetryModelProvider?.success ? { modelProvider: telemetryModelProvider.data } : {}),
+      ...(telemetryModel?.success ? { model: telemetryModel.data } : {}),
       // Candidate queries seeded, probes answered, competitor domains found.
       counts: {
         queries: result.seedCountRaw,
@@ -330,7 +342,7 @@ function buildDefaultDeps(registry: ProviderRegistry, classifierConfig?: Pick<Ca
         // seed candidates alongside the model's response. (Gemini populates
         // this; providers without grounding contribute answer lines only.)
         const fromGrounding = normalized.searchQueries ?? []
-        return { name, fromAnswer, fromGrounding }
+        return { name, fromAnswer, fromGrounding, model: raw.servedModel ?? raw.model }
       }))
 
       const candidates = perProvider.flatMap((r) => [...r.fromAnswer, ...r.fromGrounding])
@@ -344,10 +356,13 @@ function buildDefaultDeps(registry: ProviderRegistry, classifierConfig?: Pick<Ca
       const providerCounts = Object.fromEntries(
         perProvider.map((r) => [r.name, r.fromAnswer.length + r.fromGrounding.length]),
       )
+      const primary = perProvider[0]
       return {
         candidates,
         candidateProviders,
         provider: providerNames.join('+'),
+        ...(providerNames[0] ? { modelProvider: providerNames[0] } : {}),
+        ...(primary ? { model: primary.model } : {}),
         // Session diagnostics: the raw-candidate splits, persisted on
         // discovery_sessions so seed-quality calibration is measurable.
         fromAnswerCount: perProvider.reduce((n, r) => n + r.fromAnswer.length, 0),

@@ -73,9 +73,9 @@ describe('run.completed provider usage', () => {
     const runId = queueBatchRun(db, projectId)
     const transport = new FakeBatchTransport()
     const registry = registryOf([
-      { adapter: fakeAdapter('claude', { transport }), config: { batch: { enabled: true } } },
+      { adapter: fakeAdapter('claude', { transport, knownModels: ['claude-sonnet-4-6'] }), config: { batch: { enabled: true } } },
       {
-        adapter: fakeAdapter('gemini', { onSyncCall: answerAfter({ 'widget question 1': 1_000, 'widget question 2': 3_000 }) }),
+        adapter: fakeAdapter('gemini', { onSyncCall: answerAfter({ 'widget question 1': 1_000, 'widget question 2': 3_000 }), knownModels: [GEMINI_MODEL] }),
         config: { pricing: GEMINI_PRICING, quotaPolicy: SERIAL },
       },
     ])
@@ -89,6 +89,10 @@ describe('run.completed provider usage', () => {
     const [props] = runCompleted()
     expect(props).toMatchObject({ status: 'completed', providerCount: 2, queryCount: 2 })
     expect(props!.providerCalls).toEqual({ claude: 2, gemini: 2 })
+    expect(props!.providerModels).toEqual({
+      'claude/claude-sonnet-4-6-served': 2,
+      'gemini/gemini-planned-served': 2,
+    })
     expect(props!.usage).toEqual({
       inputTokens: 4 * FAKE_USAGE.input_tokens,
       outputTokens: 4 * FAKE_USAGE.output_tokens,

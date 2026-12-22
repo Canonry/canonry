@@ -11,6 +11,7 @@ import {
   extractRecommendedCompetitors,
   isBrowserProvider,
   mapWithConcurrency,
+  modelIdSchema,
   OutcomeReasonCodes,
   OutcomeStatuses,
   OutcomeSurfaces,
@@ -191,6 +192,7 @@ export async function executeResearchRun(
       releaseDailyQueryQuota(db, { ...reservation, count: reserved - dispatched })
     }
     const telemetryProvider = providerConnectionName(run.provider)
+    const telemetryModel = modelIdSchema.safeParse(run.resolvedModel)
     trackFeatureCompleted({
       feature: 'research',
       operation: 'run',
@@ -200,6 +202,7 @@ export async function executeResearchRun(
         ? { trigger: options.trigger, ...(options.trigger === OutcomeTriggers.startup ? { surface: OutcomeSurfaces.system } : {}) }
         : requested ?? { trigger: OutcomeTriggers.manual }),
       ...((PROVIDER_NAMES as readonly string[]).includes(telemetryProvider) ? { provider: telemetryProvider as FeatureCompletedProperties['provider'] } : {}),
+      ...(telemetryModel.success ? { model: telemetryModel.data } : {}),
       ...(final.status === ResearchRunStatuses.completed ? {} : fatalReason ?? classifyProviderOutcomeError(queryFailure)),
       durationBucket: elapsed(),
       counts: { queries: final.total, snapshots: final.completed, failures: final.failed },
