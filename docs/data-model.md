@@ -159,7 +159,7 @@ A change in pages or links alone cannot establish that an issue has cleared.
 
 ### Integrations — Google Analytics
 
-Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry clears its sync data and state. The next sync backfills acquisition and lead events in full.
+Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry puts its sync data and state away in `archived_connection_history`, and brings back what it kept for the property the project has now. The first sync of a property without kept history backfills acquisition and lead events in full.
 
 | Table | Purpose |
 |-------|---------|
