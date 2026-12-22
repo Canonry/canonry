@@ -30,9 +30,11 @@ import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
+import { FailedReads } from '../shared/FailedReads.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PageHead } from './page-head.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import {
   formatCalendarDay,
@@ -235,8 +237,6 @@ export function ActivitySection({
 }: {
   source?: unknown
   targetKey?: unknown
-  socialSource?: unknown
-  managementLink?: ReactNode
   projectName: string
   projectDomain?: string
   report?: unknown
@@ -346,8 +346,11 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
   const [overview, setOverview] = useState<GaOverviewResponse | null>(null)
   // Why the daily readings behind the chart did not load; the totals can still be right.
   const [dailyError, setDailyError] = useState<string | null>(null)
+  /** The project and period the numbers on screen were read for. */
+  const loadedFor = useRef<string | null>(null)
 
   async function loadData(cancelled: () => boolean) {
+    const reading = `${projectName}:${trafficWindow}`
     setLoading(true)
     setError(null)
     try {
@@ -406,9 +409,16 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       setAiDaily(aiDailyData)
       setOverview(overviewData)
       setDailyError(dailyFailure)
+      loadedFor.current = reading
       setLoading(false)
     } catch (err) {
       if (cancelled()) return
+      // Numbers read for another period never stand under this one.
+      if (loadedFor.current !== reading) {
+        setTraffic(null)
+        setAiDaily(EMPTY_AI_DAILY)
+        setOverview(null)
+      }
       setError(extractErrorMessage(err))
       setLoading(false)
     }
@@ -652,17 +662,12 @@ export function ClickThroughActivity({
   const stoppedDate = stoppedDateRaw ? formatSweepDay(stoppedDateRaw) : null
 
   const subline = (
-    <div className="mb-5 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-14 text-secondary">
-      {domain ? <span data-quote="">{domain}</span> : null}
-      {domain && connected ? <span aria-hidden="true">·</span> : null}
-      {connected ? (
-        <span>
-          Google Analytics{overviewSpan ? `, ${overviewSpan}` : ''}
-        </span>
-      ) : null}
-      {listsPartialNote && listBounds.from ? (
-        <>
-          <span aria-hidden="true">·</span>
+    <PageHead
+      className="mb-5"
+      line={[
+        domain && <span data-quote="">{domain}</span>,
+        connected && `Google Analytics${overviewSpan ? `, ${overviewSpan}` : ''}`,
+        listsPartialNote && listBounds.from ? (
           <InfoTooltip
             trigger="word"
             text={`Canonry stored AI visits, channels and pages for ${formatDateSpan(
@@ -672,11 +677,8 @@ export function ClickThroughActivity({
           >
             AI visits and lists from {formatCalendarDay(listBounds.from)}
           </InfoTooltip>
-        </>
-      ) : null}
-      {isGaStale ? (
-        <>
-          <span aria-hidden="true">·</span>
+        ) : null,
+        isGaStale ? (
           <InfoTooltip
             tone="caution"
             label={stoppedDate ? `Stopped ${stoppedDate}` : 'Stopped updating'}
@@ -686,16 +688,15 @@ export function ClickThroughActivity({
                 : 'Google Analytics stopped updating'
             }
           />
-        </>
-      ) : null}
-    </div>
+        ) : null,
+      ]}
+    />
   )
 
   if (connected && activeList && ga.traffic) {
     return (
       <ActivityFullListView
         projectName={projectName}
-        domain={domain}
         window={activeWindow}
         windowSpan={overviewSpan}
         traffic={ga.traffic}
@@ -802,6 +803,8 @@ export function ClickThroughActivity({
         projectName={projectName}
         window={activeWindow}
         overview={ga.overview}
+        overviewError={ga.dailyError}
+        onRetryOverview={ga.reloadReports}
         refreshing={ga.loading && Boolean(ga.overview)}
         pagesBy={pagesBy}
         onPagesByChange={onPagesByChange}
@@ -862,6 +865,9 @@ export function ClickThroughActivity({
             </button>
           ) : null}
         </div>
+      ) : null}
+      {ga.error && (ga.traffic || ga.overview) ? (
+        <FailedReads reads={[{ refetch: ga.reloadReports }]}>Could not refresh Google Analytics. These are the last numbers read.</FailedReads>
       ) : null}
       {ga.actionError ? <p role="alert" className="mb-4 text-copy-14 text-negative">{ga.actionError}</p> : null}
       {ga.notice ? <p role="status" className="mb-4 text-copy-14 text-secondary">{ga.notice}</p> : null}
@@ -976,6 +982,8 @@ function ActivityVisitorsReport({
   const currentOrganic = totals?.organicSessions ?? traffic?.totalOrganicSessions ?? null
   const currentEngagement = totals?.engagementRate ?? null
   const currentKeyEvents = totals?.keyEvents ?? null
+  // Only the overview says whether a number was recorded, so without it nobody knows.
+  const missingText = overview === null && dailyError ? 'Could not load' : 'Not recorded'
 
   const hasPreviousData = Boolean(
     previousTotals && (
@@ -990,7 +998,7 @@ function ActivityVisitorsReport({
     {
       key: 'sessions',
       label: 'Visits',
-      value: currentSessions === null ? 'Not recorded' : formatNumber(currentSessions),
+      value: currentSessions === null ? missingText : formatNumber(currentSessions),
       exactValue: currentSessions === null ? undefined : currentSessions.toLocaleString('en-US'),
       soft: currentSessions === null,
       interactive: true,
@@ -1008,7 +1016,7 @@ function ActivityVisitorsReport({
     {
       key: 'organicSessions',
       label: 'From search',
-      value: currentOrganic === null ? 'Not recorded' : formatNumber(currentOrganic),
+      value: currentOrganic === null ? missingText : formatNumber(currentOrganic),
       exactValue: currentOrganic === null ? undefined : currentOrganic.toLocaleString('en-US'),
       soft: currentOrganic === null,
       interactive: true,
@@ -1039,7 +1047,7 @@ function ActivityVisitorsReport({
       {
         key: 'engagementRate',
         label: 'Engaged visits',
-        value: currentEngagement === null ? 'Not recorded' : formatPercent(currentEngagement, RatioUnits.fraction),
+        value: currentEngagement === null ? missingText : formatPercent(currentEngagement, RatioUnits.fraction),
         soft: currentEngagement === null,
         interactive: true,
         change: activityPointDeltaChange(
@@ -1061,7 +1069,7 @@ function ActivityVisitorsReport({
       {
         key: 'keyEvents',
         label: 'Key events',
-        value: currentKeyEvents === null ? 'Not recorded' : formatGaOverviewValue('keyEvents', currentKeyEvents, { compact: true }),
+        value: currentKeyEvents === null ? missingText : formatGaOverviewValue('keyEvents', currentKeyEvents, { compact: true }),
         exactValue: currentKeyEvents === null ? undefined : formatGaOverviewValue('keyEvents', currentKeyEvents),
         soft: currentKeyEvents === null,
         interactive: true,
@@ -1285,7 +1293,6 @@ interface FullListRow {
 
 function ActivityFullListView({
   projectName,
-  domain,
   window,
   windowSpan,
   traffic,
@@ -1293,7 +1300,6 @@ function ActivityFullListView({
   onBack,
 }: {
   projectName: string
-  domain?: string
   window: GaOverviewWindow
   windowSpan: string | null
   traffic: ApiGaTraffic
@@ -1410,7 +1416,6 @@ function ActivityFullListView({
         <div className="min-w-0">
           <h2 id={headingId} className="text-heading-30 text-primary">{title}</h2>
           <p className="mt-1.5 text-copy-14 text-secondary">
-            {domain ? <><span data-quote="">{domain}</span> · </> : null}
             Google Analytics{windowSpan ? `, ${windowSpan}` : ''}
           </p>
         </div>

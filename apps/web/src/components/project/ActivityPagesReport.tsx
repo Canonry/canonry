@@ -83,6 +83,8 @@ export function ActivityPagesReport({
   projectName,
   window,
   overview,
+  overviewError = null,
+  onRetryOverview,
   refreshing = false,
   pagesBy,
   onPagesByChange,
@@ -90,6 +92,9 @@ export function ActivityPagesReport({
   projectName: string
   window: GaOverviewWindow
   overview: GaOverviewResponse | null
+  /** Why the site-wide numbers did not load. The pages below have a read of their own. */
+  overviewError?: string | null
+  onRetryOverview: () => void
   refreshing?: boolean
   pagesBy?: unknown
   onPagesByChange?: (next: ActivityPagesSortKey) => void
@@ -265,25 +270,29 @@ export function ActivityPagesReport({
 
   return (
     <div>
-      <TrendCard
-        name="Site page activity"
-        variant="v8"
-        frame="none"
-        mode="single"
-        showChartData={false}
-        groups={[{ key: 'pages', figures }]}
-        selected={[selectedMetric]}
-        onSelect={key => {
-          if (key === 'views' || key === 'averageEngagementTimeSeconds' || key === 'pagesPerVisit') {
-            setSelectedMetric(key)
-          }
-        }}
-        aside={hasPreviousData ? `Compared with the ${windowDays} days before` : undefined}
-        currentLabel="This period"
-        previous={{ label: `${windowDays} days before`, available: true }}
-        emptyChartMessage="No daily page readings yet."
-        refreshing={refreshing}
-      />
+      {overview === null && overviewError ? (
+        <ActivityErrorState title="Could not load the page totals" message={overviewError} onRetry={onRetryOverview} />
+      ) : (
+        <TrendCard
+          name="Site page activity"
+          variant="v8"
+          frame="none"
+          mode="single"
+          showChartData={false}
+          groups={[{ key: 'pages', figures }]}
+          selected={[selectedMetric]}
+          onSelect={key => {
+            if (key === 'views' || key === 'averageEngagementTimeSeconds' || key === 'pagesPerVisit') {
+              setSelectedMetric(key)
+            }
+          }}
+          aside={hasPreviousData ? `Compared with the ${windowDays} days before` : undefined}
+          currentLabel="This period"
+          previous={{ label: `${windowDays} days before`, available: true }}
+          emptyChartMessage="No daily page readings yet."
+          refreshing={refreshing}
+        />
+      )}
 
       <section aria-labelledby={headingId} className="mt-16">
         <div className="mb-3 flex min-h-10 flex-wrap items-center justify-between gap-4">

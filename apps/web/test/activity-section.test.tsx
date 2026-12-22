@@ -800,6 +800,7 @@ test('top time picker reloads every GA surface, social included, from the same w
     '180d': { label: 'Instagram', platform: 'instagram', source: 'instagram.com', sessions: 180 },
   } as const
   const surfaces = ['traffic', 'ai-referral-daily', 'overview'] as const
+  let failing = false
 
   onTestFinished(mockFetch((url) => {
     const parsed = new URL(url, window.location.origin)
@@ -812,6 +813,7 @@ test('top time picker reloads every GA surface, social included, from the same w
     if (!surface) throw new Error(`Unexpected fetch: ${url}`)
     // Traffic follows the overview's span for the window, so it is keyed by that span.
     const windowKey = (surface === 'traffic' ? trafficWindowOf(parsed) : parsed.searchParams.get('window')) as keyof typeof platforms
+    if (failing) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
     seen.add(`${surface}:${windowKey}`)
     if (surface === 'ai-referral-daily') return jsonResponse(EMPTY_AI_DAILY_RESPONSE)
     if (surface === 'overview') return jsonResponse(gaOverviewResponse({ window: windowKey, current: OVERVIEW_SPANS[windowKey] }))
@@ -843,10 +845,21 @@ test('top time picker reloads every GA surface, social included, from the same w
     '180d': 'Last 180 days',
   } as const
   let triggerLabel = 'Last 30 days'
-  for (const window of ['7d', '90d', '180d'] as const) {
+  const pick = (window: keyof typeof menuLabels) => {
     fireEvent.click(screen.getByRole('button', { name: triggerLabel }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: menuLabels[window] }))
     triggerLabel = menuLabels[window]
+  }
+  // A period that did not load never shows the numbers of the one before it.
+  failing = true
+  pick('7d')
+  const alert = (await screen.findByText('Could not load Google Analytics')).closest('[role="alert"]') as HTMLElement
+  expect(screen.queryByText(platforms['30d'].label)).toBeNull()
+  failing = false
+  fireEvent.click(within(alert).getByRole('button', { name: /again|Retry/ }))
+  await assertWindow('7d')
+  for (const window of ['90d', '180d'] as const) {
+    pick(window)
     await assertWindow(window)
   }
   expect(screen.getByRole('button', { name: 'Last 180 days' })).toBeTruthy()
@@ -2034,8 +2047,17 @@ test.each(['/ga/overview', '/ga/ai-referral-daily'])('a failed %s read is an err
   const alert = await screen.findByText('Could not load every daily reading: Database is busy')
   expect(screen.getByRole('tab', { name: /^Visits/ })).toBeTruthy()
   expect(screen.queryByText('No daily readings yet.')).toBeNull()
+  // Only the overview knows whether engaged visits and key events were recorded.
+  expect(screen.queryAllByRole('tab', { name: /^(Engaged visits|Key events) Could not load/ })).toHaveLength(failed === '/ga/overview' ? 2 : 0)
+  expect(screen.queryByRole('tab', { name: /Not recorded/ })).toBeNull()
+  // The Pages report takes its totals from the same overview read. This site's average time was never recorded.
+  fireEvent.click(screen.getByRole('radio', { name: 'Pages' }))
+  expect(await screen.findByRole('heading', { name: 'Pages' })).toBeTruthy()
+  expect(screen.queryByText('Could not load the page totals') !== null).toBe(failed === '/ga/overview')
+  expect(screen.queryAllByText('Not recorded').length > 0).toBe(failed !== '/ga/overview')
+  fireEvent.click(screen.getByRole('radio', { name: 'Visitors' }))
   failing = false
-  fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
+  fireEvent.click(within((await screen.findByText(alert.textContent!)).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
   await waitFor(() => expect(screen.queryByText(/Could not load every daily reading/)).toBeNull())
   expect(screen.getByRole('img', { name: 'Visits per day, this period and the previous period' })).toBeTruthy()
 })
