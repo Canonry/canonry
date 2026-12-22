@@ -67,6 +67,7 @@ The manifest lists the expected answers by execution and provider. The published
 | **schedules** | One schedule per project and run kind. Each row stores timing, timezone, and enablement. Migration 238 records `last_refresh_reserved_at` alongside `last_run_at` when a refresh reserves work. The nullable `calendar_dispatch` digest identifies the latest recoverable Google Business Profile sync (migration 236). For GBP, Ads and combined refreshes, `enabled` stays authoritative. A null `integration_enabled` identifies a legacy timer, and new timers store false. | Unique: `(projectId, kind)` |
 | **integration_schedules** | Migration 239 moves the seven newer kinds here, preserving IDs, timer versions and `integration_enabled`. The `all_schedules` view combines both tables for current readers. Older servers only read `schedules`. | Unique: `(projectId, kind)` |
 | **scheduled_refreshes** | Latest scheduled refresh slot per project and integration kind. Stores the due time, schedule identity and version, integration revision, and when dispatch started and finished. The slot survives schedule deletion so a change of schedule cannot dispatch the same slot again. | Unique `(projectId, kind)`. FK `projectId` → projects. |
+| **project_notes** | Team notes on a calendar date (migration 243). A note is internal unless `client_visible` is set. Client embeds only read visible notes. | FK `projectId` → projects |
 | **notifications** | Alert configurations per project | FK: projectId → projects |
 | **review_webhook_deliveries** | One durable delivery per negative-review event and destination (v189), empty on upgrade. `state` is `pending`, `attempting`, `sent`, `uncertain` (a chat send that got no answer, never resent), `failed` (refused, or out of retries) or `canceled`; `retry_at` is when a pending delivery is next due. An engine timer drains due rows every minute. | FK: projectId → projects, notificationId → notifications; unique (project_id, notification_id, event_id) |
 | **audit_log** | Change tracking. Authenticated actor plus nullable `credentialId` and `requestId`; client/session hints are not identity. Credential IDs remain after key deletion. | FK: projectId → projects (optional) |
@@ -175,6 +176,8 @@ Each project syncs data from one GA4 property. Sync coverage and Search Console 
 | **ga_measurement_sync_state** | Sync status for acquisition, leads and Search Console landing pages. If GA4 refuses the metrics, the landing page status can be `unavailable`. `attempted_at` records the last attempt. A failed attempt preserves the previous snapshot and `synced_at`. A change to `lead_event_names` triggers a full refresh. `key_event_names` records the last successful read of the property settings. `key_events_error` records the latest failure. |
 | **ga_search_landing_windows** | GA4's "Google organic search traffic: Landing page + query string" report (Search Console link). Each window (`7d` / `28d` / `90d` / `180d`) ends yesterday in the property's reporting time zone. The row records the property ID, date range, time zone, GA4's TOTAL row, row count, and cap and data-quality flags. CTR and position are null when GA4 reports zero impressions. The sync can reuse fresh windows with identical request definitions. A failed sync keeps the last successful snapshot for the same property. Unique key `(project_id, window_key)`. |
 | **ga_search_landing_pages** | One landing page of one window of that report: GA4's raw `landingPagePlusQueryString` in `landing_page` (never normalized), `clicks`, `impressions`, `ctr` (0..1) and `average_position` (both null with no impressions), `active_users` (GA4's plain `activeUsers`). At most 10,000 rows per window, the most clicks, then impressions, first. Unique: `(project_id, window_key, landing_page)` |
+| **ga_page_windows** | GA4's page report for each overview window (`7d` / `30d` / `90d` / `180d`), migration 244. The row records the property ID, date range, time zone, GA4's TOTAL row, row count, and cap and data-quality flags. A window with no pages still has a row, which tells it apart from one never synced. Unique: `(project_id, window_key)` |
+| **ga_page_metrics** | One page of one window of that report: GA4's raw `pagePath` (never normalized), `sessions`, `active_users`, `views` and `engagement_seconds`. Unique: `(project_id, window_key, page_path)` |
 
 Both HTTP hosts repair normalized landing pages once per table and normalization
 version. Version 2 preserves punctuation in query values, drops empty separators,
@@ -200,6 +203,17 @@ DELETE FROM data_repair_completions
 WHERE name IN ('ga-traffic-paths', 'ga-ai-referral-paths', 'ga-acquisition-paths',
                'ga-lead-event-paths', 'web-analytics-referral-paths');
 ```
+
+### Backlinks
+
+A sync reads one Common Crawl release for every project.
+
+| Table | Purpose |
+|-------|---------|
+| **cc_release_syncs** | One row per release: status, phase, the downloaded files with their sizes and checksums, and what the sync found. Unique `release`. |
+| **backlink_domains** | Sites that link to a project in one release. Unique `(project_id, source, release, linking_domain)`. |
+| **backlink_summaries** | A project's totals for one release. Unique `(project_id, source, release)`. |
+| **backlink_domain_ranks** | A domain's place in the release's ranking, and the Domain authority score worked out from it (migration 245). A null `rank` means the release does not list the domain. No row means its place was not read. Holds project and competitor domains. Primary key `(domain, release_id)`. |
 
 ### Integrations — Web analytics providers
 
