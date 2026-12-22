@@ -28,6 +28,7 @@ const registry = Object.entries({
   },
   'apps/web/src/components/shared/OpenRouterModelPicker.tsx': { OpenRouterModelPicker: 1 },
   'apps/web/src/lib/highlight.ts': { highlightTermsInText: 1 },
+  'apps/web/src/lib/visibility-checks.ts': { visibilityChecks: 1 },
   'apps/web/src/lib/visibility-trend-helpers.ts': {
     groupModelAttributionEvents: 2,
     partitionModelAttributionEvents: 1,
@@ -41,7 +42,6 @@ const registry = Object.entries({
   'apps/web/src/pages/TrafficSourceDetailPage.tsx': { TrafficSourceDetail: 2 },
   'apps/web/src/queries/competitor-landscape-refresh.ts': { competitorEvidenceRevision: 1 },
   'apps/web/src/queries/use-dashboard-overview.ts': { useDashboardOverview: 1 },
-  'apps/web/src/queries/use-project-dashboard.ts': { useProjectDashboard: 1 },
   'packages/api-routes/src/ads-activation.ts': {
     recoverAndPreflight: 1,
     validateActiveDescendants: 1,
