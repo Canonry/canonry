@@ -1,6 +1,5 @@
 import { LatestCheckBreakdown } from './CitationVisibilitySection.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
-import { useAccount } from '../../contexts/account-context.js'
 import { ReportFrame } from '../shared/ReportFrame.js'
 import { AdvancedComparison, ComparisonPlaceholder, latestRanking, ShareComparison } from './VisibilityComparison.js'
 import type { CitationInsightVm, ProjectCommandCenterVm } from '../../view-models.js'
@@ -9,7 +8,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { HistoryAnswer, savedComparisonScope, savedObservations } from './DiscoverySection.js'
 import { SENTIMENT_MIN_RATED, SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured, useSentimentResolvedSource, useSentimentScope } from './SentimentSection.js'
 import { VisibilityExportSheet, type ExportPeriod } from './VisibilityExportSheet.js'
-import { RunPreviewSummary, useRunPreview } from './RunAdmissionNotice.js'
+import { VisibilityHeadTarget } from './visibility-head.js'
 import {
   windowCutoff,
   CITATION_NOT_MEASURED_REASON,
@@ -21,10 +20,11 @@ import {
   RatioUnits,
   VISIBILITY_DISPLAY_COPY,
 } from '@canonry/canonry-contracts'
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react'
+import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { buildModelChangeNotice, describeError, formatModelName, openRouterRouteModel, formatPercent, formatPointDelta, normalizeQueryText, parseVisibilityReportScopeErrorDetails, VisibilityReportComparisonUnavailableReasons, VisibilityReportRateChangeUnavailableReasons, VisibilityReportScopeErrorReasons } from '@canonry/canonry-contracts'
+import { buildModelChangeNotice, formatModelName, openRouterRouteModel, formatPercent, formatPointDelta, normalizeQueryText, parseVisibilityReportScopeErrorDetails, VisibilityReportComparisonUnavailableReasons, VisibilityReportRateChangeUnavailableReasons, VisibilityReportScopeErrorReasons } from '@canonry/canonry-contracts'
 import type { BasketChangeEvent, BrandMetricsDto, MetricsWindow, ModelEvidenceState, PointDeltaDirection, QueryClass, QueryClassFilter } from '@canonry/canonry-contracts'
 import type { VisibilityReportComparison, VisibilityReportQueryRow, VisibilityReportResponse, VisibilityReportRate, VisibilityReportPopulation, VisibilityReportSummary, VisibilityReportTrendPoint } from '@canonry/canonry-contracts'
 import type { GetApiV1ProjectsByNameVisibilityReportData } from '@canonry/canonry-api-client'
@@ -34,24 +34,21 @@ import {
   getApiV1ProjectsByNameVisibilityReportOptions,
   getApiV1ProjectsByNameVisibilityReportQueryKey,
 } from '@canonry/canonry-api-client/react-query'
-import { apiErrorDetails, fetchAnalyticsMetrics, heyClient, isDashboardManagedSweeps, isEmbed, isPublicDemo } from '../../api.js'
+import { apiErrorDetails, fetchAnalyticsMetrics, heyClient, isDashboardManagedSweeps, isEmbed } from '../../api.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
-import { useTriggerRun } from '../../queries/mutations.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
-import { asyncHandler } from '../../lib/async-handler.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
 import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
 import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
 import { PeriodMenu, type PeriodRange } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
-import { Saves } from '../shared/SettingRows.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
 import { ConnectionMark } from '../settings/ConnectionMark.js'
-import { ArrowDownRight, ArrowUpRight, Bot, CalendarDays, ChartNoAxesColumn, ChevronDown, Download, Layers, MapPin, ChevronRight, Folder, History, SlidersHorizontal, X } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Bot, CalendarDays, ChevronDown, Download, Layers, MapPin, ChevronRight, Folder, History, SlidersHorizontal, X } from 'lucide-react'
 import { AnswerSignal } from '../shared/AnswerSignal.js'
 import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../shared/AnswerMarkdown.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
@@ -97,7 +94,6 @@ import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
 import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
-import { prefersReducedMotion } from '../../lib/reduced-motion.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { useVisibilityReportFirstPage } from '../../queries/use-visibility-report-first-page.js'
@@ -903,6 +899,8 @@ function ReportPager({ paging, collection, nextCursor, total, loading }: {
 }
 
 export interface VisibilityReportViewProps {
+  /** Only the query list and its saved answers. */
+  resultsOnly?: boolean
   revisionPinned?: boolean
   competitorHistory?: ReactNode
   projectLabel?: string
@@ -1219,7 +1217,7 @@ function ReportPeriod({ selection, onSelectionChange }: {
 }
 
 /** Presentation only: every displayed count, rate and population comes from the report. */
-export function VisibilityReportView({ revisionPinned = false, competitorHistory, projectLabel, toolbarClass, projectName, projectId, report, sentimentReady = true, isRefreshing = false, retainingEvidencePage = false, onSelectionChange, queryPaging, onSearch, search = '', queryKey, answerSelection, evidenceReport, isEvidenceLoading = false, evidenceError, onRetryEvidence, answerPaging }: VisibilityReportViewProps) {
+export function VisibilityReportView({ resultsOnly = false, revisionPinned = false, competitorHistory, projectLabel, toolbarClass, projectName, projectId, report, sentimentReady = true, isRefreshing = false, retainingEvidencePage = false, onSelectionChange, queryPaging, onSearch, search = '', queryKey, answerSelection, evidenceReport, isEvidenceLoading = false, evidenceError, onRetryEvidence, answerPaging }: VisibilityReportViewProps) {
   const showSentiment = useSentimentConfigured() && sentimentReady
   const reportElement = useRef<HTMLElement>(null)
   const focusedQueryKey = useRef<string | undefined>(undefined)
@@ -1313,38 +1311,7 @@ export function VisibilityReportView({ revisionPinned = false, competitorHistory
       const historyHelp = population.trend.length === 0 && (population.summary.mentionCoverage.rate !== null || population.summary.citationCoverage.rate !== null)
         ? 'No trend history is available for this selection.'
         : population.trend.length === 1 ? 'This view has one measurement point. A trend needs at least two comparable points.' : REPORT_CHANGE_COPY.explanation
-      const renderPopulation = (comparison: ReactNode, showsEngines: boolean, labels?: (domain: string) => string) => (
-        <section key={population.queryClass} aria-label={REPORT_CLASS_LABEL[population.queryClass]} className="pt-1">
-      <ReportFrame className="visibility-frame" comparison={comparison}>
-        <div className="report-period-row visibility-panel-heading">
-          <div>
-            <div className="flex items-center gap-1"><h2 className="text-heading-16 text-heading"><TrendHeading label={REPORT_CLASS_LABEL[population.queryClass]} selected={population.queryClass === toolbarClass} /></h2><InfoTooltip text={population.queryClass === 'non-brand' ? 'Queries that do not name the measured identity. Geography alone is not a brand.' : population.queryClass === 'branded' ? 'Queries that name the measured identity.' : 'These queries were not labeled as branded or non-brand when measured. Their saved results remain available here, separate from branded and non-brand rates.'} /></div>
-            <div className="report-headline-caption"><span className="tabular-nums text-copy-13">{reportHeadlineCaption(population.summary, comparisonCaption)}</span><InfoTooltip text={historyHelp} /></div>
-            {selection.market && selection.scope.kind !== 'market' && population.summary.queryCount === 0 && <div className="flex flex-wrap items-center gap-2 text-copy-13 text-secondary">
-              No measured {classNoun} for {scopeLabel} in {selection.market.label}.
-              <Button type="button" variant="ghost" size="sm" onClick={() => onSelectionChange({ measurementMarketKey: undefined })}>Show all markets</Button>
-            </div>}
-          </div>
-          <ReportPeriod selection={selection} onSelectionChange={onSelectionChange} />
-        </div>
-        <dl className="report-headline" data-columns={aggregateScope ? 3 : 2} aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} headline results`}>
-          <ReportHeadlineCell label="Mentioned answers" help={selection.mode === 'advanced' ? REPORT_HEADLINE_HELP.advancedMention : REPORT_HEADLINE_HELP.simpleMention} value={population.summary.mentionCoverage} signal="mentioned" unit="answers" classNoun={classNoun} change={reportChangeLine(population.comparison, 'mentionCoverage')} />
-          <ReportHeadlineCell label="Cited answers" help={selection.mode === 'advanced' ? REPORT_HEADLINE_HELP.advancedCitation : REPORT_HEADLINE_HELP.simpleCitation} value={population.summary.citationCoverage} signal="cited" unit="answers" classNoun={classNoun} change={reportChangeLine(population.comparison, 'citationCoverage')} />
-          {aggregateScope ? <ReportHeadlineCell label="Properties mentioned" help={REPORT_HEADLINE_HELP.propertyReach} value={population.summary.propertyReach} signal="mentioned" unit="properties" classNoun={classNoun} change={reportChangeLine(population.comparison, 'propertyReach')} /> : null}
-        </dl>
-        <ReportTrend projectName={projectName} projectId={projectId} selection={selection} population={population} selectedRunId={selection.run.id} onInspect={inspectCheck} />
-      </ReportFrame>
-      {aggregateScope && (population.breakdown.groups.length > 0 || population.breakdown.properties.length > 0) ? <ReportScopeBreakdown projectName={projectName} selection={selection} key={`${selection.scope.kind}:${selection.scope.id}`} population={population} scopeOptions={report.scopeOptions} onSelectionChange={onSelectionChange} /> : null}
-      <div className="my-6 empty:hidden">{sentimentReady && <SentimentHeadlines queryClass={population.queryClass} contextLabel={reportContext(report, population)} manage />}</div>
-      {selection.mode === 'advanced' ? <details className="visibility-disclosure" aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} property outcomes`}><summary className="visibility-disclosure-summary"><span className="visibility-disclosure-label">Property outcomes</span><span className="visibility-disclosure-meta">{population.summary.outcomes.total} {population.summary.outcomes.total === 1 ? 'property' : 'properties'}</span></summary><div className="visibility-disclosure-panel flex flex-wrap items-start justify-between gap-3">
-        {/* The explanation sits here, not in the summary: a button inside a summary toggles the disclosure and joins its accessible name. */}
-        <div className="space-y-3">
-          <div className="flex flex-wrap gap-x-8 gap-y-3">{([['bothSignals', 'mentioned and cited'], ['mentionedOnly', 'mentioned only'], ['citedOnly', 'cited only'], ['neither', 'neither signal'], ['notMeasured', 'not measured']] as const).map(([key, label]) => <div key={key}><strong className="block tabular-nums text-heading">{population.summary.outcomes[key]}</strong><span className="text-label-14 text-secondary">{label}</span></div>)}</div>
-          {population.summary.notMeasuredUnchecked ? <p className="text-copy-14 text-secondary">{UNCHECKED_SOURCES_COPY.outcomes(population.summary.notMeasuredUnchecked)}</p> : null}
-          {population.summary.notMeasuredNoSources ? <p className="text-copy-14 text-secondary">{UNCHECKED_SOURCES_COPY.outcomesNoSources(population.summary.notMeasuredNoSources)}</p> : null}
-        </div>
-        <InfoTooltip text={REPORT_OUTCOMES_HELP} />
-      </div></details> : null}
+      const queryResults = (
       <details open className="visibility-disclosure" data-query-results={population.queryClass} aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} query results`}>
         <summary className="visibility-disclosure-summary"><span className="visibility-disclosure-label">Query results</span><span className="visibility-disclosure-meta">{population.summary.queryCount} {population.summary.queryCount === 1 ? 'query' : 'queries'}<span className="sr-only"> · </span><span className="sr-only">{population.queries.total} {population.queries.total === 1 ? 'result' : 'results'} · {scopeLabel}</span></span></summary>
         <div className="visibility-disclosure-panel">
@@ -1399,6 +1366,41 @@ export function VisibilityReportView({ revisionPinned = false, competitorHistory
         </div>
         </div>
       </details>
+      )
+      if (resultsOnly) return <Fragment key={population.queryClass}>{queryResults}</Fragment>
+      const renderPopulation = (comparison: ReactNode, showsEngines: boolean, labels?: (domain: string) => string) => (
+        <section key={population.queryClass} aria-label={REPORT_CLASS_LABEL[population.queryClass]} className="pt-1">
+      <ReportFrame className="visibility-frame" comparison={comparison}>
+        <div className="report-period-row visibility-panel-heading">
+          <div>
+            <div className="flex items-center gap-1"><h2 className="text-heading-16 text-heading"><TrendHeading label={REPORT_CLASS_LABEL[population.queryClass]} selected={population.queryClass === toolbarClass} /></h2><InfoTooltip text={population.queryClass === 'non-brand' ? 'Queries that do not name the measured identity. Geography alone is not a brand.' : population.queryClass === 'branded' ? 'Queries that name the measured identity.' : 'These queries were not labeled as branded or non-brand when measured. Their saved results remain available here, separate from branded and non-brand rates.'} /></div>
+            <div className="report-headline-caption"><span className="tabular-nums text-copy-13">{reportHeadlineCaption(population.summary, comparisonCaption)}</span><InfoTooltip text={historyHelp} /></div>
+            {selection.market && selection.scope.kind !== 'market' && population.summary.queryCount === 0 && <div className="flex flex-wrap items-center gap-2 text-copy-13 text-secondary">
+              No measured {classNoun} for {scopeLabel} in {selection.market.label}.
+              <Button type="button" variant="ghost" size="sm" onClick={() => onSelectionChange({ measurementMarketKey: undefined })}>Show all markets</Button>
+            </div>}
+          </div>
+          <ReportPeriod selection={selection} onSelectionChange={onSelectionChange} />
+        </div>
+        <dl className="report-headline" data-columns={aggregateScope ? 3 : 2} aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} headline results`}>
+          <ReportHeadlineCell label="Mentioned answers" help={selection.mode === 'advanced' ? REPORT_HEADLINE_HELP.advancedMention : REPORT_HEADLINE_HELP.simpleMention} value={population.summary.mentionCoverage} signal="mentioned" unit="answers" classNoun={classNoun} change={reportChangeLine(population.comparison, 'mentionCoverage')} />
+          <ReportHeadlineCell label="Cited answers" help={selection.mode === 'advanced' ? REPORT_HEADLINE_HELP.advancedCitation : REPORT_HEADLINE_HELP.simpleCitation} value={population.summary.citationCoverage} signal="cited" unit="answers" classNoun={classNoun} change={reportChangeLine(population.comparison, 'citationCoverage')} />
+          {aggregateScope ? <ReportHeadlineCell label="Properties mentioned" help={REPORT_HEADLINE_HELP.propertyReach} value={population.summary.propertyReach} signal="mentioned" unit="properties" classNoun={classNoun} change={reportChangeLine(population.comparison, 'propertyReach')} /> : null}
+        </dl>
+        <ReportTrend projectName={projectName} projectId={projectId} selection={selection} population={population} selectedRunId={selection.run.id} onInspect={inspectCheck} />
+      </ReportFrame>
+      {aggregateScope && (population.breakdown.groups.length > 0 || population.breakdown.properties.length > 0) ? <ReportScopeBreakdown projectName={projectName} selection={selection} key={`${selection.scope.kind}:${selection.scope.id}`} population={population} scopeOptions={report.scopeOptions} onSelectionChange={onSelectionChange} /> : null}
+      <div className="my-6 empty:hidden">{sentimentReady && <SentimentHeadlines queryClass={population.queryClass} contextLabel={reportContext(report, population)} manage />}</div>
+      {selection.mode === 'advanced' ? <details className="visibility-disclosure" aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} property outcomes`}><summary className="visibility-disclosure-summary"><span className="visibility-disclosure-label">Property outcomes</span><span className="visibility-disclosure-meta">{population.summary.outcomes.total} {population.summary.outcomes.total === 1 ? 'property' : 'properties'}</span></summary><div className="visibility-disclosure-panel flex flex-wrap items-start justify-between gap-3">
+        {/* The explanation sits here, not in the summary: a button inside a summary toggles the disclosure and joins its accessible name. */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-x-8 gap-y-3">{([['bothSignals', 'mentioned and cited'], ['mentionedOnly', 'mentioned only'], ['citedOnly', 'cited only'], ['neither', 'neither signal'], ['notMeasured', 'not measured']] as const).map(([key, label]) => <div key={key}><strong className="block tabular-nums text-heading">{population.summary.outcomes[key]}</strong><span className="text-label-14 text-secondary">{label}</span></div>)}</div>
+          {population.summary.notMeasuredUnchecked ? <p className="text-copy-14 text-secondary">{UNCHECKED_SOURCES_COPY.outcomes(population.summary.notMeasuredUnchecked)}</p> : null}
+          {population.summary.notMeasuredNoSources ? <p className="text-copy-14 text-secondary">{UNCHECKED_SOURCES_COPY.outcomesNoSources(population.summary.notMeasuredNoSources)}</p> : null}
+        </div>
+        <InfoTooltip text={REPORT_OUTCOMES_HELP} />
+      </div></details> : null}
+      {queryResults}
       {competitorHistory}
       <section id={competitorHistory ? undefined : 'competitor-comparison'} tabIndex={-1} className="mt-6 scroll-mt-24" aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} competitors`}>
         {!competitorHistory && <div className="flex items-center pb-4"><h3 className="text-heading-20 text-heading">Competitors</h3><span className="visibility-disclosure-meta">{population.competitorAvailability.state === 'unavailable' ? 'Not available' : `${population.competitors.length} measured`}</span></div>}
@@ -1420,6 +1422,10 @@ type BreakdownProps = Pick<VisibilityReportViewProps, 'projectName' | 'onSelecti
   population: VisibilityReportPopulation
   selection: VisibilityReportResponse['selection']
   scopeOptions: VisibilityReportResponse['scopeOptions']
+  /** The query list with its saved answers, shown on a tab of its own. */
+  queries?: ReactNode
+  /** Opens on that tab, for a link to one query. */
+  queriesOpen?: boolean
 }
 
 function BreakdownValues({ row }: { row: VisibilityReportPopulation['breakdown']['groups'][number] | VisibilityReportPopulation['summary'] }) {
@@ -1461,7 +1467,7 @@ function MarketValues({ projectName, selection, queryClass, marketKey }: {
   return summary ? <BreakdownValues row={summary} /> : <td colSpan={3} className="text-secondary">{isPending ? 'Loading…' : 'Unavailable for this check'}</td>
 }
 
-function ReportScopeBreakdown({ population, selection, projectName, scopeOptions, onSelectionChange }: BreakdownProps) {
+function ReportScopeBreakdown({ population, selection, projectName, scopeOptions, onSelectionChange, queries, queriesOpen = false }: BreakdownProps) {
   const { scope } = selection
   const marketKey = selection.market?.id ?? (scope.kind === 'market' ? scope.id : undefined)
   const markets = !marketKey && selection.run.id && projectName
@@ -1475,25 +1481,29 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
     if (scope.kind === 'group' && hasHierarchy) return parents.includes(scope.id)
     return true
   })
-  const [tab, setTab] = useState<'groups' | 'properties' | 'markets'>(() => scope.kind === 'project' && groups.length > 0 ? 'groups' : 'properties')
-  const kind = tab === 'markets' && !markets.length ? 'properties' : tab
+  // One property has nothing to break down but its queries.
+  const queriesOnly = scope.kind === 'property' || (groups.length === 0 && population.breakdown.properties.length === 0)
+  const [tab, setTab] = useState<'groups' | 'properties' | 'markets' | 'queries'>(() => queries && (queriesOpen || queriesOnly) ? 'queries' : scope.kind === 'project' && groups.length > 0 ? 'groups' : 'properties')
+  useEffect(() => { if (queriesOpen) setTab('queries') }, [queriesOpen])
+  const showsQueries = Boolean(queries) && (tab === 'queries' || queriesOnly)
+  const kind = tab === 'queries' || (tab === 'markets' && !markets.length) ? 'properties' : tab
   type Row = typeof groups[number] | typeof markets[number]
   const rows = kind === 'markets' ? markets : kind === 'groups' ? groups : population.breakdown.properties
   const table = useClientTable<Row>({ rows, getSearchText: row => row.label, pageSize: kind === 'markets' ? 5 : undefined })
   return <section className="report-breakdown" aria-label="Scope breakdown">
     <div className="flex flex-wrap items-center gap-3">
-      <h3 className="mr-auto text-heading-16 text-heading">Scope breakdown</h3>
-      <div role="group" aria-label="Break down by" className="segmented">
-        {(['groups', 'properties', 'markets'] as const).map(value => value === 'markets' && markets.length === 0 ? null :
-          <button type="button" key={value} aria-pressed={kind === value}
-            className={`segmented-option pointer-coarse:min-h-11 ${kind === value ? 'segmented-option-active' : ''}`}
+      <h2 className="mr-auto text-heading-18 text-primary">{queriesOnly && queries ? 'Queries' : 'Breakdown'}</h2>
+      {queriesOnly && queries ? null : <div role="group" aria-label="Break down by" className="segmented">
+        {(['groups', 'properties', 'markets', 'queries'] as const).map(value => (value === 'markets' && markets.length === 0) || (value === 'queries' && !queries) ? null :
+          <button type="button" key={value} aria-pressed={value === 'queries' ? showsQueries : !showsQueries && kind === value}
+            className={`segmented-option pointer-coarse:min-h-11 ${(value === 'queries' ? showsQueries : !showsQueries && kind === value) ? 'segmented-option-active' : ''}`}
             onClick={() => { setTab(value); table.setQuery(''); table.setPage(1) }}>
-            {value === 'groups' ? 'Groups' : value === 'markets' ? 'Markets' : 'Properties'}
+            {value === 'groups' ? 'Groups' : value === 'markets' ? 'Markets' : value === 'queries' ? 'Queries' : 'Properties'}
           </button>)}
-      </div>
-      {(rows.length > 8 || table.query) && <DataTableSearch label="Search breakdown" placeholder="Search" className="w-full sm:w-52" value={table.query} onChange={table.setQuery} />}
+      </div>}
+      {!showsQueries && (rows.length > 8 || table.query) && <DataTableSearch label="Search breakdown" placeholder="Search" className="w-full sm:w-52" value={table.query} onChange={table.setQuery} />}
     </div>
-    <div className="mt-2 overflow-x-auto">
+    {showsQueries ? <div className="mt-2">{queries}</div> : <><div className="@container mt-2 overflow-x-auto">
       <table className="evidence-table table-fixed [overflow-wrap:anywhere] @max-[36rem]:[&_td]:px-1 @max-[36rem]:[&_th]:px-1">
         <thead><tr>
           <th scope="col" className="w-[36%]">{kind === 'groups' ? 'Group' : kind === 'markets' ? 'Market' : 'Property'}</th>
@@ -1519,11 +1529,13 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
       </table>
     </div>
     {table.rows.length === 0 ? <p className="py-3 text-copy-14 text-secondary">No {kind} match this search.</p> : null}
-    {table.totalRows > table.pageSize && <DataTablePagination page={table.page} pageSize={table.pageSize} visibleRows={table.rows.length} totalRows={table.totalRows} itemLabel={kind} onPageChange={table.setPage} />}
+    {table.totalRows > table.pageSize && <DataTablePagination page={table.page} pageSize={table.pageSize} visibleRows={table.rows.length} totalRows={table.totalRows} itemLabel={kind} onPageChange={table.setPage} />}</>}
   </section>
 }
 
 interface VisibilityWorkspaceProps {
+  /** Only the query list and its saved answers; the caller shows the numbers, chart and breakdown. */
+  resultsOnly?: boolean
   competitorHistory?: ReactNode
   projectLabel?: string
   toolbarClass?: VisibilitySelectionState['queryClass']
@@ -1541,7 +1553,7 @@ function usesUnmeasuredFallback(report: VisibilityReportResponse, showUnmeasured
   return showUnmeasuredFallback && report.selection.mode === 'simple' && report.selection.measurement.state === 'not-measured'
 }
 
-export function VisibilityWorkspace({ competitorHistory, projectLabel, toolbarClass, projectName, projectId, selection, onSelectionChange, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps) {
+export function VisibilityWorkspace({ resultsOnly = false, competitorHistory, projectLabel, toolbarClass, projectName, projectId, selection, onSelectionChange, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps) {
   const [search, setSearch] = useState('')
   const queryClient = useQueryClient()
   const sharedQuery = visibilityReportFirstPageQuery(selection)
@@ -1611,12 +1623,13 @@ export function VisibilityWorkspace({ competitorHistory, projectLabel, toolbarCl
     const retired = parseVisibilityReportScopeErrorDetails(apiErrorDetails(reportQuery.error))
     const retiredMarket = retired?.reason === VisibilityReportScopeErrorReasons['retired-market']
     return <><section className="page-section-divider" role="alert"><h2>AI visibility unavailable</h2>
-      <p className="my-3 text-copy-14 text-secondary">{retiredMarket ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredMarket : retired ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredScope : describeError(reportQuery.error)}</p>
+      <p className="my-3 text-copy-14 text-secondary">{retiredMarket ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredMarket : retired ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredScope : extractErrorMessage(reportQuery.error)}</p>
       {retiredMarket ? <Button variant="outline" onClick={() => onSelectionChange({ measurementMarketKey: undefined })}>{VISIBILITY_SCOPE_RECOVERY_COPY.showAllMarkets}</Button>
         : retired ? <Button variant="outline" onClick={() => onSelectionChange({ measurementScope: 'project', measurementScopeKey: undefined })}>{VISIBILITY_SCOPE_RECOVERY_COPY.showWholeSite}</Button>
           : <Button variant="outline" onClick={() => queryPaging.retry(reportQuery.refetch)}>Retry</Button>}
     </section>{competitorHistory}</>
   }
+  if (!reportQuery.data && resultsOnly) return <p role="status" className="py-4 text-copy-14 text-secondary">Loading queries…</p>
   if (!reportQuery.data) return <><section className="mt-4 pt-1" role="status" aria-label="Loading AI visibility">
     <ReportFrame comparison={<ComparisonPlaceholder silent />}>
       <div aria-hidden="true" className="flex h-96 flex-col gap-6 motion-safe:animate-pulse">
@@ -1627,6 +1640,7 @@ export function VisibilityWorkspace({ competitorHistory, projectLabel, toolbarCl
     </ReportFrame>
   </section>{competitorHistory}</>
   return <div aria-busy={reportQuery.isFetching}><VisibilityReportView
+    resultsOnly={resultsOnly}
     competitorHistory={competitorHistory}
     projectLabel={projectLabel}
     toolbarClass={toolbarClass}
@@ -1643,7 +1657,7 @@ export function VisibilityWorkspace({ competitorHistory, projectLabel, toolbarCl
     answerSelection={selection.answer}
     evidenceReport={evidenceQuery.data}
     isEvidenceLoading={evidenceQuery.isFetching || (Boolean(selection.queryKey) && evidenceQuery.isPending)}
-    evidenceError={evidenceQuery.error ? describeError(evidenceQuery.error) : undefined}
+    evidenceError={evidenceQuery.error ? extractErrorMessage(evidenceQuery.error) : undefined}
     onRetryEvidence={() => answerPaging.retry(evidenceQuery.refetch)}
     answerPaging={answerPaging}
     search={search}
@@ -1660,7 +1674,7 @@ export function VisibilityWorkspace({ competitorHistory, projectLabel, toolbarCl
  * through an unkeyed observer that keeps the previous report while the next one
  * loads, so it stays mounted, with its focus and open panel, across the reload.
  */
-export function VisibilityOverview({ competitorHistory, projectLabel, projectName, projectId, selection, onSelectionChange, scopePicker, onManageQueries, renderPropertyLink, trackingChangedAt, nextSweepDate, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps & Pick<VisibilityResultsToolbarProps, 'scopePicker' | 'onManageQueries' | 'renderPropertyLink' | 'trackingChangedAt' | 'nextSweepDate'>) {
+export function VisibilityOverview({ competitorHistory, competitorsLink, hasPageTitle, projectLabel, projectName, projectId, selection, onSelectionChange, scopePicker, onManageQueries, renderPropertyLink, trackingChangedAt, nextSweepDate, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps & Pick<VisibilityResultsToolbarProps, 'scopePicker' | 'onManageQueries' | 'renderPropertyLink' | 'trackingChangedAt' | 'nextSweepDate'> & Pick<V8AiVisibilitySectionProps, 'competitorsLink' | 'hasPageTitle'>) {
   const firstPage = useVisibilityReportFirstPage(projectName, selection, { enabled: true })
   // Absent before the first report, on error (the workspace alert owns
   // recovery), and wherever the page's fallback replaces the report.
@@ -1675,7 +1689,8 @@ export function VisibilityOverview({ competitorHistory, projectLabel, projectNam
         onSelectionChange={onSelectionChange}
         scopePicker={scopePicker}
         renderPropertyLink={renderPropertyLink}
-        onManageQueries={onManageQueries}
+        competitorsLink={competitorsLink}
+        hasPageTitle={hasPageTitle}
         fallback={fallback}
         showUnmeasuredFallback={showUnmeasuredFallback}
       />
@@ -1988,7 +2003,15 @@ interface V8AiVisibilitySectionProps {
   onSelectionChange?: (patch: Record<string, unknown>, options?: { replace?: boolean }) => void
   scopePicker?: ReactNode
   renderPropertyLink?: (property: { id: string; label: string }) => ReactNode
-  onManageQueries?: () => void
+  /** Simple: the engine and place the page picked, shared with its query list. Empty means all. */
+  provider?: string
+  onProviderChange?: (provider: string) => void
+  location?: string
+  onLocationChange?: (location: string) => void
+  /** Opens the Competitors page from the brands list. */
+  competitorsLink?: ReactNode
+  /** The page already prints this section's name, so it is not repeated. */
+  hasPageTitle?: boolean
   fallback?: ReactNode
   showUnmeasuredFallback?: boolean
 }
@@ -2006,17 +2029,21 @@ function V8AiVisibilitySection({
   queryClassSplit,
   mentionShareSummary,
   competitorDomains = [],
+  analyticsRevision,
   selection,
   onSelectionChange,
   scopePicker,
   renderPropertyLink,
-  onManageQueries,
+  provider: pickedProvider,
+  onProviderChange,
+  location: pickedLocation,
+  onLocationChange,
+  competitorsLink,
+  hasPageTitle = false,
   fallback,
   showUnmeasuredFallback = false,
 }: V8AiVisibilitySectionProps) {
-  const { canWrite, isAdmin } = useAccount()
-  const demo = isPublicDemo()
-  const managedSweeps = isDashboardManagedSweeps()
+  const head = useContext(VisibilityHeadTarget)
   const sentimentScope = useSentimentScope()
   const railHeadingId = useId()
   const chartHeadingId = useId()
@@ -2034,11 +2061,10 @@ function V8AiVisibilitySection({
   const [pickedRival, setPickedRival] = useState<string | null>(null)
   const [showAllBrands, setShowAllBrands] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
-  const [runSheetOpen, setRunSheetOpen] = useState(false)
 
-  const activeProvider = mode === 'advanced' ? (selection?.provider ?? '') : localProvider
+  const activeProvider = mode === 'advanced' ? (selection?.provider ?? '') : (pickedProvider ?? localProvider)
   const activeModel = mode === 'advanced' ? (selection?.model ?? '') : localModel
-  const activeLocation = mode === 'advanced' ? (selection?.location ?? '') : localLocation
+  const activeLocation = mode === 'advanced' ? (selection?.location ?? '') : (pickedLocation ?? localLocation)
   const activeMarketKey = mode === 'advanced' ? selection?.marketKey : undefined
   const activeScope = mode === 'advanced' ? (selection?.measurementScope ?? 'project') : 'project'
   const activeScopeKey = mode === 'advanced' ? selection?.measurementScopeKey : undefined
@@ -2076,11 +2102,6 @@ function V8AiVisibilitySection({
   const simpleDashboard = useProjectDashboard(mode === 'simple' && !evidenceProp ? projectName : null, { evidence: true })
   const evidenceRows = evidenceProp ?? simpleDashboard.commandCenter?.visibilityEvidence ?? []
 
-  // Run check controls (admin + writer only, non-demo, non-managed)
-  const canRunCheck = canWrite && isAdmin && !demo && !managedSweeps
-  const runPreviewQuery = useRunPreview(projectName, runSheetOpen && canRunCheck)
-  const triggerRunMutation = useTriggerRun()
-
   // Publish Aero context so built-in analyst reads the active filter selection
   usePublishAeroView(projectName, {
     view: 'visibility',
@@ -2102,33 +2123,41 @@ function V8AiVisibilitySection({
 
   // Normalize clean Advanced `all` URLs silently to `non-brand`
   useEffect(() => {
-    if (mode !== 'advanced' || !onSelectionChange) return
+    // A link to one saved answer finds its own class once the answer loads.
+    if (mode !== 'advanced' || !onSelectionChange || selection?.queryKey) return
     if (selection?.queryClass === 'all') {
       onSelectionChange({ queryClass: 'non-brand' }, { replace: true })
     }
-  }, [mode, onSelectionChange, selection?.queryClass])
+  }, [mode, onSelectionChange, selection?.queryClass, selection?.queryKey])
+
+  // A check that finishes while the page is open brings a new revision, so every number is read again.
+  const atRevision = <Key extends object>([key]: readonly [Key, ...unknown[]]): [Key & { tags?: readonly string[] }] => [
+    analyticsRevision === undefined ? key : { ...key, tags: [analyticsRevision] },
+  ]
 
   // Visibility report query for period + newest check
+  const reportOptions = getApiV1ProjectsByNameVisibilityReportOptions({
+    client: heyClient,
+    path: { name: projectName },
+    query: {
+      mode,
+      scope: activeScope,
+      scopeKey: activeScope === 'project' ? undefined : activeScopeKey,
+      marketKey: activeScope === 'market' ? undefined : activeMarketKey,
+      queryClass: activeClass,
+      provider: activeProvider || undefined,
+      model: activeModel || undefined,
+      location: activeLocation || undefined,
+      from: effectiveFromIso,
+      to: effectiveToIso,
+      revision: mode === 'advanced' ? selection?.revision : undefined,
+      runId: mode === 'advanced' ? selection?.measurementRunId : undefined,
+      limit: 100,
+    },
+  })
   const reportQuery = useQuery({
-    ...getApiV1ProjectsByNameVisibilityReportOptions({
-      client: heyClient,
-      path: { name: projectName },
-      query: {
-        mode,
-        scope: activeScope,
-        scopeKey: activeScope === 'project' ? undefined : activeScopeKey,
-        marketKey: activeScope === 'market' ? undefined : activeMarketKey,
-        queryClass: activeClass,
-        provider: activeProvider || undefined,
-        model: activeModel || undefined,
-        location: activeLocation || undefined,
-        from: effectiveFromIso,
-        to: effectiveToIso,
-        revision: mode === 'advanced' ? selection?.revision : undefined,
-        runId: mode === 'advanced' ? selection?.measurementRunId : undefined,
-        limit: 100,
-      },
-    }),
+    ...reportOptions,
+    queryKey: atRevision(reportOptions.queryKey),
     enabled: Boolean(projectName),
     staleTime: DEFAULT_QUERY_STALE_MS,
     placeholderData: keepPreviousData,
@@ -2177,30 +2206,34 @@ function V8AiVisibilitySection({
       : {}),
   }), [activeClass, activeLocation, activeMarketKey, activeModel, activeProvider, activeScope, activeScopeKey, mode])
 
+  const periodCompetitorsOptions = getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
+    client: heyClient,
+    path: { name: projectName },
+    query: {
+      ...landscapeBaseQuery,
+      ...(customRange
+        ? { from: customRange.from, to: customRange.to }
+        : { window: periodPreset ?? '90d' }),
+    },
+  })
   const periodCompetitorsQuery = useQuery({
-    ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
-      client: heyClient,
-      path: { name: projectName },
-      query: {
-        ...landscapeBaseQuery,
-        ...(customRange
-          ? { from: customRange.from, to: customRange.to }
-          : { window: periodPreset ?? '90d' }),
-      },
-    }),
+    ...periodCompetitorsOptions,
+    queryKey: atRevision(periodCompetitorsOptions.queryKey),
     enabled: Boolean(projectName) && canQueryCompetitors,
     staleTime: DEFAULT_QUERY_STALE_MS,
   })
 
+  const latestCompetitorsOptions = getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
+    client: heyClient,
+    path: { name: projectName },
+    query: {
+      ...landscapeBaseQuery,
+      runId: servedSelection?.run.id ?? 'latest',
+    },
+  })
   const latestCompetitorsQuery = useQuery({
-    ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
-      client: heyClient,
-      path: { name: projectName },
-      query: {
-        ...landscapeBaseQuery,
-        runId: servedSelection?.run.id ?? 'latest',
-      },
-    }),
+    ...latestCompetitorsOptions,
+    queryKey: atRevision(latestCompetitorsOptions.queryKey),
     enabled: Boolean(projectName) && canQueryCompetitors,
     staleTime: DEFAULT_QUERY_STALE_MS,
   })
@@ -2235,6 +2268,7 @@ function V8AiVisibilitySection({
       onSelectionChange?.({ measurementLocation: nextLocation || undefined, measurementQueryKey: undefined })
     } else {
       setLocalLocation(nextLocation)
+      onLocationChange?.(nextLocation)
     }
   }
 
@@ -2248,6 +2282,7 @@ function V8AiVisibilitySection({
     } else {
       setLocalProvider(nextProvider)
       setLocalModel(nextModel)
+      onProviderChange?.(nextProvider)
     }
   }
 
@@ -2278,7 +2313,6 @@ function V8AiVisibilitySection({
 
   const headSubtitle = useMemo(() => {
     const parts: string[] = []
-    if (domainDisplay) parts.push(domainDisplay)
     if (singlePlaceName) parts.push(singlePlaceName)
     if (mode === 'advanced' && servedSelection?.scope) {
       if (servedSelection.scope.kind === 'group' || servedSelection.scope.kind === 'market') {
@@ -2292,11 +2326,11 @@ function V8AiVisibilitySection({
     }
     if (newestCheckAt) {
       parts.push(`${isTrailingAtLatest ? 'Checked' : 'Latest check'} ${v8FormatEasternInstant(newestCheckAt)}`)
-    } else if (!reportQuery.isPending) {
+    } else if (reportQuery.isSuccess) {
       parts.push('No completed check yet')
     }
     return parts.join(' · ')
-  }, [domainDisplay, isTrailingAtLatest, mode, newestCheckAt, reportQuery.isPending, servedSelection?.market?.label, servedSelection?.scope, singlePlaceName])
+  }, [isTrailingAtLatest, mode, newestCheckAt, reportQuery.isSuccess, servedSelection?.market?.label, servedSelection?.scope, singlePlaceName])
 
   // Build controls menus
   const locationMenuItems: ActionMenuItem[] = useMemo(() => [
@@ -3005,15 +3039,10 @@ function V8AiVisibilitySection({
     })
   }, [chartNotes, firstTime, lastTime])
 
-  const chartWhyItems: WhyListItem[] = useMemo(() => {
-    const items: WhyListItem[] = []
-    for (const row of chartData) {
-      if (row.setupReason) {
-        items.push({ key: `reason-${row.runId}`, label: row.dateLabel, detail: row.setupReason })
-      }
-    }
-    return [...items, ...teamNotesToWhyItems(notesInRange)]
-  }, [chartData, notesInRange])
+  // The chart prints its reasons under their dates when it is wide enough. Notes always stand below it.
+  const reasonItems: WhyListItem[] = useMemo(() => chartData.flatMap(row => row.setupReason
+    ? [{ key: `reason-${row.runId}`, label: row.dateLabel, detail: row.setupReason }]
+    : []), [chartData])
 
   const hasSetupReasons = chartData.some(row => row.setupReason !== null)
   const yDomainMax = useMemo(() => {
@@ -3059,14 +3088,14 @@ function V8AiVisibilitySection({
     return <>{fallback}</>
   }
 
-  if (mode === 'advanced' && reportQuery.error && !report) {
+  if (reportQuery.error && !report) {
     const retired = parseVisibilityReportScopeErrorDetails(apiErrorDetails(reportQuery.error))
     const retiredMarket = retired?.reason === VisibilityReportScopeErrorReasons['retired-market']
     return (
       <section className="page-section-divider py-6" role="alert">
         <h2 className="text-heading-18 text-primary">AI visibility unavailable</h2>
         <p className="mt-2 text-copy-14 text-secondary">
-          {retiredMarket ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredMarket : retired ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredScope : describeError(reportQuery.error)}
+          {retiredMarket ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredMarket : retired ? VISIBILITY_SCOPE_RECOVERY_COPY.retiredScope : extractErrorMessage(reportQuery.error)}
         </p>
         <div className="mt-4">
           {retiredMarket ? (
@@ -3109,42 +3138,17 @@ function V8AiVisibilitySection({
       ) : (
         <span />
       )}
-      <button
-        type="button"
-        onClick={() => {
-          const target = document.getElementById('competitor-comparison')
-          target?.focus({ preventScroll: true })
-          target?.scrollIntoView({
-            block: 'start',
-            behavior: prefersReducedMotion() ? 'instant' : 'smooth',
-          })
-        }}
-        className="link text-copy-14 font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-      >
-        Competitors
-      </button>
+      {competitorsLink}
     </>
   ) : null
 
   return (
     <section className="space-y-8" aria-label="AI Visibility report">
-      {/* Head: {domain} · Checked {Mon D}, {h:mm AM} (Eastern) + Export + Run check (admin only) */}
-      <header className="mb-10 flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-heading-30 text-primary">AI Visibility</h2>
-          <p className="mt-1.5 text-copy-15 text-secondary wrap-anywhere">{headSubtitle}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
+      {hasPageTitle ? null : <h2 className="text-heading-30 text-primary">AI Visibility</h2>}
+      {head.subtitle && headSubtitle ? createPortal(<> · {headSubtitle}</>, head.subtitle) : null}
+      {head.actions ? createPortal(
+        <>
           {propertyLink}
-          {onManageQueries ? (
-            <button
-              type="button"
-              onClick={onManageQueries}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-            >
-              Manage queries
-            </button>
-          ) : null}
           <button
             type="button"
             onClick={() => setExportOpen(true)}
@@ -3153,19 +3157,9 @@ function V8AiVisibilitySection({
             <Download className="size-4" aria-hidden="true" />
             <span>Export</span>
           </button>
-          {canRunCheck ? (
-            <button
-              type="button"
-              disabled={triggerRunMutation.isPending}
-              onClick={() => setRunSheetOpen(true)}
-              className="inline-flex h-10 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-            >
-              <ChartNoAxesColumn className="size-4" aria-hidden="true" />
-              <span>{triggerRunMutation.isPending ? 'Starting…' : 'Run check'}</span>
-            </button>
-          ) : null}
-        </div>
-      </header>
+        </>,
+        head.actions,
+      ) : null}
 
       {/* Single controls row: Place menu, Market menu (Advanced only), Non-brand | Branded, Engine menu, PeriodMenu */}
       <div className="mb-10 flex flex-wrap items-center gap-3">
@@ -3350,7 +3344,6 @@ function V8AiVisibilitySection({
                           notes={notesInRange}
                           axisType="time"
                           range={[firstTime, lastTime]}
-                          showLabels
                         />
                       ) : null}
                       <RechartsTooltip
@@ -3432,10 +3425,11 @@ function V8AiVisibilitySection({
                   </ResponsiveContainer>
                 </div>
 
-                {chartWhyItems.length > 0 ? (
-                  <div className="mt-3 sm:hidden">
-                    <WhyList items={chartWhyItems} ariaLabel="Chart notes and changes" />
-                  </div>
+                {reasonItems.length > 0 ? (
+                  <div className="mt-3 sm:hidden"><WhyList items={reasonItems} ariaLabel="Changes" /></div>
+                ) : null}
+                {notesInRange.length > 0 ? (
+                  <div className="mt-3"><WhyList items={teamNotesToWhyItems(notesInRange)} ariaLabel="Team notes" /></div>
                 ) : null}
               </div>
 
@@ -3506,17 +3500,28 @@ function V8AiVisibilitySection({
         />
       )}
 
-      {/* Advanced scope breakdown when viewing aggregate scope */}
-      {mode === 'advanced' && activeScope !== 'property' && report && population && (
-        population.breakdown.groups.length > 0 || population.breakdown.properties.length > 0
-      ) ? (
+      <SentimentHeadlines queryClass={activeClass} />
+
+      {/* Advanced: markets, properties and queries. A query opens its saved answers. */}
+      {mode === 'advanced' && selection && onSelectionChange && report && population ? (
         <ReportScopeBreakdown
           key={`${report.selection.scope.kind}:${report.selection.scope.id}`}
           projectName={projectName}
           selection={report.selection}
           population={population}
           scopeOptions={report.scopeOptions}
-          onSelectionChange={(patch) => onSelectionChange?.(patch)}
+          onSelectionChange={(patch) => onSelectionChange(patch)}
+          queriesOpen={Boolean(selection.queryKey)}
+          queries={
+            <VisibilityWorkspace
+              key={`${projectName}:${JSON.stringify({ ...selection, queryKey: undefined, answer: undefined })}`}
+              resultsOnly
+              projectName={projectName}
+              projectLabel={projectLabel}
+              selection={selection}
+              onSelectionChange={onSelectionChange}
+            />
+          }
         />
       ) : null}
 
@@ -3535,46 +3540,6 @@ function V8AiVisibilitySection({
         scope={activeScope}
         scopeKey={activeScopeKey}
       />
-
-      {/* Run check confirmation sheet (admin only) */}
-      {canRunCheck ? (
-        <Sheet open={runSheetOpen} onOpenChange={setRunSheetOpen}>
-          <SheetContent aria-label="Run AI Visibility check" className="overflow-y-auto">
-            <SheetHeader>
-              <SheetTitle>Run AI Visibility check</SheetTitle>
-              <SheetDescription>
-                Checks {project?.displayName || projectLabel || projectName} across configured AI engines. View filters do not limit the check.
-              </SheetDescription>
-            </SheetHeader>
-            <div className="mt-6 grid gap-5">
-              <RunPreviewSummary
-                preview={runPreviewQuery.data}
-                pending={runPreviewQuery.isFetching}
-                failed={runPreviewQuery.isError}
-                onRetry={() => { void runPreviewQuery.refetch() }}
-                queryReview={{ projectName }}
-              />
-              <Saves
-                primaryLabel={triggerRunMutation.isPending ? 'Starting…' : 'Run check'}
-                saving={triggerRunMutation.isPending}
-                disabled={!runPreviewQuery.data?.canStart || !runPreviewQuery.data?.previewToken}
-                onSave={asyncHandler(async () => {
-                  const token = runPreviewQuery.data?.previewToken
-                  if (!token) return
-                  await triggerRunMutation.mutateAsync({
-                    projectName,
-                    projectLabel: project?.displayName || projectLabel || projectName,
-                    opts: { previewToken: token },
-                    sourceAction: 'project-run',
-                  })
-                  setRunSheetOpen(false)
-                })}
-                onCancel={() => setRunSheetOpen(false)}
-              />
-            </div>
-          </SheetContent>
-        </Sheet>
-      ) : null}
     </section>
   )
 }
@@ -4283,6 +4248,12 @@ export interface VisibilityTrendSectionProps {
   latestCheckAt?: string | null
   locations?: readonly { label: string }[]
   evidence?: readonly CitationInsightVm[]
+  provider?: string
+  onProviderChange?: (provider: string) => void
+  location?: string
+  onLocationChange?: (location: string) => void
+  competitorsLink?: ReactNode
+  hasPageTitle?: boolean
 }
 
 /** The server's two independent rates share one time axis. Single-metric
@@ -4306,6 +4277,12 @@ export function VisibilityTrendSection(props: VisibilityTrendSectionProps) {
         competitorDomains={props.competitorDomains}
         competitorAliases={props.competitorAliases}
         analyticsRevision={props.analyticsRevision}
+        provider={props.provider}
+        onProviderChange={props.onProviderChange}
+        location={props.location}
+        onLocationChange={props.onLocationChange}
+        competitorsLink={props.competitorsLink}
+        hasPageTitle={props.hasPageTitle}
       />
     )
   }
@@ -4630,7 +4607,7 @@ function EmbeddedVisibilityTrendSection({
                 {latest && <span className="block text-copy-13 text-secondary">{formatBucketDateLabel(latest)}</span>}
               </th>
               {read.isError || mismatch ? <td colSpan={2} className="py-3">
-                <span role="alert">{read.isError ? describeError(read.error) : 'The result has a different query type.'}</span>
+                <span role="alert">{read.isError ? extractErrorMessage(read.error) : 'The result has a different query type.'}</span>
                 <Button type="button" variant="outline" disabled={read.isFetching} onClick={() => { void read.refetch() }}>Retry {queryClass} results</Button>
               </td> : !latest ? <td colSpan={2} className="py-3 text-secondary">{read.isPending ? 'Loading…' : 'No answers in this window.'}</td>
                 : (['mentioned', 'cited'] as const).map(signal => {
@@ -4659,7 +4636,7 @@ function EmbeddedVisibilityTrendSection({
     </div>
   } else if (error) {
     body = <div role="alert" className="flex flex-wrap items-center gap-3 text-copy-14 text-negative">
-      {describeError(error)}
+      {extractErrorMessage(error)}
       <Button type="button" variant="outline" disabled={metricsQuery.isFetching} onClick={() => { void metricsQuery.refetch() }}>Retry trend</Button>
     </div>
   } else if (metricsQuery.isLoading && !data) {
@@ -4725,14 +4702,11 @@ function EmbeddedVisibilityTrendSection({
       const embedNotesInRange = firstRowDay && lastRowDay
         ? embedNotes.filter(note => note.occurredOn > firstRowDay.slice(0, 10) && note.occurredOn <= lastRowDay.slice(0, 10))
         : []
-      const embedWhyItems: WhyListItem[] = [
-        ...markerKeys.map(key => {
-          const bucket = findBucket(buckets, key)
-          const label = bucket ? formatBucketDateLabel(bucket) : formatChartDateLabel(key)
-          return { key: `setup-${key}`, label, detail: 'Setup changed' }
-        }),
-        ...teamNotesToWhyItems(embedNotesInRange),
-      ]
+      const setupItems: WhyListItem[] = markerKeys.map(key => {
+        const bucket = findBucket(buckets, key)
+        const label = bucket ? formatBucketDateLabel(bucket) : formatChartDateLabel(key)
+        return { key: `setup-${key}`, label, detail: 'Setup changed' }
+      })
       body = (
         <>
           <p className="sr-only">{srSummary}</p>
@@ -4821,10 +4795,11 @@ function EmbeddedVisibilityTrendSection({
           {markerKeys.length > 0 && (
             <p className="visibility-trend-key"><span className="visibility-trend-key-swatch" aria-hidden="true" />Setup changed</p>
           )}
-          {embedWhyItems.length > 0 && (
-            <div className="mt-3 sm:hidden">
-              <WhyList items={embedWhyItems} ariaLabel="Chart notes and changes" />
-            </div>
+          {setupItems.length > 0 && (
+            <div className="mt-3 sm:hidden"><WhyList items={setupItems} ariaLabel="Changes" /></div>
+          )}
+          {embedNotesInRange.length > 0 && (
+            <div className="mt-3"><WhyList items={teamNotesToWhyItems(embedNotesInRange)} ariaLabel="Team notes" /></div>
           )}
         </>
       )

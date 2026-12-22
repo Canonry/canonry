@@ -380,19 +380,18 @@ test('the client Queries route renders the client query list only under the gran
   expect(fallback).toContain('AI answers over time')
 })
 
-test('embed hides the overview competitor and query managers', async () => {
+test('embed hides the overview query manager', async () => {
   const embed = await renderAt('/projects/project_citypoint', { enabled: true })
   const operator = await renderAt('/projects/project_citypoint')
 
   // Operator sees the overview write affordances. Identity editing now lives
   // in project Settings instead of the overview header.
-  expect(operator).toContain('Manage competitors')
   expect(operator).toContain('Manage queries')
   expect(operator).not.toContain('+ add domain')
   expect(operator).not.toContain('Also known as')
-  // The write affordances do not render in the embed.
-  expect(embed).not.toContain('Manage competitors')
+  // The write affordance does not render in the embed, and competitors are managed on their own page.
   expect(embed).not.toContain('Manage queries')
+  expect(operator + embed).not.toContain('Manage competitors')
 
   // Project tags moved to a read-only Settings row, so neither the operator
   // chrome nor the embed header renders a tag row. The embed subtitle still
@@ -403,20 +402,20 @@ test('embed hides the overview competitor and query managers', async () => {
   expect(embedDoc.querySelector('.page-header .tag-row')).toBeNull()
 })
 
-test('embed shows the query evidence and By engine cards and omits past sweeps and topics', async () => {
+test('embed shows the query evidence and By engine cards and omits topics', async () => {
   const embedDoc = parseHtml(await renderAt('/projects/project_citypoint', { enabled: true, views: ['project'] }))
   const operatorDoc = parseHtml(await renderAt('/projects/project_citypoint'))
 
-  expect(detailsForTitle(operatorDoc, 'Query evidence')?.hasAttribute('open')).toBe(true)
-  expect(operatorDoc.querySelector('section[aria-label="By engine"], table[aria-label^="By engine,"]')).not.toBeNull()
+  // The app lists queries in place of the embed's two cards.
+  expect(operatorDoc.querySelector('#queries-list')).not.toBeNull()
+  expect(detailsForTitle(operatorDoc, 'Query evidence')).toBeFalsy()
+  expect(operatorDoc.querySelector('section[aria-label="By engine"], table[aria-label^="By engine,"]')).toBeNull()
   expect(cardForTitle(operatorDoc, 'By topic')).not.toBeNull()
-  expect(cardForTitle(operatorDoc, 'Past checks')).not.toBeNull()
 
   expect(detailsForTitle(embedDoc, 'Query evidence')?.hasAttribute('open')).toBe(true)
   expect(embedDoc.querySelector('section[aria-label="By engine"], table[aria-label^="By engine,"]')).not.toBeNull()
   // Topics are an operator surface: an embed shows no topic UI.
   expect(cardForTitle(embedDoc, 'By topic')).toBeNull()
-  expect(cardForTitle(embedDoc, 'Past checks')).toBeNull()
 })
 
 // A default embed config (enabled, no `views` allowlist) makes every top-level

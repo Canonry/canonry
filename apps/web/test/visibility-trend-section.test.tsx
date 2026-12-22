@@ -39,6 +39,7 @@ vi.mock('recharts', async () => {
 })
 
 import { CITATION_NOT_MEASURED_TREND_COPY, VisibilityTrendSection } from '../src/components/project/VisibilityTrendSection.js'
+import { VisibilityHeadTarget } from '../src/components/project/visibility-head.js'
 import { mockFetch, jsonResponse } from './mock-fetch.js'
 import { cancelledSweepBetweenMetrics, removedAndReAddedMetrics, roundTripInsidePointMetrics } from './basket-scenarios-fixture.js'
 
@@ -254,6 +255,13 @@ function makeV8Report(overrides: {
   }
 }
 
+/** The page's one header, where the section writes the date of the check it shows. */
+function WithPageHead({ children }: { children: React.ReactNode }) {
+  const [subtitle, setSubtitle] = React.useState<HTMLElement | null>(null)
+  const head = React.useMemo(() => ({ subtitle, actions: null }), [subtitle])
+  return <VisibilityHeadTarget.Provider value={head}><p ref={setSubtitle} data-testid="page-subtitle" />{children}</VisibilityHeadTarget.Provider>
+}
+
 function emptyLandscape(queryClass = 'non-brand') {
   return {
     window: '90d',
@@ -461,10 +469,34 @@ test('shows an empty state when there are no checks yet', async () => {
     if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   }))
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(<QueryClientProvider client={client}><VisibilityTrendSection projectName="test-project" evidence={[]} /></QueryClientProvider>)
+  const app = () => render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <WithPageHead><VisibilityTrendSection projectName="test-project" evidence={[]} /></WithPageHead>
+    </QueryClientProvider>,
+  )
+  app()
   expect(await screen.findByText('The trend starts with the next check')).toBeTruthy()
-  expect(screen.getByText(/No completed check yet/)).toBeTruthy()
+  expect(screen.getByTestId('page-subtitle').textContent).toBe(' · No completed check yet')
+
+  // A read that failed is not a project without checks.
+  cleanup()
+  let failing = true
+  onTestFinished(mockFetch((url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
+    if (path.endsWith('/projects/test-project/visibility-report')) return failing ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'The report could not be read.' } }, 500) : jsonResponse(makeV8Report())
+    if (path.endsWith('/projects/test-project/analytics/competitors')) return jsonResponse(emptyLandscape())
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
+    throw new Error(`Unexpected fetch: ${url}`)
+  }))
+  app()
+  const failure = await screen.findByRole('alert')
+  expect(failure.textContent).toContain('AI visibility unavailable')
+  expect(screen.getByTestId('page-subtitle').textContent).toBe('')
+  expect(screen.queryByText('The trend starts with the next check')).toBeNull()
+  failing = false
+  fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }))
+  await waitFor(() => expect(screen.getByTestId('page-subtitle').textContent).toContain('Checked Apr 11'))
 })
 
 test('carries pooled classification-unavailable scope without labeling an unsplit basket non-brand', async () => {

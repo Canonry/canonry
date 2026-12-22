@@ -268,11 +268,10 @@ test('project route renders a concise visibility summary with progressive detail
   expect(sidebar.querySelector('a[href$="/settings"]:not([href="/settings"])')).toBeNull()
   expect(sidebar.querySelector('a[href="/settings"]')?.textContent).toBe('Settings')
   expect(doc.getElementById('overview-brief-title')).toBeNull()
-  const reports = ['AI Visibility', 'Query evidence', 'Competitors', 'Competitor gaps', 'By topic']
-  expect([...doc.querySelectorAll('h2, h3')].map(title => title.textContent).filter(title => title && reports.includes(title))).toEqual(reports)
-  expect(doc.querySelector<HTMLDetailsElement>('#evidence-section')?.open).toBe(true)
-  expect(doc.querySelector('section[aria-label="Competitor history"] h2')?.textContent).toBe('Competitors')
-  expect([...doc.querySelectorAll('details > summary')].some(summary => summary.textContent === 'Details')).toBe(true)
+  // One set of numbers, the queries, then topics. The page title is not repeated, and the
+  // competitor history, gap counts, mention breakdown and past checks have pages of their own.
+  const reports = ['AI Visibility', 'Queries', 'By topic', 'Query evidence', 'Competitors', 'Competitor gaps', 'Latest check', 'Mention share', 'Past checks']
+  expect([...doc.querySelectorAll('h2, h3')].map(title => title.textContent?.trim()).filter(title => title && reports.includes(title))).toEqual(['AI Visibility', 'Queries', 'By topic'])
   expect(html).not.toMatch(/Coverage now|Tracking scope changed|comparable queries/)
   expect(html).toMatch(/Mentioned/)
   expect(html).toMatch(/Cited/)
@@ -287,10 +286,6 @@ test('project route renders a concise visibility summary with progressive detail
   expect(html).not.toMatch(/Next action/)
   expect(html).not.toMatch(/Action queue/)
   expect(html).not.toMatch(/What needs your attention/)
-  // Past sweeps: one line per sweep, its time opening the run.
-  expect(within(page).getByRole('heading', { name: 'Past checks' })).toBeTruthy()
-  expect(html).toContain('aria-label="View the Mar 8, 12:15 PM check"')
-  expect(html).toContain('6 minutes 12 seconds')
   expect(html).not.toMatch(/Citation and engine diagnostics|Recent execution history/)
 })
 

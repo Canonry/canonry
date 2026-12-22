@@ -14,7 +14,7 @@ const integral = new Set(`
   batchReadExpired gbpRetryExpired insightMagnitudeChanged livenessObservation sentimentClaimLimit
   sentimentBudgetRefusal aiReferralClassCounts advanceScheduleTime partialProviderRun nextGapStreak
   terminalGap pressureBand nextSentimentBoundary sentimentAttemptFits sentimentDispatchFits
-  sentimentBackoffStreak seoRunCost seoBudgetFits citationGapBase trackedRunExpired rateBase
+  sentimentBackoffStreak seoRunCost seoBudgetFits trackedRunExpired rateBase
   runListLimit isNegativeReviewRating isRedirect moverOutranks sumInfraHits countsTotal citedBase isSuccessfulSetupRun urlVersionsFound
 `.trim().split(/\s+/))
 

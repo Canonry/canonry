@@ -1,4 +1,3 @@
-import { createPortal } from 'react-dom'
 import { formatModelName, openRouterRouteModel } from '@canonry/canonry-contracts'
 import { createContext, Suspense, useCallback, useContext, useEffect, useId, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react'
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
@@ -373,17 +372,10 @@ export function useSentimentResolvedSource(runId: string | null | undefined, rev
 }
 
 /** Controls remain reachable while classification is off; API action permissions govern them. */
-export const SentimentActionTarget = createContext<HTMLElement | null>(null)
-
 export function SentimentControls() {
-  const target = useContext(SentimentActionTarget)
   const scope = useContext(SentimentContext)
   if (!scope?.settings.data?.actions.configure) return null
   const label = scope.settings.data.enabled ? 'Manage sentiment' : 'Enable sentiment'
-  if (target) return createPortal(
-    <WriteButton type="button" variant="ghost" size="sm" aria-label={label} title={label} onClick={event => scope.openManage(event.currentTarget)}>
-      Sentiment <ChevronDown size={14} aria-hidden="true" />
-    </WriteButton>, target)
   return <WriteButton type="button" variant="outline" size="sm" onClick={event => scope.openManage(event.currentTarget)}>{label}</WriteButton>
 }
 
@@ -463,7 +455,6 @@ function NonBrandCriticism({ queryClass }: { queryClass: QueryClassView }) {
 export function SentimentHeadlines({ queryClass = 'all', legend = true, manage = false, contextLabel }: { queryClass?: QueryClassView; legend?: boolean; manage?: boolean; contextLabel?: string }) {
   const scope = useContext(SentimentContext)
   const classes = headlineClasses(scope, queryClass)
-  const actionTarget = useContext(SentimentActionTarget)
   // Whether the Branded line's Details panel is open.
   const [openClass, setOpenClass] = useState<QueryClass | null>(null)
   if (!scope) return null
@@ -472,7 +463,6 @@ export function SentimentHeadlines({ queryClass = 'all', legend = true, manage =
   if (!classes) {
     const settings = scope.settings.data
     if (!manage || !settings?.actions.configure) return null
-    if (actionTarget) return <SentimentControls />
     return <div className="sentiment-headlines-title"><div><h3 className="sentiment-headlines-heading">{SENTIMENT_COPY.title}</h3>{!(settings.enabled && settings.installEnabled) && <p className="sentiment-headlines-subtitle">{SENTIMENT_COPY.states.disabled}</p>}</div><SentimentControls /></div>
   }
   // The header names columns only a loaded class fills. Each figure also names itself to a screen reader.

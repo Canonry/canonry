@@ -6,7 +6,6 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { RunNotificationObserver } from '../src/App.js'
 import { toRunListItem } from '../src/build-dashboard.js'
 import { Toaster } from '../src/components/layout/Toaster.js'
-import { PastSweeps } from '../src/components/project/PastSweeps.js'
 import { RunRow } from '../src/components/shared/RunRow.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { resetRunTracker, trackRun } from '../src/lib/run-tracker-store.js'
@@ -28,9 +27,7 @@ const advancedContext = {
   measurementScope: 'property', measurementScopeKey: 'property-fr',
   measurementMarketKey: 'fr', queryClass: 'non-brand', provider: 'openai',
 }
-type Surface = 'past checks' | 'run history'
-
-async function mount(surface: Surface, kind: RunKind = RunKinds['seo-sync'], overrides: Partial<Parameters<typeof toRunListItem>[0]> = {}) {
+async function mount(kind: RunKind = RunKinds['seo-sync'], overrides: Partial<Parameters<typeof toRunListItem>[0]> = {}) {
   const fixture = createDashboardFixture()
   const project = fixture.dashboard.portfolioOverview.projects[0]!.project
   project.name = 'canonical-slug'
@@ -42,16 +39,11 @@ async function mount(surface: Surface, kind: RunKind = RunKinds['seo-sync'], ove
     ...overrides,
   }, project.displayName)
   fixture.dashboard.portfolioOverview.recentRuns = [run]
-  const sourcePath = surface === 'past checks' ? '/projects/$projectName' : '/runs'
-  const initialPath = surface === 'past checks' ? '/projects/canonical-slug' : sourcePath
+  const initialPath = '/runs'
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
   clients.push(client)
   const root = createRootRoute({ validateSearch: (search: Record<string, unknown>) => search })
-  const source = createRoute({ getParentRoute: () => root, path: sourcePath, component: () =>
-    surface === 'past checks'
-      ? <PastSweeps runs={[run]} projectName={project.name} />
-      : <RunRow run={run} projectSlug={project.name} />,
-  })
+  const source = createRoute({ getParentRoute: () => root, path: initialPath, component: () => <RunRow run={run} projectSlug={project.name} /> })
   const destination = createRoute({ getParentRoute: () => root, path: '/projects/$projectName/seo-data', component: () => <h1>Saved SEO refresh</h1> })
   const search = new URLSearchParams({ ...advancedContext, seoProfileId: 'old-profile', seoView: 'keyword-metrics', runId: 'old-sweep', evidenceId: 'old-answer' })
   const router = createRouter({ routeTree: root.addChildren([source, destination]), history: createMemoryHistory({ initialEntries: [`${initialPath}?${search}`] }) })
@@ -60,10 +52,9 @@ async function mount(surface: Surface, kind: RunKind = RunKinds['seo-sync'], ove
   return { router, initialPath }
 }
 
-test.each<Surface>(['past checks', 'run history'])('%s opens the exact SEO refresh under its canonical project while preserving Advanced context', async surface => {
-  const { router } = await mount(surface)
-  const name = surface === 'past checks' ? /^View SEO refresh from/ : 'View refresh'
-  fireEvent.click(screen.getByRole('link', { name }))
+test('run history opens the exact SEO refresh under its canonical project while preserving Advanced context', async () => {
+  const { router } = await mount()
+  fireEvent.click(screen.getByRole('link', { name: 'View refresh' }))
   await screen.findByRole('heading', { name: 'Saved SEO refresh' })
   expect(router.state.location.pathname).toBe('/projects/canonical-slug/seo-data')
   expect(router.state.location.search).toMatchObject({ ...advancedContext, seoRunId: 'selected-refresh' })
@@ -73,9 +64,9 @@ test.each<Surface>(['past checks', 'run history'])('%s opens the exact SEO refre
   expect(router.state.location.search.evidenceId).toBeUndefined()
 })
 
-test('past checks still opens an AI sweep in the current page drawer', async () => {
-  const { router, initialPath } = await mount('past checks', RunKinds['answer-visibility'])
-  fireEvent.click(screen.getByRole('button', { name: /^View the .* check$/ }))
+test('run history opens an AI sweep in the current page drawer', async () => {
+  const { router, initialPath } = await mount(RunKinds['answer-visibility'])
+  fireEvent.click(screen.getByRole('button', { name: 'View run' }))
   await waitFor(() => expect(router.state.location.search.runId).toBe('selected-refresh'))
   expect(router.state.location.pathname).toBe(initialPath)
   expect(router.state.location.search).toMatchObject(advancedContext)
@@ -83,12 +74,12 @@ test('past checks still opens an AI sweep in the current page drawer', async () 
   expect(router.state.location.search.seoRunId).toBeUndefined()
 })
 
-test.each<Surface>(['past checks', 'run history'])('%s opens a scheduled SEO refresh that never started in the run drawer, where its reason is shown', async surface => {
-  const { router, initialPath } = await mount(surface, RunKinds['seo-sync'], {
+test('run history opens a scheduled SEO refresh that never started in the run drawer, where its reason is shown', async () => {
+  const { router, initialPath } = await mount(RunKinds['seo-sync'], {
     status: RunStatuses.failed, trigger: RunTriggers.scheduled, startedAt: undefined,
     error: { message: 'Scheduled SEO refresh for profile "main" did not start: SEO refresh is unavailable under the current policy.' },
   })
-  fireEvent.click(screen.getByRole('button', { name: surface === 'past checks' ? /^View the .* check$/ : 'View run' }))
+  fireEvent.click(screen.getByRole('button', { name: 'View run' }))
   await waitFor(() => expect(router.state.location.search.runId).toBe('selected-refresh'))
   expect(router.state.location.pathname).toBe(initialPath)
   expect(router.state.location.search.seoRunId).toBeUndefined()

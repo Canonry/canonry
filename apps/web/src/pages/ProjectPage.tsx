@@ -1,6 +1,6 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
 import { createPortal } from 'react-dom'
-import { SentimentActionTarget } from '../components/project/SentimentSection.js'
+import { VisibilityHeadTarget } from '../components/project/visibility-head.js'
 import { ChartNoAxesColumn, Check, ChevronDown, RefreshCw, Settings } from 'lucide-react'
 import { ProjectSidebarLinks, projectNavigation, sectionSearch, type ProjectTabItem } from '../components/layout/ProjectSidebarLinks.js'
 import { ProjectNavigationSlot } from '../contexts/dashboard-context.js'
@@ -19,7 +19,7 @@ import {
   queryWorkspaceFromSearch,
 } from '../lib/project-scope.js'
 import { useQueryClient } from '@tanstack/react-query'
-import { COMPETITOR_BULK_ADD_REFUSAL_REASON, COMPETITOR_BULK_ADD_WINDOW_HOURS, compileQueryClassifier, effectiveBrandNames, formatZonedTimestamp, normalizeQueryText, parseVisibilityReportScopeErrorDetails, providerConnectionName, RunKinds, RunStatuses, untrackedQueryTexts } from '@canonry/canonry-contracts'
+import { compileQueryClassifier, effectiveBrandNames, formatZonedTimestamp, normalizeQueryText, parseVisibilityReportScopeErrorDetails, providerConnectionName, RunKinds, RunStatuses, untrackedQueryTexts } from '@canonry/canonry-contracts'
 import type { CloudRunTrafficSetup, MeasurementOverviewSort, RunPreviewDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
@@ -31,7 +31,7 @@ import { WriteButton } from '../components/shared/AccessControls.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
 import {
-  VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding, MentionShare, CompetitorLandscape, SentimentScopeProvider, EvidenceTable, QueryEvidenceSummary, CitationVisibilitySection, TopicVisibilitySection, PastSweeps,
+  VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding, CompetitorLandscape, SentimentScopeProvider, EvidenceTable, QueryEvidenceSummary, CitationVisibilitySection, TopicVisibilitySection,
   AdvancedMeasurementSection,
   GscSection, BingSection,
   SeoDataSection,
@@ -63,10 +63,8 @@ import {
   adaptV2MeasurementOverview,
   areV2OverviewPagesCompatible,
 } from '../components/project/advanced-measurement/v2-overview-adapter.js'
-import { formatTimestamp, splitPercentSign } from '../lib/format-helpers.js'
+import { formatTimestamp } from '../lib/format-helpers.js'
 import { siteCitationLabel } from '../lib/project-evidence.js'
-import { METRIC_TONE_TEXT_CLASS } from '../lib/tone-helpers.js'
-import { CITATION_NOT_MEASURED } from '../lib/citation-not-measured-copy.js'
 import type { QueryClassLookup } from '../lib/answer-movement.js'
 import { addToast } from '../lib/toast-store.js'
 import { asyncHandler } from '../lib/async-handler.js'
@@ -78,8 +76,6 @@ import {
   deleteProject as apiDeleteProject,
   appendQueries as apiAppendQueries,
   removeQueries as apiRemoveQueries,
-  appendCompetitors as apiAppendCompetitors,
-  removeCompetitorById as apiRemoveCompetitorById,
   updateProject as apiUpdateProject,
   inspectBingSitemap,
   triggerBingSync,
@@ -101,7 +97,6 @@ import {
   getApiV1CdpStatusOptions,
   getApiV1ProjectsByNameBingStatusOptions,
   getApiV1ProjectsByNameAnalyticsCompetitorsOptions,
-  postApiV1ProjectsByNameMeasurementPlanDraftActionsPinCompetitorMutation,
   getApiV1ProjectsByNameGoogleConnectionsOptions,
   getApiV1ProjectsByNameMeasurementOverviewInfiniteOptions,
   getApiV1ProjectsByNameMeasurementPlanOptions,
@@ -118,7 +113,7 @@ import {
 import { useAppendQueries, useTriggerRun } from '../queries/mutations.js'
 import { GSC_STALE_MS } from '../queries/query-client.js'
 import { invalidateProjectQueryDomain } from '../queries/query-invalidation.js'
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsOptions } from '@canonry/canonry-api-client/react-query'
 import { useProjectDashboard } from '../queries/use-project-dashboard.js'
 import { useCompetitorLandscapeRefresh } from '../queries/competitor-landscape-refresh.js'
@@ -201,11 +196,6 @@ type SearchConsoleWorkspace = 'google' | 'bing'
  */
 const REFRESH_POLL_INTERVAL_MS = 2_000
 const REFRESH_POLL_TIMEOUT_MS = 300_000
-
-function competitorDraftIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `competitor-draft-${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
 
 export function patchProjectDashboardCache(
   queryClient: ReturnType<typeof useQueryClient>,
@@ -522,63 +512,6 @@ function SearchConsoleSection({
     </div>
   )
 }
-
-/**
- * The queries Citation gaps counts out of: those with an answer whose sources
- * were checked. The API's gap score uses the same population.
- */
-function citationGapBase(queryCounts: { total: number; citationNotMeasured: number }): number {
-  return queryCounts.total - queryCounts.citationNotMeasured
-}
-
-function OverviewMetricRow({
-  label,
-  summary,
-  displayValue,
-  tooltip,
-}: {
-  label: string
-  summary: ProjectCommandCenterVm['mentionSummary']
-  displayValue?: React.ReactNode
-  tooltip?: string
-}) {
-  // A ratio gauge's value arrives already formatted ("66.7%"); the sign is
-  // set apart, never appended, so a count or a label ("No data") shows as sent.
-  const { figure, sign } = splitPercentSign(summary.value)
-  const progress = summary.progress !== undefined
-    ? Math.min(Math.max(summary.progress, 0), 100)
-    : 0
-
-  return (
-    <div className="aeo-hero-row">
-      <p className="aeo-hero-row-label">
-        {label}
-        {(tooltip || summary.tooltip) && <InfoTooltip text={tooltip || summary.tooltip || ''} />}
-      </p>
-      <p className={`aeo-hero-row-value ${METRIC_TONE_TEXT_CLASS[summary.tone]}`}>
-        {displayValue ?? (
-          <>
-            {figure}
-            {sign ? <span className="text-faint">{sign}</span> : null}
-          </>
-        )}
-      </p>
-      <div className="aeo-hero-row-bar" aria-hidden="true">
-        <div
-          className={`metric-card-bar-fill progress-fill-${summary.tone}`}
-          style={{ width: `${progress}%` }}
-        />
-      </div>
-    </div>
-  )
-}
-
-/** The competitor comparison's empty state, exported so tests assert the shipped strings. */
-export const COMPETITOR_COMPARISON_COPY = {
-  emptyTitle: 'No competitors set',
-  emptyDetail: 'Mention and citation gaps need at least one tracked competitor.',
-  add: 'Add competitors',
-} as const
 
 function OverviewDisclosure({
   id,
@@ -1176,7 +1109,9 @@ function ProjectPageContent({
   const measurementScoped = isMeasurementScoped(visibilitySelection)
   const projectNavSlot = useContext(ProjectNavigationSlot)
   const tab = useMemo(() => resolveProjectPageTab(requestedTab, getEmbedConfig()), [requestedTab])
-  const [sentimentTarget, setSentimentTarget] = useState<HTMLSpanElement | null>(null)
+  const [headSubtitle, setHeadSubtitle] = useState<HTMLElement | null>(null)
+  const [headActions, setHeadActions] = useState<HTMLElement | null>(null)
+  const visibilityHead = useMemo(() => ({ subtitle: headSubtitle, actions: headActions }), [headSubtitle, headActions])
   const showVisibilityChecks = tab === 'overview' && !isEmbed()
   const managedSweeps = isDashboardManagedSweeps()
   const measurementSetupQuery = useQuery({
@@ -1282,7 +1217,6 @@ function ProjectPageContent({
   const [competitorLandscapeWindow, setCompetitorLandscapeWindow] = useState<CompetitorLandscapeWindow>('30d')
   const [locationFilter, setLocationFilter] = useState<string | undefined>(undefined)
   const [evidenceProvider, setEvidenceProvider] = useState('')
-  const [compareLocations, setCompareLocations] = useState(false)
   // Scope and query class come from the URL so a market is a place you can
   // link, bookmark and reload — at hundreds of markets, re-picking one after
   // every navigation IS the interaction. `search` stays local: it changes on
@@ -1568,7 +1502,7 @@ function ProjectPageContent({
       ...(isAdvancedAllMarkets ? { scope: 'all-markets' as const } : {}),
     },
   } as const
-  const competitorLandscapeAvailable = tab === 'overview'
+  const competitorLandscapeAvailable = isEmbed() && tab === 'overview'
     && !visibilitySelection.marketKey
     && Boolean(projectName)
     && (isSimpleOverview || planGroupKeysLoaded)
@@ -1603,7 +1537,8 @@ function ProjectPageContent({
     model.project.canonicalDomain, model.project.ownedDomains, model.project.ownedUrlPrefixes, model.project.aliases, model.project.displayName,
     activeMeasurementPlanQuery.isSuccess ? activeMeasurementRevision : undefined,
     measurementSetupQuery.isSuccess ? measurementSetupQuery.data.draft?.etag ?? null : undefined,
-  ], competitorLandscapeReadEnabled)
+    // The app's own share of voice reads the same history as the embed's card.
+  ], tab === 'overview')
   const competitorLandscapeError = !competitorLandscapeQuery.isError
     ? undefined
     : competitorLandscapeQuery.data === undefined
@@ -1657,10 +1592,6 @@ function ProjectPageContent({
   const competitorLandscapePinnedFallback = activeMeasurementPlanSchemaVersion === 2
     ? advancedPinnedCompetitorFallback
     : projectPinnedCompetitorFallback
-  const pinAdvancedCompetitorMutation = useMutation({
-    ...postApiV1ProjectsByNameMeasurementPlanDraftActionsPinCompetitorMutation({ client: heyClient }),
-    meta: { skipGlobalErrorToast: true },
-  })
   const advancedMeasurementOverviewPagesInconsistent = useMemo(() => {
     const pages = advancedMeasurementOverviewQuery.data?.pages
     return pages ? !areV2OverviewPagesCompatible(pages) : false
@@ -1742,18 +1673,7 @@ function ProjectPageContent({
   const hasVisibilityBaseline = model.queryCounts.total > 0
   const selectedRunId = isEmbed() && !hasVisibilityBaseline ? evidenceDashboard.selectedQueriesRunId : undefined
 
-  // Show every configured location as a filter chip, regardless of whether the
-  // current evidence aggregate has rows for it. Multi-location sweeps can land
-  // a chip-less location whenever the latest-run aggregate drops snapshots; we
-  // still want the user to be able to select it (the table renders an empty
-  // state if there are no matching rows).
-  const configuredLocationLabels = useMemo(
-    () => (model?.project.locations ?? []).map((loc: { label: string }) => loc.label),
-    [model?.project.locations],
-  )
   const locationEvidence = useMemo(() => evidenceByLocation(visibilityEvidence), [visibilityEvidence])
-  const locationLabelsInEvidence = useMemo(() => new Set(locationEvidence.map(e => e.location ?? '')), [locationEvidence])
-  const hasNullLocationEvidence = locationLabelsInEvidence.has('')
   // The authoritative tracked-query set — every query the project tracks,
   // including ones added but not yet run (build-dashboard seeds a "pending"
   // evidence row for those). Sorted for a stable order in the manage panel.
@@ -1839,22 +1759,12 @@ function ProjectPageContent({
     ? managedSweepDate(sweepSchedule.nextRunAt, sweepSchedule.timezone)
     : null
   const nextSweepLabel = nextSweepDate ? `Next AI Visibility check ${nextSweepDate}` : null
-  const distinctLocationsForCompare = useMemo(() => {
-    // "Compare" needs ≥2 locations with selectable data. Prefer evidence-backed
-    // locations, but fall back to configured locations so a fresh project that
-    // hasn't aggregated evidence yet still surfaces the compare control once
-    // it has multiple locations configured.
-    const evidenceLabels = [...locationLabelsInEvidence].filter(Boolean)
-    if (evidenceLabels.length > 1) return evidenceLabels
-    return configuredLocationLabels
-  }, [locationLabelsInEvidence, configuredLocationLabels])
-
   // The dashboard already scopes each history to its engine and location.
   // Filtering those rows keeps the answer and timeline on the same refresh.
   const filteredEvidence = useMemo(() => locationFilter !== undefined
     ? locationEvidence.filter(row => (row.location ?? '') === locationFilter)
-    : compareLocations ? locationEvidence : visibilityEvidence,
-  [visibilityEvidence, locationEvidence, compareLocations, locationFilter])
+    : visibilityEvidence,
+  [visibilityEvidence, locationEvidence, locationFilter])
 
   // `if (!model)` branch removed — the wrapper guarantees `model` is set
   // by the time we render `ProjectPageContent`. The wrapper also owns the
@@ -1938,116 +1848,6 @@ function ProjectPageContent({
     }
   }
 
-  async function handleAddCompetitor(domainInput: string) {
-    const domain = domainInput.trim()
-    if (!domain) return false
-    try {
-      await apiAppendCompetitors(projectName, [domain])
-      return true
-    } catch (err) {
-      let failure: unknown = err
-      const details = apiErrorDetails(err)
-      if (details?.reason === COMPETITOR_BULK_ADD_REFUSAL_REASON) {
-        const trackedBefore = typeof details.trackedBefore === 'number' ? details.trackedBefore : '?'
-        const trackedAfter = typeof details.trackedAfter === 'number' ? details.trackedAfter : '?'
-        const windowHours = typeof details.windowHours === 'number' ? details.windowHours : COMPETITOR_BULK_ADD_WINDOW_HOURS
-        const accepted = window.confirm(`This add would grow tracked competitors from ${trackedBefore} to ${trackedAfter} within ${windowHours} hours. Continue?`)
-        if (accepted) {
-          try {
-            await apiAppendCompetitors(projectName, [domain], { acknowledgeBulkAdd: true })
-            return true
-          } catch (retryError) {
-            failure = retryError
-          }
-        }
-      }
-      addToast({
-        title: 'Could not add competitor',
-        detail: failure instanceof Error ? failure.message : `Failed to add ${domain}`,
-        tone: 'negative',
-        dedupeKey: 'competitor:add',
-        dedupeMode: 'replace',
-      })
-      return false
-    }
-  }
-
-  async function handleRemoveCompetitor(domain: string) {
-    const competitor = model.competitors.find(c => c.domain === domain)
-    if (!competitor) {
-      addToast({
-        title: 'Could not remove competitor',
-        detail: `Could not find ${domain} in the tracked competitor list`,
-        tone: 'negative',
-        dedupeKey: 'competitor:remove',
-        dedupeMode: 'replace',
-      })
-      return false
-    }
-
-    try {
-      await apiRemoveCompetitorById(projectName, competitor.id)
-      return true
-    } catch (err) {
-      addToast({
-        title: 'Could not remove competitor',
-        detail: err instanceof Error ? err.message : `Failed to remove ${competitor.domain}`,
-        tone: 'negative',
-        dedupeKey: 'competitor:remove',
-        dedupeMode: 'replace',
-      })
-      return false
-    }
-  }
-
-  async function handlePinAdvancedCompetitor(domainInput: string) {
-    const domain = domainInput.trim()
-    if (
-      !domain
-      || !competitorLandscapeGroupKey
-      || activeMeasurementPlanSchemaVersion !== 2
-      || !canWrite
-      || isEmbed()
-      || pinAdvancedCompetitorMutation.isPending
-    ) return false
-
-    try {
-      const result = await pinAdvancedCompetitorMutation.mutateAsync({
-        client: heyClient,
-        path: { name: projectName },
-        headers: { 'Idempotency-Key': competitorDraftIdempotencyKey() },
-        body: {
-          expectedActiveRevision: activeMeasurementRevision,
-          groupKey: competitorLandscapeGroupKey,
-          domain,
-        },
-      })
-      // The active revision is deliberately frozen. The stored-evidence read
-      // exposes the pending draft pin straight away, and Setup picks up the
-      // draft state for the explicit publish step.
-      void Promise.allSettled([
-        measurementSetupQuery.refetch(),
-      ])
-      addToast({
-        title: result.draftCreated ? 'Competitor added to a market draft' : 'Market competitor updated',
-        detail: `Publish the Advanced Measurement draft before ${domain} is used in future market runs.`,
-        tone: 'positive',
-        dedupeKey: `competitor:market-pin:${competitorLandscapeGroupKey}:${domain}`,
-        dedupeMode: 'replace',
-      })
-      return true
-    } catch (err) {
-      addToast({
-        title: 'Could not add market competitor',
-        detail: err instanceof Error ? err.message : `Failed to add ${domain} to the market draft.`,
-        tone: 'negative',
-        dedupeKey: 'competitor:market-pin:error',
-        dedupeMode: 'replace',
-      })
-      return false
-    }
-  }
-
   async function handleUpdateProject(pName: string, updates: Parameters<typeof apiUpdateProject>[1]) {
     const updated = await apiUpdateProject(pName, updates)
     queryClient.setQueryData(getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: pName } }), updated)
@@ -2060,6 +1860,17 @@ function ProjectPageContent({
     projectNavigation(model.project.name, { account, canWrite })
   const sectionTitle = projectNavSlot && [...projectTabItems, ...projectOverflowTabItems].find(item => item.key === tab)?.label
 
+  const competitorsLink = isEmbed() ? null : (
+    <Link
+      to="/projects/$projectName/competitors"
+      params={{ projectName }}
+      search={carryVisibilitySearch}
+      className="link text-copy-14 font-medium text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+    >
+      Competitors
+    </Link>
+  )
+
   function renderVisibilityOverview(overview: React.ReactNode) {
     // Simple keeps its own layout even when a unified report is available.
     // Advanced retains the report workspace and its existing legacy fallback.
@@ -2067,6 +1878,8 @@ function ProjectPageContent({
     const content = isSimpleOverview ? overview : (
       <VisibilityOverview
         competitorHistory={competitorHistory}
+        competitorsLink={competitorsLink}
+        hasPageTitle={Boolean(sectionTitle)}
         projectLabel={projectLabel}
         projectId={model.project.id}
         scopePicker={scopeInToolbar ? scopeControl : null}
@@ -2092,13 +1905,14 @@ function ProjectPageContent({
         fallback={overview}
       />
     )
-    if (isEmbed() || isPublicDemo()) return content
+    const headed = <VisibilityHeadTarget.Provider value={visibilityHead}>{content}</VisibilityHeadTarget.Provider>
+    if (isEmbed() || isPublicDemo()) return headed
     let sentimentSelection = sentimentSelectionFromVisibility(isSimpleOverview ? { ...visibilitySelection, queryClass: simpleQueryClass } : visibilitySelection, isSimpleOverview ? 'simple' : 'advanced', typeof projectSearchParams.sentimentEvaluationDefinitionId === 'string' ? projectSearchParams.sentimentEvaluationDefinitionId : undefined)
     if (isSimpleOverview) {
       sentimentSelection.location = locationFilter === '' ? 'none' : locationFilter
       sentimentSelection = sentimentSelectionForSimpleEvidence(sentimentSelection, filteredEvidence, evidenceProvider)
     }
-    return <SentimentScopeProvider hasSourceEvidence={!isSimpleOverview || Boolean(sentimentSelection.runId || sentimentSelection.runIds?.length)} evidenceReady={!isSimpleOverview || !(evidenceDashboard.isLoading || evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError)} waitForResolvedRun={!isSimpleOverview} projectName={projectName} runOptions={model.visibilitySweeps.slice(0, SENTIMENT_BACKFILL_SWEEP_OPTIONS).map(run => ({ id: run.id, label: formatTimestamp(run.finishedAt ?? run.createdAt) }))} selection={sentimentSelection}><SentimentActionTarget.Provider value={sentimentTarget}>{content}</SentimentActionTarget.Provider></SentimentScopeProvider>
+    return <SentimentScopeProvider hasSourceEvidence={!isSimpleOverview || Boolean(sentimentSelection.runId || sentimentSelection.runIds?.length)} evidenceReady={!isSimpleOverview || !(evidenceDashboard.isLoading || evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError)} waitForResolvedRun={!isSimpleOverview} projectName={projectName} runOptions={model.visibilitySweeps.slice(0, SENTIMENT_BACKFILL_SWEEP_OPTIONS).map(run => ({ id: run.id, label: formatTimestamp(run.finishedAt ?? run.createdAt) }))} selection={sentimentSelection}>{headed}</SentimentScopeProvider>
   }
 
   // The context row's measurement scope slot. Each tab owns recovery for a
@@ -2173,22 +1987,6 @@ function ProjectPageContent({
       canWrite={canWrite}
       isEmbed={isEmbed()}
       onWindowChange={setCompetitorLandscapeWindow}
-      // A group write is an additive, revision-guarded draft action.
-      // All-markets has no single safe market target, so it stays
-      // read-only even for an operator.
-      onPin={competitorLandscapeGroupKey && canWrite && !isEmbed()
-        ? handlePinAdvancedCompetitor
-        : !isAdvancedAllMarkets && canWrite && !isEmbed()
-          ? handleAddCompetitor
-          : undefined}
-      onUnpin={competitorLandscapeGroupKey || isAdvancedAllMarkets || !canWrite || isEmbed()
-        ? undefined
-        : handleRemoveCompetitor}
-      onAddCompetitor={competitorLandscapeGroupKey && canWrite && !isEmbed()
-        ? handlePinAdvancedCompetitor
-        : !isAdvancedAllMarkets && canWrite && !isEmbed()
-          ? handleAddCompetitor
-          : undefined}
       error={competitorLandscapeError}
       onRetry={competitorLandscapeReadEnabled ? () => { void competitorLandscapeQuery.refetch() } : undefined}
       isLoading={competitorLandscapeReadEnabled && competitorLandscapeQuery.isPending && competitorLandscapeQuery.data === undefined}
@@ -2205,50 +2003,6 @@ function ProjectPageContent({
     </section>
   )
 
-  const evidenceLocations = !isEmbed() && isSimpleOverview && tab === 'overview' && model.project.locations.length > 0 && (
-    <div className="filter-row mb-3" role="toolbar" aria-label="Location filters">
-      <button
-        className={`filter-chip ${locationFilter === undefined ? 'filter-chip-active' : ''}`}
-        type="button"
-        aria-pressed={locationFilter === undefined}
-        onClick={() => { setLocationFilter(undefined) }}
-      >
-        All locations
-      </button>
-      {model.project.locations.map((loc: { label: string }) => (
-        <button
-          key={loc.label}
-          className={`filter-chip ${locationFilter === loc.label ? 'filter-chip-active' : ''}`}
-          type="button"
-          aria-pressed={locationFilter === loc.label}
-          onClick={() => { setLocationFilter(loc.label); setCompareLocations(false) }}
-        >
-          {loc.label}
-        </button>
-      ))}
-      {hasNullLocationEvidence && (
-        <button
-          className={`filter-chip ${locationFilter === '' ? 'filter-chip-active' : ''}`}
-          type="button"
-          aria-pressed={locationFilter === ''}
-          onClick={() => { setLocationFilter(''); setCompareLocations(false) }}
-        >
-          No location
-        </button>
-      )}
-      {distinctLocationsForCompare.length > 1 && locationFilter === undefined && (
-        <button
-          className={`filter-chip filter-chip-compare ${compareLocations ? 'filter-chip-active' : ''}`}
-          type="button"
-          aria-pressed={compareLocations}
-          onClick={() => setCompareLocations(v => !v)}
-          title="Side-by-side location comparison"
-        >
-          Compare
-        </button>
-      )}
-    </div>
-  )
   // Embeds are read-only. The editor opens directly below the query controls.
   const evidenceActions = isEmbed() ? null : (
     <>
@@ -2299,21 +2053,35 @@ function ProjectPageContent({
     </div>
   ) : null
 
+  const queryEvidence = evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError ? (
+    <>
+      {evidenceActions && <QueryEvidenceSummary actions={evidenceActions} />}
+      {evidenceQueryEditor}
+      {evidenceDashboard.evidenceLoading ? (
+        <p role="status" className="text-copy-14 text-secondary">Loading query evidence…</p>
+      ) : (
+        <div role="alert" className="text-label-14 text-secondary">
+          <p>Could not load query evidence.</p>
+          <Button type="button" variant="outline" onClick={() => { void evidenceDashboard.refetch() }}>Retry</Button>
+        </div>
+      )}
+    </>
+  ) : (
+    <EvidenceTable defaultDensity="compact" queryClass={simpleQueryClass} evidence={filteredEvidence} providerSelection={evidenceProvider} onProviderSelectionChange={setEvidenceProvider} addedQueries={model.movementComparison.addedQueries} actions={evidenceActions} actionPanel={evidenceQueryEditor} />
+  )
+
   const visibilityActions = showVisibilityChecks ? (
     <div role="group" aria-label="AI Visibility checks" className="visibility-checks">
-      {sectionTitle && <>
-        <span ref={setSentimentTarget} className="empty:hidden" />
-        <InfoTooltip text="Mentioned means the answer names you. Cited means its sources link to you. Branded and non-brand queries are measured separately." />
-        {canViewProjectSettings && <Link to="/projects/$projectName/settings" params={{ projectName }} search={carryVisibilitySearch}
-          className="inline-flex size-9 items-center justify-center rounded-md text-secondary hover:bg-surface hover:text-heading pointer-coarse:size-11"
-          aria-label="Open project settings" title="Project settings"><Settings size={16} aria-hidden="true" /></Link>}
-      </>}
-      {managedSweeps ? <ManagedSweepStatus projectName={projectName} running={hasActiveVisibilitySweep} /> : (
+      {managedSweeps
+        ? <ManagedSweepStatus projectName={projectName} running={hasActiveVisibilitySweep} />
+        : nextSweepLabel ? <p className="text-copy-14 text-secondary">{nextSweepLabel}</p> : null}
+      <span ref={setHeadActions} className="contents" />
+      {managedSweeps ? null : (
         <>
-          {nextSweepLabel ? <p className="text-copy-14 text-secondary">{nextSweepLabel}</p> : null}
           <WriteButton
             type="button"
             variant="default"
+            className="h-10 rounded-lg px-4 text-copy-15-strong"
             disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepReadinessPending || (sweepsOnHold && !providerReadinessFailed && !sweepSetupRequired)}
             onClick={providerReadinessFailed
               ? () => { void measurementSetupQuery.refetch() }
@@ -2372,19 +2140,27 @@ function ProjectPageContent({
           {sectionTitle ? (
             <div className="mr-auto min-w-0">
               <h1 className="page-title">{sectionTitle}</h1>
-              <p className="page-subtitle wrap-anywhere">
+              {tab === 'overview' ? (
+                <p className="page-subtitle wrap-anywhere">
+                  {model.project.canonicalDomain}<span ref={setHeadSubtitle} />
+                </p>
+              ) : <p className="page-subtitle wrap-anywhere">
                 {model.project.displayName || model.project.name}
                 {activeMeasurementPlan?.plan.schemaVersion === 2
                   ? <> · Advanced Measurement · {advancedProjectTagDetail(activeMeasurementPlan.plan)}</>
                   : model.project.canonicalDomain && model.project.canonicalDomain !== (model.project.displayName || model.project.name)
                     ? <> · {model.project.canonicalDomain}</> : null}
-              </p>
+              </p>}
             </div>
           ) : (
             <h1 className="project-context-title md:sr-only">{model.project.displayName || model.project.name}</h1>
           )}
           {!scopeInToolbar && scopeControl}
-          {!sectionTitle && model.project.canonicalDomain ? <span className="project-context-domain">{model.project.canonicalDomain}</span> : null}
+          {!sectionTitle && model.project.canonicalDomain ? (
+            <span className="project-context-domain">
+              {model.project.canonicalDomain}{tab === 'overview' ? <span ref={setHeadSubtitle} /> : null}
+            </span>
+          ) : null}
           {!sectionTitle && advancedProjectTag !== null ? (
             <span className="project-mode-tag">
               <span className="project-mode-tag-label">Advanced</span>
@@ -2530,100 +2306,36 @@ function ProjectPageContent({
               classifyQuery={classifyQuery}
               sweepTimes={recentSweepTimes}
               queryClassSplit={!isEmbed() && simpleClasses.has('non-brand') && simpleClasses.has('branded')}
+              provider={evidenceProvider}
+              onProviderChange={setEvidenceProvider}
+              location={locationFilter ?? ''}
+              onLocationChange={location => setLocationFilter(location || undefined)}
+              competitorsLink={competitorsLink}
+              hasPageTitle={Boolean(sectionTitle)}
             />}
           </section>
 
-          <OverviewDisclosure
-            id="evidence-section"
-            title="Query evidence"
-            defaultOpen
-          >
-            {evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError ? (
-              <>
-                {evidenceActions && <QueryEvidenceSummary actions={evidenceActions} />}
-                {evidenceQueryEditor}
-                {evidenceLocations}
-                {evidenceDashboard.evidenceLoading ? (
-                  <p role="status" className="text-copy-14 text-secondary">Loading query evidence…</p>
-                ) : (
-                  <div role="alert" className="text-label-14 text-secondary">
-                    <p>Could not load query evidence.</p>
-                    <Button type="button" variant="outline" onClick={() => { void evidenceDashboard.refetch() }}>Retry</Button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <EvidenceTable defaultDensity="compact" locationFilters={evidenceLocations} queryClass={simpleQueryClass} evidence={filteredEvidence} compareLocations={compareLocations} providerSelection={evidenceProvider} onProviderSelectionChange={setEvidenceProvider} addedQueries={model.movementComparison.addedQueries} actions={evidenceActions} actionPanel={evidenceQueryEditor} />
-            )}
-          </OverviewDisclosure>
+          {isEmbed() ? (
+            <OverviewDisclosure id="evidence-section" title="Query evidence" defaultOpen>
+              {queryEvidence}
+            </OverviewDisclosure>
+          ) : queryEvidence}
 
-          {isSimpleOverview && competitorHistory}
+          {isEmbed() && competitorHistory}
 
-          {hasVisibilityBaseline && <>
-            <section id={competitorHistory ? undefined : 'competitor-comparison'} tabIndex={-1} className="@container my-6 scroll-mt-24" aria-label={isEmbed() ? undefined : competitorDomains.length ? 'Latest competitor results' : 'Compare competitors'} aria-describedby={latestCheckId}>
+          {hasVisibilityBaseline && (isEmbed() ? (
+            <section id={competitorHistory ? undefined : 'competitor-comparison'} tabIndex={-1} className="@container my-6 scroll-mt-24" aria-describedby={latestCheckId}>
               <span id={latestCheckId} className="sr-only">Latest check</span>
               <CitationVisibilitySection projectName={model.project.name} projectLabel={projectLabel} revision={latestVisibilityRevision} queryClass={simpleQueryClass} />
-              {isEmbed() ? null : competitorDomains.length > 0 ? (
-                <div className="competitive-gaps">
-                  <div className="competitive-gaps-label"><h3 className="text-label-14-strong text-heading">Competitor gaps</h3><span className="competitive-gaps-scope">All queries</span></div>
-                  <div className="aeo-hero-rows">
-                    <OverviewMetricRow
-                      label="Mention gaps"
-                      summary={model.mentionGaps}
-                      displayValue={<><span className="text-primary">{model.mentionGaps.value}</span><span className="text-secondary"> of {model.queryCounts.total} queries</span><span className="sr-only">, all queries</span></>}
-                      tooltip="Queries where at least one engine mentioned a competitor and none mentioned you. Includes branded and non-brand queries."
-                    />
-                    <OverviewMetricRow
-                      label="Citation gaps"
-                      summary={model.gapQueries}
-                      displayValue={citationGapBase(model.queryCounts) === 0
-                        // No answer carries sources, so there is no base to count gaps out of.
-                        ? <><span className="whitespace-nowrap text-label-13 text-secondary">{CITATION_NOT_MEASURED.label}</span><span className="sr-only">, all queries</span></>
-                        : <><span className="text-primary">{model.gapQueries.value}</span><span className="text-secondary"> of {citationGapBase(model.queryCounts)} queries</span><span className="sr-only">, all queries</span></>}
-                      tooltip="Queries where at least one engine cited a competitor and none cited your domain. Includes branded and non-brand queries."
-                    />
-                  </div>
-                </div>
-              ) : (
-                // A gap counts only tracked competitors, so with none tracked
-                // both counts are zero whatever the answers said. Zeros with
-                // bars would read as winning; say what is missing instead.
-                <div className="competitive-gaps">
-                  <h3 className="text-label-14-strong text-strong">{COMPETITOR_COMPARISON_COPY.emptyTitle}</h3>
-                  <p className="mt-1 text-copy-14 text-secondary">{COMPETITOR_COMPARISON_COPY.emptyDetail}</p>
-                  {competitorLandscapeAvailable && canWrite && !isEmbed() ? (
-                    <Button type="button" variant="outline" size="sm" className="mt-3" onClick={() => {
-                      const history = competitorHistoryRef.current
-                      history?.focus({ preventScroll: true })
-                      history?.scrollIntoView({ block: 'start' })
-                    }}>
-                      {COMPETITOR_COMPARISON_COPY.add}
-                    </Button>
-                  ) : null}
-                </div>
-              )}
-              {!isEmbed() && simpleQueryClass !== 'unknown' && (
-                <details className="av-details" open={simpleQueryClass === 'all' || competitorDomains.length === 0}>
-                  <summary>Latest mention breakdown</summary>
-                  <div className="py-3">
-                    <MentionShare queryClass={simpleQueryClass} summary={model.mentionShareSummary} projectLabel={projectLabel} competitorDomains={competitorDomains} />
-                  </div>
-                </details>
-              )}
             </section>
-            {!isEmbed() && simpleQueryClass !== 'unknown' && <TopicVisibilitySection
+          ) : simpleQueryClass !== 'unknown' && (
+            <TopicVisibilitySection
               projectName={model.project.name}
               queryClass={simpleQueryClass === 'all' ? 'non-brand' : simpleQueryClass}
               onQueryClassChange={selectSimpleClass}
               revision={latestVisibilityRevision}
-            />}
-          </>}
-
-          {!isEmbed() && (
-            <div className="page-section-divider">
-              <PastSweeps runs={model.recentRuns} projectName={model.project.name} collapsed />
-            </div>
-          )}
+            />
+          ))}
 
               </>
             )}

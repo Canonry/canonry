@@ -48,27 +48,5 @@
     .av-card-body .competitor-period .av-grid-brands tr > :is(th, td) {
       @apply px-1 py-2 first:pl-0 last:pr-0;
     }
-
-    .competitive-gaps:has(.competitive-gaps-scope) {
-      @apply flex items-center gap-x-6 border-y border-default py-4;
-    }
-
-    .competitive-gaps .competitive-gaps-label {
-      @apply mb-0 flex items-center gap-3;
-    }
-
-    .competitive-gaps .aeo-hero-rows {
-      @apply grid flex-1 grid-cols-2 gap-x-6 space-y-0;
-    }
-
-    .competitive-gaps .aeo-hero-rows .aeo-hero-row {
-      @apply gap-3 border-l border-default pl-6;
-      grid-template-areas: "label bar value";
-      grid-template-columns: auto minmax(0,1fr) auto;
-    }
-
-    .competitive-gaps .aeo-hero-row-value {
-      @apply text-label-13-strong;
-    }
   }
 }

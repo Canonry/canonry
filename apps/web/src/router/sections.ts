@@ -8,7 +8,6 @@ export const ProjectSetupTracker = lazyRouteComponent(() => import('../pages/Pro
 export const VisibilityOverview = lazyRouteComponent(() => import('../components/project/VisibilityTrendSection.js'), 'VisibilityOverview')
 export const VisibilityTrendSection = lazyRouteComponent(() => import('../components/project/VisibilityTrendSection.js'), 'VisibilityTrendSection')
 export const AdvancedMeasurementLanding = lazyRouteComponent(() => import('../components/project/advanced-measurement/AdvancedMeasurementLanding.js'), 'AdvancedMeasurementLanding')
-export const MentionShare = lazyRouteComponent(() => import('../components/project/MentionShare.js'), 'MentionShare')
 export const CompetitorLandscape = lazyRouteComponent(() => import('../components/project/CompetitorLandscape.js'), 'CompetitorLandscape')
 export const CompetitorsPage = lazyRouteComponent(() => import('../pages/CompetitorsPage.js'), 'CompetitorsPage')
 export const SentimentScopeProvider = lazyRouteComponent(() => import('../components/project/SentimentSection.js'), 'SentimentScopeProvider')
@@ -16,7 +15,6 @@ export const EvidenceTable = lazyRouteComponent(() => import('../components/proj
 export const QueryEvidenceSummary = lazyRouteComponent(() => import('../components/project/EvidenceTable.js'), 'QueryEvidenceSummary')
 export const CitationVisibilitySection = lazyRouteComponent(() => import('../components/project/CitationVisibilitySection.js'), 'CitationVisibilitySection')
 export const TopicVisibilitySection = lazyRouteComponent(() => import('../components/project/TopicVisibilitySection.js'), 'TopicVisibilitySection')
-export const PastSweeps = lazyRouteComponent(() => import('../components/project/PastSweeps.js'), 'PastSweeps')
 export const AdvancedMeasurementSection = lazyRouteComponent(() => import('../components/project/advanced-measurement/AdvancedMeasurementSection.js'), 'AdvancedMeasurementSection')
 export const GscSection = lazyRouteComponent(() => import('../components/project/GscSection.js'), 'GscSection')
 export const BingSection = lazyRouteComponent(() => import('../components/project/BingSection.js'), 'BingSection')
@@ -46,9 +44,9 @@ export const ProjectSettingsTabs = lazyRouteComponent(() => import('../component
 export const projectSections = {
   overview: [
     VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding,
-    MentionShare, CompetitorLandscape, SentimentScopeProvider,
+    CompetitorLandscape, SentimentScopeProvider,
     EvidenceTable, QueryEvidenceSummary, CitationVisibilitySection,
-    TopicVisibilitySection, PastSweeps,
+    TopicVisibilitySection,
   ],
   portfolio: [AdvancedMeasurementSection],
   'search-console': [GscSection, BingSection],
