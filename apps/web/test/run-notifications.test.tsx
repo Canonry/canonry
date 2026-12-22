@@ -286,7 +286,8 @@ test('toast CTA opens the existing run drawer via router state', async () => {
   const router = createAppRouter(queryClient, { initialEntries: ['/'] })
   await router.load()
   queryClient.setQueryData(runDetailKey(fixture.dashboard.runs[0]!.id), {
-    ...makeRun('completed'),
+    ...makeRun('partial'),
+    error: { message: '2 of 20 pages in this run were not inspected.' },
     id: fixture.dashboard.runs[0]!.id,
     snapshots: [],
   })
@@ -315,6 +316,8 @@ test('toast CTA opens the existing run drawer via router state', async () => {
   await waitFor(() => {
     expect(router.state.location.search.runId).toBe(runId)
   })
+  // The run did most of its work, so its log must not say it failed.
+  expect((await screen.findByText('2 of 20 pages in this run were not inspected.')).previousElementSibling?.textContent).toBe('Partly finished')
 })
 
 test('renders tracked work in the global task center across the app shell', async () => {
