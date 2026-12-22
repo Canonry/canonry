@@ -1,5 +1,5 @@
 import { afterEach, expect, onTestFinished, test } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { RunKinds, RunStatuses, RunTriggers, type RunDto } from '@canonry/canonry-contracts'
@@ -64,15 +64,21 @@ async function renderRuns({
   projectCount = 3,
   account = null,
   runsByProject = {},
+  activeRuns = [],
   previews = {},
   failing = () => false,
+  held = () => null,
   view = 'checks',
 }: {
   projectCount?: number
   account?: SignedInAccount | null
   runsByProject?: Record<string, RunDto[]>
+  /** The whole install's checks, which the line at the top of every page reads. */
+  activeRuns?: RunDto[]
   previews?: Record<string, ReturnType<typeof runPreviewFixture>>
   failing?: (path: string) => boolean
+  /** A read that answers only once this promise settles. */
+  held?: (path: string) => Promise<unknown> | null
   view?: 'checks' | 'scans' | 'updates'
 } = {}) {
   const fixture = createDashboardFixture({})
@@ -81,9 +87,10 @@ async function renderRuns({
   const runAllBodies: unknown[] = []
   const singleRunPosts: Array<{ projectName: string; body: unknown }> = []
 
-  const restore = mockFetch((url, init) => {
+  const restore = mockFetch(async (url, init) => {
     const path = pathOf(url).split('?')[0]!
     const method = init?.method ?? 'GET'
+    await held(decodeURIComponent(path))
     if (method === 'GET' && failing(decodeURIComponent(path))) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
     if (path === '/api/v1/projects' && method === 'GET') return jsonResponse(projects)
     if (path === '/api/v1/status' && method === 'GET') return jsonResponse({ projects: [] })
@@ -107,6 +114,7 @@ async function renderRuns({
       }
       return jsonResponse(runsByProject[name] ?? [])
     }
+    if (path === '/api/v1/runs' && method === 'GET') return jsonResponse(activeRuns)
     if (path.startsWith('/api/v1/runs') && method === 'GET') return jsonResponse([])
     return jsonResponse({})
   })
@@ -124,7 +132,7 @@ async function renderRuns({
       </AccountProvider>
     </QueryClientProvider>,
   )
-  return { projects, runAllBodies, singleRunPosts }
+  return { projects, queryClient, runAllBodies, singleRunPosts }
 }
 
 test.each([
@@ -195,21 +203,33 @@ test('a subset check skips blocked or unchecked projects and submits preview tok
   ])
 })
 
-test('a view-only account never sees Run a check, Run again, or schedule links', async () => {
+test('only a writer on an install that runs its own checks sees Run a check, Run again and Stop', async () => {
+  onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
   const [citypoint] = createDashboardFixture().dashboard.projects.map(entry => entry.project.name)
-  await renderRuns({
-    account: { name: 'viewer', role: 'viewer' },
-    runsByProject: {
-      [citypoint!]: [makeCheckRun('project_citypoint', { status: RunStatuses.failed, error: 'Rate limit exceeded' })],
-    },
-  })
-  await screen.findByRole('heading', { name: 'Runs', level: 1 })
-  expect(screen.queryByRole('button', { name: 'Run a check' })).toBeNull()
-  expect(screen.queryByRole('link', { name: 'Set a schedule' })).toBeNull()
+  for (const [account, managedSweeps, allowed] of [
+    [null, false, true],
+    [{ name: 'viewer', role: 'viewer' }, false, false],
+    [{ name: 'operator', role: 'admin' }, true, false],
+  ] as const) {
+    window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps } }
+    await renderRuns({
+      account,
+      activeRuns: [makeCheckRun('project_citypoint', { id: 'run_active', status: RunStatuses.running, finishedAt: null })],
+      runsByProject: {
+        [citypoint!]: [makeCheckRun('project_citypoint', { status: RunStatuses.failed, error: 'Rate limit exceeded' })],
+      },
+    })
+    await screen.findByRole('heading', { name: 'Runs', level: 1 })
+    expect(await screen.findByText(/^AI check running/)).toBeTruthy()
+    expect(screen.queryAllByRole('button', { name: 'Stop' })).toHaveLength(allowed ? 1 : 0)
+    expect(screen.queryAllByRole('button', { name: 'Run a check' })).toHaveLength(allowed ? 1 : 0)
+    if (!allowed) expect(screen.queryByRole('link', { name: 'Set a schedule' })).toBeNull()
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Open Citypoint Dental NYC' }))
-  const opened = await waitFor(() => document.querySelector('tr[data-opened]') as HTMLElement)
-  expect(within(opened).queryByRole('button', { name: 'Run again' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Citypoint Dental NYC' }))
+    const opened = await waitFor(() => document.querySelector('tr[data-opened]') as HTMLElement)
+    expect(within(opened).queryAllByRole('button', { name: 'Run again' })).toHaveLength(allowed ? 1 : 0)
+    cleanup()
+  }
 })
 
 test('with no projects there is nothing to run, so no Run a check control', async () => {
@@ -260,16 +280,34 @@ test('RunsPage orders failed projects first across projects, expands history lin
 })
 
 // The second project's reads succeed and are empty, so its own row still says Never and Not scheduled.
-test.each(['checks', 'scans'] as const)('a project whose runs or schedule did not load says so on %s, never Never or Not scheduled', async view => {
-  const [unread] = createDashboardFixture().dashboard.projects.map(entry => entry.project.name)
-  const { projects } = await renderRuns({
-    projectCount: 2, view,
-    failing: path => [`/api/v1/projects/${unread}/runs`, `/api/v1/projects/${unread}/schedules`].includes(path),
+test.each(['checks', 'scans', 'updates'] as const)('a project whose runs or schedule are not read yet, or did not load, says so on %s, never Never or Not scheduled', async view => {
+  const [unread, , slow] = createDashboardFixture().dashboard.projects.map(entry => entry.project.name)
+  const readsOf = (name: string | undefined) => [`/api/v1/projects/${name}/runs`, `/api/v1/projects/${name}/schedules`]
+  let down = false
+  let release!: () => void
+  const released = new Promise<void>(resolve => { release = resolve })
+  const { projects, queryClient } = await renderRuns({
+    view,
+    failing: path => down || readsOf(unread).includes(path),
+    held: path => readsOf(slow).includes(path) ? released : null,
   })
   const rowOf = (index: number) => within(document.querySelector('tbody')!).getByText(projects[index]!.displayName || projects[index]!.name).closest('tr')!
+  const expectEmpty = (index: number) => {
+    expect(within(rowOf(index)).getByText('Never')).toBeTruthy()
+    expect(within(rowOf(index)).getByText('Not scheduled')).toBeTruthy()
+  }
 
   await waitFor(() => expect(within(rowOf(0)).getAllByText('Could not load')).toHaveLength(2))
   expect(within(rowOf(0)).queryByText(/^(Never|Not scheduled)$/)).toBeNull()
-  expect(within(rowOf(1)).getByText('Never')).toBeTruthy()
-  expect(within(rowOf(1)).getByText('Not scheduled')).toBeTruthy()
+  expectEmpty(1)
+  expect(within(rowOf(2)).getAllByText('Loading…')).toHaveLength(2)
+  expect(within(rowOf(2)).queryByText(/^(Never|Not scheduled)$/)).toBeNull()
+  await act(async () => { release() })
+  await waitFor(() => expectEmpty(2))
+
+  // A failed refresh keeps what was read on screen, and says how old it is.
+  down = true
+  await act(async () => { await queryClient.invalidateQueries() })
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not refresh runs. These are the last ones read.')
+  expectEmpty(1)
 })

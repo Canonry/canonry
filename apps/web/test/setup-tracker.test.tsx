@@ -477,6 +477,7 @@ test('a check started elsewhere after one launched here shows its own progress a
     setupRead({ aiVisibility: { blockedBy: null, engines: ['openrouter'] } }),
     // A newer check, started from the CLI or an agent.
     setupRead({ aiVisibility: { state: 'running', runId: 'cli-run', blockedBy: null, engines: ['openrouter'], progress: { answersSaved: 2, answersPlanned: 5 } } }),
+    setupRead({ aiVisibility: { state: 'running', runId: 'cli-run', blockedBy: null, engines: ['openrouter'], progress: { answersSaved: 3, answersPlanned: 5 } } }),
     setupRead({
       aiVisibility: {
         state: 'completed', runId: 'cli-run', baselineRunId: 'cli-run', blockedBy: null, engines: ['openrouter'],
@@ -496,6 +497,13 @@ test('a check started elsewhere after one launched here shows its own progress a
   await waitFor(() => expect(within(row('AI Visibility')).getByText('2 of 5 answers saved')).toBeTruthy())
   expect(within(row('AI Visibility')).getByText('Running')).toBeTruthy()
   expect(within(row('AI Visibility')).getByRole('button', { name: 'Cancel check' })).toBeTruthy()
+
+  // Where the Canonry team runs the checks, the same check has no Cancel.
+  onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
+  window.__CANONRY_CONFIG__ = { dashboard: { managedSweeps: true } }
+  await queryClient.invalidateQueries({ queryKey: setupKey })
+  await waitFor(() => expect(within(row('AI Visibility')).getByText('3 of 5 answers saved')).toBeTruthy())
+  expect(within(row('AI Visibility')).queryByRole('button', { name: 'Cancel check' })).toBeNull()
 
   await queryClient.invalidateQueries({ queryKey: setupKey })
   await waitFor(() => expect(within(row('AI Visibility')).getByText('Complete')).toBeTruthy())

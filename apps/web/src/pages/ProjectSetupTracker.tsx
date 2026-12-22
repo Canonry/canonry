@@ -33,7 +33,7 @@ import {
   postApiV1RunsByIdCancelMutation,
 } from '@canonry/canonry-api-client/react-query'
 
-import { heyClient } from '../api.js'
+import { heyClient, isDashboardManagedSweeps } from '../api.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
@@ -907,7 +907,8 @@ function AiVisibilityRow({
         </>
       )
       // A check queued here and not listed yet has no run of its own to stop.
-      action = canWrite && !starting && track.runId
+      // Where the Canonry team runs the checks, no role here can stop one.
+      action = canWrite && !isDashboardManagedSweeps() && !starting && track.runId
         ? <CancelRunAction key={track.runId} runIds={track.runIds} noun="check" note={track.baselineRunId === null ? 'It saves no baseline.' : 'Earlier results stay as they are.'} onCancelled={onCancelled} />
         : null
       break

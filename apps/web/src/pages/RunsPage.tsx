@@ -61,6 +61,7 @@ import {
 import { MANAGED_SWEEPS_COPY } from '../components/project/ManagedSweepStatus.js'
 import { useRunPreview } from '../components/project/RunAdmissionNotice.js'
 import { DataTableSearch } from '../components/shared/DataTableControls.js'
+import { FailedReads } from '../components/shared/FailedReads.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../components/shared/SegmentedRadioGroup.js'
 import { Tick, Ticks } from '../components/shared/SettingRows.js'
@@ -426,20 +427,31 @@ function RunIdCopy({ runId }: { runId: string }) {
   )
 }
 
-/** A read that failed is not an empty answer, so no row says "Never" or "Not scheduled" for it. */
-function CouldNotLoad() {
-  return <span className="text-copy-14 text-caution">Could not load</span>
+/** Why a value is missing from a row: its read is still going, or it failed. `null` once it is read. */
+type Unread = 'loading' | 'failed' | null
+
+function unreadState(reads: readonly ({ data?: unknown; isError: boolean } | undefined)[]): Unread {
+  const unread = reads.filter(read => read?.data === undefined)
+  if (unread.length === 0) return null
+  return unread.some(read => read?.isError) ? 'failed' : 'loading'
+}
+
+/** A read that has not answered is not an empty answer, so no row says "Never" or "Not scheduled" for it. */
+function UnreadValue({ state }: { state: 'loading' | 'failed' }) {
+  return state === 'failed'
+    ? <span className="text-copy-14 text-caution">Could not load</span>
+    : <span className="text-copy-14 text-secondary">Loading…</span>
 }
 
 function ScheduleCells({
   schedule,
-  failed,
+  unread,
   projectName,
   hash,
   canEdit,
 }: {
   schedule: ScheduleDto | undefined
-  failed: boolean
+  unread: Unread
   projectName: string
   hash: string
   canEdit: boolean
@@ -450,7 +462,7 @@ function ScheduleCells({
   return (
     <>
       <td data-label="Schedule" className="py-3 pr-4">
-        {failed ? <CouldNotLoad /> : label ? (
+        {unread ? <UnreadValue state={unread} /> : label ? (
           <span className="text-copy-14 text-primary">{label}</span>
         ) : (
           <span className="grid gap-0.5">
@@ -529,8 +541,8 @@ function ExpandButton({
 function ChecksProjectRow({
   project,
   displayName,
-  runsFailed,
-  schedulesFailed,
+  runsUnread,
+  schedulesUnread,
   checks,
   schedule,
   setup,
@@ -544,8 +556,8 @@ function ChecksProjectRow({
 }: {
   project: ProjectDto
   displayName: string
-  runsFailed: boolean
-  schedulesFailed: boolean
+  runsUnread: Unread
+  schedulesUnread: Unread
   checks: readonly CheckGroup[]
   schedule: ScheduleDto | undefined
   setup: ProjectSetupDto | undefined
@@ -578,7 +590,7 @@ function ChecksProjectRow({
       >
         <ProjectCell project={project} />
         <td data-label="Latest check" className="py-3 pr-4 text-copy-14 whitespace-nowrap">
-          {runsFailed ? <CouldNotLoad /> : !latest ? (
+          {runsUnread ? <UnreadValue state={runsUnread} /> : !latest ? (
             <span className="text-secondary">Never</span>
           ) : isActive ? (
             <span className="text-primary">Now</span>
@@ -627,7 +639,7 @@ function ChecksProjectRow({
             </span>
           )}
         </td>
-        <ScheduleCells schedule={schedule} failed={schedulesFailed} projectName={project.name} hash="alerts" canEdit={canOperate} />
+        <ScheduleCells schedule={schedule} unread={schedulesUnread} projectName={project.name} hash="alerts" canEdit={canOperate} />
         <td className="py-3 text-right">
           {canExpand ? <ExpandButton isOpen={isOpen} displayName={displayName} onToggle={onToggle} /> : null}
         </td>
@@ -758,8 +770,8 @@ function ChecksProjectRow({
 function ScansProjectRow({
   project,
   displayName,
-  runsFailed,
-  schedulesFailed,
+  runsUnread,
+  schedulesUnread,
   scans,
   schedule,
   trend,
@@ -775,8 +787,8 @@ function ScansProjectRow({
 }: {
   project: ProjectDto
   displayName: string
-  runsFailed: boolean
-  schedulesFailed: boolean
+  runsUnread: Unread
+  schedulesUnread: Unread
   scans: readonly RunDto[]
   schedule: ScheduleDto | undefined
   trend: SiteAuditTrendResponseDto | undefined
@@ -810,7 +822,7 @@ function ScansProjectRow({
       >
         <ProjectCell project={project} />
         <td data-label="Latest scan" className="py-3 pr-4 text-copy-14 whitespace-nowrap">
-          {runsFailed ? <CouldNotLoad /> : !latest ? (
+          {runsUnread ? <UnreadValue state={runsUnread} /> : !latest ? (
             <span className="text-secondary">Never</span>
           ) : isActive ? (
             <span className="text-primary">Now</span>
@@ -853,7 +865,7 @@ function ScansProjectRow({
             <StatusWord status={latest.status} reason={extractRunErrorOneLine(latest.error)} />
           )}
         </td>
-        <ScheduleCells schedule={schedule} failed={schedulesFailed} projectName={project.name} hash="audit-scans" canEdit={canOperate} />
+        <ScheduleCells schedule={schedule} unread={schedulesUnread} projectName={project.name} hash="audit-scans" canEdit={canOperate} />
         <td className="py-3 text-right">
           {canExpand ? <ExpandButton isOpen={isOpen} displayName={displayName} onToggle={onToggle} /> : null}
         </td>
@@ -959,8 +971,8 @@ function ScansProjectRow({
 function UpdatesProjectRow({
   project,
   displayName,
-  runsFailed,
-  schedulesFailed,
+  runsUnread,
+  schedulesUnread,
   integrations,
   syncRuns,
   schedules,
@@ -974,8 +986,8 @@ function UpdatesProjectRow({
 }: {
   project: ProjectDto
   displayName: string
-  runsFailed: boolean
-  schedulesFailed: boolean
+  runsUnread: Unread
+  schedulesUnread: Unread
   integrations: readonly IntegrationStatusRow[]
   syncRuns: readonly RunDto[]
   schedules: readonly ScheduleDto[]
@@ -1058,7 +1070,7 @@ function UpdatesProjectRow({
       >
         <ProjectCell project={project} />
         <td data-label="Last updated" className="py-3 pr-4 text-copy-14 whitespace-nowrap">
-          {runsFailed && !lastUpdatedIso ? <CouldNotLoad /> : !lastUpdatedIso ? (
+          {runsUnread && !lastUpdatedIso ? <UnreadValue state={runsUnread} /> : !lastUpdatedIso ? (
             <span className="text-secondary">Never</span>
           ) : (
             <span className="text-primary" title={formatEasternInstant(lastUpdatedIso)}>
@@ -1067,7 +1079,7 @@ function UpdatesProjectRow({
           )}
         </td>
         <td data-label="Sources" className="py-3 pr-4 whitespace-nowrap">{sourcesNode}</td>
-        <ScheduleCells schedule={schedule} failed={schedulesFailed} projectName={project.name} hash="alerts" canEdit={canOperate} />
+        <ScheduleCells schedule={schedule} unread={schedulesUnread} projectName={project.name} hash="alerts" canEdit={canOperate} />
         <td className="py-3 text-right">
           {hasAnyData ? <ExpandButton isOpen={isOpen} displayName={displayName} onToggle={onToggle} /> : null}
         </td>
@@ -1926,9 +1938,9 @@ export function RunsPage() {
         const runs = Array.isArray(rawRuns) ? rawRuns : []
         const displayName = project.displayName || project.name
         const integrations = statusByProjectName.get(project.name) ?? []
-        const failures = {
-          runsFailed: rawRuns === undefined && Boolean(runsQuery?.isError) || (view === 'updates' && statusQuery.isError && !statusQuery.data),
-          schedulesFailed: rawSchedules === undefined && Boolean(schedulesQueries.at(index)?.isError),
+        const unread = {
+          runsUnread: unreadState(view === 'updates' && !demo ? [runsQuery, statusQuery] : [runsQuery]),
+          schedulesUnread: unreadState([schedulesQueries.at(index)]),
         }
 
         if (view === 'checks') {
@@ -1942,7 +1954,7 @@ export function RunsPage() {
           return {
             project,
             displayName,
-            ...failures,
+            ...unread,
             schedules,
             schedule,
             needsAttention,
@@ -1971,7 +1983,7 @@ export function RunsPage() {
           return {
             project,
             displayName,
-            ...failures,
+            ...unread,
             schedules,
             schedule,
             needsAttention,
@@ -2012,7 +2024,7 @@ export function RunsPage() {
         return {
           project,
           displayName,
-          ...failures,
+          ...unread,
           schedules,
           schedule,
           needsAttention,
@@ -2040,6 +2052,7 @@ export function RunsPage() {
       })
   }, [
     checksByProject,
+    demo,
     normalizedFilter,
     projects,
     readinessProgressQueries,
@@ -2049,12 +2062,13 @@ export function RunsPage() {
     schedulesQueries,
     setupQueries,
     statusByProjectName,
-    statusQuery.data,
-    statusQuery.isError,
+    statusQuery,
     view,
   ])
 
-  const allRunsFailed = projects.length > 0 && runsQueries.every(q => q.isError)
+  // A failed refresh keeps the last runs it read on screen.
+  const refreshFailed = projects.length > 0 && runsQueries.every(q => q.isError)
+  const allRunsFailed = refreshFailed && runsQueries.every(q => !q.data)
   const firstRunError = runsQueries.find(q => q.isError)?.error
   const showSearch = projects.length > 10 || searchQuery.trim().length > 0
 
@@ -2080,7 +2094,7 @@ export function RunsPage() {
     )
   }
 
-  if (projectsQuery.isError) {
+  if (projectsQuery.isError && !projectsQuery.data) {
     return (
       <div className="page-room" role="alert">
         <h1 className="text-heading-30 text-primary">Runs</h1>
@@ -2172,6 +2186,10 @@ export function RunsPage() {
             ) : null}
           </div>
 
+          {refreshFailed && !allRunsFailed ? (
+            <FailedReads reads={runsQueries}>Could not refresh runs. These are the last ones read.</FailedReads>
+          ) : null}
+
           {allRunsFailed ? (
             <div role="alert" className="border-t border-(--line-control) py-8">
               <p className="text-copy-15-strong text-primary">Runs could not be loaded</p>
@@ -2238,8 +2256,8 @@ export function RunsPage() {
                           key={row.project.id}
                           project={row.project}
                           displayName={row.displayName}
-                          runsFailed={row.runsFailed}
-                          schedulesFailed={row.schedulesFailed}
+                          runsUnread={row.runsUnread}
+                          schedulesUnread={row.schedulesUnread}
                           checks={row.checks}
                           schedule={row.schedule}
                           setup={row.setup}
@@ -2259,8 +2277,8 @@ export function RunsPage() {
                           key={row.project.id}
                           project={row.project}
                           displayName={row.displayName}
-                          runsFailed={row.runsFailed}
-                          schedulesFailed={row.schedulesFailed}
+                          runsUnread={row.runsUnread}
+                          schedulesUnread={row.schedulesUnread}
                           scans={row.scans}
                           schedule={row.schedule}
                           trend={row.trend}
@@ -2281,8 +2299,8 @@ export function RunsPage() {
                         key={row.project.id}
                         project={row.project}
                         displayName={row.displayName}
-                        runsFailed={row.runsFailed}
-                        schedulesFailed={row.schedulesFailed}
+                        runsUnread={row.runsUnread}
+                        schedulesUnread={row.schedulesUnread}
                         integrations={row.integrations}
                         syncRuns={row.syncRuns}
                         schedules={row.schedules}
