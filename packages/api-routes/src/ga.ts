@@ -1621,13 +1621,15 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
           return (tx, syncedAt) => { store(tx, { projectId: project.id, runId, syncedAt }, range, report) }
         },
       }] : []
+      // Lead rates divide lead events by channel sessions, so neither catches up without the other.
+      const channelsSynced = acquisitionResult.status === 'ready' && leadResult.status !== 'error'
       const missed = await readMissedGaDays(app.db, [
         ...ifSynced(syncTraffic, trafficPlan, readTraffic, replaceTrafficRows),
         ...ifSynced(syncAi, aiPlan, readAi, replaceAiReferralRows),
         ...ifSynced(syncSocial, socialPlan, readSocial, replaceSocialReferralRows),
-        ...ifSynced(acquisitionResult.status === 'ready', acquisitionPlan, readAcquisition,
+        ...ifSynced(channelsSynced, acquisitionPlan, readAcquisition,
           (tx, rowsOf, _range, report) => { persistAcquisitionMeasurement(tx, { ...rowsOf, report }) }),
-        ...ifSynced(leadResult.status === 'ready', leadPlan, readLeads,
+        ...ifSynced(channelsSynced, leadPlan, readLeads,
           (tx, rowsOf, _range, report) => { persistLeadMeasurement(tx, { ...rowsOf, report, eventNames: leadEventNames }) }),
       ], runId, assertCurrent)
       const missedDays = missed && { startDate: missed.startDate, endDate: missed.endDate, error: describeError(missed.error) }

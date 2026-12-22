@@ -16,7 +16,7 @@ import {
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  archivedConnectionHistory, auditLog, gaSearchLandingPages, gaSearchLandingWindows, gaSyncCoverage, gaTrafficSnapshots, runs,
+  archivedConnectionHistory, auditLog, gaSearchLandingPages, gaSearchLandingWindows, gaSyncCoverage, gaTrafficSnapshots, projects, runs,
 } from '@canonry/canonry-db'
 import type { GA4DateRange, GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
@@ -675,6 +675,30 @@ describe('GA4 data belongs to one property', () => {
     await sync(ctx, PROJECT)
     expect(asked.ai.slice(0, 2)).toEqual(['14..0', '67..61'])
     expectWhole(ctx)
+  })
+
+  it('catches up on channel sessions and lead events only together, because lead rates divide one by the other', async () => {
+    const pass = startClock('2026-06-01T12:00:00Z')
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await dailyGa4()
+    await sync(ctx, PROJECT)
+    const caughtUp = each(['30..0', '73..67', '66..60', '59..53', '52..46', '45..39', '38..32', '31..31'])
+    for (const failing of ['acquisition', 'leads'] as const) {
+      pass(60)
+      const asked = await dailyGa4(report => { if (report === failing) throw new Error('GA4 Data API error (503): backend unavailable') })
+      await sync(ctx, PROJECT)
+      expect(asked, failing).toEqual({ ...caughtUp, acquisition: ['30..0'], leads: ['30..0'] })
+      pass(1)
+      await dailyGa4()
+      await sync(ctx, PROJECT)
+      expectWhole(ctx)
+    }
+    // A project that counts no lead events has no rate to spoil.
+    ctx.db.update(projects).set({ measurement: { marketingHosts: [], brandTerms: [], leadEventNames: [] } }).where(eq(projects.id, ctx.projectId)).run()
+    pass(60)
+    const asked = await dailyGa4()
+    await sync(ctx, PROJECT)
+    expect(asked).toEqual({ ...caughtUp, leads: [] })
   })
 
   it('goes on from the days an older version read, which recorded neither them nor their property', async () => {
