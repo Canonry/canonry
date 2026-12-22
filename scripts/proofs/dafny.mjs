@@ -3,13 +3,14 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
 const version = '4.11.0'
+const executable = process.platform === 'win32' ? 'dafny.exe' : 'dafny'
 const releases = {
   'darwin-arm64': ['arm64-macos-13', 'c90c75e7d5db9c6ccbb7127840dfe43f0ac938b039a7ebed146d8ead383a572f'],
   'darwin-x64': ['x64-macos-13', '5fc0de946c5b2fad33f16bd22a5b06f4fd0dfa7f6d770284237e3f1f3ca9f73d'],
@@ -36,19 +37,11 @@ function unpack(zip, folder) {
 }
 
 // One copy per user, shared by every worktree. Tests replace HOME, so homedir() would install it again.
-// A container or sandbox can lack an account or a writable home: there, this checkout keeps its own copy.
-export function cacheFor(installed, env = process.env, home = () => userInfo().homedir) {
-  try {
-    const cache = join(env.XDG_CACHE_HOME || env.LOCALAPPDATA
-      || join(home(), process.platform === 'win32' ? 'AppData/Local' : '.cache'), 'canonry')
-    if (!existsSync(join(cache, installed))) {
-      mkdirSync(cache, { recursive: true })
-      rmdirSync(mkdtempSync(join(cache, 'dafny-install-'))) // Only a real write shows that it takes one.
-    }
-    return cache
-  } catch {
-    return fileURLToPath(new URL('../../node_modules/.cache', import.meta.url))
-  }
+// This checkout's own folder comes second: a container's user can lack an account or a usable home.
+export function cacheFolders(env = process.env, home = () => userInfo().homedir) {
+  let cache = env.XDG_CACHE_HOME || env.LOCALAPPDATA || ''
+  try { cache ||= join(home(), process.platform === 'win32' ? 'AppData/Local' : '.cache') } catch { /* No account. */ }
+  return [join(cache, 'canonry'), fileURLToPath(new URL('../../node_modules/.cache', import.meta.url))].filter(folder => isAbsolute(folder))
 }
 
 export function dafny() {
@@ -62,11 +55,26 @@ export function dafny() {
   const release = releases[platform]
   assert.ok(release, 'Set DAFNY_PATH to the Dafny ' + version + ' executable on ' + platform)
   const [target, digest] = release
-  const name = 'dafny-' + version + '-' + target
-  const installed = join(name, process.platform === 'win32' ? 'dafny.exe' : 'dafny')
-  const cache = cacheFor(installed)
+  return provide('dafny-' + version + '-' + target, digest, cacheFolders())
+}
+
+// Uses the first folder that has this release, and otherwise installs it in the first one that takes it.
+export function provide(name, digest, folders) {
+  const ready = folders.find(folder => existsSync(join(folder, name, executable)))
+  const [cache, ...others] = ready ? [ready] : folders
+  try {
+    return install(cache, name, digest)
+  } catch (error) {
+    // Another folder helps only when this one is at fault. curl's exit code 23 is a failed write.
+    if (!others.length || !(error.syscall || error.status === 23)) throw error
+    console.log('[prove] ' + cache + ' cannot take it: ' + error.message)
+    return provide(name, digest, others)
+  }
+}
+
+function install(cache, name, digest) {
   const directory = join(cache, name)
-  const binary = join(cache, installed)
+  const binary = join(directory, executable)
   if (existsSync(binary)) return binary
 
   mkdirSync(cache, { recursive: true })

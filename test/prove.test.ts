@@ -1,8 +1,8 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { afterAll, beforeAll, expect, it } from 'vitest'
-import { cacheFor } from '../scripts/proofs/dafny.mjs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
+import { cacheFolders, provide } from '../scripts/proofs/dafny.mjs'
 import { parseSignature, translate } from '../scripts/proofs/translate.mjs'
 import { countProblem, verify } from '../scripts/proofs/verify.mjs'
 
@@ -27,24 +27,31 @@ export function listed(m: string): boolean { return ['a', 'b'].includes(m) }
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-it('shares one Dafny per user, and keeps it in this checkout only where that user has no usable home', () => {
-  const checkout = resolve(import.meta.dirname, '../node_modules/.cache')
-  const shared = join(dir, 'home', process.platform === 'win32' ? 'AppData/Local' : '.cache', 'canonry')
-  const at = (home: string, env = {}) => cacheFor('dafny/dafny', env, () => join(dir, home))
-  expect(cacheFor('dafny/dafny', {}).startsWith(homedir())).toBe(false) // A test's HOME is a throwaway folder.
-  expect(at('home')).toBe(shared)
-  expect(at('rules.ts')).toBe(checkout) // A file, so no folder fits in it.
-  expect(at('home', { XDG_CACHE_HOME: join(dir, 'xdg') })).toBe(join(dir, 'xdg/canonry'))
-  expect(cacheFor('dafny/dafny', {}, () => { throw new Error('no account') })).toBe(checkout)
-  if (process.platform !== 'win32' && process.getuid?.() !== 0) { // Those two write to read-only folders.
-    chmodSync(shared, 0o555)
-    expect(at('home')).toBe(checkout)
-    chmodSync(shared, 0o755)
-    mkdirSync(join(shared, 'dafny/dafny'), { recursive: true })
-    chmodSync(shared, 0o555)
-    expect(at('home')).toBe(shared) // Installed already, so nothing to write.
-    chmodSync(shared, 0o755)
-  }
+it('keeps Dafny in one folder per user, then in this checkout', () => {
+  const checkout = join(import.meta.dirname, '../node_modules/.cache')
+  const home = () => join(dir, 'home')
+  expect(cacheFolders({}, home)).toEqual([join(home(), process.platform === 'win32' ? 'AppData/Local' : '.cache', 'canonry'), checkout])
+  for (const name of ['XDG_CACHE_HOME', 'LOCALAPPDATA']) expect(cacheFolders({ [name]: dir }, home)).toEqual([join(dir, 'canonry'), checkout])
+  expect(cacheFolders({ XDG_CACHE_HOME: 'relative' }, home)).toEqual([checkout])
+  expect(cacheFolders({}, () => { throw new Error('no account') })).toEqual([checkout])
+  expect(cacheFolders({})[0]).not.toContain(process.env.HOME) // A test's HOME is a throwaway folder.
+})
+
+it.skipIf(process.platform === 'win32')('installs only the pinned archive, in the first folder that takes it', () => {
+  // A zip of dafny/dafny, which has mode 755 and holds the word Dafny.
+  writeFileSync(join(dir, 'zip'), 'UEsDBBQAAAAIAAAAIQDRoTZ2BwAAAAUAAAALAAAAZGFmbnkvZGFmbnlzSUzLqwQAUEsBAhQDFAAAAAgAAAAhANGhNnYHAAAABQAAAAsAAAAAAAAAAAAAAO0BAAAAAGRhZm55L2RhZm55UEsFBgAAAAABAAEAOQAAADAAAAAAAA==', 'base64')
+  const digest = '5fbc2055e59e5c2f00be5da7cee309866f08e15c54eaeabb6b2398f2451b55d0'
+  writeFileSync(join(dir, 'curl'), `#!${process.execPath}\nrequire('fs').copyFileSync('${dir}/zip', process.argv.at(-2))`, { mode: 0o755 })
+  vi.stubEnv('PATH', dir)
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  const [cache, next] = [join(dir, 'cache'), join(dir, 'next')]
+  expect(() => provide('release', 'another digest', [cache, next])).toThrow('Dafny archive checksum mismatch')
+  expect([readdirSync(cache), existsSync(next)]).toEqual([[], false])
+  const binary = provide('release', digest, [file, cache]) // No folder fits in a file.
+  expect([binary, readdirSync(cache)]).toEqual([join(cache, 'release/dafny'), ['release']])
+  expect([readFileSync(binary, 'utf8'), statSync(binary).mode & 0o700]).toEqual(['Dafny', 0o700])
+  rmSync(join(dir, 'curl'))
+  expect(provide('release', digest, [next, cache])).toBe(binary) // Installed already, so no download.
 })
 
 const entry = (signature: string, ensures: string[], options = {}) => ({ file, ...parseSignature(signature), ensures, ...options })
