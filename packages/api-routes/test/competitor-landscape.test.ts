@@ -2046,7 +2046,8 @@ describe('share of voice comparison policy', () => {
   })
   it('distinguishes a measured zero from a configured zero denominator', async () => {
     seed(['Rival.', 'Rival.', 'Rival.'])
-    db.insert(competitors).values({ id: 'zero-pin', projectId: 'project_northwind', domain: 'rival.example', provenance: 'manual', createdAt: NOW }).run()
+    // Saved before domains were kept in one form.
+    db.insert(competitors).values({ id: 'zero-pin', projectId: 'project_northwind', domain: 'www.Rival.example', provenance: 'manual', createdAt: NOW }).run()
     // One answer listed no source. Another engine returns none at all, though its old row stored a domain from the prose.
     db.update(querySnapshots).set({ citedDomains: [] }).where(eq(querySnapshots.id, 'sov_1')).run()
     db.update(querySnapshots).set({ provider: 'local', citationState: 'cited' }).where(eq(querySnapshots.id, 'sov_2')).run()
