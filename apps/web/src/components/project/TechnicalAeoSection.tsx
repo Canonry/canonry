@@ -18,6 +18,7 @@ import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { plainFactorName } from '../../lib/audit-words.js'
 import { formatSweepInstant } from '../../lib/format-helpers.js'
+import { onePerDay } from '../../lib/visibility-checks.js'
 import { Button } from '../ui/button.js'
 import {
   CartesianGrid,
@@ -50,7 +51,6 @@ export const FACTOR_SHARE_NOT_RECORDED = 'Not recorded by this scan'
 /** Why a score shows no change from the previous scan when that scan scored other sites. */
 export const SITES_CHANGED_HELP = 'Not compared with the previous scan, because it scored different sites.'
 
-const ONE_DAY_MS = 24 * 60 * 60 * 1000
 const WEAKEST_CHECK_COUNT = 4
 
 export interface ScoreChartReading {
@@ -66,40 +66,15 @@ export interface CollapsedScorePoint {
   alsoRead: { timestamp: string; score: number }[]
 }
 
-/**
- * Plot one point per day: walk back from the newest scan and keep a point only
- * when it is at least 24 hours before the last kept one. Dropped scans stay in
- * the kept point's tooltip as "Also read {Mon D}: {score}".
- */
+/** Plot one scan a day. The others stay in its tooltip as "Also read {Mon D}: {score}". */
 export function collapseOnePointPerDay(readings: readonly ScoreChartReading[]): CollapsedScorePoint[] {
-  if (readings.length === 0) return []
   const sorted = [...readings].sort((left, right) => left.time - right.time)
-  const keptReversed: CollapsedScorePoint[] = []
-  let lastKept: CollapsedScorePoint | null = null
-
-  for (let index = sorted.length - 1; index >= 0; index -= 1) {
-    const reading = sorted[index]!
-    if (!lastKept || lastKept.time - reading.time >= ONE_DAY_MS) {
-      const point: CollapsedScorePoint = {
-        time: reading.time,
-        timestamp: reading.timestamp,
-        score: Math.round(reading.score),
-        alsoRead: [],
-      }
-      keptReversed.push(point)
-      lastKept = point
-    } else {
-      lastKept.alsoRead.push({
-        timestamp: reading.timestamp,
-        score: Math.round(reading.score),
-      })
-    }
-  }
-
-  for (const point of keptReversed) {
-    point.alsoRead.reverse()
-  }
-  return keptReversed.reverse()
+  return onePerDay(sorted.map(reading => ({ ...reading, createdAt: reading.timestamp }))).map(({ last, others }) => ({
+    time: last.time,
+    timestamp: last.timestamp,
+    score: Math.round(last.score),
+    alsoRead: others.map(({ timestamp, score }) => ({ timestamp, score: Math.round(score) })),
+  }))
 }
 
 function readingsFromTrends(trend: TrendsResponse | undefined): ScoreChartReading[] {

@@ -723,8 +723,8 @@ test('the change compares each answer with the check before, whatever else has a
     fireEvent.change(screen.getByLabelText('To'), { target: { value: to } })
   }
   const change = async (line: string, mentioned: string) => {
+    expect(await screen.findByRole('button', { name: `Mentioned ${mentioned}` })).toBeTruthy()
     expect(await screen.findByText(line)).toBeTruthy()
-    expect(screen.getByRole('button', { name: `Mentioned ${mentioned}` })).toBeTruthy()
   }
 
   open([
@@ -796,6 +796,26 @@ test('the change compares each answer with the check before, whatever else has a
   pick('York', 'Leeds')
   await change('Change since Mar 27', '75.0% 3 of 4 answers, up 50.0 pts since Mar 27')
   await waitFor(() => expect(tabs()).toEqual(['All2', 'Lost0', 'Gained2', 'Not mentioned0', 'Not cited2']))
+
+  // Checked every midnight. The newest started 2 ms early, on the same Eastern day as the one before, and still compares with it.
+  const roofs = (...named: boolean[]) => Object.fromEntries(['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'].map((query, index) => [query, { gemini: named[index]! }]))
+  open([
+    { id: 'apr-12', at: '2026-04-12T04:00:00.006Z', answers: roofs(true, true, false, false) },
+    { id: 'apr-13', at: '2026-04-13T04:00:00.007Z', answers: roofs(true, true, true, true) },
+    { id: 'apr-14', at: '2026-04-14T03:59:59.998Z', answers: roofs(true, false, false, false) },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
+  await change('Change since Apr 13', '25.0% 1 of 4 answers, down 75.0 pts since Apr 13, a decline')
+  expect(screen.getByRole('button', { name: '3 queries lost' })).toBeTruthy()
+
+  // Checked twice a day. Each point stands for one day of checks, never for the whole history.
+  open([
+    { id: 'apr-12', at: '2026-04-12T10:00:00.000Z', answers: roofs(true, true, true, true) },
+    { id: 'apr-12-evening', at: '2026-04-12T22:00:00.000Z', answers: roofs(false, false, false, false) },
+    { id: 'apr-13', at: '2026-04-13T10:00:00.000Z', answers: roofs(true, true, true, true) },
+    { id: 'apr-13-evening', at: '2026-04-13T22:00:00.000Z', answers: roofs(true, true, true, false) },
+    { id: 'apr-14', at: '2026-04-14T10:00:00.000Z', answers: roofs(true, false, false, false) },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
+  await change('Change since Apr 13', '25.0% 1 of 4 answers, down 75.0 pts since Apr 13, a decline')
 })
 
 test('reads the head and legend from the API rates, so a rate near either end never prints as 0% or 100%', async () => {

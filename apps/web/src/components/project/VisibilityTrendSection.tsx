@@ -25,7 +25,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { buildModelChangeNotice, formatModelName, openRouterRouteModel, formatPercent, formatPointDelta, normalizeQueryText, parseVisibilityReportScopeErrorDetails, VisibilityReportComparisonUnavailableReasons, VisibilityReportRateChangeUnavailableReasons, VisibilityReportScopeErrorReasons } from '@canonry/canonry-contracts'
-import type { BasketChangeEvent, BrandMetricsDto, CompetitorLandscapeResponse, MetricsWindow, ModelEvidenceState, PointDeltaDirection, QueryClass, QueryClassFilter } from '@canonry/canonry-contracts'
+import type { BasketChangeEvent, BrandMetricsDto, MetricsWindow, ModelEvidenceState, PointDeltaDirection, QueryClass, QueryClassFilter } from '@canonry/canonry-contracts'
 import type { VisibilityReportComparison, VisibilityReportQueryRow, VisibilityReportResponse, VisibilityReportRate, VisibilityReportPopulation, VisibilityReportSummary, VisibilityReportTrendPoint } from '@canonry/canonry-contracts'
 import type { GetApiV1ProjectsByNameVisibilityReportData } from '@canonry/canonry-api-client'
 import {
@@ -40,7 +40,7 @@ import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
-import { isSameCheck } from '../../lib/visibility-checks.js'
+import { onePerDay, resultsPerDay } from '../../lib/visibility-checks.js'
 import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
 import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
@@ -1815,64 +1815,29 @@ function v8ContinuityShortReason(state: VisibilityReportTrendPoint['continuity']
   }
 }
 
-type ShareTrendPoint = NonNullable<CompetitorLandscapeResponse['trend']>['points'][number]
-
-/** Competitor results at each check the chart shows. A check is comparable only when every run it stands for is. */
-function shareAtEachCheck(points: readonly ShareTrendPoint[]): ShareTrendPoint[] {
-  let comparableToPrevious = true
-  return points.flatMap((point, index) => {
-    comparableToPrevious &&= point.comparableToPrevious
-    const next = points[index + 1]
-    if (next && isSameCheck(point.createdAt, next.createdAt)) return []
-    const check = { ...point, comparableToPrevious }
-    comparableToPrevious = true
-    return [check]
-  })
-}
-
-/** Merge checks less than 24 hours apart into one plotted point while preserving setup-change markers. */
+/** One plotted point for each day's checks. It keeps the marker of a setup change among them, new queries first: they leave nothing to compare. */
 function collapseChecksByDay(points: readonly VisibilityReportTrendPoint[]): V8CollapsedCheck[] {
   const sorted = [...points]
     .filter(point => Number.isFinite(Date.parse(point.createdAt)))
     .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
 
-  const result: V8CollapsedCheck[] = []
-  for (const point of sorted) {
-    const time = Date.parse(point.createdAt)
-    const dayYmd = v8EasternDayYmd(point.createdAt)
-    const reason = v8ContinuityShortReason(point.continuity.state)
-    const last = result.at(-1)
-    if (last && isSameCheck(last.createdAt, point.createdAt)) {
-      result[result.length - 1] = {
-        runId: point.runId,
-        createdAt: point.createdAt,
-        time,
-        dayYmd,
-        answerCount: point.answerCount,
-        queryCount: point.queryCount,
-        mentionCoverage: point.mentionCoverage,
-        citationCoverage: point.citationCoverage,
-        continuityState: point.continuity.state !== 'comparable' && point.continuity.state !== 'first'
-          ? point.continuity.state
-          : last.continuityState,
-        setupReason: reason ?? last.setupReason,
-      }
-    } else {
-      result.push({
-        runId: point.runId,
-        createdAt: point.createdAt,
-        time,
-        dayYmd,
-        answerCount: point.answerCount,
-        queryCount: point.queryCount,
-        mentionCoverage: point.mentionCoverage,
-        citationCoverage: point.citationCoverage,
-        continuityState: point.continuity.state,
-        setupReason: reason,
-      })
+  return onePerDay(sorted).map(({ last: point, others }) => {
+    const states = [...others, point].map(check => check.continuity.state)
+    const state = states.find(value => value === 'definition-changed')
+      ?? states.filter(value => v8ContinuityShortReason(value) !== null).at(-1) ?? states[0]!
+    return {
+      runId: point.runId,
+      createdAt: point.createdAt,
+      time: Date.parse(point.createdAt),
+      dayYmd: v8EasternDayYmd(point.createdAt),
+      answerCount: point.answerCount,
+      queryCount: point.queryCount,
+      mentionCoverage: point.mentionCoverage,
+      citationCoverage: point.citationCoverage,
+      continuityState: state,
+      setupReason: v8ContinuityShortReason(state),
     }
-  }
-  return result
+  })
 }
 
 function v8BuildFractionDelta(
@@ -2305,7 +2270,7 @@ function V8AiVisibilitySection({
     ? (report.populations.find(p => p.queryClass === activeClass) ?? report.populations[0])
     : undefined
 
-  // Collapse per-check trend points (< 24h merged into one check)
+  // One point a day, as on every other chart of checks
   const collapsedChecks = useMemo(
     () => collapseChecksByDay(population?.trend ?? []),
     [population?.trend],
@@ -2473,7 +2438,7 @@ function V8AiVisibilitySection({
   // Landscape data & competitor lookup by Eastern day / runId
   const periodCompetitors = periodCompetitorsQuery.data
   const latestCompetitors = latestCompetitorsQuery.data
-  const competitorTrendPoints = useMemo(() => shareAtEachCheck(periodCompetitors?.trend?.points ?? []), [periodCompetitors])
+  const competitorTrendPoints = useMemo(() => resultsPerDay(periodCompetitors?.trend?.points ?? []), [periodCompetitors])
   const failedCompetitorReads = canQueryCompetitors ? [periodCompetitorsQuery, latestCompetitorsQuery].filter(read => read.isError) : []
 
   // Newest check metrics

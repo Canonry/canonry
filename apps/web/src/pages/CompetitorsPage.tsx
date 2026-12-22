@@ -63,6 +63,7 @@ import { asyncHandler } from '../lib/async-handler.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { addToast } from '../lib/toast-store.js'
 import { cn } from '../lib/utils.js'
+import { resultsPerDay } from '../lib/visibility-checks.js'
 import { citedRateBase, providerDisplayName } from '../lib/visibility-trend-helpers.js'
 import { invalidateCompetitorLandscapes } from '../queries/competitor-landscape-refresh.js'
 
@@ -750,7 +751,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const latestMentionCredits = latestEvidence?.mentionCredits ?? 0
 
   const trend = periodLandscape?.trend
-  const trendPoints = trend?.points ?? []
+  const trendPoints = useMemo(() => resultsPerDay(trend?.points ?? []), [trend])
   const hasTrendChart = trendPoints.length >= 2
 
   // Numbers & changes for TrendCard (from latest check vs previous check in period)

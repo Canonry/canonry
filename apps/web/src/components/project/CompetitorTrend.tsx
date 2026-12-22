@@ -28,6 +28,7 @@ import {
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 import { cn } from '../../lib/utils.js'
+import { onePerDay } from '../../lib/visibility-checks.js'
 import { citedRateBase } from '../../lib/visibility-trend-helpers.js'
 
 type History = NonNullable<CompetitorLandscapeResponse['trend']>
@@ -68,17 +69,6 @@ const LEGACY_VIEWS = [
   { value: 'chart', label: 'Line chart', icon: <ChartLine size={16} /> },
   { value: 'table', label: 'Check values', icon: <Table2 size={16} /> },
 ] as const
-
-function easternDayKey(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso.slice(0, 10)
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: EASTERN_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date)
-}
 
 function easternShortDay(iso: string, now: Date = new Date()): string {
   const date = new Date(iso)
@@ -151,29 +141,13 @@ interface MergedCheck {
 }
 
 function mergeDailyChecks(points: readonly TrendPoint[]): MergedCheck[] {
-  const groups: TrendPoint[][] = []
-  let currentKey = ''
-  for (const point of points) {
-    const key = easternDayKey(point.createdAt)
-    if (groups.length === 0 || key !== currentKey) {
-      groups.push([point])
-      currentKey = key
-    } else {
-      groups[groups.length - 1]!.push(point)
-    }
-  }
-  return groups.map((group) => {
-    const latest = group[group.length - 1]!
-    const extraChecks = group.slice(0, -1)
-    const comparableToPrevious = group.every(p => p.comparableToPrevious)
-    return {
-      point: latest,
-      time: Date.parse(latest.createdAt),
-      dayLabel: easternShortDay(latest.createdAt),
-      extraChecks,
-      comparableToPrevious,
-    }
-  })
+  return onePerDay(points).map(({ last, others }) => ({
+    point: last,
+    time: Date.parse(last.createdAt),
+    dayLabel: easternShortDay(last.createdAt),
+    extraChecks: others,
+    comparableToPrevious: last.comparableToPrevious && others.every(point => point.comparableToPrevious),
+  }))
 }
 
 /** Legacy two-series picker view kept for embed AI Visibility (`CompetitorLandscape`). */
