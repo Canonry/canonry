@@ -112,9 +112,13 @@ export function assertSearchSiteCanChange(
 /** The site each engine's connection on a domain has selected, if any. */
 export type SearchSiteLookup = (engine: Engine, canonicalDomain: string) => string | null | undefined
 
-/** A project that changes domain takes on that domain's connections, so the site its rows belong to changes too. */
+/**
+ * A project that changes domain takes on that domain's connections, so the site its rows
+ * belong to changes too. A preview only checks that they could move now: moving a large
+ * history can pause the server for a minute, even in a transaction that is rolled back.
+ */
 export function moveSearchHistoryToDomain(
-  tx: Transaction, projectId: string, previousDomain: string, nextDomain: string, siteOf: SearchSiteLookup | undefined, actor = 'api',
+  tx: Transaction, projectId: string, previousDomain: string, nextDomain: string, siteOf: SearchSiteLookup | undefined, mode: 'commit' | 'preview' = 'commit',
 ): void {
   if (!siteOf || previousDomain === nextDomain) return
   for (const engine of ['google', 'bing'] as const) {
@@ -122,7 +126,7 @@ export function moveSearchHistoryToDomain(
     const nextSite = siteOf(engine, nextDomain)
     if (isSameSearchSite(previousSite, nextSite)) continue
     refuseDuringSync(tx, engine, [projectId])
-    moveHistory(tx, engine, projectId, nextDomain, previousSite, nextSite, actor)
+    if (mode === 'commit') moveHistory(tx, engine, projectId, nextDomain, previousSite, nextSite, 'api')
   }
 }
 

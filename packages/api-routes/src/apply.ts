@@ -318,7 +318,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           configRevision: existing.configRevision + 1,
           updatedAt: now,
         }).where(eq(projects.id, existing.id)).run()
-        moveSearchHistoryToDomain(tx, existing.id, existing.canonicalDomain, domain, opts?.selectedSearchSite)
+        moveSearchHistoryToDomain(tx, existing.id, existing.canonicalDomain, domain, opts?.selectedSearchSite, mode)
 
         const diff = {
           ...(!equalIgnoringCase(existing.ownedUrlPrefixes, ownedUrlPrefixes)

@@ -295,9 +295,14 @@ describe('stored evidence after selecting a search property', () => {
         const busy = await move('away.test')
         expect(busy.statusCode, busy.body).toBe(409)
         expect(busy.json().error.code).toBe('OPERATION_IN_PROGRESS')
+        expect((await apply('/preview')('away.test')).json().error.code).toBe('OPERATION_IN_PROGRESS')
       }
       set({ status: RunStatuses.completed })
+      // A preview moves nothing, not even in the transaction it rolls back.
+      db.$client.exec("CREATE TEMP TRIGGER moved BEFORE DELETE ON gsc_daily_totals BEGIN SELECT RAISE(ABORT, 'the history moved'); END")
       expect((await apply('/preview')('away.test')).statusCode).toBe(200)
+      expect((await move('away.test')).statusCode).toBe(500)
+      db.$client.exec('DROP TRIGGER moved')
       expect(stored()).toEqual(everyone)
 
       expect((await move('away.test')).statusCode).toBe(200)
