@@ -111,8 +111,8 @@ export function adsConnection(ctx: DoctorContext, project: ProjectInfo): Connect
 /**
  * Web analytics: any provider the project connected, for the whole project or
  * for one Property of an Advanced portfolio. A config file the server can no
- * longer read does not disconnect it: that answer would close an open finding
- * with a "fixed" message.
+ * longer read does not disconnect it: that answer would end an open finding,
+ * and the alert would say that every check passes again.
  */
 export function webAnalyticsConnection(ctx: DoctorContext, project: ProjectInfo): Connection {
   if (!ctx.webAnalyticsCredentialStore) return { state: 'store-unavailable' }
