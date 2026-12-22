@@ -3,9 +3,10 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
 
 const version = '4.11.0'
@@ -34,6 +35,22 @@ function unpack(zip, folder) {
   }
 }
 
+// One copy per user, shared by every worktree. Tests replace HOME, so homedir() would install it again.
+// A container or sandbox can lack an account or a writable home: there, this checkout keeps its own copy.
+export function cacheFor(installed, env = process.env, home = () => userInfo().homedir) {
+  try {
+    const cache = join(env.XDG_CACHE_HOME || env.LOCALAPPDATA
+      || join(home(), process.platform === 'win32' ? 'AppData/Local' : '.cache'), 'canonry')
+    if (!existsSync(join(cache, installed))) {
+      mkdirSync(cache, { recursive: true })
+      rmdirSync(mkdtempSync(join(cache, 'dafny-install-'))) // Only a real write shows that it takes one.
+    }
+    return cache
+  } catch {
+    return fileURLToPath(new URL('../../node_modules/.cache', import.meta.url))
+  }
+}
+
 export function dafny() {
   if (process.env.DAFNY_PATH) {
     const binary = resolve(process.env.DAFNY_PATH)
@@ -45,12 +62,11 @@ export function dafny() {
   const release = releases[platform]
   assert.ok(release, 'Set DAFNY_PATH to the Dafny ' + version + ' executable on ' + platform)
   const [target, digest] = release
-  // One copy per user, shared by every worktree. Tests replace HOME, so homedir() would install it again.
-  const cache = join(process.env.XDG_CACHE_HOME || process.env.LOCALAPPDATA
-    || join(userInfo().homedir, process.platform === 'win32' ? 'AppData/Local' : '.cache'), 'canonry')
   const name = 'dafny-' + version + '-' + target
+  const installed = join(name, process.platform === 'win32' ? 'dafny.exe' : 'dafny')
+  const cache = cacheFor(installed)
   const directory = join(cache, name)
-  const binary = join(directory, process.platform === 'win32' ? 'dafny.exe' : 'dafny')
+  const binary = join(cache, installed)
   if (existsSync(binary)) return binary
 
   mkdirSync(cache, { recursive: true })
@@ -58,7 +74,7 @@ export function dafny() {
   try {
     const zip = join(staging, name + '.zip')
     const url = 'https://github.com/dafny-lang/dafny/releases/download/v' + version + '/' + name + '.zip'
-    console.log('[prove] Installing ' + name)
+    console.log('[prove] Installing ' + name + ' in ' + cache)
     execFileSync('curl', ['--proto', '=https', '-fsSL', '--retry', '2', '--max-time', '120', '-o', zip, url])
     const archive = readFileSync(zip)
     assert.equal(createHash('sha256').update(archive).digest('hex'), digest, 'Dafny archive checksum mismatch')

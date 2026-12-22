@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
-import { dafny } from '../scripts/proofs/dafny.mjs'
+import { cacheFor } from '../scripts/proofs/dafny.mjs'
 import { parseSignature, translate } from '../scripts/proofs/translate.mjs'
 import { countProblem, verify } from '../scripts/proofs/verify.mjs'
 
@@ -27,10 +27,25 @@ export function listed(m: string): boolean { return ['a', 'b'].includes(m) }
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
 
-it('finds Dafny where every worktree does, not in this checkout or the throwaway home of a test', () => {
-  const binary = dafny()
-  for (const folder of [resolve(import.meta.dirname, '..'), homedir()]) expect(binary.startsWith(folder), binary).toBe(false)
-}, 180_000)
+it('shares one Dafny per user, and keeps it in this checkout only where that user has no usable home', () => {
+  const checkout = resolve(import.meta.dirname, '../node_modules/.cache')
+  const shared = join(dir, 'home', process.platform === 'win32' ? 'AppData/Local' : '.cache', 'canonry')
+  const at = (home: string, env = {}) => cacheFor('dafny/dafny', env, () => join(dir, home))
+  expect(cacheFor('dafny/dafny', {}).startsWith(homedir())).toBe(false) // A test's HOME is a throwaway folder.
+  expect(at('home')).toBe(shared)
+  expect(at('rules.ts')).toBe(checkout) // A file, so no folder fits in it.
+  expect(at('home', { XDG_CACHE_HOME: join(dir, 'xdg') })).toBe(join(dir, 'xdg/canonry'))
+  expect(cacheFor('dafny/dafny', {}, () => { throw new Error('no account') })).toBe(checkout)
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) { // Those two write to read-only folders.
+    chmodSync(shared, 0o555)
+    expect(at('home')).toBe(checkout)
+    chmodSync(shared, 0o755)
+    mkdirSync(join(shared, 'dafny/dafny'), { recursive: true })
+    chmodSync(shared, 0o555)
+    expect(at('home')).toBe(shared) // Installed already, so nothing to write.
+    chmodSync(shared, 0o755)
+  }
+})
 
 const entry = (signature: string, ensures: string[], options = {}) => ({ file, ...parseSignature(signature), ensures, ...options })
 const contract = ['(outcome === "up") === (gained > lost)', '(outcome === "down") === (lost > gained)', '(outcome === "flat") === (gained === lost)']
