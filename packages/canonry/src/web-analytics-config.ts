@@ -121,6 +121,15 @@ export function createWebAnalyticsCredentialStore(
       }
       return listWebAnalyticsConnections(disk, projectId).filter(matches)
     },
+    hasConnection: (projectId: string): boolean => {
+      if (listWebAnalyticsConnections(config, projectId).length > 0) return true
+      try {
+        return listWebAnalyticsConnections(current(), projectId).length > 0
+      } catch {
+        // The file cannot be read, and the server knew of no connection before that.
+        return false
+      }
+    },
     sourceCandidates: (projectId: string) => {
       const disk = current()
       const prior = listWebAnalyticsConnections(config, projectId).filter(entry => changed(disk, entry))

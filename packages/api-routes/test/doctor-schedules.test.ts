@@ -59,14 +59,10 @@ const getGoogleMarketingDoctorInput: GoogleMarketingDoctorInputResolver = ({ pro
   }
 }
 const webAnalyticsCredentialStore: WebAnalyticsCredentialStore = {
-  get: () => undefined,
-  list: (projectId) => {
-    if (!ready) throw new Error('config.yaml changed while the server was running')
-    // Connected for one Property of an Advanced portfolio, not for the whole project.
-    return projectId === 'example' && connected.has('web-analytics')
-      ? [{ projectId, projectName: 'example', provider: 'amplitude', targetKey: 'downtown', credentials: {}, settings: {}, connectedAt: STORED_AT, updatedAt: STORED_AT }]
-      : []
-  },
+  // As the server's store answers once config.yaml is edited under it: only what it already knew is left.
+  get: () => { throw new Error('The web analytics connection changed.') },
+  list: () => { throw new Error('The web analytics connection changed.') },
+  hasConnection: projectId => projectId === 'example' && connected.has('web-analytics') && ready,
   upsert: () => undefined,
   delete: () => false,
 }

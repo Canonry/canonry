@@ -108,15 +108,15 @@ export function adsConnection(ctx: DoctorContext, project: ProjectInfo): Connect
   return account && ctx.adsCredentialStore.getConnection(project.name)?.apiKey ? CONNECTED : { state: 'not-connected' }
 }
 
-/** Web analytics: any provider the project connected, for the whole project or for one Property of an Advanced portfolio. */
+/**
+ * Web analytics: any provider the project connected, for the whole project or
+ * for one Property of an Advanced portfolio. A config file the server can no
+ * longer read does not disconnect it: that answer would close an open finding
+ * with a "fixed" message.
+ */
 export function webAnalyticsConnection(ctx: DoctorContext, project: ProjectInfo): Connection {
   if (!ctx.webAnalyticsCredentialStore) return { state: 'store-unavailable' }
-  try {
-    return ctx.webAnalyticsCredentialStore.list(project.id).length > 0 ? CONNECTED : { state: 'not-connected' }
-  } catch {
-    // The store refuses to answer while config.yaml cannot be read or was edited under the running server.
-    return { state: 'store-unavailable' }
-  }
+  return ctx.webAnalyticsCredentialStore.hasConnection(project.id) ? CONNECTED : { state: 'not-connected' }
 }
 
 /** Bing needs a selected site before a sync has anything to read. */
