@@ -107,6 +107,9 @@ export const marketingRules = [
   provider('bing/src/types.ts', 'isBingServerFault(status, code)', [
     'outcome === (status >= 500 || code === 1 || code === 2)',
   ], ),
+  provider('bing/src/bing-client.ts', 'isTokenRefusal(status, code)', [
+    'outcome === (status === 401 || code === 18)',
+  ]),
   provider('commoncrawl/src/release-id.ts', 'releaseMonths(year, month)', [
     'outcome.first - month === 12 * year',
     'outcome.last + 1 === outcome.first + 3',

@@ -405,14 +405,21 @@ test('bounded slots stay occupied after a queued HTTP response until the worker 
   }
 })
 
-test.each(['free', 'manual job'] as const)('a shared Bing key admits its waiting sync first and leaves capacity for GA and another Bing account (%s)', async lane => {
+test.each([
+  { lane: 'free', shared: 'key' },
+  { lane: 'manual job', shared: 'sign-in account' },
+])('a shared Bing $shared admits its waiting sync first and leaves capacity for GA and another Bing account ($lane)', async ({ lane, shared }) => {
   const { db, scheduler, revision, config, schedule, wake } = setup()
   const inspect = SchedulableRunKinds['bing-inspect-sitemap']
   const sync = SchedulableRunKinds['bing-sync']
   const earlier = '2026-09-23T03:59:00.000Z'
-  const connections = ['alpha', 'beta', 'gamma', 'other'].map(name => ({
-    domain: name + '.test', apiKey: name === 'other' ? 'other-key' : 'shared-key', createdAt: now, updatedAt: now,
-  }))
+  const connections = ['alpha', 'beta', 'gamma', 'other'].map(name => {
+    const account = name === 'other' ? 'other-account' : 'shared-account'
+    return {
+      domain: name + '.test', createdAt: now, updatedAt: now,
+      ...(shared === 'key' ? { apiKey: account } : { oauth: { grantId: name, accountKey: account, accessToken: 'access-' + name, refreshToken: 'refresh-' + name, tokenExpiresAt: now } }),
+    }
+  })
   config.bing = { connections }
   for (const connection of connections) {
     const id = connection.domain
@@ -424,7 +431,7 @@ test.each(['free', 'manual job'] as const)('a shared Bing key admits its waiting
   db.insert(integrationSchedules).values({ ...schedule, id: 'sync', projectId: 'alpha.test', kind: sync }).run()
 
   const manual = Promise.withResolvers<void>()
-  const held = lane === 'manual job' ? runInBingLane('shared-key', 'inspect', () => manual.promise) : undefined
+  const held = lane === 'manual job' ? runInBingLane('shared-account', 'inspect', () => manual.promise) : undefined
   const worker = Promise.withResolvers<void>()
   const coverage = Promise.withResolvers<void>()
   const order: string[] = []
@@ -451,7 +458,7 @@ test.each(['free', 'manual job'] as const)('a shared Bing key admits its waiting
     scheduler.start()
     await new Promise(resolve => setImmediate(resolve))
     if (held) {
-      void runInBingLane('shared-key', 'inspect', async () => { order.push('manual inspection') })
+      void runInBingLane('shared-account', 'inspect', async () => { order.push('manual inspection') })
       expect(order).toEqual([])
       manual.resolve()
       await held

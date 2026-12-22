@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { and, desc, eq, getViewSelectedFields, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, type SQL } from 'drizzle-orm'
 import { conflict, describeError, isRefreshKind, isScheduleEnabled, refreshKinds, serializeRunError, RunStatuses, RunTriggers, SchedulableRunKinds, type RefreshKind, type RunKind, type SchedulableRunKind } from '@canonry/canonry-contracts'
 import { allSchedules, carryScheduledRefreshes, projects, runs, scheduledRefreshes as receipts, schedules, scheduleTableForKind, type DatabaseClient } from '@canonry/canonry-db'
+import { bingAccountFor } from './bing-config.js'
 import { deferUntilBingLaneIdle } from './bing-job-lane.js'
 import type { CanonryConfig } from './config.js'
 import { credentialGateKey } from './inspect-rate-gate.js'
@@ -325,8 +326,9 @@ export class RefreshQueue {
   private drain(): void {
     // Match runBingJob's first connection for the project's exact canonical domain.
     const keys = new Map<string, string>()
-    for (const { domain, apiKey } of this.config.bing?.connections ?? []) {
-      if (!keys.has(domain)) keys.set(domain, apiKey && credentialGateKey('bing', apiKey))
+    for (const { domain } of this.config.bing?.connections ?? []) {
+      const account = bingAccountFor(this.config, domain)
+      if (account) keys.set(domain, credentialGateKey('bing', account))
     }
     const waiting: string[] = []
     while (!this.stopped && this.active < 3) {

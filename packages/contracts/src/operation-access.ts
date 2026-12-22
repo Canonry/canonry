@@ -119,6 +119,7 @@ export const WRITE_OPERATIONS: ReadonlySet<string> = new Set([
   'GET /api/v1/google/callback',
   'GET /api/v1/projects/{name}/google/callback',
   'GET /api/v1/google-marketing/callback',
+  'GET /api/v1/bing/callback',
   'GET /api/v1/projects/{name}/bing/coverage',
 ])
 

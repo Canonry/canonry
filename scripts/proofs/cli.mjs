@@ -32,6 +32,9 @@ export const cliRules = [
     'outcome.recordAnswers === (trigger !== "probe" && kind === "answer-visibility" && (status === "completed" || status === "partial"))',
     'outcome.wakeSentiment === (outcome.recordAnswers && status === "completed")',
   ], { output: 'RunCompletionPolicy', strings: ['RunKind'] }),
+  // After either end no later call of the run can work, so it makes none.
+  rule('bing-sync', 'syncIsOver(stopped, signInUnusable)', ['outcome === (stopped || signInUnusable)']),
+  rule('bing-inspect-sitemap', 'inspectionIsOver(throttled, signInUnusable)', ['outcome === (throttled || signInUnusable)']),
   rule('provider-batch-poller', 'nextBatchPollDelay(previousDelay, previousStatus, status)', [
     'outcome <= 600000',
     progress + ' ? outcome === 30000 : true',

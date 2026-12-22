@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, projects } from '@canonry/canonry-db'
 
+import { bingRedirectUri } from '../src/bing-config.js'
 import { createServer, resolveGooglePublicUrl } from '../src/server.js'
 
 describe('resolveGooglePublicUrl', () => {
@@ -47,7 +48,24 @@ describe('resolveGooglePublicUrl', () => {
     expect(resolveGooglePublicUrl({ apiUrl: 'http://localhost:0' })).toBeUndefined()
   })
 
-  it('hands the inferred localhost publicUrl to the Google connect route', async () => {
+  it('gives Bing a name for this machine that is not a loopback address, and any other address as it is', () => {
+    for (const [publicUrl, redirectUri] of [
+      ['http://localhost:4100', 'http://canonry.localhost:4100/api/v1/bing/callback'],
+      ['http://127.0.0.1:4100/canonry/', 'http://canonry.localhost:4100/canonry/api/v1/bing/callback'],
+      ['http://[::1]:4100', 'http://canonry.localhost:4100/api/v1/bing/callback'],
+      ['https://canonry.example.com/app', 'https://canonry.example.com/app/api/v1/bing/callback'],
+      // Nobody could come back to these.
+      [undefined, undefined],
+      ['canonry.example.com', undefined],
+      ['ftp://canonry.example.com', undefined],
+      ['https://user:secret@canonry.example.com', undefined],
+      ['https://canonry.example.com/?team=a', undefined],
+    ]) {
+      expect(bingRedirectUri(publicUrl), publicUrl).toBe(redirectUri)
+    }
+  })
+
+  it('hands the inferred localhost publicUrl to the Google and Bing connect routes', async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-google-public-url-'))
     const dbPath = path.join(tmpDir, 'test.db')
     const db = createTestDatabase(dbPath)
@@ -86,6 +104,7 @@ describe('resolveGooglePublicUrl', () => {
           clientSecret: 'test-client-secret',
           connections: [],
         },
+        bing: { clientId: 'bing-client-id', clientSecret: 'bing-client-secret' },
       },
       db,
       logger: false,
@@ -103,6 +122,14 @@ describe('resolveGooglePublicUrl', () => {
       const body = res.json() as { authUrl: string; redirectUri: string }
       expect(body.redirectUri).toBe('http://localhost:5555/api/v1/google/callback')
       expect(body.authUrl).toContain(encodeURIComponent('http://localhost:5555/api/v1/google/callback'))
+
+      const bing = await app.inject({
+        method: 'POST',
+        url: '/api/v1/projects/testproj/bing/oauth/connect',
+        headers: { authorization: `Bearer ${apiKey}` },
+      })
+      expect(bing.statusCode).toBe(200)
+      expect(bing.json<{ redirectUri: string }>().redirectUri).toBe('http://canonry.localhost:5555/api/v1/bing/callback')
     } finally {
       await app.close()
       db.$client.close()

@@ -24,6 +24,10 @@ let app: FastifyInstance
 let connected: Set<'gsc' | 'ga4' | 'bing'>
 /** What Google Ads and Tag Manager last stored for it. */
 let marketing: GoogleMarketingDoctorInput
+/** Bing connects with an API key or with a sign-in. */
+const bingKey = { apiKey: 'test-bing-key' }
+const bingSignIn = { oauth: { grantId: 'grant', accountKey: 'account', accessToken: 'access', refreshToken: 'refresh', tokenExpiresAt: STORED_AT } }
+let bingAccess: typeof bingKey | typeof bingSignIn
 
 const googleConnectionStore: GoogleConnectionStore = {
   listConnections: () => [],
@@ -36,7 +40,7 @@ const googleConnectionStore: GoogleConnectionStore = {
 }
 const bingConnectionStore: BingConnectionStore = {
   getConnection: domain => (domain === 'example.test' && connected.has('bing')
-    ? { domain, apiKey: 'test-bing-key', siteUrl: 'https://example.test/', createdAt: STORED_AT, updatedAt: STORED_AT }
+    ? { domain, ...bingAccess, siteUrl: 'https://example.test/', createdAt: STORED_AT, updatedAt: STORED_AT }
     : undefined),
   upsertConnection: connection => connection,
   updateConnection: () => undefined,
@@ -63,6 +67,7 @@ beforeEach(async () => {
   }
   connected = new Set()
   marketing = { googleAds: null, gtm: null }
+  bingAccess = bingKey
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore, bingConnectionStore, cloudflareTrafficCredentialStore, getGoogleMarketingDoctorInput: () => marketing })
   await app.ready()
@@ -439,7 +444,7 @@ it('warns about each connected integration only the combined refresh keeps curre
   // A job with its own schedule leaves the combined refresh. Bing has two jobs, and this gives one of them a schedule.
   connected.add('ga4').add('bing')
   for (const kind of ['ga-sync', 'bing-sync']) await putSchedule({ kind, preset: 'daily' })
-  expect(await refresh()).toMatchObject({
+  for (bingAccess of [bingKey, bingSignIn]) expect(await refresh()).toMatchObject({
     code: 'data-refresh.schedule.missing',
     alert: { line: 'No schedule refreshes Search Console and Bing index coverage, so their data stops at the last sync.' },
     details: { connected: ['gsc', 'ga4', 'bing'], jobs: ['gsc-sync', 'bing-inspect-sitemap'] },

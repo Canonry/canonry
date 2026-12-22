@@ -417,6 +417,7 @@ const CLI_ACCESS_BY_ID: Readonly<Record<string, OperationAccess>> = Object.freez
   'seo.trends': 'stored',
   'serve': 'write',
   'settings': 'stored',
+  'settings.bing': 'write',
   'settings.google': 'write',
   'settings.provider': 'write',
   'settings.provider.test': 'live',
