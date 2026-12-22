@@ -38,8 +38,12 @@ vi.mock('recharts', async () => {
   }
 })
 
+vi.mock('../src/hooks/use-drawer.js', () => ({ useDrawer: () => ({ openEvidence: vi.fn() }) }))
+
 import { CITATION_NOT_MEASURED_TREND_COPY, VisibilityTrendSection } from '../src/components/project/VisibilityTrendSection.js'
+import { EvidenceTable } from '../src/components/project/EvidenceTable.js'
 import { PageHeadTarget } from '../src/components/project/page-head.js'
+import { useProjectDashboard } from '../src/queries/use-project-dashboard.js'
 import { mockFetch, jsonResponse } from './mock-fetch.js'
 import { cancelledSweepBetweenMetrics, removedAndReAddedMetrics, roundTripInsidePointMetrics } from './basket-scenarios-fixture.js'
 
@@ -610,55 +614,154 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   expect(screen.queryByText(/^(No checks in this period|The trend starts with the next check)$/)).toBeNull()
 })
 
-test('the change compares with the check before the one shown, not a query run by hand since then or a newer check', async () => {
-  const checks = {
-    'run-0': '2026-03-27T14:00:00.000Z', 'run-1': '2026-04-03T14:00:00.000Z',
-    'by-hand': '2026-04-08T20:00:00.000Z', 'run-2': '2026-04-11T14:00:00.000Z',
-  }
-  const point = (runId: keyof typeof checks, mentionNum: number) => ({ runId, createdAt: checks[runId], mentionNum, mentionDenom: 4, citedNum: 1, citedDenom: 4, continuityState: 'comparable' as const })
-  const answers = (query: string, history: Array<[keyof typeof checks, boolean]>): CitationInsightVm => ({
-    id: query, query, queryClass: 'non-brand', provider: 'gemini', model: 'gemini-test', location: null,
-    sourceSnapshotId: `${query}-latest`, sourceRunId: 'run-2', answerMentioned: history.at(-1)![1], citationState: 'cited',
-    changeLabel: '', answerSnippet: '', citedDomains: [], evidenceUrls: [], competitorDomains: [], relatedTechnicalSignals: [], groundingSources: [], summary: '',
-    runHistory: history.map(([runId, answerMentioned]) => ({ runId, createdAt: checks[runId], citationState: 'cited', answerMentioned })),
-  })
-  onTestFinished(mockFetch((url) => {
-    const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
-    if (path.endsWith('/projects/test-project/visibility-report')) {
-      const older = url.includes('to=2026-04-05')
-      return jsonResponse(makeV8Report({ trend: [point('run-0', 1), point('run-1', 3), ...(older ? [] : [point('run-2', 2)])] }))
-    }
-    if (path.endsWith('/projects/test-project/analytics/competitors')) return jsonResponse(emptyLandscape())
-    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
-    throw new Error(`Unexpected fetch: ${url}`)
-  }))
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <WithPageHead>
-        <VisibilityTrendSection projectName="test-project" evidence={[
-          answers('metal roofs', [['run-0', false], ['run-1', true], ['run-2', true]]),
-          answers('roof repair', [['run-0', false], ['run-1', false], ['run-2', true]]),
-          answers('slate roofs', [['run-0', true], ['run-1', true], ['run-2', false]]),
-          answers('flat roofs', [['by-hand', true], ['run-2', false]]),
-        ]} />
-      </WithPageHead>
-    </QueryClientProvider>,
-  )
-  const mentioned = await screen.findByRole('button', { name: /^Mentioned/ })
-  expect(await screen.findByText(/^Change since Apr 3(, 2026)?, on the 3 queries asked both times$/)).toBeTruthy()
-  expect(mentioned.textContent).toContain('No change')
-  expect(screen.getByRole('button', { name: '2 queries lost' })).toBeTruthy()
+type Engine = 'gemini' | 'openai'
+interface SavedRun {
+  id: string
+  at: string
+  status?: 'completed' | 'partial' | 'cancelled'
+  /** The queries this run was asked to answer. Left out, it checked the whole project. */
+  only?: string[]
+  /** Each query's answers: whether each engine named the brand. An engine that failed has none. */
+  answers: Record<string, Partial<Record<Engine, boolean>>>
+}
 
-  // The saved answers are the newest check's. Dates that end before it read the change from their own checks.
-  fireEvent.click(screen.getByRole('button', { name: 'Last 90 days' }))
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Other dates' }))
-  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-20' } })
-  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-04-05' } })
-  expect(await screen.findByText(/^Change since Mar 27(, 2026)?$/)).toBeTruthy()
-  expect(screen.getByTestId('page-subtitle').textContent).toMatch(/Latest check Apr 3/)
-  expect(screen.getByRole('button', { name: /^Mentioned/ }).textContent).toContain('50.0 pts')
-  expect(screen.queryByRole('button', { name: /quer(y|ies) lost|gained/ })).toBeNull()
+/** Answers every read AI Visibility makes from one table of saved runs, as the server derives them. */
+function serveRuns(runs: SavedRun[], tracked: string[]) {
+  const createdAt = (id: string) => runs.find(run => run.id === id)!.at
+  const run = ({ id, at, status = 'completed', only }: SavedRun) => ({
+    id, projectId: 'p1', kind: 'answer-visibility', status, trigger: 'manual', location: null, error: null,
+    createdAt: at, startedAt: at, finishedAt: at, queries: only ?? null, measurementScope: null,
+  })
+  const answers = (saved: SavedRun) => Object.entries(saved.answers).flatMap(([query, engines]) =>
+    Object.entries(engines).map(([provider, answerMentioned]) => ({
+      id: `${saved.id}-${query}-${provider}`, runId: saved.id, queryId: query, query, provider, model: `${provider}-test`, servedModel: null,
+      location: null, answerMentioned, mentionState: answerMentioned ? 'mentioned' : 'not-mentioned', citationState: 'not-cited',
+      answerText: `About ${query}`, citedDomains: [], competitorOverlap: [], recommendedCompetitors: [], groundingSources: [], searchQueries: [], createdAt: saved.at,
+    })))
+  const history = (saved: SavedRun[], query: string, provider?: string) => saved.flatMap(answers)
+    .filter(answer => answer.query === query && (!provider || answer.provider === provider))
+    .map(({ runId, answerMentioned, mentionState, citationState, location }) => ({
+      runId, createdAt: createdAt(runId), answerMentioned, mentionState, citationState, location, transition: 'not-cited', mentionTransition: mentionState,
+    }))
+  return mockFetch((url) => {
+    const { pathname, searchParams } = new URL(url, 'http://localhost')
+    const path = pathname.replace(/^\/api\/v1/, '')
+    if (path === '/projects/test-project') return jsonResponse({ id: 'p1', name: 'test-project', displayName: 'Northstar', canonicalDomain: 'test.example', country: 'US', language: 'en', tags: [], labels: {}, providers: ['gemini', 'openai'], locations: [] })
+    if (path === '/projects/test-project/runs') return jsonResponse(runs.map(run))
+    if (path === '/projects/test-project/queries') return jsonResponse(tracked.map(query => ({ id: query, query, createdAt: '2026-01-01T00:00:00.000Z' })))
+    if (path === '/projects/test-project/timeline') {
+      const window = runs.slice(-Number(searchParams.get('limit')))
+      return jsonResponse(tracked.map(query => ({
+        query, runs: history(window, query), modelRuns: {},
+        providerRuns: Object.fromEntries((['gemini', 'openai'] as const).map(engine => [engine, history(window, query, engine)]).filter(([, rows]) => rows!.length > 0)),
+      })))
+    }
+    if (path.startsWith('/runs/')) {
+      const saved = runs.find(({ id }) => path === `/runs/${id}`)!
+      return jsonResponse({ ...run(saved), snapshots: answers(saved) })
+    }
+    if (path === '/projects/test-project/visibility-report') {
+      const [from, to, engine] = ['from', 'to', 'provider'].map(name => searchParams.get(name))
+      const checks = runs.filter(({ at, status, only }) => !only && status !== 'cancelled' && (!from || at >= from) && (!to || at <= to))
+      return jsonResponse(makeV8Report({
+        providers: ['gemini', 'openai'],
+        trend: checks.map((saved) => {
+          const counted = answers(saved).filter(answer => !engine || answer.provider === engine)
+          return { runId: saved.id, createdAt: saved.at, mentionNum: counted.filter(answer => answer.answerMentioned).length, mentionDenom: counted.length, citedNum: 0, citedDenom: counted.length, continuityState: 'comparable' as const }
+        }),
+      }))
+    }
+    if (path === '/projects/test-project/analytics/competitors') return jsonResponse(emptyLandscape())
+    if (path === '/projects/test-project/notes') return jsonResponse({ notes: [] })
+    throw new Error(`Unexpected fetch: ${url}`)
+  })
+}
+
+/** The page's trend above its Queries list, on the same saved answers. */
+function AiVisibility() {
+  const [provider, setProvider] = React.useState('')
+  const { commandCenter } = useProjectDashboard('test-project', { evidence: true })
+  return (
+    <WithPageHead>
+      <VisibilityTrendSection projectName="test-project" provider={provider} onProviderChange={setProvider} />
+      <EvidenceTable evidence={commandCenter?.visibilityEvidence ?? []} providerSelection={provider} onProviderSelectionChange={setProvider} />
+    </WithPageHead>
+  )
+}
+
+test('the change compares each answer with the check before, whatever else has asked it since', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-14T14:00:00.000Z') })
+  onTestFinished(() => { vi.useRealTimers() })
+  Element.prototype.scrollIntoView = vi.fn()
+  const open = (runs: SavedRun[], tracked: string[]) => {
+    cleanup()
+    onTestFinished(serveRuns(runs, tracked))
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AiVisibility /></QueryClientProvider>)
+  }
+  const pick = (from: string, to: string) => {
+    fireEvent.click(screen.getByRole('button', { name: from }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: to }))
+  }
+  const endOn = (to: string) => {
+    pick('Last 90 days', 'Other dates')
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-15' } })
+    fireEvent.change(screen.getByLabelText('To'), { target: { value: to } })
+  }
+  const change = async (line: string, mentioned: string) => {
+    expect(await screen.findByText(line)).toBeTruthy()
+    expect(screen.getByRole('button', { name: `Mentioned ${mentioned}` })).toBeTruthy()
+  }
+
+  open([
+    { id: 'mar-27', at: '2026-03-27T14:00:00.000Z', answers: { 'metal roofs': { gemini: false, openai: true }, 'roof repair': { gemini: false, openai: true }, 'slate roofs': { gemini: true, openai: false }, 'flat roofs': { gemini: true, openai: false } } },
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false }, 'slate roofs': { gemini: true }, 'flat roofs': { gemini: true } } },
+    { id: 'by-hand', at: '2026-04-08T20:00:00.000Z', only: ['flat roofs'], answers: { 'flat roofs': { gemini: false, openai: true } } },
+    { id: 'stopped', at: '2026-04-09T20:00:00.000Z', status: 'cancelled', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: true }, 'slate roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: true }, 'slate roofs': { gemini: false, openai: true }, 'flat roofs': { gemini: false, openai: false } } },
+    { id: 'by-hand-since', at: '2026-04-13T20:00:00.000Z', only: ['metal roofs', 'green roofs'], answers: { 'metal roofs': { gemini: false }, 'green roofs': { gemini: true } } },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs', 'green roofs'])
+  // Gemini named the brand in 3 of 4, then 2 of 4. OpenAI failed on Apr 3, so nothing says how it changed since.
+  await change('Change since Apr 3, without OpenAI', '62.5% 5 of 8 answers, down 25.0 pts since Apr 3')
+  // The links count the queries their tabs list. The query asked only by hand is on the list and in no change.
+  fireEvent.click(screen.getByRole('button', { name: '2 queries lost' }))
+  expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Lost2')
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All5', 'Lost2', 'Gained1', 'Not mentioned1', 'Not cited5'])
+  // OpenAI's own change reaches back to the last check it answered.
+  pick('All engines', 'OpenAI')
+  await change('Change since Mar 27', '75.0% 3 of 4 answers, up 25.0 pts since Mar 27')
+  pick('OpenAI', 'All engines')
+  endOn('2026-04-05')
+  await change('Change since Mar 27, without OpenAI', '75.0% 3 of 4 answers, up 25.0 pts since Mar 27')
+  expect(screen.queryByRole('button', { name: /lost|gained/ })).toBeNull()
+
+  // Two queries were removed since Apr 3. The ones left went up, but that check as a whole went down.
+  open([
+    { id: 'mar-20', at: '2026-03-20T14:00:00.000Z', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: false }, 'tile roofs': { gemini: true }, 'flat roofs': { gemini: true } } },
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false }, 'tile roofs': { gemini: false }, 'flat roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true } } },
+  ], ['metal roofs', 'roof repair'])
+  await change('Change since Apr 3', '100% 2 of 2 answers, up 50.0 pts since Apr 3')
+  endOn('2026-04-05')
+  await change('Change since Mar 20', '25.0% 1 of 4 answers, down 25.0 pts since Mar 20')
+
+  // A second check on Apr 11 stands for the first. OpenAI only answered that one.
+  open([
+    { id: 'mar-27', at: '2026-03-27T14:00:00.000Z', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: true } } },
+    { id: 'apr-11-again', at: '2026-04-11T18:00:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false } } },
+  ], ['metal roofs', 'roof repair'])
+  await change('Change since Mar 27', '50.0% 1 of 2 answers, up 50.0 pts since Mar 27')
+  pick('All engines', 'OpenAI')
+  await change('No answers in the latest check', 'Not measured 0 of 0 answers')
+
+  // OpenAI is new here, not the query.
+  open([
+    { id: 'mar-27', at: '2026-03-27T14:00:00.000Z', answers: { 'metal roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true } } },
+  ], ['metal roofs'])
+  await change('Change since Mar 27, without OpenAI', '100% 2 of 2 answers, up 100.0 pts since Mar 27')
+  pick('All engines', 'OpenAI')
+  await change('No earlier answers to compare with', '100% 1 of 1 answers')
 })
 
 test('reads the head and legend from the API rates, so a rate near either end never prints as 0% or 100%', async () => {

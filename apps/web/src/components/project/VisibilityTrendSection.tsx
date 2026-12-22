@@ -25,7 +25,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { keepPreviousData, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { buildModelChangeNotice, formatModelName, openRouterRouteModel, formatPercent, formatPointDelta, normalizeQueryText, parseVisibilityReportScopeErrorDetails, VisibilityReportComparisonUnavailableReasons, VisibilityReportRateChangeUnavailableReasons, VisibilityReportScopeErrorReasons } from '@canonry/canonry-contracts'
-import type { BasketChangeEvent, BrandMetricsDto, MetricsWindow, ModelEvidenceState, PointDeltaDirection, QueryClass, QueryClassFilter } from '@canonry/canonry-contracts'
+import type { BasketChangeEvent, BrandMetricsDto, CompetitorLandscapeResponse, MetricsWindow, ModelEvidenceState, PointDeltaDirection, QueryClass, QueryClassFilter } from '@canonry/canonry-contracts'
 import type { VisibilityReportComparison, VisibilityReportQueryRow, VisibilityReportResponse, VisibilityReportRate, VisibilityReportPopulation, VisibilityReportSummary, VisibilityReportTrendPoint } from '@canonry/canonry-contracts'
 import type { GetApiV1ProjectsByNameVisibilityReportData } from '@canonry/canonry-api-client'
 import {
@@ -40,6 +40,7 @@ import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
+import { isSameCheck } from '../../lib/visibility-checks.js'
 import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
 import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
@@ -1814,6 +1815,21 @@ function v8ContinuityShortReason(state: VisibilityReportTrendPoint['continuity']
   }
 }
 
+type ShareTrendPoint = NonNullable<CompetitorLandscapeResponse['trend']>['points'][number]
+
+/** Competitor results at each check the chart shows. A check is comparable only when every run it stands for is. */
+function shareAtEachCheck(points: readonly ShareTrendPoint[]): ShareTrendPoint[] {
+  let comparableToPrevious = true
+  return points.flatMap((point, index) => {
+    comparableToPrevious &&= point.comparableToPrevious
+    const next = points[index + 1]
+    if (next && isSameCheck(point.createdAt, next.createdAt)) return []
+    const check = { ...point, comparableToPrevious }
+    comparableToPrevious = true
+    return [check]
+  })
+}
+
 /** Merge checks less than 24 hours apart into one plotted point while preserving setup-change markers. */
 function collapseChecksByDay(points: readonly VisibilityReportTrendPoint[]): V8CollapsedCheck[] {
   const sorted = [...points]
@@ -1826,7 +1842,7 @@ function collapseChecksByDay(points: readonly VisibilityReportTrendPoint[]): V8C
     const dayYmd = v8EasternDayYmd(point.createdAt)
     const reason = v8ContinuityShortReason(point.continuity.state)
     const last = result.at(-1)
-    if (last && (time - last.time < 86_400_000 || last.dayYmd === dayYmd)) {
+    if (last && isSameCheck(last.createdAt, point.createdAt)) {
       result[result.length - 1] = {
         runId: point.runId,
         createdAt: point.createdAt,
@@ -2438,35 +2454,36 @@ function V8AiVisibilitySection({
   // Check if Advanced Properties named (propertyReach) applies
   const showPropertyReach = mode === 'advanced' && activeScope !== 'property' && Boolean(population?.summary.propertyReach)
 
-  // Compute matched-answer change from dashboard evidence on Simple (AV-03 / AV-04)
-  // The saved answers are the newest check's, so they say nothing about the change up to an older one.
-  const newestRunId = collapsedChecks.at(-1)?.runId
+  // Compute matched-answer change from dashboard evidence on Simple (AV-03 / AV-04), up to the newest
+  // check on the chart. A chosen period can end at an older one, whose answers are saved only for the
+  // queries still tracked: unless that is all of them, the chart's own rates give the change.
+  const latestCheckPoint = collapsedChecks.at(-1)
+  const prevCheckPoint = collapsedChecks.at(-2)
+  const showsNewestAnswers = evidenceRows.some(row => row.sourceRunId === latestCheckPoint?.runId)
   const evidenceTally = useMemo(() => {
-    if (mode !== 'simple' || evidenceRows.length === 0) return null
-    if (customRange && !evidenceRows.some(row => row.sourceRunId === newestRunId)) return null
-    return tallyEvidenceQueries(evidenceRows, {
+    if (mode !== 'simple' || !latestCheckPoint) return null
+    const tally = tallyEvidenceQueries(evidenceRows, {
       queryClass: activeClass,
       provider: activeProvider,
       location: activeLocation || undefined,
+      checkAt: latestCheckPoint.createdAt,
     })
-  }, [activeClass, activeLocation, activeProvider, customRange, evidenceRows, mode, newestRunId])
+    return showsNewestAnswers || (tally.matchedAnswers > 0 && tally.answers === latestCheckPoint.answerCount) ? tally : null
+  }, [activeClass, activeLocation, activeProvider, evidenceRows, mode, latestCheckPoint, showsNewestAnswers])
 
   // Landscape data & competitor lookup by Eastern day / runId
   const periodCompetitors = periodCompetitorsQuery.data
   const latestCompetitors = latestCompetitorsQuery.data
-  const competitorTrendPoints = periodCompetitors?.trend?.points ?? []
+  const competitorTrendPoints = useMemo(() => shareAtEachCheck(periodCompetitors?.trend?.points ?? []), [periodCompetitors])
   const failedCompetitorReads = canQueryCompetitors ? [periodCompetitorsQuery, latestCompetitorsQuery].filter(read => read.isError) : []
 
   // Newest check metrics
-  const latestCheckPoint = collapsedChecks.at(-1)
-  const prevCheckPoint = collapsedChecks.length >= 2 ? collapsedChecks[collapsedChecks.length - 2] : undefined
-
   const newestMentionCoverage = latestCheckPoint?.mentionCoverage ?? population?.summary.mentionCoverage
   const newestCitationCoverage = latestCheckPoint?.citationCoverage ?? population?.summary.citationCoverage
 
   // Newest check Share of voice (prefers matching landscape trend point for period's newest check, falls back to latest landscape read)
   const newestLandscapePoint = competitorTrendPoints.at(-1)
-  const prevLandscapePoint = competitorTrendPoints.length >= 2 ? competitorTrendPoints[competitorTrendPoints.length - 2] : undefined
+  const prevLandscapePoint = competitorTrendPoints.at(-2)
   const newestShareBrand = newestLandscapePoint?.brands[0]
   const prevShareBrand = prevLandscapePoint?.brands[0]
 
@@ -2512,7 +2529,7 @@ function V8AiVisibilitySection({
         },
       }
     }
-    if (latestCheckPoint.continuityState === 'definition-changed') {
+    if (evidenceTally || latestCheckPoint.continuityState === 'definition-changed') {
       return { change: undefined, meta: undefined }
     }
     const prevRate = prevCheckPoint.mentionCoverage
@@ -2546,7 +2563,7 @@ function V8AiVisibilitySection({
         },
       }
     }
-    if (latestCheckPoint.continuityState === 'definition-changed') {
+    if (evidenceTally || latestCheckPoint.continuityState === 'definition-changed') {
       return { change: undefined, meta: undefined }
     }
     const prevRate = prevCheckPoint.citationCoverage
@@ -2700,6 +2717,11 @@ function V8AiVisibilitySection({
     let primary: ReactNode
     if (!prevCheckPoint) {
       primary = isFirstCheck ? 'First check' : 'One check in this period'
+    } else if (latestCheckPoint.answerCount === 0) {
+      primary = 'No answers in the latest check'
+    } else if (evidenceTally?.matchedAnswers === 0 && collapsedChecks.slice(0, -1).every(check => check.answerCount === 0)) {
+      // An engine or place that only the newest check has answers from. The queries are not new.
+      primary = 'No earlier answers to compare with'
     } else if (evidenceTally && evidenceTally.matchedAnswers === 0) {
       const d1 = v8FormatEasternDay(prevCheckPoint.createdAt)
       const d2 = v8FormatEasternDay(latestCheckPoint.createdAt)
@@ -2718,19 +2740,24 @@ function V8AiVisibilitySection({
       )
     } else {
       const prevDay = v8FormatEasternDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)
-      const matchedSuffix = evidenceTally && evidenceTally.matchedQueries < evidenceTally.totalQueries
+      const matchedSuffix = evidenceTally
+        && (evidenceTally.matchedQueries < evidenceTally.answeredQueries || evidenceTally.answers < latestCheckPoint.answerCount)
         ? `, on the ${evidenceTally.matchedQueries} ${evidenceTally.matchedQueries === 1 ? 'query' : 'queries'} asked both times`
         : ''
+      const uncompared = evidenceTally?.uncomparedProviders ?? []
+      const withoutSuffix = uncompared.length === 0 ? ''
+        : `, without ${uncompared.length > 2 ? `${uncompared.length} AI engines` : uncompared.map(provider => providerDisplayName(provider)).join(' and ')}`
       const changedProviders = evidenceTally?.changedModelProviders ?? []
       const modelSuffix = changedProviders.length === 1
         ? `, with a new ${providerDisplayName(changedProviders[0]!)} model`
         : changedProviders.length > 1 || (!evidenceTally && latestCheckPoint.continuityState === 'model-changed')
           ? ', with new AI models'
           : ''
-      primary = `Change since ${prevDay}${matchedSuffix}${modelSuffix}`
+      primary = `Change since ${prevDay}${matchedSuffix}${withoutSuffix}${modelSuffix}`
     }
 
-    const showMoves = mode === 'simple'
+    // The links open the Queries list, which always shows the newest check.
+    const showMoves = showsNewestAnswers
       && evidenceTally?.hasComparableCheck
       && (evidenceTally.lostCount > 0 || evidenceTally.gainedCount > 0)
 
@@ -2764,7 +2791,7 @@ function V8AiVisibilitySection({
         ) : null}
       </>
     )
-  }, [evidenceTally, isFirstCheck, latestCheckPoint, mode, prevCheckPoint])
+  }, [collapsedChecks, evidenceTally, isFirstCheck, latestCheckPoint, prevCheckPoint, showsNewestAnswers])
 
   // Brands ranked items (newest check) + optional rival trend series lookup
   const rivalDomainList = useMemo(() => {
@@ -2962,17 +2989,7 @@ function V8AiVisibilitySection({
 
     let baseRows: Omit<V8ChartRow, 'notesForCheck'>[]
     if (chartMetric === 'mentionShare') {
-      const collapsedLandscape: typeof competitorTrendPoints = []
-      const sortedPts = [...competitorTrendPoints].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
-      for (const pt of sortedPts) {
-        const last = collapsedLandscape.at(-1)
-        if (last && Date.parse(pt.createdAt) - Date.parse(last.createdAt) < 86_400_000) {
-          collapsedLandscape[collapsedLandscape.length - 1] = pt
-        } else {
-          collapsedLandscape.push(pt)
-        }
-      }
-      baseRows = collapsedLandscape.map(pt => {
+      baseRows = competitorTrendPoints.map(pt => {
         const youBrand = pt.brands[0]
         const rivalBrand = rivalLower ? pt.brands.find(b => b.domain.toLowerCase() === rivalLower) : undefined
         return {

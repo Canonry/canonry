@@ -9,6 +9,7 @@ import type {
   ApiRun,
   ApiRunDetail,
   ApiSettings,
+  ApiSnapshot,
   ApiTimelineEntry,
   ApiTimelineRunEntry,
 } from './api.js'
@@ -31,6 +32,7 @@ import { mapInsightDtosToVms } from './mappers/insight-mapper.js'
 import { addEvidenceAnswer, consensusModel, type EvidenceSlot } from './lib/evidence-slot.js'
 import { mentionDisplayStatus, mentionDisplayTransition } from './lib/mention-display-status.js'
 import { formatSweepInstant } from './lib/format-helpers.js'
+import { visibilityChecks } from './lib/visibility-checks.js'
 
 function toProjectDto(p: ApiProject): ProjectDto {
   return {
@@ -181,6 +183,26 @@ function summaryFromRun(run: ApiRun): string {
 
 export type EvidenceScope = 'history' | 'latest'
 
+export interface EvidenceRuns {
+  /** The project's AI Visibility runs, which say which answers belong to a whole check. */
+  runs?: readonly ApiRun[]
+  /** Runs of chosen queries since the check in `latestRunDetails`, newest first. */
+  laterRunDetails?: readonly ApiRunDetail[]
+}
+
+/** The answers to queries the check never asked, such as one added since. A query it did ask keeps the check's answers. */
+function answersAskedSince(
+  check: readonly ApiSnapshot[],
+  laterRunDetails: readonly ApiRunDetail[],
+): ApiSnapshot[] {
+  const answered = new Set(check.map(snap => snap.query))
+  return laterRunDetails.flatMap(run => {
+    const answers = (run.snapshots ?? []).filter(snap => snap.query && !answered.has(snap.query))
+    for (const { query } of answers) answered.add(query)
+    return answers
+  })
+}
+
 export function buildEvidenceFromTimeline(
   projectName: string,
   timeline: ApiTimelineEntry[],
@@ -188,10 +210,13 @@ export function buildEvidenceFromTimeline(
   savedQueries: ApiQuery[],
   queryClassifier: QueryClassifier | null,
   scope: EvidenceScope = 'history',
+  { runs = [], laterRunDetails = [] }: EvidenceRuns = {},
 ): CitationInsightVm[] {
   const results: CitationInsightVm[] = []
   let idx = 0
   const seenQueries = new Set<string>()
+  const { checkIds } = visibilityChecks(runs)
+  const outsideCheckIds = new Set(runs.flatMap(run => checkIds.has(run.id) ? [] : [run.id]))
 
   if (latestRunDetails.length > 0) {
     // Multi-location runs fan out as one ApiRunDetail per location, all with the
@@ -199,7 +224,8 @@ export function buildEvidenceFromTimeline(
     // location's evidence row survives the aggregate instead of being clobbered.
     // Snapshots are optional on `RunDetailDto` (a queued/running run has none).
     // Default to [] when missing so the rest of the logic sees a homogeneous array.
-    const allSnapshots = latestRunDetails.flatMap(r => r.snapshots ?? [])
+    const checkSnapshots = latestRunDetails.flatMap(r => r.snapshots ?? [])
+    const allSnapshots = [...checkSnapshots, ...answersAskedSince(checkSnapshots, laterRunDetails)]
     const snapshotsByKey = new Map<string, EvidenceSlot>()
     const slotKey = (query: string, provider: string, location?: string | null) =>
       JSON.stringify([query, provider, location ?? null])
@@ -354,6 +380,7 @@ export function buildEvidenceFromTimeline(
               visibilityTransition: r.visibilityTransition,
               mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
               mentionTransition: r.mentionTransition,
+              ...(outsideCheckIds.has(r.runId) ? { outsideCheck: true } : {}),
               ...(r === point ? { ...assessment, mentionTransition: effectiveVisibilityTransition } : {}),
             }))
           // A completed sweep can fall outside the capped timeline. Its own
@@ -362,7 +389,7 @@ export function buildEvidenceFromTimeline(
             const { runId, createdAt } = slot.answer
             runHistory.push({
               runId, location, model: slot.historyModel, citationState: slot.citationState,
-              createdAt: latestRunDetails.find(run => run.id === runId)?.createdAt ?? createdAt,
+              createdAt: [...latestRunDetails, ...laterRunDetails].find(run => run.id === runId)?.createdAt ?? createdAt,
               ...assessment,
             })
           }
@@ -643,6 +670,8 @@ export interface ProjectData {
    * location for a multi-location sweep, or a single-element array for a
    * single-location / project-wide run. Empty when the project has never run. */
   latestRunDetails: ApiRunDetail[]
+  /** Runs of chosen queries since that group, for queries it never asked. */
+  laterRunDetails?: ApiRunDetail[]
   /** All runs in the previous fan-out group (same `createdAt`). Mirrors
    * `latestRunDetails` so snapshot-diff and other consumers see every
    * location, not just an arbitrary one. */

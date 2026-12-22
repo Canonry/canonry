@@ -4,7 +4,6 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, SlidersHorizontal } from
 import {
   CitationStates,
   ComputedTransitions,
-  formatIsoDateInTimeZone,
   formatModelName,
   hostOf,
   MentionStates,
@@ -275,6 +274,8 @@ function boolCitationFromState(state: string): boolean | null {
 }
 
 export interface AnswerPairEvaluation {
+  /** The answer belongs to the check shown, not to a run of its own or an engine's older answer. */
+  inCheck: boolean
   hasPrevious: boolean
   previousCreatedAt: string | null
   mentionCurrent: boolean | null
@@ -289,14 +290,42 @@ export interface AnswerPairEvaluation {
   modelChanged: boolean
 }
 
+/** This answer in the check that started at `checkAt`. A run that is no check of the whole project never counts. */
+function pointInCheck(item: CitationInsightVm, checkAt: string | null): RunHistoryPoint | undefined {
+  return checkAt === null ? undefined : item.runHistory.find(point => !point.outsideCheck && point.createdAt === checkAt)
+}
+
+/** The answer on show: the row's own, or the one it gave in the check that started at `checkAt`. */
+function shownPoint(item: CitationInsightVm, checkAt?: string): RunHistoryPoint | undefined {
+  if (checkAt !== undefined) return pointInCheck(item, checkAt)
+  if (historicalOnly(item)) return undefined
+  return item.sourceRunId ? item.runHistory.find(point => point.runId === item.sourceRunId) : item.runHistory.at(-1)
+}
+
+/** When the check before the one on show started: the newest earlier one that asked any of these answers. */
+function checkBefore(items: readonly CitationInsightVm[], checkAt?: string): string | null {
+  let newest: string | null = null
+  for (const item of items) {
+    const shown = shownPoint(item, checkAt)
+    if (!shown || shown.outsideCheck) continue
+    for (const { createdAt, outsideCheck } of item.runHistory) {
+      if (!outsideCheck && createdAt < shown.createdAt && (newest === null || createdAt > newest)) newest = createdAt
+    }
+  }
+  return newest
+}
+
 /**
- * Evaluate a single `(query × engine × location)` answer against the check right before it.
+ * Evaluate a single `(query × engine × location)` answer against the check that started at `previousAt`.
+ * An answer that check does not have is in no change, whatever other run asked it.
  * Used identically by `VisibilityTrendSection` (for matched-answer deltas + jump counts) and
  * `EvidenceTable` (for count tabs + row delta arrows), so counts never disagree.
  */
-export function evaluateAnswerPair(item: CitationInsightVm): AnswerPairEvaluation {
-  if (historicalOnly(item)) {
+export function evaluateAnswerPair(item: CitationInsightVm, previousAt: string | null, checkAt?: string): AnswerPairEvaluation {
+  const currentPoint = shownPoint(item, checkAt)
+  if (checkAt === undefined ? historicalOnly(item) : !currentPoint) {
     return {
+      inCheck: false,
       hasPrevious: false,
       previousCreatedAt: null,
       mentionCurrent: null,
@@ -312,12 +341,8 @@ export function evaluateAnswerPair(item: CitationInsightVm): AnswerPairEvaluatio
     }
   }
 
-  const history = item.runHistory
-  const currentIdx = item.sourceRunId
-    ? history.findIndex(point => point.runId === item.sourceRunId)
-    : history.length - 1
-  const currentPoint = currentIdx >= 0 ? history[currentIdx] : undefined
-  const previousPoint = currentIdx >= 1 ? history[currentIdx - 1] : undefined
+  const inCheck = Boolean(currentPoint && !currentPoint.outsideCheck)
+  const previousPoint = inCheck ? pointInCheck(item, previousAt) : undefined
 
   const mentionCurrent = boolMentionFromStatus(mentionDisplayStatus(currentPoint ?? item))
   const mentionPrevious = previousPoint ? boolMentionFromStatus(mentionDisplayStatus(previousPoint)) : null
@@ -330,14 +355,12 @@ export function evaluateAnswerPair(item: CitationInsightVm): AnswerPairEvaluatio
   const citedLost = Boolean(previousPoint && citedPrevious === true && citedCurrent === false)
   const citedGained = Boolean(previousPoint && citedPrevious === false && citedCurrent === true)
 
-  const modelChanged = Boolean(
-    previousPoint && currentPoint && (
-      (previousPoint.model && currentPoint.model && previousPoint.model !== currentPoint.model)
-      || item.modelTransitions?.some(transition => transition.runId === currentPoint.runId)
-    ),
-  )
+  const modelChanged = Boolean(previousPoint && currentPoint && (previousPoint.model && currentPoint.model
+    ? previousPoint.model !== currentPoint.model
+    : item.modelTransitions?.some(transition => transition.runId === currentPoint.runId)))
 
   return {
+    inCheck,
     hasPrevious: Boolean(previousPoint),
     previousCreatedAt: previousPoint?.createdAt ?? null,
     mentionCurrent,
@@ -405,7 +428,7 @@ function namedInsteadForItems(items: readonly CitationInsightVm[]): string[] {
     .map(entry => entry.label)
 }
 
-export function summarizeQueryRow(group: EvidenceGroup): QueryRowSummary {
+function summarizeQueryRow(group: EvidenceGroup, previousAt: string | null, checkAt?: string): QueryRowSummary {
   let mentionPresent = 0
   let mentionMeasured = 0
   let mentionLost = 0
@@ -421,7 +444,7 @@ export function summarizeQueryRow(group: EvidenceGroup): QueryRowSummary {
   let previousDate: string | null = null
 
   for (const item of group.rawItems) {
-    const evalPair = evaluateAnswerPair(item)
+    const evalPair = evaluateAnswerPair(item, previousAt, checkAt)
     if (evalPair.hasPrevious) hasComparableCheck = true
     if (evalPair.previousCreatedAt && (!previousDate || evalPair.previousCreatedAt > previousDate)) {
       previousDate = evalPair.previousCreatedAt
@@ -489,11 +512,17 @@ export interface EvidenceTallyResult {
   notMentionedCount: number
   notCitedCount: number
   hasComparableCheck: boolean
+  /** What the check on show has in this selection. */
+  answers: number
+  answeredQueries: number
+  /** What of that the check before has too. The change is on these. */
   matchedAnswers: number
   matchedQueries: number
-  totalQueries: number
+  /** When the check these answers are compared with started. Null when no earlier check asked any of them. */
   previousDate: string | null
   changedModelProviders: string[]
+  /** Engines that answered in only one of the two checks, so the change leaves them out. */
+  uncomparedProviders: string[]
   mentionMatched: { prevNum: number; currNum: number; denom: number }
   citedMatched: { prevNum: number; currNum: number; denom: number }
 }
@@ -509,9 +538,11 @@ export function tallyEvidenceQueries(
     provider?: string
     location?: string
     compareLocations?: boolean
+    /** When the check to read started. Without it, each row reads the check its own answer came from. */
+    checkAt?: string
   } = {},
 ): EvidenceTallyResult {
-  const { queryClass = 'all', provider = '', location, compareLocations = false } = options
+  const { queryClass = 'all', provider = '', location, compareLocations = false, checkAt } = options
   const selection = queryClass === 'unknown' ? 'unclassified' : queryClass
   const map = new Map<string, EvidenceGroup>()
 
@@ -530,7 +561,9 @@ export function tallyEvidenceQueries(
     map.set(key, existing)
   }
 
-  const summaries = [...map.values()].map(summarizeQueryRow)
+  const groups = [...map.values()]
+  const previousDate = checkBefore(groups.flatMap(group => group.rawItems), checkAt)
+  const summaries = groups.map(group => summarizeQueryRow(group, previousDate, checkAt))
   // Sort worst first: most mention losses, most citation losses, lowest mention rate, lowest citation rate, A to Z.
   summaries.sort((a, b) => {
     if (b.mentionLost !== a.mentionLost) return b.mentionLost - a.mentionLost
@@ -544,33 +577,37 @@ export function tallyEvidenceQueries(
     return a.phrase.localeCompare(b.phrase)
   })
 
-  // The check before is the day most of these answers were last asked. An answer last asked on another
-  // day, such as a query someone ran by hand since then, stays out of the change instead of dating it.
-  const pairs = summaries.flatMap(row => row.rawItems.flatMap(item => {
-    const pair = evaluateAnswerPair(item)
-    return pair.previousCreatedAt
-      ? [{ row, item, pair, askedAt: pair.previousCreatedAt, day: formatIsoDateInTimeZone(pair.previousCreatedAt, 'America/New_York') }]
-      : []
-  }))
-  const answersPerDay = new Map<string, number>()
-  for (const { day } of pairs) answersPerDay.set(day, (answersPerDay.get(day) ?? 0) + 1)
-  const [previousDay] = [...answersPerDay].sort(([dayA, a], [dayB, b]) => b - a || dayB.localeCompare(dayA))[0] ?? []
-  const matched = pairs.filter(({ day }) => day === previousDay)
-
+  let answers = 0
+  let answeredQueries = 0
+  let matchedAnswers = 0
+  let matchedQueries = 0
+  const answeredProviders = new Set<string>()
+  const comparedProviders = new Set<string>()
   const changedProviders = new Set<string>()
   const mentionMatched = { prevNum: 0, currNum: 0, denom: 0 }
   const citedMatched = { prevNum: 0, currNum: 0, denom: 0 }
-  for (const { item, pair } of matched) {
-    if (pair.modelChanged && item.provider) changedProviders.add(item.provider)
-    if (pair.mentionPrevious !== null && pair.mentionCurrent !== null) {
-      mentionMatched.denom += 1
-      if (pair.mentionPrevious) mentionMatched.prevNum += 1
-      if (pair.mentionCurrent) mentionMatched.currNum += 1
-    }
-    if (pair.citedPrevious !== null && pair.citedCurrent !== null) {
-      citedMatched.denom += 1
-      if (pair.citedPrevious) citedMatched.prevNum += 1
-      if (pair.citedCurrent) citedMatched.currNum += 1
+
+  for (const row of summaries) {
+    const pairs = row.rawItems.map(item => ({ item, pair: evaluateAnswerPair(item, previousDate, checkAt) }))
+    if (pairs.some(({ pair }) => pair.inCheck)) answeredQueries += 1
+    if (pairs.some(({ pair }) => pair.hasPrevious)) matchedQueries += 1
+    for (const { item, pair } of pairs) {
+      if (pair.inCheck) answers += 1
+      if (pair.inCheck || pointInCheck(item, previousDate)) answeredProviders.add(item.provider)
+      if (!pair.hasPrevious) continue
+      matchedAnswers += 1
+      comparedProviders.add(item.provider)
+      if (pair.modelChanged) changedProviders.add(item.provider)
+      if (pair.mentionPrevious !== null && pair.mentionCurrent !== null) {
+        mentionMatched.denom += 1
+        if (pair.mentionPrevious) mentionMatched.prevNum += 1
+        if (pair.mentionCurrent) mentionMatched.currNum += 1
+      }
+      if (pair.citedPrevious !== null && pair.citedCurrent !== null) {
+        citedMatched.denom += 1
+        if (pair.citedPrevious) citedMatched.prevNum += 1
+        if (pair.citedCurrent) citedMatched.currNum += 1
+      }
     }
   }
 
@@ -582,11 +619,13 @@ export function tallyEvidenceQueries(
     notMentionedCount: summaries.filter(row => row.isNotMentioned).length,
     notCitedCount: summaries.filter(row => row.isNotCited).length,
     hasComparableCheck: summaries.some(row => row.hasComparableCheck),
-    matchedAnswers: matched.length,
-    matchedQueries: new Set(matched.map(({ row }) => row)).size,
-    totalQueries: summaries.length,
-    previousDate: matched[0]?.askedAt ?? null,
+    answers,
+    answeredQueries,
+    matchedAnswers,
+    matchedQueries,
+    previousDate,
     changedModelProviders: [...changedProviders],
+    uncomparedProviders: [...answeredProviders].filter(provider => !comparedProviders.has(provider)),
     mentionMatched,
     citedMatched,
   }
@@ -1040,7 +1079,7 @@ function AppQueriesList({
                                 </div>
                               )
                             }
-                            const evalPair = evaluateAnswerPair(item)
+                            const evalPair = evaluateAnswerPair(item, tally.previousDate)
                             const mentionLabel = evalPair.mentionCurrent === true
                               ? 'Mentioned'
                               : evalPair.mentionCurrent === false

@@ -139,23 +139,23 @@ describe('useProjectDashboard', () => {
     expect(paths.filter(path => /\/(?:queries|timeline)(?:\?|$)/.test(path)).length).toBe(evidenceReads)
   })
 
-  test('rotates evidence to the latest completed sibling group and excludes probes', async () => {
+  test('rotates evidence to the latest whole check, with every location and the history back to the check before', async () => {
+    const day = (month: number, date: number) => new Date(Date.UTC(2026, month - 1, date)).toISOString()
+    const asked = (id: string, createdAt: string) => ({ ...run(id, 'alpha', createdAt), queries: ['roof repair'] })
+    const generations = [
+      [run('old', 'alpha', day(1, 1)), run('probe', 'alpha', day(2, 1), 'probe')],
+      [run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), run('probe', 'alpha', day(4, 1), 'probe')],
+      // Runs of chosen queries sit between the checks and after the last one.
+      [run('old-a', 'alpha', day(1, 1)), run('old-b', 'alpha', day(1, 1)), ...Array.from({ length: 20 }, (_, index) => asked(`asked-${index}`, day(2, index + 1))),
+        run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), asked('asked-since', day(3, 5))],
+      // Seven checks of three places are 21 runs.
+      Array.from({ length: 21 }, (_, index) => run(`place-${index}`, 'alpha', day(5, 1 + Math.floor(index / 3) * 2))),
+    ]
     let generation = 0
     const paths: string[] = []
     const restoreFetch = installFetch(path => {
       paths.push(path)
-      if (/^\/api\/v1\/projects\/alpha\/runs/.test(path)) {
-        return jsonResponse(generation === 0
-          ? [
-              run('old', 'alpha', '2026-01-01T00:00:00.000Z'),
-              run('probe', 'alpha', '2026-02-01T00:00:00.000Z', 'probe'),
-            ]
-          : [
-              run('new-a', 'alpha', '2026-03-01T00:00:00.000Z'),
-              run('new-b', 'alpha', '2026-03-01T00:00:00.000Z'),
-              run('probe', 'alpha', '2026-04-01T00:00:00.000Z', 'probe'),
-            ])
-      }
+      if (/^\/api\/v1\/projects\/alpha\/runs/.test(path)) return jsonResponse(generations[generation])
       return standardResponse(path)
     })
     onTestFinished(restoreFetch)
@@ -174,6 +174,18 @@ describe('useProjectDashboard', () => {
       expect(paths.some(path => /\/runs\/new-b(?:\?|$)/.test(path))).toBe(true)
     })
     expect(paths.some(path => /\/runs\/probe(?:\?|$)/.test(path))).toBe(false)
+
+    const readsOf = async (next: number, revision: string) => {
+      generation = next
+      paths.length = 0
+      await act(async () => { await result.current.refetch() })
+      await waitForState(() => expect(result.current.latestVisibilityRevision).toBe(revision))
+      await waitForState(() => expect(result.current.evidenceLoading).toBe(false))
+      const evidence = paths.slice(paths.findLastIndex(path => /\/timeline/.test(path)))
+      return { history: evidence[0]!.split('?')[1], answers: evidence.flatMap(path => path.match(/^\/api\/v1\/runs\/([^?]+)/)?.[1] ?? []) }
+    }
+    expect(await readsOf(2, `${day(3, 5)}:asked-since,new-a,new-b`)).toEqual({ history: 'limit=25', answers: ['new-a', 'new-b', 'asked-since'] })
+    expect(await readsOf(3, `${day(5, 13)}:place-18,place-19,place-20`)).toEqual({ history: 'limit=21', answers: ['place-18', 'place-19', 'place-20'] })
   })
 
   test('refetching core state does not activate disabled optional queries', async () => {

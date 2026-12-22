@@ -126,6 +126,8 @@ export interface RunHistoryPoint {
   visibilityTransition?: string
   mentionState?: MentionState
   mentionTransition?: string
+  /** This answer came from a run that is no check of the whole project, or that a check soon after replaced. */
+  outsideCheck?: true
 }
 
 export type EvidenceHistoryScope = 'query' | 'model' | 'provider'
