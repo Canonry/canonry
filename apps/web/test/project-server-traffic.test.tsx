@@ -2,7 +2,7 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeAll, expect, onTestFinished, test } from 'vitest'
+import { afterEach, beforeAll, expect, onTestFinished, test, vi } from 'vitest'
 import { getApiV1ProjectsByNameTrafficSourcesQueryKey } from '@canonry/canonry-api-client/react-query'
 
 import { heyClient } from '../src/api.js'
@@ -21,7 +21,7 @@ afterEach(cleanup)
 const sources = [
   { id: 'origin', displayName: 'Origin logs', status: 'paused' },
   { id: 'edge', displayName: 'Edge logs', status: 'connected' },
-].map(source => ({ ...source, sourceType: 'cloudflare', lastSyncedAt: null, lastError: null }))
+].map(source => ({ ...source, sourceType: 'cloudflare', lastSyncedAt: '2026-10-30T23:00:00.000Z', lastError: null }))
 
 async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewer = false) {
   const fixture = createDashboardFixture()
@@ -103,13 +103,15 @@ async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewe
   onTestFinished(() => client.clear())
   const router = createAppRouter(client, { initialEntries: [state === 'global' ? '/traffic' : `/projects/${encodeURIComponent(project.name)}/history`] })
   await router.load()
+  // A desktop screen, so the app draws its sidebar and the page shows its own title.
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
   render(<AccountProvider account={viewer ? { name: 'Client', role: 'viewer' } : null}>
     <QueryClientProvider client={client}><DashboardProvider value={fixture}>
       <RouterProvider router={router} />
     </DashboardProvider></QueryClientProvider>
   </AccountProvider>)
   if (state !== 'global') fireEvent.click(within(await screen.findByRole('navigation', { name: 'Project sections' })).getByRole('link', { name: 'Server traffic' }))
-  return { project: project.name, dailyReads }
+  return { project: project.name, domain: project.canonicalDomain, dailyReads }
 }
 
 test('Traffic sources separates crawler types, excludes redirected referrals and links to the displayed source', async () => {
@@ -127,8 +129,12 @@ test('Traffic sources separates crawler types, excludes redirected referrals and
 })
 
 test('Server traffic keeps partial days within the chart window and allows measured zero but not a stalled day', async () => {
-  const { dailyReads } = await openTab('configured')
+  const { dailyReads, domain } = await openTab('configured')
   const chartTable = await screen.findByRole('table', { name: 'Content crawls per day' })
+  // The report's line stands under the page's one title, so the page names its site once.
+  expect(screen.getByRole('heading', { level: 1, name: 'Server traffic' })).toBeTruthy()
+  expect(screen.getByText(new RegExp(`^${domain.replaceAll('.', '\\.')} · Cloudflare logs`)).closest('h1 + .page-subtitle')).toBeTruthy()
+  expect(screen.getByRole('region', { name: 'Server traffic' }).textContent).not.toContain(domain)
   expect(screen.getByRole('button', { name: 'Last 30 days' })).toBeTruthy()
   expect(screen.queryByRole('dialog')).toBeNull()
   const valueFor = (header: string) => within(within(chartTable).getByRole('rowheader', { name: header }).closest('tr') as HTMLElement).getByRole('cell').textContent
@@ -136,6 +142,15 @@ test('Server traffic keeps partial days within the chart window and allows measu
   expect(valueFor('Oct 2')).toBe('0')
   expect(valueFor('Oct 31')).toBe('Not measured')
   expect(dailyReads.some(q => q.get('granularity') === 'day' && q.has('since') && q.has('until'))).toBe(true)
+  expect(await screen.findByRole('heading', { name: 'Connected sources' })).toBeTruthy()
+
+  // Which logs feed the page, and their settings, are the operator's. A client gets the time they were read.
+  cleanup()
+  await openTab('configured', true)
+  await screen.findByRole('table', { name: 'Content crawls per day' })
+  expect(await screen.findByText(/^Last synced Oct 30/)).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Connected sources' })).toBeNull()
+  expect(screen.queryByText(/Edge logs|Origin logs/)).toBeNull()
 })
 
 test('a project without sources opens setup and lets the operator dismiss it', async () => {

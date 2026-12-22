@@ -89,6 +89,7 @@ import {
 } from '../shared/ChartPrimitives.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import type { TrendCardChange } from '../shared/TrendCard.js'
@@ -390,11 +391,9 @@ function TrafficChartTooltip({
 function SourceSyncFooterItem({
   projectName,
   source,
-  canSync,
 }: {
   projectName: string
   source: TrafficSourceDetailDto
-  canSync: boolean
 }) {
   const sync = useSyncServerTrafficSource(projectName, source.id)
   const [syncError, setSyncError] = useState<string | null>(null)
@@ -411,12 +410,12 @@ function SourceSyncFooterItem({
     }
   }
 
-  const action = !canSync ? null : source.sourceType === TrafficSourceTypes['generic-log']
+  const action = source.sourceType === TrafficSourceTypes['generic-log']
     ? <AccessLogImportButton projectName={projectName} />
     : (
       <SyncNowButton
         sourceType={source.sourceType}
-        canSync={canSync}
+        canSync
         pending={sync.isPending}
         onSync={() => { void handleSync() }}
       />
@@ -431,7 +430,7 @@ function SourceSyncFooterItem({
       {syncResult ? (
         <p role="status" className="text-copy-14 text-positive">{syncResult}</p>
       ) : null}
-      <LatestSyncSection detail={source} canSync={canSync} action={action} />
+      <LatestSyncSection detail={source} canSync action={action} />
     </div>
   )
 }
@@ -1109,31 +1108,19 @@ export function ServerTrafficReport({
 
   return (
     <section aria-label="Server traffic" className="min-w-0">
-      <header className="mb-8 flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className={embedded || hasPageTitle ? 'sr-only' : 'page-title text-heading-30 text-primary'}>
+      <PageHead
+        className="mb-8"
+        heading={(
+          <h2 className={embedded || hasPageTitle ? 'sr-only' : 'page-title mb-1.5 text-heading-30 text-primary'}>
             Server traffic
           </h2>
-          <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-15 text-secondary">
-            {domain ? <span>{domain}</span> : null}
-            {activeSources.length > 0 ? (
-              <>
-                {domain ? <span aria-hidden="true">·</span> : null}
-                <span>
-                  {sourceNamesText} logs
-                  {hasWindowRequests ? `, ${windowSpanText}` : ''}
-                </span>
-              </>
-            ) : null}
-            {staleNote ? (
-              <>
-                {(domain || activeSources.length > 0) ? <span aria-hidden="true">·</span> : null}
-                <InfoTooltip tone="caution" label={staleNote.label} text={staleNote.text} />
-              </>
-            ) : null}
-          </p>
-        </div>
-      </header>
+        )}
+        line={[
+          domain,
+          activeSources.length > 0 && `${sourceNamesText} logs${hasWindowRequests ? `, ${windowSpanText}` : ''}`,
+          staleNote && <InfoTooltip tone="caution" label={staleNote.label} text={staleNote.text} />,
+        ]}
+      />
 
       {sourcesQuery.isError ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 py-6">
@@ -1209,7 +1196,7 @@ export function ServerTrafficReport({
                 <div
                   role="tablist"
                   aria-label="Server traffic metrics"
-                  className="flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10"
+                  className="flex flex-wrap items-stretch gap-x-6 gap-y-3 min-[1400px]:gap-x-10"
                 >
                   {numberItems.map((item) => {
                     const active = item.key === selectedMetric
@@ -1758,33 +1745,28 @@ export function ServerTrafficReport({
             </div>
           )}
 
-          {/* When each source last synced is for everyone; connecting, syncing and importing are not. */}
-          {activeSources.length > 0 ? (
+          {/* A source's name, run and error are the operator's. Everyone else gets the last synced time alone. */}
+          {canConnect ? (
             <section aria-label="Connected server log sources" className="mt-16 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <h2 className="text-heading-18 text-primary">Connected sources</h2>
-                {canConnect ? (
-                  <Button
-                    ref={connectOpener}
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => setConnectOpen(true)}
-                  >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    Connect a source
-                  </Button>
-                ) : null}
+                <Button
+                  ref={connectOpener}
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setConnectOpen(true)}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  Connect a source
+                </Button>
               </div>
               {activeSources.map((source) => (
-                <SourceSyncFooterItem
-                  key={source.id}
-                  projectName={projectName}
-                  source={source}
-                  canSync={canConnect}
-                />
+                <SourceSyncFooterItem key={source.id} projectName={projectName} source={source} />
               ))}
             </section>
+          ) : hasWindowRequests && latestSyncedAt ? (
+            <p className="mt-16 text-copy-14 text-secondary">Last synced {formatSweepInstant(latestSyncedAt)}</p>
           ) : null}
         </>
       )}
