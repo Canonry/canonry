@@ -424,7 +424,12 @@ function CompetitorsSkeleton() {
   )
 }
 
-export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: boolean } = {}) {
+export function CompetitorsPage(props: {
+  projectName?: string
+  hasPageTitle?: boolean
+  /** When the project's first check started, however long ago. */
+  firstCheckAt: string | null
+}) {
   const hasPageTitle = Boolean(props.hasPageTitle)
   const params = useParams({ strict: false }) as { projectName?: string }
   const projectName = props.projectName ?? params.projectName ?? ''
@@ -949,20 +954,22 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const nobodyNamed = periodLandscape?.reason === 'no-mentions'
     && (periodLandscape.runCount ?? 0) > (periodLandscape.latestCheck?.runIds.length ?? 0)
 
+  // One check on the chart is not the first when another came before the period, or earlier that day.
+  const isFirstCheck = props.firstCheckAt !== null && periodLandscape?.latestCheck?.createdAt === props.firstCheckAt
+
   const asideNode = useMemo(() => {
     if (nobodyNamed) return 'No brand was named in this period'
-    if (trendPoints.length < 2) {
-      return periodPreset === '90d' ? 'First check' : 'One check in this period'
-    }
+    if (trendPoints.length < 2) return isFirstCheck ? 'First check' : 'One check in this period'
     if (!comparable && prevPoint && latestPoint) {
-      const tip = `Nothing comparable was asked on both ${formatEasternDay(prevPoint.createdAt)} and ${formatEasternDay(latestPoint.createdAt)}`
-      return <InfoTooltip text={tip}>New setup, so no change is shown</InfoTooltip>
+      // The server gives no reason: a new setup, or only an answer that is missing.
+      const tip = `Queries, AI models, places or competitors changed between ${formatEasternDay(prevPoint.createdAt)} and ${formatEasternDay(latestPoint.createdAt)}, or an answer is missing`
+      return <InfoTooltip text={tip}>The last two checks differ, so no change is shown</InfoTooltip>
     }
     if (prevPoint) {
       return `Change since ${formatEasternDay(prevPoint.createdAt)}`
     }
     return undefined
-  }, [comparable, latestPoint, nobodyNamed, periodPreset, prevPoint, trendPoints.length])
+  }, [comparable, isFirstCheck, latestPoint, nobodyNamed, prevPoint, trendPoints.length])
 
   // Also named list (observedNames minus already-tracked names/domains)
   const observedNamesData = useMemo(() => {
@@ -1406,13 +1413,13 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                       project={{ domain: projectDomain, label: projectLabel }}
                       competitors={brandMetaList}
                       focusedDomain={expandedCompetitor}
-                      periodPreset={periodPreset}
+                      isFirstCheck={isFirstCheck}
                       notes={notesQuery.data?.notes}
                       ariaLabel={`${metric === 'share' ? 'Share of voice' : metric === 'mentioned' ? 'Mentioned' : 'Cited'} at each check, by brand`}
                     />
                   ) : (
                     <p className="solo grid min-h-[280px] place-items-center text-center text-copy-15 text-secondary">
-                      {nobodyNamed ? 'No brand was named in this period' : periodPreset === '90d' ? 'The trend starts with the next check' : 'One check in this period'}
+                      {nobodyNamed ? 'No brand was named in this period' : isFirstCheck ? 'The trend starts with the next check' : 'One check in this period'}
                     </p>
                   )
                 }

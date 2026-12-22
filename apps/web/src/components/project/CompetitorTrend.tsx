@@ -48,7 +48,8 @@ export interface CompetitorCrowdChartProps {
   project: CompetitorTrendBrandMeta
   competitors: readonly CompetitorTrendBrandMeta[]
   focusedDomain?: string | null
-  periodPreset?: '30d' | '90d' | null
+  /** The one check on the chart is the project's first. */
+  isFirstCheck?: boolean
   notes?: readonly ChartTeamNote[]
   ariaLabel?: string
 }
@@ -236,7 +237,7 @@ export function CompetitorCrowdChart({
   project,
   competitors,
   focusedDomain = null,
-  periodPreset = '90d',
+  isFirstCheck = false,
   notes = [],
   ariaLabel,
 }: CompetitorCrowdChartProps) {
@@ -333,7 +334,7 @@ export function CompetitorCrowdChart({
   if (plottedChecks.length < 2) {
     const emptyCopy = plottedChecks.length === 0
       ? 'No checks in this period'
-      : periodPreset === '90d'
+      : isFirstCheck
         ? 'The trend starts with the next check'
         : 'One check in this period'
     return (

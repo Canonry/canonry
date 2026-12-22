@@ -54,7 +54,7 @@ const cited = (domain: string, citationCount: number) => ({ ...NO_CHECKS.project
 const failure = (message: string, code = 'INTERNAL_ERROR', status = 500) => jsonResponse({ error: { code, message } }, status)
 
 /** Mounts the page over stored reads, with any others in `reads`. `writes` is every write it sends; `failReads` makes the next results read fail. */
-async function mount(plan: () => unknown, competitors: () => unknown, results: (query: URLSearchParams) => Response | Promise<Response> = () => jsonResponse(NO_CHECKS), refuse: () => Response | null = () => null, reads: Record<string, unknown> = {}) {
+async function mount(plan: () => unknown, competitors: () => unknown, results: (query: URLSearchParams) => Response | Promise<Response> = () => jsonResponse(NO_CHECKS), refuse: () => Response | null = () => null, reads: Record<string, unknown> = {}, firstCheckAt: string | null = null) {
   const writes: { path: string; body: unknown }[] = []
   const answer = (body: unknown) => body instanceof Response ? body.clone() : jsonResponse(body)
   let failing = false
@@ -75,7 +75,7 @@ async function mount(plan: () => unknown, competitors: () => unknown, results: (
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   const root = createRootRoute({ validateSearch: (search: Record<string, unknown>) => search })
-  const route = createRoute({ getParentRoute: () => root, path: '/projects/$projectName/competitors', component: () => <CompetitorsPage /> })
+  const route = createRoute({ getParentRoute: () => root, path: '/projects/$projectName/competitors', component: () => <CompetitorsPage firstCheckAt={firstCheckAt} /> })
   const router = createRouter({ routeTree: root.addChildren([route]), history: createMemoryHistory({ initialEntries: ['/projects/stays/competitors'] }) })
   await router.load()
   render(<AccountProvider account={{ name: 'Sam', role: 'admin' }}><QueryClientProvider client={client}><RouterProvider router={router as never} /></QueryClientProvider></AccountProvider>)
@@ -206,7 +206,7 @@ test('the numbers wait for the latest check in every location, and a failed read
   fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('3 of 4 answers')).toBeTruthy()
   expect(screen.getByText('1 of 4 answers')).toBeTruthy()
-  expect(screen.getByText('New setup, so no change is shown')).toBeTruthy()
+  expect(screen.getByText('The last two checks differ, so no change is shown')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
 
   // The check's own answers did not load, so nobody can say where the competitor was named.
@@ -225,6 +225,18 @@ test('the numbers wait for the latest check in every location, and a failed read
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'OpenAI' }))
   fireEvent.click(await screen.findByRole('tab', { name: 'Cited sites 1' }))
   expect(await screen.findByText('2 of 2')).toBeTruthy()
+
+  // One point on the chart. It is the first check only when none came before it, earlier that day or a year ago.
+  for (const [firstCheckAt, checks, change, chart] of [
+    [createdAt, 1, 'First check', 'The trend starts with the next check'],
+    ['2026-08-01T04:00:00.000Z', 2, 'One check in this period', 'One check in this period'],
+    ['2025-08-01T04:00:00.000Z', 1, 'One check in this period', 'One check in this period'],
+  ] as const) {
+    cleanup()
+    const trend = { truncated: false, points: results.trend!.points.slice(-checks) }
+    await mount(() => ({ active: null }), tracked, () => jsonResponse({ ...results, trend }), undefined, {}, firstCheckAt)
+    expect((await screen.findAllByText(/^(First check|One check in this period|The trend starts with the next check)$/)).map(line => line.textContent)).toEqual([change, chart])
+  }
 
   // Three checks that named nobody. The last asked chosen queries only, which the sources read refuses.
   cleanup()

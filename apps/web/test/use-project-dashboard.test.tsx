@@ -145,8 +145,8 @@ describe('useProjectDashboard', () => {
     const generations = [
       [run('old', 'alpha', day(1, 1)), run('probe', 'alpha', day(2, 1), 'probe')],
       [run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), run('probe', 'alpha', day(4, 1), 'probe')],
-      // Runs of chosen queries sit between the checks and after the last one.
-      [run('old-a', 'alpha', day(1, 1)), run('old-b', 'alpha', day(1, 1)), ...Array.from({ length: 20 }, (_, index) => asked(`asked-${index}`, day(2, index + 1))),
+      // Setup ran chosen queries before the first check. More sit between the checks and after the last one.
+      [asked('setup', '2025-12-30T00:00:00.000Z'), run('old-a', 'alpha', day(1, 1)), run('old-b', 'alpha', day(1, 1)), ...Array.from({ length: 20 }, (_, index) => asked(`asked-${index}`, day(2, index + 1))),
         run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), asked('asked-since', day(3, 5)),
         { ...run('part-of-the-plan', 'alpha', day(3, 6)), measurementScope: { groupKeys: ['lake'] } }],
       // Seven checks of three places are 21 runs.
@@ -195,6 +195,7 @@ describe('useProjectDashboard', () => {
       return { history: evidence[0]!.split('?')[1], answers: evidence.flatMap(path => path.match(/^\/api\/v1\/runs\/([^?]+)/)?.[1] ?? []) }
     }
     expect(await readsOf(2, `${day(3, 6)}:asked-since,new-a,new-b,part-of-the-plan`)).toEqual({ history: 'limit=26', answers: ['new-a', 'new-b', 'asked-since'] })
+    expect(result.current.firstCheckAt).toBe(day(1, 1))
     expect(await readsOf(3, `${day(5, 13)}:place-18,place-19,place-20`)).toEqual({ history: 'limit=21', answers: ['place-18', 'place-19', 'place-20'] })
     // One place reads its own newest check, however old, and the history back to the check it had before.
     expect(await readsOf(4, `${day(7, 28)}:Leeds-28`)).toEqual({ history: 'limit=20', answers: ['Leeds-28'] })

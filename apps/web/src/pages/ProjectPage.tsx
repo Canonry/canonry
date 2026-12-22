@@ -689,6 +689,7 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
     isError: dashboardError,
     latestVisibilityRevision,
     competitorHistoryRevision,
+    firstCheckAt,
     refetch,
   } = useProjectDashboard(lookupProjectName, {
     overview: resolvedTab === 'overview' && overviewRequested,
@@ -758,6 +759,7 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
     refetch={refetch}
     latestVisibilityRevision={latestVisibilityRevision}
     competitorHistoryRevision={competitorHistoryRevision}
+    firstCheckAt={firstCheckAt}
     overviewLoading={overviewLoading}
     nextVisibilityCheckAt={nextVisibilityCheckAt}
     overviewError={overviewError}
@@ -1070,6 +1072,7 @@ function ProjectPageContent({
   refetch,
   latestVisibilityRevision,
   competitorHistoryRevision,
+  firstCheckAt,
   overviewLoading,
   nextVisibilityCheckAt,
   overviewError,
@@ -1081,6 +1084,7 @@ function ProjectPageContent({
   refetch: () => Promise<void>
   latestVisibilityRevision: string
   competitorHistoryRevision: string
+  firstCheckAt: string | null
   overviewLoading: boolean
   nextVisibilityCheckAt: string | null
   overviewError: boolean
@@ -2420,6 +2424,7 @@ function ProjectPageContent({
           key={model.project.id}
           projectName={model.project.name}
           hasPageTitle={Boolean(sectionTitle)}
+          firstCheckAt={firstCheckAt}
         />
       ) : tab === 'client-queries' && queryLimit !== undefined ? (
         <EmbedQueriesSection projectName={projectName} limit={queryLimit} />
