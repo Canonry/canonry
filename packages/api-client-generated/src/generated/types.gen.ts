@@ -37862,11 +37862,11 @@ export type PostApiV1ProjectsByNameGoogleConnectData = {
 
 export type PostApiV1ProjectsByNameGoogleConnectErrors = {
     /**
-     * Invalid Google connection request.
+     * Invalid Google connection request, or another project with the same domain made the connection.
      */
     400: ErrorEnvelope;
     /**
-     * Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.
+     * Selecting a Search Console or GA4 property, or authorizing a connection that another project uses or a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
     /**
@@ -37913,7 +37913,7 @@ export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Removing a shared connection requires an instance administrator.
+     * Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
     /**
@@ -38129,6 +38129,10 @@ export type PutApiV1ProjectsByNameGoogleConnectionsByTypeSitemapErrors = {
      * Invalid sitemap request.
      */
     400: ErrorEnvelope;
+    /**
+     * Changing a connection that another project made or uses requires an instance administrator.
+     */
+    403: ErrorEnvelope;
     /**
      * Project or connection not found.
      */
@@ -38626,6 +38630,10 @@ export type PostApiV1ProjectsByNameGoogleGscDiscoverSitemapsErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * Changing a connection that another project made or uses requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
@@ -38698,6 +38706,10 @@ export type PostApiV1ProjectsByNameGoogleIndexingRequestErrors = {
      * Invalid indexing request.
      */
     400: ErrorEnvelope;
+    /**
+     * The Google sign-in ended, or Google refuses the Google app: details.reason is gsc-reconnect and details.remediation says how to repair it.
+     */
+    403: ErrorEnvelope;
     /**
      * Project or connection not found.
      */
@@ -39226,7 +39238,7 @@ export type DeleteApiV1ProjectsByNameGbpConnectionErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Removing a shared connection requires an instance administrator.
+     * Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
     /**
@@ -45107,11 +45119,11 @@ export type PostApiV1ProjectsByNameGaConnectData = {
 
 export type PostApiV1ProjectsByNameGaConnectErrors = {
     /**
-     * Invalid GA4 connection request.
+     * Invalid GA4 connection request. details.reason is ga4-reconnect when the Google sign-in ended or Google refuses the Google app.
      */
     400: ErrorEnvelope;
     /**
-     * Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.
+     * Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time. If the Google Analytics Data API is off, it is ga4-api-disabled and details.enableUrl opens the page that enables it.
      */
     403: ErrorEnvelope;
     /**
@@ -45147,6 +45159,14 @@ export type DeleteApiV1ProjectsByNameGaDisconnectData = {
 
 export type DeleteApiV1ProjectsByNameGaDisconnectErrors = {
     /**
+     * The project has no connection of its own. Another project with the same domain made the Google sign-in.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Only a Google sign-in is left, and another project uses it or a deleted or moved project left it. Removing it requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
@@ -45156,7 +45176,7 @@ export type DeleteApiV1ProjectsByNameGaDisconnectError = DeleteApiV1ProjectsByNa
 
 export type DeleteApiV1ProjectsByNameGaDisconnectResponses = {
     /**
-     * GA4 connection deleted.
+     * Everything that the caller may remove is gone. A shared Google sign-in can stay.
      */
     204: void;
 };
@@ -45211,7 +45231,7 @@ export type GetApiV1ProjectsByNameGaPropertiesErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.
+     * Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery: details.reason is ga4-api-disabled when the Google Analytics Admin API is off (details.enableUrl opens the page that enables it) and ga4-reconnect when the Google sign-in ended or Google refuses the Google app.
      */
     403: ErrorEnvelope;
     /**
@@ -45438,6 +45458,10 @@ export type PostApiV1ProjectsByNameGaSyncErrors = {
      * GA4 is not connected.
      */
     400: ErrorEnvelope;
+    /**
+     * Google refused the sync. details.reason is ga4-api-disabled when the Google Analytics Data API is off (details.enableUrl opens the page that enables it), ga4-reconnect when the Google sign-in ended or Google refuses the Google app, and ga4-upstream-auth when Google rejected the credential. With a reason, details.runId is the failed run.
+     */
+    403: ErrorEnvelope;
     /**
      * Project not found.
      */

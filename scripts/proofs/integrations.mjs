@@ -36,6 +36,12 @@ export const integrationsRules = [
   rule('cloudflare-queue/src/client', 'completeQueueAck(ack, retry, expectedAck, expectedRetry)', [
     '!outcome === ((ack !== undefined && ack !== expectedAck) || (retry !== undefined && retry !== expectedRetry))',
   ]),
+  rule('google/src/failures', 'googleRefreshFailure(status, refreshError)', [
+    '(outcome === "rate-limited") === (status === 429)',
+    '(outcome === "sign-in-ended") === (status !== 429 && refreshError === "invalid_grant")',
+    '(outcome === "app-refused") === (refreshError !== "invalid_grant" && status !== null && status !== 429 && status >= 400 && status < 500)',
+    '(outcome === "unavailable") === (refreshError !== "invalid_grant" && (status === null || status < 400 || status >= 500))',
+  ]),
   rule(webflow, 'webflowPageError(cursor, offset, previousTotal, total)', [
     '(outcome === "upstream") === (cursor !== offset)',
     '(outcome === "conflict") === (cursor === offset && previousTotal !== undefined && total !== previousTotal)',

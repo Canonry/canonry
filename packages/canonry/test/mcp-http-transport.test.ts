@@ -728,7 +728,9 @@ describe('MCP over Streamable HTTP', () => {
     const scoped = new ApiClient(built.origin, siblingKey.key, { skipProbe: true })
     await expect(scoped.googleSetProperty(sibling.name, 'gsc', 'sc-domain:sibling.example')).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(scoped.gaConnect(sibling.name, { propertyId: '123' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
-    await expect(scoped.googleConnect(sibling.name, { type: 'gsc' })).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await expect(scoped.googleConnect(sibling.name, { type: 'gsc' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR', message: expect.stringContaining('owned by a different project'),
+    })
     const reader = new ApiClient(built.origin, built.readOnlyKey, { skipProbe: true })
     await expect(reader.googleProperties(project)).rejects.toMatchObject({ code: 'FORBIDDEN' })
     await expect(reader.gaProperties(project)).rejects.toMatchObject({ code: 'FORBIDDEN' })

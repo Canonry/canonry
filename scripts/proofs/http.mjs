@@ -107,6 +107,19 @@ export const httpRules = [
   route('google.ts', 'googleOAuthDisconnectShouldRevoke(hasExistingConnection, isAdmin, sharingProjectCount)', [
     'outcome === (hasExistingConnection || isAdmin || sharingProjectCount <= 1)',
   ]),
+  route('ga.ts', 'ga4DisconnectOutcome(hasServiceAccount, hasSignIn, madeElsewhere, isAdmin, ownsAlone)', [
+    '(outcome === "not-connected") === (!hasServiceAccount && !hasSignIn)',
+    '(outcome === "everything") === ((hasSignIn && !madeElsewhere && (isAdmin || ownsAlone)) || (hasServiceAccount && !hasSignIn))',
+    '(outcome === "service-account-only") === (hasServiceAccount && hasSignIn && (madeElsewhere || (!isAdmin && !ownsAlone)))',
+    '(outcome === "owned-elsewhere") === (!hasServiceAccount && hasSignIn && madeElsewhere)',
+    '(outcome === "administrator-only") === (!hasServiceAccount && hasSignIn && !madeElsewhere && !isAdmin && !ownsAlone)',
+  ]),
+  route('helpers.ts', 'isAnotherProjectsConnection(projectId, madeBy, makerHasDomain)', [
+    'outcome === (madeBy !== null && madeBy !== undefined && madeBy !== "" && madeBy !== projectId && makerHasDomain)',
+  ]),
+  route('helpers.ts', 'isOwnUnsharedConnection(projectId, madeBy, sharedWithOthers)', [
+    'outcome === ((madeBy === null || madeBy === undefined || madeBy === "" || madeBy === projectId) && !sharedWithOthers)',
+  ]),
 
   route('sitemap-coverage.ts', 'googleSitemapState(row)', [
     '(outcome.state === "pending" && outcome.statusLabel === "Processing") === row.isPending',

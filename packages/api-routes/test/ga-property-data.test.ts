@@ -888,6 +888,24 @@ describe('GA4 data belongs to one property', () => {
     const siblingRows = gaRows(ctx, siblingId)
     const pinned = syncedRowCounts(ctx, pinnedId)
 
+    // PROJECT made the sign-in. Another project removes only its own service account, and never the sign-in or its rows.
+    const signIn = ctx.googleConnections.get(`${DOMAIN}:ga4`)!
+    signIn.createdByProjectId = ctx.projectId
+    connectServiceAccount(ctx, 'unsynced', NEW_PROPERTY)
+    const disconnect = () => ctx.app.inject({ method: 'DELETE', url: '/api/v1/projects/unsynced/ga/disconnect' })
+    // The sibling's pages come from an older property. A write to the sign-in clears them, this one does not touch it.
+    const storedFrom = (propertyId: string) => ctx.db.update(gaSearchLandingWindows).set({ propertyId }).where(eq(gaSearchLandingWindows.projectId, siblingId)).run()
+    storedFrom('older-property')
+    expect((await disconnect()).statusCode).toBe(204)
+    expect(syncedRowCounts(ctx, siblingId)).toEqual(sibling)
+    storedFrom(OLD_PROPERTY)
+    expect(ctx.credentials.has('unsynced')).toBe(false)
+    const refused = await disconnect()
+    expect(refused.statusCode).toBe(400)
+    expect(refused.json().error.message).toContain('This Google GA4 connection is owned by a different project.')
+    expect(ctx.googleConnections.get(`${DOMAIN}:ga4`)).toBe(signIn)
+    expect(syncedRowCounts(ctx, siblingId)).toEqual(sibling)
+
     expect(await write.write(ctx)).toBe(write.status)
 
     expect(gaRowCounts(ctx, siblingId)).toEqual(emptied(sibling))

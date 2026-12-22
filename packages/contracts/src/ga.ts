@@ -454,6 +454,21 @@ export const ga4StatusDtoSchema = z.object({
   updatedAt: z.string().nullable().optional(),
 })
 export type GA4StatusDto = z.infer<typeof ga4StatusDtoSchema>
+/**
+ * What a disconnect did for the project. A Google sign-in that the caller may not
+ * remove stays, and the project still reads Google Analytics through it.
+ */
+export interface GaDisconnectResult {
+  project: string
+  disconnected: boolean
+  remaining: Pick<GA4StatusDto, 'authMethod' | 'propertyId'> | null
+}
+
+/** What a disconnect left, from the status read right after it. */
+export function gaDisconnectResult(project: string, { connected, authMethod, propertyId }: GA4StatusDto): GaDisconnectResult {
+  return { project, disconnected: !connected, remaining: connected ? { authMethod, propertyId } : null }
+}
+
 /** Legacy alias retained for callers that still import `GaStatusResponse`. */
 export type GaStatusResponse = GA4StatusDto
 

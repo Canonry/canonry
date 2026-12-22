@@ -699,6 +699,27 @@ test('the notified log line names the headline and what was new and cleared', as
   expect(logs[1]).toMatchObject({ event: 'health.degraded', status: 'fail', code: 'gsc.sync.repeated-failures', added: ['traffic.sync-lag.discarding'], cleared: ['ga.data.aging'], subscribers: 1, delivered: 1 })
 })
 
+test('a check that a new failure keeps from running is not reported as fixed', async () => {
+  const { notifier, projectId } = harness()
+  const sent = capture(notifier)
+  const signIn = (status: string, code: string) => check('google.auth.connection', status, code, 'x', 'auth')
+  const access = (status: string, code: string) => check('google.auth.property-access', status, code, 'x', 'auth')
+
+  await notifier.onHealthChecked(projectId, {
+    checks: [signIn('ok', 'google.auth.connected'), access('fail', 'google.auth.api-disabled')], ...at('2026-09-01T00:00:00.000Z'),
+  })
+  // The sign-in ends while the API is still off: only the sign-in could be graded.
+  expect(await notifier.onHealthChecked(projectId, {
+    checks: [signIn('fail', 'google.auth.refresh-failed'), access('skipped', 'google.auth.token-unresolved')], ...at('2026-09-01T06:00:00.000Z'),
+  })).toBe('health.degraded')
+  expect(sent[1]!.health).toMatchObject({ added: ['google.auth.refresh-failed'], cleared: [] })
+
+  // Graded again, and fixed.
+  expect(await notifier.onHealthChecked(projectId, {
+    checks: [signIn('ok', 'google.auth.connected'), access('ok', 'google.auth.property-accessible')], ...at('2026-09-01T12:00:00.000Z'),
+  })).toBe('health.recovered')
+})
+
 test('a pass that can no longer grade anything is new, not an improvement', async () => {
   // Every failing check dropping out because nothing ran is the set "only
   // losing entries" by name. It is the opposite of getting better.

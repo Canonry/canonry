@@ -49,7 +49,7 @@ function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, site: 
       },
     },
   })
-  return app
+  return Object.assign(app, { savedGoogle: () => google })
 }
 
 /** What an operator does with the `owner` project's connections, on engines that accept everything. */
@@ -146,6 +146,13 @@ it('checks shared sitemap authority before discovery and again before saving its
   expect(accepted.statusCode).toBe(200)
   expect(await saved()).toBe(found)
   expect(db.select().from(runs).all()).toMatchObject([{ projectId: 'owner', kind: RunKinds['inspect-sitemap'] }])
+
+  // Alone on the domain, a project key changes its own connection, never one that a deleted project left.
+  moveSibling('elsewhere.test')
+  for (const [madeBy, status] of [['deleted', 403], ['owner', 200]] as const) {
+    app.savedGoogle()!.createdByProjectId = madeBy
+    expect((await set(limited)).statusCode).toBe(status)
+  }
 })
 
 describe('stored evidence after selecting a search property', () => {

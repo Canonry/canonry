@@ -7,6 +7,7 @@ import {
   parseDecimalInteger,
   validationError, googleOAuthNotConfigured, integrationNotConnected, notConnectedRefusal, connectSteps, shellQuote, notFound, normalizeProjectDomain, parseWindow,
   forbidden, operationInProgress, quotaExceeded, providerError, providerRateLimited, isRateLimitError, escapeLikePattern, AppError,
+  googleApiDisabledRepair, googleApiEnableUrl, googleReconnectSteps, googleRepairText, type GoogleSignIn,
   isSitemapOwnedByProperty, normalizeHostname, searchSiteUrl,
   effectiveDomains,
   gbpWebsiteHost,
@@ -56,7 +57,7 @@ import { assertNotProjectScoped, requireAdminSession, requirePaidReadScope, isIn
 import type { Ga4CredentialStore } from './ga.js'
 import { moveGaHistory, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
 import { changeSearchSite, claimSearchSite, isSameSearchSite } from './search-site-change.js'
-import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
+import { madeByAnotherProject, ownsConnectionAlone, reconnectProject, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
 import { startRouteOutcome } from './feature-outcome.js'
 import {
@@ -174,8 +175,10 @@ import {
   GSC_SCOPE,
   INDEXING_SCOPE,
   INDEXING_API_DAILY_LIMIT,
+  INDEXING_API,
   GoogleApiError,
   GoogleAuthError,
+  describeGoogleFailure, disabledSearchConsoleApi, googleAuthErrorStatus, googleRefreshRepair,
   GSC_REPORTING_TIME_ZONE,
 } from '@canonry/canonry-integration-google'
 import { GA4_SCOPE } from '@canonry/canonry-integration-google-analytics'
@@ -218,6 +221,22 @@ function googleOAuthPendingFlowAction(
   if (requiresBrowserBinding && !browserCookieMatches) return 'preserve-unmatched-browser'
   if (!isCurrentGeneration || !fieldsMatch || expired) return 'reject-and-burn'
   return 'accept'
+}
+
+/** A connection is removed only from the project that made it. Another project gets this instead. */
+export function googleConnectionOwnedElsewhere(type: GoogleConnectionType) {
+  return validationError(
+    `This Google ${type.toUpperCase()} connection is owned by a different project. Disconnect from the owning project instead.`,
+  )
+}
+
+/**
+ * Connecting from another project gets this. It never asks for a disconnect:
+ * that takes the saved data away from every project on the domain.
+ */
+function googleConnectedElsewhere(type: GoogleConnectionType): string {
+  const again = type === 'gbp' ? 'Connect again from that project instead.' : googleReconnectSteps(type, null)
+  return `This Google ${type.toUpperCase()} connection is owned by a different project. ${again}`
 }
 
 export function googleOAuthDisconnectShouldRevoke(
@@ -669,49 +688,24 @@ async function getValidToken(
 }
 
 /**
- * When a self-hosted operator uses their own Google OAuth client, the single
- * most common live-GSC failure is the Search Console API simply not being
- * enabled on that OAuth client's Google Cloud project. Google returns a 403
- * whose body names the GCP project number and a deep link to enable it. Detect
- * that exact shape and lift the project number + enable links into structured
- * fields so the dashboard can render a one-click "Action needed" remediation
- * (and the CLI/agents get a machine-readable `reason`). Returns null when the
- * 403 is some other forbidden (e.g. the account just lacks property access).
+ * The refusal for a token refresh that trying again cannot fix, or null (see
+ * `googleRefreshRepair`). Pass `forbidden`, or the 4xx factory the route
+ * already refuses with. Never a 401, which ends the caller's own session, or
+ * a 5xx, which tells an agent to try again.
  */
-function parseGscApiDisabled(
-  message: string,
-): { projectNumber: string | null; enableUrl: string; indexingApiUrl: string } | null {
-  if (!/accessNotConfigured|SERVICE_DISABLED|has not been used in project|is disabled/i.test(message)) {
-    return null
-  }
-  // Prefer the project number from Google's own enable URL; fall back to the
-  // "...in project <N>..." prose. Project numbers are bare integers.
-  const projectNumber = message.match(/[?&]project=(\d+)/)?.[1] ?? message.match(/project\s+(\d+)/i)?.[1] ?? null
-  const base = 'https://console.developers.google.com/apis/api'
-  const qs = projectNumber ? `?project=${projectNumber}` : ''
-  return {
-    projectNumber,
-    enableUrl: `${base}/searchconsole.googleapis.com/overview${qs}`,
-    indexingApiUrl: `${base}/indexing.googleapis.com/overview${qs}`,
-  }
-}
-
-/**
- * Recover the upstream HTTP status from a GoogleAuthError thrown by
- * refreshAccessToken / exchangeCode. Those set `.statusCode` only for the 429
- * rate-limit case; every other failure embeds the status in the message
- * ("Token refresh failed (400): …"). We deliberately do NOT widen `.statusCode`
- * at the throw site: the global error handler (`errorResponseFor` in
- * error-response.ts) forwards a non-AppError's `.statusCode` as the HTTP
- * response (only a rate limit becomes a 502), so populating it would flip
- * the UNWRAPPED GBP/GSC endpoints from a 500 to a raw upstream 4xx — and a
- * leaked 401 would force a dashboard logout, the very bug this path prevents.
- * Reading it back out here keeps the status confined to the wrapped GSC routes.
- */
-function googleAuthErrorStatus(err: GoogleAuthError): number | null {
-  if (err.statusCode != null) return err.statusCode
-  const match = err.message.match(/failed \((\d{3})\)/)
-  return match ? Number(match[1]) : null
+export function googleRefreshRefusal(
+  err: unknown,
+  signIn: GoogleSignIn,
+  context: string,
+  reconnectFrom: string | null,
+  factory: (message: string, details: Record<string, unknown>) => AppError = forbidden,
+  details?: Record<string, unknown>,
+): AppError | null {
+  const repair = googleRefreshRepair(err, signIn, reconnectFrom)
+  if (!repair || !(err instanceof GoogleAuthError)) return null
+  return factory(googleRepairText(repair, context), {
+    ...details, reason: `${signIn}-reconnect`, upstreamStatus: googleAuthErrorStatus(err), remediation: repair.remediation,
+  })
 }
 
 /** Why a Search Console call failed, read from the error before it becomes an API error. */
@@ -757,11 +751,11 @@ function gscOutcomeFailure(err: unknown): ReturnType<typeof classifyOutcomeError
  * `validationError` from `getValidToken`) are genuine canonry-side errors and
  * pass through unchanged.
  */
-function gscErrorToAppError(err: unknown, context: string): AppError {
+function gscErrorToAppError(err: unknown, context: string, reconnectFrom: string | null): AppError {
   if (err instanceof AppError) return err
 
   if (err instanceof GoogleApiError) {
-    const disabled = err.status === 403 ? parseGscApiDisabled(err.message) : null
+    const disabled = disabledSearchConsoleApi(err)
     if (!disabled && err.status < 500 && isRateLimitError(err)) {
       return providerRateLimited(
         `${context}: Google Search Console is rate-limiting this connection. Try again later.`,
@@ -770,12 +764,15 @@ function gscErrorToAppError(err: unknown, context: string): AppError {
     }
     if (err.status === 403) {
       if (disabled) {
-        const inProject = disabled.projectNumber ? ` (project ${disabled.projectNumber})` : ''
-        return forbidden(
-          `${context}: the Google Search Console API is not enabled for your Google Cloud project${inProject}. `
-            + `Enable the Search Console API and the Indexing API, wait ~2–5 minutes, then retry: ${disabled.enableUrl}`,
-          { reason: 'gsc-api-disabled', upstreamStatus: 403, ...disabled },
-        )
+        // The most common live failure with the operator's own Google app. The
+        // links are fields too, so the dashboard can show them as buttons.
+        const repair = googleApiDisabledRepair(disabled)
+        const { projectNumber, enableUrl } = disabled
+        return forbidden(googleRepairText(repair, context), {
+          reason: 'gsc-api-disabled', upstreamStatus: 403, projectNumber, enableUrl,
+          indexingApiUrl: googleApiEnableUrl(INDEXING_API.service, projectNumber),
+          remediation: repair.remediation,
+        })
       }
       return forbidden(
         `${context}: the connected Google account does not have access to a verified Search Console property `
@@ -784,30 +781,26 @@ function gscErrorToAppError(err: unknown, context: string): AppError {
       )
     }
     if (err.status === 401) {
+      const remediation = googleReconnectSteps('gsc', reconnectFrom)
       return forbidden(
-        `${context}: the Google connection has expired or was revoked. Reconnect Google Search Console.`,
-        { reason: 'gsc-reconnect', upstreamStatus: 401 },
+        `${context}: the Google connection has expired or was revoked. ${remediation}`,
+        { reason: 'gsc-reconnect', upstreamStatus: 401, remediation },
       )
     }
     return providerError(`${context}: ${err.message}`, { upstreamStatus: err.status })
   }
 
   if (err instanceof GoogleAuthError) {
-    // Token exchange/refresh failed. A 4xx (typically invalid_grant on a
-    // revoked refresh token) is a non-retryable reconnect signal; a 429 is a
-    // rate limit; anything else is treated as a transient upstream error.
+    // A 4xx is a non-retryable reconnect signal, and invalid_grant says why:
+    // the sign-in ended. A 429 is a rate limit; anything else is treated as a
+    // transient upstream error.
+    const refused = googleRefreshRefusal(err, 'gsc', context, reconnectFrom)
+    if (refused) return refused
     const status = googleAuthErrorStatus(err)
     if (status === 429) {
       return providerRateLimited(
         `${context}: Google is rate-limiting token refreshes for this connection. Try again later.`,
         { upstreamStatus: 429 },
-      )
-    }
-    if (status != null && status >= 400 && status < 500) {
-      return forbidden(
-        `${context}: the stored Google credentials are no longer valid (token refresh failed). `
-          + 'Reconnect Google Search Console.',
-        { reason: 'gsc-reconnect', upstreamStatus: status },
       )
     }
     return providerError(
@@ -898,15 +891,12 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     throw validationError('Google auth storage is not configured for this deployment')
   }
 
-  // A sitemap is a domain-wide setting. A project key may edit only its own
-  // unshared connection, including when a sibling appears during discovery.
-  function requireSitemapAuthority(
+  // A connection is a domain-wide setting. A project key may change only its
+  // own unshared one, including when a sibling appears during discovery.
+  function requireConnectionAuthority(
     request: FastifyRequest, project: { id: string; canonicalDomain: string }, connection?: GoogleConnectionRecord,
   ) {
-    if ((connection?.createdByProjectId && connection.createdByProjectId !== project.id)
-      || projectsSharingGoogleConnection(app.db, project.canonicalDomain).some(row => row.id !== project.id)) {
-      requireInstanceAdministrator(request)
-    }
+    if (!ownsConnectionAlone(app.db, project, connection)) requireInstanceAdministrator(request)
   }
 
   // The grant is keyed by exact domain. Only the owner can remove it, and
@@ -914,13 +904,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
   function disconnectProjects(
     request: FastifyRequest, project: { id: string; canonicalDomain: string }, connection: GoogleConnectionRecord, confirmShared?: string,
   ) {
-    if (connection.createdByProjectId && connection.createdByProjectId !== project.id) {
-      throw validationError(
-        `This Google ${connection.connectionType.toUpperCase()} connection is owned by a different project. Disconnect from the owning project instead.`,
-      )
-    }
+    if (madeByAnotherProject(app.db, project, connection)) throw googleConnectionOwnedElsewhere(connection.connectionType)
+    requireConnectionAuthority(request, project, connection)
     const sharing = projectsSharingGoogleConnection(app.db, project.canonicalDomain)
-    if (sharing.length > 1) requireInstanceAdministrator(request)
     if (connection.connectionType === 'gbp' && sharing.length > 1) {
       // Bind approval to the exact projects shown and the grant. Recheck it
       // synchronously on both DELETE routes before changing either store.
@@ -991,10 +977,17 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const project = resolveProject(app.db, request.params.name)
     if (telemetryRead(() => opts.googleConnectionStore?.getConnection(project.canonicalDomain, type), undefined)) attempt.update({ action: 'reauth' })
     const adminGrant = isInstanceAdministrator(request)
+    const stored = opts.googleConnectionStore?.getConnection(project.canonicalDomain, type)
+    // Nobody may take over the connection of a live project, so say it before the
+    // consent screen. The callback checks again, because this can change meanwhile.
+    if (madeByAnotherProject(app.db, project, stored)) {
+      attempt.failed(undefined, 'ALREADY_CONNECTED')
+      throw validationError(googleConnectedElsewhere(type))
+    }
     if (!adminGrant) {
       if (type !== 'gbp' && selectedPropertyId !== undefined) throw forbidden('Selecting a Google property requires an instance administrator.')
-      if (projectsSharingGoogleConnection(app.db, project.canonicalDomain).some(other => other.id !== project.id)) {
-        throw forbidden('Authorizing a shared Google connection requires an instance administrator.')
+      if (!ownsConnectionAlone(app.db, project, stored)) {
+        throw forbidden('Authorizing a Google connection that another project uses, or that a deleted or moved project left, requires an instance administrator.')
       }
     }
 
@@ -1257,18 +1250,13 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       const expiresAt = new Date(Date.now() + tokens.expires_in * 1000).toISOString()
       const existing = store.getConnection(domain, type)
 
-      // Refuse to overwrite a connection owned by a different project. Legacy
-      // rows without an owner (NULL `createdByProjectId`) are claimable; the
-      // first connect to land on them sets the owner and locks future writes.
-      if (existing && existing.createdByProjectId && existing.createdByProjectId !== projectId) {
+      // Refuse to overwrite a connection owned by a different project. One
+      // without an owner is claimable, such as a legacy row (NULL
+      // `createdByProjectId`) or one whose project is gone; the first connect
+      // to land on it sets the owner and locks future writes.
+      if (madeByAnotherProject(app.db, { id: projectId, canonicalDomain: domain }, existing)) {
         attempt.failed(undefined, 'ALREADY_CONNECTED')
-        return reply
-          .status(403)
-          .send(
-            `This domain already has a Google ${type.toUpperCase()} connection owned by another project. ` +
-              `Disconnect it from that project first (DELETE /api/v1/projects/<owner>/google/connections/${escapeHtml(type)}) ` +
-              `before re-connecting from "${escapeHtml(projectName)}".`,
-          )
+        return reply.status(403).send(googleConnectedElsewhere(type))
       }
       // Check after the remote token exchange. The project may have moved or another project may now share its connection.
       const sharing = projectsSharingGoogleConnection(app.db, domain)
@@ -1276,14 +1264,18 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         attempt.failed(undefined, 'OAUTH_STATE_INVALID')
         return reply.status(400).send('The project or its domain changed. Restart Google authorization.')
       }
-      if (!parsedState.instanceAdministrator && ((type !== 'gbp' && propertyId !== undefined) || sharing.length > 1)) {
+      if (!parsedState.instanceAdministrator && ((type !== 'gbp' && propertyId !== undefined)
+        || !ownsConnectionAlone(app.db, { id: projectId, canonicalDomain: domain }, existing))) {
         attempt.failed(undefined, 'AUTH_DENIED')
-        return reply.status(403).send('Selecting a property or authorizing a shared connection requires an instance administrator. Restart Google authorization.')
+        return reply.status(403).send('Selecting a property, or authorizing a connection that another project made or uses, requires an instance administrator. Restart Google authorization.')
       }
 
       const ga4Before = ga4PropertiesBefore(type, domain)
       assertWebsiteSelection(type, propertyId)
       const nextPropertyId = propertyId ?? existing?.propertyId ?? null
+      // A project that takes a connection over never goes on with the token of
+      // the Google account that signed in for the project before it.
+      const takesOver = !!existing?.createdByProjectId && existing.createdByProjectId !== projectId
       changeConnection(type, domain, existing?.propertyId, nextPropertyId, (tx) => {
         store.upsertConnection({
           domain,
@@ -1292,10 +1284,10 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           ...(type === 'gsc' ? { sitemapUrl: retainedGscSitemap(existing, nextPropertyId) } : {}),
           grantId: crypto.randomUUID(),
           accessToken: tokens.access_token,
-          refreshToken: tokens.refresh_token ?? existing?.refreshToken ?? null,
+          refreshToken: tokens.refresh_token ?? (takesOver ? null : existing?.refreshToken) ?? null,
           tokenExpiresAt: expiresAt,
           scopes: tokens.scope?.split(' ') ?? [],
-          createdByProjectId: existing?.createdByProjectId ?? projectId,
+          createdByProjectId: projectId,
           createdAt: existing?.createdAt ?? now,
           updatedAt: now,
         })
@@ -1397,7 +1389,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       const sites = await listSites(accessToken)
       return { sites }
     } catch (err) {
-      throw gscErrorToAppError(err, 'Failed to list Search Console properties')
+      throw gscErrorToAppError(err, 'Failed to list Search Console properties', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
     }
   })
 
@@ -1437,7 +1429,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         reply.header('Cache-Control', 'private, no-store')
         return await readGscReport(accessToken, siteUrl, { startDate, endDate, scope, type, dimension, limit, offset }, view)
       } catch (err) {
-        throw gscErrorToAppError(err, 'Failed to read Search Console performance')
+        throw gscErrorToAppError(err, 'Failed to read Search Console performance', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
       }
     },
   )
@@ -2019,7 +2011,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       claimSearchSite(app.db, 'google', { id: project.id, canonicalDomain: current.domain }, propertyId)
     } catch (err) {
       outcome.report({ status: OutcomeStatuses.failed, ...gscOutcomeFailure(err) })
-      throw gscErrorToAppError(err, 'Failed to inspect URL in Search Console')
+      throw gscErrorToAppError(err, 'Failed to inspect URL in Search Console', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
     }
     const ir = result.inspectionResult
     const idx = ir.indexStatusResult
@@ -2371,7 +2363,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           : sitemaps.map((sitemap) => sitemap.path),
       }
     } catch (err) {
-      throw gscErrorToAppError(err, 'Failed to list Search Console sitemaps')
+      throw gscErrorToAppError(err, 'Failed to list Search Console sitemaps', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
     }
   })
 
@@ -2421,7 +2413,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       ({ accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret))
     } catch (err) {
       outcome.report({ status: OutcomeStatuses.failed, ...gscOutcomeFailure(err) })
-      throw gscErrorToAppError(err, 'Failed to authorize Search Console sitemap submission')
+      throw gscErrorToAppError(err, 'Failed to authorize Search Console sitemap submission', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
     }
 
     const results: Array<{ sitemapUrl: string; status: 'accepted' | 'error'; submittedAt?: string; error?: string; code?: BatchItemErrorCode }> = []
@@ -2440,7 +2432,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         results.push({ sitemapUrl, status: 'accepted', submittedAt })
       } catch (err) {
         lastSubmitError = err
-        results.push({ sitemapUrl, status: 'error', error: describeError(err), code: batchItemErrorCode(err) })
+        results.push({ sitemapUrl, status: 'error', error: describeGoogleFailure(err, 'gsc'), code: batchItemErrorCode(err) })
       }
     }
     const accepted = results.filter((result) => result.status === 'accepted').length
@@ -2471,7 +2463,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       throw gscPropertyNotSet(project.name)
     }
 
-    requireSitemapAuthority(request, project, conn)
+    requireConnectionAuthority(request, project, conn)
     // Config-backed stores can update the same object in place. Keep the
     // selection we queried across the token refresh and provider request.
     const { propertyId, sitemapUrl: previousSitemap, createdByProjectId, createdAt, grantId } = conn
@@ -2480,7 +2472,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
       sitemaps = await listSitemaps(accessToken, propertyId)
     } catch (err) {
-      throw gscErrorToAppError(err, 'Failed to discover Search Console sitemaps')
+      throw gscErrorToAppError(err, 'Failed to discover Search Console sitemaps', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
     }
 
     if (sitemaps.length === 0) {
@@ -2499,7 +2491,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       || !isSameSearchSite(current.propertyId, propertyId) || current.sitemapUrl !== previousSitemap) {
       throw operationInProgress('The project, Search Console connection or sitemap changed during discovery. Retry with the current settings.')
     }
-    requireSitemapAuthority(request, currentProject, current)
+    requireConnectionAuthority(request, currentProject, current)
     store.updateConnection(project.canonicalDomain, 'gsc', {
       sitemapUrl,
       updatedAt: new Date().toISOString(),
@@ -2576,7 +2568,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     }
 
     const type = request.params.type as GoogleConnectionType
-    requireSitemapAuthority(request, project, store.getConnection(project.canonicalDomain, type))
+    requireConnectionAuthority(request, project, store.getConnection(project.canonicalDomain, type))
     const conn = store.updateConnection(
       project.canonicalDomain,
       type,
@@ -2638,7 +2630,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
     const store = requireConnectionStore()
 
     const project = resolveProject(app.db, request.params.name)
-    const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret)
+    const { accessToken } = await getValidToken(store, project.canonicalDomain, 'gsc', googleClientId, googleClientSecret).catch((err: unknown) => {
+      throw gscErrorToAppError(err, 'Failed to request indexing', reconnectProject(app.db, project, store.getConnection(project.canonicalDomain, 'gsc')))
+    })
 
     let urlsToNotify: string[] = request.body?.urls ?? []
 
@@ -2730,7 +2724,7 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
           sent: true,
         })
       } catch (err) {
-        const msg = describeError(err)
+        const msg = describeGoogleFailure(err, 'gsc')
         results.push({
           url,
           type: 'URL_UPDATED',

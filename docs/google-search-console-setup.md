@@ -340,6 +340,26 @@ canonry google disconnect <project>
 canonry google connect <project>
 ```
 
+### `The Google sign-in ended`
+
+Google ended the connection. Run the command from the message: `canonry google connect <project>`. Canonry keeps the saved history and the property.
+
+Projects with the same domain share one connection. If the message says that another project made the connection, run the command with the name of that project.
+
+### `The stored Google credentials are no longer valid`
+
+Google refused the Google app that is saved in Canonry. The app changed, or its client secret is wrong.
+
+1. Save the correct client ID and secret, as in [Step 3](#step-3--configure-canonry-with-oauth-credentials).
+2. Run the command from the message: `canonry google connect <project>`.
+
+### The connection stops after seven days
+
+Your Google app is External and its status is **Testing**. Google ends each connection to such an app after seven days.
+
+1. Open [Audience](https://console.cloud.google.com/auth/audience) and choose **Publish app**.
+2. Connect again with `canonry google connect <project>`.
+
 ### `redirect_uri_mismatch` error during OAuth
 
 Google rejected the callback because the redirect URI isn't registered. The error page shows the exact URI that was used.
@@ -377,8 +397,8 @@ minutes for the change to propagate, then retry:
   https://console.developers.google.com/apis/api/indexing.googleapis.com/overview?project=YOUR_PROJECT_ID
   ```
 
-The dashboard banner deep-links straight to the enable page with your project number
-already filled in. The 403 does **not** log you out — a Google permission error is not
+The dashboard banner, the CLI message and `canonry doctor` link straight to the enable
+page, with your project number already filled in. The 403 does **not** log you out — a Google permission error is not
 a canonry session error, so your dashboard session stays valid while you fix it.
 
 ### `Indexing API returned 403`

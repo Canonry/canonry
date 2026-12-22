@@ -87,6 +87,8 @@ export const HEALTH_CHECK_LABELS: Readonly<Record<string, string>> = {
  * rather than named.
  */
 export const HEALTH_FIXED_LINES: Readonly<Record<string, string>> = {
+  'google.auth.api-disabled': 'The Google Search Console API is on again.',
+  'ga.auth.api-disabled': 'The Google Analytics Data API is on again.',
   'google.auth.refresh-unreachable': 'Google is reachable again.',
   'ga.auth.refresh-unreachable': 'Google is reachable again.',
   'gbp.auth.refresh-unreachable': 'Google is reachable again.',

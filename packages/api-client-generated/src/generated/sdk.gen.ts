@@ -4774,6 +4774,8 @@ export const postApiV1ProjectsByNameGaConnect = <ThrowOnError extends boolean = 
 
 /**
  * Disconnect Google Analytics 4
+ *
+ * Removes the service account of the project and the Google sign-in of its domain. A sign-in that another project with the same domain made stays: disconnect it from that project. A sign-in that the caller may not remove stays too. GET /api/v1/projects/{name}/ga/status shows the property that the project still reads, if any.
  */
 export const deleteApiV1ProjectsByNameGaDisconnect = <ThrowOnError extends boolean = false>(options: Options<DeleteApiV1ProjectsByNameGaDisconnectData, ThrowOnError>): RequestResult<DeleteApiV1ProjectsByNameGaDisconnectResponses, DeleteApiV1ProjectsByNameGaDisconnectErrors, ThrowOnError> => (options.client ?? client).delete<DeleteApiV1ProjectsByNameGaDisconnectResponses, DeleteApiV1ProjectsByNameGaDisconnectErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
