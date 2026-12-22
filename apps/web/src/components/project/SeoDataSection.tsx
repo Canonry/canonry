@@ -2429,13 +2429,14 @@ function TrackedQueriesView({
       detail: `of ${INTEGER.format(readCount)} ${readCount === 1 ? 'query' : 'queries'}`,
       interactive: false,
     },
-    {
+    // A check that read only the first 10 results never looked lower, as `marketRankingBands` says.
+    ...(depth === null || depth > 10 || lowerCount > 0 ? [{
       key: 'lower',
       label: 'Lower',
       value: INTEGER.format(lowerCount),
       detail: 'position 11 and below',
       interactive: false,
-    },
+    }] : []),
     {
       key: 'notRanked',
       label: 'Not found',
