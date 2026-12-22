@@ -846,6 +846,25 @@ test('the change compares each answer with the check before, whatever else has a
   await change('Change since Mar 27', '75.0% 3 of 4 answers, up 50.0 pts since Mar 27')
   await waitFor(() => expect(tabs()).toEqual(['All2', 'Lost0', 'Gained2', 'Not mentioned0', 'Not cited2']))
 
+  // Last checked in January. The answers are still on the page, so it never says there was no check.
+  open([
+    { id: 'jan-5', at: '2026-01-05T15:00:00.000Z', answers: { 'metal roofs': { gemini: true } } },
+    { id: 'by-hand', at: '2026-04-08T20:00:00.000Z', only: ['metal roofs'], answers: { 'metal roofs': { gemini: true } } },
+  ], ['metal roofs'])
+  const head = () => screen.getByTestId('page-subtitle').textContent
+  await waitFor(() => expect(head()).toContain('No AI checks in the last 90 days'))
+  pick('Last 90 days', 'Last 30 days')
+  await waitFor(() => expect(head()).toContain('No AI checks in the last 30 days'))
+  pick('Last 30 days', 'Other dates')
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-02-01' } })
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-04-14' } })
+  await waitFor(() => expect(head()).toContain('No AI checks in the selected dates'))
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-02' } })
+  await waitFor(() => expect(head()).toContain('Latest check Jan 5, 10:00 AM EST'))
+  // Setup asked only the chosen queries. That is no check of the project yet.
+  open([{ id: 'setup', at: '2026-04-13T15:00:00.000Z', only: ['metal roofs'], answers: { 'metal roofs': { gemini: true } } }], ['metal roofs'])
+  await waitFor(() => expect(head()).toContain('No completed check yet'))
+
   // OpenAI answered one query then and all four now. The rate fell from 80%, and none of that is a change in an answer.
   open([
     { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true }, 'slate roofs': { gemini: true }, 'flat roofs': { gemini: false } } },

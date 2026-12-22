@@ -67,7 +67,8 @@ export function visibilityChecks(runs: readonly ApiRun[]) {
     askedSince: newestAt ? finished.filter(run => run.queries != null && run.createdAt > newestAt).reverse() : [],
     /** Every run that belongs to a check on the chart. */
     checkIds: new Set(whole.filter(run => times.includes(run.createdAt)).map(run => run.id)),
-    /** When the check before the newest one started. */
+    /** When the newest check started, and the one before it. */
+    newestAt: newestAt ?? null,
     previousAt: times.at(-2) ?? null,
   }
 }

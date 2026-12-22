@@ -2315,10 +2315,13 @@ function V8AiVisibilitySection({
     if (newestCheckAt) {
       parts.push(`${isTrailingAtLatest ? 'Checked' : 'Latest check'} ${v8FormatEasternInstant(newestCheckAt)}`)
     } else if (reportQuery.isSuccess) {
-      parts.push('No completed check yet')
+      // The report only looks inside the period, so nothing in it says there was never a check.
+      const chosenDates = customRange || (mode === 'advanced' && (selection?.from || selection?.to))
+      parts.push(mode === 'simple' && !simpleDashboard.newestCheckAt ? 'No completed check yet'
+        : `No AI checks in the ${chosenDates ? 'selected dates' : periodPreset === '30d' ? 'last 30 days' : 'last 90 days'}`)
     }
     return parts.join(' · ')
-  }, [isTrailingAtLatest, mode, newestCheckAt, reportQuery.isSuccess, servedSelection?.market?.label, servedSelection?.scope, singlePlaceName])
+  }, [customRange, isTrailingAtLatest, mode, newestCheckAt, periodPreset, reportQuery.isSuccess, selection?.from, selection?.to, servedSelection?.market?.label, servedSelection?.scope, simpleDashboard.newestCheckAt, singlePlaceName])
 
   // Build controls menus
   const locationMenuItems: ActionMenuItem[] = useMemo(() => [
