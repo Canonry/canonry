@@ -1,6 +1,6 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { backlinkDomainRanks, competitors, type DatabaseClient } from '@canonry/canonry-db'
-import { describeError, domainAuthorityScore, normalizeProjectDomain } from '@canonry/canonry-contracts'
+import { describeError, domainAuthorityScore, rankedDomain } from '@canonry/canonry-contracts'
 import type { queryDomainRanks } from '@canonry/canonry-integration-commoncrawl'
 import { createLogger } from './logger.js'
 
@@ -27,7 +27,7 @@ export function competitorDomains(db: DatabaseClient, projectId?: string): strin
 
 /** The domains this release has not been read for yet. */
 export function domainsWithoutRank(db: DatabaseClient, release: string, domains: readonly string[]): string[] {
-  const wanted = [...new Set(domains.map(normalizeProjectDomain).filter(Boolean))]
+  const wanted = [...new Set(domains.map(rankedDomain).filter(Boolean))]
   if (wanted.length === 0) return []
   const stored = new Set(db
     .select({ domain: backlinkDomainRanks.domain })
@@ -47,7 +47,7 @@ export function domainsWithoutRank(db: DatabaseClient, release: string, domains:
  * stored scores stay as they were, and the caller carries on.
  */
 export async function storeDomainRanks(db: DatabaseClient, input: DomainRanksInput): Promise<void> {
-  const domains = [...new Set(input.domains.map(normalizeProjectDomain).filter(Boolean))]
+  const domains = [...new Set(input.domains.map(rankedDomain).filter(Boolean))]
   if (domains.length === 0) return
   try {
     const { sitesInRelease, rows } = await input.queryDomainRanks({

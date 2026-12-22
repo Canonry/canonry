@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import { normalizeCompetitorDomain } from './url-normalize.js'
+
+/** The domain a score belongs to. A release ranks whole domains, so a site on a subdomain has its domain's score. */
+export function rankedDomain(site: string): string {
+  return normalizeCompetitorDomain(site)
+}
 
 /**
  * Canonry's log-scale Domain authority score derived from a site's harmonic

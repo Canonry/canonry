@@ -86,6 +86,8 @@ describe('executeReleaseSync', () => {
   it('drives status downloading → querying → ready and populates rows per project', async () => {
     insertProject('p1', 'roots', 'roots.io')
     insertProject('p2', 'laravel', 'laravel.com')
+    // A release ranks whole domains, so a site on a subdomain is read as its domain.
+    db.insert(competitors).values({ id: 'c2', projectId: 'p2', domain: 'docs.framework.example', createdAt: iso(1) }).run()
 
     const syncId = crypto.randomUUID()
     const release = 'cc-main-2026-jan-feb-mar'
@@ -126,10 +128,11 @@ describe('executeReleaseSync', () => {
 
     // One read of the ranks file covers every project and competitor, before the release reads as ready.
     expect(ranksReads).toEqual([
-      { file: `${release}-domain-ranks.txt.gz`, targets: ['laravel.com', 'rival.example', 'roots.io'], status: 'querying' },
+      { file: `${release}-domain-ranks.txt.gz`, targets: ['framework.example', 'laravel.com', 'rival.example', 'roots.io'], status: 'querying' },
     ])
     const ranks = db.select().from(backlinkDomainRanks).orderBy(backlinkDomainRanks.domain).all()
     expect(ranks.map(r => [r.domain, r.releaseId, r.rank, r.domainAuthority])).toEqual([
+      ['framework.example', release, null, 0],
       ['laravel.com', release, null, 0],
       ['rival.example', release, 1, 100],
       ['roots.io', release, 100, 50],
@@ -287,21 +290,34 @@ describe('executeReleaseSync', () => {
       { targetDomain: 'roots.io', linkingDomain: 'b.com', numHosts: 7 },
       { targetDomain: 'roots.io', linkingDomain: 'c.com', numHosts: 3 },
     ]
-    // This time the ranks file is gone upstream: the backlinks still land and the stored score stays.
+    // The ranks file is gone upstream, then cannot be read, then lists nobody: each time
+    // the backlinks still land and the stored score stays.
     const download = makeDeps().downloadFile
-    await executeReleaseSync(db, syncId, {
-      release,
-      deps: makeDeps({
-        queryBacklinks: async () => secondRows,
-        downloadFile: async (request) => {
-          if (request.url.endsWith('-domain-ranks.txt.gz')) throw new Error('HTTP 404 Not Found')
-          return download(request)
-        },
-        queryDomainRanks: async () => { throw new Error('a missing file must not be read') },
-      }),
-    })
-    expect(db.select().from(ccReleaseSyncs).where(eq(ccReleaseSyncs.id, syncId)).get()?.status).toBe('ready')
-    expect(db.select().from(backlinkDomainRanks).all().map(r => [r.domain, r.domainAuthority])).toEqual([['roots.io', 50]])
+    let ranksReads = 0
+    for (const [ranks, readsSoFar] of [
+      ['missing', 0],
+      [async () => { throw new Error('truncated file') }, 1],
+      [async () => ({ sitesInRelease: 0, rows: [] }), 2],
+    ] as const) {
+      await executeReleaseSync(db, syncId, {
+        release,
+        deps: makeDeps({
+          queryBacklinks: async () => secondRows,
+          downloadFile: async (request) => {
+            if (ranks === 'missing' && request.url.endsWith('-domain-ranks.txt.gz')) throw new Error('HTTP 404 Not Found')
+            return download(request)
+          },
+          queryDomainRanks: async () => {
+            ranksReads += 1
+            if (ranks === 'missing') throw new Error('a missing file must not be read')
+            return ranks()
+          },
+        }),
+      })
+      expect(ranksReads).toBe(readsSoFar)
+      expect(db.select().from(ccReleaseSyncs).where(eq(ccReleaseSyncs.id, syncId)).get()?.status).toBe('ready')
+      expect(db.select().from(backlinkDomainRanks).all().map(r => [r.domain, r.domainAuthority])).toEqual([['roots.io', 50]])
+    }
     const all = db.select().from(backlinkDomains).all()
     expect(all).toHaveLength(2)
     expect(all.map((r) => r.linkingDomain).sort()).toEqual(['b.com', 'c.com'])

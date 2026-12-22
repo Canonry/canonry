@@ -187,7 +187,7 @@ describe('executeBacklinkExtract', () => {
       .toEqual([['added.example', 0], ['known.example', 100], ['roots.io', 50]])
     expect(db.select().from(backlinkDomains).where(eq(backlinkDomains.projectId, 'p1')).all()).toHaveLength(1)
 
-    // Everything is ranked now, so the default dependency would throw on another read.
+    // Everything is ranked now, so the ranks file is not read again.
     const run2 = crypto.randomUUID()
     insertRun(run2, 'p1')
     await executeBacklinkExtract(db, run2, 'p1', {
@@ -196,8 +196,13 @@ describe('executeBacklinkExtract', () => {
           { targetDomain: 'roots.io', linkingDomain: 'second.com', numHosts: 2 },
           { targetDomain: 'roots.io', linkingDomain: 'third.com', numHosts: 3 },
         ],
+        queryDomainRanks: async ({ targets }) => {
+          ranksReads.push([...targets].sort())
+          return { sitesInRelease: 10_000, rows: [] }
+        },
       }),
     })
+    expect(ranksReads).toHaveLength(1)
     const rows = db.select().from(backlinkDomains).where(eq(backlinkDomains.projectId, 'p1')).all()
     expect(rows).toHaveLength(2)
     expect(rows.map((r) => r.linkingDomain).sort()).toEqual(['second.com', 'third.com'])

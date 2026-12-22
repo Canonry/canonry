@@ -23,9 +23,9 @@ import {
   backlinkSourceSchema,
   escapeLikePattern,
   missingDependency,
-  normalizeProjectDomain,
   parseDecimalInteger,
   parseRunError,
+  rankedDomain,
   validationError,
   type BacklinkDomainChangeFilter,
   type BacklinkHistoryEntry,
@@ -116,7 +116,7 @@ export function readDomainAuthorityMap(
   targetDomain: string,
   releaseIds?: readonly string[],
 ): Map<string, number | null> {
-  const domain = normalizeProjectDomain(targetDomain)
+  const domain = rankedDomain(targetDomain)
   if (!domain) return new Map()
   if (releaseIds && releaseIds.length === 0) return new Map()
 
@@ -143,7 +143,7 @@ export function readDomainAuthorityForReleases(
 ): Map<string, number | null> {
   const releasesByDomain = new Map<string, string[]>()
   for (const row of rows) {
-    const domain = normalizeProjectDomain(row.targetDomain)
+    const domain = rankedDomain(row.targetDomain)
     if (!domain) continue
     const list = releasesByDomain.get(domain) ?? []
     list.push(row.release)

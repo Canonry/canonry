@@ -695,7 +695,7 @@ describe('Backlinks routes', () => {
 
   describe('GET /projects/:name/backlinks/history', () => {
     it('returns history entries ordered oldest-first by queriedAt', async () => {
-      insertProject(db, 'p1', 'roots', 'roots.io')
+      insertProject(db, 'p1', 'roots', 'docs.roots.io')
       const now = new Date().toISOString()
       db.insert(ccReleaseSyncs).values({
         id: 's1', release: 'cc-main-2025-oct-nov-dec', status: 'ready',
@@ -708,17 +708,18 @@ describe('Backlinks routes', () => {
       db.insert(backlinkSummaries).values({
         id: crypto.randomUUID(), projectId: 'p1',
         releaseSyncId: 's1', release: 'cc-main-2025-oct-nov-dec',
-        targetDomain: 'roots.io',
+        targetDomain: 'docs.roots.io',
         totalLinkingDomains: 3, totalHosts: 30, top10HostsShare: '1.000000',
         queriedAt: '2025-12-01T00:00:00.000Z', createdAt: '2025-12-01T00:00:00.000Z',
       }).run()
       db.insert(backlinkSummaries).values({
         id: crypto.randomUUID(), projectId: 'p1',
         releaseSyncId: 's2', release: 'cc-main-2026-jan-feb-mar',
-        targetDomain: 'roots.io',
+        targetDomain: 'docs.roots.io',
         totalLinkingDomains: 5, totalHosts: 100, top10HostsShare: '0.800000',
         queriedAt: now, createdAt: now,
       }).run()
+      // The release ranks the whole domain, and the project is a subdomain of it.
       db.insert(backlinkDomainRanks).values({
         domain: 'roots.io', releaseId: 'cc-main-2026-jan-feb-mar', rank: 1_234_567, domainAuthority: 25, fetchedAt: now,
       }).run()
