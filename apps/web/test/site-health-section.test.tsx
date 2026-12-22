@@ -509,8 +509,9 @@ test('leads with the score view, truthful numbers row, and an explicit disabled 
   expect(within(strip).getByText('out of 100, first scan')).not.toBeNull()
   expect(within(strip).getByText('37')).not.toBeNull()
   expect(within(strip).getByText('of 42 found')).not.toBeNull()
-  expect(within(strip).getByText('None')).not.toBeNull()
-  expect(within(strip).getByText('not checked')).not.toBeNull()
+  // Nobody looked, so this never reads as none.
+  expect(within(strip).getByText('Not checked')).not.toBeNull()
+  expect(within(strip).queryByText('None')).toBeNull()
   expect(screen.getByText('Score view for run_1')).not.toBeNull()
 
   const pagesScannedTab = within(strip).getByRole('tab', { name: /of 42 found/ })
@@ -543,16 +544,16 @@ test('a scan whose pages and links did not load says so, never that its links we
   renderSection(queryClient)
 
   expect(await within(numbersStrip()).findByText('loading')).not.toBeNull()
-  expect(within(numbersStrip()).queryByText('not checked')).toBeNull()
+  expect(within(numbersStrip()).queryByText('Not checked')).toBeNull()
   release()
   const alert = await screen.findByText('Pages and links from this scan could not load: Database is busy')
   expect(within(numbersStrip()).getByText('84')).not.toBeNull()
   expect(within(numbersStrip()).getByText('did not load')).not.toBeNull()
-  expect(within(numbersStrip()).queryByText('not checked')).toBeNull()
+  expect(within(numbersStrip()).queryByText('Not checked')).toBeNull()
   failing = false
   fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
   // The same scan, once read, is one that really did not check its links.
-  expect(await within(numbersStrip()).findByText('not checked')).not.toBeNull()
+  expect(await within(numbersStrip()).findByText('Not checked')).not.toBeNull()
   expect(screen.queryByText(/could not load/)).toBeNull()
 })
 
@@ -758,7 +759,7 @@ test('keyboard navigation preserves the numbers row totals across Score and Page
   expect(within(strip).getByText('84')).not.toBeNull()
   expect(within(strip).getByText('37')).not.toBeNull()
   expect(within(strip).getByText('of 42 found')).not.toBeNull()
-  expect(within(strip).getByText('None')).not.toBeNull()
+  expect(within(strip).getByText('Not checked')).not.toBeNull()
 
   const pagesTooltip = within(strip).getByRole('button', { name: 'Pages scanned' })
   fireEvent.focus(pagesTooltip)

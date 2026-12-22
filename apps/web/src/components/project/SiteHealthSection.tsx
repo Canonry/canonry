@@ -3382,7 +3382,7 @@ export function SiteHealthSection({
               </div>
               <div className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline whitespace-nowrap">
                 {deadLinksDisabledOrUnavailable ? (
-                  <span className="v8-soft self-center text-copy-15 font-medium text-secondary">None</span>
+                  <span className="v8-soft self-center text-copy-15 font-medium text-secondary">Not checked</span>
                 ) : scanDetailsFailed || deadLinksQuery.isError ? (
                   <span className="v8-soft self-center text-copy-15 font-medium text-secondary">Unavailable</span>
                 ) : (
@@ -3392,7 +3392,7 @@ export function SiteHealthSection({
                 )}
               </div>
               <div className="b mt-1 block min-h-6 whitespace-nowrap text-copy-14 text-secondary">
-                {scanDetailsFailed ? 'did not load' : scanDetailsLoading ? 'loading' : deadLinksDisabledOrUnavailable ? 'not checked' : `of ${metricValue(deadLinksChecked)} checked`}
+                {scanDetailsFailed ? 'did not load' : scanDetailsLoading ? 'loading' : deadLinksDisabledOrUnavailable ? '' : `of ${metricValue(deadLinksChecked)} checked`}
               </div>
             </div>
           </div>
