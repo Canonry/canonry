@@ -8,8 +8,10 @@ import {
   runs,
   gscSearchData,
   gscDailyTotals,
+  gscQueryDailyTotals,
   gscDataWatermarks,
 } from '@canonry/canonry-db'
+import { calendarDateRange, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from '../src/config.js'
 import { executeGscSync } from '../src/gsc-sync.js'
 
@@ -138,23 +140,60 @@ describe('executeGscSync — fetch window', () => {
 })
 
 describe('executeGscSync — days since the last sync', () => {
-  test('reaches back to the last stored day, so time away never reads as days without traffic', async () => {
-    // Days since the last stored one, days asked for, and days the request must cover.
-    for (const [away, days, covered] of [[3, undefined, 30], [80, undefined, 81], [80, 7, 81], [600, undefined, 480]] as const) {
-      const db = createTestDatabase()
-      try {
-        seedProject(db)
-        seedRun(db, 'run_away')
-        db.insert(gscDataWatermarks).values({ projectId: 'proj_gsc', dataThroughDate: daysAgo(away), updatedAt: new Date().toISOString() }).run()
-        fetchSearchAnalyticsMock.mockReset().mockResolvedValue([])
+  // The 30th in UTC, still the 29th on Google's Pacific calendar.
+  const today = '2026-11-29'
+  const dayBefore = (days: number) => shiftIsoCalendarDate(today, -days)
+  const tables = [gscSearchData, gscDailyTotals, gscQueryDailyTotals]
+  let db: ReturnType<typeof createClient>
 
-        await executeGscSync(db, 'run_away', 'proj_gsc', { config: testConfig(), days })
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-30T05:00:00Z') })
+    return () => {
+      db.$client.close()
+      vi.useRealTimers()
+    }
+  })
 
-        const starts = fetchSearchAnalyticsMock.mock.calls.map(call => (call[2] as { startDate: string }).startDate)
-        expect(starts, `${away} days away`).toEqual(Array(3).fill(daysAgo(covered + 3)))
-      } finally {
-        db.$client.close()
-      }
+  /** A project whose stored data ends `days` before today. */
+  function away(days: number) {
+    db = createTestDatabase()
+    seedProject(db)
+    db.insert(gscDataWatermarks).values({ projectId: 'proj_gsc', dataThroughDate: dayBefore(days), updatedAt: '2026-01-01T00:00:00Z' }).run()
+  }
+
+  /** One row a day in every report. A report longer than `maxDays` is over the row limit, so it fails whole. */
+  function googleAnswers(maxDays: number) {
+    fetchSearchAnalyticsMock.mockReset().mockImplementation(async (_token: string, _property: string, report: { startDate: string; endDate: string; dimensions?: string[] }) => {
+      vi.setSystemTime(Date.now() + 1000)
+      const dates = calendarDateRange(report.startDate, report.endDate)
+      const endless = fetchSearchAnalyticsMock.mock.calls.length > 100
+      if (dates.length > maxDays || endless) throw new Error('Search Console refused the report')
+      const row: Record<string, string> = { query: 'harborline', page: `https://${DOMAIN}/`, country: 'usa', device: 'DESKTOP' }
+      const keys = report.dimensions ?? ['query', 'page', 'country', 'device', 'date']
+      return dates.map(date => ({ keys: keys.map(key => row[key] ?? date), clicks: 1, impressions: 10, ctr: 0.1, position: 5 }))
+    })
+  }
+
+  async function sync(id: string, days?: number) {
+    seedRun(db, id)
+    await executeGscSync(db, id, 'proj_gsc', { config: testConfig(), days })
+  }
+
+  /** The day of every stored row, per report. */
+  const storedDays = () => tables.map(table => db.select({ date: table.date }).from(table).orderBy(table.date).all().map(row => row.date))
+
+  test('collects every day since the last stored one, in reports no longer than a usual sync', async () => {
+    // Days since the last stored one, days asked for, days to collect, and the longest report that fits the row limit.
+    for (const [since, days, collected, longest] of [[3, undefined, 30, 34], [3, -5, 30, 34], [80, undefined, 81, 34], [80, 7, 81, 11], [600, undefined, 480, 34]] as const) {
+      away(since)
+      googleAnswers(longest)
+      await sync('run_away', days)
+
+      const every = calendarDateRange(dayBefore(collected + 3), today)
+      expect(storedDays(), `${since} days away`).toEqual(tables.map(() => every))
+      // The month check reads which days one sync covered from this shared timestamp.
+      const { updatedAt } = db.select().from(gscDataWatermarks).get()!
+      expect(db.selectDistinct({ createdAt: gscDailyTotals.createdAt }).from(gscDailyTotals).all()).toEqual([{ createdAt: updatedAt }])
     }
   })
 })
