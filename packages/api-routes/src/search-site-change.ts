@@ -38,8 +38,8 @@ type Engine = keyof typeof searchSites
 
 const ARCHIVE_CHUNK_ROWS = 500
 
-function columnsOf(tx: Transaction, table: string): string[] {
-  return tx.all<{ name: string }>(sql`SELECT name FROM pragma_table_info(${table})`).map(column => column.name)
+function columnsOf(tx: Transaction, table: string) {
+  return tx.all<{ name: string; required: number }>(sql`SELECT name, "notnull" AS required FROM pragma_table_info(${table})`)
 }
 
 function archiveOf(engine: Engine, projectId: string, site: string) {
@@ -50,17 +50,18 @@ function archiveOf(engine: Engine, projectId: string, site: string) {
 
 /**
  * Takes the project's live rows out, into the archive when their site is known.
- *
- * An older archive of the same site gives way: the live rows are newer, and
- * `gsc_search_data` has no unique key to keep a day from counting twice.
+ * Live rows replace an older archive of the same table and site: they are newer,
+ * and `gsc_search_data` has no unique key to keep a day from counting twice.
  */
 function removeLiveRows(tx: Transaction, engine: Engine, projectId: string, site: string | null, archivedAt: string): number {
   let removed = 0
-  if (site) tx.delete(archivedSearchHistory).where(archiveOf(engine, projectId, site)).run()
   for (const table of searchSites[engine].tables) {
     const name = getTableName(table)
+    const live = tx.get(sql`SELECT 1 FROM ${sql.identifier(name)} WHERE project_id = ${projectId} LIMIT 1`)
+    if (!live) continue
     if (site) {
-      const columns = columnsOf(tx, name)
+      tx.delete(archivedSearchHistory).where(and(archiveOf(engine, projectId, site), eq(archivedSearchHistory.tableName, name))).run()
+      const columns = columnsOf(tx, name).map(column => column.name)
       const values = sql.join(columns.map(column => sql.identifier(column)), sql`, `)
       tx.run(sql`
         INSERT INTO archived_search_history (project_id, engine, site_url, table_name, columns, rows, archived_at)
@@ -79,25 +80,27 @@ function removeLiveRows(tx: Transaction, engine: Engine, projectId: string, site
  * Moves a site's archived rows back into the live tables.
  *
  * A sync run deleted meanwhile takes its rows with it, as it would have in the
- * live table: its link becomes NULL, and a column that requires one drops the
- * row. A column added since the archive keeps its default.
+ * live table: its link becomes NULL, or the row goes when the link is required.
+ * Anything else that does not fit fails the whole change and loses nothing.
  */
 function restoreArchive(tx: Transaction, engine: Engine, projectId: string, site: string): number {
   const archive = archiveOf(engine, projectId, site)
   let restored = 0
   for (const table of searchSites[engine].tables) {
     const name = getTableName(table)
-    const live = new Set(columnsOf(tx, name))
+    const live = new Map(columnsOf(tx, name).map(column => [column.name, column.required]))
     const shapes = tx.selectDistinct({ columns: archivedSearchHistory.columns }).from(archivedSearchHistory)
       .where(and(archive, eq(archivedSearchHistory.tableName, name))).all()
     for (const { columns } of shapes) {
       const kept = columns.flatMap((column, index) => live.has(column) ? [{ column, value: sql`json_extract(archived.value, ${`$[${index}]`})` }] : [])
+      const run = kept.find(({ column }) => column === 'sync_run_id')?.value
       restored += tx.run(sql`
-        INSERT OR IGNORE INTO ${sql.identifier(name)} (${sql.join(kept.map(({ column }) => sql.identifier(column)), sql`, `)})
+        INSERT INTO ${sql.identifier(name)} (${sql.join(kept.map(({ column }) => sql.identifier(column)), sql`, `)})
         SELECT ${sql.join(kept.map(({ column, value }) => column === 'sync_run_id' ? sql`(SELECT id FROM runs WHERE id = ${value})` : value), sql`, `)}
         FROM archived_search_history AS history, json_each(history.rows) AS archived
         WHERE history.project_id = ${projectId} AND history.engine = ${engine} AND history.site_url = ${site}
-          AND history.table_name = ${name} AND history.columns = ${JSON.stringify(columns)}`).changes
+          AND history.table_name = ${name} AND history.columns = ${JSON.stringify(columns)}
+          ${run && live.get('sync_run_id') ? sql`AND EXISTS (SELECT 1 FROM runs WHERE id = ${run})` : sql``}`).changes
     }
   }
   tx.delete(archivedSearchHistory).where(archive).run()

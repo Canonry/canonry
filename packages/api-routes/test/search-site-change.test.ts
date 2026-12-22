@@ -193,19 +193,30 @@ describe('stored evidence after selecting a search property', () => {
       const empty = Object.fromEntries(tables.map(table => [table, []]))
       // More than one archive chunk in the first table.
       for (const table of tables) if (table !== 'gsc_data_watermarks') fill(table, table === tables[0] ? 1_100 : 4, 'old site')
+      fill(tables[0]!, 1, 'sibling site', 'sibling')
       const [oldRows, sibling, unrelated] = [stored(), stored('sibling'), stored('unrelated')]
+      const total = Object.values(oldRows).flat().length
+      const lastMove = () => JSON.parse(sqlite.prepare("SELECT diff FROM audit_log WHERE project_id = 'owner' AND action LIKE '%.history-moved' ORDER BY rowid DESC").pluck().get() as string) as unknown
 
       await disconnect()
       expect([stored(), stored('sibling')], engine).toEqual([empty, empty])
+      expect(lastMove(), engine).toEqual({ previousSite: oldSite, nextSite: null, archived: total, deleted: 0, restored: 0 })
       // Rows collected meanwhile under another domain belong to no known site.
       fill(tables[1]!, 2, 'stray')
       await connect(oldSite)
       expect(stored(), engine).toEqual(oldRows)
+      expect(lastMove(), engine).toEqual({ previousSite: null, nextSite: oldSite, archived: 0, deleted: 2, restored: total })
 
       await select(newSite)
       expect(stored(), engine).toEqual(empty)
       fill(tables[0]!, 3, 'new site')
       const newRows = stored()
+      // An archived row that cannot return fails the whole change. It never goes missing.
+      const taken = engine === 'google' ? 'gsc_daily_totals' : 'bing_query_stats'
+      sqlite.prepare(`UPDATE ${taken} SET id = ? WHERE project_id = 'unrelated'`).run((oldRows[taken] as Array<{ id: string }>)[1]!.id)
+      await expect(select(oldSite), engine).rejects.toThrow('expected 500')
+      expect(stored(), engine).toEqual(newRows)
+      sqlite.prepare(`UPDATE ${taken} SET id = 'unrelated' WHERE project_id = 'unrelated'`).run()
       await select(oldSite)
       expect([stored(), stored('sibling'), stored('unrelated')], engine).toEqual([oldRows, sibling, unrelated])
       expect(sqlite.prepare('SELECT DISTINCT site_url AS site FROM archived_search_history WHERE engine = ?').all(engine)).toEqual([{ site: newSite }])
@@ -224,7 +235,8 @@ describe('stored evidence after selecting a search property', () => {
         expect(orphaned[table], `${engine} ${table}`).toEqual(expected)
       }
 
-      // The sibling misses the reconnect, then collects the same site's days again. No day may count twice.
+      // A project put on this domain outside the API still has an archive when it collects the
+      // site's days again. No day may count twice, and tables it did not collect keep their archive.
       const move = (canonicalDomain: string) => db.update(projects).set({ canonicalDomain }).where(eq(projects.id, 'sibling')).run()
       await disconnect()
       move('away.test')
@@ -235,7 +247,7 @@ describe('stored evidence after selecting a search property', () => {
       const again = stored('sibling')
       await disconnect()
       await connect(oldSite)
-      expect(stored('sibling'), engine).toEqual(again)
+      expect(stored('sibling'), engine).toEqual({ ...sibling, [tables[0]!]: again[tables[0]!] })
       await disconnect()
     }
     expect(sqlite.pragma('foreign_key_check')).toEqual([])

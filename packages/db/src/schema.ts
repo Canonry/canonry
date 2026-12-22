@@ -2325,7 +2325,8 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
  * Search history of a site the project no longer has selected, moved out of the
  * live tables so nothing can read it as the current site's. Each row holds up
  * to 500 rows of one table as a JSON array of value arrays, in `columns` order.
- * Selecting the site again moves them back.
+ * Selecting the site again moves them back. A migration that renames a column of
+ * those tables, or adds a required one, must update the archived rows too.
  */
 export const archivedSearchHistory = sqliteTable('archived_search_history', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
