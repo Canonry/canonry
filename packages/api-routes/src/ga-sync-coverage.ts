@@ -129,9 +129,9 @@ export interface GaMissedReport {
  * Read the days that `reports` missed, oldest first. Call it once the sync's own
  * days are saved, so that a long gap never holds back new data. It goes week by
  * week: months of a busy property are more rows than one GA4 report gives, and
- * storing them at once would block the server. A week is saved for all `reports`
- * or for none, because rates compare their rows. When GA4 fails, answers the
- * range it did not finish, and the next sync goes on there.
+ * storing them at once would block the server. A week is saved for all the reports
+ * it is read for or for none, because rates compare their rows. When GA4 fails,
+ * answers the range it did not finish, and the next sync goes on there.
  */
 export async function readMissedGaDays(
   db: Database,
