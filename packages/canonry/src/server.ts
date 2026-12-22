@@ -84,7 +84,10 @@ import {
   adsConversionEventSettingListResponseSchema,
   GoogleMarketingProviders,
   FeatureNames,
+  isAgentProviderId,
   OutcomeReasonCodes,
+  OutcomeStatuses,
+  OutcomeSurfaces,
   OPERATION_ACCESS_HEADER,
   OperationAccesses,
   type AdsCampaignBiddingType,
@@ -285,7 +288,7 @@ import {
 } from "@canonry/canonry-db";
 import { ProviderRegistry, type RegisteredProvider } from "./provider-registry.js";
 import { batchEligibleProviderNames, providersWithUnsupportedBatch } from "./provider-batch-config.js";
-import { handleRouteOutcome, outcomeAttribution } from "./outcome-telemetry.js";
+import { handleRouteOutcome, outcomeAttribution, trackFeatureCompleted } from "./outcome-telemetry.js";
 import { startInstallStateTelemetry } from "./install-state-telemetry.js";
 import { trackTrafficIngested, trackTrafficSynced } from "./traffic-telemetry.js";
 import { reportUnstartedRun } from "./sync-outcome.js";
@@ -310,7 +313,7 @@ import { IntelligenceService } from "./intelligence-service.js";
 import { RunCoordinator } from "./run-coordinator.js";
 import { SessionRegistry } from "./agent/session-registry.js";
 import { ViewerAeroSessions } from "./agent/viewer-sessions.js";
-import { buildAgentProvidersResponse, resolveApiKeyFor } from "./agent/providers.js";
+import { buildAgentProvidersResponse, isAgentModelAvailable, resolveApiKeyFor } from "./agent/providers.js";
 import { describeAgentPin } from "./agent/session.js";
 import { registerMcpHttpRoutes, mcpTransportPaths, mcpHttpHealth } from "./mcp-http.js";
 import { ChatGptAccounts } from "@canonry/canonry-api-routes";
@@ -2250,6 +2253,14 @@ export async function createServer(opts: {
         for (const outcome of outcomes) {
           if (outcome.status === "skipped") {
             app.log.warn({ projectId, profileId: outcome.profileId, runId: outcome.runId, reason: outcome.reason, detail: outcome.detail }, "Scheduled SEO refresh did not start");
+            trackFeatureCompleted({
+              feature: FeatureNames.seo,
+              operation: 'sync',
+              status: OutcomeStatuses.failed,
+              trigger: OutcomeTriggers.scheduled,
+              surface: OutcomeSurfaces.system,
+              reasonCode: outcome.reasonCode ?? OutcomeReasonCodes.UNKNOWN,
+            });
           } else {
             app.log.info({ projectId, profileId: outcome.profileId, runId: outcome.runId, status: outcome.status }, "Scheduled SEO refresh admitted");
           }
@@ -3522,6 +3533,7 @@ export async function createServer(opts: {
     ...(embed.enabled && embed.projectTabs ? { embedProjectTabs: embed.projectTabs } : {}),
     explainContentRecommendation,
     briefContentRecommendation,
+    isPublicTelemetryModel: (provider, model) => isAgentProviderId(provider) && isAgentModelAvailable(provider, model),
     briefPromptVersion: RECOMMENDATION_BRIEF_PROMPT_VERSION,
     // On-disk paths the daemon depends on. The api-routes plugin uses these
     // to fail loud (HTTP 503) when the operator wipes the DB or config out

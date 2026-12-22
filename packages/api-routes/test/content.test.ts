@@ -1018,6 +1018,11 @@ describe('content routes', () => {
 // The default registration above has no explainer (mirrors production with
 // no LLM provider configured).
 
+/** The test providers' public catalog; anything else must stay out of telemetry. */
+const isPublicTelemetryModel = (provider: string, model: string): boolean =>
+  (provider === 'claude' && model === 'claude-sonnet-4-6')
+  || (provider === 'zai' && model === 'glm-5.3-flash')
+
 describe('content recommendation explanation routes', () => {
   let app: ReturnType<typeof buildApp>['app']
   let db: ReturnType<typeof buildApp>['db']
@@ -1041,6 +1046,7 @@ describe('content recommendation explanation routes', () => {
     db = ctx.db
     outcomes = ctx.outcomes
     await app.register(contentRoutes, {
+      isPublicTelemetryModel,
       explainContentRecommendation: async (input) => {
         mockState.callCount++
         mockState.lastInput = input
@@ -1198,10 +1204,38 @@ describe('content recommendation explanation routes', () => {
       expect((await analyze(targetRef)).statusCode).toBe(200)
 
       const base = { feature: 'content', operation: 'analyze', durationBucket: expect.any(String) }
+      const model = { modelProvider: 'claude', model: 'claude-sonnet-4-6' }
       expect(featureOutcomes(outcomes)).toEqual([
         // 42 millicents is 420 micro-USD.
-        { ...base, status: 'succeeded', counts: { targets: 1, modelCalls: 1, costMicros: 420 } },
-        { ...base, status: 'succeeded', counts: { targets: 1 } },
+        { ...base, ...model, status: 'succeeded', counts: { targets: 1, modelCalls: 1, costMicros: 420 } },
+        { ...base, ...model, status: 'succeeded', counts: { targets: 1 } },
+      ])
+    })
+
+    it('reports a provider outside the sweep enum as modelProvider and omits unusable provider or model values', async () => {
+      seedProject(db)
+      const targetsRes = await app.inject({ method: 'GET', url: '/projects/example/content/targets' })
+      const targetRef = JSON.parse(targetsRes.payload).targets[0].targetRef
+      mockState.response = { promptVersion: 'v1', provider: 'zai', model: 'glm-5.3-flash', responseText: 'ok', costMillicents: 42 }
+
+      expect((await analyze(targetRef)).statusCode).toBe(200)
+      // An invalid provider cannot prove a model is public; a private fine-tune alias is rejected even when the provider is valid.
+      mockState.response = { promptVersion: 'v1', provider: 'Bad Provider!', model: 'glm-5.3-flash', responseText: 'ok', costMillicents: 42 }
+      expect((await analyze(targetRef, JSON.stringify({ forceRefresh: true }))).statusCode).toBe(200)
+      mockState.response = { promptVersion: 'v1', provider: 'zai', model: 'ft:gpt-5:acme-corp:merger:abc', responseText: 'ok', costMillicents: 42 }
+      expect((await analyze(targetRef, JSON.stringify({ forceRefresh: true }))).statusCode).toBe(200)
+      mockState.response = { promptVersion: 'v1', provider: 'zai', model: 'https://bad.example/model', responseText: 'ok', costMillicents: 42 }
+      expect((await analyze(targetRef, JSON.stringify({ forceRefresh: true }))).statusCode).toBe(200)
+      mockState.response = { promptVersion: 'v1', provider: 'https://bad.example', model: 'https://bad.example/model', responseText: 'ok', costMillicents: 42 }
+      expect((await analyze(targetRef, JSON.stringify({ forceRefresh: true }))).statusCode).toBe(200)
+
+      const base = { feature: 'content', operation: 'analyze', durationBucket: expect.any(String), status: 'succeeded', counts: { targets: 1, modelCalls: 1, costMicros: 420 } }
+      expect(featureOutcomes(outcomes)).toEqual([
+        { ...base, modelProvider: 'zai', model: 'glm-5.3-flash' },
+        { ...base },
+        { ...base, modelProvider: 'zai' },
+        { ...base, modelProvider: 'zai' },
+        { ...base },
       ])
     })
 
@@ -1315,6 +1349,7 @@ describe('content brief routes', () => {
     db = ctx.db
     outcomes = ctx.outcomes
     await app.register(contentRoutes, {
+      isPublicTelemetryModel,
       // Register both so the cache-isolation test can write an explanation too.
       explainContentRecommendation: async () => ({
         promptVersion: 'v1', provider: 'claude', model: 'claude-sonnet-4-6',
@@ -1397,9 +1432,10 @@ describe('content brief routes', () => {
     await app.inject({ method: 'POST', url, headers: { 'content-type': 'application/json' }, payload: '{}' })
     expect(briefState.callCount).toBe(1) // second call served from cache
     const base = { feature: 'content', operation: 'brief', durationBucket: expect.any(String) }
+    const model = { modelProvider: 'claude', model: 'claude-sonnet-4-6' }
     expect(featureOutcomes(outcomes)).toEqual([
-      { ...base, status: 'succeeded', counts: { briefs: 1, modelCalls: 1, costMicros: 880 } },
-      { ...base, status: 'succeeded', counts: { briefs: 1 } },
+      { ...base, ...model, status: 'succeeded', counts: { briefs: 1, modelCalls: 1, costMicros: 880 } },
+      { ...base, ...model, status: 'succeeded', counts: { briefs: 1 } },
     ])
   })
 

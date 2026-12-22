@@ -368,6 +368,8 @@ export interface ApiRoutesOptions {
    * `explainContentRecommendation`.
    */
   briefContentRecommendation?: import('./content.js').SynthesizeContentBriefFn
+  /** Public catalog model check for content outcome telemetry (see ContentRoutesOptions). */
+  isPublicTelemetryModel?: import('./content.js').ContentRoutesOptions['isPublicTelemetryModel']
   /** Current brief prompt version — scopes the brief cache lookup (see ContentRoutesOptions). */
   briefPromptVersion?: string
   /** Telemetry status/toggle callbacks */
@@ -825,6 +827,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(contentRoutes, {
       explainContentRecommendation: opts.explainContentRecommendation,
       briefContentRecommendation: opts.briefContentRecommendation,
+      isPublicTelemetryModel: opts.isPublicTelemetryModel,
       briefPromptVersion: opts.briefPromptVersion,
     })
     await api.register(settingsRoutes, {
@@ -1490,4 +1493,5 @@ function buildTrafficSourceValidators(opts: ApiRoutesOptions): Record<string, Tr
 }
 
 export type { SeoRoutesOptions, SeoConnection, SeoPolicy, ScheduledSeoRefreshOutcome } from './seo.js'
-export { startScheduledSeoRefreshes } from './seo.js'
+export { emitSeoJobOutcome, startScheduledSeoRefreshes } from './seo.js'
+export { buildSeoOutcome, claimSeoOutcome, readSeoOutcome, resetSeoOutcomeClaimsForTest, seoFailureReason, type SeoOutcomeInput, type SeoOutcomeJob, type SeoOutcomeRun, type SeoOutcomeTask } from './seo-outcome.js'

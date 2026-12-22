@@ -23,6 +23,7 @@ import {
   researchRuns,
   runs,
   schedules,
+  seoProfiles,
   trafficSources,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -116,6 +117,11 @@ function seedInstall(db: DatabaseClient): void {
   db.insert(googleAdsConnections).values([
     { id: id(), projectId: alpha, selectedCustomerId: '111', createdAt: at, updatedAt: at },
     { id: id(), projectId: beta, createdAt: at, updatedAt: at },
+  ]).run()
+  const seoProfile = { name: 'Organic search', connectionId: 'primary', capabilities: ['keyword-metrics' as const], targets: [], keywords: ['solar installer'], locationCode: 2840, languageCode: 'en', limit: 100, scope: { kind: 'project' as const } }
+  db.insert(seoProfiles).values([
+    { projectId: alpha, id: 'main', revision: 1, input: seoProfile, createdAt: at, updatedAt: at },
+    { projectId: beta, id: 'secondary', revision: 2, input: seoProfile, createdAt: at, updatedAt: at },
   ]).run()
 
   // Sweeps and audits: two sweeps and an audit in the window; a probe and an older sweep are not counted.
@@ -224,6 +230,7 @@ describe('install.state contents', () => {
         webhookDeliveries: 2,
       },
       providerCalls24h: { gemini: 12, openai: 1, openrouter: 6, 'cdp:chatgpt': 1 },
+      seoProfiles: 2,
       agentProvider: 'claude',
       agentModel: claudeModel,
       uptimeBucket: '5m_to_30m',
@@ -257,6 +264,7 @@ describe('install.state contents', () => {
         sweeps: 0, audits: 0, providerCalls: 0, inputTokens: 0, outputTokens: 0, costMicros: 0,
         aeroModelCalls: 0, aeroInputTokens: 0, aeroOutputTokens: 0, aeroCostMicros: 0, webhookDeliveries: 0,
       },
+      seoProfiles: 0,
       agentProvider: 'openai',
       uptimeBucket: '5m_to_30m',
       installSource: expect.stringMatching(/^(npm|homebrew|docker|source)$/),

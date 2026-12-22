@@ -65,6 +65,7 @@ describe('scheduled SEO refresh', () => {
     expect(outcome).toMatchObject({
       profileId: 'main',
       status: 'skipped',
+      reasonCode: 'QUOTA_EXCEEDED',
       reason: "This refresh's estimated cost is more than is left of this project's monthly SEO budget. Refreshes still queued or awaiting reconciliation count against it. Edit the profile to narrow it (a smaller refresh may still fit), wait for the budget to reset at 2026-12-01T00:00:00.000Z, cancel a queued refresh, or contact the host operator. From the CLI: `canonry seo runs <project>`, then `canonry seo run cancel <project> <run-id>`.",
     })
     const [run] = seoRuns(h)
@@ -80,12 +81,13 @@ describe('scheduled SEO refresh', () => {
   it('records why nothing started when the project has no profile or the host has no SEO source', async () => {
     const h = harness()
     const [noProfile] = startScheduledSeoRefreshes(h.db, runtimeOptions(h), { projectId: 'alpha', scheduleId: 'sched-1', occurrence: '2026-11-02T07:00' })
-    expect(noProfile).toMatchObject({ profileId: null, status: 'skipped', reason: 'Save an SEO profile first.' })
+    expect(noProfile).toMatchObject({ profileId: null, status: 'skipped', reasonCode: 'VALIDATION', reason: 'Save an SEO profile first.' })
     expect(skippedRefreshProfile(seoRuns(h)[0]!.error)).toBeNull()
 
     await saveProfile(h, 'main')
     const [noSource] = startScheduledSeoRefreshes(h.db, { getSeoRuntime: () => null }, { projectId: 'alpha', scheduleId: 'sched-1', occurrence: '2026-11-02T07:01' })
     expect(noSource).toMatchObject({ profileId: 'main', status: 'skipped', reason: 'SEO execution is not configured on this host.' })
+    expect(noSource.reasonCode).toBe('NOT_CONNECTED')
     expect(seoRuns(h).map(run => run.status)).toEqual([RunStatuses.failed, RunStatuses.failed])
     expect(h.db.select().from(seoJobs).all()).toEqual([])
   })

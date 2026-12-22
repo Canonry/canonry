@@ -80,6 +80,95 @@ describe('buildRunCompletedProps', () => {
     })
     expect(props.providerCalls).toEqual({ 'cdp:chatgpt': 2 })
     expect(props.usage).toEqual({ batchCalls: 0 })
+    expect(props.providerModels).toEqual({ 'cdp:chatgpt/custom': 2 })
+  })
+
+  it('reports catalog model ids per provider, preferring servedModel and collapsing other values to custom', () => {
+    const props = buildRunCompletedProps({
+      ...baseInput,
+      allowedModels: new Map([
+        ['openai', { defaultModel: 'gpt-5.6', knownModels: [] }],
+        ['gemini', { defaultModel: 'gemini-3.8-flash', knownModels: [] }],
+      ]),
+      answers: [
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5.6', servedModel: 'gpt-5.6-2026-03-05' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5.6', servedModel: null },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'acme-merger-2026-internal' },
+        { provider: 'gemini', usage: null, dispatchMode: 'sync', model: 'https://models.example/gemini' },
+        { provider: 'gemini', usage: null, dispatchMode: 'sync', model: '' },
+        { provider: 'gemini', usage: null, dispatchMode: 'sync', model: null, servedModel: null },
+        { provider: 'mystery', usage: null, dispatchMode: 'sync', model: 'mystery-model' },
+      ],
+    })
+    expect(props.providerModels).toEqual({
+      'gemini/custom': 3,
+      'openai/custom': 1,
+      'openai/gpt-5.6': 1,
+      'openai/gpt-5.6-2026-03-05': 1,
+    })
+    expect(Object.keys(props.providerModels ?? {}).some(key => key.startsWith('mystery/'))).toBe(false)
+  })
+
+  it('never sends a model id from outside the catalog allowlist', () => {
+    const props = buildRunCompletedProps({
+      ...baseInput,
+      allowedModels: new Map([['openai', { defaultModel: 'gpt-5.4', knownModels: [] }]]),
+      answers: [{ provider: 'openai', usage: null, dispatchMode: 'sync', model: 'acme-merger-2026-internal' }],
+    })
+    expect(props.providerModels).toEqual({ 'openai/custom': 1 })
+  })
+
+  it('rejects private suffixes and fine-tune ids even when the base catalog id matches', () => {
+    const props = buildRunCompletedProps({
+      ...baseInput,
+      allowedModels: new Map([['openai', { defaultModel: 'gpt-5', knownModels: [] }], ['openrouter', { defaultModel: '', knownModels: [] }]]),
+      answers: [
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5-acme-merger-internal' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'ft:gpt-5:acme-corp:merger:abc' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5-mini-2025-08-07' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5-2026-03-05' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5-preview' },
+        { provider: 'openrouter', usage: null, dispatchMode: 'sync', model: 'openai/gpt-6-luna' },
+      ],
+    })
+    expect(props.providerModels).toEqual({
+      'openai/custom': 2,
+      'openai/gpt-5-2026-03-05': 1,
+      'openai/gpt-5-mini-2025-08-07': 1,
+      'openai/gpt-5-preview': 1,
+      'openrouter/custom': 1,
+    })
+  })
+
+  it('caps the flat providerModels map at twelve keys with deterministic tie ordering', () => {
+    const models = ['model-08', 'model-10', 'model-01', 'model-09', 'model-03', 'model-02', 'model-07', 'model-05', 'model-04', 'model-06', 'model-11', 'model-12', 'model-13']
+    const answers = [
+      ...Array.from({ length: 3 }, () => ({ provider: 'gemini', usage: null, dispatchMode: 'sync' as const, model: 'model-10' })),
+      ...Array.from({ length: 2 }, () => ({ provider: 'gemini', usage: null, dispatchMode: 'sync' as const, model: 'model-09' })),
+      ...models.filter(model => model !== 'model-10' && model !== 'model-09').map(model => ({ provider: 'gemini', usage: null, dispatchMode: 'sync' as const, model })),
+    ]
+    const props = buildRunCompletedProps({
+      ...baseInput,
+      allowedModels: new Map([['gemini', { defaultModel: '', knownModels: models.map(id => ({ id })) }]]),
+      answers,
+    })
+    expect(Object.keys(props.providerModels ?? {})).toEqual([
+      'gemini/model-10', 'gemini/model-09', 'gemini/model-01', 'gemini/model-02', 'gemini/model-03', 'gemini/model-04',
+      'gemini/model-05', 'gemini/model-06', 'gemini/model-07', 'gemini/model-08', 'gemini/model-11', 'gemini/model-12',
+    ])
+    expect(props.providerModels?.['gemini/model-10']).toBe(3)
+    expect(props.providerModels?.['gemini/model-09']).toBe(2)
+    expect(Object.keys(props.providerModels ?? {}).length).toBeLessThanOrEqual(12)
+  })
+
+  it('keeps overlong model keys as custom so the collector accepts every key', () => {
+    const longModel = `m${'x'.repeat(99)}`
+    const props = buildRunCompletedProps({
+      ...baseInput,
+      allowedModels: new Map([['gemini', { defaultModel: longModel, knownModels: [] }]]),
+      answers: [{ provider: 'gemini', usage: null, dispatchMode: 'sync', model: longModel }],
+    })
+    expect(props.providerModels).toEqual({ 'gemini/custom': 1 })
   })
 
   it('rounds the median of all routed samples, independent of model identity or arrival order', () => {
@@ -101,7 +190,7 @@ describe('buildRunCompletedProps', () => {
     expect(buildRunCompletedProps({ ...baseInput, callLatencies: new Map([['claude', []]]) })).not.toHaveProperty('providerLatencyMs')
   })
 
-  it('aggregates routed model calls and latency samples without sending model identities', () => {
+  it('aggregates routed calls and latency samples by connection without leaking route ids', () => {
     const google = 'openrouter:google/gemini-3.1-flash-lite'
     const anthropic = 'openrouter:anthropic/claude-sonnet-4.6'
     const props = buildRunCompletedProps({
@@ -142,8 +231,16 @@ describe('buildRunCompletedProps', () => {
         canonicalDomain: 'example.com',
         phases: { setup_ms: 1234, provider_call_ms: 1234567, total_ms: 1235801 },
         location: 'North City, NC',
-        answers: providers.flatMap(provider => Array.from({ length: 3 }, (_, index) => ({
-          provider, usage: priced(index === 0 ? 'batch' : 'standard', 123_456), dispatchMode: index === 0 ? 'batch' as const : 'sync' as const,
+        allowedModels: new Map(providers.map(provider => [provider, {
+          defaultModel: '',
+          knownModels: Array.from({ length: 4 }, (_, index) => ({ id: `${provider}-long-public-model-${index}-xxxxxxxxxxxxxxxxxxxx` })),
+        }])),
+        answers: providers.flatMap(provider => Array.from({ length: 4 }, (_, index) => ({
+          provider,
+          model: `${provider}-long-public-model-${index}-xxxxxxxxxxxxxxxxxxxx`,
+          servedModel: `${provider}-long-public-model-${index}-xxxxxxxxxxxxxxxxxxxx`,
+          usage: priced(index === 0 ? 'batch' : 'standard', 123_456),
+          dispatchMode: index === 0 ? 'batch' as const : 'sync' as const,
         }))),
         callLatencies: new Map(providers.map(provider => [provider, [123_456, 234_567]])),
       }),
@@ -154,23 +251,30 @@ describe('buildRunCompletedProps', () => {
     }
     expect(Object.keys(props).sort()).toEqual([
       'domainHash', 'durationMs', 'errorName', 'errorSite', 'errorSysCode', 'failureStreak', 'location', 'phases',
-      'providerCalls', 'providerCount', 'providerHttpStatus', 'providerLatencyMs', 'providerOutcomes', 'providers',
+      'providerCalls', 'providerCount', 'providerHttpStatus', 'providerLatencyMs', 'providerModels', 'providerOutcomes', 'providers',
       'queryCount', 'sampleRate', 'status', 'trigger', 'usage',
     ])
     expect(Object.keys(props).length).toBeLessThanOrEqual(20)
-    expect(props.usage).toEqual({ inputTokens: 21_000, outputTokens: 4_200, costMicros: 21 * 123_456, batchCalls: 7 })
-    for (const value of Object.values(props)) {
+    expect(Object.keys(props.providerModels ?? {}).some(key => key.length >= 50)).toBe(true)
+    expect(props.usage).toEqual({ inputTokens: 28_000, outputTokens: 5_600, costMicros: 28 * 123_456, batchCalls: 7 })
+    for (const [key, value] of Object.entries(props)) {
       expect(value).not.toBeNull()
+      expect(key.length).toBeLessThanOrEqual(64)
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         expect(Object.keys(value).length).toBeLessThanOrEqual(12)
-        for (const nested of Object.values(value)) expect(['number', 'string', 'boolean']).toContain(typeof nested)
+        for (const [nestedKey, nested] of Object.entries(value)) {
+          expect(nestedKey.length).toBeLessThanOrEqual(64)
+          expect(['number', 'string', 'boolean']).toContain(typeof nested)
+        }
       }
     }
     // The collector's whole-event limit, with the envelope it arrives in.
     const envelope = {
-      eventId: crypto.randomUUID(), anonymousId: crypto.randomUUID(), sessionId: crypto.randomUUID(),
-      source: 'cli-server', event: 'run.completed', timestamp: '2026-10-09T12:00:00.000Z', version: '7.123.456',
-      nodeVersion: 'v24.123.456', os: 'darwin', arch: 'arm64', errorCode: 'PROVIDER_UNAVAILABLE',
+      eventId: crypto.randomUUID(), anonymousId: crypto.randomUUID(), machineId: crypto.randomUUID(),
+      sessionId: crypto.randomUUID(), source: 'cli-server', event: 'run.completed',
+      timestamp: '2026-10-09T12:00:00.000Z', version: '7.123.456', nodeVersion: 'v24.123.456',
+      os: 'darwin', arch: 'arm64', errorCode: 'PROVIDER_UNAVAILABLE',
+      environment: ['container', 'temp_config', 'dev_build', 'wp_subprocess', 'ci', 'ephemeral'],
     }
     expect(Buffer.byteLength(JSON.stringify({ ...envelope, properties: props }))).toBeLessThanOrEqual(2048)
   })

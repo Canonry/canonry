@@ -161,7 +161,7 @@ const registry = Object.entries({
   'packages/canonry/src/demo/seed-site-crawl.ts': { buildDemoSiteCrawl: 2 },
   'packages/canonry/src/google-marketing-runtime.ts': { defaultMetricsQuery: 1, listGoogleAdsCustomers: 1 },
   'packages/canonry/src/notifier.ts': { onHealthChecked: [false, true, true], dispatchQueuedReviewAlerts: 1 },
-  'packages/canonry/src/run-telemetry.ts': { runUsageProps: 1, providerLatencyProps: 1 },
+  'packages/canonry/src/run-telemetry.ts': { runUsageProps: 2, providerLatencyProps: 1 },
   'packages/canonry/src/site-audit-factors.ts': { computeFactorAverages: 1 },
   'packages/canonry/src/site-audit-no-score.ts': { describeUnscoredSiteAudit: 1 },
   'packages/canonry/src/site-crawl-graph-layout.ts': {
