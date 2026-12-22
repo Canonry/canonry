@@ -48,6 +48,12 @@ function archiveOf(engine: Engine, projectId: string, site: string) {
   )
 }
 
+function hasArchive(tx: Transaction, engine: Engine, projectId: string, site: string | null | undefined): boolean {
+  const identity = siteIdentity(site)
+  return identity !== null && tx.select({ site: archivedSearchHistory.siteUrl }).from(archivedSearchHistory)
+    .where(archiveOf(engine, projectId, identity)).limit(1).get() !== undefined
+}
+
 /**
  * Takes the project's live rows out, into the archive when their site is known.
  * Live rows replace an older archive of the same table and site: they are newer,
@@ -163,6 +169,10 @@ export function moveSearchHistoryToDomain(
     const previousSite = siteOf(engine, previousDomain)
     const nextSite = siteOf(engine, nextDomain)
     if (isSameSearchSite(previousSite, nextSite)) continue
+    // A project can hold rows on a domain without a site: earlier versions left them
+    // there on a domain change. Whose they are is unknown, so the project keeps them,
+    // unless its next site has history of its own to bring back.
+    if (!previousSite && !hasArchive(tx, engine, projectId, nextSite)) continue
     refuseDuringSync(tx, engine, [projectId])
     moveHistory(tx, engine, projectId, nextDomain, previousSite, nextSite, actor)
   }

@@ -260,14 +260,16 @@ describe('stored evidence after selecting a search property', () => {
       metadata: { name: 'sibling' }, spec: { displayName: 'sibling', canonicalDomain, country: 'US', language: 'en' } })
     const stored = () => [gscDailyTotals, gscDataWatermarks, bingQueryStats].map(table => db.select({ id: table.projectId }).from(table).all().map(row => row.id).sort())
     const everyone = [['owner', 'sibling', 'unrelated'], ['owner', 'sibling', 'unrelated'], ['owner', 'sibling', 'unrelated']]
-    db.insert(runs).values({ id: 'sync', projectId: 'sibling', kind: RunKinds['bing-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).run()
-    const sync = (status: 'running' | 'completed') => db.update(runs).set({ status }).where(eq(runs.id, 'sync')).run()
+    const sync = db.insert(runs).values({ id: 'sync', projectId: 'sibling', kind: RunKinds['bing-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).returning().get()
+    const set = (change: Partial<typeof sync>) => db.update(runs).set(change).where(eq(runs.id, 'sync')).run()
     for (const move of [apply(''), (canonicalDomain: string) => send('PATCH', '/projects/sibling', { canonicalDomain })]) {
-      sync('running')
-      const busy = await move('away.test')
-      expect(busy.statusCode, busy.body).toBe(409)
-      expect(busy.json().error.code).toBe('OPERATION_IN_PROGRESS')
-      sync('completed')
+      for (const kind of [RunKinds['gsc-sync'], RunKinds['bing-sync']]) {
+        set({ kind, status: RunStatuses.running })
+        const busy = await move('away.test')
+        expect(busy.statusCode, busy.body).toBe(409)
+        expect(busy.json().error.code).toBe('OPERATION_IN_PROGRESS')
+      }
+      set({ status: RunStatuses.completed })
       expect((await apply('/preview')('away.test')).statusCode).toBe(200)
       expect(stored()).toEqual(everyone)
 
@@ -276,6 +278,18 @@ describe('stored evidence after selecting a search property', () => {
       expect((await move(domain)).statusCode).toBe(200)
       expect(stored()).toEqual(everyone)
     }
+
+    // No connection says which site this project's rows came from. They stay with it...
+    const unrelated = async (canonicalDomain: string) => expect((await send('PATCH', '/projects/unrelated', { canonicalDomain })).statusCode).toBe(200)
+    await unrelated('away.test')
+    expect(stored()).toEqual(everyone)
+    await unrelated(domain)
+    expect(stored()).toEqual(everyone)
+    // ...unless the site it moves to has its own history to bring back.
+    await unrelated('away.test')
+    db.insert(gscDailyTotals).values({ id: 'unknown', projectId: 'unrelated', date, clicks: 1, impressions: 1, position: '1', createdAt: now }).run()
+    await unrelated(domain)
+    expect(db.select({ id: gscDailyTotals.id }).from(gscDailyTotals).where(eq(gscDailyTotals.projectId, 'unrelated')).all()).toEqual([{ id: 'unrelated' }])
   })
 
   it('keeps a platform profile out of the shared website selection and consent flow', async () => {
