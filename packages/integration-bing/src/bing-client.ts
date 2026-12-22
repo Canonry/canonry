@@ -1,6 +1,6 @@
 import { withRetry, isRetryableHttpError, retryAfterDelayMs, escapeRegExp, describeFetchError } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
-import { BING_WMT_API_BASE, BING_SUBMIT_URL_BATCH_LIMIT, BING_SUBMIT_URL_DAILY_LIMIT, BING_REQUEST_TIMEOUT_MS, BING_MAX_RETRIES, BING_RETRY_BASE_DELAY_MS, BING_RETRY_MAX_DELAY_MS, BING_THROTTLE_COOLDOWN_MS } from './constants.js'
+import { BING_WMT_API_BASE, BING_SUBMIT_URL_BATCH_LIMIT, BING_SUBMIT_URL_DAILY_LIMIT, BING_REQUEST_TIMEOUT_MS, BING_MAX_RETRIES, BING_RETRY_BASE_DELAY_MS, BING_RETRY_MAX_DELAY_MS, BING_MINUTE_TURN_MARGIN_MS, BING_THROTTLE_COOLDOWN_MS } from './constants.js'
 import type {
   BingSite,
   BingUrlInfo,
@@ -25,7 +25,7 @@ import type {
   BingKeywordHistory,
   BingUrlFilterProperties,
 } from './types.js'
-import { BingApiError } from './types.js'
+import { BingApiError, BingErrorCodes } from './types.js'
 
 function validateApiKey(apiKey: string): void {
   if (!apiKey || typeof apiKey !== 'string' || apiKey.trim().length === 0) {
@@ -230,6 +230,22 @@ export function __resetBingThrottleCooldownForTest(now?: () => number): void {
 }
 
 /**
+ * How long to wait before retrying a refused call.
+ *
+ * `ThrottleHost` means this minute's calls are used up, so only the next minute
+ * helps. The backoff's four waits can all end inside the same minute, and the
+ * call then gave up seconds early and paused the whole key. A `Retry-After`
+ * still wins, and every other failure keeps the backoff.
+ */
+function bingRetryDelayMs(err: unknown, backoffMs: number): number {
+  const now = Date.now()
+  const requested = retryAfterDelayMs(err, now)
+  if (requested !== null) return requested
+  if (!(err instanceof BingApiError) || err.bingErrorCode !== BingErrorCodes.ThrottleHost) return backoffMs
+  return 60_000 - (now % 60_000) + BING_MINUTE_TURN_MARGIN_MS
+}
+
+/**
  * Every Bing call goes through here, so retry is the default rather than
  * something each call site remembers.
  *
@@ -283,7 +299,7 @@ async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: 
         if (err instanceof BingApiError && err.isThrottle) return true
         return isIdempotent && isRetryableHttpError(err)
       },
-      computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err) ?? defaultMs,
+      computeDelayMs: (_attempt, err, defaultMs) => bingRetryDelayMs(err, defaultMs),
       onRetry: ({ attempt, err, delayMs }) => {
         retryCount += 1
         retryWaitMs += delayMs

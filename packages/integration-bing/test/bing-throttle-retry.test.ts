@@ -74,30 +74,36 @@ describe('bingFetch retry behaviour', () => {
     vi.useRealTimers()
   })
 
-  it('retries a throttled call and succeeds', async () => {
-    let calls = 0
+  it('retries a page check once, right after the minute that refused it ends', async () => {
+    // A real refusal: 34 seconds were left, more than four backoffs can cover.
+    const refusedAt = Date.parse('2026-12-22T13:02:26Z')
+    const minuteTurns = Date.parse('2026-12-22T13:03:00Z')
+    vi.setSystemTime(refusedAt)
+    const calls: number[] = []
     globalThis.fetch = vi.fn(async () => {
-      calls++
-      if (calls <= 2) return errorResponse(400, THROTTLE_HOST_BODY)
-      return jsonResponse({ d: { HttpStatus: 200, DocumentSize: 1234 } })
-    }) as unknown as typeof globalThis.fetch
+      calls.push(Date.now())
+      return Date.now() < minuteTurns
+        ? errorResponse(400, THROTTLE_HOST_BODY)
+        : jsonResponse({ d: { HttpStatus: 200, DocumentSize: 1234 } })
+    })
 
     const info = await withTimersRun(getUrlInfo('key', 'https://example.com', 'https://example.com/page'))
 
-    expect(calls).toBe(3)
     expect(info.DocumentSize).toBe(1234)
+    expect(calls).toEqual([refusedAt, minuteTurns + 2_000])
   })
 
-  it('retries the per-key throttle too', async () => {
-    let calls = 0
+  it('retries the per-key throttle too, on the backoff and not the clock minute', async () => {
+    vi.setSystemTime(new Date('2026-12-22T13:02:26Z'))
+    const calls: number[] = []
     globalThis.fetch = vi.fn(async () => {
-      calls++
-      if (calls === 1) return errorResponse(400, THROTTLE_USER_BODY)
-      return jsonResponse({ d: [] })
-    }) as unknown as typeof globalThis.fetch
+      calls.push(Date.now())
+      return calls.length === 1 ? errorResponse(400, THROTTLE_USER_BODY) : jsonResponse({ d: [] })
+    })
 
     await withTimersRun(getSites('key'))
-    expect(calls).toBe(2)
+    expect(calls).toHaveLength(2)
+    expect(calls[1]! - calls[0]!).toBeLessThan(2_000)
   })
 
   it.each([

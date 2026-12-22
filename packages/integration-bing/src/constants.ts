@@ -8,15 +8,20 @@ export const BING_SUBMIT_URL_DAILY_LIMIT = 10000
 // on a slow or unresponsive Bing Webmaster Tools endpoint.
 export const BING_REQUEST_TIMEOUT_MS = 30_000
 
-// Retry policy for throttled Bing calls.
+// Page checks (`GetUrlInfo`) Bing answers per clock minute, across every
+// project on the key. The next one gets `ThrottleHost` until the minute turns.
 //
-// Bing's host limit is shared by every project on the instance, so a throttle
-// is a wait-and-succeed condition rather than a failure. The base delay is
-// deliberately well above the 1s default: the observed pattern is a burst
-// succeeding and everything behind it throttling within the same second, which
-// a sub-second backoff walks straight back into. Four retries at 2s doubling to
-// a 30s ceiling covers roughly a minute of throttling per call.
+// Bing does not document this. Measured on 15,774 saved page checks: up to 92 a
+// minute worked through 2026-08-03, and from 2026-08-06 no minute passed 11,
+// with one, two or three sites sharing it. Other methods were not refused.
+export const BING_PAGE_CHECKS_PER_MINUTE = 10
+
+// Retry policy for refused Bing calls. `ThrottleHost` waits for the next clock
+// minute plus this margin; anything else backs off from 2s, doubling to 30s.
+// Over four days, all 12 checks retried after the minute turned went through,
+// and the 9 that gave up did so 10 to 24 seconds before it.
 export const BING_MAX_RETRIES = 4
+export const BING_MINUTE_TURN_MARGIN_MS = 2_000
 export const BING_RETRY_BASE_DELAY_MS = 2_000
 export const BING_RETRY_MAX_DELAY_MS = 30_000
 

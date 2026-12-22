@@ -3,7 +3,7 @@ import { eq, desc } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, bingUrlInspections, bingCoverageSnapshots } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomePhases, OutcomeOperationKinds, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
-import { BingApiError, getUrlInfo, getCrawlIssues, isBlockingCrawlIssue, parseBingDate } from '@canonry/canonry-integration-bing'
+import { BING_PAGE_CHECKS_PER_MINUTE, BingApiError, getUrlInfo, getCrawlIssues, isBlockingCrawlIssue, parseBingDate } from '@canonry/canonry-integration-bing'
 import type { CanonryConfig } from './config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
 import { inspectUrlsPaced } from './gsc-inspect-paced.js'
@@ -25,24 +25,19 @@ function bingRunFailure(err: unknown): ReturnType<typeof runFailure> {
  * Minimum spacing between Bing inspection request starts, across every sweep
  * sharing the API key.
  *
- * Twice the GSC figure, because Bing's ceiling is unpublished and the cost of
- * probing it is high: once the account throttles, the block outlasts the run
- * and takes every other project on the key with it.
+ * One start under Bing's per-minute limit, so a page someone checks by hand
+ * during a sweep still fits. At two seconds a sweep sent about 24 a minute and
+ * was refused on the eleventh, every day.
  */
-export const BING_INSPECT_SPACING_MS = 2_000
+export const BING_INSPECT_SPACING_MS = Math.ceil(60_000 / (BING_PAGE_CHECKS_PER_MINUTE - 1))
 
 /**
  * Pages one run checks: never-checked pages first, then the stalest. The rest
  * rotate in on later runs, so a 200-page sitemap is fully re-checked about
  * every ten days of daily runs.
  *
- * Bing allows far fewer page checks than a sitemap holds. Measured on the
- * shared key in November 2026: a lone project's run was throttled after about
- * 70 Bing calls in two and a half minutes (its data sync's calls and about 33
- * page checks), and a run that kept checking until Bing refused it ended
- * partial every day on every project. A batch of 20 after the data sync's
- * 25 to 35 calls stays well under that, so a run finishes the work it planned
- * instead of being cut off, and leaves the key unthrottled for the next job.
+ * At nine checks a minute a batch takes a little over two minutes, so one
+ * project does not hold the shared key's queue for long.
  */
 export const BING_INSPECT_RUN_MAX_URLS = 20
 
