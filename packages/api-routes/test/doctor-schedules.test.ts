@@ -58,13 +58,16 @@ const removeSchedule = (kind: string) => app.inject({ method: 'DELETE', url: `/a
 it('warns about each stored schedule the scheduler cannot run until its named fix is applied', async () => {
   stored('example', 'answer-visibility', '0 0 1-7 * 1#5', 'UTC')
   stored('example', 'gbp-sync', '5/15 * * * *', 'UTC')
-  stored('example', 'backlinks-sync', '0 3 * * *', 'Mars/Olympus_Mons')
   stored('example', 'data-refresh', '30 12 * * *', 'UTC')
   // Graded elsewhere or not due to run: the SEO refresh check grades its own
   // cron, a paused schedule never runs, and a calendar row has no cron.
   stored('example', 'seo-sync', '0 0 1-7 * 1#5', 'UTC')
   stored('example', 'site-audit', '0 6 31 2 *', 'UTC', { enabled: false })
   stored('example', 'ads-sync', '', 'UTC', { recurrence: { everyDays: 7, startDate: '2026-03-02', time: '06:00' } })
+
+  // In zones the scheduler knows, each can be paused, so nothing offers a remove or names a zone.
+  expect((await grade('example'))!.remediation).toBe("Each schedule's reason is in details, which the doctor prints with `--format json`. Set each again with `canonry schedule set example --kind <kind> --cron <expr>`, or pause each with `canonry schedule disable example --kind <kind>`.")
+  stored('example', 'backlinks-sync', '0 3 * * *', 'Mars/Olympus_Mons')
 
   expect(await grade('example')).toMatchObject({
     status: 'warn',
