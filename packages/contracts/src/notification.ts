@@ -250,10 +250,10 @@ export interface HealthWebhookPayload {
      * Codes of the checks that were failing when the last alert was
      * delivered, or on the pass before this one, and are not failing now. A
      * pass that only clears checks sends no alert, so the next alert reports
-     * what cleared since. A check that still fails under another code, or
-     * that was set aside under its failing cause, has not cleared. Absent on
-     * website liveness alerts, when the earlier set is unknown, and on a pass
-     * where no check could be graded.
+     * what cleared since. A check that still fails under another code, that
+     * was set aside under its failing cause, or that this pass skipped, has
+     * not cleared. Absent on website liveness alerts, when the earlier set is
+     * unknown, and on a pass where no check could be graded.
      */
     cleared?: string[]
   }

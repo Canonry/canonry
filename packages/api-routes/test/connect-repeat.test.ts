@@ -4,6 +4,7 @@ import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { enablePage, GA4_ADMIN_API, GA4_DATA_API, GA4_NO_ACCESS, googleApiOff, GOOGLE_SIGN_IN_ENDED } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { auditLog } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
@@ -107,6 +108,23 @@ afterEach(async () => {
 // `inject` sends no canonry user agent, so by default these calls are an API client.
 function gaConnect(payload: Record<string, unknown>, headers: Record<string, string> = {}) {
   return ctx.app.inject({ method: 'POST', url: '/api/v1/projects/test-project/ga/connect', payload, headers })
+}
+
+function seedGa4OAuth(tokenExpiresAt: string) {
+  const now = new Date().toISOString()
+  ctx.google.set('example.com:ga4', {
+    domain: 'example.com',
+    connectionType: 'ga4',
+    accessToken: 'access-token',
+    refreshToken: 'refresh-token',
+    tokenExpiresAt,
+    createdAt: now,
+    updatedAt: now,
+  })
+}
+
+function listGaProperties() {
+  return ctx.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/ga/properties' })
 }
 
 function bingConnect(apiKey: string, headers: Record<string, string> = {}) {
@@ -294,23 +312,6 @@ describe('GA4 connect, repeated', () => {
 // 502 with reason provider-rate-limited (CLI exit 2): never a 400 the caller
 // caused, and never a 403 that sends the operator to reconnect.
 describe('GA4 rate limits', () => {
-  function seedGa4OAuth(tokenExpiresAt: string) {
-    const now = new Date().toISOString()
-    ctx.google.set('example.com:ga4', {
-      domain: 'example.com',
-      connectionType: 'ga4',
-      accessToken: 'access-token',
-      refreshToken: 'refresh-token',
-      tokenExpiresAt,
-      createdAt: now,
-      updatedAt: now,
-    })
-  }
-
-  function listGaProperties() {
-    return ctx.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/ga/properties' })
-  }
-
   it('answers a rate-limited property listing as the provider\'s, and a real refusal with the reconnect it always was', async () => {
     seedGa4OAuth(new Date(Date.now() + 60 * 60 * 1000).toISOString())
     const ga = await import('@canonry/canonry-integration-google-analytics')
@@ -356,6 +357,100 @@ describe('GA4 rate limits', () => {
     expect(JSON.parse(connected.payload).error.details).toEqual({ reason: 'provider-rate-limited', upstreamStatus: 429, propertyId: '123' })
     expect(refresh).toHaveBeenCalledTimes(2)
     expect(ctx.google.get('example.com:ga4')?.propertyId).toBeUndefined()
+  })
+})
+
+// Neither cause is the account's access to the property, so no answer may send
+// the operator to grant it. Only Google's answer is replaced: the real client reads it.
+describe('GA4 refusals with their own repair', () => {
+  it('names the API that is off, and asks Google again on every connect', async () => {
+    seedGa4OAuth(new Date(Date.now() + 60 * 60 * 1000).toISOString())
+    const google = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) =>
+      Response.json(googleApiOff(String(input).includes(GA4_ADMIN_API.service) ? GA4_ADMIN_API : GA4_DATA_API), { status: 403 }))
+    const off = (context: string, api: typeof GA4_DATA_API, details = {}) => {
+      const enableUrl = enablePage(api.service)
+      const remediation = `Enable it on this page, wait a few minutes, then try again: ${enableUrl}`
+      return {
+        code: 'FORBIDDEN',
+        message: `${context}: the ${api.apiName} is not enabled for your Google Cloud project (project 123456789). ${remediation}`,
+        details: { ...details, reason: 'ga4-api-disabled', upstreamStatus: 403, ...api, projectNumber: '123456789', enableUrl, remediation, retryable: false },
+      }
+    }
+
+    const listed = await listGaProperties()
+    expect(listed.statusCode).toBe(403)
+    expect(listed.json().error).toEqual(off('Failed to list GA4 properties', GA4_ADMIN_API))
+
+    // One more than the refusals after which a missing permission is replayed.
+    for (let i = 0; i < 4; i++) {
+      const refused = await gaConnect({ propertyId: '123' })
+      expect(refused.statusCode).toBe(403)
+      expect(refused.json().error).toEqual(off('Failed to verify GA4 access', GA4_DATA_API, { propertyId: '123' }))
+    }
+    expect(google).toHaveBeenCalledTimes(5)
+
+    // The API belongs to the project, so a service account key gets the same answer.
+    const ga = await import('@canonry/canonry-integration-google-analytics')
+    vi.spyOn(ga, 'verifyConnection').mockImplementation((_email, _key, propertyId) => ga.verifyConnectionWithToken('service-account-token', propertyId))
+    const keyed = await gaConnect({ propertyId: '123', keyJson: KEY_JSON })
+    expect(keyed.statusCode).toBe(403)
+    expect(keyed.json().error).toEqual(off('Failed to verify GA4 credentials', GA4_DATA_API, { propertyId: '123' }))
+
+    // The API is on, and the account lacks access: the known refusal, replayed after three.
+    google.mockReset().mockImplementation(async () => Response.json(GA4_NO_ACCESS, { status: 403 }))
+    for (let i = 0; i < 4; i++) {
+      const refused = await gaConnect({ propertyId: '123' })
+      expect(refused.statusCode).toBe(403)
+      expect(refused.json().error).toMatchObject({
+        message: expect.stringMatching(/^Google refused access to GA4 property 123 for the connected Google account\. /),
+        details: { reason: 'ga4-permission-missing' },
+      })
+    }
+    expect(google).toHaveBeenCalledTimes(3)
+  })
+
+  it('answers a refused sign-in with the way back, never as a failure to retry', async () => {
+    seedGa4OAuth(new Date(Date.now() - 60 * 1000).toISOString())
+    const google = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json(GOOGLE_SIGN_IN_ENDED, { status: 400 }))
+    const reconnect = 'Reconnect Google Analytics 4 from the project. From the CLI: `canonry google connect test-project --type ga4`. The saved data and property stay.'
+    const elsewhere = 'Reconnect Google Analytics 4 from the project that made the connection, which is another project with this domain. '
+      + 'From the CLI: `canonry google connect <project> --type ga4`. The saved data and property stay.'
+    const expectRefused = async (upstreamStatus: number, said: string, remediation: string) => {
+      const details = { reason: 'ga4-reconnect', upstreamStatus, remediation }
+      const listed = await listGaProperties()
+      expect(listed.statusCode).toBe(403)
+      expect(listed.json().error).toEqual({ code: 'FORBIDDEN', message: `Failed to list GA4 properties: ${said} ${remediation}`, details })
+      const connected = await gaConnect({ propertyId: '123' })
+      expect(connected.statusCode).toBe(400)
+      expect(connected.json().error).toEqual({
+        code: 'VALIDATION_ERROR', message: `Failed to verify GA4 access: ${said} ${remediation}`, details: { propertyId: '123', ...details },
+      })
+    }
+    await expectRefused(400, 'the Google sign-in ended.', reconnect)
+
+    // A new sign-in alone does not repair a Google app that Google refuses.
+    google.mockImplementation(async () => Response.json({ error: 'invalid_client' }, { status: 401 }))
+    await expectRefused(401, 'the stored Google credentials are no longer valid (token refresh failed: invalid_client).',
+      `Make sure that the client ID and secret of the Google app are correct. ${reconnect}`)
+
+    // This project cannot renew a sign-in that another project on the domain made.
+    const sibling = await ctx.app.inject({
+      method: 'PUT', url: '/api/v1/projects/sibling', payload: { displayName: 'Sibling', canonicalDomain: 'example.com', country: 'US', language: 'en' },
+    })
+    const createdByProjectId = sibling.json<{ id: string }>().id
+    Object.assign(ctx.google.get('example.com:ga4')!, { createdByProjectId })
+    google.mockImplementation(async () => Response.json(GOOGLE_SIGN_IN_ENDED, { status: 400 }))
+    await expectRefused(400, 'the Google sign-in ended.', elsewhere)
+    seedGa4OAuth(new Date(Date.now() + 60 * 60 * 1000).toISOString())
+    Object.assign(ctx.google.get('example.com:ga4')!, { createdByProjectId })
+    google.mockImplementation(async () => Response.json({ error: { code: 401, status: 'UNAUTHENTICATED' } }, { status: 401 }))
+    const rejected = await listGaProperties()
+    expect(rejected.statusCode).toBe(403)
+    expect(rejected.json().error).toEqual({
+      code: 'FORBIDDEN',
+      message: `Failed to list GA4 properties: the connected Google account was rejected by Google (401). ${elsewhere}`,
+      details: { reason: 'ga4-upstream-auth', upstreamStatus: 401, remediation: elsewhere },
+    })
   })
 })
 

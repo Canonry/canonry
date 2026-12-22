@@ -4902,8 +4902,8 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('Google auth URL returned.', 'GoogleOAuthStartResponse'),
-      400: errorResponse('Invalid Google connection request.'),
-      403: errorResponse('Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.'),
+      400: errorResponse('Invalid Google connection request, or another project with the same domain made the connection.'),
+      403: errorResponse('Selecting a Search Console or GA4 property, or authorizing a connection that another project uses or a deleted or moved project left, requires an instance administrator.'),
       429: errorResponse('Too many pending OAuth starts.'),
     },
   },
@@ -4916,7 +4916,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       204: { description: 'Google connection deleted.' },
       400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
-      403: errorResponse('Removing a shared connection requires an instance administrator.'),
+      403: errorResponse('Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
       409: errorResponse('A Search Console sync or inspection is in progress.'),
     },
@@ -5001,6 +5001,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Google sitemap updated.', 'GoogleConnectionDto'),
       400: errorResponse('Invalid sitemap request.'),
+      403: errorResponse('Changing a connection that another project made or uses requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5221,6 +5222,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Discovered sitemaps and queued run returned.', 'GscDiscoverSitemapsResponseDto'),
       400: errorResponse('Invalid sitemap discovery request.'),
+      403: errorResponse('Changing a connection that another project made or uses requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5272,6 +5274,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Indexing request results returned.', 'IndexingRequestResponseDto'),
       400: errorResponse('Invalid indexing request.'),
+      403: errorResponse('The Google sign-in ended, or Google refuses the Google app: details.reason is gsc-reconnect and details.remediation says how to repair it.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5403,7 +5406,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       204: { description: 'Disconnected.' },
       400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
-      403: errorResponse('Removing a shared connection requires an instance administrator.'),
+      403: errorResponse('Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7811,8 +7814,8 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       // TODO: Add `GaConnectResponse` Zod schema in contracts.
       200: rawJsonResponse('GA4 connection established.', looseObjectSchema),
-      400: errorResponse('Invalid GA4 connection request.'),
-      403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.'),
+      400: errorResponse('Invalid GA4 connection request. details.reason is ga4-reconnect when the Google sign-in ended or Google refuses the Google app.'),
+      403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time. If the Google Analytics Data API is off, it is ga4-api-disabled and details.enableUrl opens the page that enables it.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7820,10 +7823,13 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'delete',
     path: '/api/v1/projects/{name}/ga/disconnect',
     summary: 'Disconnect Google Analytics 4',
+    description: 'Removes the service account of the project and the Google sign-in of its domain. A sign-in that another project with the same domain made stays: disconnect it from that project. A sign-in that the caller may not remove stays too. GET /api/v1/projects/{name}/ga/status shows the property that the project still reads, if any.',
     tags: ['ga4'],
     parameters: [nameParameter],
     responses: {
-      204: { description: 'GA4 connection deleted.' },
+      204: { description: 'Everything that the caller may remove is gone. A shared Google sign-in can stay.' },
+      400: errorResponse('The project has no connection of its own. Another project with the same domain made the Google sign-in.'),
+      403: errorResponse('Only a Google sign-in is left, and another project uses it or a deleted or moved project left it. Removing it requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -7849,7 +7855,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('GA4 properties returned.', 'GA4PropertiesDto'),
       400: errorResponse('No OAuth GA4 connection for this project.'),
-      403: errorResponse('Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.'),
+      403: errorResponse('Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery: details.reason is ga4-api-disabled when the Google Analytics Admin API is off (details.enableUrl opens the page that enables it) and ga4-reconnect when the Google sign-in ended or Google refuses the Google app.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7974,6 +7980,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('GA4 sync completed.', 'GA4SyncResponseDto'),
       400: errorResponse('GA4 is not connected.'),
+      403: errorResponse('Google refused the sync. details.reason is ga4-api-disabled when the Google Analytics Data API is off (details.enableUrl opens the page that enables it), ga4-reconnect when the Google sign-in ended or Google refuses the Google app, and ga4-upstream-auth when Google rejected the credential. With a reason, details.runId is the failed run.'),
       404: errorResponse('Project not found.'),
       409: errorResponse('RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.'),
     },

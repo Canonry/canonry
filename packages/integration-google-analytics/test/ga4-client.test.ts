@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { describe, expect, it, type MockInstance, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { fetchAiReferrals, fetchTrafficByLandingPage, getAccessToken, verifyConnectionWithToken, listProperties, fetchKeyEventNames, fetchAggregateSummary, fetchWindowSummary, _resetGa4ConcurrencyStateForTests } from '../src/ga4-client.js'
+import { enablePage, GA4_ADMIN_API, GA4_DATA_API, GA4_NO_ACCESS, googleApiOff } from '../../contracts/test/fixtures/google-refusals.js'
 import { GA4_MAX_CONCURRENT_REQUESTS, GA4_MAX_RETRIES, GA4_MAX_TIMEOUT_RETRIES, GA4_REPORT_TIMEOUT_MS, GA4_REQUEST_TIMEOUT_MS } from '../src/constants.js'
 import crypto from 'node:crypto'
 
@@ -338,16 +339,33 @@ describe('verifyConnectionWithToken', () => {
     expect(body.limit).toBe(1)
   })
 
-  it('throws GA4ApiError on 403 with service-disabled detail', async () => {
-    fetchSpy.mockResolvedValue(
-      new Response(
-        JSON.stringify({ error: { status: 'SERVICE_DISABLED', message: 'API not enabled' } }),
-        { status: 403 },
-      ),
-    )
+  it.each([
+    { call: 'a report', api: GA4_DATA_API, lead: '', run: () => verifyConnectionWithToken('token', '123456789') },
+    { call: 'a batch of reports', api: GA4_DATA_API, lead: '', run: () => fetchAggregateSummary('token', '123456789', 30) },
+    { call: 'the property list', api: GA4_ADMIN_API, lead: 'Failed to list GA4 properties. ', run: () => listProperties('token') },
+  ])('names the API that is off when Google refuses $call, and only then', async ({ api, lead, run }) => {
+    fetchSpy.mockImplementation(async () => Response.json(googleApiOff(api), { status: 403 }))
+    await expect(run()).rejects.toMatchObject({
+      name: 'GA4ApiError',
+      status: 403,
+      message: `${lead}The ${api.apiName} is not enabled for your Google Cloud project (project 123456789). `
+        + `Enable it on this page, wait a few minutes, then try again: ${enablePage(api.service)}`,
+      disabledApi: { ...api, projectNumber: '123456789', enableUrl: enablePage(api.service) },
+    })
 
-    await expect(() => verifyConnectionWithToken('token', '123456789'))
-      .rejects.toMatchObject({ name: 'GA4ApiError' })
+    // An answer that names no API is about the one that was called.
+    const unnamed = { error: { code: 403, message: 'The API is not enabled for your project.', errors: [{ reason: 'accessNotConfigured' }] } }
+    fetchSpy.mockImplementation(async () => Response.json(unnamed, { status: 403 }))
+    await expect(run()).rejects.toMatchObject({ disabledApi: { ...api, projectNumber: null } })
+
+    // The account lacks access: Google sends the same status, and there is no API to enable.
+    fetchSpy.mockImplementation(async () => Response.json(GA4_NO_ACCESS, { status: 403 }))
+    await expect(run()).rejects.toMatchObject({
+      name: 'GA4ApiError',
+      status: 403,
+      message: expect.stringContaining(GA4_NO_ACCESS.error.message),
+      disabledApi: undefined,
+    })
   })
 })
 

@@ -1,5 +1,8 @@
 import fc from 'fast-check'
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, onTestFinished, vi } from 'vitest'
+import { enablePage, googleApiOff, GOOGLE_SIGN_IN_ENDED, INDEXING_API, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
+import { describeGoogleFailure } from '../src/failures.js'
+import { listSites, publishUrlNotification } from '../src/gsc-client.js'
 import { getAuthUrl, exchangeCode, refreshAccessToken } from '../src/oauth.js'
 import { GOOGLE_TOKEN_URL, GSC_SCOPE } from '../src/constants.js'
 
@@ -198,4 +201,39 @@ describe('refreshAccessToken', () => {
       () => refreshAccessToken('cid', 'csecret', 'expired-token'),
     ).rejects.toThrow(/Token refresh failed \(401\): Plain text error featuring client_secret \*\*\* and refresh_token \*\*\* and client_id \*\*\*/)
   })
+})
+
+it('names an ended sign-in, a refused Google app and an API that is off, and leaves every other Google failure as it is', async () => {
+  const google = vi.spyOn(globalThis, 'fetch')
+  onTestFinished(() => google.mockRestore())
+  const describeRefusal = async (body: object, status: number, call: () => Promise<unknown>) => {
+    google.mockImplementation(async () => Response.json(body, { status }))
+    return describeGoogleFailure(await call().catch((err: unknown) => err), 'gsc', 'acme site')
+  }
+  const refresh = () => refreshAccessToken('cid', 'csecret', 'refresh-token')
+  const list = () => listSites('access-token')
+
+  expect(await describeRefusal(GOOGLE_SIGN_IN_ENDED, 400, refresh)).toBe(
+    "The Google sign-in ended. Reconnect Google Search Console from the project. From the CLI: `canonry google connect 'acme site'`. The saved data and property stay.",
+  )
+  expect(await describeRefusal({ error: 'invalid_client' }, 401, refresh)).toBe(
+    'The stored Google credentials are no longer valid (token refresh failed: invalid_client). Make sure that the client ID and secret of the Google app are correct. '
+    + "Reconnect Google Search Console from the project. From the CLI: `canonry google connect 'acme site'`. The saved data and property stay.",
+  )
+  // The same codes from a code exchange are about the link that was opened.
+  const exchange = () => exchangeCode('cid', 'csecret', 'used-code', 'http://localhost/cb')
+  expect(await describeRefusal(GOOGLE_SIGN_IN_ENDED, 400, exchange)).toBe('Token exchange failed (400): invalid_grant: Token has been expired or revoked.')
+  expect(await describeRefusal({ error: 'invalid_client' }, 401, exchange)).toBe('Token exchange failed (401): invalid_client')
+
+  expect(await describeRefusal(googleApiOff(SEARCH_CONSOLE_API), 403, list)).toBe(
+    'The Google Search Console API is not enabled for your Google Cloud project (project 123456789). '
+    + `Enable it on this page, wait a few minutes, then try again: ${enablePage('searchconsole.googleapis.com')}`,
+  )
+  // An answer that names no API is about the one that was called.
+  const unnamed = { error: { code: 403, message: 'The API is not enabled for your project.', errors: [{ reason: 'accessNotConfigured' }] } }
+  expect(await describeRefusal(unnamed, 403, () => publishUrlNotification('access-token', 'https://example.com/')))
+    .toMatch(new RegExp(`^The ${INDEXING_API.apiName} is not enabled for your Google Cloud project\\. .*/${INDEXING_API.service}/overview$`))
+  expect(await describeRefusal(unnamed, 400, list)).toMatch(/^GSC API error \(400\): /)
+  expect(await describeRefusal({ error: { code: 403, message: 'User does not have sufficient permission.' } }, 403, list))
+    .toMatch(/^GSC API error \(403\): .*User does not have sufficient permission/)
 })

@@ -432,12 +432,12 @@ test('a new headline is never repeated under also open, and an empty section is 
 
 test('a recovery says what was fixed in plain words, with no empty sections', () => {
   const view = toAlertView({
-    ...health({ status: 'ok', code: 'health.ok', remediation: null, previousStatus: 'fail', failing: [], added: [], cleared: ['google.auth.refresh-unreachable', 'ga.data.aging'] }),
+    ...health({ status: 'ok', code: 'health.ok', remediation: null, previousStatus: 'fail', failing: [], added: [], cleared: ['google.auth.refresh-unreachable', 'google.auth.api-disabled', 'ga.auth.api-disabled', 'ga.data.aging'] }),
     event: 'health.recovered',
   })
   expect(view.severity).toBe(AlertSeverities.success)
   expect(view.title).toBe('harborline-hotel: Back to normal')
-  expect(view.body).toBe('Google is reachable again. 1 other problem fixed.')
+  expect(view.body).toBe('Google is reachable again. The Google Search Console API is on again. The Google Analytics Data API is on again. 1 other problem fixed.')
   expect(view.fields).toEqual([])
 })
 

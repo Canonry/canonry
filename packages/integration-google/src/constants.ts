@@ -7,6 +7,10 @@ export const GSC_READONLY_SCOPE = 'https://www.googleapis.com/auth/webmasters.re
 export const INDEXING_SCOPE = 'https://www.googleapis.com/auth/indexing'
 export const GSC_API_BASE = 'https://www.googleapis.com/webmasters/v3'
 export const URL_INSPECTION_API = 'https://searchconsole.googleapis.com/v1/urlInspection/index:inspect'
+/** The Search Console API as Google Cloud names it, for a refusal that it is off. */
+export const SEARCH_CONSOLE_API = { service: 'searchconsole.googleapis.com', apiName: 'Google Search Console API' } as const
+/** The Indexing API as Google Cloud names it, for the same refusal. */
+export const INDEXING_API = { service: 'indexing.googleapis.com', apiName: 'Web Search Indexing API' } as const
 export const GSC_MAX_ROWS_PER_REQUEST = 25000
 /**
  * The timezone Search Console buckets its reporting days by.

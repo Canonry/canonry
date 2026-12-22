@@ -1,3 +1,6 @@
+import type { GoogleApi } from '@canonry/canonry-contracts'
+import { SEARCH_CONSOLE_API } from './constants.js'
+
 export interface GoogleTokenResponse {
   access_token: string
   refresh_token?: string
@@ -116,20 +119,30 @@ export interface IndexingApiResponse {
 
 export class GoogleAuthError extends Error {
   public statusCode?: number
-  constructor(message: string, statusCode?: number) {
+  /**
+   * The `error` code Google refused a token refresh with, such as
+   * `invalid_grant`. A failed code exchange leaves it unset: the same code
+   * there means a used or expired link, not a sign-in that ended.
+   */
+  public readonly refreshError?: string
+  constructor(message: string, statusCode?: number, refreshError?: string) {
     super(message)
     this.name = 'GoogleAuthError'
     this.statusCode = statusCode
+    this.refreshError = refreshError
   }
 }
 
 export class GoogleApiError extends Error {
   public status: number
   public readonly retryAfter?: string | null
-  constructor(message: string, status: number, retryAfter?: string | null) {
+  /** The API the call went to, for a refusal that names none. */
+  public readonly api: GoogleApi
+  constructor(message: string, status: number, retryAfter?: string | null, api: GoogleApi = SEARCH_CONSOLE_API) {
     super(message)
     this.name = 'GoogleApiError'
     this.status = status
     this.retryAfter = retryAfter
+    this.api = api
   }
 }
