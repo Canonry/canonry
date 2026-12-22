@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { and, eq, notInArray, sql } from 'drizzle-orm'
+import { claimSearchSite } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import {
   bingCrawlStats,
@@ -235,6 +236,7 @@ export async function executeBingSync(
     }
     const apiKey = conn.apiKey
     const siteUrl = conn.siteUrl
+    claimSearchSite(db, 'bing', project, siteUrl)
     const gate = sharedRateGate(credentialGateKey('bing', apiKey))
     let throttled = false
 

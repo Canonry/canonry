@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq, inArray } from 'drizzle-orm'
 import { RunStatuses, serializeRunError } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { gscCoverageSnapshots, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
+import { gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from '../src/config.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -287,11 +287,10 @@ describe('search_console sync outcome', () => {
     ])
   })
 
-  it.each([0, 1, 2])('stops paging Search Console once its run is cancelled during request %i of 3', async (cancelAt) => {
+  it.each([0, 1, 2])('stops paging Search Console and saves no late answer once its run is cancelled during request %i of 3', async (cancelAt) => {
     const db = setup()
     let call = 0
-    // What the check before the cancelled request's next page did. The sync
-    // catches whatever the request throws, so this is asserted after the run.
+    // What the check before the cancelled request's next page did.
     let nextPage: unknown = 'never checked'
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[]; beforeRequest?: () => void }) => {
       if (!opts.beforeRequest) throw new Error('Each Search Console request must check its run before every page')
@@ -303,12 +302,14 @@ describe('search_console sync outcome', () => {
           nextPage = 'requested'
         } catch (err) {
           nextPage = err
-          throw err
         }
       }
-      return opts.dimensions ? [] : [searchRow('https://harborline.example.com/')]
+      const row = searchRow('https://harborline.example.com/')
+      return [opts.dimensions ? { ...row, keys: opts.dimensions.map(name => name === 'date' ? row.keys[4]! : row.keys[0]!) } : row]
     })
     await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect([gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks].map(table => db.select().from(table).all().length))
+      .toEqual([0, 1, 2, 2].map(report => report < cancelAt ? 1 : 0))
     expect(nextPage).toBeInstanceOf(SyncRunStopped)
     expect(fetchSearchAnalyticsMock).toHaveBeenCalledTimes(cancelAt + 1)
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW })

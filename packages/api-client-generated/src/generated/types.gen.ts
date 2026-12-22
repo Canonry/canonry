@@ -41515,6 +41515,10 @@ export type PostApiV1ProjectsByNameBingInspectUrlErrors = {
      */
     404: ErrorEnvelope;
     /**
+     * RUN_CANCELLED: the inspection was cancelled before Bing answered (details.reason cancelled, details.runId). Nothing was stored.
+     */
+    409: ErrorEnvelope;
+    /**
      * Bing throttled the inspection or failed on its own side; it may pass on a retry.
      */
     502: ErrorEnvelope;

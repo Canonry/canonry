@@ -34,6 +34,7 @@ import {
 import type { CompetitorAliasRejection, CompetitorAutoAliasDrop, CompetitorAutoAliasMode, ConfigNotification, LocationContext, MeasurementConfig, ProjectConfigExport, ProjectCreateRequest, ProjectPatchRequest, ProjectUpsertRequest, ProviderDispatchModesMap, ProviderModels } from '@canonry/canonry-contracts'
 import { projectCreationRefused, requireProjectCreation, requireScope, requireSecretExportScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
+import { moveSearchHistoryToDomain, type SearchSiteLookup } from './search-site-change.js'
 import { exportConfigTopics } from './query-topics.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 import { competitorIdentityChanged, competitorIdentityColumns, competitorNames, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
@@ -47,6 +48,8 @@ import { readProjectRunsWithOutstandingProviderBatch } from './provider-batches.
 import { redactNotificationUrl } from './notification-redaction.js'
 
 export interface ProjectRoutesOptions {
+  /** Lets a project's search history follow a change of `canonicalDomain`. */
+  selectedSearchSite?: SearchSiteLookup
   /**
    * Runs synchronously right before the project-delete transaction, after
    * `cancelRunProviderBatches` and a re-read of the project. It may throw to
@@ -411,6 +414,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
         const actual = app.db.select({ configRevision: projects.configRevision }).from(projects).where(eq(projects.id, existing.id)).get()?.configRevision ?? existing.configRevision
         throw projectRevisionConflict(options.expectedConfigRevision ?? existing.configRevision, actual)
       }
+      moveSearchHistoryToDomain(tx, existing.id, existing.canonicalDomain, body.canonicalDomain, opts.selectedSearchSite)
       writeNegativeReviewMaxStars(tx, existing.id, prepared.nextNegativeReviewMaxStars, prepared.now)
       if (prepared.competitorAliasPrune && competitorIdentityChanged(prepared.competitorAliasPrune)) {
         const pruned = syncCompetitorSet(tx, existing.id, [], {

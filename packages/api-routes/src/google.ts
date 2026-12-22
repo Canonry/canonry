@@ -55,7 +55,7 @@ import {
 import { assertNotProjectScoped, requireAdminSession, requirePaidReadScope, isInstanceAdministrator, requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
 import type { Ga4CredentialStore } from './ga.js'
 import { clearGaDataOnPropertyChange, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
-import { changeSearchSite, isSameSearchSite } from './search-site-change.js'
+import { changeSearchSite, claimSearchSite, isSameSearchSite } from './search-site-change.js'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
 import { startRouteOutcome } from './feature-outcome.js'
@@ -2011,9 +2011,12 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         throw outcome.refuse(OutcomeReasonCodes.PROPERTY_NOT_FOUND, gscPropertyNotSet(project.name))
       }
       result = await gscInspectUrl(accessToken, url, propertyId)
-      if (!isSameSearchSite(store.getConnection(project.canonicalDomain, 'gsc')?.propertyId, propertyId)) {
+      // The project may have changed domain meanwhile, and with it the property.
+      const current = app.db.select({ domain: projects.canonicalDomain }).from(projects).where(eq(projects.id, project.id)).get()
+      if (!current || !isSameSearchSite(store.getConnection(current.domain, 'gsc')?.propertyId, propertyId)) {
         throw operationInProgress('The Search Console property changed during inspection. Retry with the current property.')
       }
+      claimSearchSite(app.db, 'google', { id: project.id, canonicalDomain: current.domain }, propertyId)
     } catch (err) {
       outcome.report({ status: OutcomeStatuses.failed, ...gscOutcomeFailure(err) })
       throw gscErrorToAppError(err, 'Failed to inspect URL in Search Console')

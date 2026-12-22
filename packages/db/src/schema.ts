@@ -2322,6 +2322,41 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
 ])
 
 /**
+ * History of a site or property the project no longer has selected, moved out of
+ * the live tables so nothing can read it as the current one's. Each row holds up
+ * to 500 rows of one table as a JSON array of value arrays, in `columns` order.
+ * Selecting the property again moves them back. A migration that renames a column
+ * of those tables, or adds a required one, must update the archived rows too.
+ */
+export const archivedConnectionHistory = sqliteTable('archived_connection_history', {
+  id: integer('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  /** `gsc` or `bing`. */
+  connection: text('connection').notNull(),
+  /** The Search Console property or Bing site the rows came from. Empty when unknown, or when newer rows replaced these: nothing brings them back. */
+  propertyId: text('property_id').notNull(),
+  tableName: text('table_name').notNull(),
+  columns: text('columns', { mode: 'json' }).$type<string[]>().notNull(),
+  rows: text('rows').notNull(),
+  archivedAt: text('archived_at').notNull(),
+}, (table) => [
+  index('idx_archived_connection_history_property').on(table.projectId, table.connection, table.propertyId),
+])
+
+/**
+ * The site a project's live Search Console (`google`) or Bing (`bing`) rows came from.
+ * The config names the selected site, but that file can change outside the product
+ * while the rows stay.
+ */
+export const storedSearchSites = sqliteTable('stored_search_sites', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  engine: text('engine').notNull(),
+  site: text('site').notNull(),
+}, (table) => [
+  uniqueIndex('idx_stored_search_sites_project_engine').on(table.projectId, table.engine),
+])
+
+/**
  * The latest read of each Bing site setting (crawl settings, submission
  * quotas, blocked URLs, URL parameters, geo-targeting, sitelink and preview
  * blocks, Fetch as Bingbot history, crawl issues, connected pages, roles), one

@@ -5,8 +5,9 @@ import {
   bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
   gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
-  gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
+  gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs, storedSearchSites,
 } from '@canonry/canonry-db'
+import { moveConnectionHistory } from './connection-history.js'
 import { writeAuditLog } from './helpers.js'
 
 type Database = FastifyInstance['db']
@@ -14,10 +15,12 @@ type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 
 const searchSites = {
   google: {
+    connection: 'gsc',
     tables: [gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscUrlInspections, gscCoverageSnapshots, gscSitemaps],
     runs: [RunKinds['gsc-sync'], RunKinds['inspect-sitemap']],
   },
   bing: {
+    connection: 'bing',
     // Keyword demand measures a query in a market independently of the site.
     tables: [bingTrafficDaily, bingKeywordStats, bingQueryStats, bingPageStats, bingCrawlStats, bingCoverageSnapshots, bingSiteSnapshots, bingSitemaps, bingUrlInspections],
     runs: [RunKinds['bing-sync'], RunKinds['bing-inspect'], RunKinds['bing-inspect-sitemap']],
@@ -34,46 +37,107 @@ export function isSameSearchSite(left: string | null | undefined, right: string 
   return siteIdentity(left) === siteIdentity(right)
 }
 
-/** Site-specific evidence has no property ID. Retire it in the caller's transaction. */
-export function retireSearchSiteEvidence(
-  tx: Transaction,
-  engine: keyof typeof searchSites,
-  canonicalDomain: string,
-  previousSite: string | null | undefined,
-  nextSite: string | null | undefined,
-  actor = 'api',
-): void {
-  if (isSameSearchSite(previousSite, nextSite)) return
+type Engine = keyof typeof searchSites
 
-  const sharing = tx.select({ id: projects.id }).from(projects).where(eq(projects.canonicalDomain, canonicalDomain))
+/** Rows a running sync still writes would land in the next site's tables. */
+function refuseDuringSync(tx: Transaction, engine: Engine, projectIds: string[]): void {
   const active = tx.select({ id: runs.id }).from(runs).where(and(
-    inArray(runs.projectId, sharing),
+    inArray(runs.projectId, projectIds),
     inArray(runs.kind, searchSites[engine].runs),
     inArray(runs.status, [RunStatuses.running, RunStatuses.queued]),
   )).get()
   if (active) throw operationInProgress('A site sync or inspection is in progress. Retry the connection change when it finishes.', { runId: active.id })
+}
 
-  for (const project of sharing.all()) {
-    let removed = tx.delete(sitemapListSyncs).where(and(
-      eq(sitemapListSyncs.projectId, project.id), eq(sitemapListSyncs.engine, engine),
-    )).run().changes
-    for (const table of searchSites[engine].tables) {
-      removed += tx.delete(table).where(eq(table.projectId, project.id)).run().changes
-    }
-    if (removed) writeAuditLog(tx, {
-      projectId: project.id,
-      actor,
-      action: engine === 'google' ? 'gsc.data-cleared' : 'bing.data-cleared',
-      entityType: engine === 'google' ? 'google_connection' : 'bing_connection',
-      entityId: canonicalDomain,
-      diff: { previousSite: previousSite ?? null, nextSite: nextSite ?? null, removed },
-    })
+function recordMove(
+  tx: Transaction, engine: Engine, projectId: string, domain: string, actor: string,
+  diff: { previousSite: string | null; nextSite: string | null; archived: number; restored: number },
+): void {
+  if (!diff.archived && !diff.restored) return
+  writeAuditLog(tx, {
+    projectId,
+    actor,
+    action: engine === 'google' ? 'gsc.history-moved' : 'bing.history-moved',
+    entityType: engine === 'google' ? 'google_connection' : 'bing_connection',
+    entityId: domain,
+    diff,
+  })
+}
+
+/**
+ * Puts away the history of the site the project leaves, and brings back what was kept
+ * for the one it selects. The rows came from the site recorded with them. Only rows
+ * stored before sites were recorded are taken for those of `selected`.
+ */
+function moveHistory(
+  tx: Transaction, engine: Engine, projectId: string, domain: string,
+  selected: string | null | undefined, nextSite: string | null | undefined, actor: string,
+): void {
+  const record = and(eq(storedSearchSites.projectId, projectId), eq(storedSearchSites.engine, engine))
+  const stored = tx.select().from(storedSearchSites).where(record).get()?.site
+  const next = siteIdentity(nextSite)
+  if (stored === next) return
+  const previous = stored ?? siteIdentity(selected)
+  // Which sitemaps an engine holds is a current fact, read again by the next sync.
+  if (previous !== next) {
+    tx.delete(sitemapListSyncs).where(and(eq(sitemapListSyncs.projectId, projectId), eq(sitemapListSyncs.engine, engine))).run()
+  }
+  const moved = moveConnectionHistory(tx, searchSites[engine], projectId, previous, next)
+  tx.delete(storedSearchSites).where(record).run()
+  if (next) tx.insert(storedSearchSites).values({ projectId, engine, site: next }).run()
+  recordMove(tx, engine, projectId, domain, actor, { previousSite: previous, nextSite: nextSite ?? null, ...moved })
+}
+
+/**
+ * Every job and route calls this before it stores rows of the selected `site`. The
+ * config file can change outside the product, with an older copy put back or a
+ * connection taken out. Another site's rows are then put away here, and what was
+ * kept for this one returns, before new rows join it.
+ */
+export function claimSearchSite(db: Database, engine: Engine, project: { id: string; canonicalDomain: string }, site: string): void {
+  db.transaction(tx => moveHistory(tx, engine, project.id, project.canonicalDomain, site, site, 'system'), { behavior: 'immediate' })
+}
+
+function projectsOnDomain(tx: Transaction, canonicalDomain: string): string[] {
+  return tx.select({ id: projects.id }).from(projects).where(eq(projects.canonicalDomain, canonicalDomain)).all().map(project => project.id)
+}
+
+/** Refuses a site change now that `changeSearchSite` would refuse later, before the caller commits anything else. */
+export function assertSearchSiteCanChange(
+  tx: Transaction, engine: Engine, canonicalDomain: string, previousSite: string | null | undefined, nextSite: string | null | undefined,
+): void {
+  if (!isSameSearchSite(previousSite, nextSite)) refuseDuringSync(tx, engine, projectsOnDomain(tx, canonicalDomain))
+}
+
+/** The site each engine's connection on a domain has selected, if any. */
+export type SearchSiteLookup = (engine: Engine, canonicalDomain: string) => string | null | undefined
+
+/** A project that changes domain takes on that domain's connections, so the site its rows belong to changes too. */
+export function moveSearchHistoryToDomain(
+  tx: Transaction, projectId: string, previousDomain: string, nextDomain: string, siteOf: SearchSiteLookup | undefined, actor = 'api',
+): void {
+  if (!siteOf || previousDomain === nextDomain) return
+  for (const engine of ['google', 'bing'] as const) {
+    const previousSite = siteOf(engine, previousDomain)
+    const nextSite = siteOf(engine, nextDomain)
+    if (isSameSearchSite(previousSite, nextSite)) continue
+    refuseDuringSync(tx, engine, [projectId])
+    moveHistory(tx, engine, projectId, nextDomain, previousSite, nextSite, actor)
   }
 }
 
+/**
+ * Site-specific evidence has no property ID, so the live tables hold one site at
+ * a time, recorded in `stored_search_sites`. Leaving a site archives its rows, and
+ * selecting a site brings back what was archived for it. Rows of an unknown site,
+ * which earlier versions left on a domain change, are archived without one before
+ * a site is selected.
+ *
+ * `write` saves the connection. If it throws, no history moves.
+ */
 export function changeSearchSite<T>(
   db: Database,
-  engine: keyof typeof searchSites,
+  engine: Engine,
   canonicalDomain: string,
   previousSite: string | null | undefined,
   nextSite: string | null | undefined,
@@ -81,7 +145,10 @@ export function changeSearchSite<T>(
   actor = 'api',
 ): T {
   return db.transaction((tx) => {
-    retireSearchSiteEvidence(tx, engine, canonicalDomain, previousSite, nextSite, actor)
+    assertSearchSiteCanChange(tx, engine, canonicalDomain, previousSite, nextSite)
+    if (!isSameSearchSite(previousSite, nextSite)) {
+      for (const projectId of projectsOnDomain(tx, canonicalDomain)) moveHistory(tx, engine, projectId, canonicalDomain, previousSite, nextSite, actor)
+    }
     return write(tx)
   })
 }

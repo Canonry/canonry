@@ -349,7 +349,7 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
             <p className="text-copy-14 text-neutral">Bing Webmaster Tools is not connected for this project.</p>
           ) : (
             <>
-              <p className="text-copy-14 text-neutral">Connect Bing Webmaster Tools to inspect URLs, monitor index coverage, and submit pages for indexing.</p>
+              <p className="text-copy-14 text-neutral">Connect Bing Webmaster Tools to inspect URLs, monitor index coverage, and submit pages for indexing. Disconnecting keeps a site's saved history. It returns when you select that site again.</p>
               <div className="mt-3">
                 <label className="text-label-12 text-muted" htmlFor="bing-api-key">
                   API Key
