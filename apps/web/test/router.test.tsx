@@ -468,6 +468,7 @@ test('run detail replaces stale queued status, says why an engine failed and sho
     trigger: 'manual', createdAt: '2026-11-06T12:00:00Z', startedAt: '2026-11-06T12:00:00Z', finishedAt: '2026-11-06T12:01:00Z',
     error: { providers: {
       'openrouter:vendor/model-a': MISSING_MODEL,
+      'openrouter:vendor/model-b': MISSING_MODEL,
       openai: { message: 'Not called: openai failed on its account.', code: 'PROVIDER_BILLING', skipped: true },
     } },
     snapshots: [
@@ -487,9 +488,9 @@ test('run detail replaces stale queued status, says why an engine failed and sho
   await act(async () => { finishDetail(jsonResponse(run)); await pendingDetail })
   await waitFor(() => expect(dialog.getByText('Partial', { exact: true })).toBeTruthy())
   expect(dialog.queryByText('Queued', { exact: true })).toBeNull()
-  // What to do about the engine that failed. A skipped engine's own message already says it.
+  // What to do about the engines that failed, once when two failed the same way. A skipped engine's own message already says it.
   expect(dialog.getByText('Partial results').parentElement!.textContent)
-    .toBe(`Partial results${MISSING_MODEL_REMEDY}${MISSING_MODEL_LOG}\n\n[openai] Not called: openai failed on its account.`)
+    .toBe(`Partial results${MISSING_MODEL_REMEDY}${MISSING_MODEL_LOG}\n\n[openrouter:vendor/model-b] ${MISSING_MODEL.message}\n\n[openai] Not called: openai failed on its account.`)
   const cited = within(dialog.getByText('Cited-only result').closest<HTMLElement>('.material-base')!)
   expect(cited.getByText('Cited', { exact: true })).toBeTruthy()
   expect(cited.getByText('Not mentioned', { exact: true })).toBeTruthy()

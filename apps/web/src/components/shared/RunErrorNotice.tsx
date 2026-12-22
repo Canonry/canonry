@@ -11,7 +11,7 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
  */
 export function RunErrorNotice({ status, error }: { status: RunStatus; error: RunErrorDto }) {
   const remedies = Object.entries(error.providers ?? {}).flatMap(([provider, detail]) => {
-    const remedy = detail.skipped ? null : providerFailureRemedy(detail.code, providerDisplayName(providerConnectionName(provider)))
+    const remedy = detail.skipped ? null : providerFailureRemedy(detail, providerDisplayName(providerConnectionName(provider)))
     return remedy ? [remedy] : []
   })
   return (

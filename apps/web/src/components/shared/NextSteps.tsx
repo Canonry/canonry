@@ -58,6 +58,8 @@ export interface NextStepsOptions {
   canWrite?: boolean
   /** Hide Scheduled checks when every primary schedule kind is managed and read-only for this account. */
   canSchedule?: boolean
+  /** Whether a check or scan already has a schedule; the row then changes it. */
+  hasSchedule?: boolean
   /** Whether local CLI and plugin setup copy is allowed on this deployment. */
   showLocalAgentSetup?: boolean
   /** Whether this account administers the install; only an administrator can connect Search Console. */
@@ -187,6 +189,7 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
     scheduleKind,
     canWrite = true,
     canSchedule = true,
+    hasSchedule = false,
     isAdmin = true,
     showLocalAgentSetup = true,
     canSetUpSeo = false,
@@ -249,8 +252,8 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
       id: 'schedule',
       icon: CalendarClock,
       label: 'Scheduled checks',
-      detail: 'Re-measure on a schedule instead of by hand.',
-      action: 'Set up',
+      detail: hasSchedule ? 'Change when checks and scans repeat, or pause them.' : 'Re-measure on a schedule instead of by hand.',
+      action: hasSchedule ? 'Change' : 'Set up',
       to: '/projects/$projectName/settings',
       ...(scheduleKind === undefined ? {} : { search: { scheduleKind } }),
       hash: 'scheduled-runs',
@@ -291,6 +294,7 @@ export function NextSteps({
   scheduleKind,
   canWrite = true,
   canSchedule = true,
+  hasSchedule = false,
   inlineAgent,
 }: {
   projectName: string
@@ -298,6 +302,7 @@ export function NextSteps({
   scheduleKind?: 'answer-visibility' | 'site-audit'
   canWrite?: boolean
   canSchedule?: boolean
+  hasSchedule?: boolean
   /**
    * What a local agent can do on this project now. It expands Your agent inline
    * on local installs; with nothing to offer, the row links to Agent setup.
@@ -318,6 +323,7 @@ export function NextSteps({
     scheduleKind,
     canWrite: effectiveCanWrite,
     canSchedule,
+    hasSchedule,
     isAdmin,
     showLocalAgentSetup,
     canSetUpSeo,

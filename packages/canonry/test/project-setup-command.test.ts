@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
 import type { ProjectSetupDto } from '@canonry/canonry-contracts'
 import { ApiClient } from '../src/client.js'
 import { createCanonryMcpServerWithCatalog } from '../src/mcp/server.js'
 import { invokeCliRead, prepareCliReadFixture } from './cli-read-fixture.js'
+import { invokeCli } from './cli-test-utils.js'
 
 const SETUP_PATH = '/prefix/api/v1/projects/canonry-ai/setup'
 const PROJECT = { name: 'canonry-ai', displayName: 'Canonry', canonicalDomain: 'canonry.ai' }
@@ -197,6 +198,72 @@ describe('project setup transports', () => {
     const later: ProjectSetupDto = { ...finished, tracks: { ...finished.tracks, aiVisibility: { ...finished.tracks.aiVisibility, baselineRunId: 'check-0' } } }
     const laterCli = await invokeCliRead(['project', 'setup', 'canonry-ai'], later, { pathname: SETUP_PATH })
     expect(laterCli.stdout.split('\n')[2]).toBe('  AI Visibility     Complete   Latest check · 6 answers from 2 engines')
+  })
+
+  it('says when a track repeats, or prints the command that repeats a finished one weekly', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T20:40:30.000Z') })
+    onTestFinished(() => { vi.useRealTimers() })
+    const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions
+    let timeZone = 'America/New_York'
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+      .mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), timeZone } })
+    const { agentReadiness, aiVisibility } = finished.tracks
+    const lines = async (scan: Partial<typeof agentReadiness>, check: Partial<typeof aiVisibility>) => {
+      const setup: ProjectSetupDto = { ...finished, tracks: { agentReadiness: { ...agentReadiness, ...scan }, aiVisibility: { ...aiVisibility, ...check } } }
+      const cli = await invokeCliRead(['project', 'setup', 'canonry-ai'], setup, { pathname: SETUP_PATH })
+      return cli.stdout.split('\n').map(line => line.trim()).filter(line => /repeat/i.test(line))
+    }
+    const weekly = '--create-only --every-days 7 --start-date 2026-12-28 --at 15:40 --timezone America/New_York'
+    const scan = `cnry schedule set canonry-ai --kind site-audit ${weekly} --check-dead-links`
+    const check = `cnry schedule set canonry-ai ${weekly}`
+    expect(await lines({ schedule: null }, { schedule: null })).toEqual([
+      `Repeat weekly, scanning the full site or up to its saved page limit: ${scan}`,
+      `Repeat weekly, asking gemini, openai your 3 queries, using your provider account: ${check}`,
+    ])
+
+    // The printed commands run as they are, and save what the dashboard's button saves.
+    vi.stubEnv('CANONRY_STORED_ONLY', '')
+    const saved: unknown[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init)
+      const body = await request.json() as Record<string, unknown>
+      saved.push(body)
+      return Response.json({ id: 's', projectId: 'p', kind: 'answer-visibility', cronExpr: '', enabled: true, providers: [], createdAt: '', updatedAt: '', ...body })
+    }))
+    for (const command of [scan, check]) {
+      const ran = await invokeCli(command.split(' ').slice(1))
+      expect(ran.exitCode, `${command}: ${ran.stderr}`).toBeUndefined()
+    }
+    const recurrence = { everyDays: 7, startDate: '2026-12-28', time: '15:40' }
+    expect(saved).toEqual([
+      { kind: 'site-audit', recurrence, timezone: 'America/New_York', siteAudit: { checkDeadLinks: true, includeGeo: false, includeAgentSkills: true }, expectedUpdatedAt: null },
+      { recurrence, timezone: 'America/New_York', expectedUpdatedAt: null },
+    ])
+
+    const on = { enabled: true, preset: null, cronExpr: '', recurrence, timezone: 'America/New_York', nextRunAt: '2026-12-28T20:40:00.000Z' }
+    const paused = { ...on, enabled: false, nextRunAt: null }
+    const onAndPaused = [
+      'Repeat paused. Turn it on: cnry schedule enable canonry-ai --kind site-audit',
+      'Repeats. Next check: 2026-12-28 15:40 (-05:00) / 20:40Z',
+    ]
+    expect(await lines({ schedule: paused }, { schedule: on })).toEqual(onAndPaused)
+    // What repeats is there whatever the latest run came to. Only a finished one is worth offering to repeat.
+    for (const state of ['failed', 'cancelled', 'not_started'] as const) {
+      expect(await lines({ state, result: null, schedule: paused }, { state, result: null, schedule: on }), state).toEqual(onAndPaused)
+      expect(await lines({ state, result: null, schedule: null }, { state, result: null, schedule: null }), state).toEqual([])
+    }
+    // A run under way says so itself.
+    for (const state of ['queued', 'running'] as const) {
+      expect(await lines({ state, result: null, schedule: paused }, { state, result: null, schedule: on }), state).toEqual([])
+    }
+    // Nothing to compare with, or a check that would fail every week: no offer. A Local model server spends no account.
+    expect(await lines({ schedule: null, result: { score: null, pagesScored: 0 } }, { schedule: null, blockedBy: 'no_engine' })).toEqual([])
+    expect(await lines({}, { schedule: null, mode: 'advanced', engines: ['local'] })).toEqual([
+      `Repeat weekly, running your measurement plan on local (6 answers last time): ${check}`,
+    ])
+    // A computer that cannot tell its zone names one no calendar has, which the save would refuse.
+    timeZone = 'Etc/Unknown'
+    expect((await lines({}, { schedule: null }))[0]).toContain(' --start-date 2026-12-28 --at 20:40 --timezone UTC')
   })
 
   it('exits 1 for an unknown project and 2 when the server fails', async () => {

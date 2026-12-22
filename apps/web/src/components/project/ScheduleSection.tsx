@@ -1,12 +1,12 @@
 import { useEffect, useId, useState } from 'react'
-import { describeError, formatZonedTimestamp, refreshKinds, SchedulableRunKinds, type RefreshKind, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { describeError, formatZonedTimestamp, refreshKinds, SchedulableRunKinds, timeZoneOrUtc, type RefreshKind, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameSchedulesOptions, getApiV1ProjectsByNameSchedulesQueryKey } from '@canonry/canonry-api-client/react-query'
 
 import { Button } from '../ui/button.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { useHashAnchorScroll } from '../../hooks/use-hash-anchor-scroll.js'
-import { formatHour, buildPreset, parsePreset, scheduleLabel } from '../../lib/format-helpers.js'
+import { formatHour, buildPreset, parsePreset, scheduleTimingLabel } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { ApiError, heyClient, saveSchedule, previewSchedule, removeSchedule, isEmbed, isPublicDemo, isDashboardManagedRunKind, type ApiSchedule } from '../../api.js'
@@ -47,21 +47,6 @@ const COMMON_TIMEZONES = [
   'Asia/Singapore',
   'Australia/Sydney',
 ] as const
-
-type CalendarRecurrence = NonNullable<ApiSchedule['recurrence']>
-
-function calendarRecurrenceLabel(recurrence: CalendarRecurrence, timezone: string): string {
-  const tzShort = timezone === 'UTC' ? 'UTC' : (timezone.split('/').pop()?.replace(/_/g, ' ') ?? timezone)
-  const date = new Date(`${recurrence.startDate}T00:00:00Z`)
-  const startDate = Number.isNaN(date.getTime())
-    ? recurrence.startDate
-    : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
-  const [hours, minutes] = recurrence.time.split(':').map(Number)
-  const time = Number.isInteger(hours) && Number.isInteger(minutes)
-    ? new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(Date.UTC(1970, 0, 1, hours, minutes)))
-    : recurrence.time
-  return `Every ${recurrence.everyDays} days starting ${startDate} at ${time} · ${tzShort}`
-}
 
 export function ScheduleSection({
   projectName,
@@ -213,7 +198,7 @@ function ScheduleEditor({ projectName, kind }: {
       setRecurrenceEveryDays(14)
       setRecurrenceStartDate('')
       setRecurrenceTime('00:00')
-      const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      const localTimezone = timeZoneOrUtc(Intl.DateTimeFormat().resolvedOptions().timeZone)
       const isKnownTz = (COMMON_TIMEZONES as readonly string[]).includes(localTimezone)
       setTimezone(isKnownTz ? localTimezone : 'Other')
       setTzOther(!isKnownTz)
@@ -284,7 +269,7 @@ function ScheduleEditor({ projectName, kind }: {
       updateScheduleCache(result)
       addToast({
         title: 'Schedule saved',
-        detail: result.recurrence ? calendarRecurrenceLabel(result.recurrence, result.timezone) : scheduleLabel(result.preset ?? null, result.cronExpr, result.timezone),
+        detail: scheduleTimingLabel(result),
         tone: 'positive',
         dedupeKey: `schedule:${projectName}:${kind}`,
         dedupeMode: 'replace',
@@ -333,7 +318,7 @@ function ScheduleEditor({ projectName, kind }: {
       updateScheduleCache(nextSchedule)
       addToast({
         title: nextSchedule.enabled ? 'Schedule resumed' : 'Schedule paused',
-        detail: nextSchedule.recurrence ? calendarRecurrenceLabel(nextSchedule.recurrence, nextSchedule.timezone) : scheduleLabel(nextSchedule.preset ?? null, nextSchedule.cronExpr, nextSchedule.timezone),
+        detail: scheduleTimingLabel(nextSchedule),
         tone: 'positive',
         dedupeKey: `schedule:toggle:${projectName}:${kind}`,
         dedupeMode: 'replace',
@@ -410,9 +395,7 @@ function ScheduleEditor({ projectName, kind }: {
             <div className="space-y-1">
               {managedReadOnly && kind === SchedulableRunKinds['answer-visibility'] && <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
               {managedReadOnly && kind === SchedulableRunKinds['site-audit'] && <p className="text-copy-14 text-secondary">{MANAGED_SCANS_COPY}</p>}
-              <p className="text-copy-14-strong text-strong">{schedule.recurrence
-                ? calendarRecurrenceLabel(schedule.recurrence, schedule.timezone)
-                : scheduleLabel(schedule.preset ?? null, schedule.cronExpr, schedule.timezone)}</p>
+              <p className="text-copy-14-strong text-strong">{scheduleTimingLabel(schedule)}</p>
 
               {!schedule.recurrence && <details className="text-copy-13 text-muted"><summary className="cursor-pointer">Schedule details</summary><p>Cron: <span className="font-mono">{schedule.cronExpr}</span></p></details>}
               {schedule.enabled && schedule.nextRunAt && (

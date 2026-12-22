@@ -1,9 +1,9 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
 import { useState, type MouseEventHandler, type ReactNode } from 'react'
 import { RunKinds, WILDCARD_SCOPE, onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetupDto } from '@canonry/canonry-contracts'
-import { getApiV1ProjectsByNameSetupQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
+import { getApiV1ProjectsByNameSchedulesQueryKey, getApiV1ProjectsByNameSetupQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 
 import { heyClient } from '../src/api.js'
 import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../src/contexts/account-context.js'
@@ -11,10 +11,17 @@ import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { getToasts } from '../src/lib/toast-store.js'
 import { markOnboardingRunLaunched } from '../src/lib/onboarding-telemetry.js'
+import { createQueryClient } from '../src/queries/query-client.js'
 import { ProjectSetupTracker } from '../src/pages/ProjectSetupTracker.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 const navigate = vi.hoisted(() => vi.fn())
+
+const dashboardHost = vi.hoisted(() => ({ remote: false }))
+vi.mock('../src/api.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/api.js')>()
+  return { ...actual, isLoopbackHostname: (hostname: string) => !dashboardHost.remote && actual.isLoopbackHostname(hostname) }
+})
 
 vi.mock('@tanstack/react-router', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@tanstack/react-router')>()
@@ -48,8 +55,8 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
 // setup-ai-visibility-onboarding.test.tsx. Here it only hands the row back the
 // way the panel does: Back closes it, and a launch reports the queued run.
 vi.mock('../src/components/setup/AiVisibilitySetupPanel.js', () => ({
-  AiVisibilitySetupPanel: ({ initialStep, hasBaseline, onClose, onLaunched }: { initialStep: string; hasBaseline?: boolean; onClose: () => void; onLaunched: (runId: string) => void }) => (
-    <div data-testid="setup-panel" data-initial-step={initialStep} data-has-baseline={String(Boolean(hasBaseline))}>
+  AiVisibilitySetupPanel: ({ initialStep, replaceModels, hasBaseline, onClose, onLaunched }: { initialStep: string; replaceModels?: boolean; hasBaseline?: boolean; onClose: () => void; onLaunched: (runId: string) => void }) => (
+    <div data-testid="setup-panel" data-initial-step={initialStep} data-replace-models={String(Boolean(replaceModels))} data-has-baseline={String(Boolean(hasBaseline))}>
       <h3>Panel step</h3>
       <button type="button" onClick={() => onClose()}>Back</button>
       <button type="button" onClick={() => onLaunched('panel-run')}>Run first check</button>
@@ -62,6 +69,7 @@ afterEach(() => {
   delete window.__CANONRY_CONFIG__
   navigate.mockReset()
   window.sessionStorage.clear()
+  dashboardHost.remote = false
 })
 
 const PROJECT = 'canonry-ai'
@@ -116,6 +124,9 @@ function renderTracker(options: {
   track?: 'agent-readiness' | 'ai-visibility'
   account?: SignedInAccount | null
   apiKey?: ApiKeyAccess | null
+  /** What the project's own read says beyond its name and domain. */
+  project?: { providerModels?: Record<string, string>; siteAuditMaxPages?: number | null }
+  queryClient?: QueryClient
   onRequest?: (path: string, init?: RequestInit) => Response | undefined
 }) {
   const requests: Array<{ path: string; method?: string; body?: RequestInit['body'] }> = []
@@ -128,12 +139,12 @@ function renderTracker(options: {
       return typeof options.setup === 'function' ? options.setup() : jsonResponse(options.setup)
     }
     if (path === `/api/v1/projects/${PROJECT}`) {
-      return jsonResponse({ id: 'project-1', name: PROJECT, displayName: 'Canonry', canonicalDomain: 'canonry.ai', country: 'US', language: 'en' })
+      return jsonResponse({ id: 'project-1', name: PROJECT, displayName: 'Canonry', canonicalDomain: 'canonry.ai', country: 'US', language: 'en', providerModels: {}, siteAuditMaxPages: null, ...options.project })
     }
     return jsonResponse({})
   })
   onTestFinished(restore)
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const queryClient = options.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } })
   /** The page at its address: a row it opens becomes the row the address names, as with the real router. */
   function Page() {
     const [track, setTrack] = useState(options.track)
@@ -322,8 +333,162 @@ test('with both results, setup reads complete, the exit is primary, and the firs
   expect(cells('Non-brand')).toEqual(['1 of 4 queries', '0 of 4 queries'])
   expect(cells('Branded')).toEqual(['1 of 1 query', '1 of 1 query'])
   expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
+  // This server does not say what repeats, so the page offers nothing it cannot confirm.
+  expect(screen.queryByRole('button', { name: /every week/ })).toBeNull()
   // What a screen reader hears when each track finishes: the score, and the answers and engines.
   expect(statusLines()).toEqual(['Agent Readiness audit scan complete. Score 84 of 100.', 'AI Visibility check complete. 5 answers from 1 engine.'])
+})
+
+/** A weekly repeat as the server reports it once saved. */
+const WEEKLY = {
+  enabled: true, preset: null, cronExpr: '', recurrence: { everyDays: 7, startDate: '2026-12-28', time: '15:40' },
+  timezone: 'America/New_York', nextRunAt: '2026-12-28T20:40:00.000Z',
+}
+const PAUSED_DAILY = { enabled: false, preset: 'daily', cronExpr: '0 6 * * *', recurrence: null, timezone: 'UTC', nextRunAt: null }
+
+test('one click beside a result repeats it weekly: its size first, saved once, and never over a schedule made elsewhere', async () => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T20:40:30.000Z') })
+  const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions
+  let timeZone = 'America/New_York'
+  const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    .mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), timeZone } })
+  onTestFinished(() => { zone.mockRestore(); vi.useRealTimers() })
+  type Schedule = ProjectSetupDto['tracks']['aiVisibility']['schedule']
+  const finished = (scan: Schedule, check: Schedule) => setupRead({
+    complete: true,
+    agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-12-21T20:00:00.000Z', result: { score: 70, pagesScored: 12 }, schedule: scan },
+    aiVisibility: {
+      state: 'completed', runId: 'run-ai', finishedAt: '2026-12-21T20:10:00.000Z', baselineRunId: 'run-ai', blockedBy: null,
+      engines: ['gemini', 'local'], queries: { total: 5, nonBrand: 4, branded: 1, unclassified: 0 },
+      result: { answers: 10, engines: 2, queryCounts: null, queryCountsByClass: null }, schedule: check,
+    },
+  })
+  let setup = finished(null, null)
+  let reply = (): Response => { throw new Error('nothing repeats until someone asks for it') }
+  const saves: unknown[] = []
+  const { requests, queryClient } = renderTracker({
+    setup: () => jsonResponse(setup),
+    onRequest: (path, init) => {
+      if (path !== `/api/v1/projects/${PROJECT}/schedule`) return undefined
+      saves.push(JSON.parse(String(init?.body)))
+      return reply()
+    },
+  })
+  const counted = () => telemetry(requests).filter(event => event.event === 'onboarding.step_completed')
+
+  const scan = within(await findRow('Agent Readiness'))
+  const check = within(row('AI Visibility'))
+  expect(await scan.findByText('Scans the full site (up to 50,000 pages) each week. No AI engine needed.')).toBeTruthy()
+  // One engine is a Local model server; the other still spends the provider account.
+  expect(check.getByText('Asks 2 engines your 5 queries each week, using your provider account.')).toBeTruthy()
+  expect(primaryActions().map(action => action.textContent)).toEqual(['Open project'])
+  expect(screen.getByRole('link', { name: 'Set up Scheduled checks' })).toBeTruthy()
+
+  // Another tab scheduled the scan first: the row shows that schedule and keeps it as it is.
+  const listed = getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: PROJECT } })
+  queryClient.setQueryData(listed, [])
+  const weekly = { recurrence: WEEKLY.recurrence, timezone: 'America/New_York', enabled: true, providers: [], expectedUpdatedAt: null }
+  reply = () => {
+    setup = finished(PAUSED_DAILY, null)
+    return jsonResponse({ error: { code: 'SCHEDULE_VERSION_CONFLICT', message: 'Schedule changed since it was read.' } }, 409)
+  }
+  fireEvent.click(scan.getByRole('button', { name: 'Scan every week' }))
+  expect(await scan.findByText('Paused · Every day at 6:00 AM · UTC')).toBeTruthy()
+  expect(scan.queryByRole('button', { name: 'Scan every week' })).toBeNull()
+  expect(scan.queryByRole('alert')).toBeNull()
+  expect(queryClient.getQueryState(listed)?.isInvalidated).toBe(true)
+  // Focus was never on the button, so it stays where the reader put it.
+  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+  expect(scan.getByRole('link', { name: /^Change ?scan schedule$/ }).getAttribute('href')).toBe('/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs')
+  // The weekly scan checks links, as the first scan here did.
+  expect(saves).toEqual([{ ...weekly, kind: 'site-audit', siteAudit: { checkDeadLinks: true } }])
+
+  reply = () => jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'The database is locked.' } }, 500)
+  timeZone = 'Etc/Unknown'
+  const button = check.getByRole('button', { name: 'Check every week' })
+  fireEvent.click(button)
+  expect((await check.findByRole('alert')).textContent).toBe('The weekly check could not be turned on. The database is locked.')
+  expect(counted()).toEqual([])
+  // This computer names no zone a calendar knows, so the week is counted in UTC.
+  expect(saves[1]).toEqual({ ...weekly, kind: 'answer-visibility', timezone: 'UTC', recurrence: { everyDays: 7, startDate: '2026-12-28', time: '20:40' } })
+  timeZone = 'America/New_York'
+
+  reply = () => {
+    setup = finished({ ...PAUSED_DAILY, enabled: true, nextRunAt: '2026-12-22T06:00:00.000Z' }, WEEKLY)
+    return jsonResponse({ ...WEEKLY, id: 'schedule-1', projectId: 'project-1', kind: 'answer-visibility', providers: [], createdAt: WEEKLY.nextRunAt, updatedAt: WEEKLY.nextRunAt }, 201)
+  }
+  button.focus()
+  fireEvent.click(button)
+  fireEvent.click(button)
+  const repeats = await check.findByText('Repeats · Every Monday at 3:40 PM · New York')
+  expect(check.getByText('Next check: Mon, Dec 28, 2026, 3:40 PM EST. If Canonry is stopped, the check waits for it.')).toBeTruthy()
+  // Someone turned the scan's own schedule on meanwhile. Canonry starts a missed run when it is back, however the repeat is written.
+  expect(scan.getByText('Next scan: Tue, Dec 22, 2026, 6:00 AM UTC. If Canonry is stopped, the scan waits for it.')).toBeTruthy()
+  expect(check.queryByRole('alert')).toBeNull()
+  // One save for two presses.
+  expect(saves.slice(2)).toEqual([{ ...weekly, kind: 'answer-visibility' }])
+  // The pressed button is gone, so focus goes to what took its place.
+  expect(document.activeElement?.contains(repeats)).toBe(true)
+  expect(check.getByRole('link', { name: /^Change ?check schedule$/ }).getAttribute('href')).toBe('/projects/$projectName/settings?scheduleKind=answer-visibility#scheduled-runs')
+  expect(screen.getByRole('link', { name: 'Change Scheduled checks' })).toBeTruthy()
+  await waitFor(() => expect(counted()).toMatchObject([{ step: 'finish', nextAction: 'set_schedule' }]))
+})
+
+test('Change opens a job that repeats and this account may edit, else the row sets one up', async () => {
+  const SCANS = '/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs'
+  const CHECKS = '/projects/$projectName/settings#scheduled-runs'
+  const writer = { apiKey: { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false } }
+  for (const { scans, checks, checked = true, managed = [], access = {}, row: expected } of [
+    { scans: true, checks: false, row: ['Change', SCANS] },
+    { scans: false, checks: true, row: ['Change', CHECKS] },
+    { scans: true, checks: true, row: ['Change', CHECKS] },
+    // Only the scan has a result, and only the check repeats.
+    { scans: false, checks: true, checked: false, row: ['Change', CHECKS] },
+    // A job on the deployment's own timing is not this account's to change.
+    { scans: true, checks: true, managed: ['answer-visibility'], row: ['Change', SCANS] },
+    { scans: false, checks: true, managed: ['answer-visibility'], row: ['Set up', SCANS] },
+    { scans: true, checks: false, managed: ['site-audit'], access: writer, row: ['Set up', CHECKS] },
+  ]) {
+    window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: managed } }
+    renderTracker({ ...access, setup: setupRead({
+      agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-12-21T20:00:00.000Z', result: { score: 70, pagesScored: 12 }, schedule: scans ? WEEKLY : null },
+      aiVisibility: {
+        blockedBy: null, schedule: checks ? WEEKLY : null,
+        ...(checked ? { state: 'completed', runId: 'run-ai', finishedAt: '2026-12-21T20:10:00.000Z', baselineRunId: 'run-ai', result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null } } : {}),
+      },
+    }) })
+    await findRow('AI Visibility')
+    const link = screen.getByRole('link', { name: /Scheduled checks$/ })
+    expect([link.textContent?.replace('Scheduled checks', '').trim(), link.getAttribute('href')], JSON.stringify({ scans, checks, checked, managed })).toEqual(expected)
+    cleanup()
+  }
+})
+
+test.each(['failed', 'cancelled', 'not_started'] as const)('what repeats a track stays in view when its latest run is %s, which itself offers nothing to repeat', async (state) => {
+  const latest = (schedules: { scan: typeof WEEKLY | null; check: typeof PAUSED_DAILY | null }) => setupRead({
+    agentReadiness: { state, runId: state === 'not_started' ? null : 'run-scan', schedule: schedules.scan },
+    aiVisibility: { state, runId: state === 'not_started' ? null : 'run-ai', blockedBy: null, engines: ['gemini'], error: state === 'failed' ? 'Gemini went away' : null, schedule: schedules.check },
+  })
+  renderTracker({ setup: latest({ scan: WEEKLY, check: PAUSED_DAILY }) })
+  expect(within(await findRow('Agent Readiness')).getByText('Repeats · Every Monday at 3:40 PM · New York')).toBeTruthy()
+  expect(within(row('AI Visibility')).getByText('Paused · Every day at 6:00 AM · UTC')).toBeTruthy()
+  // Beside why it failed, not in its place.
+  expect(within(row('AI Visibility')).queryByText('Gemini went away') !== null).toBe(state === 'failed')
+  cleanup()
+  renderTracker({ setup: latest({ scan: null, check: null }) })
+  await findRow('Agent Readiness')
+  expect(screen.queryByRole('button', { name: /every week/ })).toBeNull()
+})
+
+test('a finished setup is read again when its tab regains focus, though the app leaves other reads alone', async () => {
+  const queryClient = createQueryClient()
+  onTestFinished(() => { focusManager.setFocused(undefined); queryClient.clear() })
+  const { requests } = renderTracker({ queryClient, setup: setupRead({ complete: true, agentReadiness: UNSCORED_SCAN, aiVisibility: { state: 'completed', runId: 'run-ai', baselineRunId: 'run-ai', blockedBy: null } }) })
+  await findRow('AI Visibility')
+  const reads = () => requests.filter(request => request.path === `/api/v1/projects/${PROJECT}/setup`).length
+  expect(reads()).toBe(1)
+  act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
+  await waitFor(() => expect(reads()).toBe(2))
 })
 
 const INSPECT_AUDIT = `cnry agent-readiness issues ${PROJECT} --format json`
@@ -423,8 +588,19 @@ test.each([
 
 test('next steps respect viewer access and managed schedule policies in the setup tracker', async () => {
   const scanOnly = setupRead({
-    agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
+    agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 }, schedule: null },
   })
+  /** Both tracks finished and nothing repeats: each row can offer a weekly repeat. */
+  const bothDone = (blockedBy: 'no_engine' | null = null) => setupRead({
+    complete: true,
+    agentReadiness: scanOnly.tracks.agentReadiness,
+    aiVisibility: {
+      state: 'completed', runId: 'run-ai', finishedAt: '2026-11-10T04:03:00.000Z', baselineRunId: 'run-ai', blockedBy,
+      result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null }, schedule: null,
+    },
+  })
+  const weeklyScan = () => screen.queryByRole('button', { name: 'Scan every week' })
+  const weeklyCheck = () => screen.queryByRole('button', { name: 'Check every week' })
   const projectScopedWriter: ApiKeyAccess = { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false }
 
   // Viewers omit Settings write rows, read Open labels, and get no prompt that starts a check.
@@ -435,17 +611,26 @@ test('next steps respect viewer access and managed schedule policies in the setu
   expect(screen.getByRole('link', { name: 'Open Server traffic' })).toBeTruthy()
   expect(screen.getByText(INSPECT_AUDIT)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Copy AI Visibility prompt' })).toBeNull()
+  expect(weeklyScan()).toBeNull()
   cleanup()
-  renderTracker({
-    account: { name: 'Viewer', role: 'viewer' },
+  const repeating = {
+    account: { name: 'Viewer', role: 'viewer' as const },
     setup: setupRead({
       aiVisibility: {
         state: 'completed', runId: 'run-ai', finishedAt: '2026-11-10T04:03:00.000Z', baselineRunId: 'run-ai', blockedBy: null,
-        result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null },
+        result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null }, schedule: WEEKLY,
       },
     }),
-  })
-  await findRow('AI Visibility')
+  }
+  // A viewer reads what repeats, with no way to change it. A server elsewhere is someone else's to keep running.
+  dashboardHost.remote = true
+  renderTracker(repeating)
+  expect(await screen.findByText('Next check: Mon, Dec 28, 2026, 3:40 PM EST.')).toBeTruthy()
+  cleanup()
+  dashboardHost.remote = false
+  renderTracker(repeating)
+  expect(within(await findRow('AI Visibility')).getByText('Repeats · Every Monday at 3:40 PM · New York')).toBeTruthy()
+  expect(screen.queryByRole('link', { name: /^Change ?check schedule$/ })).toBeNull()
   expect(screen.getByText(`Use cnry to summarize ${PROJECT} AI Visibility stats and recent runs.`)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Copy Run audit prompt' })).toBeNull()
   // Reading why a scan scored nothing starts no work, so a viewer gets that prompt too.
@@ -459,23 +644,53 @@ test('next steps respect viewer access and managed schedule policies in the setu
   // while an administrator keeps it preselected to site-audit.
   cleanup()
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['answer-visibility', 'site-audit'] } }
-  renderTracker({ setup: scanOnly, apiKey: projectScopedWriter })
+  renderTracker({ setup: bothDone(), apiKey: projectScopedWriter })
   await findRow('AI Visibility')
   expect(screen.queryByRole('link', { name: /Scheduled checks/ })).toBeNull()
   expect(screen.getByRole('link', { name: /Notifications/ })).toBeTruthy()
+  expect([weeklyScan(), weeklyCheck()]).toEqual([null, null])
 
   cleanup()
-  renderTracker({ setup: scanOnly, account: { name: 'Admin', role: 'admin' } })
+  renderTracker({ setup: bothDone(), account: { name: 'Admin', role: 'admin' } })
   await findRow('AI Visibility')
+  expect(weeklyScan()).toBeTruthy()
+  // Managed checks belong to the deployment, for an administrator too.
+  expect(weeklyCheck()).toBeNull()
   expect(screen.getByRole('link', { name: /Scheduled checks/ }).getAttribute('href')).toBe('/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs')
 
   // When only site-audit is managed, a non-admin writer keeps Scheduled checks
   // without preselecting the read-only managed site-audit schedule.
   cleanup()
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
-  renderTracker({ setup: scanOnly, apiKey: projectScopedWriter })
+  renderTracker({ setup: bothDone(), apiKey: projectScopedWriter })
   await findRow('AI Visibility')
   expect(screen.getByRole('link', { name: /Scheduled checks/ }).getAttribute('href')).toBe('/projects/$projectName/settings#scheduled-runs')
+  expect(weeklyScan()).toBeNull()
+  expect(weeklyCheck()).toBeTruthy()
+
+  // A check that could not start now is not offered; the scan still is, up to the project's saved page limit.
+  cleanup()
+  delete window.__CANONRY_CONFIG__
+  renderTracker({ setup: bothDone('no_engine'), apiKey: projectScopedWriter, project: { siteAuditMaxPages: 2500 } })
+  expect(await screen.findByText('Scans up to 2,500 pages each week. No AI engine needed.')).toBeTruthy()
+  expect(weeklyScan()).toBeTruthy()
+  expect(weeklyCheck()).toBeNull()
+
+  // How much a weekly scan reads is the project's to say, so without its read there is nothing to agree to.
+  cleanup()
+  renderTracker({ setup: bothDone(), onRequest: path => path === `/api/v1/projects/${PROJECT}` ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is locked' } }, 500) : undefined })
+  await findRow('AI Visibility')
+  expect(weeklyCheck()).toBeTruthy()
+  expect(weeklyScan()).toBeNull()
+
+  // An embed and a public demo save nothing, whatever account they run as.
+  for (const config of [{ embed: { enabled: true } }, { demo: { enabled: true, readOnly: true, sampleData: true } }]) {
+    cleanup()
+    window.__CANONRY_CONFIG__ = config
+    renderTracker({ setup: bothDone(), account: { name: 'Admin', role: 'admin' } })
+    await within(await findRow('Website')).findByText(/United States/)
+    expect([weeklyScan(), weeklyCheck()]).toEqual([null, null])
+  }
 })
 
 test('a complete setup keeps its next steps when its runs carry no finish time and a later scan failed', async () => {
@@ -544,9 +759,12 @@ test('a later check reads as the latest check, never as the baseline', async () 
   renderTracker({
     setup: setupRead({
       complete: true,
-      agentReadiness: { state: 'completed', runId: 'run-scan', result: { score: 80, pagesScored: 40 } },
+      // A scan that scored no page has nothing to compare a weekly one with.
+      agentReadiness: { ...UNSCORED_SCAN, schedule: null },
       aiVisibility: {
-        state: 'completed', runId: 'run-ai-2', finishedAt: '2026-11-12T04:04:00.000Z', baselineRunId: 'run-ai-1', blockedBy: null, engines: ['gemini'],
+        state: 'completed', runId: 'run-ai-2', finishedAt: '2026-11-12T04:04:00.000Z', baselineRunId: 'run-ai-1', blockedBy: null, engines: ['local'],
+        // An Advanced project repeats its measurement plan, not the query list, and a Local model server spends no account.
+        mode: 'advanced', schedule: null,
         result: { answers: 5, engines: 1, queryCounts: { totalQueries: 5, citedQueries: 1, mentionedQueries: 2 }, queryCountsByClass: null },
       },
     }),
@@ -556,6 +774,8 @@ test('a later check reads as the latest check, never as the baseline', async () 
   expect(within(ai).getByText(/^Latest check · 5 answers from 1 engine/)).toBeTruthy()
   expect(within(ai).getByRole('table', { name: 'Latest AI Visibility check by query class' })).toBeTruthy()
   expect(within(ai).queryByText(/baseline/i)).toBeNull()
+  expect(within(ai).getByText('Runs your measurement plan on 1 engine each week (5 answers last time).')).toBeTruthy()
+  expect(screen.getAllByRole('button', { name: /every week/ }).map(button => button.textContent)).toEqual(['Check every week'])
 })
 
 test.each([
@@ -643,17 +863,57 @@ test('a failed check whose cause only the engine\'s message gives shows guidance
 })
 
 test.each([
-  // The project's OpenRouter models are chosen beside the check, a direct engine's model in its connection settings.
-  { provider: 'openrouter:vendor/model-a', step: 'first-check' },
-  { provider: 'gemini', step: 'engine' },
-] as const)('changing engines after $provider lost its model opens the $step step', async ({ provider, step }) => {
+  // The project's OpenRouter models are chosen beside the check, a direct engine's model in its connection settings,
+  { provider: 'openrouter:vendor/model-a', opens: 'first-check' },
+  { provider: 'gemini', opens: 'engine' },
+  // unless the project chose that engine's model itself.
+  { provider: 'gemini', models: { gemini: 'gemini-x' }, opens: 'first-check' },
+  // A measurement plan keeps the models it was published with, so the project's list would change nothing.
+  { provider: 'openrouter:vendor/model-a', mode: 'advanced', opens: 'plan' },
+  { provider: 'gemini', mode: 'advanced', models: { gemini: 'gemini-x' }, opens: 'plan' },
+  { provider: 'gemini', mode: 'advanced', opens: 'engine' },
+  // Another model does not bring back an account that is out of credit.
+  { provider: 'openrouter:vendor/model-a', alsoFailed: [{ provider: 'openrouter:vendor/model-b', code: 'PROVIDER_BILLING', message: 'Insufficient credits', skipped: false }], opens: 'engine' },
+] as const)('replacing a model starts where it was chosen ($provider, $models, $mode: $opens)', async ({ provider, mode, models, alsoFailed, opens }) => {
   const message = 'The model does not exist'
-  renderTracker({ setup: setupRead({ aiVisibility: {
-    state: 'failed', runId: 'run-ai', blockedBy: null, engines: [provider], error: message,
-    failedEngines: [{ provider, code: 'MODEL_UNAVAILABLE', message, skipped: false }],
+  renderTracker({ project: { providerModels: { ...models } }, setup: setupRead({ aiVisibility: {
+    state: 'failed', runId: 'run-ai', blockedBy: null, engines: [provider], error: message, mode,
+    failedEngines: [{ provider, code: 'MODEL_UNAVAILABLE', message, skipped: false }, ...(alsoFailed ?? [])],
   } }) })
-  fireEvent.click(within(await findRow('AI Visibility')).getByRole('button', { name: 'Change AI engines' }))
-  expect((await screen.findByTestId('setup-panel')).getAttribute('data-initial-step')).toBe(step)
+  // The project's own choices come with its own read.
+  await within(await findRow('Website')).findByText(/United States/)
+  const ai = within(row('AI Visibility'))
+  const change = ai.queryByRole('button', { name: 'Change AI engines' })
+  const plan = ai.queryByRole('link', { name: 'Open measurement plan' })
+  expect([change !== null, plan?.getAttribute('href')]).toEqual(opens === 'plan' ? [false, '/projects/$projectName/portfolio'] : [true, undefined])
+  if (!change) return
+  fireEvent.click(change)
+  const panel = await screen.findByTestId('setup-panel')
+  expect(panel.getAttribute('data-initial-step')).toBe(opens)
+  // Choosing another model is the whole repair, so that step starts with its model list open.
+  expect(panel.getAttribute('data-replace-models')).toBe(String(opens === 'first-check'))
+})
+
+test('an account that cannot repair the engines reads whom to ask, and for what', async () => {
+  const CONNECTION = 'Ask an administrator to check the AI engine connection.'
+  const MODEL = 'Ask an administrator to choose another model.'
+  const writer = { apiKey: { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false } }
+  const viewer = { account: { name: 'Viewer', role: 'viewer' as const } }
+  for (const { access, mode, code, asks } of [
+    { access: writer, mode: 'simple', code: 'PROVIDER_BILLING', asks: CONNECTION },
+    { access: writer, mode: 'simple', code: 'MODEL_UNAVAILABLE', asks: MODEL },
+    // Whoever may run checks may also edit the plan that chose the model.
+    { access: writer, mode: 'advanced', code: 'MODEL_UNAVAILABLE', asks: null },
+    { access: viewer, mode: 'advanced', code: 'MODEL_UNAVAILABLE', asks: MODEL },
+  ] as const) {
+    const engine = { provider: 'openrouter:vendor/model-a', code, message: 'It failed', skipped: false }
+    renderTracker({ ...access, setup: setupRead({ aiVisibility: { state: 'failed', runId: 'run-ai', blockedBy: null, engines: [engine.provider], error: 'It failed', mode, failedEngines: [engine] } }) })
+    const ai = within(await findRow('AI Visibility'))
+    expect(ai.queryByText(/^Ask an administrator/)?.textContent ?? null, `${mode} ${code}`).toBe(asks)
+    expect(ai.queryByRole('button', { name: 'Change AI engines' })).toBeNull()
+    expect(ai.queryByRole('link', { name: 'Open measurement plan' }) !== null).toBe(asks === null)
+    cleanup()
+  }
 })
 
 test('a running scan stops only after a confirmation that says it keeps no score', async () => {
@@ -715,6 +975,7 @@ test.each([
 
 test('stopping a sweep over every location stops each of its runs, and a run that already finished is no error', async () => {
   let cancelled = false
+  let refused = false
   const { requests } = renderTracker({
     setup: () => jsonResponse(cancelled
       ? setupRead({ aiVisibility: { state: 'partial', runId: 'run-south', runIds: ['run-south', 'run-north'], baselineRunId: 'run-south', blockedBy: null, engines: ['openrouter'], result: { answers: 2, engines: 1, queryCounts: null, queryCountsByClass: null } } })
@@ -725,16 +986,25 @@ test('stopping a sweep over every location stops each of its runs, and a run tha
         return jsonResponse({ error: { code: 'RUN_NOT_CANCELLABLE', message: "Run 'run-north' is already in terminal state 'completed' and cannot be cancelled" } }, 409)
       }
       if (path !== '/api/v1/runs/run-south/cancel') return undefined
+      if (!refused) {
+        refused = true
+        return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'The database is locked.' } }, 500)
+      }
       cancelled = true
       return jsonResponse({ id: 'run-south', status: 'cancelled' })
     },
   })
+  const stops = () => requests.filter(request => request.method === 'POST' && request.path.endsWith('/cancel')).map(request => request.path).sort()
 
   fireEvent.click(await within(await findRow('AI Visibility')).findByRole('button', { name: 'Cancel check' }))
   fireEvent.click(within(row('AI Visibility')).getByRole('button', { name: 'Stop check' }))
+  // A run that could not be stopped says why, and the button is there to try again.
+  expect((await within(row('AI Visibility')).findByRole('alert')).textContent).toBe('The check could not be stopped. The database is locked.')
+  expect(stops()).toEqual(['/api/v1/runs/run-north/cancel', '/api/v1/runs/run-south/cancel'])
+  await waitFor(() => expect(within(row('AI Visibility')).getByRole('button', { name: 'Stop check' }).getAttribute('aria-disabled')).toBeNull())
+  fireEvent.click(within(row('AI Visibility')).getByRole('button', { name: 'Stop check' }))
   await waitFor(() => expect(within(row('AI Visibility')).getByText('Partial results')).toBeTruthy())
-  expect(requests.filter(request => request.method === 'POST' && request.path.endsWith('/cancel')).map(request => request.path).sort())
-    .toEqual(['/api/v1/runs/run-north/cancel', '/api/v1/runs/run-south/cancel'])
+  expect(stops()).toHaveLength(4)
   expect(within(row('AI Visibility')).queryByRole('alert')).toBeNull()
 })
 

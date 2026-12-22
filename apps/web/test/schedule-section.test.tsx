@@ -771,6 +771,11 @@ test('anchors the scheduled runs section for the NextSteps link', async () => {
 })
 
 test('schedules the Agent Readiness audit scan with its own copy', async () => {
+  // A computer that cannot tell its zone names one no calendar has, and a save refuses that name.
+  const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions
+  const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    .mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), timeZone: 'Etc/Unknown' } })
+  onTestFinished(() => zone.mockRestore())
   const previews: unknown[] = []
   const writes: unknown[] = []
   onTestFinished(baseMockFetch((url, init) => {
@@ -800,7 +805,7 @@ test('schedules the Agent Readiness audit scan with its own copy', async () => {
   fireEvent.click(screen.getByRole('button', { name: '+ Set schedule' }))
   await waitFor(() => expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(false))
   expect(previews).toHaveLength(1)
-  expect(previews[0]).toMatchObject({ preset: 'daily@6' })
+  expect(previews[0]).toMatchObject({ preset: 'daily@6', timezone: 'UTC' })
   fireEvent.click(screen.getByRole('button', { name: SCHEDULE_COPY.save }))
   await waitFor(() => expect(writes).toHaveLength(1))
   expect(writes[0]).toMatchObject({ kind: 'site-audit', enabled: true, expectedUpdatedAt: null })

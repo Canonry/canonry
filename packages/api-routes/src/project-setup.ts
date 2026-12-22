@@ -6,6 +6,7 @@ import {
   queries,
   querySnapshots,
   runs,
+  schedules,
   simpleMeasurementDefinitions,
   siteAuditSnapshots,
   siteCrawlAttempts,
@@ -20,6 +21,7 @@ import {
   RunStatuses,
   SetupTrackStates,
   formatRunErrorOneLine,
+  isScheduleEnabled,
   parseRunError,
   runStatusSchema,
   simpleMeasurementDefinitionSchema,
@@ -36,6 +38,7 @@ import {
   type RunPreviewDto,
   type RunProviderFailure,
   type RunStatus,
+  type SetupTrackSchedule,
   type SetupTrackState,
 } from '@canonry/canonry-contracts'
 import { notProbeRun, resolveProject } from './helpers.js'
@@ -128,6 +131,24 @@ function latestRun(db: DatabaseClient, projectId: string, kind: RunKind): RunRow
     .get()
 }
 
+/** The project's schedule for one run kind: at most one exists, and a paused one still answers. */
+function trackSchedule(db: DatabaseClient, projectId: string, kind: RunKind): SetupTrackSchedule | null {
+  const row = db.select().from(schedules)
+    .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind)))
+    .get()
+  if (!row) return null
+  const enabled = isScheduleEnabled(row)
+  return {
+    enabled,
+    preset: row.preset,
+    cronExpr: row.cronExpr,
+    recurrence: row.recurrence,
+    timezone: row.timezone,
+    // Older versions left the next run on a schedule they paused.
+    nextRunAt: enabled ? row.nextRunAt : null,
+  }
+}
+
 function runStatusOf(run: RunRow): RunStatus {
   return runStatusSchema.parse(run.status)
 }
@@ -171,8 +192,9 @@ function failedEnginesOf(failedRuns: readonly RunRow[]): AiVisibilitySetupTrack[
 }
 
 function agentReadinessTrack(db: DatabaseClient, projectId: string, run: RunRow | undefined): AgentReadinessSetupTrack {
+  const schedule = trackSchedule(db, projectId, RunKinds['site-audit'])
   if (!run) {
-    return { state: SetupTrackStates.not_started, runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null }
+    return { state: SetupTrackStates.not_started, runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null, schedule }
   }
   const state = runStatusOf(run)
   const active = isActive(state)
@@ -204,6 +226,7 @@ function agentReadinessTrack(db: DatabaseClient, projectId: string, run: RunRow 
     // A scan stores its reason as plain text (its crawl attempt keeps the same one).
     error: hasDiagnostic || state === RunStatuses.completed ? run.error ?? attempt?.error ?? null : null,
     ...storedPartialCrawl(db, projectId, run),
+    schedule,
   }
 }
 
@@ -270,6 +293,7 @@ function aiVisibilityTrack(
       : null,
     error: state === SetupTrackStates.failed ? checkErrorText(failedRuns) : null,
     failedEngines: state === SetupTrackStates.failed ? failedEnginesOf(failedRuns) : null,
+    schedule: trackSchedule(db, project.id, RunKinds['answer-visibility']),
   }
 }
 

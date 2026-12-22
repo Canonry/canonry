@@ -38,9 +38,10 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['schedule', 'set'],
-    usage: `canonry schedule set <project> (--preset <preset> | --cron <expr> | --every-days <n> --start-date <YYYY-MM-DD> --at <HH:mm>) [--kind ${scheduleKinds}] [--source <id>] [--timezone <tz>] [--provider <name>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--default-checks] [--format json]`,
-    help: 'Create or replace a schedule. A new integration schedule takes that job out of data-refresh while enabled. Existing GBP and ChatGPT Ads pairs keep both times. Give exactly one timing (--preset, --cron, or --every-days with --start-date and --at); anything not given is kept from the current schedule. For --kind site-audit, --check-dead-links, --include-geo and --no-agent-skills set what every scheduled scan checks (any of them sets the whole list), and --default-checks resets them. Check flags alone keep the current timing.',
+    usage: `canonry schedule set <project> (--preset <preset> | --cron <expr> | --every-days <n> --start-date <YYYY-MM-DD> --at <HH:mm>) [--create-only] [--kind ${scheduleKinds}] [--source <id>] [--timezone <tz>] [--provider <name>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--default-checks] [--format json]`,
+    help: 'Create or replace a schedule. Use --create-only to refuse a project that already has one of that kind, so nothing is replaced. A new integration schedule takes that job out of data-refresh while enabled. Existing GBP and ChatGPT Ads pairs keep both times. Give exactly one timing (--preset, --cron, or --every-days with --start-date and --at); anything not given is kept from the current schedule. For --kind site-audit, --check-dead-links, --include-geo and --no-agent-skills set what every scheduled scan checks (any of them sets the whole list), and --default-checks resets them. Check flags alone keep the current timing.',
     options: {
+      'create-only': { type: 'boolean', default: false },
       preset: stringOption(),
       cron: stringOption(),
       'every-days': stringOption(),
@@ -60,7 +61,7 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
     run: async (input) => {
       const { setSchedule } = await import('../commands/schedule.js')
-      const usage = `canonry schedule set <project> (--preset <preset> | --cron <expr> | --every-days <n> --start-date <YYYY-MM-DD> --at <HH:mm>) [--kind ${scheduleKinds}] [--source <id>] [--timezone <tz>] [--provider <name>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--default-checks] [--format json]`
+      const usage = `canonry schedule set <project> (--preset <preset> | --cron <expr> | --every-days <n> --start-date <YYYY-MM-DD> --at <HH:mm>) [--create-only] [--kind ${scheduleKinds}] [--source <id>] [--timezone <tz>] [--provider <name>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--default-checks] [--format json]`
       const project = requireProject(input, 'schedule.set', usage)
       const preset = getString(input.values, 'preset')
       const cron = getString(input.values, 'cron')
@@ -69,6 +70,7 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const at = getString(input.values, 'at')
       const recurrenceFlags = [everyDays, startDate, at].filter(Boolean)
       const kind = getString(input.values, 'kind')
+      const createOnly = getBoolean(input.values, 'create-only')
       const checkDeadLinks = getBoolean(input.values, 'check-dead-links')
       const includeGeo = getBoolean(input.values, 'include-geo')
       const noAgentSkills = getBoolean(input.values, 'no-agent-skills')
@@ -93,8 +95,8 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         })
       }
       const timingCount = Number(Boolean(preset)) + Number(Boolean(cron)) + Number(recurrenceFlags.length === 3)
-      // Changing only the checks keeps the schedule's current timing.
-      const checksOnly = timingCount === 0 && (setsChecks || defaultChecks)
+      // Changing only the checks keeps the schedule's current timing, which a new one does not have.
+      const checksOnly = timingCount === 0 && !createOnly && (setsChecks || defaultChecks)
       if (timingCount !== 1 && !checksOnly) {
         throw usageError('Error: exactly one schedule timing is required', {
           message: 'exactly one of schedule preset, cron, or recurrence is required',
@@ -102,6 +104,7 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         })
       }
       await setSchedule(project, {
+        createOnly,
         kind,
         sourceId: getString(input.values, 'source'),
         siteAudit: defaultChecks ? null : setsChecks ? { checkDeadLinks, includeGeo, includeAgentSkills: !noAgentSkills } : undefined,

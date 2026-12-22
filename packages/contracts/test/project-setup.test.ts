@@ -4,6 +4,8 @@ import {
   AiVisibilitySetupBlockers,
   ProjectSetupNextActions,
   SetupTrackStates,
+  checkWorthRepeating,
+  scanWorthRepeating,
   setupTrackStateSchema,
 } from '../src/project-setup.js'
 
@@ -37,5 +39,19 @@ describe('project setup vocabulary', () => {
       wait: 'wait',
       open_project: 'open_project',
     })
+  })
+
+  it('finds a result worth repeating only where something was measured and the next check can start', () => {
+    expect(scanWorthRepeating({ result: { score: 0, pagesScored: 3 } })).toBe(true)
+    // A scan that scored no page needs its reason first, and a running or failed one has no result.
+    expect(scanWorthRepeating({ result: { score: null, pagesScored: 0 } })).toBe(false)
+    expect(scanWorthRepeating({ result: null })).toBe(false)
+
+    const result = { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null }
+    expect(checkWorthRepeating({ result, blockedBy: null })).toBe(true)
+    expect(checkWorthRepeating({ result: { ...result, answers: 0 }, blockedBy: null })).toBe(false)
+    expect(checkWorthRepeating({ result: null, blockedBy: null })).toBe(false)
+    // A blocked check would fail every week.
+    for (const blockedBy of Object.values(AiVisibilitySetupBlockers)) expect(checkWorthRepeating({ result, blockedBy }), blockedBy).toBe(false)
   })
 })

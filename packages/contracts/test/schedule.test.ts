@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleUpsertRequestSchema } from '../src/schedule.js'
+import { calendarRecurrenceSchema, isLegacyRefreshSchedule, nextScheduleUpdatedAt, schedulableRunKindSchema, scheduleUpsertRequestSchema, weeklyRecurrenceFrom } from '../src/schedule.js'
 
 describe('schedulableRunKindSchema', () => {
   it('lists schedulable run kinds in CLI help order', () => {
@@ -60,5 +60,21 @@ describe('calendar recurrence', () => {
 
   it('accepts a leap day in a leap year', () => {
     expect(calendarRecurrenceSchema.safeParse({ ...recurrence, startDate: '2028-02-29' }).success).toBe(true)
+  })
+
+  it('repeats weekly from now: first due a week out, at the same local time', () => {
+    for (const [now, zone, startDate, time] of [
+      ['2026-12-21T20:40:59.000Z', 'America/New_York', '2026-12-28', '15:40'],
+      // Already the next day there, and the week crosses the year.
+      ['2026-12-29T15:05:00.000Z', 'Asia/Tokyo', '2027-01-06', '00:05'],
+      // The clocks go back in between: the same time on the wall, not 168 hours later.
+      ['2026-10-28T13:30:00.000Z', 'America/New_York', '2026-11-04', '09:30'],
+      // A zone this runtime cannot read falls back to UTC; the server then refuses the zone itself.
+      ['2026-12-21T20:40:00.000Z', 'Not/AZone', '2026-12-28', '20:40'],
+    ] as const) {
+      const weekly = weeklyRecurrenceFrom(new Date(now), zone)
+      expect(weekly, `${now} in ${zone}`).toEqual({ everyDays: 7, startDate, time })
+      expect(calendarRecurrenceSchema.safeParse(weekly).success).toBe(true)
+    }
   })
 })

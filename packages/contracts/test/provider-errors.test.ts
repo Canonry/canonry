@@ -3,9 +3,11 @@ import {
   classifyProviderErrorMessage,
   classifyProviderErrorMessages,
   extractProviderHttpStatus,
+  isProviderAccountFailure,
   mostActionableProviderErrorCode,
   providerErrorCodeSchema,
   providerFailureRemedy,
+  type ProviderErrorCode,
 } from '../src/provider-errors.js'
 
 describe('extractProviderHttpStatus', () => {
@@ -100,7 +102,8 @@ describe('classifyProviderErrorMessage', () => {
       openrouter(400, 'vendor/model-a is not a valid model ID'),
       // The same service behind a gateway or Aero. A model's name can hold a word a later rule looks for.
       '404 No endpoints found for vendor/parse-1.',
-      '404 vendor/parse-1 is no longer available on OpenRouter: no provider serves this model anymore.',
+      '404 vendor/network-1 is no longer available on OpenRouter: no provider serves this model anymore.',
+      '[provider-local] 404 model "timeout-7b" not found',
       '[provider-openai] 404 The model `gpt-x` does not exist or you do not have access to it.',
       '[provider-openai] 404 The model `gpt-x` has been deprecated, learn more here: https://platform.openai.com/docs/deprecations',
       gemini('models/gemini-x is not found for API version v1beta, or is not supported for generateContent. Call ListModels to see the list of available models.'),
@@ -126,6 +129,7 @@ describe('classifyProviderErrorMessage', () => {
       openrouter(404),
       openrouter(404, 'Not Found'),
       openrouter(404, 'Unknown endpoint: POST /v1/v1/chat/completions'),
+      openrouter(404, 'Path "/v1/v1/chat/completions" not found. Available endpoints: /v1/chat/completions, /v1/models'),
       '[provider-openai] 404 Invalid URL (POST /v1/responsess)',
       claude('Not found'),
       '[provider-local] 404 404 page not found',
@@ -144,6 +148,24 @@ describe('classifyProviderErrorMessage', () => {
     // The same words under a status that names another cause keep that cause.
     expect([402, 403, 429, 503].map(status => classifyProviderErrorMessage(openrouter(status, 'No endpoints found for vendor/model-a.'))))
       .toEqual(['PROVIDER_BILLING', 'PROVIDER_AUTH', 'RATE_LIMITED', 'PROVIDER_UNAVAILABLE'])
+  })
+
+  it('reads a refusal of the model alone as a missing model, and a refusal of the key or the account as PROVIDER_AUTH', () => {
+    for (const message of [
+      '[provider-openai] 403 Project `proj_x` does not have access to model `gpt-x`',
+      "[provider-openai] 403 You don't have access to the model `gpt-x`.",
+      '[provider-openai] 403 Your organization must be verified to use the model `gpt-x`. Please go to: https://platform.openai.com/settings/organization/general and click on Verify Organization.',
+      // LiteLLM, the usual gateway, refuses a model outside the key's own list with a 401.
+      "[provider-openai] 401 key not allowed to access model. This key can only access models=['gpt-y']. Tried to access gpt-x",
+    ]) expect(classifyProviderErrorMessage(message), message).toBe('MODEL_UNAVAILABLE')
+
+    for (const message of [
+      '[provider-openai] 401 Incorrect API key provided: sk-x. You can find your API key at https://platform.openai.com/account/api-keys.',
+      '[provider-openai] 403 Country, region, or territory not supported',
+      '[provider-openai] 403 You do not have access to this organization.',
+      '[provider-claude] 403 {"type":"error","error":{"type":"permission_error","message":"Your API key does not have permission to use the specified resource."}}',
+      '[provider-gemini] {"error":{"code":403,"message":"Generative Language API has not been used in project 1 before or it is disabled.","status":"PERMISSION_DENIED"}}',
+    ]) expect(classifyProviderErrorMessage(message), message).toBe('PROVIDER_AUTH')
   })
 
   it('still prefers auth and rate limits', () => {
@@ -167,31 +189,39 @@ describe('mostActionableProviderErrorCode', () => {
     // Every kind is ranked, so none is reported as UNKNOWN.
     expect(providerErrorCodeSchema.options.map(code => mostActionableProviderErrorCode([code]))).toEqual(providerErrorCodeSchema.options)
     expect(mostActionableProviderErrorCode([])).toBe('UNKNOWN')
+    // Only these two count toward holding a whole connection back. A missing model must not: the connection's other models still answer.
+    expect(providerErrorCodeSchema.options.filter(isProviderAccountFailure)).toEqual(['PROVIDER_AUTH', 'PROVIDER_BILLING'])
   })
 })
 
 describe('providerFailureRemedy', () => {
+  const remedy = (code: ProviderErrorCode | null | undefined, engine: string, message = 'the engine message') => providerFailureRemedy({ code, message }, engine)
+
   it('names the step an operator takes for each failure kind, with the engine in it', () => {
-    expect(providerFailureRemedy('PROVIDER_BILLING', 'OpenRouter')).toBe('Your OpenRouter account is out of credit. Add credit at OpenRouter, then run the check again.')
-    expect(providerFailureRemedy('PROVIDER_AUTH', 'Gemini')).toBe('Gemini rejected its key or denied access. Save a working key for Gemini, then run the check again.')
-    expect(providerFailureRemedy('MODEL_UNAVAILABLE', 'OpenRouter')).toBe('OpenRouter cannot run the chosen model. Choose another model, then run the check again.')
-    expect(providerFailureRemedy('RATE_LIMITED', 'OpenAI')).toBe('OpenAI limited the requests. Wait a few minutes, then run the check again.')
-    expect(providerFailureRemedy('PROVIDER_UNAVAILABLE', 'Claude')).toBe('Claude was unavailable. Run the check again later.')
-    expect(providerFailureRemedy('NETWORK', 'Local')).toBe("Canonry could not reach Local. Check the network and the engine's endpoint, then run the check again.")
-    expect(providerFailureRemedy('TIMEOUT', 'Local')).toBe(providerFailureRemedy('NETWORK', 'Local'))
+    expect(remedy('PROVIDER_BILLING', 'OpenRouter')).toBe('Your OpenRouter account is out of credit. Add credit at OpenRouter, then run the check again.')
+    expect(remedy('PROVIDER_AUTH', 'Gemini')).toBe('Gemini rejected its key or denied access. Save a working key for Gemini, then run the check again.')
+    expect(remedy('MODEL_UNAVAILABLE', 'OpenRouter')).toBe('OpenRouter cannot run the chosen model. Choose another model, then run the check again.')
+    expect(remedy('RATE_LIMITED', 'OpenAI', '429 Too Many Requests')).toBe('OpenAI limited the requests. Wait a few minutes, then run the check again.')
+    // Canonry's own limit, which waiting a few minutes does not lift: the provider was never called.
+    expect(remedy('RATE_LIMITED', 'OpenAI', 'Daily quota exceeded for openai: 480 queries used today, limit is 500. This fill needs 30 more.'))
+      .toBe("Canonry's daily limit for OpenAI is used up. Allow more requests per day in the engine's settings, or run the check again after midnight UTC.")
+    expect(remedy('PROVIDER_UNAVAILABLE', 'Claude')).toBe('Claude was unavailable. Run the check again later.')
+    expect(remedy('NETWORK', 'Local')).toBe("Canonry could not reach Local. Check the network and the engine's endpoint, then run the check again.")
+    expect(remedy('TIMEOUT', 'Local')).toBe(remedy('NETWORK', 'Local'))
   })
 
-  it('names a next step for an unclassified failure, and none for a parse error or an error stored without a kind', () => {
-    expect(providerFailureRemedy('UNKNOWN', 'Gemini')).toBe('The Gemini check failed. Read the engine message for the cause, or try another engine.')
-    expect(providerFailureRemedy('PARSE_ERROR', 'Gemini')).toBeNull()
-    expect(providerFailureRemedy(null, 'Gemini')).toBeNull()
-    expect(providerFailureRemedy(undefined, 'Gemini')).toBeNull()
+  it('names a next step for an unclassified failure, and none for a parse error, an error stored without a kind or a kind from a newer server', () => {
+    expect(remedy('UNKNOWN', 'Gemini')).toBe('The Gemini check failed. Read the engine message for the cause, or try another engine.')
+    expect(remedy('PARSE_ERROR', 'Gemini')).toBeNull()
+    expect(remedy(null, 'Gemini')).toBeNull()
+    expect(remedy(undefined, 'Gemini')).toBeNull()
+    expect(remedy('REGION_BLOCKED' as ProviderErrorCode, 'Gemini')).toBeNull()
   })
 
   it('answers for every failure kind the classifier can produce', () => {
     for (const code of providerErrorCodeSchema.options) {
-      const remedy = providerFailureRemedy(code, 'Gemini')
-      expect(remedy === null || remedy.includes('Gemini'), code).toBe(true)
+      const sentence = remedy(code, 'Gemini')
+      expect(sentence === null || sentence.includes('Gemini'), code).toBe(true)
     }
   })
 })

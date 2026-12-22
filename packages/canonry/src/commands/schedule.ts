@@ -1,4 +1,4 @@
-import { isRefreshKind, SchedulableRunKinds, schedulePreviewRequestSchema, scheduleUpsertRequestSchema, formatZonedTimestamp, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { isRefreshKind, SchedulableRunKinds, schedulePreviewRequestSchema, scheduleUpsertRequestSchema, formatZonedTimestamp, shellQuote, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import type { ScheduleDto, SiteAuditScheduleChecks } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { positiveIntegerFlag } from '../cli-command-helpers.js'
@@ -28,6 +28,8 @@ function getClient() {
 }
 
 export async function setSchedule(project: string, opts: {
+  /** Refuse a project that already has this schedule instead of replacing it. */
+  createOnly?: boolean
   kind?: string
   sourceId?: string
   /** Scan checks for a site-audit schedule; null resets them, undefined keeps them. */
@@ -58,7 +60,8 @@ export async function setSchedule(project: string, opts: {
   // schedule and carry forward everything the caller did not explicitly set,
   // exactly as enableSchedule/disableSchedule already do.
   const refreshSchedule = opts.kind !== undefined && (opts.kind === SchedulableRunKinds['data-refresh'] || isRefreshKind(opts.kind))
-  const current = await client.getSchedule(project, opts.kind).catch((error: unknown) => {
+  // A create carries nothing forward, and the server refuses it over any row.
+  const current = opts.createOnly ? undefined : await client.getSchedule(project, opts.kind).catch((error: unknown) => {
     // Refresh schedules require a successful read or confirmed absence before writing.
     if (refreshSchedule && !(error instanceof CliError && error.code === 'NOT_FOUND')) throw error
     return undefined
@@ -100,9 +103,20 @@ export async function setSchedule(project: string, opts: {
     body.expectedUpdatedAt = current?.updatedAt ?? null
   } else if (current) {
     body.expectedUpdatedAt = current.updatedAt
+  } else if (opts.createOnly) {
+    body.expectedUpdatedAt = null
   }
 
-  const result: ScheduleDto = await client.putSchedule(project, body)
+  const result: ScheduleDto = await client.putSchedule(project, body).catch((error: unknown) => {
+    if (!opts.createOnly || !(error instanceof CliError) || error.code !== 'SCHEDULE_VERSION_CONFLICT') throw error
+    const kind = opts.kind ?? SchedulableRunKinds['answer-visibility']
+    throw new CliError({
+      code: error.code,
+      message: `"${project}" already has a schedule of kind ${kind}, so nothing changed. Show it: cnry schedule show ${shellQuote(project)}${opts.kind ? ` --kind ${kind}` : ''}`,
+      details: error.details,
+      exitCode: error.exitCode,
+    })
+  })
   if (isMachineFormat(opts.format)) {
     printJson(result)
     return

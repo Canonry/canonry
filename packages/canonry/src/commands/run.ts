@@ -685,8 +685,7 @@ export function printRunDetail(run: RunDetailDto): void {
         // Its Skipped line above already says why it has no answers.
         if (detail.skipped && run.skippedProviders?.[provider]) continue
         console.log(`  Error (${provider}): ${detail.message}`)
-        // A skipped provider's message already says when it is called again.
-        const remedy = detail.skipped ? null : providerFailureRemedy(detail.code, defaultProviderDisplayName(providerConnectionName(provider)))
+        const remedy = providerFailureRemedy(detail, defaultProviderDisplayName(providerConnectionName(provider)))
         if (remedy) console.log(`    ${remedy}`)
       }
     }

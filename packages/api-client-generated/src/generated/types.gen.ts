@@ -19148,6 +19148,18 @@ export type ProjectSetupDto = {
             } | null;
             termination?: string;
             error: string | null;
+            schedule?: {
+                enabled: boolean;
+                preset: string | null;
+                cronExpr: string;
+                recurrence: {
+                    everyDays: number;
+                    startDate: string;
+                    time: string;
+                } | null;
+                timezone: string;
+                nextRunAt: string | null;
+            } | null;
         };
         aiVisibility: {
             state: 'not_started' | 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
@@ -19208,6 +19220,18 @@ export type ProjectSetupDto = {
                 message: string;
                 skipped: boolean;
             }> | null;
+            schedule?: {
+                enabled: boolean;
+                preset: string | null;
+                cronExpr: string;
+                recurrence: {
+                    everyDays: number;
+                    startDate: string;
+                    time: string;
+                } | null;
+                timezone: string;
+                nextRunAt: string | null;
+            } | null;
         };
     };
 };

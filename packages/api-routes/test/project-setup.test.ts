@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buildProviderRunError,
   buildSimpleMeasurementDefinition,
@@ -12,10 +12,12 @@ import {
   RunStatuses,
   RunTriggers,
   serializeRunError,
+  weeklyRecurrenceFrom,
   withSkippedProviders,
   type ProjectSetupDto,
   type RunDetailDto,
   type RunStatus,
+  type ScheduleDto,
   type SiteAuditEffectiveRequest,
 } from '@canonry/canonry-contracts'
 import { useSharedRouteFixture } from './route-fixture.js'
@@ -30,6 +32,7 @@ import {
   queries,
   querySnapshots,
   runs,
+  schedules,
   siteAuditSnapshots,
   siteCrawlAttempts,
   siteCrawlSnapshots,
@@ -50,10 +53,10 @@ const FIRST_SCAN_REQUEST: SiteAuditEffectiveRequest = {
   checkDeadLinks: false, includeGeo: false, includeAgentSkills: true,
 }
 const TRACKED = { total: 3, nonBrand: 2, branded: 1, unclassified: 0 }
-const NOT_STARTED_SCAN = { state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null }
+const NOT_STARTED_SCAN = { state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null, schedule: null }
 const READY_CHECK = {
   state: 'not_started', runId: null, runIds: [], startedAt: null, finishedAt: null, baselineRunId: null, mode: 'simple', blockedBy: null,
-  engines: ['gemini', 'openai'], queries: TRACKED, progress: null, providerFailures: null, result: null, error: null, failedEngines: null,
+  engines: ['gemini', 'openai'], queries: TRACKED, progress: null, providerFailures: null, result: null, error: null, failedEngines: null, schedule: null,
 }
 
 const FINISHED = new Set<RunStatus>([RunStatuses.completed, RunStatuses.partial, RunStatuses.failed, RunStatuses.cancelled])
@@ -144,7 +147,7 @@ describe('GET /projects/:name/setup', () => {
     expect((await setup()).tracks.agentReadiness).toEqual({
       state: 'queued', runId: 'scan', startedAt: null, finishedAt: null,
       progress: { phase: 'queued', pagesFound: null, pagesChecked: 0, pageLimit: 100, linksFound: null, pagesFailed: null },
-      result: null, error: null,
+      result: null, error: null, schedule: null,
     })
 
     db.update(runs).set({ status: RunStatuses.running, startedAt: at(1) }).where(eq(runs.id, 'scan')).run()
@@ -159,7 +162,7 @@ describe('GET /projects/:name/setup', () => {
     expect((await setup()).tracks.agentReadiness).toEqual({
       state: 'running', runId: 'scan', startedAt: at(1), finishedAt: null,
       progress: { phase: 'checking', pagesFound: 75, pagesChecked: 10, pageLimit: 100, linksFound: 414, pagesFailed: 1 },
-      result: null, error: null,
+      result: null, error: null, schedule: null,
     })
   })
 
@@ -168,13 +171,13 @@ describe('GET /projects/:name/setup', () => {
     scan('complete-scan', RunStatuses.completed, 0)
     scorecard('complete-scan', 72, 58)
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'completed', runId: 'complete-scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 72, pagesScored: 58 }, error: null,
+      state: 'completed', runId: 'complete-scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 72, pagesScored: 58 }, error: null, schedule: null,
     })
 
     // A partial crawl that stopped before scoring a page stores no scorecard: no score, never 0.
     scan('partial-scan', RunStatuses.partial, 10)
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'partial', runId: 'partial-scan', startedAt: at(10), finishedAt: at(11), progress: null, result: { score: null, pagesScored: 0 }, error: null,
+      state: 'partial', runId: 'partial-scan', startedAt: at(10), finishedAt: at(11), progress: null, result: { score: null, pagesScored: 0 }, error: null, schedule: null,
     })
 
     db.insert(siteCrawlSnapshots).values({
@@ -197,12 +200,12 @@ describe('GET /projects/:name/setup', () => {
 
     scan('failed-scan', RunStatuses.failed, 20, { error: 'Sitemap fetch failed: HTTP 503' })
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'failed', runId: 'failed-scan', startedAt: at(20), finishedAt: at(21), progress: null, result: null, error: 'Sitemap fetch failed: HTTP 503',
+      state: 'failed', runId: 'failed-scan', startedAt: at(20), finishedAt: at(21), progress: null, result: null, error: 'Sitemap fetch failed: HTTP 503', schedule: null,
     })
 
     scan('cancelled-scan', RunStatuses.cancelled, 30, { error: serializeRunError({ message: 'Cancelled by user' }) })
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'cancelled', runId: 'cancelled-scan', startedAt: at(30), finishedAt: at(31), progress: null, result: null, error: null,
+      state: 'cancelled', runId: 'cancelled-scan', startedAt: at(30), finishedAt: at(31), progress: null, result: null, error: null, schedule: null,
     })
   })
 
@@ -524,6 +527,9 @@ describe('GET /projects/:name/setup', () => {
     answer(runId, 'q-brand', 'gemini', false, 'Northstar reviews are positive.')
     answer(runId, 'q-brand', 'openai', false, 'Reviews vary by office.')
     db.update(runs).set({ status: RunStatuses.completed, finishedAt: at(50) }).where(eq(runs.id, runId)).run()
+    const weekly = weeklyRecurrenceFrom(new Date(), 'UTC')
+    const saved = await app.inject({ method: 'PUT', url: '/api/v1/projects/northstar/schedule', payload: { recurrence: weekly, timezone: 'UTC', enabled: true, expectedUpdatedAt: null } })
+    expect(saved.statusCode, saved.body).toBe(201)
     const done = await setup()
     expect(done).toEqual({
       project: { name: 'northstar', displayName: 'Northstar', canonicalDomain: 'northstar.example' },
@@ -531,9 +537,10 @@ describe('GET /projects/:name/setup', () => {
       firstResultAt: at(1),
       nextAction: 'open_project',
       tracks: {
-        agentReadiness: { state: 'completed', runId: 'scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 64, pagesScored: 40 }, error: null },
+        agentReadiness: { state: 'completed', runId: 'scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 64, pagesScored: 40 }, error: null, schedule: null },
         aiVisibility: {
           ...READY_CHECK, mode: 'advanced', queries: portfolioQueries, state: 'completed', runId, runIds: [runId], startedAt: at(40), finishedAt: at(50), baselineRunId: runId,
+          schedule: { enabled: true, preset: null, cronExpr: '', recurrence: weekly, timezone: 'UTC', nextRunAt: saved.json<ScheduleDto>().nextRunAt },
           result: {
             answers: 4,
             engines: 2,
@@ -547,6 +554,55 @@ describe('GET /projects/:name/setup', () => {
           },
         },
       },
+    })
+  })
+
+  it('says what repeats each track, on or paused, and never counts another job\'s or project\'s schedule', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T20:40:30.000Z') })
+    onTestFinished(() => { vi.useRealTimers() })
+    const { app, db, setup, scan, check } = shared
+    scan('scan', RunStatuses.completed, 0)
+    check('check', RunStatuses.completed, 5)
+    db.insert(projects).values({ id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en', createdAt: AT, updatedAt: AT }).run()
+    const save = async (payload: Record<string, unknown>, project = 'northstar') => {
+      const saved = await app.inject({ method: 'PUT', url: `/api/v1/projects/${project}/schedule`, payload })
+      expect(saved.statusCode, saved.body).toBeLessThan(300)
+      return saved.json<ScheduleDto>()
+    }
+    const repeats = async () => {
+      const { agentReadiness, aiVisibility } = (await setup()).tracks
+      return { scan: agentReadiness.schedule, check: aiVisibility.schedule }
+    }
+    await save({ kind: 'data-refresh', preset: 'daily' })
+    for (const kind of ['site-audit', 'answer-visibility']) await save({ kind, preset: 'daily' }, 'other')
+    expect(await repeats()).toEqual({ scan: null, check: null })
+
+    // The weekly repeat setup offers: a week from now, never the same day.
+    const timezone = 'America/New_York'
+    const recurrence = weeklyRecurrenceFrom(new Date(), timezone)
+    const weekly = await save({ kind: 'site-audit', recurrence, timezone, enabled: true, providers: [], expectedUpdatedAt: null })
+    expect(weekly.nextRunAt).toBe('2026-12-28T20:40:00.000Z')
+    expect(await repeats()).toEqual({
+      scan: { enabled: true, preset: null, cronExpr: '', recurrence, timezone, nextRunAt: weekly.nextRunAt },
+      check: null,
+    })
+
+    // A second create-only save, such as another tab's, changes nothing.
+    const refused = await app.inject({
+      method: 'PUT', url: '/api/v1/projects/northstar/schedule',
+      payload: { kind: 'site-audit', preset: 'daily', enabled: true, expectedUpdatedAt: null },
+    })
+    expect(refused.statusCode).toBe(409)
+    expect(refused.json()).toMatchObject({ error: { code: 'SCHEDULE_VERSION_CONFLICT' } })
+
+    const daily = await save({ kind: 'answer-visibility', preset: 'daily@9', timezone: 'UTC', enabled: true })
+    await save({ kind: 'site-audit', recurrence, timezone, enabled: false })
+    // As a version before calendar repeats left a schedule it paused: with the run that never came.
+    db.update(schedules).set({ nextRunAt: weekly.nextRunAt }).where(eq(schedules.kind, 'site-audit')).run()
+    expect(await repeats()).toEqual({
+      // Paused: it keeps its timing and has no next run.
+      scan: { enabled: false, preset: null, cronExpr: '', recurrence, timezone, nextRunAt: null },
+      check: { enabled: true, preset: 'daily@9', cronExpr: '0 9 * * *', recurrence: null, timezone: 'UTC', nextRunAt: daily.nextRunAt },
     })
   })
 

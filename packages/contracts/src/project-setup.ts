@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { providerErrorCodeSchema } from './provider-errors.js'
 import { observedQueryCountsSchema, runPreviewDtoSchema, runProviderFailureSchema, runQueryCountsByClassSchema, runStatusSchema } from './run.js'
+import { calendarRecurrenceSchema } from './schedule.js'
 import { describeSiteCrawlTermination, siteAuditRunPhaseSchema } from './technical-aeo.js'
 
 /**
@@ -45,6 +46,22 @@ export const ProjectSetupNextActions = projectSetupNextActionSchema.enum
 
 const countSchema = z.number().int().nonnegative()
 
+/**
+ * What repeats a track on its own: the project's schedule for the track's run
+ * kind. `enabled: false` is a paused schedule, which keeps its timing and has
+ * no next run. The timing is `recurrence`, or `cronExpr` (with the `preset` it
+ * came from) when that is null.
+ */
+export const setupTrackScheduleSchema = z.object({
+  enabled: z.boolean(),
+  preset: z.string().nullable(),
+  cronExpr: z.string(),
+  recurrence: calendarRecurrenceSchema.nullable(),
+  timezone: z.string(),
+  nextRunAt: z.string().nullable(),
+}).strict()
+export type SetupTrackSchedule = z.infer<typeof setupTrackScheduleSchema>
+
 /** The Agent Readiness audit scan track: the latest non-probe `site-audit` run. */
 export const agentReadinessSetupTrackSchema = z.object({
   state: setupTrackStateSchema,
@@ -78,8 +95,15 @@ export const agentReadinessSetupTrackSchema = z.object({
   termination: z.string().optional(),
   /** Recorded failure or no-score explanation, when available. */
   error: z.string().nullable(),
+  /** What repeats the scan, null when nothing does. Omitted by older servers. */
+  schedule: setupTrackScheduleSchema.nullable().optional(),
 }).strict()
 export type AgentReadinessSetupTrack = z.infer<typeof agentReadinessSetupTrackSchema>
+
+/** Whether a scan measured something a repeat can be compared with: it scored at least one page. */
+export function scanWorthRepeating(track: Pick<AgentReadinessSetupTrack, 'result'>): boolean {
+  return (track.result?.pagesScored ?? 0) > 0
+}
 
 /** A page error and the crawl's stop reason can both explain the same run. */
 export function agentReadinessDiagnosticLines(track: AgentReadinessSetupTrack): string[] {
@@ -186,8 +210,15 @@ export const aiVisibilitySetupTrackSchema = z.object({
     message: z.string(),
     skipped: z.boolean(),
   }).strict()).nullable(),
+  /** What repeats the check, null when nothing does. Omitted by older servers. */
+  schedule: setupTrackScheduleSchema.nullable().optional(),
 }).strict()
 export type AiVisibilitySetupTrack = z.infer<typeof aiVisibilitySetupTrackSchema>
+
+/** Whether a check saved answers a repeat can be compared with, and the next one could start as things stand. */
+export function checkWorthRepeating(track: Pick<AiVisibilitySetupTrack, 'result' | 'blockedBy'>): boolean {
+  return (track.result?.answers ?? 0) > 0 && track.blockedBy === null
+}
 
 /**
  * One project's first-run setup, read from stored state only: the Agent

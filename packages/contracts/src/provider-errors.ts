@@ -16,7 +16,8 @@
  * and also access the account lacks (a region, a disabled API, a blocking
  * proxy). Both are standing failures that a retry cannot fix until someone
  * changes something, which is what the rule needs. It backs off to one run a
- * day rather than stopping for good, and `force` overrides it.
+ * day rather than stopping for good, and `force` overrides it. A 401/403 that
+ * refuses only the model is `MODEL_UNAVAILABLE`: the key still runs others.
  */
 import { z } from 'zod'
 
@@ -93,8 +94,8 @@ const MODEL_UNAVAILABLE_WORDING: readonly RegExp[] = [
   // OpenRouter keeps rewording these ("x is no longer available on OpenRouter",
   // "No endpoints found that support tool use", "Grok 4 is deprecated"), so its
   // 404 counts when the reason is about a model or who serves it. A wrong path
-  // answers a bare "Not Found".
-  /OpenRouter request failed \(HTTP 404\): .*\b(?:models?|endpoints|providers?|deprecated)\b/i,
+  // answers "Not Found", or lists the addresses that do exist ("/v1/models").
+  /OpenRouter request failed \(HTTP 404\): .*(?<![/\w])(?:models?|endpoints (?:found|available|out of)|providers?|deprecated)\b/i,
   // Its 400 for a model missing from the catalog, and the same service behind Aero or a gateway.
   /is not a valid model id|no endpoints found|no provider serves this model/i,
   // "The model `x` does not exist", "models/x is not found", "model not
@@ -108,12 +109,24 @@ const MODEL_UNAVAILABLE_WORDING: readonly RegExp[] = [
 ]
 
 /**
- * Whether the provider's own words say the model is the problem. A 404 alone
+ * A 401/403 that refuses the model and not the key. OpenAI: "Project `p` does
+ * not have access to model `x`", "Your organization must be verified to use the
+ * model `x`". LiteLLM: "key not allowed to access model".
+ */
+const MODEL_REFUSED_WORDING = [/(?:\bdo(?:es)?(?: not|n't) have access to|\bmust be verified to use|\bnot allowed to access) (?:the |this )?model\b/i]
+
+/**
+ * Whether the provider's own words say the model is the problem. A status alone
  * never does: a wrong endpoint answers 404 as well, sometimes with a web page
  * that can say anything.
  */
-function saysModelUnavailable(message: string): boolean {
-  return !/<(?:!doctype|html)\b/i.test(message) && MODEL_UNAVAILABLE_WORDING.some(wording => wording.test(message))
+function saysOfModel(message: string, wordings: readonly RegExp[]): boolean {
+  return !/<(?:!doctype|html)\b/i.test(message) && wordings.some(wording => wording.test(message))
+}
+
+/** Canonry's own daily request limit for an engine: it refused the work before calling the provider. */
+export function isCanonryDailyLimit(message: string): boolean {
+  return /^Daily quota exceeded\b/.test(message)
 }
 
 export function classifyProviderErrorMessage(message: string): ProviderErrorCode {
@@ -121,6 +134,10 @@ export function classifyProviderErrorMessage(message: string): ProviderErrorCode
   // `extractProviderHttpStatus`), never anywhere in the text: canonry's own
   // messages carry counts ("401 queries used today") that are not statuses.
   const status = extractProviderHttpStatus(message)
+  // Before the rejected-key rule: the refusal carries the same 401 or 403.
+  if (saysOfModel(message, MODEL_REFUSED_WORDING)) {
+    return 'MODEL_UNAVAILABLE'
+  }
   // Gemini rejects a bad or expired key with a 400 INVALID_ARGUMENT, so only
   // its wording says auth: "API key not valid", "API_KEY_INVALID", "API key expired".
   if (
@@ -154,7 +171,7 @@ export function classifyProviderErrorMessage(message: string): ProviderErrorCode
   }
   // After the rules a written status decides, before the ones that look for a
   // single word: a model's name can hold any of those ("vendor/parse-1").
-  if (saysModelUnavailable(message)) {
+  if (saysOfModel(message, MODEL_UNAVAILABLE_WORDING)) {
     return 'MODEL_UNAVAILABLE'
   }
   if (/timeout|timed out|ETIMEDOUT/i.test(message)) {
@@ -175,10 +192,12 @@ export function classifyProviderErrorMessage(message: string): ProviderErrorCode
 /**
  * What an operator does about one engine's failed check, as one sentence that
  * names the engine (pass its display name). Null when the failure kind names
- * no step of its own: a parse error, or an error stored before kinds were
- * recorded. Shared so the dashboard and the CLI say the same.
+ * no step of its own: a parse error, an error stored before kinds were
+ * recorded, or a kind only a newer server knows. Shared so the dashboard and
+ * the CLI say the same.
  */
-export function providerFailureRemedy(code: ProviderErrorCode | null | undefined, engine: string): string | null {
+export function providerFailureRemedy(failure: { code?: ProviderErrorCode | null; message: string }, engine: string): string | null {
+  const { code } = failure
   switch (code) {
     case ProviderErrorCodes.PROVIDER_BILLING:
       return `Your ${engine} account is out of credit. Add credit at ${engine}, then run the check again.`
@@ -187,7 +206,9 @@ export function providerFailureRemedy(code: ProviderErrorCode | null | undefined
     case ProviderErrorCodes.MODEL_UNAVAILABLE:
       return `${engine} cannot run the chosen model. Choose another model, then run the check again.`
     case ProviderErrorCodes.RATE_LIMITED:
-      return `${engine} limited the requests. Wait a few minutes, then run the check again.`
+      return isCanonryDailyLimit(failure.message)
+        ? `Canonry's daily limit for ${engine} is used up. Allow more requests per day in the engine's settings, or run the check again after midnight UTC.`
+        : `${engine} limited the requests. Wait a few minutes, then run the check again.`
     case ProviderErrorCodes.PROVIDER_UNAVAILABLE:
       return `${engine} was unavailable. Run the check again later.`
     case ProviderErrorCodes.NETWORK:
@@ -199,10 +220,10 @@ export function providerFailureRemedy(code: ProviderErrorCode | null | undefined
     case null:
     case undefined:
       return null
-    default: {
-      const exhaustive: never = code
-      return exhaustive
-    }
+    default:
+      // Only a newer server sends another kind, so there is no advice for it here.
+      code satisfies never
+      return null
   }
 }
 

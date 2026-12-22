@@ -249,11 +249,11 @@ export function AiEnginesSection({ engines, headingLevel, separated = false }: {
   )
 }
 
-/** Changes the project's engines before its first check, once OpenRouter is connected. */
-export function ChangeEngines({ engines }: { engines: AiEngineSetup }) {
+/** Changes the project's engines beside its check, once OpenRouter is connected or the project chose a model itself. */
+export function ChangeEngines({ engines, startOpen }: { engines: AiEngineSetup; startOpen?: boolean }) {
   if (!engines.canChangeEngines || !engines.engineProject) return null
   return (
-    <details className="mb-4">
+    <details className="mb-4" open={startOpen}>
       <summary className="cursor-pointer py-2 text-label-14 text-link">Change engines</summary>
       <ProjectEngineSettingsSection project={engines.engineProject} onSave={engines.saveEngines} />
     </details>

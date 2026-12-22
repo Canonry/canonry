@@ -5,6 +5,7 @@ import {
   buildPreset,
   parsePreset,
   scheduleLabel,
+  scheduleTimingLabel,
   formatTimeZoneLabel,
   splitPercentSign,
 } from '../src/lib/format-helpers.js'
@@ -63,6 +64,14 @@ it('labels midnight, noon and afternoon runs in the schedule timezone', () => {
   expect(scheduleLabel('weekly@mon@13', '', 'America/New_York')).toBe('Every Monday at 1:00 PM · New York')
   expect(scheduleLabel(null, '0 5 * * *', 'UTC')).toBe('Custom: 0 5 * * * · UTC')
   expect(scheduleLabel('something-else', '', 'UTC')).toBe('something-else · UTC')
+
+  // A repeat in whole days names its weekday when weekly; any other count needs its first day.
+  const every = (everyDays: number, time = '15:40', timezone = 'America/New_York') =>
+    scheduleTimingLabel({ recurrence: { everyDays, startDate: '2026-12-28', time }, preset: null, cronExpr: '', timezone })
+  expect(every(7)).toBe('Every Monday at 3:40 PM · New York')
+  expect(every(1, '00:05', 'UTC')).toBe('Every day at 12:05 AM · UTC')
+  expect(every(14)).toBe('Every 14 days starting Dec 28, 2026 at 3:40 PM · New York')
+  expect(scheduleTimingLabel({ recurrence: null, preset: 'weekly@fri', cronExpr: '0 6 * * 5', timezone: 'UTC' })).toBe('Every Friday at 6:00 AM · UTC')
 })
 
 it('adds a timezone abbreviation only when it supplies additional information', () => {

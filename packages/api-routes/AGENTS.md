@@ -243,7 +243,7 @@ Never infer a market from a group label or reuse the browser's global run drawer
 
 ### Project setup read
 
-`src/project-setup.ts`: `GET /projects/:name/setup` (`ProjectSetupDto`) is the one read behind the dashboard's setup tracker, `cnry project setup` and `canonry_project_setup`. It is stored-only: no provider call, crawl or write.
+`src/project-setup.ts`: `GET /projects/:name/setup` (`ProjectSetupDto`) is the one read behind the dashboard's setup tracker, `cnry project setup` and `canonry_project_setup`. It is stored-only: no provider call, crawl or write. Each track's `schedule` is the project's own row for that job, on or paused; a `data-refresh` or another job's schedule never stands in for it.
 
 - Each track's `state` is the status of the project's latest non-probe run of its kind (`site-audit`, `answer-visibility`; `createdAt, id` descending), or `not_started`. No setup-only states and no browser state.
 - Agent Readiness progress is the scan's own progress read (latest attempt, `siteAuditRunPhase`) plus the page budget frozen in `site_crawl_run_requests`; its result is that run's scorecard. A scan that scored no page has no score. Return its stored diagnostic and any partial crawl's recorded termination together.

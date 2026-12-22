@@ -119,9 +119,11 @@ export const dashboardRules = [
   rule(setup, 'canScheduleInSetup(canWrite, visibilityManaged, scanManaged, isAdmin)', [
     'outcome === (canWrite && (!visibilityManaged || !(scanManaged && !isAdmin)))',
   ]),
-  rule(setup, 'setupScheduleKind(scanHasResult, aiHasResult, visibilityManaged, scanManaged, isAdmin)', [
-    '(outcome === "site-audit") === (!(scanManaged && !isAdmin) && ((scanHasResult && !aiHasResult) || visibilityManaged))',
+  rule(setup, 'setupScheduleKind(scanHasResult, aiHasResult, scanScheduled, checkScheduled, visibilityManaged, scanManaged, isAdmin)', [
+    '(outcome === "site-audit") === (!(scanManaged && !isAdmin) && !(checkScheduled && !visibilityManaged) && (scanScheduled || (scanHasResult && !aiHasResult) || visibilityManaged))',
     'outcome === "site-audit" || outcome === undefined',
+    // "Change" opens a job that repeats whenever this account may change one that does.
+    '(checkScheduled && !visibilityManaged) || (scanScheduled && !(scanManaged && !isAdmin)) ? (outcome === "site-audit" ? scanScheduled : checkScheduled) : true',
   ], { output: 'string | undefined' }),
   rule('components/shared/NextSteps.tsx', 'inlineLocalAgentAllowed(hasWorkflow, showLocalAgentSetup, isLoopback, embed, demo)', [
     'outcome === (hasWorkflow && showLocalAgentSetup && isLoopback && !embed && !demo)',
@@ -150,6 +152,20 @@ export const dashboardRules = [
     '(outcome === "first-check") === (canWrite && !checkActive && !aiHasResult && !needsQueries)',
     '(outcome === null) === (!aiHasResult && (!canWrite || checkActive))',
   ], { output: 'string | null' }),
+  // Weekly work is offered only to someone who may save it, for a result worth
+  // repeating, while nothing repeats it yet.
+  rule('pages/ProjectSetupTracker.tsx', 'repeatState(reported, managed, scheduled, enabled, canWrite, worthRepeating)', [
+    '(outcome === "on") === (reported && !managed && scheduled && enabled)',
+    '(outcome === "paused") === (reported && !managed && scheduled && !enabled)',
+    '(outcome === "offer") === (reported && !managed && !scheduled && canWrite && worthRepeating)',
+    '(outcome === null) === (!reported || managed || (!scheduled && !(canWrite && worthRepeating)))',
+  ], { output: 'string | null' }),
+  // A model is replaced where the check reads it: a published plan pins its own.
+  rule('pages/ProjectSetupTracker.tsx', 'modelChosenBy(advanced, routed, projectModel)', [
+    '(outcome === "connection") === (!routed && !projectModel)',
+    '(outcome === "plan") === (advanced && (routed || projectModel))',
+    '(outcome === "project") === (!advanced && (routed || projectModel))',
+  ], { output: 'string' }),
   rule('components/project/ScheduleSection.tsx', 'isManagedScheduleReadOnly(managed, isSiteAudit, isAdmin)', [
     'outcome === (managed && !(isSiteAudit && isAdmin))',
   ]),

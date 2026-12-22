@@ -230,8 +230,9 @@ export function useAiEngineSetup({ settings, project, projectScoped, refresh }: 
     setProviderBusy,
     providerGuard,
     providerSelectorRef,
-    /** OpenRouter models can still change before the first check. */
-    canChangeEngines: isAdmin && openRouterConnected && !inlineModelPicker,
+    /** The project's engines can change beside the check: its OpenRouter models, or a model it chose for a direct engine. */
+    canChangeEngines: isAdmin && !inlineModelPicker
+      && (openRouterConnected || Object.values(engineProject?.providerModels ?? {}).some(Boolean)),
     showRefreshConnections: providerReadiness !== true || cdpConfigured === true,
     refreshConnections: () => {
       void refresh()

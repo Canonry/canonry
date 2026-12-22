@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { formatIsoDateInTimeZone, formatTimeInTimeZone, shiftIsoCalendarDate } from './formatting.js'
 import { providerNameSchema } from './provider.js'
 import { hasOneScheduleTiming, oneScheduleTimingMessage } from './schedule-timing.js'
 
@@ -77,6 +78,20 @@ export const calendarRecurrenceSchema = z.object({
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Time must be HH:mm'),
 }).strict()
 export type CalendarRecurrence = z.infer<typeof calendarRecurrenceSchema>
+
+/**
+ * The weekly repeat offered beside a result: every 7 days at this time of day,
+ * first due a week from now. Anchoring it to today would start a check at once
+ * on a server whose clock is a little behind the caller's.
+ */
+export function weeklyRecurrenceFrom(now: Date, timeZone: string): CalendarRecurrence {
+  const iso = now.toISOString()
+  return {
+    everyDays: 7,
+    startDate: shiftIsoCalendarDate(formatIsoDateInTimeZone(iso, timeZone), 7),
+    time: formatTimeInTimeZone(iso, timeZone),
+  }
+}
 
 /**
  * The checks a scheduled Agent Readiness audit scan runs on top of the full-site crawl.
