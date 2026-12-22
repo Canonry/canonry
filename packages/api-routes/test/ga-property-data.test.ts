@@ -16,7 +16,7 @@ import {
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  archivedConnectionHistory, auditLog, gaSearchLandingPages, gaSearchLandingWindows, gaSyncCoverage, gaTrafficSnapshots, projects, runs,
+  archivedConnectionHistory, auditLog, gaMeasurementSyncStates, gaSearchLandingPages, gaSearchLandingWindows, gaSyncCoverage, gaTrafficSnapshots, projects, runs,
 } from '@canonry/canonry-db'
 import type { GA4DateRange, GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
@@ -693,8 +693,9 @@ describe('GA4 data belongs to one property', () => {
       await sync(ctx, PROJECT)
       expectWhole(ctx)
     }
-    // A project that counts no lead events has no rate to spoil.
+    // A project that counts no lead events has no rate to spoil, and asks for none, even if its stored state names an empty list.
     ctx.db.update(projects).set({ measurement: { marketingHosts: [], brandTerms: [], leadEventNames: [] } }).where(eq(projects.id, ctx.projectId)).run()
+    ctx.db.update(gaMeasurementSyncStates).set({ leadEventNames: [] }).run()
     pass(60)
     const asked = await dailyGa4()
     await sync(ctx, PROJECT)
