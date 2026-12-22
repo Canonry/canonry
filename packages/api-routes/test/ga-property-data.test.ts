@@ -596,8 +596,15 @@ describe('GA4 data belongs to one property', () => {
     expect(await syncAfter(1)).toEqual(each(['14..0']))
     expect(await syncAfter(80)).toEqual(each(['30..0', '93..87', '86..80', '79..73', '72..66', '65..59', '58..52', '51..45', '44..38', '37..31']))
     expectWhole(ctx)
-    // Each report catches up from its own last day.
+    const aiMonths = async (startDate: string, endDate: string) => {
+      const { months, trend } = (await ctx.app.inject({
+        method: 'GET', url: `/api/v1/projects/${PROJECT}/ga/ai-referral-daily?startDate=${startDate}&endDate=${endDate}`,
+      })).json<{ months: Array<{ month: string; sessions: number | null; complete: boolean }>; trend: unknown }>()
+      return { months: months.map(({ month, sessions, complete }) => [month, sessions, complete]), trend }
+    }
+    // Each report catches up from its own last day. Until then its days are unread, whatever the others read.
     await syncAfter(40, { days: 30, only: 'traffic' })
+    expect((await aiMonths('2026-08-01', '2026-10-31')).months).toEqual([['2026-08', 62, true], ['2026-09', 44, false], ['2026-10', null, false]])
     const missed = ['30..0', '54..48', '47..41', '40..34', '33..31']
     expect(await syncAfter(1)).toEqual({ ...each(['14..0']), ai: missed, social: missed })
     expectWhole(ctx)
@@ -605,6 +612,14 @@ describe('GA4 data belongs to one property', () => {
     // Back after more than a year. GA4 detail goes back 180 days, daily totals 360.
     expect((await syncAfter(400)).ai.slice(0, 2)).toEqual(['30..0', '180..174'])
     expect(storedDays(ctx).ai).toEqual([...calendarDateRange('2026-05-02', '2026-11-02'), ...calendarDateRange('2027-06-10', '2027-12-07')])
+    // The site had visits on the days between, but no sync asked which of them came from AI.
+    expect(await aiMonths('2026-10-01', '2027-08-31')).toMatchObject({
+      months: [
+        ['2026-10', 62, true], ['2026-11', 4, false], ['2026-12', null, false], ['2027-01', null, false], ['2027-02', null, false],
+        ['2027-03', null, false], ['2027-04', null, false], ['2027-05', null, false], ['2027-06', 42, false], ['2027-07', 62, true], ['2027-08', 62, true],
+      ],
+      trend: { start: 2, end: 2 },
+    })
   })
 
   it.each([

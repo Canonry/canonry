@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { eq, desc, and, inArray, sql } from 'drizzle-orm'
+import { eq, desc, and, exists, inArray, lt, or, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
@@ -79,11 +79,10 @@ const GA_TREND_FILLING_DAYS = 2
 
 /**
  * Least-squares fit of daily AI sessions over complete GA4 days. A day counts
- * when GA4 reported the site's daily total for it, which makes a date with no
- * AI row a measured zero. Days before the project's first stored AI row are
- * left out, since that history may never have been synced for AI, and so are
- * the last two UTC days. Positions keep their calendar gaps, as in
- * `linearTrend`.
+ * when GA4 reported the site's daily total for it and a sync read its AI
+ * referrals, which makes a date with no AI row a measured zero. Days before the
+ * project's first stored AI row are left out, and so are the last two UTC days.
+ * Positions keep their calendar gaps, as in `linearTrend`.
  */
 const gaFillingFrom = (now: Date) =>
   new Date(Date.parse(now.toISOString().slice(0, 10)) - (GA_TREND_FILLING_DAYS - 1) * DAY_MS).toISOString().slice(0, 10)
@@ -2240,17 +2239,14 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       .all()
 
     const series = buildAiReferralDailySeries(rows)
-    const measuredDates = app.db.selectDistinct({ date: gaDailyTotals.date }).from(gaDailyTotals)
-      .where(and(eq(gaDailyTotals.projectId, project.id), ...dateRangeConditions(gaDailyTotals.date, range)))
-      .all().map(row => row.date)
     const firstAiDate = app.db.select({ date: sql<string | null>`MIN(${gaAiReferrals.date})` })
       .from(gaAiReferrals).where(eq(gaAiReferrals.projectId, project.id)).get()?.date ?? null
     // Site totals reach back further than the AI sync ever fetched, so they
-    // cannot say which days hold AI readings. The AI sync reached its first
-    // `ai` coverage receipt, and at the least its own first stored row. Before
-    // receipts were kept, one sync pass fetched landing-page traffic and AI for
-    // the same days, so a traffic day older than every `traffic` receipt counts
-    // too. A newer one does not: `ga sync --only` refreshes traffic without AI.
+    // cannot say which days hold AI readings. An `ai` coverage receipt or an AI
+    // row does. Before receipts were kept, one sync pass fetched landing-page
+    // traffic and AI for the same days, so a traffic day older than every
+    // `traffic` receipt counts too. A newer one does not: `ga sync --only`
+    // refreshes traffic without AI.
     const firstReceipts = new Map(app.db
       .select({ component: gaSyncCoverage.component, date: sql<string>`MIN(${gaSyncCoverage.date})` })
       .from(gaSyncCoverage)
@@ -2265,6 +2261,24 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       : null
     const aiCoverageStart = [firstReceipts.get('ai') ?? null, trafficBeforeReceipts, firstAiDate]
       .filter((date): date is string => date !== null).sort()[0] ?? null
+    // The same holds for each day after that first one: a property back after
+    // more than 180 days has site totals for days that AI is never read for. A
+    // day without sessions had none from AI.
+    const storedThatDay = (table: typeof gaSyncCoverage | typeof gaAiReferrals | typeof gaTrafficSnapshots, ...which: SQL[]) =>
+      exists(app.db.select({ stored: sql`1` }).from(table)
+        .where(and(eq(table.projectId, project.id), eq(table.date, gaDailyTotals.date), ...which)))
+    const measuredDates = app.db.selectDistinct({ date: gaDailyTotals.date }).from(gaDailyTotals)
+      .where(and(
+        eq(gaDailyTotals.projectId, project.id),
+        ...dateRangeConditions(gaDailyTotals.date, range),
+        or(
+          eq(gaDailyTotals.sessions, 0),
+          storedThatDay(gaSyncCoverage, eq(gaSyncCoverage.component, 'ai')),
+          storedThatDay(gaAiReferrals),
+          and(firstTrafficReceipt ? lt(gaDailyTotals.date, firstTrafficReceipt) : undefined, storedThatDay(gaTrafficSnapshots)),
+        ),
+      ))
+      .all().map(row => row.date)
     const now = new Date()
     return {
       ...series,
