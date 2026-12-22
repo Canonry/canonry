@@ -283,7 +283,10 @@ test('pins in-place backlink and search total updates even with unchanged row co
   db.insert(gscDailyTotals).values({ id: 'day', projectId: scope.projectId, date: later.slice(0, 10), clicks: 1, impressions: 2, position: '1', createdAt: time }).run()
   const collected = revision()
   db.update(gscDailyTotals).set({ clicks: 2 }).run()
-  expect(revision()).not.toEqual(collected)
+  const clicked = revision()
+  expect(clicked).not.toEqual(collected)
+  db.update(gscDailyTotals).set({ impressions: 3 }).run()
+  expect(revision()).not.toEqual(clicked)
 })
 
 test('operator reconciliation invalidates pinned ranking inputs even when completion times did not change', () => {
