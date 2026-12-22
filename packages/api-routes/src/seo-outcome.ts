@@ -30,6 +30,7 @@ export interface SeoOutcomeTask {
   status: SeoRunStatus
   retryOf?: string | null
   actualMicros?: number | null
+  reconciliation?: unknown
   receipts?: readonly Pick<SeoAdapterReceipt, 'statusCode'>[] | null
 }
 
@@ -63,13 +64,13 @@ const DATAFORSEO_REASONS: Readonly<Record<number, OutcomeReasonCode>> = {
   40203: OutcomeReasonCodes.BILLING,
   40205: OutcomeReasonCodes.BILLING,
   40206: OutcomeReasonCodes.BILLING,
-  40207: OutcomeReasonCodes.BILLING,
+  40207: OutcomeReasonCodes.PERMISSION_MISSING,
   40209: OutcomeReasonCodes.RATE_LIMITED,
   40210: OutcomeReasonCodes.BILLING,
-  40501: OutcomeReasonCodes.RATE_LIMITED,
-  40502: OutcomeReasonCodes.RATE_LIMITED,
-  40503: OutcomeReasonCodes.RATE_LIMITED,
-  40506: OutcomeReasonCodes.RATE_LIMITED,
+  40501: OutcomeReasonCodes.VALIDATION,
+  40502: OutcomeReasonCodes.VALIDATION,
+  40503: OutcomeReasonCodes.VALIDATION,
+  40506: OutcomeReasonCodes.VALIDATION,
 }
 
 /** Receipts carry either an HTTP transport status or a DataForSEO API status code. */
@@ -141,12 +142,13 @@ export function buildSeoOutcome(
   const costMicros = allTasks.reduce((sum, task) => sum + (typeof task.actualMicros === 'number' && Number.isFinite(task.actualMicros) ? task.actualMicros : 0), 0)
   if (Number.isSafeInteger(costMicros) && costMicros > 0) counts.costMicros = costMicros
 
+  const reconciled = allTasks.some(task => task.reconciliation != null)
   const reasonCode = status === OutcomeStatuses.succeeded
     ? undefined
     : input.reasonOverride
       ?? (status === OutcomeStatuses.cancelled
-        ? OutcomeReasonCodes.CANCELLED_BY_USER
-        : status === OutcomeStatuses.partial && failedTasks.length === 0 && input.job.cancelRequested
+        ? (reconciled ? OutcomeReasonCodes.UNKNOWN : OutcomeReasonCodes.CANCELLED_BY_USER)
+        : status === OutcomeStatuses.partial && failedTasks.length === 0 && input.job.cancelRequested && !reconciled
           ? OutcomeReasonCodes.CANCELLED_BY_USER
           : failureReasonOf(failedTasks))
   const trigger = input.run?.trigger ?? input.trigger

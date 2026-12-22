@@ -90,8 +90,8 @@ describe('run.completed provider usage', () => {
     expect(props).toMatchObject({ status: 'completed', providerCount: 2, queryCount: 2 })
     expect(props!.providerCalls).toEqual({ claude: 2, gemini: 2 })
     expect(props!.providerModels).toEqual({
-      'claude/claude-sonnet-4-6-served': 2,
-      'gemini/gemini-planned-served': 2,
+      'claude/claude-sonnet-4-6-2026-07-01': 2,
+      'gemini/gemini-planned-2026-07-01': 2,
     })
     expect(props!.usage).toEqual({
       inputTokens: 4 * FAKE_USAGE.input_tokens,

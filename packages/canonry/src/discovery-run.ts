@@ -22,7 +22,7 @@ import {
   withRetry,
   LlmCapabilities,
   AgentProviderIds,
-  modelIdSchema,
+  isPublicCatalogModel,
   modelProviderSchema,
   PROVIDER_NAMES,
   type DiscoveryCompetitorType,
@@ -250,12 +250,13 @@ export async function executeDiscoveryRun(opts: ExecuteDiscoveryRunOptions): Pro
       ? result.seedProvider as FeatureCompletedProperties['provider']
       : undefined
     const telemetryModelProvider = result.modelProvider === undefined ? null : modelProviderSchema.safeParse(result.modelProvider)
-    const telemetryModel = result.model === undefined ? null : modelIdSchema.safeParse(result.model)
+    const seedCatalog = result.modelProvider ? opts.registry.get(result.modelProvider)?.adapter.modelRegistry : undefined
+    const telemetryModel = result.model !== undefined && isPublicCatalogModel(result.model, seedCatalog) ? result.model : undefined
     reportOutcome({
       status: OutcomeStatuses.succeeded,
       ...(telemetryProvider ? { provider: telemetryProvider } : {}),
       ...(telemetryModelProvider?.success ? { modelProvider: telemetryModelProvider.data } : {}),
-      ...(telemetryModel?.success ? { model: telemetryModel.data } : {}),
+      ...(telemetryModel ? { model: telemetryModel } : {}),
       // Candidate queries seeded, probes answered, competitor domains found.
       counts: {
         queries: result.seedCountRaw,

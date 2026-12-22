@@ -56,6 +56,7 @@ function setup(opts: {
       ...(opts.retrievedSources !== undefined ? { retrievedSources: opts.retrievedSources } : {}),
     }),
     healthcheck: async () => ({ ok: true, provider: 'test', message: 'ok' }),
+    modelRegistry: { defaultModel: 'exact-model', knownModels: [], validationPattern: /.+/, validationHint: 'fixture' },
   } as never, {
     provider: connectionProvider, model: 'wrong',
     quotaPolicy: { maxConcurrency: 2, maxRequestsPerMinute: 100, maxRequestsPerDay: 10 },
@@ -377,7 +378,7 @@ describe('research run outcome telemetry', () => {
     expect(trackEvent.mock.calls).toEqual([
       ['feature.completed', { ...researched, trigger: 'manual', model: 'exact-model', status: 'failed', reasonCode: 'QUOTA_EXCEEDED', counts: { queries: 2, snapshots: 0, failures: 2 } }, { errorCode: 'QUOTA_EXCEEDED' }],
       ['feature.completed', {
-        ...researched, trigger: 'startup', surface: 'system', model: 'exact-model', status: 'failed', reasonCode: 'NOT_CONNECTED',
+        ...researched, trigger: 'startup', surface: 'system', status: 'failed', reasonCode: 'NOT_CONNECTED',
         counts: { queries: 2, snapshots: 0, failures: 2 },
       }, { errorCode: 'NOT_CONNECTED' }],
     ])

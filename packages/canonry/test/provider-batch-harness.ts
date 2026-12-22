@@ -241,7 +241,7 @@ function parseFakeBody(name: string, body: Record<string, unknown>, model: strin
     provider: name,
     rawResponse: body,
     model,
-    servedModel: `${model}-served`,
+    servedModel: `${model}-2026-07-01`,
     groundingSources: SOURCES,
     searchQueries: [String(body.query)],
     retrievalStatus: 'used',

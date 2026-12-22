@@ -84,6 +84,7 @@ import {
   adsConversionEventSettingListResponseSchema,
   GoogleMarketingProviders,
   FeatureNames,
+  isAgentProviderId,
   OutcomeReasonCodes,
   OutcomeStatuses,
   OutcomeSurfaces,
@@ -312,7 +313,7 @@ import { IntelligenceService } from "./intelligence-service.js";
 import { RunCoordinator } from "./run-coordinator.js";
 import { SessionRegistry } from "./agent/session-registry.js";
 import { ViewerAeroSessions } from "./agent/viewer-sessions.js";
-import { buildAgentProvidersResponse, resolveApiKeyFor } from "./agent/providers.js";
+import { buildAgentProvidersResponse, isAgentModelAvailable, resolveApiKeyFor } from "./agent/providers.js";
 import { describeAgentPin } from "./agent/session.js";
 import { registerMcpHttpRoutes, mcpTransportPaths, mcpHttpHealth } from "./mcp-http.js";
 import { ChatGptAccounts } from "@canonry/canonry-api-routes";
@@ -3532,6 +3533,7 @@ export async function createServer(opts: {
     ...(embed.enabled && embed.projectTabs ? { embedProjectTabs: embed.projectTabs } : {}),
     explainContentRecommendation,
     briefContentRecommendation,
+    isPublicTelemetryModel: (provider, model) => isAgentProviderId(provider) && isAgentModelAvailable(provider, model),
     briefPromptVersion: RECOMMENDATION_BRIEF_PROMPT_VERSION,
     // On-disk paths the daemon depends on. The api-routes plugin uses these
     // to fail loud (HTTP 503) when the operator wipes the DB or config out

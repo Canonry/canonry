@@ -114,6 +114,8 @@ export interface SynthesizeContentBriefResult {
 export interface ContentRoutesOptions {
   explainContentRecommendation?: ExplainContentRecommendationFn
   briefContentRecommendation?: SynthesizeContentBriefFn
+  /** Whether a provider/model pair is public catalog data safe to send in telemetry. */
+  isPublicTelemetryModel?: (provider: string, model: string) => boolean
   /**
    * Current brief prompt version, used to scope the brief cache lookup. Wired
    * from canonry's `RECOMMENDATION_BRIEF_PROMPT_VERSION`. When set, the lookup
@@ -210,13 +212,18 @@ function generatedCounts(unit: 'targets' | 'briefs', costMillicents: number): Re
   }
 }
 
-/** The validated provider slug and model id an outcome may carry; invalid or absent values are omitted. */
-function telemetryModelFields(provider: string | null | undefined, model: string | null | undefined) {
+/** The validated provider slug and public catalog model id an outcome may carry; anything else is omitted. */
+function telemetryModelFields(
+  provider: string | null | undefined,
+  model: string | null | undefined,
+  isPublic: ContentRoutesOptions['isPublicTelemetryModel'],
+) {
   const parsedProvider = provider === null || provider === undefined ? null : modelProviderSchema.safeParse(provider)
+  if (!parsedProvider?.success) return {}
   const parsedModel = model === null || model === undefined ? null : modelIdSchema.safeParse(model)
   return {
-    ...(parsedProvider?.success ? { modelProvider: parsedProvider.data } : {}),
-    ...(parsedModel?.success ? { model: parsedModel.data } : {}),
+    modelProvider: parsedProvider.data,
+    ...(parsedModel?.success && isPublic?.(parsedProvider.data, parsedModel.data) ? { model: parsedModel.data } : {}),
   }
 }
 
@@ -475,7 +482,7 @@ export async function contentRoutes(app: FastifyInstance, opts: ContentRoutesOpt
         .limit(1)
         .get()
       if (cached) {
-        settle({ status: OutcomeStatuses.succeeded, counts: { targets: 1 }, ...telemetryModelFields(cached.provider, cached.model) })
+        settle({ status: OutcomeStatuses.succeeded, counts: { targets: 1 }, ...telemetryModelFields(cached.provider, cached.model, opts.isPublicTelemetryModel) })
         return reply.send(formatExplanationRow(cached))
       }
     }
@@ -525,7 +532,7 @@ export async function contentRoutes(app: FastifyInstance, opts: ContentRoutesOpt
         },
       })
       .run()
-    settle({ status: OutcomeStatuses.succeeded, counts: generatedCounts('targets', result.costMillicents), ...telemetryModelFields(result.provider, result.model) })
+    settle({ status: OutcomeStatuses.succeeded, counts: generatedCounts('targets', result.costMillicents), ...telemetryModelFields(result.provider, result.model, opts.isPublicTelemetryModel) })
 
     const row = app.db
       .select()
@@ -604,7 +611,7 @@ export async function contentRoutes(app: FastifyInstance, opts: ContentRoutesOpt
     if (!body.forceRefresh) {
       const cached = lookupCachedBrief(app.db, project.id, targetRef, opts.briefPromptVersion)
       if (cached) {
-        settle({ status: OutcomeStatuses.succeeded, counts: { briefs: 1 }, ...telemetryModelFields(cached.provider, cached.model) })
+        settle({ status: OutcomeStatuses.succeeded, counts: { briefs: 1 }, ...telemetryModelFields(cached.provider, cached.model, opts.isPublicTelemetryModel) })
         return reply.send(formatBriefRow(cached))
       }
     }
@@ -647,7 +654,7 @@ export async function contentRoutes(app: FastifyInstance, opts: ContentRoutesOpt
         },
       })
       .run()
-    settle({ status: OutcomeStatuses.succeeded, counts: generatedCounts('briefs', result.costMillicents), ...telemetryModelFields(result.provider, result.model) })
+    settle({ status: OutcomeStatuses.succeeded, counts: generatedCounts('briefs', result.costMillicents), ...telemetryModelFields(result.provider, result.model, opts.isPublicTelemetryModel) })
 
     const row = app.db
       .select()

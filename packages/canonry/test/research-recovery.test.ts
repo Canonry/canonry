@@ -44,7 +44,7 @@ describe('research run recovery', () => {
         'feature.completed',
         {
           feature: 'research', operation: 'run', status: 'failed', trigger: 'startup', surface: 'system', reasonCode: 'NOT_CONNECTED',
-          model: 'missing-model', durationBucket: expect.any(String), counts: { queries: 1, snapshots: 0, failures: 1 },
+          durationBucket: expect.any(String), counts: { queries: 1, snapshots: 0, failures: 1 },
         },
         { errorCode: 'NOT_CONNECTED' },
       ]])

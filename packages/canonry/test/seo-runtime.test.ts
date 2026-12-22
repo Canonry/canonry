@@ -198,6 +198,38 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     ])
   })
 
+  it('reports a budget-stopped partial refresh with the quota reason, never user cancellation', async () => {
+    const gapSuccess = () => Response.json({ status_code: 20000, tasks: [{ id: 'remote-1', status_code: 20000, cost: 0.01212, result: [{ target1: 'beta.com', target2: 'alpha.com', location_code: 2840, language_code: 'en', items: [] }] }] })
+    const fetch = vi.fn(async () => {
+      // Lower the daily budget after the first paid search succeeds.
+      h.config.policy.accountDailyLimitMicros = 1
+      return gapSuccess()
+    })
+    vi.stubGlobal('fetch', fetch)
+    const h = await setup()
+    const twoTasks = {
+      ...seoProfileFixture,
+      capabilities: ['keyword-gaps'],
+      targets: [{ kind: 'domain' as const, value: 'alpha.com', includeSubdomains: true }],
+      competitors: [{ kind: 'domain' as const, value: 'beta.com', includeSubdomains: true }],
+      keywords: [],
+    }
+    expect((await h.app.inject({ method: 'PUT', url: `${h.base}/profiles/main`, payload: twoTasks })).statusCode).toBe(200)
+    const intent = (await h.app.inject({ method: 'POST', url: `${h.base}/refresh-intents`, payload: { profileId: 'main' } })).json()
+    // The setup helper already queued one single-task refresh; queue a two-task one and run only it.
+    const second = await h.app.inject({ method: 'POST', url: `${h.base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'partial-budget' } })
+    expect(second.statusCode, second.body).toBe(202)
+    const partialId = second.json().id as string
+    // Cancel the setup job so the partial job runs first.
+    expect((await h.app.inject({ method: 'POST', url: `${h.base}/runs/${h.id}/cancel` })).statusCode).toBe(200)
+    h.runtime.start()
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, partialId)).get()?.status).toBe('partial'))
+    await waitForDispatch(() => expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo' && (props as { status?: string }).status === 'partial')).toHaveLength(1))
+    const partial = trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo' && (props as { status?: string }).status === 'partial')[0]![1]
+    expect(partial).toMatchObject({ feature: 'seo', operation: 'sync', status: 'partial', reasonCode: 'QUOTA_EXCEEDED' })
+    expect(partial).not.toMatchObject({ reasonCode: 'CANCELLED_BY_USER' })
+  })
+
   it('records an unexpected charge without clamping it and blocks further account admission', async () => {
     const fetch = vi.fn().mockResolvedValue(Response.json({ status_code: 20000, tasks: [{ id: 'overage', status_code: 20000, cost: 0.5, result: [{ items: [] }] }] }))
     vi.stubGlobal('fetch', fetch)

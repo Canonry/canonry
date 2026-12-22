@@ -73,7 +73,7 @@ export class SeoRuntime {
   wake(): void {
     if (!this.started || this.running) return
     this.running = Promise.resolve().then(async () => {
-      const activeBeforeRecovery = this.db.select({ id: seoJobs.id }).from(seoJobs)
+      const activeBeforeRecovery = this.db.select({ id: seoJobs.id, cancelRequested: seoJobs.cancelRequested }).from(seoJobs)
         .where(inArray(seoJobs.status, [SeoRunStatuses.queued, SeoRunStatuses.running])).all()
       for (const job of activeBeforeRecovery) this.observedJobs.add(job.id)
       for (const entry of this.pending.values()) this.observedJobs.add(entry.jobId)
@@ -81,8 +81,11 @@ export class SeoRuntime {
       if (!this.flushSettlements()) return
       this.repository.recover()
       for (const job of activeBeforeRecovery) {
-        const after = this.db.select({ status: seoJobs.status }).from(seoJobs).where(eq(seoJobs.id, job.id)).get()
-        if (after?.status === SeoRunStatuses.cancelled) this.cancelReasons.set(job.id, OutcomeReasonCodes.SERVER_RESTARTED)
+        const after = this.db.select({ status: seoJobs.status, cancelRequested: seoJobs.cancelRequested }).from(seoJobs).where(eq(seoJobs.id, job.id)).get()
+        if (after?.cancelRequested && !job.cancelRequested
+          && (after.status === SeoRunStatuses.cancelled || after.status === SeoRunStatuses.partial)) {
+          this.cancelReasons.set(job.id, OutcomeReasonCodes.SERVER_RESTARTED)
+        }
         this.reportFinishedJob(job.id)
       }
       await this.drain()
@@ -208,8 +211,9 @@ export class SeoRuntime {
         }
         const task = this.repository.claim(job.id, { ...runtime.policy, accountKey: connection.adapter.accountKey })
         if (!task) {
-          const after = this.db.select({ status: seoJobs.status }).from(seoJobs).where(eq(seoJobs.id, job.id)).get()
-          if (after?.status === SeoRunStatuses.cancelled) this.cancelReasons.set(job.id, OutcomeReasonCodes.QUOTA_EXCEEDED)
+          const after = this.db.select({ status: seoJobs.status, cancelRequested: seoJobs.cancelRequested }).from(seoJobs).where(eq(seoJobs.id, job.id)).get()
+          // claim() cancels internally when a budget, ceiling or account limit no longer fits; partial jobs included.
+          if (after?.cancelRequested && !job.cancelRequested) this.cancelReasons.set(job.id, OutcomeReasonCodes.QUOTA_EXCEEDED)
           this.reportFinishedJob(job.id)
           continue
         }

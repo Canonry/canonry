@@ -86,7 +86,10 @@ describe('buildRunCompletedProps', () => {
   it('reports catalog model ids per provider, preferring servedModel and collapsing other values to custom', () => {
     const props = buildRunCompletedProps({
       ...baseInput,
-      allowedModels: new Map([['openai', new Set(['gpt-5.6'])], ['gemini', new Set(['gemini-3.8-flash'])]]),
+      allowedModels: new Map([
+        ['openai', { defaultModel: 'gpt-5.6', knownModels: [] }],
+        ['gemini', { defaultModel: 'gemini-3.8-flash', knownModels: [] }],
+      ]),
       answers: [
         { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5.6', servedModel: 'gpt-5.6-2026-03-05' },
         { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5.6', servedModel: null },
@@ -109,10 +112,32 @@ describe('buildRunCompletedProps', () => {
   it('never sends a model id from outside the catalog allowlist', () => {
     const props = buildRunCompletedProps({
       ...baseInput,
-      allowedModels: new Map([['openai', new Set(['gpt-5.4'])]]),
+      allowedModels: new Map([['openai', { defaultModel: 'gpt-5.4', knownModels: [] }]]),
       answers: [{ provider: 'openai', usage: null, dispatchMode: 'sync', model: 'acme-merger-2026-internal' }],
     })
     expect(props.providerModels).toEqual({ 'openai/custom': 1 })
+  })
+
+  it('rejects private suffixes and fine-tune ids even when the base catalog id matches', () => {
+    const props = buildRunCompletedProps({
+      ...baseInput,
+      allowedModels: new Map([['openai', { defaultModel: 'gpt-5', knownModels: [] }], ['openrouter', { defaultModel: '', knownModels: [] }]]),
+      answers: [
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5-acme-merger-internal' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'ft:gpt-5:acme-corp:merger:abc' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5-mini-2025-08-07' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5-2026-03-05' },
+        { provider: 'openai', usage: null, dispatchMode: 'sync', model: 'gpt-5-preview' },
+        { provider: 'openrouter', usage: null, dispatchMode: 'sync', model: 'openai/gpt-6-luna' },
+      ],
+    })
+    expect(props.providerModels).toEqual({
+      'openai/custom': 2,
+      'openai/gpt-5-2026-03-05': 1,
+      'openai/gpt-5-mini-2025-08-07': 1,
+      'openai/gpt-5-preview': 1,
+      'openrouter/custom': 1,
+    })
   })
 
   it('caps the flat providerModels map at twelve keys with deterministic tie ordering', () => {
@@ -124,7 +149,7 @@ describe('buildRunCompletedProps', () => {
     ]
     const props = buildRunCompletedProps({
       ...baseInput,
-      allowedModels: new Map([['gemini', new Set(models)]]),
+      allowedModels: new Map([['gemini', { defaultModel: '', knownModels: models.map(id => ({ id })) }]]),
       answers,
     })
     expect(Object.keys(props.providerModels ?? {})).toEqual([
@@ -140,7 +165,7 @@ describe('buildRunCompletedProps', () => {
     const longModel = `m${'x'.repeat(99)}`
     const props = buildRunCompletedProps({
       ...baseInput,
-      allowedModels: new Map([['gemini', new Set([longModel])]]),
+      allowedModels: new Map([['gemini', { defaultModel: longModel, knownModels: [] }]]),
       answers: [{ provider: 'gemini', usage: null, dispatchMode: 'sync', model: longModel }],
     })
     expect(props.providerModels).toEqual({ 'gemini/custom': 1 })
@@ -206,8 +231,10 @@ describe('buildRunCompletedProps', () => {
         canonicalDomain: 'example.com',
         phases: { setup_ms: 1234, provider_call_ms: 1234567, total_ms: 1235801 },
         location: 'North City, NC',
-        allowedModels: new Map(providers.map(provider => [provider, new Set(Array.from({ length: 4 }, (_, index) =>
-          `${provider}-long-public-model-${index}-xxxxxxxxxxxxxxxxxxxx`))])),
+        allowedModels: new Map(providers.map(provider => [provider, {
+          defaultModel: '',
+          knownModels: Array.from({ length: 4 }, (_, index) => ({ id: `${provider}-long-public-model-${index}-xxxxxxxxxxxxxxxxxxxx` })),
+        }])),
         answers: providers.flatMap(provider => Array.from({ length: 4 }, (_, index) => ({
           provider,
           model: `${provider}-long-public-model-${index}-xxxxxxxxxxxxxxxxxxxx`,

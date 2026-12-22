@@ -293,6 +293,45 @@ export const modelProviderSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,31}$
 /** Alias kept for existing callers: slugSchema and modelProviderSchema are the same rule. */
 export const slugSchema = modelProviderSchema
 
+/** Public suffix tokens a provider appends to a catalog id (snapshots, dated previews). */
+const PUBLIC_MODEL_VARIANT_SUFFIXES = [
+  'latest', 'preview', 'beta', 'alpha', 'experimental', 'mini', 'nano', 'micro', 'flash', 'pro', 'lite',
+  'thinking', 'reasoning', 'instruct', 'chat', 'fast', 'search', 'online', 'high', 'medium', 'low',
+  'max', 'plus', 'turbo', 'vision', 'codex', 'coder',
+] as const
+const PUBLIC_MODEL_SUFFIX = new RegExp(
+  `^(?:${PUBLIC_MODEL_VARIANT_SUFFIXES.join('|')}|20\\d{2}[-_.]?\\d{2}[-_.]?\\d{2}|\\d{8})`
+  + `(?:[-_.@:](?:${PUBLIC_MODEL_VARIANT_SUFFIXES.join('|')}|20\\d{2}[-_.]?\\d{2}[-_.]?\\d{2}|\\d{8})){0,2}$`,
+  'i',
+)
+
+/** The public catalog a provider publishes for telemetry allowlisting. */
+export interface PublicModelCatalog {
+  defaultModel?: string | null
+  knownModels?: readonly { id: string }[] | null
+}
+
+/**
+ * Whether a served model id is public: exactly a catalog id, or that id plus
+ * a dated snapshot or fixed public variant suffix. Private aliases and
+ * fine-tune ids (e.g. `ft:gpt-5:acme:...`) are never public.
+ */
+export function isPublicCatalogModel(value: string, catalog: PublicModelCatalog | null | undefined): boolean {
+  if (!catalog || !modelIdSchema.safeParse(value).success) return false
+  const candidate = value.toLowerCase()
+  const ids = [catalog.defaultModel, ...(catalog.knownModels ?? []).map(model => model.id)]
+  for (const raw of ids) {
+    if (typeof raw !== 'string' || !modelIdSchema.safeParse(raw).success) continue
+    const known = raw.toLowerCase()
+    if (candidate === known) return true
+    if (!candidate.startsWith(known)) continue
+    const rest = candidate.slice(known.length)
+    if (!/^[-_.@:]/.test(rest)) continue
+    if (PUBLIC_MODEL_SUFFIX.test(rest.slice(1))) return true
+  }
+  return false
+}
+
 export const integrationConnectionPropertiesSchema = z
   .object({
     integration: integrationNameSchema,

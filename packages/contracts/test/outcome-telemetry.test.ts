@@ -7,6 +7,7 @@ import {
   classifyOutcomeError,
   featureCompletedPropertiesSchema,
   installStatePropertiesSchema,
+  isPublicCatalogModel,
   integrationConnectionPropertiesSchema,
   integrationNotConnected,
   normalizeInstallRef,
@@ -89,6 +90,28 @@ describe('integration.connection', () => {
     expect(integrationConnectionPropertiesSchema.safeParse({ ...base, errorName: 'user denied access to https://x' }).success).toBe(false)
     expect(integrationConnectionPropertiesSchema.safeParse({ ...base, property: 'sc-domain:example.com' }).success).toBe(false)
     expect(integrationConnectionPropertiesSchema.safeParse({ ...base, agent: null }).success).toBe(false)
+  })
+})
+
+describe('isPublicCatalogModel', () => {
+  const catalog = { defaultModel: 'gpt-5', knownModels: [{ id: 'claude-sonnet-4-6' }] }
+
+  it('accepts exact catalog ids, dated snapshots and fixed public variants', () => {
+    expect(isPublicCatalogModel('gpt-5', catalog)).toBe(true)
+    expect(isPublicCatalogModel('gpt-5-2026-03-05', catalog)).toBe(true)
+    expect(isPublicCatalogModel('gpt-5-20260305', catalog)).toBe(true)
+    expect(isPublicCatalogModel('gpt-5-mini', catalog)).toBe(true)
+    expect(isPublicCatalogModel('gpt-5-mini-2025-08-07', catalog)).toBe(true)
+    expect(isPublicCatalogModel('claude-sonnet-4-6-preview', catalog)).toBe(true)
+  })
+
+  it('rejects private aliases, fine-tune ids, URLs and unknown bases', () => {
+    expect(isPublicCatalogModel('gpt-5-acme-merger-internal', catalog)).toBe(false)
+    expect(isPublicCatalogModel('ft:gpt-5:acme-corp:merger:abc', catalog)).toBe(false)
+    expect(isPublicCatalogModel('gpt-5-2026-03-05-acme', catalog)).toBe(false)
+    expect(isPublicCatalogModel('https://models.example/gpt-5', catalog)).toBe(false)
+    expect(isPublicCatalogModel('other-model', catalog)).toBe(false)
+    expect(isPublicCatalogModel('gpt-5', undefined)).toBe(false)
   })
 })
 

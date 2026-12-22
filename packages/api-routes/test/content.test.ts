@@ -1018,6 +1018,11 @@ describe('content routes', () => {
 // The default registration above has no explainer (mirrors production with
 // no LLM provider configured).
 
+/** The test providers' public catalog; anything else must stay out of telemetry. */
+const isPublicTelemetryModel = (provider: string, model: string): boolean =>
+  (provider === 'claude' && model === 'claude-sonnet-4-6')
+  || (provider === 'zai' && model === 'glm-5.3-flash')
+
 describe('content recommendation explanation routes', () => {
   let app: ReturnType<typeof buildApp>['app']
   let db: ReturnType<typeof buildApp>['db']
@@ -1041,6 +1046,7 @@ describe('content recommendation explanation routes', () => {
     db = ctx.db
     outcomes = ctx.outcomes
     await app.register(contentRoutes, {
+      isPublicTelemetryModel,
       explainContentRecommendation: async (input) => {
         mockState.callCount++
         mockState.lastInput = input
@@ -1213,8 +1219,10 @@ describe('content recommendation explanation routes', () => {
       mockState.response = { promptVersion: 'v1', provider: 'zai', model: 'glm-5.3-flash', responseText: 'ok', costMillicents: 42 }
 
       expect((await analyze(targetRef)).statusCode).toBe(200)
-      // Each field is validated independently: a bad provider keeps the model, a bad model keeps the provider.
+      // An invalid provider cannot prove a model is public; a private fine-tune alias is rejected even when the provider is valid.
       mockState.response = { promptVersion: 'v1', provider: 'Bad Provider!', model: 'glm-5.3-flash', responseText: 'ok', costMillicents: 42 }
+      expect((await analyze(targetRef, JSON.stringify({ forceRefresh: true }))).statusCode).toBe(200)
+      mockState.response = { promptVersion: 'v1', provider: 'zai', model: 'ft:gpt-5:acme-corp:merger:abc', responseText: 'ok', costMillicents: 42 }
       expect((await analyze(targetRef, JSON.stringify({ forceRefresh: true }))).statusCode).toBe(200)
       mockState.response = { promptVersion: 'v1', provider: 'zai', model: 'https://bad.example/model', responseText: 'ok', costMillicents: 42 }
       expect((await analyze(targetRef, JSON.stringify({ forceRefresh: true }))).statusCode).toBe(200)
@@ -1224,9 +1232,10 @@ describe('content recommendation explanation routes', () => {
       const base = { feature: 'content', operation: 'analyze', durationBucket: expect.any(String), status: 'succeeded', counts: { targets: 1, modelCalls: 1, costMicros: 420 } }
       expect(featureOutcomes(outcomes)).toEqual([
         { ...base, modelProvider: 'zai', model: 'glm-5.3-flash' },
-        { ...base, model: 'glm-5.3-flash' },
+        { ...base },
         { ...base, modelProvider: 'zai' },
-        base,
+        { ...base, modelProvider: 'zai' },
+        { ...base },
       ])
     })
 
@@ -1340,6 +1349,7 @@ describe('content brief routes', () => {
     db = ctx.db
     outcomes = ctx.outcomes
     await app.register(contentRoutes, {
+      isPublicTelemetryModel,
       // Register both so the cache-isolation test can write an explanation too.
       explainContentRecommendation: async () => ({
         promptVersion: 'v1', provider: 'claude', model: 'claude-sonnet-4-6',

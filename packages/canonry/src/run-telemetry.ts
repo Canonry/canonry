@@ -8,7 +8,9 @@ import {
   median,
   mostActionableProviderErrorCode,
   isBrowserProvider,
+  isPublicCatalogModel,
   modelIdSchema,
+  type PublicModelCatalog,
   providerConnectionName,
   summarizeRunUsage,
   type ProviderDispatchMode,
@@ -157,8 +159,8 @@ export function buildRunCompletedProps(input: {
   answers?: readonly RunAnswerUsage[]
   /** Each provider's sync call latencies in this run, in ms. */
   callLatencies?: ReadonlyMap<string, readonly number[]>
-  /** Public catalog model ids allowed per telemetry provider connection; anything else is reported as `custom`. */
-  allowedModels?: ReadonlyMap<string, ReadonlySet<string>>
+  /** Public model catalogs by telemetry provider connection; anything else is reported as `custom`. */
+  allowedModels?: ReadonlyMap<string, PublicModelCatalog>
 }): RunTelemetryProps {
   const totalMs = input.phases?.total_ms ?? Date.now() - input.startTime
   const props: RunTelemetryProps = {
@@ -183,24 +185,9 @@ const MAX_PROVIDER_MODEL_KEY_LENGTH = 64
 const MAX_PROVIDER_MODELS_BYTES = 340
 const CUSTOM_MODEL = 'custom'
 
-/** A served model is public only when it is a catalog id or a dated/variant suffix of one. */
-function isCatalogModel(value: string, allowed: ReadonlySet<string> | undefined): boolean {
-  if (!allowed || allowed.size === 0) return false
-  const candidate = value.toLowerCase()
-  for (const known of allowed) {
-    const id = known.toLowerCase()
-    if (candidate === id) return true
-    if (candidate.startsWith(`${id}-`) || candidate.startsWith(`${id}@`) || candidate.startsWith(`${id}:`) || candidate.startsWith(`${id}.`)) {
-      const suffix = candidate.slice(id.length + 1)
-      if (/^[a-z0-9][a-z0-9._-]{0,29}$/.test(suffix)) return true
-    }
-  }
-  return false
-}
-
 function runUsageProps(
   answers: readonly RunAnswerUsage[],
-  allowedModels?: ReadonlyMap<string, ReadonlySet<string>>,
+  allowedModels?: ReadonlyMap<string, PublicModelCatalog>,
 ): Pick<RunTelemetryProps, 'providerCalls' | 'usage' | 'providerModels'> {
   const counted = answers.map(answer => ({ ...answer, provider: telemetryConnectionName(answer.provider) }))
     .filter(answer => KNOWN_PROVIDERS.has(answer.provider))
@@ -211,7 +198,7 @@ function runUsageProps(
     providerCalls[answer.provider] = (providerCalls[answer.provider] ?? 0) + 1
     const rawModel = answer.servedModel ?? answer.model
     const parsed = rawModel === null || rawModel === undefined ? null : modelIdSchema.safeParse(rawModel)
-    const model = parsed?.success && isCatalogModel(parsed.data, allowedModels?.get(answer.provider))
+    const model = parsed?.success && isPublicCatalogModel(parsed.data, allowedModels?.get(answer.provider))
       ? parsed.data
       : CUSTOM_MODEL
     const candidate = `${answer.provider}/${model}`

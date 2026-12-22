@@ -82,7 +82,11 @@ describe('buildSeoOutcome', () => {
     [40104, 'INVALID_CREDENTIALS'],
     [40200, 'BILLING'],
     [40202, 'RATE_LIMITED'],
-    [40501, 'RATE_LIMITED'],
+    [40207, 'PERMISSION_MISSING'],
+    [40501, 'VALIDATION'],
+    [40502, 'VALIDATION'],
+    [40503, 'VALIDATION'],
+    [40506, 'VALIDATION'],
     [20000, 'UNKNOWN'],
     [null, 'UNKNOWN'],
   ] as const)('maps failed task receipt status %s to %s', (statusCode, reasonCode) => {
@@ -168,6 +172,18 @@ describe('internal cancellation and claim behavior', () => {
       reasonCode: 'INVALID_CREDENTIALS',
       counts: { targets: 1, failures: 1, costMicros: 25 },
     })
+  })
+
+  it('does not blame the user when a reconciled partial refresh stops on an uncertain charge', () => {
+    const outcome = build({
+      job: { status: 'partial', cancelRequested: true, createdAt: now },
+      tasks: [
+        task({ id: 'a', status: 'completed' }),
+        task({ id: 'b', status: 'partial', actualMicros: 10, reconciliation: { actualCostMicros: 10, remoteTaskId: 'r', outcome: 'completed', note: 'verified' } }),
+      ],
+      run: { trigger: 'scheduled' },
+    })
+    expect(outcome).toMatchObject({ status: 'partial', reasonCode: 'UNKNOWN', trigger: 'scheduled', surface: 'system' })
   })
 
   it('keeps a user-cancelled partial refresh as cancelled by user', () => {
