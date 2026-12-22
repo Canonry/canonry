@@ -161,6 +161,14 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
     ? ['roof replacement costs', 'emergency roof repair options']
     : ['family resorts near the coast', 'coastal resort amenities']
   const dates = Array.from({ length: 14 }, (_, i) => day(now, i - 14))
+  const referralVisits = seedGaReferrals(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, dates, hostName: project.domain })
+  // Google counts every visit once, so a day's total is its search, direct and referral visits together.
+  const visits = dates.map((date, i) => {
+    const organic = 39 + i * 2
+    const direct = 14 + i
+    return { organic, direct, total: organic + direct + (referralVisits.get(date) ?? 0) }
+  })
+  const sumOf = (key: 'organic' | 'direct' | 'total') => visits.reduce((sum, entry) => sum + entry[key], 0)
   for (const [i, date] of dates.entries()) {
     const clicks = 34 + i * 3 + variant * 5
     const impressions = 620 + i * 31 + variant * 55
@@ -171,12 +179,11 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
       db.insert(gscQueryDailyTotals).values({ id: `${prefix}-gsc-query-${i}-${termIndex}`, projectId: project.id, date, query, clicks: queryClicks, impressions: queryImpressions, position: (7.1 + termIndex + i * 0.03).toFixed(2), syncedAt: nowIso, syncRunId: gscRunId, createdAt: at(date) }).run()
       db.insert(gscSearchData).values({ id: `${prefix}-gsc-page-${i}-${termIndex}`, projectId: project.id, syncRunId: gscRunId, date, query, page: termIndex === 0 ? root : `${root}services/`, country: 'usa', device: 'DESKTOP', clicks: queryClicks, impressions: queryImpressions, ctr: (queryClicks / queryImpressions).toFixed(4), position: (7.1 + termIndex).toFixed(2), createdAt: at(date) }).run()
     }
-    db.insert(gaTrafficSnapshots).values({ id: `${prefix}-ga-page-${date}`, projectId: project.id, date, landingPage: '/', landingPageNormalized: '/', sessions: 62 + i * 3, organicSessions: 39 + i * 2, directSessions: 14 + i, users: 48 + i * 2, syncedAt: nowIso, syncRunId: gaRunId }).run()
-    db.insert(gaAcquisitionDaily).values({ id: `${prefix}-ga-acquisition-${date}`, projectId: project.id, date, channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: project.domain, landingPage: '/', landingPageNormalized: '/', sessions: 39 + i * 2, syncedAt: nowIso, syncRunId: gaRunId, createdAt: at(date) }).run()
+    db.insert(gaTrafficSnapshots).values({ id: `${prefix}-ga-page-${date}`, projectId: project.id, date, landingPage: '/', landingPageNormalized: '/', sessions: visits[i]!.total, organicSessions: visits[i]!.organic, directSessions: visits[i]!.direct, users: 48 + i * 2, syncedAt: nowIso, syncRunId: gaRunId }).run()
+    db.insert(gaAcquisitionDaily).values({ id: `${prefix}-ga-acquisition-${date}`, projectId: project.id, date, channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: project.domain, landingPage: '/', landingPageNormalized: '/', sessions: visits[i]!.organic, syncedAt: nowIso, syncRunId: gaRunId, createdAt: at(date) }).run()
     db.insert(gaLeadEventsDaily).values({ id: `${prefix}-ga-lead-${date}`, projectId: project.id, date, eventName: 'generate_lead', channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: project.domain, landingPage: '/', landingPageNormalized: '/', attributionScope: 'landing-page', eventCount: 3 + (i % 4), syncedAt: nowIso, syncRunId: gaRunId, createdAt: at(date) }).run()
     db.insert(bingCoverageSnapshots).values({ id: `${prefix}-bing-coverage-${date}`, projectId: project.id, syncRunId: bingRunId, date, indexed: 48 + i, notIndexed: 3, unknown: 2, createdAt: at(date) }).run()
   }
-  seedGaReferrals(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, dates, hostName: project.domain })
   // Every daily total the sync keeps, and each window's GA4 totals for the overview.
   seedGaOverview(db, { projectId: project.id, prefix, syncRunId: gaRunId, now, variant })
   db.insert(gscDataWatermarks).values({ projectId: project.id, dataThroughDate: dates.at(-1)!, syncedThroughDate: dates.at(-1)!, updatedAt: nowIso }).run()
@@ -187,8 +194,8 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
   db.insert(gaMeasurementSyncStates).values({ projectId: project.id, acquisitionStatus: 'ready', acquisitionSyncedAt: nowIso, leadStatus: 'ready', leadSyncedAt: nowIso, leadAttributionScope: 'landing-page', searchLandingStatus: 'ready', searchLandingSyncedAt: nowIso, searchLandingAttemptedAt: nowIso, updatedAt: nowIso }).run()
   seedSearchLandingPages(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant })
   seedGaPageMetrics(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant })
-  db.insert(gaTrafficSummaries).values({ id: `${prefix}-ga-summary`, projectId: project.id, periodStart: dates[0]!, periodEnd: dates.at(-1)!, totalSessions: 1610, totalOrganicSessions: 980, totalUsers: 1214, syncedAt: nowIso, syncRunId: gaRunId }).run()
-  db.insert(gaTrafficWindowSummaries).values({ id: `${prefix}-ga-window`, projectId: project.id, windowKey: '30d', periodStart: dates[0]!, periodEnd: dates.at(-1)!, totalSessions: 1610, totalOrganicSessions: 980, totalDirectSessions: 284, totalUsers: 1214, syncedAt: nowIso, syncRunId: gaRunId }).run()
+  db.insert(gaTrafficSummaries).values({ id: `${prefix}-ga-summary`, projectId: project.id, periodStart: dates[0]!, periodEnd: dates.at(-1)!, totalSessions: sumOf('total'), totalOrganicSessions: sumOf('organic'), totalUsers: Math.round(sumOf('total') * 0.75), syncedAt: nowIso, syncRunId: gaRunId }).run()
+  db.insert(gaTrafficWindowSummaries).values({ id: `${prefix}-ga-window`, projectId: project.id, windowKey: '30d', periodStart: dates[0]!, periodEnd: dates.at(-1)!, totalSessions: sumOf('total'), totalOrganicSessions: sumOf('organic'), totalDirectSessions: sumOf('direct'), totalUsers: Math.round(sumOf('total') * 0.75), syncedAt: nowIso, syncRunId: gaRunId }).run()
 
   const inventory = variant === 0 ? summitRoofingInventory() : harborResortsInventory()
   const crawl = await seedSiteCrawl(db, { project, prefix, root, crawlRunId, attemptId, nowIso, inventory })

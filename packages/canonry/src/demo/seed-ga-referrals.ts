@@ -76,10 +76,11 @@ const AI_ROWS: readonly ReferralSeed[] = [
 
 const AI_LANDING_PAGES = ['/', '/services/', '/guides/'] as const
 
+/** Returns the visits these rows add to each day, so the day's total can include every one. */
 export function seedGaReferrals(
   db: DatabaseClient,
   input: { projectId: string; prefix: string; syncRunId: string; nowIso: string; dates: readonly string[]; hostName: string },
-): void {
+): Map<string, number> {
   const { projectId, prefix, syncRunId, nowIso, dates, hostName } = input
   const acquisition = (id: string, date: string, row: ReferralSeed, sessions: number) => db.insert(gaAcquisitionDaily).values({
     id,
@@ -96,10 +97,13 @@ export function seedGaReferrals(
     syncRunId,
     createdAt: nowIso,
   }).run()
+  const visitsByDay = new Map<string, number>()
+  const count = (date: string, sessions: number) => { visitsByDay.set(date, (visitsByDay.get(date) ?? 0) + sessions) }
   for (const [day, date] of dates.entries()) {
     for (const [index, row] of SOCIAL_ROWS.entries()) {
       if (day % (row.every ?? 1) !== 0) continue
       const sessions = row.daily + (day % 3 === 0 ? 1 : 0)
+      count(date, sessions)
       db.insert(gaSocialReferrals).values({
         id: `${prefix}-ga-social-${day}-${index}`,
         projectId,
@@ -115,6 +119,7 @@ export function seedGaReferrals(
       acquisition(`${prefix}-ga-acquisition-social-${day}-${index}`, date, row, sessions)
     }
     for (const [index, row] of NON_SOCIAL_CHANNEL_PLATFORM_ROWS.entries()) {
+      count(date, row.daily + (day % 2))
       acquisition(`${prefix}-ga-acquisition-platform-${day}-${index}`, date, row, row.daily + (day % 2))
     }
     for (const [index, row] of PLATFORM_LEAD_ROWS.entries()) {
@@ -143,6 +148,7 @@ export function seedGaReferrals(
         ? '/?utm_source=chatgpt&utm_medium=cpc'
         : AI_LANDING_PAGES[(day + index) % AI_LANDING_PAGES.length]!
       const sessions = row.daily + (day % 4 === 0 ? 1 : 0)
+      count(date, sessions)
       db.insert(gaAiReferrals).values({
         id: `${prefix}-ga-ai-${day}-${index}`,
         projectId,
@@ -161,4 +167,5 @@ export function seedGaReferrals(
       }).run()
     }
   }
+  return visitsByDay
 }
