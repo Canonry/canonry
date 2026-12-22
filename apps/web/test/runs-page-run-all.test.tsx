@@ -286,10 +286,12 @@ test.each(['checks', 'scans', 'updates'] as const)('a project whose runs or sche
   let down = false
   let release!: () => void
   const released = new Promise<void>(resolve => { release = resolve })
+  let answerStatus!: () => void
+  const status = new Promise<void>(resolve => { answerStatus = resolve })
   const { projects, queryClient } = await renderRuns({
     view,
     failing: path => down || readsOf(unread).includes(path),
-    held: path => readsOf(slow).includes(path) ? released : null,
+    held: path => path === '/api/v1/status' ? status : readsOf(slow).includes(path) ? released : null,
   })
   const rowOf = (index: number) => within(document.querySelector('tbody')!).getByText(projects[index]!.displayName || projects[index]!.name).closest('tr')!
   const expectEmpty = (index: number) => {
@@ -299,7 +301,14 @@ test.each(['checks', 'scans', 'updates'] as const)('a project whose runs or sche
 
   await waitFor(() => expect(within(rowOf(0)).getAllByText('Could not load')).toHaveLength(2))
   expect(within(rowOf(0)).queryByText(/^(Never|Not scheduled)$/)).toBeNull()
-  expectEmpty(1)
+  // Updates also come from what each source last did, so nobody can say Never there until that is read.
+  if (view === 'updates') {
+    await waitFor(() => expect(within(rowOf(1)).getByText('Not scheduled')).toBeTruthy())
+    expect(within(rowOf(1)).getByText('Loading…')).toBeTruthy()
+    expect(within(rowOf(1)).queryByText('Never')).toBeNull()
+  } else await waitFor(() => expectEmpty(1))
+  await act(async () => { answerStatus() })
+  await waitFor(() => expectEmpty(1))
   expect(within(rowOf(2)).getAllByText('Loading…')).toHaveLength(2)
   expect(within(rowOf(2)).queryByText(/^(Never|Not scheduled)$/)).toBeNull()
   await act(async () => { release() })
