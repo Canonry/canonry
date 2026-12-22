@@ -9,8 +9,10 @@ import {
   backlinkSummaries,
   bingCoverageSnapshots,
   conversionTrackingContracts,
+  gaAcquisitionDaily,
   gaAiReferrals,
   gaDailyTotals,
+  gaTrafficSnapshots,
   gaWindowMetrics,
   gbpDailyMetrics,
   gbpLocations,
@@ -85,6 +87,14 @@ describe('seedDemoSignals', () => {
       // Both periods of each overview window.
       expect(db.select().from(gaWindowMetrics).where(eq(gaWindowMetrics.projectId, project.id)).all()).toHaveLength(8)
       expect(db.select().from(gaAiReferrals).where(eq(gaAiReferrals.projectId, project.id)).all().length).toBeGreaterThan(1)
+      // Every visit counted by source is one of the site's visits, or a channel's share would pass 100%.
+      const visitsBySource = new Map<string, number>()
+      for (const row of db.select().from(gaAcquisitionDaily).where(eq(gaAcquisitionDaily.projectId, project.id)).all()) {
+        visitsBySource.set(row.date, (visitsBySource.get(row.date) ?? 0) + row.sessions)
+      }
+      expect(visitsBySource.size).toBe(14)
+      const siteVisits = db.select().from(gaTrafficSnapshots).where(eq(gaTrafficSnapshots.projectId, project.id)).all()
+      expect(siteVisits.filter(day => visitsBySource.get(day.date)! > day.sessions)).toEqual([])
       expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.projectId, project.id)).get()?.complete).toBe(true)
       expect(db.select().from(siteCrawlGraphNodes).where(eq(siteCrawlGraphNodes.projectId, project.id)).all().length).toBeGreaterThan(2)
       expect(db.select().from(siteCrawlFindings).where(eq(siteCrawlFindings.projectId, project.id)).all().length).toBeGreaterThan(1)

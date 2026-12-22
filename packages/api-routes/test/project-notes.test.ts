@@ -312,6 +312,11 @@ describe('project notes routes', () => {
     expect(adminSummary.statusCode).toBe(200)
     expect((JSON.parse(adminSummary.body) as { notes: number }).notes).toBe(2)
 
+    // No client embeds are set up here, so a read-only key is a teammate's and still reads both.
+    const readOnlyList = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/notes', headers: { authorization: `Bearer ${ctx.readOnlyToken}` } })
+    expect(readOnlyList.statusCode).toBe(200)
+    expect((JSON.parse(readOnlyList.body) as { notes: Array<{ body: string }> }).notes.map(note => note.body)).toEqual(['Public note', 'Internal note'])
+
     // Without embed header, even read-only admin-context reads stay refused on history/summary? No, embed header filters and blocks.
     const embedSummary = await ctx.app.inject({
       method: 'GET', url: '/api/v1/projects/alpha/history/summary?days=365',
