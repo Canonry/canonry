@@ -568,9 +568,13 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
         const points = [{ runId: 'york', runIds: ['york', 'leeds'], createdAt, comparableToPrevious: true, ...evidence, brands: places === 'two' ? brands : brands.slice(0, 1) }]
         const before = share(3, 12)
         points.unshift({ ...points[0]!, runId: 'york-1', runIds: ['york-1', 'leeds-1'], createdAt: '2026-04-03T14:20:00.000Z', ...before.evidence, brands: before.brands })
+        // Finished after the report was read, so it is not the check on show.
+        const late = share(1, 20)
+        const lateCheck = { createdAt: '2026-04-12T14:20:00.000Z', runIds: ['late'] }
+        if (places === 'two') points.push({ ...points[0]!, runId: 'late', ...lateCheck, ...late.evidence, brands: late.brands })
         return jsonResponse({
           ...emptyLandscape('non-brand'), project: brands[0], pinned: [brands[1]], evidence: { ...emptyLandscape().evidence, ...evidence },
-          latestCheck: { createdAt, runIds: ['york', 'leeds'] }, ...(runId ? {} : { trend: { truncated: places !== 'two', points } }),
+          latestCheck: places === 'two' ? lateCheck : { createdAt, runIds: ['york', 'leeds'] }, ...(runId ? {} : { trend: { truncated: places !== 'two', points } }),
         })
       }
       return jsonResponse({
@@ -771,9 +775,10 @@ test('the change compares each answer with the check before, whatever else has a
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-15' } })
     fireEvent.change(screen.getByLabelText('To'), { target: { value: to } })
   }
+  /** The first line to stand by the numbers, and the number it stands by. None may show while either still loads. */
   const change = async (line: string, mentioned: string) => {
-    expect(await screen.findByRole('button', { name: `Mentioned ${mentioned}` })).toBeTruthy()
-    expect(await screen.findByText(line)).toBeTruthy()
+    expect((await screen.findByText(/^(Change since|New |No (earlier )?answers|Answers are|First check|One check)/)).textContent).toBe(line)
+    expect(screen.getByRole('button', { name: `Mentioned ${mentioned}` })).toBeTruthy()
   }
 
   open([
@@ -808,15 +813,23 @@ test('the change compares each answer with the check before, whatever else has a
   endOn('2026-04-05')
   await change('Change since Mar 20', '25.0% 1 of 4 answers, down 25.0 pts since Mar 20')
 
-  // A second check on Apr 11 stands for the first. OpenAI only answered that one.
+  // Two queries were added since Apr 3.
+  open([
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true }, 'tile roofs': { gemini: false }, 'flat roofs': { gemini: false } } },
+  ], ['metal roofs', 'roof repair', 'tile roofs', 'flat roofs'])
+  await change('Change since Apr 3, on the 2 queries asked both times', '50.0% 2 of 4 answers, up 50.0 pts since Apr 3')
+
+  // A second check late on Apr 11 stands for the one 21 hours before. OpenAI only answered that one.
   open([
     { id: 'mar-27', at: '2026-03-27T14:00:00.000Z', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: false } } },
-    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: true } } },
-    { id: 'apr-11-again', at: '2026-04-11T18:00:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T04:30:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: true } } },
+    { id: 'apr-11-again', at: '2026-04-12T01:30:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false } } },
   ], ['metal roofs', 'roof repair'])
   await change('Change since Mar 27', '50.0% 1 of 2 answers, up 50.0 pts since Mar 27')
   pick('All engines', 'OpenAI')
   await change('No answers in the latest check', 'Not measured 0 of 0 answers')
+  expect(within(screen.getByRole('button', { name: /^Share of voice/ })).getByText('Not measured')).toBeTruthy()
 
   // OpenAI is new here, not the query.
   open([
@@ -840,6 +853,8 @@ test('the change compares each answer with the check before, whatever else has a
   await change('Change since Apr 3, on the 4 answers both checks have', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
   await waitFor(() => expect(tabs()).toEqual(york))
   pick('All places', 'York')
+  // Until York's are read the numbers are still every place's, and York's answers say nothing about them.
+  expect(screen.getByRole('button', { name: 'Mentioned 75.0% 3 of 4 answers' })).toBeTruthy()
   await change('Change since Apr 3', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
   await waitFor(() => expect(tabs()).toEqual(york))
   pick('York', 'Leeds')
@@ -886,6 +901,7 @@ test('the change compares each answer with the check before, whatever else has a
     { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', status: 'partial', unfinished: true, answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true }, 'slate roofs': {}, 'flat roofs': {} } },
   ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
   await change('Answers are missing, so no change is shown', 'Not measured')
+  expect(screen.getByRole('button', { name: 'Cited Not measured' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '1 query gained' })).toBeTruthy()
 
   // Checked every midnight. The newest started 2 ms early, on the same Eastern day as the one before, and still compares with it.

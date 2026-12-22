@@ -2434,7 +2434,10 @@ function V8AiVisibilitySection({
   // check on the chart. A chosen period can end at an older one, whose answers are saved only for the
   // queries still tracked: unless that is all of them, the chart's own rates give the change.
   const latestCheckPoint = collapsedChecks.at(-1)
-  const prevCheckPoint = collapsedChecks.at(-2)
+  // While a new selection loads, the numbers on show are still the last one's and the saved answers
+  // may already be the new one's. A change between the two would be nobody's, so none is shown.
+  const isSettling = reportQuery.isPlaceholderData || simpleDashboard.evidenceLoading
+  const prevCheckPoint = isSettling ? undefined : collapsedChecks.at(-2)
   const showsNewestAnswers = evidenceRows.some(row => row.sourceRunId === latestCheckPoint?.runId)
   const evidenceTally = useMemo(() => {
     if (mode !== 'simple' || !latestCheckPoint) return null
@@ -2698,7 +2701,7 @@ function V8AiVisibilitySection({
   ])
 
   const asideNode = useMemo(() => {
-    if (!latestCheckPoint) return null
+    if (!latestCheckPoint || isSettling) return null
     let primary: ReactNode
     if (!prevCheckPoint) {
       primary = isFirstCheck ? 'First check' : 'One check in this period'
@@ -2772,7 +2775,7 @@ function V8AiVisibilitySection({
         ) : null}
       </>
     )
-  }, [collapsedChecks, evidenceTally, isFirstCheck, latestCheckPoint, prevCheckPoint, showsNewestAnswers])
+  }, [collapsedChecks, evidenceTally, isFirstCheck, isSettling, latestCheckPoint, prevCheckPoint, showsNewestAnswers])
 
   // Brands ranked items (newest check) + optional rival trend series lookup
   const rivalDomainList = useMemo(() => {
@@ -3270,7 +3273,7 @@ function V8AiVisibilitySection({
           }}
           aside={asideNode}
           mode="compare"
-          refreshing={reportQuery.isPlaceholderData}
+          refreshing={isSettling}
           hideSpan
           chart={hasChartData ? (
             <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_344px] min-[960px]:gap-16">
