@@ -24,6 +24,7 @@ import { PROVIDERS_CHECKS } from './checks/providers.js'
 import { PROVIDER_ACCOUNT_CHECKS } from './checks/provider-accounts.js'
 import { RUNTIME_STATE_CHECKS } from './checks/runtime-state.js'
 import { TRAFFIC_SOURCE_CHECKS } from './checks/traffic-source.js'
+import { SYNC_SCHEDULE_CHECKS } from './checks/sync-schedules.js'
 import { WORDPRESS_PUBLISH_CHECKS } from './checks/wordpress-publish.js'
 import { WEBFLOW_PUBLISH_CHECKS } from './checks/webflow-publish.js'
 import { GOOGLE_MARKETING_DOCTOR_CHECKS } from './checks/google-marketing.js'
@@ -57,6 +58,7 @@ export const ALL_CHECKS: readonly CheckDefinition[] = [
   ...PROVIDERS_CHECKS,
   ...PROVIDER_ACCOUNT_CHECKS,
   ...TRAFFIC_SOURCE_CHECKS,
+  ...SYNC_SCHEDULE_CHECKS,
   ...BACKLINKS_CHECKS,
   ...QUERY_IDENTITY_CHECKS,
   ...CONTENT_CHECKS,

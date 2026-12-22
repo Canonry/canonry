@@ -381,6 +381,8 @@ A route that does several items' work and answers 200 with one result each (`POS
 
 Use Zod schemas from `@canonry/canonry-contracts`. Parse with `.safeParse()`, throw `validationError()` on failure.
 
+Project names: `PUT /projects/:name` stores the path name as given (a space is fine), but refuses to create one that starts with `-` (`name-leading-dash`): the CLI's parser reads it as options, quoted or not, so the commands the doctor prints for it would fail. A project stored with such a name before still updates; the CLI reaches it after `--`, or as `--project=<name>`. `POST /projects` strips leading dashes, and `apply`'s schema refuses them.
+
 ### Typed responses (Critical)
 
 **Every new route MUST register a Zod schema for its response and reference it via `jsonResponse(...)`.** The SDK (`@canonry/canonry-api-client`) is regenerated from this spec on every `pnpm gen`; routes that return `rawJsonResponse(..., looseObjectSchema)` give web consumers `Record<string, unknown>` and silently break the end-to-end type pipeline.
@@ -632,7 +634,7 @@ Multiple projects can be defined in one file using `---` document separators. Ap
 
 ### Schedules
 
-Check each new or edited cron with `assertScheduleCron` (`src/schedule-utils.ts`). It validates complete five-field syntax, including zero-padded numbers, wrap-around ranges, nearest weekdays (`15W`) and weekday selectors (`5L`, `1#5`). Only a wildcard or range takes a positive step. Previews and enabled saves also require a future match in the chosen timezone. Both the schedule route and apply allow pausing a legacy row with its unchanged cron, even if the syntax is invalid. Grade a stored cron with `schedulerRunsCron`, the scheduler's rule, never with cron-parser; the doctor's `schedules.cron.runnable` reports stored rows it refuses. `nextRunFromCron` uses the node-cron matcher for both live forecasts and historical dates. It enumerates local candidates in UTC for explicit reference dates and repeated hours, skipping nonexistent minutes and choosing one offset per repeated minute.
+Check each new or edited cron with `assertScheduleCron` (`src/schedule-utils.ts`). It validates complete five-field syntax, including zero-padded numbers, wrap-around ranges, nearest weekdays (`15W`) and weekday selectors (`5L`, `1#5`). Only a wildcard or range takes a positive step. Previews and enabled saves also require a future match in the chosen timezone. Both the schedule route and apply allow pausing a legacy row with its unchanged cron, even if the syntax is invalid. A row in an unknown timezone cannot be paused: `schedule disable` resends the stored zone, which the route refuses, so it is set again with a zone first, or removed. Grade a stored cron with `schedulerRunsCron`, the scheduler's rule, never with cron-parser; the doctor's `schedules.cron.runnable` reports stored rows it refuses. `nextRunFromCron` uses the node-cron matcher for both live forecasts and historical dates. It enumerates local candidates in UTC for explicit reference dates and repeated hours, skipping nonexistent minutes and choosing one offset per repeated minute.
 
 `POST /projects/:name/schedule/preview` is a project-scoped, read-semantic timing calculation. It shares `previewScheduleTiming` with the save route, emits no audit log or scheduler callback, and does not test providers or grant schedule-write authority. `preset` / `cron` / `recurrence` and `timezone` are identity inputs; previews reuse no work.
 

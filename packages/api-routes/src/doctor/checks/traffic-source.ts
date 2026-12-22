@@ -286,6 +286,8 @@ const recentDataCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Traffic source recent data',
+  // With no schedule syncing the source, stale data is that check's symptom, and its fix names the cause.
+  supersededBy: ['traffic.source.sync-schedule'],
   run: (ctx) => {
     if (!ctx.project) return skippedNoProject()
     const sources = loadProbes(ctx)
@@ -681,6 +683,8 @@ const syncLagCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Traffic source sync lag',
+  // Lag with no schedule syncing the source is that check's symptom; "shorten the sync schedule" would point at nothing.
+  supersededBy: ['traffic.source.sync-schedule'],
   run: (ctx) => {
     if (!ctx.project) return skippedNoProject()
     const allSources = loadProbes(ctx)
@@ -768,6 +772,8 @@ const syncLagCheck: CheckDefinition = {
           + 'Current lag may look healthy; the gap does not close on its own.',
         remediation,
         details,
+        // Only a backfill or a declared gap clears this, so a missing schedule must not hide it.
+        ownCause: true,
         alert: unrecoveredAlert(ctx.project!.name, unrecovered),
       }
     }
@@ -902,6 +908,9 @@ const queueBacklogCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Cloudflare Queue backlog',
+  // With no schedule pulling the Queue, the backlog is the schedule's
+  // finding, and this check's fix (shorten the schedule) would not apply.
+  supersededBy: ['traffic.source.sync-schedule'],
   run: (ctx) => {
     if (!ctx.project) return skippedNoProject()
 

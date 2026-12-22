@@ -213,6 +213,12 @@ export type CheckOutput = Pick<CheckResultDto, 'status' | 'code' | 'summary'> & 
    * open, and the alert reports it with the cause's explanation.
    */
   urgent?: boolean
+  /**
+   * Set on a finding whose cause and fix are its own, so the runner never sets
+   * it aside under a failing check in `supersededBy`. A recorded traffic gap
+   * is one: no sync schedule brings that traffic back.
+   */
+  ownCause?: boolean
 }
 
 export interface CheckDefinition {
@@ -233,7 +239,8 @@ export interface CheckDefinition {
    * warns or fails in a pass where one of them fails, the runner reports it
    * `skipped` with the code `<id>.superseded`, so the cause leads the report
    * and the health alert, and a symptom that starts failing under it opens no
-   * second alert. A pass whose filter leaves the cause out grades it as usual.
+   * second alert. A pass whose filter leaves the cause out grades it as usual,
+   * and an output marked `ownCause` always stands.
    * A cause that threw (`<cause>.runtime-error`) or could not reach its
    * provider (a code ending in `UNREACHABLE_CODE_SUFFIX`) tested nothing, so
    * it supersedes nothing: the symptom keeps its own evidence in the alert.

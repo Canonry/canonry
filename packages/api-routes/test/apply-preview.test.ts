@@ -284,6 +284,20 @@ test('apply refuses a schedule cron the scheduler never runs before any write, a
     expect(applied.statusCode, applied.body).toBe(200)
     expect(db.select({ cronExpr: schedules.cronExpr, enabled: schedules.enabled }).from(schedules).all()).toEqual([{ cronExpr: '0 0 1-7 * 1', enabled: true }])
     expect(registered).toBe(1)
+
+    // The scheduler never registers a paused schedule, so its cron may be one
+    // it cannot run: set with the pause, then kept by a config that leaves
+    // `enabled` out. Turning it on needs one it runs, and a calendar has none.
+    const apply = async (schedule: Record<string, unknown>) => {
+      const response = await app.inject({ method: 'POST', url: '/api/v1/apply', payload: config('unrunnable-cron', { schedule: { timezone: 'UTC', ...schedule } }) })
+      return { code: response.statusCode, reason: response.json().error?.details?.reason, row: db.select({ cronExpr: schedules.cronExpr, enabled: schedules.enabled, recurrence: schedules.recurrence }).from(schedules).get() }
+    }
+    const paused = { cronExpr: '0 0 1-7 * 1#5', enabled: false, recurrence: null }
+    expect(await apply({ cron: paused.cronExpr, enabled: false })).toEqual({ code: 200, reason: undefined, row: paused })
+    expect(await apply({ cron: paused.cronExpr })).toEqual({ code: 200, reason: undefined, row: paused })
+    expect(await apply({ cron: paused.cronExpr, enabled: true })).toEqual({ code: 400, reason: 'cron-never-runs', row: paused })
+    const recurrence = { everyDays: 14, startDate: '2027-01-04', time: '09:00' }
+    expect(await apply({ recurrence, enabled: true })).toMatchObject({ code: 200, row: { enabled: true, recurrence } })
   } finally {
     await app.close()
     db.$client.close()
