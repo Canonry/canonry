@@ -39,6 +39,8 @@ export async function setSchedule(project: string, opts: {
   at?: string
   timezone?: string
   providers?: string[]
+  /** Refuse the save unless the stored schedule is still this version. */
+  expectedUpdatedAt?: string
   format?: string
 }): Promise<void> {
   const recurrence = [opts.everyDays, opts.startDate, opts.at].some(value => value !== undefined)
@@ -101,6 +103,8 @@ export async function setSchedule(project: string, opts: {
   } else if (current) {
     body.expectedUpdatedAt = current.updatedAt
   }
+  // The caller's version wins over the one just read, or a command written for an older one would always match.
+  if (opts.expectedUpdatedAt !== undefined) body.expectedUpdatedAt = opts.expectedUpdatedAt
 
   const result: ScheduleDto = await client.putSchedule(project, body)
   if (isMachineFormat(opts.format)) {
