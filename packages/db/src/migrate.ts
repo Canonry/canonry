@@ -6289,15 +6289,18 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   },
   {
     version: 243,
-    name: 'disconnected-search-sites',
+    name: 'archived-search-history',
     statements: [
-      `CREATE TABLE IF NOT EXISTS disconnected_search_sites (
-        project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-        engine          TEXT NOT NULL,
-        site_url        TEXT NOT NULL,
-        disconnected_at TEXT NOT NULL
+      `CREATE TABLE IF NOT EXISTS archived_search_history (
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        engine      TEXT NOT NULL,
+        site_url    TEXT NOT NULL,
+        table_name  TEXT NOT NULL,
+        columns     TEXT NOT NULL,
+        rows        TEXT NOT NULL,
+        archived_at TEXT NOT NULL
       )`,
-      `CREATE UNIQUE INDEX IF NOT EXISTS idx_disconnected_search_sites_project_engine ON disconnected_search_sites(project_id, engine)`,
+      `CREATE INDEX IF NOT EXISTS idx_archived_search_history_site ON archived_search_history(project_id, engine, site_url)`,
     ],
   },
 ]

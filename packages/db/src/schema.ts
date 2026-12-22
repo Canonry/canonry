@@ -2322,17 +2322,21 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
 ])
 
 /**
- * The site a disconnected project's kept search history came from, one row per
- * (project, engine). Stored search rows do not name their site, so connecting a
- * different one must clear them first. Removed once a site is selected again.
+ * Search history of a site the project no longer has selected, moved out of the
+ * live tables so nothing can read it as the current site's. Each row holds up
+ * to 500 rows of one table as a JSON array of value arrays, in `columns` order.
+ * Selecting the site again moves them back.
  */
-export const disconnectedSearchSites = sqliteTable('disconnected_search_sites', {
+export const archivedSearchHistory = sqliteTable('archived_search_history', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   engine: text('engine').notNull(),
   siteUrl: text('site_url').notNull(),
-  disconnectedAt: text('disconnected_at').notNull(),
+  tableName: text('table_name').notNull(),
+  columns: text('columns', { mode: 'json' }).$type<string[]>().notNull(),
+  rows: text('rows').notNull(),
+  archivedAt: text('archived_at').notNull(),
 }, (table) => [
-  uniqueIndex('idx_disconnected_search_sites_project_engine').on(table.projectId, table.engine),
+  index('idx_archived_search_history_site').on(table.projectId, table.engine, table.siteUrl),
 ])
 
 /**

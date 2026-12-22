@@ -73,7 +73,7 @@ An install administrator can pass `--use-saved-key` to use the key from Settings
 2. If disconnected, call `canonry_bing_connect` with the project name. It uses the saved key and returns the account’s sites. On an existing connection, `canonry_bing_sites` retrieves the list from Bing.
 3. Call `canonry_bing_set_site` with the owning project and the approved `siteUrl`. Using the saved key and listing account sites require install administrator access. A project writer can select its exclusive canonical site. Match its scheme, host (including `www`), port and path. A bare hostname uses its HTTPS root.
 
-Changing the site clears saved Bing measurements for the previous property. Disconnecting keeps them: connect again and select the same site to continue the history, or a different site to start fresh. To replace an API key, connect again with the new key. You do not need to disconnect first. Wait for any active Bing sync or inspection to finish before switching or disconnecting. An administrator must authorize or remove a connection whose credentials are shared across projects.
+Saved Bing measurements belong to one site. Disconnecting or selecting another site puts them away, and selecting the first site again brings them back. To replace an API key, connect again with the new key. You do not need to disconnect first. Wait for any active Bing sync or inspection to finish before switching or disconnecting. An administrator must authorize or remove a connection whose credentials are shared across projects.
 
 ### Web UI
 
@@ -134,7 +134,7 @@ canonry bing request-indexing <project> https://example.com/new-page
 # Submit all unindexed URLs
 canonry bing request-indexing <project> --all-unindexed
 
-# Disconnect (saved Bing history is kept)
+# Disconnect (saved history returns when you select the site again)
 canonry bing disconnect <project>
 ```
 

@@ -1097,7 +1097,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
               <div className="mt-3">
                 <p className="text-copy-14 text-neutral">
                   {googleConfigured
-                    ? 'Generate a Google OAuth link for this project and have the client sign in with a Google account that already has access to the correct Search Console property.'
+                    ? 'Generate a Google OAuth link for this project and have the client sign in with a Google account that already has access to the correct Search Console property. Disconnecting keeps a property\'s saved history. It returns when you select that property again.'
                     : 'Set Google OAuth client credentials first. Once configured, you can generate a consent link for this project domain.'}
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">

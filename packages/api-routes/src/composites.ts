@@ -124,7 +124,6 @@ import {
   type SearchAttributionSnapshotRow,
   type SnapshotPlanAttributionResult,
 } from './measurement-report-adapter.js'
-import { keptSearchHistory } from './search-site-change.js'
 
 const TOP_INSIGHT_LIMIT = 5
 const SEARCH_HIT_HARD_LIMIT = 50
@@ -1454,8 +1453,7 @@ function buildIndexCoverageScore(app: FastifyInstance, projectId: string): Score
     .orderBy(desc(gscCoverageSnapshots.date))
     .limit(1)
     .get()
-  // Kept history of a disconnected site is not today's coverage.
-  const bingRow = keptSearchHistory(app.db, 'bing', projectId) ? undefined : app.db
+  const bingRow = app.db
     .select()
     .from(bingCoverageSnapshots)
     .where(eq(bingCoverageSnapshots.projectId, projectId))

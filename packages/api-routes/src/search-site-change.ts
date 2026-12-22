@@ -1,11 +1,11 @@
-import { and, eq, inArray } from 'drizzle-orm'
+import { and, eq, getTableName, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { operationInProgress, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import {
-  bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
+  archivedSearchHistory, bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
   gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
-  disconnectedSearchSites, gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
+  gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
 import { writeAuditLog } from './helpers.js'
 
@@ -34,30 +34,93 @@ export function isSameSearchSite(left: string | null | undefined, right: string 
   return siteIdentity(left) === siteIdentity(right)
 }
 
-/** The site a project's kept history belongs to while its connection is removed. */
-export function keptSearchHistory(db: Database | Transaction, engine: keyof typeof searchSites, projectId: string) {
-  return db.select({ siteUrl: disconnectedSearchSites.siteUrl, disconnectedAt: disconnectedSearchSites.disconnectedAt })
-    .from(disconnectedSearchSites)
-    .where(and(eq(disconnectedSearchSites.projectId, projectId), eq(disconnectedSearchSites.engine, engine)))
-    .get()
+type Engine = keyof typeof searchSites
+
+const ARCHIVE_CHUNK_ROWS = 500
+
+function columnsOf(tx: Transaction, table: string): string[] {
+  return tx.all<{ name: string }>(sql`SELECT name FROM pragma_table_info(${table})`).map(column => column.name)
+}
+
+function archiveOf(engine: Engine, projectId: string, site: string) {
+  return and(
+    eq(archivedSearchHistory.projectId, projectId), eq(archivedSearchHistory.engine, engine), eq(archivedSearchHistory.siteUrl, site),
+  )
 }
 
 /**
- * Site-specific evidence has no property ID. Retire it in the caller's transaction.
+ * Takes the project's live rows out, into the archive when their site is known.
  *
- * Disconnecting Bing (no next site) keeps the evidence and records its site, so
- * selecting that site again continues it. Any other site clears it: rows from
- * two sites cannot be told apart. Search Console still clears on disconnect.
+ * An older archive of the same site gives way: the live rows are newer, and
+ * `gsc_search_data` has no unique key to keep a day from counting twice.
+ */
+function removeLiveRows(tx: Transaction, engine: Engine, projectId: string, site: string | null, archivedAt: string): number {
+  let removed = 0
+  if (site) tx.delete(archivedSearchHistory).where(archiveOf(engine, projectId, site)).run()
+  for (const table of searchSites[engine].tables) {
+    const name = getTableName(table)
+    if (site) {
+      const columns = columnsOf(tx, name)
+      const values = sql.join(columns.map(column => sql.identifier(column)), sql`, `)
+      tx.run(sql`
+        INSERT INTO archived_search_history (project_id, engine, site_url, table_name, columns, rows, archived_at)
+        SELECT ${projectId}, ${engine}, ${site}, ${name}, ${JSON.stringify(columns)}, json_group_array(json_array(${values})), ${archivedAt}
+        FROM (
+          SELECT *, (row_number() OVER () - 1) / ${sql.raw(String(ARCHIVE_CHUNK_ROWS))} AS archive_chunk
+          FROM ${sql.identifier(name)} WHERE project_id = ${projectId}
+        ) GROUP BY archive_chunk`)
+    }
+    removed += tx.delete(table).where(eq(table.projectId, projectId)).run().changes
+  }
+  return removed
+}
+
+/**
+ * Moves a site's archived rows back into the live tables.
+ *
+ * A sync run deleted meanwhile takes its rows with it, as it would have in the
+ * live table: its link becomes NULL, and a column that requires one drops the
+ * row. A column added since the archive keeps its default.
+ */
+function restoreArchive(tx: Transaction, engine: Engine, projectId: string, site: string): number {
+  const archive = archiveOf(engine, projectId, site)
+  let restored = 0
+  for (const table of searchSites[engine].tables) {
+    const name = getTableName(table)
+    const live = new Set(columnsOf(tx, name))
+    const shapes = tx.selectDistinct({ columns: archivedSearchHistory.columns }).from(archivedSearchHistory)
+      .where(and(archive, eq(archivedSearchHistory.tableName, name))).all()
+    for (const { columns } of shapes) {
+      const kept = columns.flatMap((column, index) => live.has(column) ? [{ column, value: sql`json_extract(archived.value, ${`$[${index}]`})` }] : [])
+      restored += tx.run(sql`
+        INSERT OR IGNORE INTO ${sql.identifier(name)} (${sql.join(kept.map(({ column }) => sql.identifier(column)), sql`, `)})
+        SELECT ${sql.join(kept.map(({ column, value }) => column === 'sync_run_id' ? sql`(SELECT id FROM runs WHERE id = ${value})` : value), sql`, `)}
+        FROM archived_search_history AS history, json_each(history.rows) AS archived
+        WHERE history.project_id = ${projectId} AND history.engine = ${engine} AND history.site_url = ${site}
+          AND history.table_name = ${name} AND history.columns = ${JSON.stringify(columns)}`).changes
+    }
+  }
+  tx.delete(archivedSearchHistory).where(archive).run()
+  return restored
+}
+
+/**
+ * Site-specific evidence has no property ID, so the live tables hold one site at
+ * a time. Leaving a site archives its rows, and selecting a site brings back
+ * what was archived for it. Rows from an unknown site are deleted. Runs in the
+ * caller's transaction.
  */
 export function retireSearchSiteEvidence(
   tx: Transaction,
-  engine: keyof typeof searchSites,
+  engine: Engine,
   canonicalDomain: string,
   previousSite: string | null | undefined,
   nextSite: string | null | undefined,
   actor = 'api',
 ): void {
   if (isSameSearchSite(previousSite, nextSite)) return
+  const from = siteIdentity(previousSite)
+  const to = siteIdentity(nextSite)
 
   const sharing = tx.select({ id: projects.id }).from(projects).where(eq(projects.canonicalDomain, canonicalDomain))
   const active = tx.select({ id: runs.id }).from(runs).where(and(
@@ -67,38 +130,28 @@ export function retireSearchSiteEvidence(
   )).get()
   if (active) throw operationInProgress('A site sync or inspection is in progress. Retry the connection change when it finishes.', { runId: active.id })
 
-  const disconnectedAt = new Date().toISOString()
+  const now = new Date().toISOString()
   for (const project of sharing.all()) {
-    // Which sitemaps an engine holds is a current fact, so it goes either way.
-    let removed = tx.delete(sitemapListSyncs).where(and(
+    // Which sitemaps an engine holds is a current fact, read again by the next sync.
+    tx.delete(sitemapListSyncs).where(and(
       eq(sitemapListSyncs.projectId, project.id), eq(sitemapListSyncs.engine, engine),
-    )).run().changes
-    const kept = keptSearchHistory(tx, engine, project.id)
-    tx.delete(disconnectedSearchSites).where(and(
-      eq(disconnectedSearchSites.projectId, project.id), eq(disconnectedSearchSites.engine, engine),
     )).run()
-    if (engine === 'bing' && previousSite && !nextSite) {
-      tx.insert(disconnectedSearchSites).values({ projectId: project.id, engine, siteUrl: previousSite, disconnectedAt }).run()
-      continue
-    }
-    if (!previousSite && kept && isSameSearchSite(kept.siteUrl, nextSite)) continue
-    for (const table of searchSites[engine].tables) {
-      removed += tx.delete(table).where(eq(table.projectId, project.id)).run().changes
-    }
-    if (removed) writeAuditLog(tx, {
+    const removed = removeLiveRows(tx, engine, project.id, from, now)
+    const restored = to ? restoreArchive(tx, engine, project.id, to) : 0
+    if (removed || restored) writeAuditLog(tx, {
       projectId: project.id,
       actor,
-      action: engine === 'google' ? 'gsc.data-cleared' : 'bing.data-cleared',
+      action: engine === 'google' ? 'gsc.history-moved' : 'bing.history-moved',
       entityType: engine === 'google' ? 'google_connection' : 'bing_connection',
       entityId: canonicalDomain,
-      diff: { previousSite: previousSite ?? null, nextSite: nextSite ?? null, removed },
+      diff: { previousSite: previousSite ?? null, nextSite: nextSite ?? null, archived: from ? removed : 0, deleted: from ? 0 : removed, restored },
     })
   }
 }
 
 export function changeSearchSite<T>(
   db: Database,
-  engine: keyof typeof searchSites,
+  engine: Engine,
   canonicalDomain: string,
   previousSite: string | null | undefined,
   nextSite: string | null | undefined,

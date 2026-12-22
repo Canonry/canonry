@@ -71,10 +71,7 @@ function mountBing({ scopedSetup, synced = true, liveFails = false, embed = fals
     if (demo && !/\/bing\/(?:status|coverage|inspections)$/.test(path)) {
       return jsonResponse({ error: { code: 'DEMO_READ_ONLY', message: 'This action is unavailable in the view-only demo.' } }, 403)
     }
-    if (path.endsWith('/bing/status')) {
-      const keptHistory = siteUrl ? null : { siteUrl: 'https://example.com/old/', disconnectedAt: SYNCED_AT }
-      return jsonResponse({ connected, domain: 'example.com', siteUrl, createdAt: SYNCED_AT, updatedAt: SYNCED_AT, keptHistory })
-    }
+    if (path.endsWith('/bing/status')) return jsonResponse({ connected, domain: 'example.com', siteUrl, createdAt: SYNCED_AT, updatedAt: SYNCED_AT })
     if (path.endsWith('/bing/connect')) {
       expect(JSON.parse(String(init?.body))).toEqual({ apiKey: 'own-key' })
       connected = true
@@ -162,8 +159,6 @@ function mountBing({ scopedSetup, synced = true, liveFails = false, embed = fals
 
 test.each(['new', 'previous'] as const)('a scoped writer selects a verified site on a %s Bing connection without account discovery', async scopedSetup => {
   const { requests } = mountBing({ scopedSetup })
-  // Both cards say whose history is waiting, before a choice that could clear it.
-  expect(await screen.findByText(/^Saved Bing history for example\.com\/old is kept\./)).not.toBeNull()
   if (scopedSetup === 'new') {
     fireEvent.change(await screen.findByLabelText('API Key'), { target: { value: 'own-key' } })
     fireEvent.click(screen.getByRole('button', { name: 'Connect' }))

@@ -24,7 +24,7 @@ import {
   BING_SUBMIT_URL_DAILY_LIMIT,
 } from '@canonry/canonry-integration-bing'
 import { bingDataRoutes } from './bing-data.js'
-import { changeSearchSite, keptSearchHistory } from './search-site-change.js'
+import { changeSearchSite } from './search-site-change.js'
 
 function bingLog(level: 'info' | 'warn' | 'error', action: string, ctx?: Record<string, unknown>): void {
   const entry = { ts: new Date().toISOString(), level, module: 'BingRoutes', action, ...ctx }
@@ -306,7 +306,6 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       siteUrl: conn?.siteUrl ?? null,
       createdAt: conn?.createdAt ?? null,
       updatedAt: conn?.updatedAt ?? null,
-      keptHistory: keptSearchHistory(app.db, 'bing', project.id) ?? null,
     }
   })
 

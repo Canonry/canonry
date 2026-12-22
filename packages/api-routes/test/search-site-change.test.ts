@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, bingCoverageSnapshots, bingKeywordDemand, bingQueryStats, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
+  apiKeys, bingKeywordDemand, bingQueryStats, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
  projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
@@ -144,40 +144,101 @@ describe('stored evidence after selecting a search property', () => {
     expect(db.select().from(bingKeywordDemand).all()).toHaveLength(3)
   })
 
-  it('keeps Bing history through a disconnect, continues it on the same site and clears it on another', async () => {
+  it('returns every stored row to its own site after a disconnect or a switch, and never mixes two sites', async () => {
     const { app, db } = context
-    const bing = '/api/v1/projects/owner/bing'
-    const stored = () => db.select({ id: bingQueryStats.projectId }).from(bingQueryStats).orderBy(bingQueryStats.projectId).all().map(row => row.id)
-    const disconnect = async () => (await app.inject({ method: 'DELETE', url: `${bing}/disconnect` })).statusCode
-    const kept = async (project: string) => (await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/bing/status` })).json().keptHistory
-    const coverage = async () => (await app.inject({ method: 'GET', url: '/api/v1/projects/owner/overview' })).json().scores.indexCoverage.value
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ d: [{ Url: oldSite, IsVerified: true }] }))
-    const connect = async (siteUrl: string) => {
-      expect((await app.inject({ method: 'POST', url: `${bing}/connect`, payload: { apiKey: 'another key' } })).statusCode).toBe(200)
-      return (await app.inject({ method: 'POST', url: `${bing}/set-site`, payload: { siteUrl } })).statusCode
+    const sqlite = db.$client
+    const base = '/api/v1/projects/owner'
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).includes('bing.com')
+      ? { d: [{ Url: oldSite, IsVerified: true }] }
+      : { access_token: 'fresh', refresh_token: 'fresh', expires_in: 3600 }))
+    const ok = async (method: 'DELETE' | 'POST' | 'PUT', url: string, payload?: object) => {
+      const response = await app.inject({ method, url: base + url, payload })
+      expect(response.statusCode, response.body).toBeLessThan(300)
+      return response
     }
-    db.insert(bingCoverageSnapshots).values({ id: 'c', projectId: 'owner', date, indexed: 3, notIndexed: 1, unknown: 0, createdAt: now }).run()
-    expect([await kept('owner'), await coverage()]).toEqual([null, '75.0%'])
+    const engines = {
+      google: {
+        tables: ['gsc_search_data', 'gsc_daily_totals', 'gsc_query_daily_totals', 'gsc_url_inspections', 'gsc_coverage_snapshots', 'gsc_sitemaps', 'gsc_data_watermarks'],
+        disconnect: () => ok('DELETE', '/google/connections/gsc'),
+        connect: async (propertyId: string) => {
+          const start = (await ok('POST', '/google/connect', { type: 'gsc', propertyId })).json<{ authUrl: string; redirectUri: string }>()
+          const callback = new URL(start.redirectUri)
+          callback.search = new URLSearchParams({ state: new URL(start.authUrl).searchParams.get('state')!, code: 'test' }).toString()
+          expect((await app.inject({ method: 'GET', url: callback.pathname + callback.search })).statusCode).toBe(200)
+        },
+        select: (propertyId: string) => ok('PUT', '/google/connections/gsc/property', { propertyId }),
+      },
+      bing: {
+        tables: ['bing_url_inspections', 'bing_traffic_daily', 'bing_keyword_stats', 'bing_query_stats', 'bing_page_stats', 'bing_crawl_stats', 'bing_coverage_snapshots', 'bing_site_snapshots', 'bing_sitemaps'],
+        disconnect: () => ok('DELETE', '/bing/disconnect'),
+        connect: async (siteUrl: string) => { await ok('POST', '/bing/connect', { apiKey: 'another' }); await ok('POST', '/bing/set-site', { siteUrl }) },
+        select: (siteUrl: string) => ok('POST', '/bing/set-site', { siteUrl }),
+      },
+    }
+    // Fill every column by type, so a column or table that does not survive the trip shows up here.
+    const fill = (table: string, count: number, label: string, project = 'owner') => {
+      const columns = sqlite.prepare<[string], { name: string; type: string; optional: number }>(
+        'SELECT name, type, NOT "notnull" AND NOT pk AS optional FROM pragma_table_info(?)',
+      ).all(table)
+      const insert = sqlite.prepare(`INSERT INTO ${table} VALUES (${columns.map(() => '?').join(',')})`)
+      for (let i = 0; i < count; i++) insert.run(columns.map(({ name, type, optional }) =>
+        name === 'project_id' ? project : name === 'sync_run_id' ? (i % 2 ? 'kept-run' : 'pruned-run')
+          : optional && i % 3 === 0 ? null : type === 'INTEGER' ? i : type === 'REAL' ? i + 1 / 3 : `${label} "é" ${i}`))
+    }
+    for (const [engine, { tables, disconnect, connect, select }] of Object.entries(engines)) {
+      const addRuns = () => ['kept-run', 'pruned-run'].forEach(id => db.insert(runs)
+        .values({ id, projectId: 'owner', kind: RunKinds['gsc-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).onConflictDoNothing().run())
+      addRuns()
+      const stored = (project = 'owner') => Object.fromEntries(tables.map(table => [table, sqlite.prepare(`SELECT * FROM ${table} WHERE project_id = ? ORDER BY 1, 2, 3`).all(project)]))
+      const empty = Object.fromEntries(tables.map(table => [table, []]))
+      // More than one archive chunk in the first table.
+      for (const table of tables) if (table !== 'gsc_data_watermarks') fill(table, table === tables[0] ? 1_100 : 4, 'old site')
+      const [oldRows, sibling, unrelated] = [stored(), stored('sibling'), stored('unrelated')]
 
-    expect(await disconnect()).toBe(204)
-    expect(stored()).toEqual(['owner', 'sibling', 'unrelated'])
-    // Both projects shared the site. Its coverage and sitemap list are no longer today's.
-    for (const project of ['owner', 'sibling']) expect(await kept(project)).toMatchObject({ siteUrl: oldSite })
-    expect([await kept('unrelated'), await coverage()]).toEqual([null, 'No data'])
-    expect(db.select().from(sitemapListSyncs).where(eq(sitemapListSyncs.engine, 'bing')).all().map(row => row.projectId)).toEqual(['unrelated'])
+      await disconnect()
+      expect([stored(), stored('sibling')], engine).toEqual([empty, empty])
+      // Rows collected meanwhile under another domain belong to no known site.
+      fill(tables[1]!, 2, 'stray')
+      await connect(oldSite)
+      expect(stored(), engine).toEqual(oldRows)
 
-    expect(await connect('https://EXAMPLE.com')).toBe(200)
-    expect(stored()).toEqual(['owner', 'sibling', 'unrelated'])
-    expect([await kept('owner'), await kept('sibling'), await coverage()]).toEqual([null, null, '75.0%'])
+      await select(newSite)
+      expect(stored(), engine).toEqual(empty)
+      fill(tables[0]!, 3, 'new site')
+      const newRows = stored()
+      await select(oldSite)
+      expect([stored(), stored('sibling'), stored('unrelated')], engine).toEqual([oldRows, sibling, unrelated])
+      expect(sqlite.prepare('SELECT DISTINCT site_url AS site FROM archived_search_history WHERE engine = ?').all(engine)).toEqual([{ site: newSite }])
+      await disconnect()
+      await connect(newSite)
+      expect(stored(), engine).toEqual(newRows)
 
-    expect(await disconnect()).toBe(204)
-    expect(await connect(newSite)).toBe(200)
-    expect(stored()).toEqual(['unrelated'])
-    expect([await kept('owner'), await coverage()]).toEqual([null, 'No data'])
+      // A sync run removed while its site was away takes the rows that need it, as the live tables would.
+      sqlite.prepare("DELETE FROM runs WHERE id = 'pruned-run'").run()
+      await select(oldSite)
+      const orphaned = stored()
+      for (const table of tables) {
+        const required = sqlite.prepare("SELECT 1 FROM pragma_table_info(?) WHERE name = 'sync_run_id' AND \"notnull\"").get(table)
+        const expected = (oldRows[table] as Array<Record<string, unknown>>).flatMap(row =>
+          row.sync_run_id !== 'pruned-run' ? [row] : required ? [] : [{ ...row, sync_run_id: null }])
+        expect(orphaned[table], `${engine} ${table}`).toEqual(expected)
+      }
 
-    // Search Console still clears on disconnect, as its setup guide says.
-    expect((await app.inject({ method: 'DELETE', url: '/api/v1/projects/owner/google/connections/gsc' })).statusCode).toBe(204)
-    expect(db.select().from(gscDailyTotals).all().map(row => row.projectId)).toEqual(['unrelated'])
+      // The sibling misses the reconnect, then collects the same site's days again. No day may count twice.
+      const move = (canonicalDomain: string) => db.update(projects).set({ canonicalDomain }).where(eq(projects.id, 'sibling')).run()
+      await disconnect()
+      move('away.test')
+      await connect(oldSite)
+      move(domain)
+      addRuns()
+      fill(tables[0]!, 2, 'collected again', 'sibling')
+      const again = stored('sibling')
+      await disconnect()
+      await connect(oldSite)
+      expect(stored('sibling'), engine).toEqual(again)
+      await disconnect()
+    }
+    expect(sqlite.pragma('foreign_key_check')).toEqual([])
   })
 
   it('keeps a platform profile out of the shared website selection and consent flow', async () => {
