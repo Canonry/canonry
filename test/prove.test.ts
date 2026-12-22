@@ -1,7 +1,8 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, expect, it } from 'vitest'
+import { dafny } from '../scripts/proofs/dafny.mjs'
 import { parseSignature, translate } from '../scripts/proofs/translate.mjs'
 import { countProblem, verify } from '../scripts/proofs/verify.mjs'
 
@@ -25,6 +26,11 @@ export function listed(m: string): boolean { return ['a', 'b'].includes(m) }
 `)
 })
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
+
+it('finds Dafny where every worktree does, not in this checkout or the throwaway home of a test', () => {
+  const binary = dafny()
+  for (const folder of [resolve(import.meta.dirname, '..'), homedir()]) expect(binary.startsWith(folder), binary).toBe(false)
+}, 180_000)
 
 const entry = (signature: string, ensures: string[], options = {}) => ({ file, ...parseSignature(signature), ensures, ...options })
 const contract = ['(outcome === "up") === (gained > lost)', '(outcome === "down") === (lost > gained)', '(outcome === "flat") === (gained === lost)']
