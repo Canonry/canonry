@@ -134,33 +134,36 @@ test('apply rejects malformed Search Console website IDs before retiring evidenc
 })
 
 test('a failed SQLite commit keeps the Search Console property and its history together on retry', async () => {
-  const { apply, close, connection, db, evidence, owner, website, next } = googleApplyFixture()
-  try {
-    // Deferred constraints fail at COMMIT, after every statement in apply succeeds.
-    db.$client.exec(`
-      CREATE TABLE apply_commit_fault (project_id TEXT REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED);
-      CREATE TRIGGER fail_apply_commit AFTER UPDATE OF display_name ON projects
-      BEGIN INSERT INTO apply_commit_fault (project_id) VALUES ('missing'); END;
-    `)
-    const failed = await apply('', next)
-    expect(failed.statusCode, failed.body).toBe(500)
-    expect(failed.json().error.code).toBe('INTERNAL_ERROR')
-    expect(owner().displayName).toBe('owner')
-    expect(evidence()).toEqual(['owner', 'sibling', 'unrelated'])
-    expect(connection.propertyId).toBe(website)
+  // The project commits first. Then its history moves and the website is saved, in a second transaction.
+  for (const [fault, displayName] of [['UPDATE OF display_name ON projects', 'owner'], ['INSERT ON archived_search_history', 'Renamed']]) {
+    const { apply, close, connection, db, evidence, owner, website, next } = googleApplyFixture()
+    try {
+      // Deferred constraints fail at COMMIT, after every statement in apply succeeds.
+      db.$client.exec(`
+        CREATE TABLE apply_commit_fault (project_id TEXT REFERENCES projects(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER fail_apply_commit AFTER ${fault}
+        BEGIN INSERT INTO apply_commit_fault (project_id) VALUES ('missing'); END;
+      `)
+      const failed = await apply('', next)
+      expect(failed.statusCode, failed.body).toBe(500)
+      expect(failed.json().error.code).toBe('INTERNAL_ERROR')
+      expect(owner().displayName, fault).toBe(displayName)
+      expect(evidence(), fault).toEqual(['owner', 'sibling', 'unrelated'])
+      expect(connection, fault).toMatchObject({ propertyId: website, sitemapUrl: website + 'sitemap.xml' })
 
-    db.$client.exec('DROP TRIGGER fail_apply_commit')
-    const retried = await apply('', next)
-    expect(retried.statusCode, retried.body).toBe(200)
-    expect(connection.propertyId).toBe(next)
-    expect(owner().displayName).toBe('Renamed')
-    expect(evidence()).toEqual(['unrelated'])
-  } finally {
-    await close()
+      db.$client.exec('DROP TRIGGER fail_apply_commit')
+      const retried = await apply('', next)
+      expect(retried.statusCode, retried.body).toBe(200)
+      expect(connection.propertyId).toBe(next)
+      expect(owner().displayName).toBe('Renamed')
+      expect(evidence()).toEqual(['unrelated'])
+    } finally {
+      await close()
+    }
   }
 })
 
-test('apply preserves the old site on a config write failure and retires old-site resync data on retry', async () => {
+test('apply keeps the old site and its history on a config write failure, and moves both on retry', async () => {
   let writable = false
   const { apply, close, connection, db, evidence, now, owner, website, next } = googleApplyFixture((record, patch) => {
     if (!writable) throw new Error('config write failed')
@@ -175,7 +178,7 @@ test('apply preserves the old site on a config write failure and retires old-sit
     })
     expect(owner().displayName).toBe('Renamed')
     expect(connection.propertyId).toBe(website)
-    expect(evidence()).toEqual(['unrelated'])
+    expect(evidence()).toEqual(['owner', 'sibling', 'unrelated'])
 
     db.insert(gscDailyTotals).values({ id: 'old-site-resync', projectId: 'sibling', date: '2026-11-02',
       clicks: 9, impressions: 49, position: '2.5', createdAt: now }).run()
@@ -184,6 +187,9 @@ test('apply preserves the old site on a config write failure and retires old-sit
     expect(retried.statusCode, retried.body).toBe(200)
     expect(connection.propertyId).toBe(next)
     expect(evidence()).toEqual(['unrelated'])
+    // Both the first reading and the one after the failure belong to the old site.
+    expect((await apply('', website)).statusCode).toBe(200)
+    expect(evidence()).toEqual(['owner', 'sibling', 'sibling', 'unrelated'])
   } finally {
     await close()
   }
