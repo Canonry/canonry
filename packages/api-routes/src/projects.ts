@@ -93,7 +93,8 @@ export interface ProjectRoutesOptions {
  */
 function refuseOptionLikeProjectName(name: string): void {
   if (!name.startsWith('-')) return
-  throw validationError(`A project name cannot start with "-": the CLI reads "${name}" as an option.`, { reason: 'name-leading-dash', name })
+  const remediation = 'Choose a name that starts with a letter or number.'
+  throw validationError(`A project name cannot start with "-": the CLI reads "${name}" as an option. ${remediation}`, { reason: 'name-leading-dash', remediation, name })
 }
 
 export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOptions) {

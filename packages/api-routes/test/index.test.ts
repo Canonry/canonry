@@ -57,7 +57,12 @@ describe('api-routes', () => {
     // command could name the project. A project stored with one still updates.
     const refused = await app.inject({ method: 'PUT', url: '/api/v1/projects/-my-site', payload })
     expect(refused.statusCode).toBe(400)
-    expect(refused.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'name-leading-dash', name: '-my-site' } } })
+    const remediation = 'Choose a name that starts with a letter or number.'
+    expect(refused.json()).toMatchObject({ error: {
+      code: 'VALIDATION_ERROR',
+      message: `A project name cannot start with "-": the CLI reads "-my-site" as an option. ${remediation}`,
+      details: { reason: 'name-leading-dash', remediation, name: '-my-site' },
+    } })
     expect(db.select().from(projects).all()).toEqual([])
     const now = new Date().toISOString()
     db.insert(projects).values({ id: 'stored-dash', name: '-my-site', displayName: 'Stored', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
