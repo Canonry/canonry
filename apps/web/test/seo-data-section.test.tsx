@@ -429,8 +429,8 @@ test('organic research reads Search competitors and Gaps without write controls 
         ...overview(research),
         summary: null,
         competitorCount: 1,
-        keywordGapCount: 26,
-        keywordGapCounts: { missing: 0, outranked: 26, shared: 0 },
+        keywordGapCount: 38,
+        keywordGapCounts: { missing: 0, outranked: 26, shared: 12 },
       })
     }
     if (failing && /\/(?:seo\/competitors|keyword-gaps)$/.test(url.pathname)) return busy()
@@ -447,18 +447,18 @@ test('organic research reads Search competitors and Gaps without write controls 
       })
     }
     if (url.pathname.endsWith('/keyword-gaps')) {
-      return json({
-        runId: 'saved-research',
-        total: 26,
-        limit: 10,
-        offset: Number(url.searchParams.get('offset')),
-        items: [{
-          target: research.targets[0], competitor: research.competitors![0], keyword: 'organic comparison',
-          targetRankOrganic: 13, competitorRankOrganic: 4, targetUrl: 'https://example.com/ranking',
-          competitorUrl: 'https://rival.com/ranking', searchVolume: 0, keywordDifficulty: null, cpcUsd: null,
-          kind: 'outranked', rankGap: 9, provenance: source,
-        }],
+      const [limit, offset] = ['limit', 'offset'].map(name => Number(url.searchParams.get(name)))
+      const gap = (keyword: string, kind: string) => ({
+        target: research.targets[0], competitor: research.competitors![0], keyword,
+        targetRankOrganic: 13, competitorRankOrganic: 4, targetUrl: 'https://example.com/ranking',
+        competitorUrl: 'https://rival.com/ranking', searchVolume: 0, keywordDifficulty: null, cpcUsd: null,
+        kind, rankGap: 9, provenance: source,
       })
+      // Asked for the searches you rank higher on, the server also lists the ones you do not. The twelfth comes late.
+      const both = Array.from({ length: 112 }, (_, index) => index < 11 || index === 105 ? gap(`higher ${index + 1}`, 'shared') : gap(`lower ${index + 1}`, 'outranked'))
+      return json(url.searchParams.get('kind') === 'shared'
+        ? { runId: 'saved-research', total: both.length, limit, offset, items: both.slice(offset, offset! + limit!) }
+        : { runId: 'saved-research', total: 26, limit, offset, items: [gap('organic comparison', 'outranked')] })
     }
     throw new Error(`Unexpected research request ${url.pathname}`)
   })
@@ -487,6 +487,18 @@ test('organic research reads Search competitors and Gaps without write controls 
   expect(Object.fromEntries(reads.find(url => url.pathname.endsWith('/keyword-gaps'))!.searchParams)).toEqual({
     profileId: 'research', runId: 'saved-research', kind: 'outranked', sort: '-volume', limit: '10', offset: '0',
   })
+
+  fireEvent.click(screen.getByRole('tab', { name: /^You rank higher\s*12$/ }))
+  expect(await screen.findByText('Showing 10 of 12')).toBeTruthy()
+  // Nobody knows how many match a search until the whole list is read, so it gives no total before that.
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a search' }), { target: { value: 'higher' } })
+  await waitFor(() => expect(screen.queryByText(/^Showing/)).toBeNull())
+  fireEvent.click(await screen.findByRole('button', { name: 'Show 100 more' }))
+  expect(await within(gaps).findByText('higher 106')).toBeTruthy()
+  expect(within(gaps).queryByText(/^lower/)).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Show (all|100 more)/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
+  expect(screen.getByText('Showing 10 of 12')).toBeTruthy()
 })
 
 test.each([SeoRunStatuses.completed, SeoRunStatuses.partial, null])('selected profile freshness uses its %s evidence, never another profile completion', async status => {

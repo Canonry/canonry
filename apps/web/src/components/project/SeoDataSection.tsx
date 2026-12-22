@@ -2861,8 +2861,10 @@ function KeywordGapsView({
   }, [fetchGapBatch, runId, retryKey])
 
   // "You rank higher" is picked out of a longer list, so a search there has no total until all of it is read.
-  const totalKnown = effectiveTab !== SeoKeywordGapKinds.shared || !debouncedQuery
-  const tabTotalCount = totalKnown ? (debouncedQuery ? undefined : gapCounts?.[effectiveTab]) ?? rawTotal : rows.length
+  const pickedOut = effectiveTab === SeoKeywordGapKinds.shared && Boolean(debouncedQuery)
+  const totalKnown = !pickedOut || rawOffset >= rawTotal
+  const tabTotalCount = !totalKnown ? visibleRows.length
+    : pickedOut ? rows.length : (debouncedQuery ? undefined : gapCounts?.[effectiveTab]) ?? rawTotal
 
   const handleShowMore = async () => {
     if (loadingMore) return
@@ -2984,7 +2986,7 @@ function KeywordGapsView({
         itemLabel="searches"
         initialLimit={INITIAL_ROWS}
         step={BATCH_STEP}
-        hasMore={!totalKnown && rawOffset < rawTotal}
+        hasMore={!totalKnown}
         disabled={loading || loadingMore}
         buttonRef={buttonRef}
         onShowMore={asyncHandler(handleShowMore)}
