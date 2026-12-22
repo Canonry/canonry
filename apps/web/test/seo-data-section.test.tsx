@@ -1,5 +1,5 @@
 import { waitForState } from './wait-for-state.js'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { useEffect } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
@@ -925,6 +925,78 @@ test('a saved link reopens the same legacy filter, order and search, and a new f
 
   fireEvent.click(screen.getByRole('tab', { name: /^Competitor ahead\s*5$/ }))
   await waitForState(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'rival-ahead', offset: '0' }))
+})
+
+test('more rows asked for one list never land in the next one, and Show fewer loses none', async () => {
+  pinClockIn2026()
+  let answer!: () => void
+  let secondPage: Promise<void>
+  const reads: string[] = []
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    const query = Object.fromEntries(url.searchParams)
+    const path = url.pathname.split('/').at(-1)!
+    if (path === 'context') return json(marketContext)
+    if (path === 'profiles') return json({ profiles: [simple, markets, research] })
+    if (path === 'overview') return json({
+      ...overview([simple, markets, research].find(profile => profile.id === query.profileId)!),
+      ...(query.profileId === 'simple' ? { rankedKeywordCount: 12 } : {}),
+      ...(query.profileId === 'markets' ? { marketRankingCount: 18 } : {}),
+      ...(query.profileId === 'research' ? { keywordGapCount: 24, keywordGapCounts: { missing: 12, outranked: 12, shared: 0 } } : {}),
+    })
+    if (path === 'trends') return trendEvidence(url)
+    if (path === 'summary') return json(summary())
+    // Every list has twelve rows, named after it. The second page answers when the test says so.
+    const list = query.band ?? query.outcome ?? query.kind ?? 'first'
+    const offset = Number(query.offset)
+    if (offset > 0) await secondPage
+    if (query.limit !== '1') reads.push(`${list} from ${offset}`)
+    const items = Array.from({ length: Math.min(Number(query.limit), 12 - offset) }, (_, index) => {
+      const name = `${list} row ${offset + index + 1}`
+      if (path === 'market-rankings') return marketRow(name)
+      if (path === 'ranked-keywords') return { ...ranked, keyword: name }
+      return {
+        target: research.targets[0], competitor: research.competitors![0], keyword: name, targetRankOrganic: null, competitorRankOrganic: 4, targetUrl: null,
+        competitorUrl: 'https://rival.com/ranking', searchVolume: 0, keywordDifficulty: null, cpcUsd: null, kind: list, rankGap: null, provenance: source,
+      }
+    })
+    return json({
+      runId: 'saved', total: 12, limit: Number(query.limit), offset, items,
+      ...(path === 'ranked-keywords' ? { totalPages: 0, pages: [], bandCounts: { top3: 0, pos4To10: 0, pos11To20: 12, pos21Plus: 0, unranked: 0 } } : {}),
+    })
+  })
+  const shown = (table: string) => within(screen.getByRole('table', { name: table })).queryAllByText(/ row \d+$/).map(cell => cell.textContent)
+  const all = (list: string, count: number) => Array.from({ length: count }, (_, index) => `${list} row ${index + 1}`)
+
+  const views = [
+    { profile: 'simple', table: 'Searches you rank for', first: 'first', more: 'Show all 12 searches', next: '11-20', pick: () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Any position' }))
+      fireEvent.click(screen.getByRole('menuitemradio', { name: '11 to 20' }))
+    } },
+    { profile: 'markets', table: 'Queries', first: 'first', more: 'Show all 12 queries', next: 'not-ranked', pick: () => { fireEvent.click(screen.getByRole('tab', { name: /^Not found/ })) } },
+    { profile: 'research', table: 'Search gaps', first: 'missing', more: 'Show all 12 searches', next: 'outranked', pick: () => { fireEvent.click(screen.getByRole('tab', { name: /^They rank higher/ })) } },
+  ]
+  for (const view of views) {
+    secondPage = new Promise(resolve => { answer = resolve })
+    reads.length = 0
+    await mount(view.profile)
+    await waitFor(() => expect(shown(view.table)).toEqual(all(view.first, 10)))
+    fireEvent.click(screen.getByRole('button', { name: view.more }))
+    view.pick()
+    await waitFor(() => expect(shown(view.table)).toEqual(all(view.next, 10)))
+    answer()
+    await waitFor(() => expect(reads).toContain(`${view.first} from 10`))
+    await act(async () => { await new Promise(resolve => { setTimeout(resolve) }) })
+    expect(shown(view.table)).toEqual(all(view.next, 10))
+
+    fireEvent.click(screen.getByRole('button', { name: view.more }))
+    await waitFor(() => expect(shown(view.table)).toEqual(all(view.next, 12)))
+    fireEvent.click(screen.getByRole('button', { name: 'Show fewer' }))
+    expect(shown(view.table)).toEqual(all(view.next, 10))
+    fireEvent.click(screen.getByRole('button', { name: view.more }))
+    await waitFor(() => expect(shown(view.table)).toEqual(all(view.next, 12)))
+    cleanup()
+  }
 })
 
 test('a scope with nothing off page 1 opens on every query and omits Place when project-only', async () => {

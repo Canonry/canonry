@@ -1650,6 +1650,9 @@ function RankedSearchesAndPagesList({
     })
   }, [navigate, projectName])
 
+  // Which list is on screen. "Show more" can answer after another tab, search or order took its place.
+  const listRef = useRef(0)
+
   // Fetch initial unfiltered page count so tab counts remain stable.
   useEffect(() => {
     let cancelled = false
@@ -1684,6 +1687,8 @@ function RankedSearchesAndPagesList({
 
   // Load first page of Searches or server-aggregated Pages summary.
   useEffect(() => {
+    listRef.current += 1
+    setLoadingMore(false)
     let cancelled = false
     setLoading(true)
     setError(null)
@@ -1742,6 +1747,7 @@ function RankedSearchesAndPagesList({
     const nextBatch = Math.min(BATCH_STEP, Math.max(0, filteredTotal - rows.length))
     if (nextBatch <= 0) return
     const prevCount = rows.length
+    const list = listRef.current
     setLoadingMore(true)
     setError(null)
     try {
@@ -1758,13 +1764,14 @@ function RankedSearchesAndPagesList({
           sort,
         },
       }))
+      if (list !== listRef.current) return
       expectRevealAt(prevCount)
       setRows(prev => [...prev, ...res.items])
       setFilteredTotal(res.total)
     } catch (cause) {
-      setError(extractErrorMessage(cause))
+      if (list === listRef.current) setError(extractErrorMessage(cause))
     } finally {
-      setLoadingMore(false)
+      if (list === listRef.current) setLoadingMore(false)
     }
   }
 
@@ -2318,8 +2325,12 @@ function TrackedQueriesView({
   }
 
   const { tbodyRef, buttonRef, expectRevealAt, restoreControlFocus } = useRowRevealFocus(rows.length)
+  // Which list is on screen. "Show more" can answer after another tab or search took its place.
+  const listRef = useRef(0)
 
   useEffect(() => {
+    listRef.current += 1
+    setLoadingMore(false)
     if (!runId) return
     let cancelled = false
     setLoading(true)
@@ -2362,6 +2373,7 @@ function TrackedQueriesView({
     const nextBatch = Math.min(BATCH_STEP, Math.max(0, total - rows.length))
     if (nextBatch <= 0) return
     const prevCount = rows.length
+    const list = listRef.current
     setLoadingMore(true)
     setError(null)
     try {
@@ -2380,13 +2392,14 @@ function TrackedQueriesView({
           offset: prevCount,
         },
       }))
+      if (list !== listRef.current) return
       expectRevealAt(prevCount)
       setRows(prev => [...prev, ...res.items])
       setTotal(res.total)
     } catch (cause) {
-      setError(extractErrorMessage(cause))
+      if (list === listRef.current) setError(extractErrorMessage(cause))
     } finally {
-      setLoadingMore(false)
+      if (list === listRef.current) setLoadingMore(false)
     }
   }
 
@@ -2757,6 +2770,8 @@ function KeywordGapsView({
   const [searchInput, setSearchInput] = useState(search.seoQ ?? '')
   const debouncedQuery = useDebouncedValue(searchInput)
   const [rows, setRows] = useState<SeoKeywordGap[]>([])
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_ROWS)
+  const visibleRows = rows.slice(0, visibleLimit)
   const [rawOffset, setRawOffset] = useState(0)
   const [rawTotal, setRawTotal] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -2778,7 +2793,9 @@ function KeywordGapsView({
   const effectiveTab = tabs.some(t => t.key === activeTab) ? activeTab : (tabs[0]?.key ?? SeoKeywordGapKinds.missing)
   const isMissingTab = effectiveTab === SeoKeywordGapKinds.missing
 
-  const { tbodyRef, buttonRef, expectRevealAt, restoreControlFocus } = useRowRevealFocus(rows.length)
+  const { tbodyRef, buttonRef, expectRevealAt, restoreControlFocus } = useRowRevealFocus(visibleRows.length)
+  // Which list is on screen. "Show more" can answer after another tab or search took its place.
+  const listRef = useRef(0)
 
   // Note: backend `/seo/keyword-gaps?kind=shared` returns both `shared` and `outranked`.
   // When effectiveTab === 'shared', we strictly keep `item.kind === SeoKeywordGapKinds.shared`.
@@ -2815,6 +2832,9 @@ function KeywordGapsView({
   }, [debouncedQuery, effectiveTab, profileId, projectName, runId])
 
   useEffect(() => {
+    listRef.current += 1
+    setLoadingMore(false)
+    setVisibleLimit(INITIAL_ROWS)
     if (!runId) return
     let cancelled = false
     setLoading(true)
@@ -2840,43 +2860,40 @@ function KeywordGapsView({
     return () => { cancelled = true }
   }, [fetchGapBatch, runId, retryKey])
 
-  const tabTotalCount = useMemo(() => {
-    if (!debouncedQuery && gapCounts) {
-      return effectiveTab === SeoKeywordGapKinds.missing
-        ? gapCounts.missing
-        : effectiveTab === SeoKeywordGapKinds.outranked
-          ? gapCounts.outranked
-          : gapCounts.shared
-    }
-    if (effectiveTab !== SeoKeywordGapKinds.shared) return rawTotal
-    return rawOffset >= rawTotal ? rows.length : Math.max(rows.length, gapCounts?.shared ?? rows.length)
-  }, [debouncedQuery, effectiveTab, gapCounts, rawOffset, rawTotal, rows.length])
+  // "You rank higher" is picked out of a longer list, so a search there has no total until all of it is read.
+  const totalKnown = effectiveTab !== SeoKeywordGapKinds.shared || !debouncedQuery
+  const tabTotalCount = totalKnown ? (debouncedQuery ? undefined : gapCounts?.[effectiveTab]) ?? rawTotal : rows.length
 
   const handleShowMore = async () => {
     if (loadingMore) return
-    const prevCount = rows.length
-    setLoadingMore(true)
-    setError(null)
-    try {
-      const target = prevCount + BATCH_STEP
-      const { items, nextOffset, backendTotal } = await fetchGapBatch(target, rawOffset, rows)
-      expectRevealAt(prevCount)
-      setRows(items)
-      setRawOffset(nextOffset)
-      setRawTotal(backendTotal)
-    } catch (cause) {
-      setError(extractErrorMessage(cause))
-    } finally {
-      setLoadingMore(false)
+    const prevCount = visibleRows.length
+    const target = prevCount + BATCH_STEP
+    // Rows that "Show fewer" hid are still here, so only what comes after them is read.
+    if (rows.length < target && rawOffset < rawTotal) {
+      const list = listRef.current
+      setLoadingMore(true)
+      setError(null)
+      try {
+        const { items, nextOffset, backendTotal } = await fetchGapBatch(target, rawOffset, rows)
+        if (list !== listRef.current) return
+        setRows(items)
+        setRawOffset(nextOffset)
+        setRawTotal(backendTotal)
+      } catch (cause) {
+        if (list === listRef.current) setError(extractErrorMessage(cause))
+        return
+      } finally {
+        if (list === listRef.current) setLoadingMore(false)
+      }
     }
+    expectRevealAt(prevCount)
+    setVisibleLimit(target)
   }
 
   const handleShowFewer = () => {
-    setRows(prev => prev.slice(0, INITIAL_ROWS))
+    setVisibleLimit(INITIAL_ROWS)
     restoreControlFocus()
   }
-
-  const hasMoreGaps = rawOffset < rawTotal || rows.length < tabTotalCount
 
   return (
     <div className="list first space-y-4">
@@ -2915,7 +2932,7 @@ function KeywordGapsView({
             </tr>
           </thead>
           <tbody ref={tbodyRef}>
-            {rows.map((row, index) => (
+            {visibleRows.map((row, index) => (
               <tr
                 key={`${row.keyword}:${row.competitor.value}:${index}`}
                 className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
@@ -2962,12 +2979,12 @@ function KeywordGapsView({
       </div>
 
       <ShowMoreRows
-        visibleCount={rows.length}
+        visibleCount={visibleRows.length}
         totalCount={tabTotalCount}
         itemLabel="searches"
         initialLimit={INITIAL_ROWS}
         step={BATCH_STEP}
-        hasMore={hasMoreGaps && rows.length >= INITIAL_ROWS && rows.length < tabTotalCount}
+        hasMore={!totalKnown && rawOffset < rawTotal}
         disabled={loading || loadingMore}
         buttonRef={buttonRef}
         onShowMore={asyncHandler(handleShowMore)}
