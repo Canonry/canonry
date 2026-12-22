@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -605,6 +605,88 @@ describe('createServer config persistence', () => {
       expect(loadConfig(configPath).bing?.connections?.[0]?.siteUrl).toBe(newSite)
     } finally {
       discovery.mockRestore()
+    }
+  })
+
+  it('saves provider credentials before they go live, and the last disconnect leaves none in the file', async () => {
+    const [ga, ads, vercel, wordpress] = await Promise.all([
+      import('../../integration-google-analytics/src/index.js'), import('@canonry/canonry-integration-openai-ads'),
+      import('../../integration-vercel/src/index.js'), import('../../integration-wordpress-traffic/src/index.js'),
+    ])
+    const emptyPage = { events: [], rawEntryCount: 0, skippedEntryCount: 0, hasMore: false, endpoint: 'https://logs.example' }
+    const checks = [
+      vi.spyOn(ga, 'verifyConnection').mockResolvedValue(true),
+      vi.spyOn(ads, 'getAdAccount').mockResolvedValue({
+        id: 'act', status: 'active', name: 'Fixture', currency_code: 'USD', timezone: 'UTC', url: null,
+      }),
+      vi.spyOn(vercel, 'listVercelTrafficEvents').mockResolvedValue(emptyPage),
+      vi.spyOn(wordpress, 'listWordpressTrafficEvents').mockResolvedValue(emptyPage),
+    ]
+    onTestFinished(() => { for (const check of checks) check.mockRestore() })
+
+    const file = path.join(root, 'credentials', 'config.yaml')
+    const headers = await startDashboard({ loadFrom: file })
+    const send = async (method: 'DELETE' | 'POST' | 'PUT', url: string, payload?: object) =>
+      (await app!.inject({ method, url: '/api/v1/' + url, headers, payload })).statusCode
+    const saved = () => parse(fs.readFileSync(file, 'utf8')) as Record<string, { connections: unknown[] } | undefined>
+    for (const name of ['one', 'two']) {
+      expect(await send('PUT', `projects/${name}`, {
+        displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en',
+      })).toBe(201)
+    }
+    const queue = (apiToken: string) => ({
+      deliveryMode: 'queue-pull', accountId: 'account', queueId: 'queue', queueName: 'canonry', retentionSeconds: 86_400, apiToken,
+    })
+
+    // The database refuses the first Cloudflare source, so its token leaves the file again.
+    db!.$client.exec(`CREATE TRIGGER reject_source BEFORE INSERT ON traffic_sources
+      BEGIN SELECT RAISE(ABORT, 'test source failure'); END;`)
+    expect(await send('POST', 'projects/one/traffic/connect/cloudflare', queue('canary-refused'))).toBe(500)
+    expect(saved()).not.toHaveProperty('cloudflareTraffic')
+    db!.$client.exec('DROP TRIGGER reject_source')
+
+    // Traffic sources have no disconnect route.
+    const kinds: { section: string; connect: string; body: (secret: string) => object; disconnect?: string; status?: string }[] = [
+      {
+        section: 'ga4', connect: 'ga/connect', disconnect: 'ga/disconnect', status: 'ga/status',
+        body: secret => ({ propertyId: '123', keyJson: JSON.stringify({ client_email: 'reader@example.test', private_key: secret }) }),
+      },
+      { section: 'openaiAds', connect: 'ads/connect', disconnect: 'ads/connection', status: 'ads/status', body: apiKey => ({ apiKey }) },
+      { section: 'vercelTraffic', connect: 'traffic/connect/vercel', body: token => ({ projectId: 'prj', teamId: 'team', token }) },
+      {
+        section: 'wordpressTraffic', connect: 'traffic/connect/wordpress',
+        body: applicationPassword => ({ baseUrl: 'https://8.8.8.8', username: 'reader', applicationPassword }),
+      },
+      { section: 'cloudflareTraffic', connect: 'traffic/connect/cloudflare', body: queue },
+    ]
+    for (const { section, connect, body, disconnect, status } of kinds) {
+      expect(await send('POST', `projects/one/${connect}`, body('canary-one')), section).toBe(200)
+      expect(await send('POST', `projects/two/${connect}`, body('canary-two')), section).toBe(200)
+      const before = saved()[section]!
+      expect(before.connections, section).toMatchObject([{ projectName: 'one' }, { projectName: 'two' }])
+
+      // The atomic rename cannot replace a directory, including when CI runs as root.
+      fs.renameSync(file, file + '.saved')
+      fs.mkdirSync(file)
+      expect(await send('POST', `projects/one/${connect}`, body('canary-unsaved')), section).toBe(500)
+      if (disconnect) expect(await send('DELETE', `projects/one/${disconnect}`), section).toBe(500)
+      fs.rmdirSync(file)
+      fs.renameSync(file + '.saved', file)
+      // This setting writes the whole running config, so the file shows which credentials are live.
+      expect(await send('PUT', 'settings/google', { clientId: 'id', clientSecret: 'secret' })).toBe(200)
+      expect(saved()[section]).toEqual(before)
+
+      if (!disconnect) continue
+      expect((await app!.inject({ url: `/api/v1/projects/one/${status}`, headers })).json(), section).toMatchObject({ connected: true })
+      expect(await send('DELETE', `projects/one/${disconnect}`), section).toBeLessThan(300)
+      expect(saved()[section]).toEqual({ connections: [before.connections[1]] })
+      expect(await send('DELETE', `projects/two/${disconnect}`), section).toBeLessThan(300)
+      expect(saved()).not.toHaveProperty(section)
+
+      // A later save of the whole config leaves alone what somebody wrote into the file by hand.
+      fs.appendFileSync(file, stringify({ [section]: before }))
+      expect(await send('PUT', 'settings/google', { clientId: 'id', clientSecret: 'secret' })).toBe(200)
+      expect(saved()[section]).toEqual(before)
     }
   })
 
