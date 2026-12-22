@@ -30,7 +30,7 @@ function fixture(skipAuth = true) {
     db, skipAuth, googleStateSecret: 'test-google-state-secret',
     getGoogleAuthConfig: () => ({ clientId: 'test', clientSecret: 'test' }),
     googleConnectionStore: {
-      getConnection: () => google,
+      getConnection: host => host === domain ? google : undefined,
       listConnections: () => google ? [google] : [],
       upsertConnection: record => google = record,
       updateConnection: (_domain, _type, patch) => google && Object.assign(google, patch),
@@ -40,7 +40,7 @@ function fixture(skipAuth = true) {
       },
     },
     bingConnectionStore: {
-      getConnection: () => bing,
+      getConnection: host => host === domain ? bing : undefined,
       upsertConnection: record => bing = record,
       updateConnection: (_domain, patch) => bing && Object.assign(bing, patch),
       deleteConnection: () => {
@@ -251,6 +251,31 @@ describe('stored evidence after selecting a search property', () => {
       await disconnect()
     }
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
+  })
+
+  it('takes a project\'s history off a site it leaves by changing domain, and returns it when the project comes back', async () => {
+    const { app, db } = context
+    const send = (method: 'PATCH' | 'POST', url: string, payload: object) => app.inject({ method, url: '/api/v1' + url, payload })
+    const apply = (path: string) => (canonicalDomain: string) => send('POST', '/apply' + path, { apiVersion: 'canonry/v1', kind: 'Project',
+      metadata: { name: 'sibling' }, spec: { displayName: 'sibling', canonicalDomain, country: 'US', language: 'en' } })
+    const stored = () => [gscDailyTotals, gscDataWatermarks, bingQueryStats].map(table => db.select({ id: table.projectId }).from(table).all().map(row => row.id).sort())
+    const everyone = [['owner', 'sibling', 'unrelated'], ['owner', 'sibling', 'unrelated'], ['owner', 'sibling', 'unrelated']]
+    db.insert(runs).values({ id: 'sync', projectId: 'sibling', kind: RunKinds['bing-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).run()
+    const sync = (status: 'running' | 'completed') => db.update(runs).set({ status }).where(eq(runs.id, 'sync')).run()
+    for (const move of [apply(''), (canonicalDomain: string) => send('PATCH', '/projects/sibling', { canonicalDomain })]) {
+      sync('running')
+      const busy = await move('away.test')
+      expect(busy.statusCode, busy.body).toBe(409)
+      expect(busy.json().error.code).toBe('OPERATION_IN_PROGRESS')
+      sync('completed')
+      expect((await apply('/preview')('away.test')).statusCode).toBe(200)
+      expect(stored()).toEqual(everyone)
+
+      expect((await move('away.test')).statusCode).toBe(200)
+      expect(stored()).toEqual(everyone.map(() => ['owner', 'unrelated']))
+      expect((await move(domain)).statusCode).toBe(200)
+      expect(stored()).toEqual(everyone)
+    }
   })
 
   it('keeps a platform profile out of the shared website selection and consent flow', async () => {

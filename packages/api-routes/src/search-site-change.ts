@@ -151,6 +151,23 @@ export function assertSearchSiteCanChange(
   if (!isSameSearchSite(previousSite, nextSite)) refuseDuringSync(tx, engine, projectsOnDomain(tx, canonicalDomain))
 }
 
+/** The site each engine's connection on a domain has selected, if any. */
+export type SearchSiteLookup = (engine: Engine, canonicalDomain: string) => string | null | undefined
+
+/** A project that changes domain takes on that domain's connections, so the site its rows belong to changes too. */
+export function moveSearchHistoryToDomain(
+  tx: Transaction, projectId: string, previousDomain: string, nextDomain: string, siteOf: SearchSiteLookup | undefined, actor = 'api',
+): void {
+  if (!siteOf || previousDomain === nextDomain) return
+  for (const engine of ['google', 'bing'] as const) {
+    const previousSite = siteOf(engine, previousDomain)
+    const nextSite = siteOf(engine, nextDomain)
+    if (isSameSearchSite(previousSite, nextSite)) continue
+    refuseDuringSync(tx, engine, [projectId])
+    moveHistory(tx, engine, projectId, nextDomain, previousSite, nextSite, actor)
+  }
+}
+
 /**
  * Site-specific evidence has no property ID, so the live tables hold one site at
  * a time. Leaving a site archives its rows, and selecting a site brings back

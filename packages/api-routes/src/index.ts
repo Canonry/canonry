@@ -31,6 +31,7 @@ import { createOutcomeEmitter, type OutcomeTelemetryEvent, type OutcomeTelemetry
 import { createCredentialChecker, type CredentialChecker } from './user-session.js'
 import { resolveOAuthAccessToken } from './oauth.js'
 import { projectRoutes } from './projects.js'
+import type { SearchSiteLookup } from './search-site-change.js'
 import type { ProjectRoutesOptions } from './projects.js'
 import { queryRoutes } from './queries.js'
 import { queryTopicRoutes } from './query-topics.js'
@@ -726,7 +727,11 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     // answer-service profiles). Their bare connections never join "all
     // configured", so connecting one never widens an existing project.
     const providerRouteFamilies = routeFamiliesOf(opts.providerAdapters)
+    const selectedSearchSite: SearchSiteLookup = (engine, domain) => engine === 'google'
+      ? opts.googleConnectionStore?.getConnection(domain, 'gsc')?.propertyId
+      : opts.bingConnectionStore?.getConnection(domain)?.siteUrl
     await api.register(projectRoutes, {
+      selectedSearchSite,
       onProjectDeleting: opts.onProjectDeleting,
       onProjectDeleted: opts.onProjectDeleted,
       cancelRunProviderBatches: opts.cancelRunProviderBatches,
@@ -797,6 +802,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       providerSummary: opts.providerSummary,
     })
     await api.register(applyRoutes, {
+      selectedSearchSite,
       onScheduleUpdated: opts.onScheduleUpdated,
       onProjectUpserted: opts.onProjectUpserted,
       onProjectCreated: opts.onProjectCreated,

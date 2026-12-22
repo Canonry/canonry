@@ -9,7 +9,7 @@ import type { ProviderAdapterInfo } from './settings.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies, pruneProviderDispatchModes, pruneProviderModelsForProviders, validateProviderDispatchModes, validateProviderModels } from './provider-models.js'
 import { requireInstanceAdministrator, requireProjectCreation } from './auth.js'
 import { assertWebsiteSelection, retainedGscSitemap, type GoogleConnectionStore } from './google.js'
-import { assertSearchSiteCanChange, changeSearchSite } from './search-site-change.js'
+import { assertSearchSiteCanChange, changeSearchSite, moveSearchHistoryToDomain, type SearchSiteLookup } from './search-site-change.js'
 import { writeAuditLog } from './helpers.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { marketNameChanges, readMarketCompetitorNames } from './market-competitor-names.js'
@@ -41,6 +41,8 @@ export interface ApplyRoutesOptions {
   /** See `CompetitorRoutesOptions.onCompetitorAutoAliasRescan`; fired when apply adds a competitor. */
   onCompetitorAutoAliasRescan?: (projectId: string, projectName: string) => void
   googleConnectionStore?: GoogleConnectionStore
+  /** Lets a project's search history follow a change of `canonicalDomain`. */
+  selectedSearchSite?: SearchSiteLookup
   /** Full descriptors from registered adapters — used to reject unknown providers and invalid model overrides. */
   providerAdapters?: ProviderAdapterInfo[]
   /** Allow webhook URLs that resolve to loopback addresses. Defaults to false. */
@@ -316,6 +318,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           configRevision: existing.configRevision + 1,
           updatedAt: now,
         }).where(eq(projects.id, existing.id)).run()
+        moveSearchHistoryToDomain(tx, existing.id, existing.canonicalDomain, domain, opts?.selectedSearchSite)
 
         const diff = {
           ...(!equalIgnoringCase(existing.ownedUrlPrefixes, ownedUrlPrefixes)
