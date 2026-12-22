@@ -18,14 +18,16 @@ const oldSite = 'https://example.com/'
 const newSite = 'https://example.com/new/'
 const sitemap = 'https://example.com/custom-map.xml'
 
-/** A server whose config names `site` for both connections, or holds neither. */
-function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, site: string | null = oldSite, bingToken?: () => Promise<string>) {
+/** A server whose config names `site` for both connections, or holds neither. Connections can also be there without a site. */
+function host(
+  db: ReturnType<typeof createTestDatabase>, skipAuth = true, site: string | null = oldSite, bingToken?: () => Promise<string>, connected = site !== null,
+) {
   const app = Fastify()
-  let google: GoogleConnectionRecord | undefined = site ? {
+  let google: GoogleConnectionRecord | undefined = connected ? {
     domain, connectionType: 'gsc', propertyId: site, sitemapUrl: sitemap, accessToken: 'test', refreshToken: 'test',
     tokenExpiresAt: '2099-01-01T00:00:00Z', createdAt: now, updatedAt: now,
   } : undefined
-  let bing: BingConnectionRecord | undefined = site ? { domain, apiKey: 'test', siteUrl: site, createdAt: now, updatedAt: now } : undefined
+  let bing: BingConnectionRecord | undefined = connected ? { domain, apiKey: 'test', siteUrl: site, createdAt: now, updatedAt: now } : undefined
   app.register(apiRoutes, {
     db, skipAuth, googleStateSecret: 'test-google-state-secret',
     getGoogleAuthConfig: () => ({ clientId: 'test', clientSecret: 'test' }),
@@ -50,7 +52,7 @@ function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, site: 
       },
     },
   })
-  return Object.assign(app, { savedGoogle: () => google })
+  return Object.assign(app, { savedGoogle: () => google, savedBing: () => bing })
 }
 
 /** What an operator does with the `owner` project's connections, on engines that accept everything. */
@@ -295,9 +297,14 @@ describe('stored evidence after selecting a search property', () => {
         const busy = await move('away.test')
         expect(busy.statusCode, busy.body).toBe(409)
         expect(busy.json().error.code).toBe('OPERATION_IN_PROGRESS')
+        expect((await apply('/preview')('away.test')).json().error.code).toBe('OPERATION_IN_PROGRESS')
       }
       set({ status: RunStatuses.completed })
+      // A preview moves nothing, not even in the transaction it rolls back.
+      db.$client.exec("CREATE TEMP TRIGGER moved BEFORE DELETE ON gsc_daily_totals BEGIN SELECT RAISE(ABORT, 'the history moved'); END")
       expect((await apply('/preview')('away.test')).statusCode).toBe(200)
+      expect((await move('away.test')).statusCode).toBe(500)
+      db.$client.exec('DROP TRIGGER moved')
       expect(stored()).toEqual(everyone)
 
       expect((await move('away.test')).statusCode).toBe(200)
@@ -373,6 +380,53 @@ describe('stored evidence after selecting a search property', () => {
       else db.insert(bingQueryStats).values({ ...again, query: 'again', syncedAt: now }).run()
       await (await restart(byHand))[engine].inspect()
       expect(stored(), engine).toEqual([[expect.objectContaining(again)], [...back[1]!, expect.objectContaining({ url: oldSite })]])
+    }
+  })
+
+  it('moves the rows of a site the config file no longer names as soon as the project acts on its connection', async () => {
+    const { db } = context
+    const restart = async (site: string | null, connected?: boolean) => {
+      const next = host(db, true, site, undefined, connected)
+      onTestFinished(() => next.close())
+      await next.ready()
+      return {
+        ...operator(next), savedBing: next.savedBing,
+        moveTo: (canonicalDomain: string) => next.inject({ method: 'PATCH', url: '/api/v1/projects/owner', payload: { canonicalDomain } }),
+      }
+    }
+    for (const engine of ['google', 'bing'] as const) {
+      const table = engine === 'google' ? gscDailyTotals : bingQueryStats
+      const live = () => db.select().from(table).where(eq(table.projectId, 'owner')).all()
+      const archivedFor = () => db.$client.prepare("SELECT DISTINCT property_id FROM archived_connection_history WHERE project_id = 'owner' AND connection = ?").pluck().all(engine === 'google' ? 'gsc' : 'bing')
+      await (await restart(oldSite))[engine].inspect()
+      const old = live()
+      expect(old, engine).toHaveLength(1)
+
+      // The file names another site. Selecting that one again does not wait for the next sync, but for a running one.
+      const { savedBing, [engine]: edited } = await restart(newSite)
+      db.insert(runs).values({ id: engine, projectId: 'sibling', kind: engine === 'google' ? RunKinds['gsc-sync'] : RunKinds['bing-sync'], status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).run()
+      await expect(edited.select(newSite), engine).rejects.toThrow('expected 409')
+      expect(live(), engine).toEqual(old)
+      db.update(runs).set({ status: RunStatuses.completed }).where(eq(runs.id, engine)).run()
+      await edited.select(newSite)
+      expect([live(), archivedFor()], engine).toEqual([[], [oldSite]])
+      // A Bing refresh that waits for its turn is dropped when this date changes.
+      expect(savedBing()).toMatchObject({ siteUrl: newSite, updatedAt: now })
+      await edited.select(oldSite)
+      expect([live(), archivedFor()], engine).toEqual([old, []])
+
+      // The file keeps the connection without its site, or loses it before the project changes domain.
+      await (await restart(null, true))[engine].disconnect()
+      expect([live(), archivedFor()], engine).toEqual([[], [oldSite]])
+      // An older copy of the file is put back, and the site it names selected again.
+      await (await restart(oldSite))[engine].select(oldSite)
+      expect([live(), archivedFor()], engine).toEqual([old, []])
+      const lost = await restart(null)
+      expect((await lost.moveTo('away.test')).statusCode).toBe(200)
+      expect([live(), archivedFor()], engine).toEqual([[], [oldSite]])
+      expect((await lost.moveTo(domain)).statusCode).toBe(200)
+      await lost[engine].connect(oldSite)
+      expect([live(), archivedFor()], engine).toEqual([old, []])
     }
   })
 

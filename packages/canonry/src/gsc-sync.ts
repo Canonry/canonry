@@ -11,7 +11,7 @@ import {
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, inclusiveDayCount, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, inclusiveDayCount, isoDateDaysBeforeInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -187,15 +187,22 @@ export async function executeGscSync(
     const lagOffset = GSC_DATA_LAG_DAYS
     const endDate = formatIsoDateInTimeZone(new Date().toISOString(), GSC_REPORTING_TIME_ZONE)
     // Reach back at least to the last day collected. Days skipped while disconnected
-    // or failing would stay empty for good, and read as days without traffic. A quiet
-    // site has no rows for days it was asked about once Google had published them.
+    // or failing would stay empty for good, and read as days without traffic.
     const last = db.select().from(gscDataWatermarks).where(eq(gscDataWatermarks.projectId, projectId)).get()
+    // A quiet site has no rows for days the last sync asked about, though Google had
+    // published those up to `lagOffset` days before that sync ran.
+    const collectedBy = (sync: typeof gscDataWatermarks.$inferSelect) => {
+      const asked = sync.syncedThroughDate ?? sync.dataThroughDate
+      const published = isoDateDaysBeforeInTimeZone(sync.updatedAt, lagOffset, GSC_REPORTING_TIME_ZONE)
+      const quietThrough = asked < published ? asked : published
+      return quietThrough > sync.dataThroughDate ? quietThrough : sync.dataThroughDate
+    }
     // Without a watermark no sync has stored all three reports, so start over from the first stored
     // day. A site whose queries Google withholds has it in the daily totals only.
     const firstStoredDay = (table: typeof gscSearchData | typeof gscDailyTotals) =>
       db.select({ date: min(table.date) }).from(table).where(eq(table.projectId, projectId)).get()?.date ?? endDate
     const collectedThrough = last
-      ? [last.dataThroughDate, shiftIsoCalendarDate(last.syncedThroughDate ?? last.dataThroughDate, -lagOffset)].sort()[1]!
+      ? collectedBy(last)
       : [firstStoredDay(gscSearchData), firstStoredDay(gscDailyTotals)].sort()[0]!
     const daysSinceCollected = inclusiveDayCount(collectedThrough, endDate) ?? 0
     const requestedDays = opts.days && opts.days > 0 ? Math.trunc(opts.days) : DEFAULT_SYNC_DAYS
@@ -379,7 +386,8 @@ export async function executeGscSync(
         // the property that makes this usable as a frontier at all.
         //
         // `syncedThroughDate` records how far this sync ASKED, so the gap between the two
-        // is attributable rather than mysterious.
+        // is attributable rather than mysterious. A sync that stops halfway can move it back:
+        // `report.daily-data` counts days up to it as asked about by this very sync.
         const existing = tx.select().from(gscDataWatermarks)
           .where(eq(gscDataWatermarks.projectId, projectId)).get()
         const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
