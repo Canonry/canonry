@@ -58,6 +58,15 @@ export const cliRules = [
     '(outcome === "health.degraded") === (status !== "ok" && (previous === undefined || previous === "ok" || worsened || (added === null ? headlineChanged : added > 0)))',
     'outcome === null || outcome === "health.recovered" || outcome === "health.degraded"',
   ], { output: 'string | null' }),
+  rule('notifier', 'earlierProblem(failing, ownCause, superseded, scheduleOff, skipped)', [
+    // Failing under another code, or hidden under a failing cause: nobody fixed it and it is still a problem.
+    '(outcome === "open") === (failing || (superseded && !ownCause))',
+    '(outcome === "schedule-off") === (scheduleOff && !failing && !superseded && !ownCause)',
+    // Skipped for any other reason, so nothing graded it.
+    '(outcome === "unknown") === (skipped && !failing && !superseded && !scheduleOff)',
+    // Nothing sets one with its own cause aside, so its check standing aside means it is gone.
+    '(outcome === "cleared") === (!failing && (superseded || scheduleOff ? ownCause : !skipped))',
+  ]),
   rule('notifier', 'urgentDoctorEvent(added, cleared, open)', [
     '(outcome === "health.urgent") === (added > 0)',
     '(outcome === "health.urgent-resolved") === (added <= 0 && cleared > 0 && open === 0)',

@@ -85,6 +85,44 @@ export const checkResultSchema = z.object({
 })
 export type CheckResultDto = z.infer<typeof checkResultSchema>
 
+/**
+ * Findings whose cause and fix are their own, so nothing sets one aside:
+ * neither a failing check that names a symptom's cause, nor a schedule a
+ * person turned off. A health alert reads the same list: one of these that is
+ * no longer reported has cleared, even when its check now stands aside for
+ * something else it found.
+ */
+const OWN_CAUSE_CODES: ReadonlySet<string> = new Set([
+  // Only a backfill or a declared gap clears a recorded traffic gap.
+  'traffic.sync-lag.unrecovered-skip',
+  // A stored date nothing can read is a bad row, not old data.
+  'ga.data.unreadable-date',
+  'gsc.data.unreadable-date',
+])
+
+/** Whether a finding is on that list, or its check threw: that check is broken itself. */
+export function hasOwnCause(code: string): boolean {
+  return OWN_CAUSE_CODES.has(code) || code.endsWith(CHECK_RUNTIME_ERROR_SUFFIX)
+}
+
+/**
+ * `details.scheduleOff` on a skipped result: a person turned off the schedule
+ * that feeds what the check grades. `finding` is what the check would have
+ * reported. A health alert reads it to close what it had reported without
+ * calling it fixed, since the same finding returns with the schedule.
+ */
+export const checkScheduleOffSchema = z.object({
+  kind: z.string(),
+  finding: z.object({ status: checkStatusSchema, code: z.string() }).optional(),
+})
+export type CheckScheduleOff = z.infer<typeof checkScheduleOffSchema>
+
+/** A result's `details.scheduleOff`, or null for every result that is not set aside for a schedule. */
+export function readCheckScheduleOff(result: { status: string; details?: Record<string, unknown> }): CheckScheduleOff | null {
+  if (result.status !== CheckStatuses.skipped) return null
+  return checkScheduleOffSchema.safeParse(result.details?.scheduleOff).data ?? null
+}
+
 export const doctorReportSchema = z.object({
   scope: checkScopeSchema,
   project: z.string().nullable().describe('Project name when scope is "project", null otherwise.'),

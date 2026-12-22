@@ -92,16 +92,17 @@ export const HEALTH_FIXED_LINES: Readonly<Record<string, string>> = {
   'google.auth.refresh-unreachable': 'Google is reachable again.',
   'ga.auth.refresh-unreachable': 'Google is reachable again.',
   'gbp.auth.refresh-unreachable': 'Google is reachable again.',
-  'traffic.sync-lag.unrecovered-skip': 'The traffic gap is closed.',
+  // Moving to another source clears this too, with the gap still recorded on the one before.
+  'traffic.sync-lag.unrecovered-skip': 'The traffic gap is closed, or its source is no longer in use.',
   'traffic.source.all-errored-recently': 'Traffic syncs are working again.',
   'traffic.queue-backlog.remaining': 'The traffic backlog is cleared.',
   'traffic.worker-version.stale': 'The Cloudflare worker is up to date.',
-  // Pausing a broken schedule clears its finding too, so these do not say it runs.
+  // Turning a schedule off never lands here: the payload lists that in `scheduleOff`.
   'traffic.sync-schedule.missing': 'The traffic source has a sync schedule, or no longer needs one.',
   'traffic.sync-schedule.other-source': 'The traffic source has a sync schedule, or no longer needs one.',
-  'traffic.sync-schedule.invalid': 'The traffic sync schedule is repaired, turned off or no longer needed.',
+  'traffic.sync-schedule.invalid': 'The traffic sync schedule is repaired or no longer needed.',
   'data-refresh.schedule.missing': 'Data refresh has a schedule, or Search Console, GA4 and Bing no longer need one.',
-  'data-refresh.schedule.invalid': 'The data refresh schedule is repaired, turned off or no longer needed.',
+  'data-refresh.schedule.invalid': 'The data refresh schedule is repaired or no longer needed.',
   'gbp.auth.no-connection': 'Business Profile is connected.',
   'seo.data.refresh-failed': 'SEO refreshes complete again.',
   'seo.data.refresh-partial': 'SEO refreshes complete again.',

@@ -178,6 +178,28 @@ export const httpRules = [
     '(outcome === "disabled") === (stored && syncsThis && !enabled)',
     '(outcome === "invalid") === (stored && syncsThis && enabled && !runs)',
   ]),
+  route('doctor/checks/stored-schedules.ts', 'feedingSchedule(ownStored, ownOn, combinedStored)', [
+    // A job runs on its own schedule only while that is on. Turned off, it goes back to a stored combined refresh.
+    'ownStored && ownOn ? outcome === "own" : true',
+    'combinedStored && !(ownStored && ownOn) ? outcome === "combined" : true',
+    // With none to go back to, its own schedule being off is what turned the job off.
+    'ownStored && !ownOn && !combinedStored ? outcome === "own" : true',
+    '(outcome === "none") === (!ownStored && !combinedStored)',
+  ]),
+  route('doctor/checks/stored-schedules.ts', 'pausedFor(enabled, savedFor, source)', [
+    'enabled ? !outcome : true',
+    // Turned off for another source, then moved here: nobody chose it for this one.
+    'savedFor !== null && savedFor !== source ? !outcome : true',
+    // With no record of the save, nothing says it moved.
+    '!enabled && (savedFor === null || savedFor === source) ? outcome : true',
+  ]),
+  route('doctor/checks/stored-schedules.ts', 'standsAside(status, ownCause)', [
+    // A recorded traffic gap is reported whatever its schedule does.
+    'ownCause ? !outcome : true',
+    'status in ["ok", "skipped"] ? !outcome : true',
+    '!ownCause && status in ["warn", "fail"] ? outcome : true',
+    '!(status in ["ok", "warn", "fail", "skipped"]) ? !outcome : true',
+  ], { strings: ['CheckStatus'] }),
   route('answerability.ts', 'staleByAge(runs, enabled, ageDays, limitDays)', [
     // Only a schedule that runs stops the age from counting: one that is on but cannot run is reported, never trusted.
     '(outcome === "current") === (runs || limitDays === null || ageDays <= limitDays)',
