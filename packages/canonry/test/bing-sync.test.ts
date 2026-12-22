@@ -4,8 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq, sql } from 'drizzle-orm'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { BING_RECONNECT_ELSEWHERE, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   bingCrawlStats,
@@ -22,6 +22,7 @@ import {
   runs,
 } from '@canonry/canonry-db'
 import { BingApiError, __resetBingThrottleCooldownForTest } from '@canonry/canonry-integration-bing'
+import { bingCredentialFor } from '../src/bing-config.js'
 import { BING_KEYWORD_DEMAND_MAX_PER_SYNC, executeBingSync } from '../src/bing-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
@@ -46,16 +47,16 @@ function buildConfig(siteUrl: string | null = `https://${DOMAIN}/`): CanonryConf
   }
 }
 
-type Responder = (method: string, url: URL) => { status: number; body: string } | undefined
+type Responder = (method: string, url: URL, init: RequestInit) => { status: number; body: string } | undefined
 
 /** Serves each Bing method from its fixture; `override` replaces individual methods. */
 function mockBing(override: Responder = () => undefined): string[] {
   const calls: string[] = []
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input))
     const method = url.pathname.split('/').pop()!
     calls.push(method)
-    const custom = override(method, url)
+    const custom = override(method, url, init)
     if (custom) return new Response(custom.body, { status: custom.status })
     if (method === 'GetConnectedPages' || method === 'GetSiteRoles') {
       return new Response(fixture(`${method}.error.json`), { status: 400 })
@@ -354,6 +355,105 @@ describe('executeBingSync', () => {
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([
       ['feature.completed', expect.objectContaining({ operationKind: 'data-refresh', errorName: 'BingApiError', counts: { rows: 0, items: 7, attempts: 1, failures: 1, skipped: 6 }, diagnostics: { phase: 'provider-request', httpStatus: 429, retryCount: 4, retryAfterBucket: '1m_to_5m', remainingWork: 7 } }), { errorCode: 'RATE_LIMITED' }],
     ])
+  })
+
+  it('renews a sign-in once per run, fails at once with the cause when it ends, and works after the next sign-in', async () => {
+    const config = buildConfig()
+    Object.assign(config.bing!, { clientId: 'client-id', clientSecret: 'client-secret' })
+    delete config.bing!.connections![0]!.apiKey
+    db.insert(projects).values({
+      id: 'twin', name: 'twin', displayName: 'Twin', canonicalDomain: DOMAIN, country: 'US', language: 'en', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    }).run()
+    onTestFinished(() => { db.delete(projects).where(eq(projects.id, 'twin')).run() })
+    // Bing accepts only the last token it gave out, until the person takes the access back. `then` happens during a call to `at`.
+    const bing = { at: undefined as string | undefined, then: () => {}, ended: false, token: '' }
+    const takeBack = () => { bing.ended = true }
+    const calls = mockBing((method, url, init) => {
+      if (method === bing.at) bing.then()
+      if (method === 'token') {
+        if (bing.ended) return { status: 400, body: '{"error":"invalid_grant"}' }
+        bing.token = `${new URLSearchParams(String(init.body)).get('refresh_token')}-access`
+        return { status: 200, body: JSON.stringify({ access_token: bing.token, token_type: 'bearer', expires_in: 3599 }) }
+      }
+      const accepted = !bing.ended && !url.searchParams.has('apikey') && new Headers(init.headers).get('authorization') === `Bearer ${bing.token}`
+      return accepted ? undefined : { status: 400, body: '{"ErrorCode":18,"Message":"ERROR!!! InvalidToken"}' }
+    })
+    const save = vi.fn((change: (draft: CanonryConfig) => unknown) => change(config))
+    const lastOutcome = () => trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)
+    const failedFor = (reasonCode: string) => ['feature.completed', expect.objectContaining({ status: 'failed', reasonCode }), { errorCode: reasonCode }]
+    /** Signs in, and queues a run for when the access token has run out. */
+    const signIn = (grantId: string, at?: string, then = takeBack) => {
+      Object.assign(bing, { at, then, ended: false })
+      calls.length = 0
+      config.bing!.connections![0]!.oauth = {
+        grantId, accountKey: 'account', accessToken: 'old', refreshToken: `${grantId}-refresh`, tokenExpiresAt: '2026-01-01T01:00:00Z',
+      }
+      return { runId: queueRun(), before: structuredClone(config.bing!.connections![0]!) }
+    }
+    const sync = (runId: string) => executeBingSync(db, runId, projectId, {
+      config, getCredential: project => bingCredentialFor(db, config, project, save), sleep: instantSleep,
+    })
+
+    // One end in each part of a run that carries on after other failures, for each project that can have
+    // made the connection. Only that one may connect again, unless it is gone.
+    const again = 'Sign in again. From the CLI: `canonry bing connect harborline-coatings --sign-in`.'
+    for (const [index, { method, madeBy, repair }] of [
+      { method: 'GetPageStats', madeBy: projectId, repair: again },
+      { method: 'GetCrawlSettings', madeBy: 'deleted-project', repair: again },
+      { method: 'GetKeywordStats', madeBy: 'twin', repair: BING_RECONNECT_ELSEWHERE },
+    ].entries()) {
+      config.bing!.connections![0]!.createdByProjectId = madeBy
+      const { runId, before } = signIn(`grant-${index}`, method)
+      await expect(sync(runId)).rejects.toThrow('The Bing sign-in ended.')
+
+      expect(calls.filter(call => call === 'token')).toHaveLength(2)
+      expect(calls.slice(-2)).toEqual([method, 'token'])
+      expect(run(runId)).toMatchObject({ status: RunStatuses.failed, error: `The Bing sign-in ended. ${repair}` })
+      expect(lastOutcome()).toEqual(failedFor('INVALID_CREDENTIALS'))
+      // What the run read before that stays, and so do the site and the connection.
+      expect(new Set(db.select().from(bingTrafficDaily).all().map(row => row.syncRunId))).toEqual(new Set([runId]))
+      expect(config.bing!.connections).toEqual([
+        { ...before, oauth: { ...before.oauth, accessToken: `grant-${index}-refresh-access`, tokenExpiresAt: expect.any(String) } },
+      ])
+      expect(save).toHaveBeenCalledTimes(index + 1)
+    }
+
+    // Somebody connects an API key or disconnects meanwhile. Every later call would fail for that, so none goes out.
+    const connection = { ...config.bing!.connections![0]!, oauth: undefined }
+    for (const changed of [[{ ...connection, apiKey: 'newer-key' }], []]) {
+      config.bing!.connections = [{ ...connection }]
+      const { runId } = signIn('grant-3', 'GetPageStats', () => { config.bing!.connections = changed })
+      await expect(sync(runId)).rejects.toThrow('The Bing connection changed while Canonry was using it.')
+      expect(calls.at(-1)).toBe('GetPageStats')
+      expect(run(runId)).toMatchObject({ status: RunStatuses.failed, error: 'The Bing connection changed while Canonry was using it. Try again.' })
+      expect(lastOutcome()).toEqual(failedFor('OPERATION_IN_PROGRESS'))
+      expect(config.bing!.connections).toBe(changed)
+    }
+    config.bing!.connections = [{ ...connection }]
+
+    // Tokens that cannot be saved are not used: the next start would not have them.
+    const unsaved = signIn('grant-4')
+    save.mockImplementation(() => { throw new Error('EROFS: read-only file system') })
+    await expect(sync(unsaved.runId)).rejects.toThrow('Canonry could not save the renewed Bing sign-in.')
+    expect(run(unsaved.runId)).toMatchObject({ status: RunStatuses.failed, error: expect.stringContaining('Make sure that the server can write its config.yaml') })
+    expect(lastOutcome()).toEqual(failedFor('INTERNAL'))
+    expect(calls).toEqual(['token'])
+    expect(config.bing!.connections).toEqual([unsaved.before])
+    save.mockReset()
+
+    // A record that lost a part of its sign-in, by hand say, is no connection.
+    for (const part of ['grantId', 'accountKey', 'refreshToken'] as const) {
+      const { runId } = signIn('grant-5')
+      config.bing!.connections![0]!.oauth![part] = ''
+      await expect(sync(runId)).rejects.toThrow('No Bing connection found for this project.')
+      expect(calls).toEqual([])
+    }
+
+    const { runId } = signIn('grant-6')
+    await expect(sync(runId)).resolves.toBe(true)
+    expect(run(runId)).toMatchObject({ status: RunStatuses.completed, error: null })
+    expect(calls.filter(call => call === 'token')).toHaveLength(1)
+    expect(save).toHaveBeenCalledOnce()
   })
 
   it('refreshes keyword demand only for queries not read in the last week', async () => {

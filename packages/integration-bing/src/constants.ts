@@ -1,5 +1,15 @@
 export const BING_WMT_API_BASE = 'https://ssl.bing.com/webmaster/api.svc/json'
 
+// Signing in to Bing (OAuth 2.0): https://learn.microsoft.com/en-us/bingwebmaster/oauth2
+export const BING_OAUTH_AUTHORIZE_URL = 'https://www.bing.com/webmasters/oauth/authorize'
+// Renewals use this address too. The one in Microsoft's renewal sample
+// (`/webmasters/token`) refuses a server's request, which has no Origin or
+// Referer header.
+export const BING_OAUTH_TOKEN_URL = 'https://www.bing.com/webmasters/oauth/token'
+// Read and write, which URL and sitemap submission need. Bing accepts only the
+// lower-case name, although its documentation capitalizes it.
+export const BING_OAUTH_SCOPE = 'webmaster.manage'
+
 // URL submission limits
 export const BING_SUBMIT_URL_BATCH_LIMIT = 500
 export const BING_SUBMIT_URL_DAILY_LIMIT = 10000

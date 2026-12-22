@@ -36,7 +36,7 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.203.0',
+    version: '7.204.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Doctor checks every connected source and schedule',
       text: 'Doctor now also warns when Business Profile, ChatGPT Ads, Google Ads, Tag Manager or web analytics is connected with nothing scheduled to refresh it, and when a calendar schedule can never run.',

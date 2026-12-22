@@ -18,7 +18,7 @@ import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
 import { WEB_ANALYTICS_WINDOWS, webAnalyticsAiReferralsResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { aiReferralEngineSchema, parseTrafficPagesPathClasses, TRAFFIC_PAGES_MAX_LIMIT, TRAFFIC_PAGES_PATH_CLASS_HINT, trafficPagesSortSchema } from '@canonry/canonry-contracts'
 import { RunStatuses, type RunDetailDto, type RunDto, type RunStatus } from '@canonry/canonry-contracts'
-import { bingConnectResponseDtoSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
+import { bingConnectResponseDtoSchema, bingOAuthStartResponseSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
 import { indexNowKeySetRequestSchema, indexNowStatusDtoSchema, indexNowSubmissionsResponseDtoSchema, indexNowSubmitRequestSchema, indexNowSubmitResponseDtoSchema } from '@canonry/canonry-contracts'
 import {
   gbpReviewReplyLookupSchema,
@@ -3571,6 +3571,15 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.bingConnect(input.project, { useSavedKey: true }),
   }),
   defineTool({
+    name: 'canonry_bing_sign_in',
+    title: 'Sign in to Bing Webmaster Tools',
+    description: 'Start a sign-in to Bing for the project instead of using an API key. Give authUrl to the operator to open and approve in a browser. After that, read the selected site with canonry_bing_status. An administrator can select another one with canonry_bing_sites and canonry_bing_set_site. If this instance has no Bing OAuth client yet, the refusal says how the operator saves one.',
+    access: 'write', tier: 'bing', inputSchema: projectInputSchema.strict(), outputSchema: bingOAuthStartResponseSchema,
+    annotations: writeAnnotations({ idempotentHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/bing/oauth/connect'],
+    handler: (client, input) => client.bingSignIn(input.project),
+  }),
+  defineTool({
     requiredScope: WILDCARD_SCOPE, requiresInstance: true,
     name: 'canonry_bing_sites',
     title: 'List sites in the connected Bing account',
@@ -3759,7 +3768,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_bing_site',
     title: 'Get Bing site settings',
-    description: 'Get the stored Bing site settings (no call to Bing): URL and content submission quotas LEFT today and this month, crawl settings, crawl issues, blocked URLs, page preview blocks, sitelink blocks, URL parameters, geo-targeting, Fetch as Bingbot history, connected pages and user roles. status is unauthorized for owner-only settings this key cannot read. A blocked URL or preview block keeps a page out of Bing and Copilot answers.',
+    description: 'Get the stored Bing site settings (no call to Bing): URL and content submission quotas LEFT today and this month, crawl settings, crawl issues, blocked URLs, page preview blocks, sitelink blocks, URL parameters, geo-targeting, Fetch as Bingbot history, connected pages and user roles. status is unauthorized for owner-only settings this account cannot read. A blocked URL or preview block keeps a page out of Bing and Copilot answers.',
     access: 'read',
     tier: 'bing',
     inputSchema: bingSiteInputSchema,

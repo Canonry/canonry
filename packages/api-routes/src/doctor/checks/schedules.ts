@@ -1,9 +1,10 @@
 import { asc, eq, sql } from 'drizzle-orm'
 import { CheckCategories, CheckScopes, CheckStatuses, isScheduleEnabled, SchedulableRunKinds, shellQuote } from '@canonry/canonry-contracts'
 import { allSchedules as schedules } from '@canonry/canonry-db'
-import { calendarRecurrence, isValidTimezone, schedulerRefusal } from '../../schedule-utils.js'
+import { calendarRecurrence, schedulerRefusal } from '../../schedule-utils.js'
 import type { CheckDefinition, DoctorContext, ProjectInfo } from '../types.js'
-import { calendarLabel, gradesDataRefreshSchedule, gradesTrafficSyncSchedule, keptCron, listed, unknownZoneFlag, type StoredTiming } from './sync-schedules.js'
+import { canPause, keptCron, listed, unknownZoneFlag, type StoredTiming } from './stored-schedules.js'
+import { calendarLabel, gradesDataRefreshSchedule, gradesTrafficSyncSchedule } from './sync-schedules.js'
 
 /**
  * The check that grades the project's schedule of this kind instead, if one
@@ -26,16 +27,6 @@ function gradedElsewhere(ctx: DoctorContext, project: ProjectInfo, kind: string)
 const UNNEEDED: Partial<Record<string, string>> = {
   [SchedulableRunKinds['traffic-sync']]: 'No traffic source needs it',
   [SchedulableRunKinds['data-refresh']]: 'No connected source needs it',
-}
-
-/**
- * Whether `schedule disable` can pause a row the scheduler cannot run. It
- * resends the stored timing, and the route takes a cron it cannot read but no
- * empty one, no unknown zone and no calendar it cannot read.
- */
-function canPause(row: StoredTiming): boolean {
-  if (!isValidTimezone(row.timezone)) return false
-  return row.recurrence ? calendarRecurrence(row.recurrence) !== null : row.cronExpr !== ''
 }
 
 /**

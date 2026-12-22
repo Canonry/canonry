@@ -22,7 +22,7 @@ const { version: PKG_VERSION } = _require("../package.json") as {
 };
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions } from "@canonry/canonry-api-routes";
+import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions, type BingProject } from "@canonry/canonry-api-routes";
 import {
   apiKeys,
   auditLog,
@@ -92,6 +92,7 @@ import {
   OperationAccesses,
   type AdsCampaignBiddingType,
   type AdsAdGroupBillingEventType,
+  type BingSettingsUpdateRequest,
   type ProviderAdapter,
   type ProviderSummaryEntryDto,
   type AgentPluginState,
@@ -114,6 +115,7 @@ import {
   PROVIDER_SETUP_STEPS,
 } from "@canonry/canonry-contracts";
 import type {
+  BingConnectionConfigEntry,
   CanonryConfig,
   CloudRunConnectionConfigEntry,
   CloudflareTrafficConnectionConfigEntry,
@@ -124,6 +126,7 @@ import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbe
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
 import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
 import { getPlacesConfig } from "./places-config.js";
+import { BING_LOCAL_HOST, bingCredentialFor, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
 import {
   getGoogleAuthConfig,
   getGoogleConnection,
@@ -883,7 +886,7 @@ function buildAllowedHosts(
   bindHost: string | undefined,
   ...configuredUrls: (string | undefined)[]
 ): Set<string> {
-  const allowed = new Set<string>(["localhost", "127.0.0.1", "::1"]);
+  const allowed = new Set<string>(["localhost", BING_LOCAL_HOST, "127.0.0.1", "::1"]);
   if (bindHost) {
     const normalized = bindHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
     if (normalized && !isLoopbackBindHost(normalized)) {
@@ -2271,14 +2274,20 @@ export async function createServer(opts: {
       opts.config.google?.clientId && opts.config.google?.clientSecret,
     ),
   };
+  // Read from the config each time, because a save or a sign-in changes it.
   const bingSettingsSummary = {
-    // Treat Bing as configured if there is at least one connection with an API key,
+    // Treat Bing as configured if there is at least one usable connection,
     // OR if a global bing.apiKey is set. The CLI stores keys per-connection
     // (bing.connections[].apiKey), so checking only bing.apiKey missed existing connections.
-    configured: Boolean(
-      opts.config.bing?.apiKey ||
-      opts.config.bing?.connections?.some((c) => c.apiKey),
-    ),
+    get configured() {
+      return Boolean(
+        opts.config.bing?.apiKey ||
+        opts.config.bing?.connections?.some((c) => c.apiKey || c.oauth),
+      );
+    },
+    get oauth() {
+      return { configured: getBingOAuthClient(opts.config) !== undefined, redirectUri: bingReturnAddress ?? null };
+    },
   };
 
   // Save one section of connections, the file first. If the write fails, the
@@ -2309,17 +2318,9 @@ export async function createServer(opts: {
   // Bing connection store — stores connections in ~/.canonry/config.yaml
   const bingConnectionStore = {
     getSavedApiKey: () => opts.config.bing?.apiKey,
-    getConnection: (domain: string) => {
-      return opts.config.bing?.connections?.find((c) => c.domain === domain);
-    },
-    upsertConnection: (connection: {
-      domain: string;
-      apiKey: string;
-      siteUrl?: string | null;
-      createdByProjectId?: string | null;
-      createdAt: string;
-      updatedAt: string;
-    }) => saveConnections("bing", (draft) => {
+    getConnection: (domain: string) => getBingConnection(opts.config, domain),
+    getCredential: (project: BingProject) => bingCredentialFor(opts.db, opts.config, project, change => saveConnections("bing", change)),
+    upsertConnection: (connection: BingConnectionConfigEntry) => saveConnections("bing", (draft) => {
       if (!draft.bing) draft.bing = {};
       if (!draft.bing.connections) draft.bing.connections = [];
       const idx = draft.bing.connections.findIndex(
@@ -2338,15 +2339,9 @@ export async function createServer(opts: {
     }),
     updateConnection: (
       domain: string,
-      patch: Partial<{
-        apiKey: string;
-        siteUrl: string | null;
-        updatedAt: string;
-      }>,
+      patch: Partial<Omit<BingConnectionConfigEntry, "domain">>,
     ) => saveConnections("bing", (draft) => {
-      const conn = draft.bing?.connections?.find(
-        (c) => c.domain === domain,
-      );
+      const conn = getBingConnection(draft, domain);
       if (!conn) return undefined;
       Object.assign(conn, patch);
       return conn;
@@ -2601,6 +2596,7 @@ export async function createServer(opts: {
   })
 
   const googlePublicUrl = resolveGooglePublicUrl(opts.config, basePath);
+  const bingReturnAddress = bingRedirectUri(googlePublicUrl);
   // The OAuth issuer is an ORIGIN, never a base path: RFC 9728 inserts the
   // well-known segment between host and path, so the document lives at the
   // root of the host regardless of where the resource itself is mounted.
@@ -3879,18 +3875,20 @@ export async function createServer(opts: {
     googleSettingsSummary,
     bingSettingsSummary,
     bingConnectionStore,
+    bingSignIn: { client: () => getBingOAuthClient(opts.config), redirectUri: bingReturnAddress },
     indexNowKeyStore,
     onBingInspectSitemapRequested: (
       runId: string,
       projectId: string,
       inspectOpts?: { sitemapUrl?: string },
     ) => {
-      // One Bing job per API key at a time, syncs first: see bing-job-lane.ts.
+      // One Bing job per Bing account at a time, as far as Canonry can tell the accounts apart, syncs first: see bing-job-lane.ts.
       refreshQueue.track(runBingJob(opts.db, opts.config, projectId, "inspect", async () => {
         if (!refreshQueue.canStart(runId)) return false;
         return executeBingInspectSitemap(opts.db, runId, projectId, {
           ...inspectOpts,
           config: opts.config,
+          getCredential: bingConnectionStore.getCredential,
         });
       })
         .then((claimed) => {
@@ -3927,7 +3925,7 @@ export async function createServer(opts: {
     onBingSyncRequested: (runId: string, projectId: string) => {
       refreshQueue.track(runBingJob(opts.db, opts.config, projectId, "sync", async () => {
         if (!refreshQueue.canStart(runId)) return false;
-        return executeBingSync(opts.db, runId, projectId, { config: opts.config });
+        return executeBingSync(opts.db, runId, projectId, { config: opts.config, getCredential: bingConnectionStore.getCredential });
       }).catch((err: unknown) => {
         app.log.error({ runId, err }, "Bing sync failed");
       }));
@@ -4049,15 +4047,12 @@ export async function createServer(opts: {
         return null;
       }
     },
-    onBingSettingsUpdate: (apiKey: string) => {
+    onBingSettingsUpdate: (update: BingSettingsUpdateRequest) => {
       try {
-        if (!opts.config.bing) opts.config.bing = {};
-        opts.config.bing.apiKey = apiKey;
-        persistConfigPatch(opts.config);
-        bingSettingsSummary.configured = true;
+        saveConnections("bing", draft => Object.assign(draft.bing ??= {}, update));
         return { ...bingSettingsSummary };
       } catch (err) {
-        app.log.error({ err }, "Failed to save Bing API key config");
+        app.log.error({ err }, "Failed to save the Bing settings");
         return null;
       }
     },

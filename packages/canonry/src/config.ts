@@ -11,6 +11,7 @@ import type { AgentReasoningLevel, SentimentInstallConfigInput } from '@canonry/
 import { isChatGptTokenKey, AGENT_PROVIDER_IDS, ProviderNames, isRetiredAgentProviderId } from '@canonry/canonry-contracts'
 import { seoInstallConfigSchema, type SeoInstallConfig } from '@canonry/canonry-config'
 import type { AgentProviderId, EmbedConfigEntry, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, WebflowConnectionRecord } from '@canonry/canonry-contracts'
+import type { BingGrant } from '@canonry/canonry-integration-bing'
 import { isAgentModelAccepted } from './agent/providers.js'
 import { CliError } from './cli-error.js'
 import { normalizeProviderBatchSettings } from './provider-batch-config.js'
@@ -76,9 +77,11 @@ export interface GoogleConfigEntry {
   connections?: GoogleConnectionConfigEntry[]
 }
 
+/** Connected with an API key or with a sign-in, never both: each replaces the other. */
 export interface BingConnectionConfigEntry {
   domain: string
-  apiKey: string
+  apiKey?: string
+  oauth?: BingGrant
   siteUrl?: string | null
   /**
    * Project ID that first established this connection. Mirrors the
@@ -90,7 +93,11 @@ export interface BingConnectionConfigEntry {
 }
 
 export interface BingConfigEntry {
+  /** The key saved in Settings for `useSavedKey` connects. */
   apiKey?: string
+  /** The OAuth client registered in Bing Webmaster Tools, which people sign in through. */
+  clientId?: string
+  clientSecret?: string
   connections?: BingConnectionConfigEntry[]
 }
 

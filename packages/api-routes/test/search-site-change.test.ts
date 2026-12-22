@@ -19,7 +19,7 @@ const newSite = 'https://example.com/new/'
 const sitemap = 'https://example.com/custom-map.xml'
 
 /** A server whose config names `site` for both connections, or holds neither. */
-function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, site: string | null = oldSite) {
+function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, site: string | null = oldSite, bingToken?: () => Promise<string>) {
   const app = Fastify()
   let google: GoogleConnectionRecord | undefined = site ? {
     domain, connectionType: 'gsc', propertyId: site, sitemapUrl: sitemap, accessToken: 'test', refreshToken: 'test',
@@ -41,6 +41,7 @@ function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, site: 
     },
     bingConnectionStore: {
       getConnection: host => host === domain ? bing : undefined,
+      getCredential: bingToken && (() => ({ accountKey: 'account', accessToken: bingToken, ended: () => new Error('ended') })),
       upsertConnection: record => bing = record,
       updateConnection: (_domain, patch) => bing && Object.assign(bing, patch),
       deleteConnection: () => {
@@ -83,9 +84,9 @@ function operator(app: ReturnType<typeof host>) {
   }
 }
 
-function fixture(skipAuth = true) {
+function fixture(skipAuth = true, bingToken?: () => Promise<string>) {
   const db = createTestDatabase()
-  const app = host(db, skipAuth)
+  const app = host(db, skipAuth, oldSite, bingToken)
   for (const id of ['owner', 'sibling', 'unrelated']) {
     db.insert(projects).values({ id, name: id, displayName: id, canonicalDomain: id === 'unrelated' ? 'elsewhere.test' : domain, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
     db.insert(gscDailyTotals).values({ id, projectId: id, date, clicks: 7, impressions: 9, position: '2', createdAt: now }).run()
@@ -414,16 +415,22 @@ describe('stored evidence after selecting a search property', () => {
     }
   })
 
-  it('stores no Bing URL check that was cancelled before Bing answered', async () => {
-    const { app, db } = context
+  it.each(['read the URL', 'renewed the sign-in'])('stores no Bing URL check that was cancelled before Bing %s', async waitsFor => {
+    let meanwhile = async () => {}
+    const renews = waitsFor === 'renewed the sign-in'
+    const { app, db } = renews ? fixture(true, async () => { await meanwhile(); return 'renewed' }) : context
+    if (renews) onTestFinished(async () => { await app.close(); db.$client.close() })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      if (!renews) await meanwhile()
+      return Response.json({ d: { HttpStatus: 200 } })
+    })
     for (const cancelled of [true, false]) {
-      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+      meanwhile = async () => {
         const { id } = db.select().from(runs).where(eq(runs.status, RunStatuses.running)).get()!
         if (cancelled) expect((await app.inject({ method: 'POST', url: `/api/v1/runs/${id}/cancel` })).statusCode).toBe(200)
         const change = await app.inject({ method: 'POST', url: '/api/v1/projects/owner/bing/set-site', payload: { siteUrl: newSite } })
         expect(change.statusCode, change.body).toBe(cancelled ? 200 : 409)
-        return Response.json({ d: { HttpStatus: 200 } })
-      })
+      }
       const late = await app.inject({ method: 'POST', url: '/api/v1/projects/owner/bing/inspect-url', payload: { url: oldSite } })
       expect(late.statusCode, late.body).toBe(cancelled ? 409 : 200)
       if (cancelled) expect(late.json().error.code).toBe('RUN_CANCELLED')

@@ -1,8 +1,17 @@
 # Bing Webmaster Tools Setup
 
-Canonry connects to Bing Webmaster Tools (WMT) with an API key. It pulls URL coverage, indexing status, search performance, crawl stats, sitemaps, site settings and keyword search volume, and it submits pages for indexing.
+Canonry connects to Bing Webmaster Tools (WMT) with an API key or with a sign-in. It pulls URL coverage, indexing status, search performance, crawl stats, sitemaps, site settings and keyword search volume, and it submits pages for indexing.
 
-You can connect a project through MCP using the account key saved in Canonry Settings. The CLI also accepts a key directly.
+You can connect a project through MCP using the account key saved in Canonry Settings. The CLI also accepts a key directly. Both can also start a [sign-in](#sign-in-instead-of-an-api-key).
+
+| | API key | Sign-in |
+|---|---|---|
+| Setup | You copy one key. | You register one OAuth client for the instance. |
+| Connection | You save the key in Canonry. | A person approves the access in the browser. Nobody copies a key. |
+| Where you connect | Dashboard, CLI, MCP | CLI, MCP |
+| Use it for | One person | Teams and hosted instances |
+
+If one person uses Canonry, use the API key. It is quicker.
 
 ---
 
@@ -10,7 +19,7 @@ You can connect a project through MCP using the account key saved in Canonry Set
 
 - A [Bing Webmaster Tools](https://www.bing.com/webmasters/) account
 - Your site verified in Bing WMT
-- An API key from your Bing WMT account
+- An API key from your Bing WMT account, or an OAuth client for the [sign-in](#sign-in-instead-of-an-api-key)
 
 ---
 
@@ -61,7 +70,7 @@ The card shows "Ready" when the key is saved.
 canonry bing connect <project> --api-key <YOUR_API_KEY>
 ```
 
-An install administrator can pass `--use-saved-key` to use the key from Settings.
+An install administrator can save the key for the instance with `canonry settings bing --api-key <YOUR_API_KEY>`. Then pass `--use-saved-key` to use it.
 
 ---
 
@@ -96,6 +105,80 @@ canonry bing set-site <project> https://example.com/
 ```
 
 > The site URL must exactly match what's verified in Bing WMT (including trailing slash if present).
+
+---
+
+## Sign In Instead of an API Key
+
+With a sign-in, a person approves the access to Bing in the browser. Canonry then renews the access itself, until that person revokes it. Bing accepts a Microsoft, Google or Facebook account.
+
+Do steps 1 to 3 one time for each Canonry instance. Do step 4 for each project.
+
+### 1. Find the Redirect URI
+
+After the sign-in, Bing sends the browser to the Redirect URI of your instance. To see it, run this command:
+
+```bash
+canonry settings
+```
+
+The `Bing Webmaster Tools` part of the output shows it:
+
+- On your own computer, it is `http://canonry.localhost:4100/api/v1/bing/callback`. Bing refuses an address with `localhost` or `127.0.0.1`. Browsers open `canonry.localhost` on your own computer too.
+- On a server, it starts with the `publicUrl` from `config.yaml`, for example `https://canonry.example.com/api/v1/bing/callback`.
+
+If the Redirect URI is `unknown`, set `publicUrl` in `config.yaml` to the address that people open Canonry at. Then restart Canonry.
+
+### 2. Register an OAuth client in Bing
+
+1. Go to [Bing Webmaster Tools](https://www.bing.com/webmasters/) and sign in.
+2. Click the **gear icon** (Settings). Then select **API Access**.
+3. If Bing shows its terms, read and accept them.
+4. Select **OAuth Client**.
+5. Enter a name and the Redirect URI from step 1.
+6. Copy the client ID and the client secret.
+
+The two addresses must be exactly the same. One OAuth client has one Redirect URI. If you have two Canonry instances, register two clients.
+
+### 3. Save the client in Canonry
+
+An install administrator runs this command:
+
+```bash
+canonry settings bing --client-id <CLIENT_ID> --client-secret <CLIENT_SECRET>
+```
+
+You do not have to restart Canonry. Canonry keeps the client in `config.yaml` and never shows the secret.
+
+### 4. Sign in
+
+1. Get the address of the sign-in:
+   - **CLI:** run `canonry bing connect <project> --sign-in`.
+   - **MCP:** call `canonry_bing_sign_in` with the project name.
+2. Open the address in your browser. It is valid for 15 minutes.
+3. Sign in with an account that has the site. Then approve the access.
+4. Read the page that opens. It shows the site that Canonry reads.
+
+If the project already uses a site that this account does not have, the page tells you. The old connection then stays. Sign in with the account that has the site, or disconnect first to start over.
+
+Bing asks you to let Canonry view and manage your sites. Canonry needs both, because it also submits URLs and sitemaps.
+
+Canonry selects the site in this order:
+
+1. The site that the project already uses.
+2. The verified site with the exact address of the project.
+3. The only verified site on the host of the project. This applies only when an administrator started the sign-in.
+
+If the page says that no site is selected, select one:
+
+```bash
+canonry bing sites <project>
+canonry bing set-site <project> https://example.com/
+```
+
+A sign-in replaces the API key of the connection. An API key replaces the sign-in. The saved data and the selected site stay.
+
+Projects with the same domain share one connection, and an administrator must connect them. The connection belongs to the project that connected it. Only that project can sign in again. If that project was deleted or has another domain now, an administrator can connect from any project with the domain.
 
 ---
 
@@ -157,11 +240,13 @@ An enabled dedicated schedule takes that job out of the combined refresh, even w
 
 Bing only keeps about six months of history. Canonry keeps every day and week it has read, so history builds up beyond Bing's window from the first sync.
 
-The sync starts at most one request every two seconds per Bing API key, on the same clock as the URL inspection sweep. If Bing still throttles after the client's retries, work stops until the account cooldown expires (at least ten minutes, or longer when Bing requests it). Saved data stays visible. A run with successful sections and failures is `partial`; one whose attempted sections all fail is `failed`. Local logs distinguish the section that failed from sections deferred by the cooldown and record retry timing. Connected pages and user roles need the site owner's key. With a delegated key, they are stored as `unauthorized`, which does not count as a failure.
+The sync starts at most one request every two seconds per Bing account, on the same clock as the URL inspection sweep. If Bing still throttles after the client's retries, work stops until the account cooldown expires (at least ten minutes, or longer when Bing requests it). Saved data stays visible. A run with successful sections and failures is `partial`; one whose attempted sections all fail is `failed`. Local logs distinguish the section that failed from sections deferred by the cooldown and record retry timing. Connected pages and user roles need the site owner's account. With another account, they are stored as `unauthorized`, which does not count as a failure.
 
-Bing jobs on one API key run one at a time, in a queue shared by every project on that key: a waiting data sync starts before a waiting coverage sweep, and a job that finds the key in a throttle cooldown waits it out (up to eleven minutes) before it starts. The run stays `queued` while it waits.
+Bing jobs on one Bing account run one at a time, in a queue shared by every project on that account: a waiting data sync starts before a waiting coverage sweep, and a job that finds the account in a throttle cooldown waits it out (up to eleven minutes) before it starts. The run stays `queued` while it waits.
 
-Coverage sweeps check at most 20 pages per run: never-measured URLs first, then the oldest saved inspections. The rest of the sitemap rotates in on later runs, so a 200-page sitemap is fully re-checked about every ten days of daily runs. Bing answers ten page checks per clock minute for the whole account, so clients that share one key share those ten. Microsoft does not document this limit; it was measured from August 2026 on. A sweep starts at most nine a minute, so a full batch takes a little over two minutes, and a check Bing still refuses is retried when the next minute starts. A run that checks its whole batch is `completed`. A sweep cut short (a page that failed, or an account throttle that stopped it) is `partial`, with the number of its batch's pages left unchecked. Sweeps still stop immediately after the client exhausts an account throttle. Successful measurements are kept even when later pages fail. A sweep that measures nothing leaves the previous coverage snapshot unchanged.
+Canonry knows the account of a sign-in from the sites that Bing lists for it. If the account has no site, that sign-in counts as an account of its own.
+
+Coverage sweeps check at most 20 pages per run: never-measured URLs first, then the oldest saved inspections. The rest of the sitemap rotates in on later runs, so a 200-page sitemap is fully re-checked about every ten days of daily runs. Bing answers ten page checks per clock minute for the whole account, so all clients that use the account share those ten. Microsoft does not document this limit; it was measured from August 2026 on. A sweep starts at most nine a minute, so a full batch takes a little over two minutes, and a check Bing still refuses is retried when the next minute starts. A run that checks its whole batch is `completed`. A sweep cut short (a page that failed, or an account throttle that stopped it) is `partial`, with the number of its batch's pages left unchecked. Sweeps still stop immediately after the client exhausts an account throttle. Successful measurements are kept even when later pages fail. A sweep that measures nothing leaves the previous coverage snapshot unchanged.
 
 Outcome telemetry distinguishes a Webmaster `data-refresh`, sitemap `url-coverage`, and individual `url-inspection`. Coverage counts report `urls` successfully measured, `attempts` (URL inspections, excluding their client retries), `failures` among those attempts, and `skipped` pages not attempted (left for later runs by the 20-page batch, or by an early stop). `diagnostics.remainingWork` includes both failed and unattempted URLs. For a data refresh these same work counts refer to its seven sections, and `remainingWork` is the number of sections still incomplete. Older releases reported coverage `skipped` for the cap alone, so do not infer their remaining workload from that field. Exact URLs, queries and error details stay in local logs; telemetry carries only counts, status, retry buckets and an anonymous operation ID.
 
@@ -256,6 +341,34 @@ canonry bing disconnect <project>
 canonry bing connect <project> --api-key <NEW_KEY>
 ```
 
+### The browser cannot open `canonry.localhost`
+
+Safari before macOS 26 cannot open this address after the sign-in. In the address bar, change `canonry.localhost` to `localhost`. Do not change the other parts of the address. Then load the page. The code from Bing is valid for 5 minutes.
+
+You can also start again and open the address in Chrome, Edge or Firefox.
+
+### Bing refuses the Redirect URI
+
+The address in Bing is not exactly the same as the Redirect URI of your instance. `canonry settings` shows the correct address. Compare the scheme, the host, the port and the path. If they are different, register an OAuth client with the correct address. Then save its client ID and client secret.
+
+### `The Bing sign-in ended`
+
+The person revoked the access, or the OAuth client of the instance changed. Canonry keeps the saved data and the selected site. Sign in again:
+
+```bash
+canonry bing connect <project> --sign-in
+```
+
+If the message tells you to reconnect from the project that made the connection, run this command for that project. It has the same domain.
+
+### `Bing refused this instance's OAuth client`
+
+The client ID or the client secret is not correct. Compare them with Bing WMT → Settings → API Access. Then save them again:
+
+```bash
+canonry settings bing --client-id <CLIENT_ID> --client-secret <CLIENT_SECRET>
+```
+
 ### `No site URL configured`
 
 After connecting, you must select which site to use.
@@ -270,7 +383,7 @@ canonry bing set-site <project> <url>  # set the active site
 
 ### `Site not found` or empty sites list
 
-Your site may not be verified in Bing WMT, or the API key belongs to a different account. Check at [Bing Webmaster Tools](https://www.bing.com/webmasters/).
+Your site may not be verified in Bing WMT, or the API key or the sign-in belongs to a different account. Check at [Bing Webmaster Tools](https://www.bing.com/webmasters/).
 
 ### Coverage shows mostly "Unknown"
 

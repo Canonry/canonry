@@ -93,6 +93,7 @@ import {
   GOOGLE_OAUTH_STATE_MAX_AGE_MS,
   verifySignedGoogleOAuthState,
 } from './google-oauth-state.js'
+import { sameOpaqueNonce } from './oauth-flow.js'
 import { parseCookieHeader } from './user-session.js'
 
 /** A stable, project-local key for injected secret and provider adapters. */
@@ -404,14 +405,6 @@ class PendingGoogleMarketingOAuthFlows {
   private generationKey(projectId: string, provider: GoogleMarketingProvider): string {
     return `${projectId}\u0000${provider}`
   }
-}
-
-function sameOpaqueNonce(actual: string | undefined, expected: string): boolean {
-  if (!actual || !/^[\w-]{43}$/.test(actual)) return false
-  const actualBuffer = Buffer.from(actual)
-  const expectedBuffer = Buffer.from(expected)
-  return actualBuffer.length === expectedBuffer.length
-    && crypto.timingSafeEqual(actualBuffer, expectedBuffer)
 }
 
 function oauthBindingCookieName(nonce: string): string {

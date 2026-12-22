@@ -144,13 +144,23 @@ describe('Bing job lane', () => {
       expect(work).not.toHaveBeenCalled()
     })
 
-    it('queues two projects on one Bing key, and runs a project without a connection at once', async () => {
+    it.each([
+      { shared: 'key', connect: (domain: string) => connection(domain, 'shared-key') },
+      {
+        // Two sign-ins to one account have tokens of their own.
+        shared: 'account',
+        connect: (domain: string) => ({
+          ...connection(domain, ''),
+          oauth: { grantId: domain, accountKey: 'shared-account', accessToken: `access-${domain}`, refreshToken: `refresh-${domain}`, tokenExpiresAt: '2026-01-01T01:00:00Z' },
+        }),
+      },
+    ])('queues two projects on one Bing $shared, and runs a project without a connection at once', async ({ connect }) => {
       const alpha = project('alpha.example')
       const beta = project('beta.example')
       const loose = project('loose.example')
       const config = {
         apiUrl: 'http://localhost:4100', database: '/tmp/test.db', apiKey: 'cnry_test',
-        bing: { connections: [connection('alpha.example', 'shared-key'), connection('beta.example', 'shared-key')] },
+        bing: { connections: [connect('alpha.example'), connect('beta.example')] },
       } as CanonryConfig
       const started: string[] = []
       const alphaJob = heldJob('alpha', started)
@@ -163,7 +173,7 @@ describe('Bing job lane', () => {
         runBingJob(db, config, loose, 'sync', looseJob.work),
       ]
       await settle()
-      // Beta shares alpha's key and waits; the unconnected project does not.
+      // Beta shares alpha's Bing account and waits; the unconnected project does not.
       expect([...started].sort()).toEqual(['alpha', 'loose'])
 
       alphaJob.finish()

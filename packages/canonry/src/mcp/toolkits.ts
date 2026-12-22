@@ -103,7 +103,7 @@ export const CANONRY_MCP_TOOLKITS: readonly CanonryMcpToolkit[] = [
   {
     name: 'bing',
     title: 'Bing Webmaster Tools and IndexNow',
-    description: 'Connect with the Bing Webmaster Tools key saved in Canonry Settings, select a site, and review its index coverage and search data. Also IndexNow: save the site\'s IndexNow key, then tell Bing and the other IndexNow engines about new and changed pages, with a dry-run preview and a record of each submission.',
+    description: 'Connect with the Bing Webmaster Tools key saved in Canonry Settings or with a sign-in to Bing, select a site, and review its index coverage and search data. Also IndexNow: save the site\'s IndexNow key, then tell Bing and the other IndexNow engines about new and changed pages, with a dry-run preview and a record of each submission.',
     whenToLoad: 'Load to connect a Bing site, review its indexed, not indexed and unknown URLs, or submit new and changed pages through IndexNow.',
   },
   {

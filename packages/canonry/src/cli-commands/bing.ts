@@ -5,17 +5,19 @@ import { usageError } from '../cli-error.js'
 export const BING_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     path: ['bing', 'connect'],
-    usage: 'canonry bing connect <project> (--api-key <key> | --use-saved-key) [--format json]',
+    usage: 'canonry bing connect <project> (--api-key <key> | --use-saved-key | --sign-in) [--format json]',
     options: {
       'api-key': stringOption(),
       'use-saved-key': { type: 'boolean', default: false },
+      'sign-in': { type: 'boolean', default: false },
     },
     run: async (input) => {
       const { bingConnect } = await import('../commands/bing.js')
-      const project = requireProject(input, 'bing.connect', 'canonry bing connect <project> (--api-key <key> | --use-saved-key) [--format json]')
+      const project = requireProject(input, 'bing.connect', 'canonry bing connect <project> (--api-key <key> | --use-saved-key | --sign-in) [--format json]')
       await bingConnect(project, {
         apiKey: getString(input.values, 'api-key'),
         useSavedKey: getBoolean(input.values, 'use-saved-key'),
+        signIn: getBoolean(input.values, 'sign-in'),
         format: input.format,
       })
     },

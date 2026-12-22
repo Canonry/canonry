@@ -8,6 +8,7 @@ import {
   type CheckResultDto,
   type DoctorReportDto,
   describeError,
+  hasOwnCause,
 } from '@canonry/canonry-contracts'
 import { UNREACHABLE_CODE_SUFFIX, type CheckDefinition, type DoctorContext, type RunChecksOptions } from './types.js'
 
@@ -42,7 +43,6 @@ export async function runChecks(
   })
 
   const results: CheckResultDto[] = []
-  const ownCauses = new Set<string>()
   for (const definition of selected) {
     const checkStarted = Date.now()
     let output
@@ -60,7 +60,6 @@ export async function runChecks(
         details: { error: message },
       }
     }
-    if (output.ownCause) ownCauses.add(definition.id)
     results.push({
       id: definition.id,
       category: definition.category,
@@ -79,7 +78,7 @@ export async function runChecks(
   }
 
   const failedCauses = new Set(results.filter((result, index) => namesCause(selected[index]!, result)).map(result => result.id))
-  const graded = results.map((result, index) => (ownCauses.has(result.id) ? result : supersede(selected[index]!, result, failedCauses)))
+  const graded = results.map((result, index) => supersede(selected[index]!, result, failedCauses))
 
   return {
     scope: targetScope,
@@ -92,7 +91,7 @@ export async function runChecks(
   }
 }
 
-/** A check that threw is broken itself: it neither names a cause nor is a symptom of one. */
+/** A check that threw is broken itself, so it names no cause. Nor is it a symptom of one (`hasOwnCause`). */
 function threw(definition: CheckDefinition, result: CheckResultDto): boolean {
   return result.code === `${definition.id}${CHECK_RUNTIME_ERROR_SUFFIX}`
 }
@@ -118,7 +117,7 @@ function namesCause(definition: CheckDefinition, result: CheckResultDto): boolea
  */
 function supersede(definition: CheckDefinition, result: CheckResultDto, failedCauses: ReadonlySet<string>): CheckResultDto {
   if (result.status !== CheckStatuses.fail && result.status !== CheckStatuses.warn) return result
-  if (threw(definition, result)) return result
+  if (hasOwnCause(result.code)) return result
   const causes = (definition.supersededBy ?? []).filter(id => failedCauses.has(id))
   if (causes.length === 0) return result
   // The cause's alert wording speaks for it; the symptom's would contradict it.
