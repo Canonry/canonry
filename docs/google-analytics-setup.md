@@ -118,7 +118,7 @@ The **Traffic** tab on each project page provides:
 - **Top landing pages table** — sortable by sessions, organic sessions, users, and organic percentage
 - **Google organic search traffic**: GA4's "Google organic search traffic: Landing page + query string" report (clicks, impressions, CTR, average position and active users per landing page, with GA4's own Total row) for the last 7, 28, 90 or 180 days. Needs the property's Search Console link; see [Search Console landing pages](#search-console-landing-pages).
 - **Sync** — pull the latest traffic data from GA4
-- **Disconnect** — remove the GA4 connection and purge stored traffic data
+- **Disconnect** — remove the GA4 connection. The property's stored data is kept and returns when you connect that property again
 
 ### CLI
 
@@ -179,7 +179,7 @@ What to expect:
 
 ### Google organic search traffic reads `unavailable`
 
-GA4 refused the Search Console metrics for the property, which is what a property **without a Search Console link** is expected to do (the exact response from an unlinked property has not been captured yet). Google's message is shown with the status. Link Search Console as described in [Search Console landing pages](#search-console-landing-pages), then run `canonry ga sync <project> --only search-landing`. A failed or refused refresh never fails the GA sync and keeps the last good snapshot of the same GA4 property, which still shows its own dates. A snapshot from a property the project was connected to before is never shown: `canonry ga connect` with a different property drops it, and until the next sync the report reads as never synced.
+GA4 refused the Search Console metrics for the property, which is what a property **without a Search Console link** is expected to do (the exact response from an unlinked property has not been captured yet). Google's message is shown with the status. Link Search Console as described in [Search Console landing pages](#search-console-landing-pages), then run `canonry ga sync <project> --only search-landing`. A failed or refused refresh never fails the GA sync and keeps the last good snapshot of the same GA4 property, which still shows its own dates. A snapshot from a property the project was connected to before is never shown: `canonry ga connect` with a different property puts it away, and until the next sync the report reads as never synced.
 
 ### `GA4 API authentication failed — The Google Analytics Data API is not enabled`
 
@@ -220,8 +220,9 @@ run in SQL, with bounded pagination afterward. This read never calls Google.
 A never-synced project returns an empty result; a failed sync keeps old rows and
 reports its stored error. Coverage and sync timestamps describe stored evidence.
 Rows have no GA property identity, so connecting the project to another GA4
-property, or disconnecting it, deletes them with the rest of its GA data; the
-next sync fills them from the property it uses now. GA4 can threshold or fold
+property, or disconnecting it, puts them away with the rest of its GA data. They
+return when you connect the first property again; until then the next sync fills
+them from the property it uses now. GA4 can threshold or fold
 long tails into `(other)`; these are reported sessions, not a reconciliation
 with other GA totals.
 

@@ -15,7 +15,7 @@ import { findBiggestMover } from './ga-source-mover.js'
 import { buildAiReferralDailySeries, normalizeAiTrafficClass, pickWinningAttributionDimension, summarizeAiReferralCounts } from './ga-ai-referral-aggregation.js'
 import { groupAiEngines, groupSocialPlatforms, paidSocialSummary, socialPlatformDailySeries } from './ga-referral-groups.js'
 import { loadSocialPlatformPerformance } from './ga-social-platform-performance.js'
-import { clearGaDataOnPropertyChange, clearGaPropertyData, resolveCurrentGa4PropertyId, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
+import { moveGaHistory, resolveCurrentGa4PropertyId, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
 import { GA_PAGED_DEFINITION, planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
 import { keptGaWindows, settleGaWindows } from './ga-sync-windows.js'
 import { persistSearchLandingFailure, persistSearchLandingSnapshot, searchLandingWindowsToFetch } from './ga-search-landing-pages.js'
@@ -787,7 +787,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         return { connected: true, propertyId, authMethod: 'service-account', clientEmail }
       }
       // GA rows belong to the property they were read from, so a connect that
-      // points the project at another property drops them.
+      // points the project at another property puts them away.
       const before = readGa4Properties(opts, [project])
       opts.ga4CredentialStore.upsertConnection({
         projectName: project.name,
@@ -798,7 +798,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         updatedAt: now,
       })
       app.db.transaction((tx) => {
-        clearGaDataOnPropertyChange(tx, opts, before)
+        moveGaHistory(tx, opts, before)
         writeAuditLog(tx, {
           projectId: project.id,
           actor: 'api',
@@ -857,14 +857,14 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // Store the property ID on the OAuth connection record. Same rule as the
     // service-account path, for every project on this domain: they all
     // resolve through this record, and a service-account connection still
-    // wins over it, so a project is cleared only when its property changed.
+    // wins over it, so a project's rows move only when its property changed.
     const before = readGa4Properties(opts, projectsSharingGoogleConnection(app.db, project.canonicalDomain))
     googleStore.updateConnection(project.canonicalDomain, 'ga4', {
       propertyId,
       updatedAt: new Date().toISOString(),
     })
     app.db.transaction((tx) => {
-      clearGaDataOnPropertyChange(tx, opts, before)
+      moveGaHistory(tx, opts, before)
       writeAuditLog(tx, {
         projectId: project.id,
         actor: 'api',
@@ -891,22 +891,17 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
 
     const propertyId = saConn?.propertyId ?? oauthConn?.propertyId ?? null
     // The other projects on this domain lose the OAuth connection too.
-    const others = readGa4Properties(
-      opts,
-      projectsSharingGoogleConnection(app.db, project.canonicalDomain).filter((other) => other.id !== project.id),
-    )
-    if (oauthConn && others.length > 0) requireInstanceAdministrator(request)
+    const before = readGa4Properties(opts, projectsSharingGoogleConnection(app.db, project.canonicalDomain))
+    if (oauthConn && before.length > 1) requireInstanceAdministrator(request)
     opts.ga4CredentialStore?.deleteConnection(project.name)
     opts.googleConnectionStore?.deleteConnection(project.canonicalDomain, 'ga4')
-    if (googleOAuthDisconnectShouldRevoke(!!oauthConn, isInstanceAdministrator(request), others.length + 1)) {
+    if (googleOAuthDisconnectShouldRevoke(!!oauthConn, isInstanceAdministrator(request), before.length)) {
       opts.onGaOAuthDisconnected?.(project.canonicalDomain)
     }
 
     app.db.transaction((tx) => {
-      // Every GA row came from the disconnected property, so all of them go,
-      // and every GA read shows the project as never synced.
-      clearGaPropertyData(tx, project.id)
-      clearGaDataOnPropertyChange(tx, opts, others)
+      // Every GA read now shows the project as never synced. Its history returns with the property.
+      moveGaHistory(tx, opts, before)
       writeAuditLog(tx, {
         projectId: project.id,
         actor: 'api',
@@ -1040,6 +1035,13 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const syncAi = !only || only === 'ai'
     const syncSocial = !only || only === 'social'
     const syncSearchLanding = !only || only === 'search-landing'
+
+    // A connection changed outside these routes, or by a request that then
+    // failed, moved nothing. Another property's rows go before this one's
+    // arrive, and what was kept for this one comes back.
+    if (resolveCurrentGa4PropertyId(opts, project.name, project.canonicalDomain)) {
+      app.db.transaction(tx => { moveGaHistory(tx, opts, [{ project, propertyId: null }]) })
+    }
 
     const measurementState = app.db.select().from(gaMeasurementSyncStates)
       .where(eq(gaMeasurementSyncStates.projectId, project.id)).get()

@@ -1412,7 +1412,7 @@ const COVERAGE: Record<string, CoverageEntry> = {
   },
   archivedConnectionHistory: {
     kind: 'internal-only',
-    reason: 'History of a site or property the project no longer has selected. No route reads it: selecting the property again moves the rows back into the Search Console and Bing tables above.',
+    reason: 'History of a site or property the project no longer has selected. No route reads it: selecting the property again moves the rows back into the Search Console, Bing and GA4 tables above.',
   },
   projectSearchDocs: {
     kind: 'internal-only',

@@ -14,7 +14,7 @@ import {
 } from '@canonry/canonry-contracts'
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { auditLog, runs } from '@canonry/canonry-db'
+import { archivedConnectionHistory, auditLog, runs } from '@canonry/canonry-db'
 import type { GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
 import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
@@ -22,10 +22,10 @@ import type { Ga4CredentialRecord, Ga4CredentialStore } from '../src/ga.js'
 import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
 import { dailyTotals } from './ga-sync-fixtures.js'
 
-// GA4 rows carry no property, so a project's GA data is only ever one
+// GA4 rows carry no property, so a project's GA tables only ever hold one
 // property's: every write that moves a project to another property, or to
-// none, clears it. These tests sync one property into every GA table, make
-// each such write, and read everything back.
+// none, puts them away until that property is selected again. These tests sync
+// one property into every GA table, make each such write, and read everything back.
 
 const PROJECT = 'switching'
 const BYSTANDER = 'bystander'
@@ -218,7 +218,14 @@ function gaRowCounts(ctx: Context, projectId: string): Record<string, number> {
   }))
 }
 
-/** Row counts after a sync, which filled every GA table, so a later 0 proves a clear. */
+/** Every row of the project in every `ga_*` table. */
+function gaRows(ctx: Context, projectId: string): Record<string, unknown[]> {
+  return Object.fromEntries(Object.keys(gaRowCounts(ctx, projectId)).map(name => [name, ctx.db.$client
+    .prepare(`SELECT * FROM "${name}" WHERE project_id = ?`).all(projectId)
+    .map(row => JSON.stringify(row)).sort()]))
+}
+
+/** Row counts after a sync, which filled every GA table, so a later 0 proves the rows left. */
 function syncedRowCounts(ctx: Context, projectId: string): Record<string, number> {
   const counts = gaRowCounts(ctx, projectId)
   expect(Object.keys(counts)).toEqual(expect.arrayContaining([
@@ -295,12 +302,16 @@ function neverSynced(propertyId: string | null) {
   return { ...stored, trafficSessions: 0, overview: { syncedAt: null, sessions: null, daysWithSessions: 0 } }
 }
 
-function dataClearedAudits(ctx: Context, projectId: string) {
+function historyMovedAudits(ctx: Context, projectId: string) {
   return ctx.db.select({ actor: auditLog.actor, entityId: auditLog.entityId, diff: auditLog.diff })
     .from(auditLog)
-    .where(and(eq(auditLog.projectId, projectId), eq(auditLog.action, 'ga4.data-cleared')))
+    .where(and(eq(auditLog.projectId, projectId), eq(auditLog.action, 'ga4.history-moved')))
     .all()
     .map(entry => ({ ...entry, diff: JSON.parse(entry.diff ?? 'null') as unknown }))
+}
+
+function total(counts: Record<string, number>): number {
+  return Object.values(counts).reduce((sum, count) => sum + count, 0)
 }
 
 function serviceAccountKey(privateKey = 'fake-key'): string {
@@ -398,12 +409,13 @@ describe('GA4 data belongs to one property', () => {
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
   })
 
-  it('deletes every row the syncs stored on ga disconnect, and every read shows the project as never synced', async () => {
+  it('puts away every row the syncs stored on ga disconnect, and brings them back with the property', async () => {
     connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
     connectOAuth(ctx, OLD_PROPERTY)
     await sync(ctx, PROJECT)
     await sync(ctx, BYSTANDER)
     const before = syncedRowCounts(ctx, ctx.projectId)
+    const rows = gaRows(ctx, ctx.projectId)
     const bystander = syncedRowCounts(ctx, ctx.bystanderId)
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
 
@@ -413,13 +425,53 @@ describe('GA4 data belongs to one property', () => {
     expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
     expect(await gaReads(ctx, PROJECT)).toEqual(neverSynced(null))
     expect(gaRowCounts(ctx, ctx.bystanderId)).toEqual(bystander)
+
+    // Another property starts empty, and never sees what was put away.
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(await gaReads(ctx, PROJECT)).toEqual(neverSynced(NEW_PROPERTY))
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+    expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
+    expect(gaRowCounts(ctx, ctx.bystanderId)).toEqual(bystander)
+  })
+
+  it('puts away rows of another property before a sync stores its own, when no request moved them', async () => {
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    const rows = gaRows(ctx, ctx.projectId)
+
+    // A hand-edited config, or a connection saved by a request that then failed.
+    connectServiceAccount(ctx, PROJECT, NEW_PROPERTY)
+    await sync(ctx, PROJECT)
+    const properties = ctx.db.$client.prepare('SELECT DISTINCT property_id FROM ga_sync_coverage WHERE project_id = ?').pluck()
+    expect(properties.all(ctx.projectId)).toEqual([NEW_PROPERTY])
+    expect(syncedRowCounts(ctx, ctx.projectId)).toEqual(Object.fromEntries(Object.entries(rows).map(([name, stored]) => [name, stored.length])))
+    expect(Object.values(gaRows(ctx, ctx.projectId)).flat().filter(row => Object.values(rows).flat().includes(row))).toEqual([])
+
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+  })
+
+  it('brings back what was kept before a sync, when no request selected the property again', async () => {
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    const coverage = gaRows(ctx, ctx.projectId).ga_sync_coverage!
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
+
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    // The days this sync did not read again are the ones that were kept, and
+    // nothing stays behind for a later disconnect to replace.
+    const kept = gaRows(ctx, ctx.projectId).ga_sync_coverage!.filter(row => coverage.includes(row))
+    expect(kept).not.toEqual([])
+    expect(ctx.db.select().from(archivedConnectionHistory).all()).toEqual([])
   })
 
   it.each([
     {
       name: 'a service-account connect to another property',
       connect: (c: Context) => connectServiceAccount(c, PROJECT, OLD_PROPERTY),
-      write: (c: Context) => gaConnect(c, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() }),
+      write: (c: Context, propertyId: string) => gaConnect(c, PROJECT, { propertyId, keyJson: serviceAccountKey() }),
       status: 200,
       propertyId: NEW_PROPERTY,
       actor: 'api',
@@ -427,7 +479,7 @@ describe('GA4 data belongs to one property', () => {
     {
       name: 'an OAuth property selection (ga connect)',
       connect: (c: Context) => connectOAuth(c, OLD_PROPERTY),
-      write: (c: Context) => gaConnect(c, PROJECT, { propertyId: NEW_PROPERTY }),
+      write: (c: Context, propertyId: string) => gaConnect(c, PROJECT, { propertyId }),
       status: 200,
       propertyId: NEW_PROPERTY,
       actor: 'api',
@@ -435,10 +487,10 @@ describe('GA4 data belongs to one property', () => {
     {
       name: 'a property set on the OAuth connection',
       connect: (c: Context) => connectOAuth(c, OLD_PROPERTY),
-      write: async (c: Context) => (await c.app.inject({
+      write: async (c: Context, propertyId: string) => (await c.app.inject({
         method: 'PUT',
         url: `/api/v1/projects/${PROJECT}/google/connections/ga4/property`,
-        payload: { propertyId: NEW_PROPERTY },
+        payload: { propertyId },
       })).statusCode,
       status: 200,
       propertyId: NEW_PROPERTY,
@@ -447,7 +499,7 @@ describe('GA4 data belongs to one property', () => {
     {
       name: 'an OAuth callback that names another property',
       connect: (c: Context) => connectOAuth(c, OLD_PROPERTY),
-      write: (c: Context) => googleOAuthCallback(c, { type: 'ga4', propertyId: NEW_PROPERTY }),
+      write: (c: Context, propertyId: string) => googleOAuthCallback(c, { type: 'ga4', propertyId }),
       status: 200,
       propertyId: NEW_PROPERTY,
       actor: 'oauth',
@@ -460,23 +512,34 @@ describe('GA4 data belongs to one property', () => {
       propertyId: null,
       actor: 'api',
     },
-  ])('clears the old property\'s rows after $name, and every read shows the project as never synced', async (move) => {
+  ])('puts away the old property\'s rows after $name, and brings back exactly them with it', async (move) => {
     move.connect(ctx)
     await sync(ctx, PROJECT)
     await sync(ctx, BYSTANDER)
     const before = syncedRowCounts(ctx, ctx.projectId)
+    const oldRows = gaRows(ctx, ctx.projectId)
     const bystander = syncedRowCounts(ctx, ctx.bystanderId)
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
 
-    expect(await move.write(ctx)).toBe(move.status)
+    expect(await move.write(ctx, NEW_PROPERTY)).toBe(move.status)
 
     expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
     expect(await gaReads(ctx, PROJECT)).toEqual(neverSynced(move.propertyId))
-    expect(dataClearedAudits(ctx, ctx.projectId)).toEqual([{
+    expect(historyMovedAudits(ctx, ctx.projectId)).toEqual([{
       actor: move.actor,
       entityId: move.propertyId,
-      diff: { previousPropertyId: OLD_PROPERTY, propertyId: move.propertyId },
+      diff: { previousPropertyId: OLD_PROPERTY, propertyId: move.propertyId, archived: total(before), restored: 0 },
     }])
+
+    // Without a property there is nothing to sync. Its connection comes back as it was made.
+    const select = move.propertyId ? move.write : (c: Context, propertyId: string) => googleOAuthCallback(c, { type: 'ga4', propertyId })
+    if (move.propertyId) await sync(ctx, PROJECT)
+    const newRows = gaRows(ctx, ctx.projectId)
+    expect(await select(ctx, OLD_PROPERTY)).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(oldRows)
+    expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
+    expect(await select(ctx, NEW_PROPERTY)).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(newRows)
     expect(gaRowCounts(ctx, ctx.bystanderId)).toEqual(bystander)
   })
 
@@ -514,7 +577,7 @@ describe('GA4 data belongs to one property', () => {
 
     expect(gaRowCounts(ctx, ctx.projectId)).toEqual(before)
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
-    expect(dataClearedAudits(ctx, ctx.projectId)).toEqual([])
+    expect(historyMovedAudits(ctx, ctx.projectId)).toEqual([])
   })
 
   it.each([
@@ -530,7 +593,7 @@ describe('GA4 data belongs to one property', () => {
       status: 204,
       propertyId: null,
     },
-  ])('clears another project on the same domain that $name moves, and keeps one its service account pins', async (write) => {
+  ])('moves the rows of another project on the domain that $name moves, and keeps one its service account pins', async (write) => {
     // All three share the domain's OAuth connection with PROJECT. Only `pinned`
     // has its own service account, and `unsynced` never synced.
     const siblingId = await createProject(ctx.app, 'sibling')
@@ -540,19 +603,22 @@ describe('GA4 data belongs to one property', () => {
     connectServiceAccount(ctx, 'pinned', OLD_PROPERTY)
     for (const project of [PROJECT, 'sibling', 'pinned']) await sync(ctx, project)
     const sibling = syncedRowCounts(ctx, siblingId)
+    const siblingRows = gaRows(ctx, siblingId)
     const pinned = syncedRowCounts(ctx, pinnedId)
 
     expect(await write.write(ctx)).toBe(write.status)
 
     expect(gaRowCounts(ctx, siblingId)).toEqual(emptied(sibling))
-    expect(dataClearedAudits(ctx, siblingId)).toEqual([{
+    expect(historyMovedAudits(ctx, siblingId)).toEqual([{
       actor: 'api',
       entityId: write.propertyId,
-      diff: { previousPropertyId: OLD_PROPERTY, propertyId: write.propertyId },
+      diff: { previousPropertyId: OLD_PROPERTY, propertyId: write.propertyId, archived: total(sibling), restored: 0 },
     }])
+    expect(await googleOAuthCallback(ctx, { type: 'ga4', propertyId: OLD_PROPERTY })).toBe(200)
+    expect(gaRows(ctx, siblingId)).toEqual(siblingRows)
     expect(gaRowCounts(ctx, pinnedId)).toEqual(pinned)
-    expect(dataClearedAudits(ctx, pinnedId)).toEqual([])
-    // Its property moved too, but it had no rows to lose.
-    expect(dataClearedAudits(ctx, unsyncedId)).toEqual([])
+    expect(historyMovedAudits(ctx, pinnedId)).toEqual([])
+    // Its property moved too, but it had no rows to put away.
+    expect(historyMovedAudits(ctx, unsyncedId)).toEqual([])
   })
 })

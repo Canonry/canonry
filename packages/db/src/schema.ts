@@ -2330,9 +2330,9 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
  */
 export const archivedConnectionHistory = sqliteTable('archived_connection_history', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  /** `gsc` or `bing`. */
+  /** `gsc`, `bing` or `ga4`. */
   connection: text('connection').notNull(),
-  /** The Search Console property or Bing site the rows came from. Empty when unknown, or when newer rows replaced these: nothing brings them back. */
+  /** The Search Console property, Bing site or GA4 property the rows came from. Empty when unknown, or when newer rows replaced these: nothing brings them back. */
   propertyId: text('property_id').notNull(),
   tableName: text('table_name').notNull(),
   columns: text('columns', { mode: 'json' }).$type<string[]>().notNull(),

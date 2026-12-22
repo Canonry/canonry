@@ -3967,7 +3967,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_connect',
     title: 'Connect a Google Analytics 4 property',
-    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties clears stored GA4 data for projects using the previous property on this shared connection. Check canonry_ga_status for the effective property.',
+    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties archives stored GA4 data for projects using the previous property on this shared connection; it returns when that property is selected again. Check canonry_ga_status for the effective property.',
     access: 'write',
     tier: 'ga',
     inputSchema: projectInputSchema.extend({ propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.') }).strict(),
