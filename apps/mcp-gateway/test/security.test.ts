@@ -43,7 +43,8 @@ async function fixture(input: { clientName?: string; workspaceName?: string; wor
   })
   const cookies = new Map<string, string>()
   const request = async (path: string, init: RequestInit = {}) => {
-    const headers = new Headers({ cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') })
+    // A later test may draw the same port. Leave it no open connection to reuse.
+    const headers = new Headers({ connection: 'close', cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') })
     new Headers(init.headers).forEach((value, name) => headers.set(name, value))
     const response = await fetch(`${issuer}${path}`, { ...init, headers, redirect: 'manual' })
     for (const cookie of response.headers.getSetCookie()) {
