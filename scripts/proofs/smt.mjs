@@ -1,10 +1,19 @@
-// A batch of equivalence checks. Only UNSAT for the negated claim is a proof.
-// Unknown, a solver diagnostic, a missing result or a deadline fails the gate.
+// Equivalence checks, in parts that run side by side. Only UNSAT for the negated
+// claim is a proof. Unknown, a solver diagnostic, a missing result or a deadline
+// fails the gate.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, realpathSync, writeFileSync } from 'node:fs'
+import { availableParallelism } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
+
+// Z3 counts its own work, and a claim takes the same amount on a busy machine as
+// on an idle one. A clock does not: it would fail a claim that holds. The hardest
+// claim takes 15 million units. The limit is about 30 seconds of one core.
+const WORK_LIMIT = 100_000_000
+// Only for a solver that hangs.
+const DEADLINE_MINUTES = 10
 
 function solver(dafny) {
   if (process.env.Z3_PATH) return process.env.Z3_PATH
@@ -15,16 +24,21 @@ function solver(dafny) {
   return z3
 }
 
+/** Returns one message per part that failed, or nothing. */
 export async function proveEquivalences(dafny, claims, cwd) {
   const z3 = solver(dafny)
   if (process.env.Z3_PATH) {
     assert.match(execFileSync(z3, ['-version'], { encoding: 'utf8' }), /^Z3 version 4\.14\.1\b/)
   }
-  async function run(input) {
-    writeFileSync(join(cwd, 'claims.smt2'), input)
-    const { stdout, stderr } = await promisify(execFile)(z3, ['-smt2', 'claims.smt2'], { cwd, timeout: 60_000 })
-    assert.equal(stderr.trim(), '', 'Z3 diagnostic: ' + stderr)
-    return stdout.trim()
+  // `stopped` says why the solver did not finish cleanly.
+  async function run(file, input) {
+    writeFileSync(join(cwd, file), input)
+    const { stdout, stderr, killed, message } = await promisify(execFile)(z3, ['-smt2', file], { cwd, timeout: DEADLINE_MINUTES * 60_000 })
+      .catch(error => error)
+    return {
+      answers: stdout.split(/\r?\n/).filter(Boolean),
+      stopped: killed ? `no answer in ${DEADLINE_MINUTES} minutes` : message ?? stderr.trim(),
+    }
   }
   const names = new Set()
   const problems = claims.map(({ name, variables, actual, expected, nullable }) => {
@@ -35,9 +49,9 @@ export async function proveEquivalences(dafny, claims, cwd) {
       assert.ok(['String', 'Int', 'Bool', 'Float64', '(_ BitVec 54)'].includes(type))
       return `(declare-const ${symbol} ${type})`
     })
-    return [
+    return { name, text: [
       '(reset)',
-      '(set-option :timeout 5000)',
+      `(set-option :rlimit ${WORK_LIMIT})`,
       // These equivalences hold for *any* fixed binary64 division function,
       // including the JS round-to-nearest operation. Keeping division abstract
       // avoids bit-blasting the same 53-bit quotient on both sides.
@@ -50,15 +64,31 @@ export async function proveEquivalences(dafny, claims, cwd) {
       ...declarations,
       `(assert (distinct ${actual} ${expected}))`,
       '(check-sat)',
-    ].join('\n')
+    ].join('\n') }
   })
   assert.ok(problems.length, 'Missing equivalence checks')
-  const results = (await run(problems.join('\n'))).split(/\r?\n/)
-  assert.equal(results.length, problems.length, 'Incomplete Z3 verification')
-  for (const [index, result] of results.entries()) {
-    if (result === 'unsat') continue
-    const details = result === 'sat' ? await run(problems[index] + '\n(get-model)') : result
-    throw new Error(`Failed to prove ${claims[index].name}\n${details}`)
+  async function solve(part, file) {
+    const { answers, stopped } = await run(file, part.map(({ text }) => text).join('\n'))
+    if (!stopped && answers.length === part.length && answers.every(answer => answer === 'unsat')) return undefined
+    // The answers come in order, so the first one that is not a proof, or is missing, names the claim to look at.
+    const proved = answers.findIndex(answer => answer !== 'unsat')
+    const answer = answers[proved]
+    const { name, text } = part[answer ? proved : answers.length] ?? { name: 'the last claim' }
+    if (answer === 'sat') {
+      const { answers: model } = await run(file, text + '\n(get-model)')
+      return `Failed to prove ${name}: ${model.join(' ')}`
+    }
+    if (answer === 'unknown') {
+      const { answers: [, reason] } = await run(file, text + '\n(get-info :reason-unknown)')
+      return `Z3 could not decide ${name} ${reason}. It is not proved, and not shown to be wrong. At the resource limit, simplify the claim or raise WORK_LIMIT in scripts/proofs/smt.mjs.`
+    }
+    return `Z3 stopped at ${name}: ${[answer, stopped].filter(Boolean).join(' ') || `${answers.length} answers for ${part.length} claims`}`
   }
+  // `verify` runs three lanes side by side, so the solvers take a third of the
+  // cores at most. A fifth part would only wait for the hardest claim.
+  const count = Math.max(1, Math.min(4, problems.length, Math.floor(availableParallelism() / 3)))
+  const parts = Array.from({ length: count }, (_, part) => problems.filter((_, index) => index % count === part))
+  const failures = (await Promise.all(parts.map((part, index) => solve(part, `claims-${index}.smt2`)))).filter(Boolean)
+  if (failures.length) return failures.map(failure => failure.replace(/\s+/g, ' ').trim())
   console.log(`[prove] Z3 verified ${claims.length} equivalences`)
 }
