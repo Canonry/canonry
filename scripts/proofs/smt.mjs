@@ -1,6 +1,6 @@
-// Equivalence checks, in parts that run side by side. Only UNSAT for the negated
-// claim is a proof. Unknown, a solver diagnostic, a missing result or a deadline
-// fails the gate.
+// Equivalence checks, each in its own solver process, so an answer, a warning or a
+// crash belongs to one claim. Only UNSAT for the negated claim is a proof. Unknown,
+// a solver diagnostic, a missing result or a deadline fails the gate.
 import assert from 'node:assert/strict'
 import { execFile, execFileSync } from 'node:child_process'
 import { existsSync, realpathSync, writeFileSync } from 'node:fs'
@@ -25,24 +25,14 @@ function solver(dafny) {
   return z3
 }
 
-/** Returns one message per part that failed, or nothing. */
+/** Returns one message for each claim that is not proved, or nothing. */
 export async function proveEquivalences(dafny, claims, cwd) {
   const z3 = solver(dafny)
   if (process.env.Z3_PATH) {
     assert.match(execFileSync(z3, ['-version'], { encoding: 'utf8' }), /^Z3 version 4\.14\.1\b/)
   }
-  // `stopped` says why the solver did not finish cleanly.
-  async function run(file, input) {
-    writeFileSync(join(cwd, file), input)
-    const { stdout, stderr, killed, message } = await promisify(execFile)(z3, ['-smt2', file], { cwd, timeout: DEADLINE_MINUTES * 60_000 })
-      .catch(error => error)
-    return {
-      answers: stdout.split(/\r?\n/).filter(Boolean),
-      stopped: killed ? `no answer in ${DEADLINE_MINUTES} minutes` : message ?? stderr.trim(),
-    }
-  }
   const names = new Set()
-  const problems = claims.map(({ name, variables, actual, expected, nullable }) => {
+  const problems = claims.map(({ name, variables, actual, expected, nullable }, index) => {
     assert.ok(name && !names.has(name), 'Duplicate or missing proof name ' + name)
     names.add(name)
     const declarations = Object.entries(variables).map(([symbol, type]) => {
@@ -50,9 +40,11 @@ export async function proveEquivalences(dafny, claims, cwd) {
       assert.ok(['String', 'Int', 'Bool', 'Float64', '(_ BitVec 54)'].includes(type))
       return `(declare-const ${symbol} ${type})`
     })
-    return { name, text: [
-      '(reset)',
+    const file = `claim-${index}.smt2`
+    writeFileSync(join(cwd, file), [
       `(set-option :rlimit ${WORK_LIMIT})`,
+      // Prints the counterexample after `sat`.
+      '(set-option :dump-models true)',
       // These equivalences hold for *any* fixed binary64 division function,
       // including the JS round-to-nearest operation. Keeping division abstract
       // avoids bit-blasting the same 53-bit quotient on both sides.
@@ -65,33 +57,33 @@ export async function proveEquivalences(dafny, claims, cwd) {
       ...declarations,
       `(assert (distinct ${actual} ${expected}))`,
       '(check-sat)',
-    ].join('\n') }
+      '(get-info :reason-unknown)',
+      '(get-info :rlimit)',
+    ].join('\n'))
+    return { name, file }
   })
   assert.ok(problems.length, 'Missing equivalence checks')
-  async function solve(part, file) {
-    const { answers, stopped } = await run(file, part.map(({ text }) => text).join('\n'))
-    if (!stopped && answers.length === part.length && answers.every(answer => answer === 'unsat')) return undefined
-    // The answers come in order, so the first one that is not a proof, or is missing, names the claim to look at.
-    const proved = answers.findIndex(answer => answer !== 'unsat')
-    const answer = answers[proved]
-    const { name, text } = part[answer ? proved : answers.length] ?? { name: 'the last claim' }
-    if (answer === 'sat') {
-      const { answers: model } = await run(file, text + '\n(get-model)')
-      return `Failed to prove ${name}: ${model.join(' ')}`
-    }
-    if (answer === 'unknown') {
-      // Z3 words its limit in several ways, such as "canceled". Its count of the work is exact.
-      const { answers: [, reason, work] } = await run(file, text + '\n(get-info :reason-unknown)\n(get-info :rlimit)')
-      const limited = Number(/\d+/.exec(work)?.[0]) >= WORK_LIMIT
-      return `Z3 could not decide ${name} (${limited ? 'resource limit reached' : /"(.*)"/.exec(reason)?.[1]}). ${UNDECIDED}`
-    }
-    return `Z3 stopped at ${name}: ${[answer, stopped].filter(Boolean).join(' ') || `${answers.length} answers for ${part.length} claims`}`
+  async function solve({ name, file }) {
+    const output = (await promisify(execFile)(z3, ['-smt2', file], { cwd, timeout: DEADLINE_MINUTES * 60_000 }).then(
+      ({ stdout, stderr }) => `${stderr} ${stdout}`,
+      ({ stdout, stderr, killed, signal, code }) =>
+        `${stderr} ${stdout} ${killed ? `${DEADLINE_MINUTES}-minute limit reached` : `exit ${signal ?? code}`}`,
+    )).replace(/\s+/g, ' ').trim()
+    const [, answer, reason, work] = /^(.*) \(:reason-unknown "(.*)"\) \(:rlimit (\d+)\)$/.exec(output) ?? [undefined, output]
+    if (answer === 'unsat' && work) return undefined
+    if (/^sat\b/.test(answer)) return `Failed to prove ${name}: ${answer}`
+    // At its limit Z3 gives different reasons, such as "canceled". Its count of the work is exact.
+    return `Z3 could not decide ${name} (${Number(work) >= WORK_LIMIT ? 'resource limit reached' : reason || answer || 'no answer'}). ${UNDECIDED}`
   }
-  // `pnpm verify` runs three lanes side by side, so this one takes a third of the
-  // cores. The hardest claim is a fifth of all the work: more parts gain little.
-  const count = Math.max(1, Math.min(4, problems.length, Math.floor(availableParallelism() / 3)))
-  const parts = Array.from({ length: count }, (_, part) => problems.filter((_, index) => index % count === part))
-  const failures = (await Promise.all(parts.map((part, index) => solve(part, `claims-${index}.smt2`)))).filter(Boolean)
-  if (failures.length) return failures.map(failure => failure.replace(/\s+/g, ' ').trim())
-  console.log(`[prove] Z3 verified ${claims.length} equivalences`)
+  // `pnpm verify` runs three lanes side by side, so the solvers take a third of the cores.
+  const solvers = Math.max(1, Math.floor(availableParallelism() / 3))
+  const queue = problems.values()
+  const results = []
+  await Promise.all(Array.from({ length: solvers }, async () => {
+    for (const problem of queue) results.push(await solve(problem))
+  }))
+  const failures = results.filter(Boolean)
+  if (failures.length) return failures
+  assert.equal(results.length, claims.length, 'Incomplete Z3 verification')
+  console.log(`[prove] Z3 verified ${results.length} equivalences`)
 }
