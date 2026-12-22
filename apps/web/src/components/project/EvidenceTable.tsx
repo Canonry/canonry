@@ -536,19 +536,17 @@ export function tallyEvidenceQueries(
   options: {
     queryClass?: VisibilitySelectionState['queryClass']
     provider?: string
-    location?: string
     compareLocations?: boolean
     /** When the check to read started. Without it, each row reads the check its own answer came from. */
     checkAt?: string
   } = {},
 ): EvidenceTallyResult {
-  const { queryClass = 'all', provider = '', location, compareLocations = false, checkAt } = options
+  const { queryClass = 'all', provider = '', compareLocations = false, checkAt } = options
   const selection = queryClass === 'unknown' ? 'unclassified' : queryClass
   const map = new Map<string, EvidenceGroup>()
 
   for (const rawItem of evidence) {
     if (provider && rawItem.provider !== provider) continue
-    if (location !== undefined && (rawItem.location ?? '') !== (location === 'none' ? '' : location)) continue
     const itemClass = rawItem.queryClass ?? null
     if (selection !== 'all') {
       if (selection === 'unclassified' && itemClass !== null) continue

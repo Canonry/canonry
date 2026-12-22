@@ -25,6 +25,7 @@ import { Bot, CalendarDays, Check, Minus, Search } from 'lucide-react'
 import { type ReactNode, useContext, useEffect, useId, useRef, useState } from 'react'
 
 import { fetchRunDetail, type GroundingSource } from '../../api.js'
+import { evidenceRowPlace } from '../../build-dashboard.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { addEvidenceAnswer, type EvidenceSlot } from '../../lib/evidence-slot.js'
@@ -156,10 +157,10 @@ function checkKey(run: RunHistoryPoint) {
 }
 
 async function fetchAnswer(runId: string, query: string, provider: string, location: string | null) {
-  const { snapshots } = await fetchRunDetail(runId)
+  const run = await fetchRunDetail(runId)
   let slot: EvidenceSlot | undefined
-  for (const answer of snapshots ?? []) {
-    if (answer.query === query && answer.provider === provider && (answer.location ?? null) === location) {
+  for (const answer of run.snapshots ?? []) {
+    if (answer.query === query && answer.provider === provider && (answer.location ?? run.location ?? null) === location) {
       slot = addEvidenceAnswer(slot, answer)
     }
   }
@@ -428,7 +429,8 @@ export function EvidenceDrawer({ projectName, dashboard, evidenceId, initialTab,
   onClose: () => void
   onClosed: () => void
 }) {
-  const { commandCenter, evidenceLoading, evidenceError, isError, refetch } = useProjectDashboard(projectName, { evidence: true })
+  const { commandCenter, evidenceLoading, evidenceError, isError, refetch } = useProjectDashboard(projectName,
+    { evidence: true, place: projectName ? evidenceRowPlace(projectName, evidenceId) : undefined })
   const selected = findEvidenceForModal(commandCenter, dashboard, evidenceId)
   if (selected) {
     // A refresh can reuse a row index for a different answer. Keep the open

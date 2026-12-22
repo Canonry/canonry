@@ -184,10 +184,30 @@ function summaryFromRun(run: ApiRun): string {
 export type EvidenceScope = 'history' | 'latest'
 
 export interface EvidenceRuns {
-  /** The project's AI Visibility runs, which say which answers belong to a whole check. */
+  /** The AI Visibility runs read, which say which answers belong to a whole check. */
   runs?: readonly ApiRun[]
   /** Runs of chosen queries since the check in `latestRunDetails`, newest first. */
   laterRunDetails?: readonly ApiRunDetail[]
+  /** The one place `runs` asked from. Answers of any other run are then left out. */
+  place?: string
+}
+
+const evidenceRowPrefix = (projectName: string) => `evidence_${projectName}_`
+
+/** The place whose list a row came from, when it was one place's. Each list numbers its own rows. */
+export function evidenceRowPlace(projectName: string, id: string): string | undefined {
+  return /^\d+@(.+)$/s.exec(id.slice(evidenceRowPrefix(projectName).length))?.[1]
+}
+
+/** The part of the history these runs answered. */
+function answeredBy(runs: readonly ApiRun[], timeline: readonly ApiTimelineEntry[]): ApiTimelineEntry[] {
+  const ids = new Set(runs.map(run => run.id))
+  const own = <T extends { runId: string }>(points: readonly T[]) => points.filter(point => ids.has(point.runId))
+  const eachOwn = <T extends { runId: string }>(series: Record<string, T[]> | undefined) =>
+    series && Object.fromEntries(Object.entries(series).map(([key, points]) => [key, own(points)]))
+  return timeline.map(entry => ({
+    ...entry, runs: own(entry.runs), providerRuns: eachOwn(entry.providerRuns), modelRuns: eachOwn(entry.modelRuns),
+  }))
 }
 
 /** The answers to queries the check never asked, such as one added since. A query it did ask keeps the check's answers. */
@@ -205,15 +225,21 @@ function answersAskedSince(
 
 export function buildEvidenceFromTimeline(
   projectName: string,
-  timeline: ApiTimelineEntry[],
+  history: ApiTimelineEntry[],
   latestRunDetails: ApiRunDetail[],
   savedQueries: ApiQuery[],
   queryClassifier: QueryClassifier | null,
   scope: EvidenceScope = 'history',
-  { runs = [], laterRunDetails = [] }: EvidenceRuns = {},
+  { runs = [], laterRunDetails = [], place }: EvidenceRuns = {},
 ): CitationInsightVm[] {
+  const timeline = place ? answeredBy(runs, history) : history
+  // An engine can ignore the place it is given, and its answer is then saved without one. It still
+  // counts under the place its run asked from, as the report counts it.
+  const runPlaces = new Map([...runs, ...latestRunDetails, ...laterRunDetails].map(run => [run.id, run.location ?? null]))
+  const placeOf = (answer: { runId: string; location?: string | null }) => answer.location ?? runPlaces.get(answer.runId) ?? null
   const results: CitationInsightVm[] = []
   let idx = 0
+  const nextId = () => `${evidenceRowPrefix(projectName)}${idx++}${place ? `@${place}` : ''}`
   const seenQueries = new Set<string>()
   const { checkIds } = visibilityChecks(runs)
   const outsideCheckIds = new Set(runs.flatMap(run => checkIds.has(run.id) ? [] : [run.id]))
@@ -231,7 +257,7 @@ export function buildEvidenceFromTimeline(
       JSON.stringify([query, provider, location ?? null])
     for (const snap of allSnapshots) {
       if (snap.query) {
-        const key = slotKey(snap.query, snap.provider, snap.location)
+        const key = slotKey(snap.query, snap.provider, placeOf(snap))
         snapshotsByKey.set(key, addEvidenceAnswer(snapshotsByKey.get(key), snap))
       }
     }
@@ -239,7 +265,7 @@ export function buildEvidenceFromTimeline(
     // Locations seen across the latest-run group (one entry per fan-out location).
     // When a project runs without any location, the set contains a single null entry
     // so the (query × provider) loop still emits a row.
-    const locationsInLatestRun = new Set<string | null>(allSnapshots.map(s => s.location ?? null))
+    const locationsInLatestRun = new Set<string | null>(allSnapshots.map(placeOf))
     if (locationsInLatestRun.size === 0) locationsInLatestRun.add(null)
 
     // Collect unique providers from the full timeline history (not just the latest run)
@@ -282,7 +308,7 @@ export function buildEvidenceFromTimeline(
           ? locationsWithSnap
           : (hasHistory ? [null] : [])
         if (!rowLocations.length) continue
-        const { byModel, byRun } = indexProviderModels(entry, provider)
+        const { byModel, byRun } = indexProviderModels(entry, provider, placeOf)
         for (const location of rowLocations) {
           const slot = snapshotsByKey.get(slotKey(entry.query, provider, location))
           const snap = slot?.answer
@@ -295,8 +321,8 @@ export function buildEvidenceFromTimeline(
           const model = snap?.model ?? null
           const rawProviderHistory = entry.providerRuns?.[provider]
           const rawModelHistory = snap ? byModel.get(model) : undefined
-          const filterByLocation = <T extends { location?: string | null }>(rows: T[] | undefined): T[] | undefined =>
-            rows?.filter(r => (r.location ?? null) === location)
+          const filterByLocation = <T extends { runId: string; location?: string | null }>(rows: T[] | undefined): T[] | undefined =>
+            rows?.filter(r => placeOf(r) === location)
           // History-only synthetic rows (location === null, snap missing)
           // legitimately summarize cross-location continuity, so keep the
           // unfiltered series in that case.
@@ -358,7 +384,7 @@ export function buildEvidenceFromTimeline(
           // A historical-only badge keeps all locations for the detail view.
           // Its transition and streak both refer to the last point's location.
           const streakHistory = !snap && point
-            ? stateHistory?.filter(row => (row.location ?? null) === (point.location ?? null))
+            ? stateHistory?.filter(row => placeOf(row) === placeOf(point))
             : stateHistory
           const streak = streakHistory
             ? computeStreak(streakHistory)
@@ -371,10 +397,10 @@ export function buildEvidenceFromTimeline(
           const runHistory: RunHistoryPoint[] = (displayedHistory ?? [])
             .map(r => ({
               runId: r.runId,
-              location: r.location,
+              location: placeOf(r),
               citationState: r.citationState,
               createdAt: r.createdAt,
-              model: baseHistoryScope === 'model' ? model : byRun.get(r.runId)?.get(r.location ?? null) ?? null,
+              model: baseHistoryScope === 'model' ? model : byRun.get(r.runId)?.get(placeOf(r)) ?? null,
               answerMentioned: r.answerMentioned,
               visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
               visibilityTransition: r.visibilityTransition,
@@ -409,7 +435,7 @@ export function buildEvidenceFromTimeline(
           ])]
 
           results.push({
-            id: `evidence_${projectName}_${idx++}`,
+            id: nextId(),
             query: entry.query,
             queryId: snap?.queryId ?? null,
             sourceSnapshotId: snap?.id ?? null,
@@ -419,7 +445,7 @@ export function buildEvidenceFromTimeline(
             provider: snap?.provider ?? provider,
             model: snap?.model ?? null,
             servedModel: snap?.servedModel ?? null,
-            location: snap?.location ?? location,
+            location,
             citationState: snapState,
             ...assessment,
             visibilityChangeLabel: changeLabel(effectiveVisibilityTransition, visibilityStreak, {
@@ -467,7 +493,7 @@ export function buildEvidenceFromTimeline(
     const skipped = pendingReason === 'not-in-latest-check'
     const awaiting = skipped ? 'No answer in the latest check' : 'Awaiting first check'
     results.push({
-      id: `evidence_${projectName}_${idx++}`,
+      id: nextId(),
       query: q.query,
       queryId: q.id,
       sourceSnapshotId: null,
@@ -504,7 +530,7 @@ export function buildEvidenceFromTimeline(
   return results
 }
 
-function indexProviderModels(entry: ApiTimelineEntry, provider: string) {
+function indexProviderModels(entry: ApiTimelineEntry, provider: string, placeOf: (answer: ApiTimelineRunEntry) => string | null) {
   const byModel = new Map<string | null, ApiTimelineRunEntry[]>()
   const byRun = new Map<string, Map<string | null, string | null>>()
   const prefix = `${provider}:`
@@ -529,30 +555,12 @@ function indexProviderModels(entry: ApiTimelineEntry, provider: string) {
         locations = new Map()
         byRun.set(run.runId, locations)
       }
-      const location = run.location ?? null
+      const location = placeOf(run)
       locations.set(location, consensusModel(locations.get(location), model))
     }
   }
 
   return { byModel, byRun }
-}
-
-// A provider missing from the latest run has one history-only row across
-// locations. Keep that row for All, but split it for filters and comparisons.
-export function evidenceByLocation(items: CitationInsightVm[]): CitationInsightVm[] {
-  return items.flatMap(item => {
-    if (!item.provider || item.sourceRunId !== null || !item.runHistory.length) return [item]
-    const histories = new Map<string | null, RunHistoryPoint[]>()
-    for (const point of item.runHistory) {
-      const location = point.location ?? null
-      const history = histories.get(location) ?? []
-      history.push(point)
-      histories.set(location, history)
-    }
-    return [...histories].map(([location, runHistory]) => ({
-      ...item, location, runHistory, modelsSeen: collectModels(runHistory), modelTransitions: computeModelTransitions(runHistory),
-    }))
-  })
 }
 
 function collectModels(history: RunHistoryPoint[]): string[] {
@@ -666,6 +674,8 @@ export interface ProjectData {
   queries: ApiQuery[]
   competitors: ApiCompetitor[]
   timeline: ApiTimelineEntry[]
+  /** Set when `runs` holds only the runs that asked from this place. */
+  place?: string
   /** All runs in the latest fan-out group (same `createdAt`). Each entry is one
    * location for a multi-location sweep, or a single-element array for a
    * single-location / project-wide run. Empty when the project has never run. */

@@ -2020,6 +2020,58 @@ test('a completed sweep discovered by the mounted Simple route refreshes the num
   expect(report.queryByText('1 of 4 answers')).toBeNull()
 })
 
+test('picking a place lists, rates and opens the answers of that place\'s own newest check', async () => {
+  const project = projectDtoSchema.parse({ id: 'project_citypoint', name: 'Citypoint Dental NYC', canonicalDomain: 'citypoint.example', country: 'US', language: 'en' })
+  // Leeds was checked once. York has been checked again since. The engine ignored both places, so it saved neither.
+  const runs = [['leeds-1', 'Leeds', '2026-09-01T12:00:00.000Z'], ['york-1', 'York', '2026-09-01T12:00:00.000Z'], ['york-2', 'York', '2026-09-15T12:00:00.000Z']].map(([id, location, createdAt]) => ({
+    id: id!, location: location!, createdAt: createdAt!, projectId: project.id, kind: 'answer-visibility', status: 'completed', trigger: 'manual', startedAt: createdAt!, finishedAt: createdAt!, error: null,
+  }))
+  const points = runs.map(run => ({ runId: run.id, createdAt: run.createdAt, location: null, citationState: 'not-cited', transition: 'new', answerMentioned: false, mentionState: 'not-mentioned', mentionTransition: 'new' }))
+  const report = visibilityReportResponse({ queryClass: 'non-brand' })
+  report.filterOptions.locations = [{ kind: 'all' }, { kind: 'exact', value: 'Leeds' }, { kind: 'exact', value: 'York' }]
+  const { page, observed, queryClient, projectName } = await renderScopeRoute('/projects/project_citypoint', url => {
+    if (url.pathname.endsWith('/measurement-plan')) return jsonResponse({ active: null })
+    if (url.pathname.endsWith('/measurement-setup')) return jsonResponse(simpleMeasurementSetupResponse())
+    if (url.pathname.endsWith('/visibility-report')) return jsonResponse(report)
+    if (url.pathname.endsWith('/queries')) return jsonResponse([{ id: 'dentist', query: 'dentist near me', createdAt: '2026-08-01T00:00:00.000Z' }])
+    if (url.pathname.endsWith('/timeline')) return jsonResponse([{ query: 'dentist near me', runs: points, providerRuns: { openai: points }, modelRuns: {} }])
+    if (url.pathname.endsWith('/runs') && url.searchParams.get('kind') === 'answer-visibility') return jsonResponse(runs)
+    if (url.pathname.endsWith('/sentiment/settings')) return jsonResponse({ installEnabled: true, enabled: true, ready: true, readinessReasons: [], actions: { configure: false, backfill: false } })
+    // The page's summary numbers come from the fixture.
+    if (url.pathname.endsWith('/overview')) return new Promise<Response>(() => {})
+    const run = runs.find(item => url.pathname.endsWith(`/runs/${item.id}`))
+    return run && jsonResponse({ ...run, snapshots: [{
+      id: `${run.id}-answer`, runId: run.id, queryId: 'dentist', query: 'dentist near me', provider: 'openai', model: 'search-model', location: null, citationState: 'not-cited', answerMentioned: false,
+      mentionState: 'not-mentioned', answerText: `The ${run.id} answer`, citedDomains: [], competitorOverlap: [], groundingSources: [], searchQueries: [], createdAt: run.createdAt,
+    }] })
+  })
+  onTestFinished(() => queryClient.clear())
+  await act(async () => { queryClient.setQueryData(getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: projectName } }), project) })
+  const pickPlace = async (from: string, place: string, runId: string) => {
+    fireEvent.click(await page.findByRole('button', { name: from }))
+    fireEvent.click(page.getByRole('menuitemradio', { name: place }))
+    await waitFor(() => expect(observed.some(url => url.pathname.endsWith('/sentiment') && url.searchParams.get('runId') === runId)).toBe(true))
+  }
+  const readAnswer = async (runId: string) => {
+    fireEvent.click(await page.findByRole('button', { name: 'Read answer' }))
+    const drawer = within(await page.findByRole('dialog', { name: 'dentist near me' }))
+    expect(await drawer.findByText(`The ${runId} answer`)).toBeTruthy()
+    return drawer
+  }
+
+  await pickPlace('All places', 'Leeds', 'leeds-1')
+  fireEvent.click(await page.findByRole('button', { name: /^dentist near me/ }))
+  await readAnswer('leeds-1')
+  fireEvent.keyDown(page.getByRole('dialog'), { key: 'Escape' })
+  await waitFor(() => expect(page.queryByRole('dialog')).toBeNull())
+  // An earlier check of the same place opens too.
+  await pickPlace('Leeds', 'York', 'york-2')
+  const york = await readAnswer('york-2')
+  fireEvent.click(york.getByRole('button', { name: /Sep 15/ }))
+  fireEvent.click(await page.findByRole('menuitemradio', { name: /^Sep 1(?!5)/ }))
+  expect(await york.findByText('The york-1 answer')).toBeTruthy()
+})
+
 test('a running spot check keeps the Run button waiting', async () => {
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, {
     configureFixture(dashboard) {

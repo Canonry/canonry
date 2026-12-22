@@ -124,7 +124,6 @@ import {
   normalizeProviderName,
   resolveAiVisibilityProviderReadiness,
 } from '../lib/ai-visibility-provider-readiness.js'
-import { evidenceByLocation } from '../build-dashboard.js'
 import type { ProjectCommandCenterVm } from '../view-models.js'
 
 export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'competitors' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
@@ -1425,6 +1424,8 @@ function ProjectPageContent({
   const reportScopeQuery = useVisibilityReportFirstPage(projectName, visibilitySelection, { enabled: scopeSlot.kind === 'report-picker' })
   const needsSimpleEvidence = tab === 'overview' && isSimpleOverview && !isMeasurementModeUnresolved
   const evidenceDashboard = useProjectDashboard(projectName, { evidence: needsSimpleEvidence })
+  const placeDashboard = useProjectDashboard(needsSimpleEvidence && locationFilter ? projectName : null, { evidence: true, place: locationFilter })
+  const listDashboard = locationFilter ? placeDashboard : evidenceDashboard
   const visibilityEvidence = evidenceDashboard.commandCenter?.visibilityEvidence ?? model.visibilityEvidence
   // One query classifier for the trend and the class-split cards. Evidence rows
   // carry the class the query table shows; anything else (a removed query, a
@@ -1673,7 +1674,6 @@ function ProjectPageContent({
   const hasVisibilityBaseline = model.queryCounts.total > 0
   const selectedRunId = isEmbed() && !hasVisibilityBaseline ? evidenceDashboard.selectedQueriesRunId : undefined
 
-  const locationEvidence = useMemo(() => evidenceByLocation(visibilityEvidence), [visibilityEvidence])
   // The authoritative tracked-query set — every query the project tracks,
   // including ones added but not yet run (build-dashboard seeds a "pending"
   // evidence row for those). Sorted for a stable order in the manage panel.
@@ -1759,12 +1759,7 @@ function ProjectPageContent({
     ? managedSweepDate(sweepSchedule.nextRunAt, sweepSchedule.timezone)
     : null
   const nextSweepLabel = nextSweepDate ? `Next AI Visibility check ${nextSweepDate}` : null
-  // The dashboard already scopes each history to its engine and location.
-  // Filtering those rows keeps the answer and timeline on the same refresh.
-  const filteredEvidence = useMemo(() => locationFilter !== undefined
-    ? locationEvidence.filter(row => (row.location ?? '') === locationFilter)
-    : visibilityEvidence,
-  [visibilityEvidence, locationEvidence, locationFilter])
+  const listEvidence = locationFilter ? placeDashboard.commandCenter?.visibilityEvidence ?? [] : visibilityEvidence
 
   // `if (!model)` branch removed — the wrapper guarantees `model` is set
   // by the time we render `ProjectPageContent`. The wrapper also owns the
@@ -1909,9 +1904,9 @@ function ProjectPageContent({
     let sentimentSelection = sentimentSelectionFromVisibility(isSimpleOverview ? { ...visibilitySelection, queryClass: simpleQueryClass } : visibilitySelection, isSimpleOverview ? 'simple' : 'advanced', typeof projectSearchParams.sentimentEvaluationDefinitionId === 'string' ? projectSearchParams.sentimentEvaluationDefinitionId : undefined)
     if (isSimpleOverview) {
       sentimentSelection.location = locationFilter === '' ? 'none' : locationFilter
-      sentimentSelection = sentimentSelectionForSimpleEvidence(sentimentSelection, filteredEvidence, evidenceProvider)
+      sentimentSelection = sentimentSelectionForSimpleEvidence(sentimentSelection, listEvidence, evidenceProvider)
     }
-    return <SentimentScopeProvider hasSourceEvidence={!isSimpleOverview || Boolean(sentimentSelection.runId || sentimentSelection.runIds?.length)} evidenceReady={!isSimpleOverview || !(evidenceDashboard.isLoading || evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError)} waitForResolvedRun={!isSimpleOverview} projectName={projectName} runOptions={model.visibilitySweeps.slice(0, SENTIMENT_BACKFILL_SWEEP_OPTIONS).map(run => ({ id: run.id, label: formatTimestamp(run.finishedAt ?? run.createdAt) }))} selection={sentimentSelection}>{content}</SentimentScopeProvider>
+    return <SentimentScopeProvider hasSourceEvidence={!isSimpleOverview || Boolean(sentimentSelection.runId || sentimentSelection.runIds?.length)} evidenceReady={!isSimpleOverview || !(listDashboard.isLoading || listDashboard.evidenceLoading || listDashboard.evidenceError)} waitForResolvedRun={!isSimpleOverview} projectName={projectName} runOptions={model.visibilitySweeps.slice(0, SENTIMENT_BACKFILL_SWEEP_OPTIONS).map(run => ({ id: run.id, label: formatTimestamp(run.finishedAt ?? run.createdAt) }))} selection={sentimentSelection}>{content}</SentimentScopeProvider>
   }
 
   // The context row's measurement scope slot. Each tab owns recovery for a
@@ -2052,21 +2047,21 @@ function ProjectPageContent({
     </div>
   ) : null
 
-  const queryEvidence = evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError ? (
+  const queryEvidence = listDashboard.evidenceLoading || listDashboard.evidenceError ? (
     <>
       {evidenceActions && <div className="mb-3 flex justify-end">{evidenceActions}</div>}
       {evidenceQueryEditor}
-      {evidenceDashboard.evidenceLoading ? (
+      {listDashboard.evidenceLoading ? (
         <p role="status" className="text-copy-14 text-secondary">Loading query evidence…</p>
       ) : (
         <div role="alert" className="text-label-14 text-secondary">
           <p>Could not load query evidence.</p>
-          <Button type="button" variant="outline" onClick={() => { void evidenceDashboard.refetch() }}>Retry</Button>
+          <Button type="button" variant="outline" onClick={() => { void listDashboard.refetch() }}>Retry</Button>
         </div>
       )}
     </>
   ) : (
-    <EvidenceTable defaultDensity="compact" queryClass={simpleQueryClass} evidence={filteredEvidence} providerSelection={evidenceProvider} onProviderSelectionChange={setEvidenceProvider} addedQueries={model.movementComparison.addedQueries} actions={evidenceActions} actionPanel={evidenceQueryEditor} />
+    <EvidenceTable defaultDensity="compact" queryClass={simpleQueryClass} evidence={listEvidence} providerSelection={evidenceProvider} onProviderSelectionChange={setEvidenceProvider} addedQueries={model.movementComparison.addedQueries} actions={evidenceActions} actionPanel={evidenceQueryEditor} />
   )
 
   const visibilityActions = showVisibilityChecks ? (

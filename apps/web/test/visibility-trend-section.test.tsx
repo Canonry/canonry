@@ -630,6 +630,8 @@ interface SavedRun {
   status?: 'completed' | 'partial' | 'cancelled'
   /** The queries this run was asked to answer. Left out, it checked the whole project. */
   only?: string[]
+  /** Where this run asked from. OpenAI ignores it here, and its answers are then saved without a place. */
+  place?: string
   /** Each query's answers: whether each engine named the brand. An engine that failed has none. */
   answers: Record<string, Partial<Record<Engine, boolean>>>
 }
@@ -637,14 +639,14 @@ interface SavedRun {
 /** Answers every read AI Visibility makes from one table of saved runs, as the server derives them. */
 function serveRuns(runs: SavedRun[], tracked: string[]) {
   const createdAt = (id: string) => runs.find(run => run.id === id)!.at
-  const run = ({ id, at, status = 'completed', only }: SavedRun) => ({
-    id, projectId: 'p1', kind: 'answer-visibility', status, trigger: 'manual', location: null, error: null,
+  const run = ({ id, at, status = 'completed', only, place = null }: SavedRun) => ({
+    id, projectId: 'p1', kind: 'answer-visibility', status, trigger: 'manual', location: place, error: null,
     createdAt: at, startedAt: at, finishedAt: at, queries: only ?? null, measurementScope: null,
   })
   const answers = (saved: SavedRun) => Object.entries(saved.answers).flatMap(([query, engines]) =>
     Object.entries(engines).map(([provider, answerMentioned]) => ({
       id: `${saved.id}-${query}-${provider}`, runId: saved.id, queryId: query, query, provider, model: `${provider}-test`, servedModel: null,
-      location: null, answerMentioned, mentionState: answerMentioned ? 'mentioned' : 'not-mentioned', citationState: 'not-cited',
+      location: provider === 'openai' ? null : saved.place ?? null, answerMentioned, mentionState: answerMentioned ? 'mentioned' : 'not-mentioned', citationState: 'not-cited',
       answerText: `About ${query}`, citedDomains: [], competitorOverlap: [], recommendedCompetitors: [], groundingSources: [], searchQueries: [], createdAt: saved.at,
     })))
   const history = (saved: SavedRun[], query: string, provider?: string) => saved.flatMap(answers)
@@ -652,10 +654,11 @@ function serveRuns(runs: SavedRun[], tracked: string[]) {
     .map(({ runId, answerMentioned, mentionState, citationState, location }) => ({
       runId, createdAt: createdAt(runId), answerMentioned, mentionState, citationState, location, transition: 'not-cited', mentionTransition: mentionState,
     }))
+  const locations = [...new Set(runs.flatMap(({ place }) => place ?? []))].map(label => ({ label, city: label, region: '', country: 'GB' }))
   return mockFetch((url) => {
     const { pathname, searchParams } = new URL(url, 'http://localhost')
     const path = pathname.replace(/^\/api\/v1/, '')
-    if (path === '/projects/test-project') return jsonResponse({ id: 'p1', name: 'test-project', displayName: 'Northstar', canonicalDomain: 'test.example', country: 'US', language: 'en', tags: [], labels: {}, providers: ['gemini', 'openai'], locations: [] })
+    if (path === '/projects/test-project') return jsonResponse({ id: 'p1', name: 'test-project', displayName: 'Northstar', canonicalDomain: 'test.example', country: 'US', language: 'en', tags: [], labels: {}, providers: ['gemini', 'openai'], locations })
     if (path === '/projects/test-project/runs') return jsonResponse(runs.map(run))
     if (path === '/projects/test-project/queries') return jsonResponse(tracked.map(query => ({ id: query, query, createdAt: '2026-01-01T00:00:00.000Z' })))
     if (path === '/projects/test-project/timeline') {
@@ -670,13 +673,15 @@ function serveRuns(runs: SavedRun[], tracked: string[]) {
       return jsonResponse({ ...run(saved), snapshots: answers(saved) })
     }
     if (path === '/projects/test-project/visibility-report') {
-      const [from, to, engine] = ['from', 'to', 'provider'].map(name => searchParams.get(name))
-      const checks = runs.filter(({ at, status, only }) => !only && status !== 'cancelled' && (!from || at >= from) && (!to || at <= to))
+      const [from, to, engine, location] = ['from', 'to', 'provider', 'location'].map(name => searchParams.get(name))
+      const checks = runs.filter(({ at, status, only, place }) => !only && status !== 'cancelled' && (!from || at >= from) && (!to || at <= to) && (!location || place === location))
       return jsonResponse(makeV8Report({
         providers: ['gemini', 'openai'],
-        trend: checks.map((saved) => {
-          const counted = answers(saved).filter(answer => !engine || answer.provider === engine)
-          return { runId: saved.id, createdAt: saved.at, mentionNum: counted.filter(answer => answer.answerMentioned).length, mentionDenom: counted.length, citedNum: 0, citedDenom: counted.length, continuityState: 'comparable' as const }
+        // A check of several places is one run per place, all started together.
+        trend: [...new Set(checks.map(({ at }) => at))].map((at) => {
+          const asked = checks.filter(saved => saved.at === at)
+          const counted = asked.flatMap(answers).filter(answer => !engine || answer.provider === engine)
+          return { runId: asked[0]!.id, createdAt: at, mentionNum: counted.filter(answer => answer.answerMentioned).length, mentionDenom: counted.length, citedNum: 0, citedDenom: counted.length, continuityState: 'comparable' as const }
         }),
       }))
     }
@@ -689,10 +694,11 @@ function serveRuns(runs: SavedRun[], tracked: string[]) {
 /** The page's trend above its Queries list, on the same saved answers. */
 function AiVisibility() {
   const [provider, setProvider] = React.useState('')
-  const { commandCenter } = useProjectDashboard('test-project', { evidence: true })
+  const [place, setPlace] = React.useState('')
+  const { commandCenter } = useProjectDashboard('test-project', { evidence: true, place })
   return (
     <WithPageHead>
-      <VisibilityTrendSection projectName="test-project" provider={provider} onProviderChange={setProvider} />
+      <VisibilityTrendSection projectName="test-project" provider={provider} onProviderChange={setProvider} location={place} onLocationChange={setPlace} />
       <EvidenceTable evidence={commandCenter?.visibilityEvidence ?? []} providerSelection={provider} onProviderSelectionChange={setProvider} />
     </WithPageHead>
   )
@@ -771,6 +777,25 @@ test('the change compares each answer with the check before, whatever else has a
   await change('Change since Mar 27, without OpenAI', '100% 2 of 2 answers, up 100.0 pts since Mar 27')
   pick('All engines', 'OpenAI')
   await change('No earlier answers to compare with', '100% 1 of 1 answers')
+
+  // Leeds was not asked again on Apr 11. An answer counts where its run asked, even one saved without a place.
+  open([
+    { id: 'mar-27-york', at: '2026-03-27T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: true, openai: false } } },
+    { id: 'mar-27-leeds', at: '2026-03-27T14:00:00.000Z', place: 'Leeds', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: false, openai: false } } },
+    { id: 'apr-3-york', at: '2026-04-03T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: false }, 'roof repair': { gemini: true, openai: false } } },
+    { id: 'apr-3-leeds', at: '2026-04-03T14:00:00.000Z', place: 'Leeds', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: false, openai: true } } },
+    { id: 'apr-11-york', at: '2026-04-11T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: false, openai: true } } },
+  ], ['metal roofs', 'roof repair'])
+  const tabs = () => screen.getAllByRole('tab').map(tab => tab.textContent)
+  const york = ['All2', 'Lost1', 'Gained2', 'Not mentioned0', 'Not cited2']
+  await change('Change since Apr 3', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
+  await waitFor(() => expect(tabs()).toEqual(york))
+  pick('All places', 'York')
+  await change('Change since Apr 3', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
+  await waitFor(() => expect(tabs()).toEqual(york))
+  pick('York', 'Leeds')
+  await change('Change since Mar 27', '75.0% 3 of 4 answers, up 50.0 pts since Mar 27')
+  await waitFor(() => expect(tabs()).toEqual(['All2', 'Lost0', 'Gained2', 'Not mentioned0', 'Not cited2']))
 })
 
 test('reads the head and legend from the API rates, so a rate near either end never prints as 0% or 100%', async () => {

@@ -2114,7 +2114,7 @@ function V8AiVisibilitySection({
   const project = projectQuery.data ?? null
 
   // Cached dashboard evidence for Simple matched-answer change & Lost/Gained jumps
-  const simpleDashboard = useProjectDashboard(mode === 'simple' && !evidenceProp ? projectName : null, { evidence: true })
+  const simpleDashboard = useProjectDashboard(mode === 'simple' && !evidenceProp ? projectName : null, { evidence: true, place: activeLocation || undefined })
   const evidenceRows = evidenceProp ?? simpleDashboard.commandCenter?.visibilityEvidence ?? []
 
   // Publish Aero context so built-in analyst reads the active filter selection
@@ -2465,11 +2465,10 @@ function V8AiVisibilitySection({
     const tally = tallyEvidenceQueries(evidenceRows, {
       queryClass: activeClass,
       provider: activeProvider,
-      location: activeLocation || undefined,
       checkAt: latestCheckPoint.createdAt,
     })
     return showsNewestAnswers || (tally.matchedAnswers > 0 && tally.answers === latestCheckPoint.answerCount) ? tally : null
-  }, [activeClass, activeLocation, activeProvider, evidenceRows, mode, latestCheckPoint, showsNewestAnswers])
+  }, [activeClass, activeProvider, evidenceRows, mode, latestCheckPoint, showsNewestAnswers])
 
   // Landscape data & competitor lookup by Eastern day / runId
   const periodCompetitors = periodCompetitorsQuery.data

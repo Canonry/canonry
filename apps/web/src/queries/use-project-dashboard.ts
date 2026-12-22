@@ -15,7 +15,7 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 import { normalizeQueryText, RunTriggers } from '@canonry/canonry-contracts'
 import { buildProjectCommandCenter } from '../lib/project-evidence.js'
-import { visibilityChecks } from '../lib/visibility-checks.js'
+import { askedFrom, visibilityChecks } from '../lib/visibility-checks.js'
 import type { ProjectData } from '../build-dashboard.js'
 import type { ProjectCommandCenterVm } from '../view-models.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
@@ -44,6 +44,8 @@ interface ProjectDashboardOptions {
   watchVisibilitySchedule?: boolean
   /** Full answer history is needed by Simple evidence and the answer drawer. */
   evidence?: boolean
+  /** Read one place from its own runs, as the report does. Its newest check can be older than the project's. */
+  place?: string
 }
 
 /** Project identity loads independently of optional summary and evidence reads. */
@@ -108,10 +110,12 @@ export function useProjectDashboard(
   })
 
   const project = projectQuery.data ?? null
-  const projectRuns = useMemo(() => {
+  const { place } = options
+  const allRuns = useMemo(() => {
     if (!project) return []
     return Array.isArray(runsQuery.data) ? runsQuery.data.filter(r => r.projectId === project.id) : []
   }, [project, runsQuery.data])
+  const projectRuns = useMemo(() => place ? allRuns.filter(run => askedFrom(run, place)) : allRuns, [allRuns, place])
 
   // The answers shown are the newest whole check's, with every location's run,
   // so the list, the headline rates and the chart read the same check.
@@ -186,12 +190,14 @@ export function useProjectDashboard(
     return () => window.clearTimeout(timer)
   }, [nextCheck, refreshOverview])
 
+  // One place can share the project's newest run and still have an earlier check before it, so how
+  // far back the history reaches is part of the key. That history counts every place's runs.
   const evidenceQuery = useQuery({
-    queryKey: ['project-dashboard-full', project?.id ?? null, latestRunIdsKey || 'none', 'evidence'] as const,
+    queryKey: ['project-dashboard-full', project?.id ?? null, latestRunIdsKey || 'none', checks.previousAt, 'evidence'] as const,
     queryFn: async () => {
       const [queries, timeline, latestRunDetails] = await Promise.all([
         fetchQueries(projectName!),
-        fetchTimeline(projectName!, undefined, timelineRunLimit(projectRuns, checks.previousAt)),
+        fetchTimeline(projectName!, undefined, timelineRunLimit(allRuns, checks.previousAt)),
         Promise.all(checks.shown.map(run => fetchRunDetail(run.id))),
       ])
       // A query added since that check has at most been asked on its own.
@@ -216,6 +222,7 @@ export function useProjectDashboard(
       timeline: evidence?.timeline ?? [],
       latestRunDetails: evidence?.latestRunDetails ?? [],
       laterRunDetails: evidence?.laterRunDetails ?? [],
+      place,
       previousRunDetails: [],
       competitors: [],
       overview: options.overview ? overviewQuery.data?.overview ?? null : null,
@@ -234,7 +241,7 @@ export function useProjectDashboard(
       }
     }
     return built
-  }, [project, projectRuns, evidenceQuery.data, overviewQuery.data, initialCommandCenter, options.evidence, options.overview, runsQuery.data])
+  }, [project, projectRuns, place, evidenceQuery.data, overviewQuery.data, initialCommandCenter, options.evidence, options.overview, runsQuery.data])
 
   const refetch = useCallback(async () => {
     await Promise.all([

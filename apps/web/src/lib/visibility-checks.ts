@@ -1,4 +1,4 @@
-import { formatIsoDateInTimeZone, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, normalizeIdentityText, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import type { ApiRun } from '../api.js'
 
 const DAY_MS = 86_400_000
@@ -15,6 +15,11 @@ export function lastOfEachCheck<T extends { createdAt: string }>(checks: readonl
     const next = checks[index + 1]
     return !next || !isSameCheck(check.createdAt, next.createdAt)
   })
+}
+
+/** Whether a run asked from this place, matching names as the API's own reads do. */
+export function askedFrom(run: ApiRun, place: string): boolean {
+  return run.location != null && normalizeIdentityText(run.location) === normalizeIdentityText(place)
 }
 
 /**

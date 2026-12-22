@@ -6,7 +6,8 @@ import {
   summarizeSignalHistory,
   summarizeSignalsForItems,
 } from '../src/components/project/EvidenceTable.js'
-import { evidenceByLocation } from '../src/build-dashboard.js'
+import type { ApiRunDetail, ApiTimelineEntry } from '../src/api.js'
+import { buildEvidenceFromTimeline } from '../src/build-dashboard.js'
 import type { CitationInsightVm, RunHistoryPoint } from '../src/view-models.js'
 
 function point(overrides: Partial<RunHistoryPoint>): RunHistoryPoint {
@@ -97,19 +98,34 @@ test('summarizeSignalsForItems aggregates provider rows into latest-run chips', 
 })
 
 test('a previous-only engine contributes its signals only in the locations where they were observed', () => {
-  const earlier = item([
-    point({ runId: 'east1', location: 'East', citationState: 'cited', answerMentioned: true }),
-    point({ runId: 'none1', location: null, citationState: 'not-cited', answerMentioned: false }),
-  ], { provider: 'claude', sourceSnapshotId: null, sourceRunId: null })
-  const current = (location: string | null, prefix: string) => item([
-    point({ runId: prefix + '1', location, citationState: 'not-cited', answerMentioned: false }),
-    point({ runId: prefix + '2', location, citationState: 'cited', answerMentioned: true, createdAt: '2026-06-02T00:00:00Z' }),
-  ], { location, sourceRunId: prefix + '2' })
-  const rows = evidenceByLocation([earlier, current('East', 'east'), current(null, 'none')])
-  const labels = (location: string | null) => summarizeSignalsForItems(rows.filter(row => row.location === location)).map(signal => signal.label)
+  const run = (id: string, location: string, createdAt: string) => ({
+    id, location, createdAt, projectId: 'p1', kind: 'answer-visibility', status: 'completed', trigger: 'manual', startedAt: createdAt, finishedAt: createdAt, error: null,
+  })
+  const runs = [
+    run('east1', 'East', '2026-06-01T00:00:00Z'), run('west1', 'West', '2026-06-01T00:00:00Z'),
+    run('east2', 'East', '2026-06-02T00:00:00Z'), run('west2', 'West', '2026-06-02T00:00:00Z'),
+  ]
+  const answer = (runId: string, present: boolean) => {
+    const { location, createdAt } = runs.find(item => item.id === runId)!
+    return { runId, location, createdAt, citationState: present ? 'cited' : 'not-cited', transition: 'new', answerMentioned: present }
+  }
+  // Claude answered the first check only, and named the brand in the East.
+  const history = [{
+    query: 'test query',
+    runs: [],
+    providerRuns: {
+      claude: [answer('east1', true), answer('west1', false)],
+      gemini: [answer('east1', false), answer('west1', false), answer('east2', true), answer('west2', true)],
+    },
+    modelRuns: {},
+  }] as unknown as ApiTimelineEntry[]
+  const labels = (place: string) => {
+    const own = runs.filter(item => item.location === place)
+    const latest = { ...own[1]!, snapshots: [{ ...answer(own[1]!.id, true), id: `${place}-gemini`, query: 'test query', provider: 'gemini' }] } as unknown as ApiRunDetail
+    return summarizeSignalsForItems(buildEvidenceFromTimeline('p1', history, [latest], [], null, 'history', { runs: own, place })).map(signal => signal.label)
+  }
   expect(labels('East')).toEqual(['Still mentioned', 'Still cited'])
-  expect(labels(null)).toEqual(['New mention', 'New citation'])
-  expect(earlier.runHistory).toHaveLength(2)
+  expect(labels('West')).toEqual(['New mention', 'New citation'])
 })
 
 test('answer highlighting consumes mentioned competitors only', () => {
