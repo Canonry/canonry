@@ -95,9 +95,13 @@ export type CheckResultDto = z.infer<typeof checkResultSchema>
 const OWN_CAUSE_CODES: ReadonlySet<string> = new Set([
   // Only a backfill or a declared gap clears a recorded traffic gap.
   'traffic.sync-lag.unrecovered-skip',
-  // A stored date nothing can read is a bad row, not old data.
+  // A stored date nothing can read, or one in the future, is a bad row, not old data.
   'ga.data.unreadable-date',
   'gsc.data.unreadable-date',
+  'google-ads.data.snapshot-timestamp-invalid',
+  'google-ads.data.snapshot-in-future',
+  'gtm.data.snapshot-timestamp-invalid',
+  'gtm.data.snapshot-in-future',
 ])
 
 /** Whether a finding is on that list, or its check threw: that check is broken itself. */

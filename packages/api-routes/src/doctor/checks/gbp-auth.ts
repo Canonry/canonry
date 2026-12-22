@@ -4,6 +4,7 @@ import {
   CheckCategories,
   CheckScopes,
   CheckStatuses,
+  SchedulableRunKinds,
   describeError,
   describeFetchError,
   isFetchTransportError,
@@ -13,6 +14,7 @@ import { GOOGLE_TOKEN_URL, refreshAccessToken } from '@canonry/canonry-integrati
 import { GBP_ACCOUNT_MANAGEMENT_BASE, GBP_SCOPE, listAccounts, GbpApiError } from '@canonry/canonry-integration-google-business-profile'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
 import type { GoogleConnectionRecord } from '../../google.js'
+import { unlessRefreshOff } from './stored-schedules.js'
 
 // 4 days rather than 7. GBP metrics land daily, so a week of silence is
 // already a long outage, and the shell alerting this check replaces paged at
@@ -330,7 +332,7 @@ const recentSyncCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'GBP recent sync',
-  run: (ctx) => {
+  run: unlessRefreshOff({ kind: SchedulableRunKinds['gbp-sync'], data: 'Business Profile', code: 'gbp.data.schedule-off' }, (ctx) => {
     if (!ctx.project) return skippedNoProject()
     const selected = ctx.db
       .select({ locationName: gbpLocations.locationName, syncedAt: gbpLocations.syncedAt })
@@ -392,7 +394,7 @@ const recentSyncCheck: CheckDefinition = {
       remediation: null,
       details,
     }
-  },
+  }),
 }
 
 export const GBP_AUTH_CHECKS: readonly CheckDefinition[] = [

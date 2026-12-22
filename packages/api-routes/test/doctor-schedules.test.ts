@@ -4,9 +4,10 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { CalendarRecurrence } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  auditLog, gaDailyTotals, gscDailyTotals, integrationSchedules, projects, schedules, trafficSources, type DatabaseClient,
+  adsConnections, auditLog, gaDailyTotals, gbpLocations, gscDailyTotals, integrationSchedules, projects, schedules, trafficSources, type DatabaseClient,
 } from '@canonry/canonry-db'
 import type { BingConnectionStore } from '../src/bing.js'
+import type { GoogleMarketingDoctorInput } from '../src/doctor/checks/google-marketing.js'
 import { apiRoutes, type GoogleConnectionStore } from '../src/index.js'
 import type { CloudflareTrafficCredentialStore } from '../src/traffic.js'
 
@@ -21,6 +22,8 @@ let db: DatabaseClient
 let app: FastifyInstance
 /** The integrations connected for `example.test`. */
 let connected: Set<'gsc' | 'ga4' | 'bing'>
+/** What Google Ads and Tag Manager last stored for it. */
+let marketing: GoogleMarketingDoctorInput
 
 const googleConnectionStore: GoogleConnectionStore = {
   listConnections: () => [],
@@ -59,8 +62,9 @@ beforeEach(async () => {
     }).run()
   }
   connected = new Set()
+  marketing = { googleAds: null, gtm: null }
   app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore, bingConnectionStore, cloudflareTrafficCredentialStore })
+  app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore, bingConnectionStore, cloudflareTrafficCredentialStore, getGoogleMarketingDoctorInput: () => marketing })
   await app.ready()
 })
 
@@ -489,9 +493,19 @@ it('sets old integration data aside while the schedule that refreshes it is turn
   connected.add('ga4').add('gsc')
   db.insert(gaDailyTotals).values({ id: 'ga', projectId: 'example', date, syncedAt: monthAgo, createdAt: monthAgo }).run()
   db.insert(gscDailyTotals).values({ id: 'gsc', projectId: 'example', date, clicks: 1, impressions: 1, position: '1', createdAt: monthAgo }).run()
+  db.insert(gbpLocations).values({ id: 'gbp', projectId: 'example', accountName: 'accounts/1', locationName: 'locations/1', displayName: 'Example', selected: true, syncedAt: monthAgo, createdAt: monthAgo, updatedAt: monthAgo }).run()
+  db.insert(adsConnections).values({ id: 'ads', projectId: 'example', adAccountId: 'account', lastSyncedAt: monthAgo, createdAt: monthAgo, updatedAt: monthAgo }).run()
+  marketing = {
+    googleAds: { credentialsPresent: true, grantedScopes: [], selectedLoginCustomerId: null, selectedCustomerId: '1', latestSnapshotAt: monthAgo },
+    gtm: { credentialsPresent: true, grantedScopes: [], selectedAccountId: '1', selectedContainerId: '1', selectedWorkspaceId: '1', latestSnapshotAt: monthAgo },
+  }
   const data = {
     'ga.data.recent-data': { job: 'ga-sync', finding: 'ga.data.not-syncing', aside: 'ga.data.schedule-off', name: 'GA4' },
     'gsc.data.recent-data': { job: 'gsc-sync', finding: 'gsc.data.not-syncing', aside: 'gsc.data.schedule-off', name: 'Search Console' },
+    'gbp.data.recent-sync': { job: 'gbp-sync', finding: 'gbp.data.stale', aside: 'gbp.data.schedule-off', name: 'Business Profile' },
+    'ads.data.recent-sync': { job: 'ads-sync', finding: 'ads.data.stale', aside: 'ads.data.schedule-off', name: 'OpenAI ads' },
+    'google-ads.data.recent-snapshot': { job: 'google-ads-sync', finding: 'google-ads.data.snapshot-stale', aside: 'google-ads.data.schedule-off', name: 'Google Ads' },
+    'gtm.data.recent-snapshot': { job: 'gtm-sync', finding: 'gtm.data.snapshot-stale', aside: 'gtm.data.schedule-off', name: 'Tag Manager' },
   }
   type DataCheck = keyof typeof data
   const ids = Object.keys(data) as DataCheck[]
@@ -544,6 +558,14 @@ it('sets old integration data aside while the schedule that refreshes it is turn
   await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
   await expectPass([])
   for (const table of [gaDailyTotals, gscDailyTotals]) db.update(table).set({ date: 'not-a-date' }).run()
-  const checks = await read('example', ids)
-  expect(ids.map(id => checks[id]!.code)).toEqual(['ga.data.unreadable-date', 'gsc.data.unreadable-date'])
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60_000).toISOString()
+  for (const [googleAds, gtm, expected] of [
+    ['not-a-date', tomorrow, ['google-ads.data.snapshot-timestamp-invalid', 'gtm.data.snapshot-in-future']],
+    [tomorrow, 'not-a-date', ['google-ads.data.snapshot-in-future', 'gtm.data.snapshot-timestamp-invalid']],
+  ] as const) {
+    marketing.googleAds!.latestSnapshotAt = googleAds
+    marketing.gtm!.latestSnapshotAt = gtm
+    const checks = await read('example', ids)
+    expect(ids.map(id => checks[id]!.code)).toEqual(['ga.data.unreadable-date', 'gsc.data.unreadable-date', 'gbp.data.schedule-off', 'ads.data.schedule-off', ...expected])
+  }
 })
