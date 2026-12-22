@@ -634,6 +634,9 @@ export function ClickThroughActivity({
     && listBounds.from > ga.overview.current.startDate,
   )
 
+  // No sync covered these days and nothing is stored for them, so a total of 0 is not a count.
+  const unread = ga.overview?.syncedAt === null && ga.traffic?.listCoverage?.channels.from === null
+
   const setReport = (next: ActivityReport) => {
     setLocalReport(next)
     setLocalList(undefined)
@@ -817,6 +820,7 @@ export function ClickThroughActivity({
         traffic={ga.traffic}
         overview={ga.overview}
         window={activeWindow}
+        unread={unread}
         refreshing={ga.loading && Boolean(ga.traffic)}
       />
     )
@@ -830,6 +834,7 @@ export function ClickThroughActivity({
         dailyError={ga.dailyError}
         onRetryDaily={ga.reloadReports}
         aiStart={aiStart}
+        unread={unread}
         isGaStale={isGaStale}
         refreshing={ga.loading && Boolean(ga.traffic || ga.overview)}
         onOpenList={setList}
@@ -919,6 +924,7 @@ function ActivityVisitorsReport({
   dailyError,
   onRetryDaily,
   aiStart,
+  unread,
   isGaStale,
   refreshing,
   onOpenList,
@@ -931,6 +937,7 @@ function ActivityVisitorsReport({
   dailyError: string | null
   onRetryDaily: () => void
   aiStart: string | null
+  unread: boolean
   isGaStale: boolean
   refreshing: boolean
   onOpenList: (list: ActivityFullList) => void
@@ -978,12 +985,12 @@ function ActivityVisitorsReport({
     ? `${aiShareDisplay} of visits from ${formatCalendarDay(aiStart)}`
     : `${aiShareDisplay} of visits`
 
-  const currentSessions = totals?.sessions ?? traffic?.totalSessions ?? null
-  const currentOrganic = totals?.organicSessions ?? traffic?.totalOrganicSessions ?? null
+  const currentSessions = totals?.sessions ?? (unread ? null : traffic?.totalSessions) ?? null
+  const currentOrganic = totals?.organicSessions ?? (unread ? null : traffic?.totalOrganicSessions) ?? null
   const currentEngagement = totals?.engagementRate ?? null
   const currentKeyEvents = totals?.keyEvents ?? null
   // Only the overview says whether a number was recorded, so without it nobody knows.
-  const missingText = overview === null && dailyError ? 'Could not load' : 'Not recorded'
+  const missingText = overview === null && dailyError ? 'Could not load' : unread ? 'Not read yet' : 'Not recorded'
 
   const hasPreviousData = Boolean(
     previousTotals && (
@@ -1034,9 +1041,10 @@ function ActivityVisitorsReport({
     {
       key: 'ai',
       label: 'From AI assistants',
-      value: formatNumber(aiSessions),
-      exactValue: aiSessions.toLocaleString('en-US'),
-      detail: aiDetail,
+      value: unread ? missingText : formatNumber(aiSessions),
+      exactValue: unread ? undefined : aiSessions.toLocaleString('en-US'),
+      soft: unread,
+      detail: unread ? undefined : aiDetail,
       interactive: true,
       series: aiSeries,
       formatValue: value => formatNumber(value),
@@ -1210,7 +1218,7 @@ function ActivityVisitorsReport({
             ? 'The daily readings did not load.'
             : effectiveMetric === 'ai'
               ? 'No daily AI assistant visits in these days.'
-              : 'No daily readings yet.'
+              : 'No daily readings in these days.'
         }
         refreshing={refreshing}
       />
@@ -1525,12 +1533,14 @@ function ActivitySocialReport({
   traffic,
   overview,
   window,
+  unread,
   refreshing,
 }: {
   projectName: string
   traffic: ApiGaTraffic | null
   overview: GaOverviewResponse | null
   window: GaOverviewWindow
+  unread: boolean
   refreshing: boolean
 }) {
   const headingId = useId()
@@ -1618,7 +1628,7 @@ function ActivitySocialReport({
   if (socialSessions === 0) {
     return (
       <ActivityEmptyState
-        title="No visits from social platforms"
+        title={unread ? 'Social visits not read yet' : 'No visits from social platforms'}
         description={span ? `Between ${span.replace(' to ', ' and ')}` : `Last ${GA_OVERVIEW_WINDOW_DAYS[window]} days`}
       />
     )

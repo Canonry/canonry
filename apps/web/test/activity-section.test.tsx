@@ -2013,16 +2013,19 @@ test('picking a figure charts it', async () => {
 })
 
 test('a project synced before the overview existed is told the figures come with the next sync', async () => {
+  let traffic = gaTrafficResponse()
   onTestFinished(mockConnectedGa({
+    '/ga/traffic': () => jsonResponse(traffic),
     '/ga/overview': () => jsonResponse(gaOverviewResponse({
       totals: overviewValues(),
       previousTotals: overviewValues(),
       changePct: overviewValues(),
+      days: [],
       syncedAt: null,
     })),
   }))
 
-  renderActivitySection()
+  const { unmount } = renderActivitySection()
 
   const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
   expect(await screen.findByText('These figures fill in after the next GA4 sync.')).toBeTruthy()
@@ -2030,6 +2033,23 @@ test('a project synced before the overview existed is told the figures come with
   expect(tabs.getByRole('tab', { name: 'From search 70, no earlier data' })).toBeTruthy()
   expect(tabs.getByRole('tab', { name: 'Engaged visits Not recorded, no earlier data' })).toBeTruthy()
   expect(tabs.getByRole('tab', { name: 'Key events Not recorded, no earlier data' })).toBeTruthy()
+
+  // Its syncs stopped before these days, so nobody knows how many visits there were.
+  unmount()
+  const slice = { from: null, to: null, complete: true, capped: false, returnedCount: 0, totalCount: 0 }
+  traffic = gaTrafficResponse({
+    totalSessions: 0, totalOrganicSessions: 0,
+    listCoverage: { traffic: null, ai: null, social: null, channels: slice, aiAssistants: slice, landingPages: slice },
+  })
+  renderActivitySection()
+  const unread = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
+  expect(unread.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual([
+    'Visits Not read yet, no earlier data', 'From search Not read yet, no earlier data', 'From AI assistants Not read yet',
+    'Engaged visits Not read yet, no earlier data', 'Key events Not read yet, no earlier data',
+  ])
+  expect(screen.getByText('No daily readings in these days.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Social' }))
+  expect(await screen.findByText('Social visits not read yet')).toBeTruthy()
 })
 
 // The totals come from another read, so they still show; only the daily line is missing.
@@ -2046,7 +2066,7 @@ test.each(['/ga/overview', '/ga/ai-referral-daily'])('a failed %s read is an err
 
   const alert = await screen.findByText('Could not load every daily reading: Database is busy')
   expect(screen.getByRole('tab', { name: /^Visits/ })).toBeTruthy()
-  expect(screen.queryByText('No daily readings yet.')).toBeNull()
+  expect(screen.queryByText('No daily readings in these days.')).toBeNull()
   // Only the overview knows whether engaged visits and key events were recorded.
   expect(screen.queryAllByRole('tab', { name: /^(Engaged visits|Key events) Could not load/ })).toHaveLength(failed === '/ga/overview' ? 2 : 0)
   expect(screen.queryByRole('tab', { name: /Not recorded/ })).toBeNull()
