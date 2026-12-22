@@ -113,6 +113,30 @@ test('a fresh migration records each version, checkpoints the WAL and creates th
       expect.soft(references.all(name).sort(), `${name} foreign keys`).toEqual(expected.sort())
     }
     expect(missing).toEqual([])
+
+    // A project delete cascades one row at a time, and SQLite looks up the rows
+    // pointing at each one. With no index it reads that whole table every time:
+    // a project with 16,000 runs would block the server for about two hours.
+    const keys = sqlite.prepare<[], { child: string; parent: string; action: string; columns: string }>(`
+      SELECT t.name AS child, f."table" AS parent, f.on_delete AS action, json_group_array(f."from" ORDER BY f.seq) AS columns
+      FROM sqlite_schema AS t, pragma_foreign_key_list(t.name) AS f
+      WHERE t.type = 'table' GROUP BY t.name, f.id
+    `).all()
+    const unindexed: string[] = []
+    const deletedWithProject = new Set(['projects'])
+    // A Set also visits the tables added while it is being walked.
+    for (const parent of deletedWithProject) {
+      for (const key of keys.filter(k => k.parent === parent)) {
+        const fields = JSON.parse(key.columns) as string[]
+        const plan = sqlite.prepare<string[], { detail: string }>(
+          `EXPLAIN QUERY PLAN SELECT 1 FROM "${key.child}" WHERE ${fields.map(f => `"${f}" = ?`).join(' AND ')}`,
+        ).all(...fields)
+        if (plan.some(step => step.detail.startsWith('SCAN'))) unindexed.push(`${key.child}(${fields.join(', ')}) -> ${parent}`)
+        if (key.action === 'CASCADE') deletedWithProject.add(key.child)
+      }
+    }
+    expect([...deletedWithProject]).toEqual(expect.arrayContaining(['runs', 'traffic_sources', 'query_snapshots']))
+    expect(unindexed).toEqual([])
   } finally {
     sqlite.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })

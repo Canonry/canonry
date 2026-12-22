@@ -103,6 +103,7 @@ How the runner uses it:
 - Never edit a previously-shipped version's `statements[]`. Old DBs already have it recorded as applied and won't run it again — write a new version that fixes things up forward.
 - Mirror the table in `schema.ts` for grep-ability (the runner doesn't query Drizzle, but other code paths might).
 - A new table's entry creates the table plus every index from its schema definition; a new column uses `ALTER TABLE ... ADD COLUMN`.
+- Index every foreign key that a project delete can reach, `sync_run_id` and `source_id` included (v242). SQLite looks up child rows once per deleted parent, so a missing index turns one delete into thousands of full-table reads that block the server. `migration-parity.test.ts` walks those keys and names any that still scan.
 - Removing a column or table: SQLite does not support `DROP COLUMN` on older versions; document the intent and leave the entry's `statements[]` as a comment-only no-op if needed.
 - Duplicate or out-of-order `version` values break the skip-already-applied logic.
 - A new `projects` column is safe once every upgrade test seeds through `test/legacy-rows.ts` (see "Upgrade tests seed physical columns"). A test that seeds an older schema through Drizzle breaks on it; fix that test rather than moving the setting to a side table.
