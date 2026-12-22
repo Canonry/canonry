@@ -123,7 +123,7 @@ For a complete alternative list set `list` to `strongest-mentions`,
 `weakest-mentions`, `excluded-mentions`, `markets`, `observed-names` or
 `cited-domains`. Selected-list mode omits sibling row lists but retains totals;
 `detailsOmitted` explains those omissions. With no `limit`, compact pages
-auto-size up to 50 whole rows under the byte budget. A null cursor establishes
+auto-size up to 50 whole rows within 18,000 UTF-16 code units of formatted JSON. A null cursor establishes
 completion only for `pageList`, never every summary list.
 A revision or evidence change can invalidate a cursor; restart that read
 without merging pages from incompatible snapshots. Overview search narrows

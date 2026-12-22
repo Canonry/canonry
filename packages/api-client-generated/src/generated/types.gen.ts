@@ -2583,6 +2583,29 @@ export type VisibilityReportResponse = {
             }>;
         };
     }>;
+    allQueryProviders?: Array<{
+        provider: string;
+        queryCount: number;
+        answerCount: number;
+        mentionCoverage: {
+            numerator: number | null;
+            denominator: number | null;
+            rate: number | null;
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            unattributed?: number;
+            unchecked?: number;
+            citationNotMeasured?: number;
+        };
+        citationCoverage: {
+            numerator: number | null;
+            denominator: number | null;
+            rate: number | null;
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            unattributed?: number;
+            unchecked?: number;
+            citationNotMeasured?: number;
+        };
+    }>;
 };
 
 export type QueryTrackingWorkspaceResponse = {
@@ -5598,6 +5621,7 @@ export type GapAnalysisDto = {
 };
 
 export type ProjectOverviews = Array<{
+    nextVisibilityCheckAt?: string | null;
     sentiment?: {
         configured: boolean;
         branded: {
@@ -7788,6 +7812,17 @@ export type CompetitorSuggestionsResponse = {
         sampleUrls: Array<string>;
     }>;
     candidatesTotal: number;
+    mostMentioned?: Array<{
+        name: string;
+        answerCount: number;
+        domain: string | null;
+        citingAnswers: number | null;
+    }>;
+    mentionTotals?: {
+        projectMentions: number;
+        totalMentions: number;
+        competitorCount: number;
+    };
     excludedCounts: {
         [key: string]: number;
     };
@@ -17391,6 +17426,7 @@ export type ProjectConfigExport = {
 };
 
 export type ProjectOverviewDto = {
+    nextVisibilityCheckAt?: string | null;
     sentiment?: {
         configured: boolean;
         branded: {
@@ -20492,7 +20528,7 @@ export type RunsAttentionDto = {
     }>;
 };
 
-export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync';
+export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync' | 'gsc-sync' | 'bing-inspect-sitemap' | 'bing-sync' | 'ga-sync' | 'google-ads-sync' | 'gtm-sync' | 'web-analytics-sync';
 
 export type CalendarRecurrence = {
     everyDays: number;
@@ -30540,7 +30576,7 @@ export type GetApiV1ProjectsByNameMeasurementOverviewData = {
     };
     query: {
         /**
-         * Byte-bounded whole-row page; omits optional heavy detail with explicit metadata. Default false for compatibility.
+         * Return whole rows within 18,000 UTF-16 code units of formatted JSON. Metadata identifies omitted details. Default false for compatibility.
          */
         compact?: boolean;
         /**
@@ -31242,7 +31278,7 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          */
         scopeKey?: string;
         /**
-         * All returns independent populations, never pooled coverage.
+         * All returns separate populations and, for a selected Simple sweep, engine totals across all queries.
          */
         queryClass?: 'non-brand' | 'branded' | 'unknown' | 'all';
         /**
@@ -31310,6 +31346,10 @@ export type GetApiV1ProjectsByNameVisibilityReportErrors = {
      * The evidence changed while paging.
      */
     409: ErrorEnvelope;
+    /**
+     * The large visibility report queue is full. Retry shortly.
+     */
+    429: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameVisibilityReportError = GetApiV1ProjectsByNameVisibilityReportErrors[keyof GetApiV1ProjectsByNameVisibilityReportErrors];
@@ -31404,7 +31444,7 @@ export type GetApiV1ProjectsByNameMeasurementPortfolioSummaryData = {
     };
     query?: {
         /**
-         * Byte-bounded whole-row page of pageList, default weakest-properties. Other initial lists are bounded summaries. Default false for compatibility.
+         * Return whole rows of pageList (default weakest-properties) within 18,000 UTF-16 code units of formatted JSON. Other initial lists are bounded summaries. Default false for compatibility.
          */
         compact?: boolean;
         /**
@@ -31440,7 +31480,7 @@ export type GetApiV1ProjectsByNameMeasurementPortfolioSummaryData = {
          */
         runId?: string;
         /**
-         * Compact selected-list page size: auto-sized up to 50 by default; the byte budget may return fewer whole rows. Raw reads default to 4 Property rows and never cap markets.
+         * Compact selected-list page size: auto-sized up to 50 by default; the formatted JSON limit may reduce the number of whole rows. Raw reads default to 4 Property rows and never cap markets.
          */
         limit?: number;
         /**
@@ -35950,6 +35990,12 @@ export type PutApiV1ProjectsByNameScheduleData = {
          */
         expectedUpdatedAt?: string | null;
     };
+    headers?: {
+        /**
+         * MCP adapters that preserve explicit schedule enablement send "true" to support resuming a paused refresh.
+         */
+        'x-canonry-integration-schedules'?: string;
+    };
     path: {
         /**
          * Project name.
@@ -35971,7 +36017,7 @@ export type PutApiV1ProjectsByNameScheduleErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * The schedule changed since the caller loaded it.
+     * The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.
      */
     409: ErrorEnvelope;
 };
@@ -35993,6 +36039,12 @@ export type PutApiV1ProjectsByNameScheduleResponse = PutApiV1ProjectsByNameSched
 
 export type GetApiV1ProjectsByNameSchedulesData = {
     body?: never;
+    headers?: {
+        /**
+         * Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.
+         */
+        'x-canonry-integration-schedules'?: string;
+    };
     path: {
         /**
          * Project name.
@@ -37812,6 +37864,10 @@ export type PostApiV1ProjectsByNameGoogleConnectErrors = {
      * Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.
      */
     403: ErrorEnvelope;
+    /**
+     * Too many pending OAuth starts.
+     */
+    429: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGoogleConnectError = PostApiV1ProjectsByNameGoogleConnectErrors[keyof PostApiV1ProjectsByNameGoogleConnectErrors];
@@ -45377,6 +45433,10 @@ export type PostApiV1ProjectsByNameGaSyncErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGaSyncError = PostApiV1ProjectsByNameGaSyncErrors[keyof PostApiV1ProjectsByNameGaSyncErrors];
@@ -45954,6 +46014,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsSyncErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: a run was cancelled during the sync (details.reason cancelled), or a newer sync of its connection started (details.reason superseded, details.supersededBy). That run, details.runId, stored nothing. CONFLICT: a stored connection no longer matches its source (details.reason web-analytics-connection-changed); reconnect it. The server's own scheduled refresh also gets CONFLICT, with no details.reason, when it is no longer current before its next connection starts. details.completed lists the connections that synced.
+     */
+    409: ErrorEnvelope;
     /**
      * The provider rate limit held through every retry.
      */
@@ -47654,6 +47718,10 @@ export type GetApiV1ProjectsByNameBacklinksSummaryData = {
     };
     query?: {
         /**
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
+         */
+        excludeCrawlers?: string;
+        /**
          * Release id filter.
          */
         release?: string;
@@ -47692,6 +47760,10 @@ export type GetApiV1ProjectsByNameBacklinksDomainsData = {
         name: string;
     };
     query?: {
+        /**
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
+         */
+        excludeCrawlers?: string;
         /**
          * Release id filter.
          */
@@ -47775,7 +47847,7 @@ export type GetApiV1ProjectsByNameBacklinksSourcesData = {
     };
     query?: {
         /**
-         * When "1"/"true", count linking domains excluding crawler/proxy hosts (matches the dashboard). Default off.
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
          */
         excludeCrawlers?: string;
     };

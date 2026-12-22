@@ -1,4 +1,4 @@
-import { TrafficLogFormats, trafficLogFormatSchema, WINDOW_SETS } from '@canonry/canonry-contracts'
+import { parseDecimalInteger, TrafficLogFormats, trafficLogFormatSchema, WINDOW_SETS } from '@canonry/canonry-contracts'
 import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, getString, parseIntegerOption, requirePositional, requireProject, requireStringOption, stringOption, unknownSubcommand } from '../cli-command-helpers.js'
 import type { AgentJourneyCommandOptions } from '../commands/agent-journeys.js'
@@ -72,11 +72,14 @@ export const TRAFFIC_CLI_COMMANDS: readonly CliCommandSpec[] = [
     run: async input => {
       const { trafficReferralAssessment } = await import('../commands/traffic.js')
       const project = requireProject(input, 'traffic.referral-assessment', 'canonry traffic referral-assessment <project> --start YYYY-MM-DD --end YYYY-MM-DD')
+      const burst = getString(input.values, 'burst-threshold')
+      const limit = getString(input.values, 'limit')
+      // Invalid numbers must reach the assessment schema for its field errors and error code.
       await trafficReferralAssessment(project, {
         startDate: getString(input.values, 'start') ?? getString(input.values, 'start-date'), endDate: getString(input.values, 'end') ?? getString(input.values, 'end-date'), sourceId: getString(input.values, 'source'),
-        burstThreshold: getString(input.values, 'burst-threshold') === undefined ? undefined : Number(getString(input.values, 'burst-threshold')),
+        burstThreshold: burst === undefined ? undefined : parseDecimalInteger(burst) ?? Number.NaN,
         ratioThreshold: getString(input.values, 'ratio-threshold') === undefined ? undefined : Number(getString(input.values, 'ratio-threshold')),
-        limit: getString(input.values, 'limit') === undefined ? undefined : Number(getString(input.values, 'limit')),
+        limit: limit === undefined ? undefined : parseDecimalInteger(limit) ?? Number.NaN,
         format: input.format,
       })
     },

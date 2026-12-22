@@ -1,19 +1,16 @@
-import fs from 'node:fs'
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import dns from 'node:dns/promises'
 import http from 'node:http'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { eq } from 'drizzle-orm'
+import { parseRunError, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { projects, runs } from '@canonry/canonry-db'
 import { registerRequestContext } from '@canonry/canonry-api-routes/request-context'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 const { handleRouteOutcome, outcomeAttribution, outcomeTriggerFor } = await import('../src/outcome-telemetry.js')
 const { ApiClient } = await import('../src/client.js')
@@ -24,10 +21,7 @@ const { fetchAndParseSitemap } = await import('../src/sitemap-parser.js')
 const NOW = '2026-10-09T12:00:00.000Z'
 
 function createTempDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-sync-outcome-test-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   db.insert(projects).values({
     id: 'proj_1', name: 'harborline', displayName: 'Harborline', canonicalDomain: 'harborline.example.com',
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
@@ -57,8 +51,6 @@ async function reportFromRequest(
   await app.close()
   report!({ status: 'succeeded', counts: { rows: 4 } })
 }
-
-beforeEach(() => trackEvent.mockReset())
 
 describe('outcome trigger and attribution', () => {
   it('derives the trigger from who asked: the scheduler, an agent surface, or a person', () => {
@@ -211,13 +203,22 @@ describe('run outcomes', () => {
     )
   })
 
-  it('reports a run the server could not start', () => {
+  it('terminates and reports an unstarted run once, so it cannot block a retry', () => {
     const db = createTempDb()
-    reportUnstartedRun(db, 'run_scheduled', 'gbp', 'sync', 'NOT_CONNECTED')
+    const fail = (message: string) => reportUnstartedRun(
+      db, 'run_scheduled', 'proj_1', RunKinds['inspect-sitemap'], 'search_console', 'inspect', 'NOT_CONNECTED', message,
+    )
+    fail('Google OAuth credentials are not configured')
+    const run = db.select().from(runs).where(eq(runs.id, 'run_scheduled')).get()
+    expect(run).toMatchObject({ status: RunStatuses.failed, startedAt: null, finishedAt: expect.any(String) })
+    expect(parseRunError(run?.error ?? null)?.message).toBe('Google OAuth credentials are not configured')
+    fail('Duplicate callback')
+    expect(db.select().from(runs).where(eq(runs.id, 'run_scheduled')).get()).toEqual(run)
+    expect(trackEvent).toHaveBeenCalledOnce()
     expect(trackEvent).toHaveBeenCalledWith(
       'feature.completed',
       {
-        operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'gbp', operation: 'sync', trigger: 'scheduled', surface: 'system',
+        operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'search_console', operation: 'inspect', trigger: 'scheduled', surface: 'system',
         status: 'failed', reasonCode: 'NOT_CONNECTED', durationBucket: 'under_1s',
       },
       { errorCode: 'NOT_CONNECTED' },

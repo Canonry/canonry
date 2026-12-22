@@ -143,6 +143,12 @@ class KeyFileServerError extends Error {
   }
 }
 
+function keyFileProblem(truncated: boolean, body: string, key: string): 'empty' | 'different-content' | null {
+  if (!truncated && body === key) return null
+  if (!truncated && body === '') return 'empty'
+  return 'different-content'
+}
+
 /** Reads at most `maxBytes` of the body: a key file holds one short key. */
 async function readCapped(res: Response, maxBytes: number): Promise<{ text: string; truncated: boolean }> {
   if (!res.body) return { text: '', truncated: false }
@@ -231,12 +237,13 @@ export async function checkIndexNowKeyFile(
   }
   const { text, truncated } = read
   const body = text.replace(/^\ufeff/, '').trim()
-  if (!truncated && body === key) return { ok: true, httpStatus: 200, problem: null, detail: null }
-  if (!truncated && body === '') return { ok: false, httpStatus: 200, problem: 'empty', detail: 'The key file is empty.' }
+  const problem = keyFileProblem(truncated, body, key)
+  if (problem === null) return { ok: true, httpStatus: 200, problem, detail: null }
+  if (problem === 'empty') return { ok: false, httpStatus: 200, problem, detail: 'The key file is empty.' }
   return {
     ok: false,
     httpStatus: 200,
-    problem: 'different-content',
+    problem,
     detail: 'The key file does not hold exactly the key: it must contain the key and nothing else.',
   }
 }

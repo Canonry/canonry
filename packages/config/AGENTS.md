@@ -4,7 +4,7 @@
 
 Typed environment parsing and managed-run presentation schemas. `loadConfig()` and
 `saveConfigPatch()` live in `packages/canonry/src/config.ts`; `loadConfig()`
-validates `dashboard.managedSweeps` and `dashboard.managedRunKinds` without
+validates `dashboard.managedSweeps`, `dashboard.managedRunKinds` and `dashboard.managedIntegrationKinds` without
 rewriting the dashboard block. The list uses `schedulableRunKindSchema`.
 
 ## Key Files

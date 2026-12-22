@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,7 +9,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { apiRoutes } from '@canonry/canonry-api-routes'
 import { SITE_AUDIT_MAX_PAGE_LIMIT } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, siteCrawlRunRequests, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, siteCrawlRunRequests, type DatabaseClient } from '@canonry/canonry-db'
 import { ApiClient } from '../src/client.js'
 import { CliError } from '../src/cli-error.js'
 import { prepareCliReadFixture } from './cli-read-fixture.js'
@@ -18,11 +20,8 @@ import { invokeCli } from './cli-test-utils.js'
 // create|update|show --site-audit-max-pages` writes and prints, and that a scan
 // started without a budget, from the CLI or MCP, runs with the saved one.
 
-const state = vi.hoisted(() => ({ client: undefined as unknown }))
-vi.mock('../src/client.js', async importOriginal => ({
-  ...await importOriginal(),
-  createApiClient: () => state.client,
-}))
+let activeClient: ApiClient
+mockApiClient(() => activeClient)
 const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
 const { PROJECT_CLI_COMMANDS } = await import('../src/cli-commands/project.js')
 const { TECHNICAL_AEO_CLI_COMMANDS } = await import('../src/cli-commands/technical-aeo.js')
@@ -44,8 +43,7 @@ interface Harness {
 
 async function harness(): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-site-audit-budget-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const scanBudgets: Array<number | undefined> = []
   const app = Fastify()
   cleanup.push(async () => { await app.close(); db.$client.close(); fs.rmSync(dir, { recursive: true, force: true }) })
@@ -58,7 +56,7 @@ async function harness(): Promise<Harness> {
   const address = app.server.address()
   if (!address || typeof address === 'string') throw new Error('Missing test address')
   const api = new ApiClient(`http://127.0.0.1:${address.port}`, 'cnry_test', { skipProbe: true })
-  state.client = api
+  activeClient = api
   await api.putProject(PROJECT, { displayName: 'Northwind', canonicalDomain: 'northwind.example', country: 'US', language: 'en' })
   return { db, api, scanBudgets }
 }

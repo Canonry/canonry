@@ -6,6 +6,7 @@ import {
   normalizeServedModel,
   registrableDomain,
   describeError,
+  uncachedInputTokens,
   usageCount,
   RetrievalContracts,
   RetrievalStatuses,
@@ -229,10 +230,12 @@ function extractRetrievalStatusFromRaw(rawResponse: Record<string, unknown>): Re
   const searched = output.some(item =>
     item !== null && typeof item === 'object' && (item as { type?: unknown }).type === 'web_search_call',
   )
+  return openaiRetrieval(searched, typeof rawResponse.status === 'string' ? rawResponse.status : undefined)
+}
+
+function openaiRetrieval(searched: boolean, status: string | undefined): RetrievalStatus {
   if (searched) return RetrievalStatuses.used
-  if (typeof rawResponse.status === 'string' && rawResponse.status !== 'completed') {
-    return RetrievalStatuses.unknown
-  }
+  if (status !== undefined && status !== 'completed') return RetrievalStatuses.unknown
   return RetrievalStatuses['not-used']
 }
 
@@ -381,7 +384,7 @@ function extractUsageFromRaw(rawResponse: Record<string, unknown>): ProviderUsag
   const cachedInputTokens = usageCount(usage.input_tokens_details?.cached_tokens)
   const output = Array.isArray(rawResponse.output) ? rawResponse.output as Array<{ type?: unknown }> : []
   return {
-    inputTokens: Math.max(0, inputTokens - cachedInputTokens),
+    inputTokens: uncachedInputTokens(inputTokens, cachedInputTokens),
     cachedInputTokens,
     cacheWriteTokens: 0,
     outputTokens: usageCount(usage.output_tokens),

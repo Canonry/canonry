@@ -7,6 +7,7 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bingIndexingRequestResponseDtoSchema, RunKinds } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   bingCrawlStats,
   bingKeywordDemand,
@@ -16,7 +17,6 @@ import {
   bingSitemaps,
   bingTrafficDaily,
   createClient,
-  migrate,
   projects,
   queries,
   runs,
@@ -32,8 +32,7 @@ const fixture = (name: string): string => fs.readFileSync(path.join(FIXTURES, na
 
 function buildApp(onSyncRequested: (runId: string, projectId: string) => void, opts: { apiErrorEnvelope?: boolean } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-data-routes-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const connections = new Map<string, BingConnectionRecord>()
   const bingConnectionStore: BingConnectionStore = {
     getConnection: (domain) => connections.get(domain),

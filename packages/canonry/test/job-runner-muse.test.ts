@@ -13,8 +13,9 @@ import {
   type MeasurementPlanV2,
 } from '@canonry/canonry-contracts'
 import { buildMeasurementRunManifest, queueRunFill } from '@canonry/canonry-api-routes'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs,
+ measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs,
 } from '@canonry/canonry-db'
 import { museAdapter } from '@canonry/canonry-provider-muse'
 import { JobRunner } from '../src/job-runner.js'
@@ -73,8 +74,7 @@ async function runMuse(kind: 'Simple' | 'Advanced', respond: (query: string) => 
     })
   }))
 
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   try {
     const now = '2026-09-23T00:00:00.000Z'
     const projectId = crypto.randomUUID()
@@ -228,8 +228,7 @@ test('a Muse fill keeps an unsearched answer separate from its requested locatio
     })
   }))
 
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   try {
     const now = new Date().toISOString()
     const projectId = crypto.randomUUID()

@@ -89,7 +89,7 @@ function block(): HTMLElement {
 }
 
 describe('MentionShare class control', () => {
-  it('defaults to non-brand and never shows the branded figure beside it', () => {
+  it('switches the class, denominator, ranking and comparison tone together', () => {
     renderShare()
     const group = screen.getByRole('radiogroup')
     expect(within(group).getByRole('radio', { name: 'Non-brand' }).getAttribute('aria-checked')).toBe('true')
@@ -105,6 +105,28 @@ describe('MentionShare class control', () => {
     const shares = [...block().querySelectorAll('.mention-share-rows .mention-share-row')]
       .map(row => row.querySelector('.mention-share-share')?.textContent)
     expect(shares).toEqual(['90.0%', '10.0%'])
+    const negative = METRIC_TONE_TEXT_CLASS.negative
+    expect(block().querySelector('.mention-share-value')!.className).toContain(negative)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
+
+    expect(block().querySelector('.mention-share-value')?.textContent).toBe('100%')
+    expect(block().textContent).toContain('Branded · 20 of 20 brand mentions')
+    // The non-brand figure is now absent, not merely de-emphasised.
+    expect(block().textContent).not.toContain('Non-brand ·')
+    expect(block().textContent).not.toContain('1 of 10')
+
+    // Every tracked competitor still gets a row, at its branded count of zero,
+    // so "no competitor was named here" is visible rather than an absent row.
+    const rows = block().querySelectorAll('.mention-share-rows .mention-share-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[1]!.textContent).toContain('rival-one.example')
+    // An exact zero and an exact whole read without a decimal in the shared format.
+    expect(rows[1]!.querySelector('.mention-share-share')?.textContent).toBe('0%')
+    expect(rows[0]!.querySelector('.mention-share-share')?.textContent).toBe('100%')
+    const brandedValue = block().querySelector('.mention-share-value')!
+    expect(brandedValue.className).toContain('text-secondary')
+    expect(brandedValue.className).not.toContain(negative)
   })
 
   it('shows the API share to one decimal, with the sign set apart and never doubled', () => {
@@ -128,39 +150,6 @@ describe('MentionShare class control', () => {
     expect(value.textContent).toBe('33.3%')
     expect(value.querySelector('.text-faint')?.textContent).toBe('%')
     expect(block().textContent).not.toContain('%%')
-  })
-
-  it('switching to Branded swaps the denominator, the caption word, and the rows together', () => {
-    renderShare()
-    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
-
-    expect(block().querySelector('.mention-share-value')?.textContent).toBe('100%')
-    expect(block().textContent).toContain('Branded · 20 of 20 brand mentions')
-    // The non-brand figure is now absent, not merely de-emphasised.
-    expect(block().textContent).not.toContain('Non-brand ·')
-    expect(block().textContent).not.toContain('1 of 10')
-
-    // Every tracked competitor still gets a row, at its branded count of zero,
-    // so "no competitor was named here" is visible rather than an absent row.
-    const rows = block().querySelectorAll('.mention-share-rows .mention-share-row')
-    expect(rows).toHaveLength(2)
-    expect(rows[1]!.textContent).toContain('rival-one.example')
-    // An exact zero and an exact whole read without a decimal in the shared format.
-    expect(rows[1]!.querySelector('.mention-share-share')?.textContent).toBe('0%')
-    expect(rows[0]!.querySelector('.mention-share-share')?.textContent).toBe('100%')
-  })
-
-  it('never tone-colours a branded figure, because the band is calibrated for placement', () => {
-    // Resolved from the shared tone map so the assertion tracks the design
-    // tokens rather than pinning a literal colour class.
-    const negative = METRIC_TONE_TEXT_CLASS.negative
-    renderShare()
-    expect(block().querySelector('.mention-share-value')!.className).toContain(negative)
-
-    fireEvent.click(screen.getByRole('radio', { name: 'Branded' }))
-    const brandedValue = block().querySelector('.mention-share-value')!
-    expect(brandedValue.className).toContain('text-secondary')
-    expect(brandedValue.className).not.toContain(negative)
   })
 
   it('pooled renders no control, says so, and offers the recovery step', () => {
@@ -195,6 +184,31 @@ describe('MentionShare class control', () => {
     renderShare()
     const group = screen.getByRole('radiogroup')
     const branded = within(group).getByRole('radio', { name: 'Branded' })
+    const heading = screen.getByRole('heading', { level: 3 })
+    // A heading takes its accessible name from its content, so the tooltip has
+    // to be a sibling. Nesting it made the h3 announce the whole methodology.
+    expect(heading.textContent).toBe('Mention share')
+    expect(heading.querySelector('button')).toBeNull()
+    expect(group.getAttribute('aria-labelledby')).toBe(heading.id)
+    const table = screen.getByRole('table')
+    // Column headers exist and are associated by scope, so a value is announced
+    // with what it means rather than as a bare number.
+    const columnHeaders = within(table).getAllByRole('columnheader')
+    expect(columnHeaders.map(h => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual(
+      expect.arrayContaining(['Domain', 'Share']),
+    )
+    for (const header of columnHeaders) {
+      if (header.getAttribute('aria-hidden') === 'true') continue
+      expect(header.getAttribute('scope')).toBe('col')
+    }
+
+    // Each row is identified by its domain, as a row header.
+    const rowHeaders = within(table).getAllByRole('rowheader')
+    expect(rowHeaders[0]!.getAttribute('scope')).toBe('row')
+    expect(rowHeaders.map(h => h.textContent)).toContain('rival-one.example')
+
+    // The bar restates the share cell, so it is decorative and hidden.
+    expect(table.querySelector('.mention-share-bar')!.closest('[aria-hidden="true"]')).toBeTruthy()
 
     fireEvent.keyDown(group, { key: 'ArrowRight' })
     expect(branded.getAttribute('aria-checked')).toBe('true')
@@ -220,17 +234,6 @@ describe('MentionShare class control', () => {
     renderShare(empty)
     expect(block().textContent).toContain('no check has run yet')
     expect(block().textContent).not.toContain('could not load')
-  })
-
-  it('keeps the heading name free of the tooltip paragraph', () => {
-    renderShare()
-    const heading = screen.getByRole('heading', { level: 3 })
-    // A heading takes its accessible name from its content, so the tooltip has
-    // to be a sibling. Nesting it made the h3 announce the whole methodology.
-    expect(heading.textContent).toBe('Mention share')
-    expect(heading.querySelector('button')).toBeNull()
-    // And the radiogroup is still labelled by it.
-    expect(screen.getByRole('radiogroup').getAttribute('aria-labelledby')).toBe(heading.id)
   })
 
   it('renders a truthful state instead of vanishing when a run named nobody', () => {
@@ -299,28 +302,4 @@ describe('MentionShare ranking semantics', () => {
     expect(block().textContent).toContain('Non-brand · 1 of 10 brand mentions')
   })
 
-  it('exposes the columns to assistive tech, not just to the eye', () => {
-    renderShare()
-    const table = screen.getByRole('table')
-    expect(table).toBeTruthy()
-
-    // Column headers exist and are associated by scope, so a value is announced
-    // with what it means rather than as a bare number.
-    const columnHeaders = within(table).getAllByRole('columnheader')
-    expect(columnHeaders.map(h => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual(
-      expect.arrayContaining(['Domain', 'Share']),
-    )
-    for (const header of columnHeaders) {
-      if (header.getAttribute('aria-hidden') === 'true') continue
-      expect(header.getAttribute('scope')).toBe('col')
-    }
-
-    // Each row is identified by its domain, as a row header.
-    const rowHeaders = within(table).getAllByRole('rowheader')
-    expect(rowHeaders[0]!.getAttribute('scope')).toBe('row')
-    expect(rowHeaders.map(h => h.textContent)).toContain('rival-one.example')
-
-    // The bar restates the share cell, so it is decorative and hidden.
-    expect(table.querySelector('.mention-share-bar')!.closest('[aria-hidden="true"]')).toBeTruthy()
-  })
 })

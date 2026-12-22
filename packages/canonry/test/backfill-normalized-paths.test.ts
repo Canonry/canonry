@@ -3,13 +3,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import * as contracts from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
   gaTrafficSnapshots,
-  migrate,
   projects,
 } from '@canonry/canonry-db'
 import { eq, sql } from 'drizzle-orm'
+import { captureLog } from './helpers/command-output.js'
 import { backfillNormalizedPaths, backfillNormalizedPathsCommand } from '../src/commands/backfill.js'
 
 describe('backfill normalized-paths', () => {
@@ -24,8 +25,7 @@ describe('backfill normalized-paths', () => {
     configDir = path.join(tmpDir, 'config')
     fs.mkdirSync(configDir, { recursive: true })
     dbPath = path.join(tmpDir, 'canonry.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     originalConfigDir = process.env.CANONRY_CONFIG_DIR
     process.env.CANONRY_CONFIG_DIR = configDir
@@ -271,5 +271,27 @@ describe('backfill normalized-paths', () => {
 
   it('returns exact zero totals for an empty project', async () => {
     expect(await backfillNormalizedPaths(db, { projectId: 'proj_1' })).toEqual({ examined: 0, updated: 0, unchanged: 0 })
+  })
+
+  it('emits the same document for JSON and JSONL', async () => {
+    const jsonOut = await captureLog(() => backfillNormalizedPathsCommand({ format: 'json' }))
+    const jsonlOut = await captureLog(() => backfillNormalizedPathsCommand({ format: 'jsonl' }))
+
+    expect(jsonlOut).toBe(jsonOut)
+    // The payload itself: no project filter → project null, nothing to examine.
+    expect(JSON.parse(jsonlOut)).toEqual({
+      project: null,
+      examined: 0,
+      updated: 0,
+      unchanged: 0,
+    })
+    expect(jsonlOut).not.toMatch(/Normalized-path backfill complete/)
+  })
+
+  it('no format → human summary block is unchanged', async () => {
+    const out = await captureLog(() => backfillNormalizedPathsCommand({}))
+    expect(out).toMatch(/Normalized-path backfill complete\./)
+    expect(out).toMatch(/Examined:/)
+    expect(() => JSON.parse(out)).toThrow()
   })
 })

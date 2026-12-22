@@ -3,7 +3,8 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate, apiKeys } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
 import { invokeCli } from './cli-test-utils.js'
@@ -24,8 +25,7 @@ describe('bing CLI commands', () => {
     const dbPath = path.join(tmpDir, 'data.db')
     const configPath = path.join(tmpDir, 'config.yaml')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
@@ -61,7 +61,10 @@ describe('bing CLI commands', () => {
     config.apiUrl = serverUrl
     fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
 
-    close = () => app.close()
+    close = async () => {
+      await app.close()
+      db.$client.close()
+    }
     client = new ApiClient(serverUrl, apiKeyPlain)
   })
 

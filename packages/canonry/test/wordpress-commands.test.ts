@@ -6,7 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys } from '@canonry/canonry-db'
 import { parse } from 'yaml'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
@@ -89,8 +90,7 @@ async function startHarness(opts?: {
 
   const dbPath = path.join(tmpDir, 'data.db')
   const configPath = path.join(tmpDir, 'config.yaml')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
@@ -142,6 +142,7 @@ async function startHarness(opts?: {
     serverUrl,
     close: async () => {
       await app.close()
+      db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     },
   }

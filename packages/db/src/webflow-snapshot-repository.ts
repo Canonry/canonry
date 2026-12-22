@@ -67,6 +67,36 @@ function wrongCheckpoint() {
   return validationError('This Webflow resume cursor is invalid, expired, or belongs to a different site, project or selection.')
 }
 
+/** Expanding a cursor and replaying a finished one must apply the same scope. */
+function matchesWebflowSelection(
+  run: { host: string | null; resolvedHost: string | null; localeId: string | null; full: boolean },
+  host: string | null, localeId: string | null, full?: boolean,
+): boolean {
+  if (host !== null && host !== (run.resolvedHost ?? run.host)) return false
+  if (localeId !== null && localeId !== run.localeId) return false
+  return full === undefined || full === run.full
+}
+
+function webflowRevisionChanged(previous: string | null, incoming: string | null): boolean {
+  return previous !== null && incoming !== null && previous !== incoming
+}
+
+interface WebflowCheckpoint {
+  catalogComplete: boolean
+  status: RunStatus
+}
+
+/** A later page cannot repair a gap. Only the final page needs to account for the entire catalog. */
+function webflowCheckpoint(
+  previous: boolean, page: boolean, total: number | null, seen: number, cursor: string | null, failure?: WebflowSnapshotFailure,
+): WebflowCheckpoint {
+  const continuing = failure === 'provider_rate_limited' || failure === 'interrupted' || cursor !== null
+  const catalogComplete = previous && page && (continuing || total === seen)
+  const status = continuing ? RunStatuses.running
+    : catalogComplete && failure === undefined ? RunStatuses.completed : RunStatuses.partial
+  return { status, catalogComplete }
+}
+
 export class WebflowSnapshotRepository {
   constructor(private readonly db: DatabaseClient) {}
 
@@ -90,9 +120,7 @@ export class WebflowSnapshotRepository {
           eq(webflowSnapshotRuns.resumeKey, resume),
           eq(webflowSnapshotRuns.status, RunStatuses.running),
         )).get()
-        if (!run || (scope.host !== null && scope.host !== (run.resolvedHost ?? run.host))
-          || (scope.localeId !== null && scope.localeId !== run.localeId)
-          || (input.full !== undefined && input.full !== run.full)) throw wrongCheckpoint()
+        if (!run || !matchesWebflowSelection(run, scope.host, scope.localeId, input.full)) throw wrongCheckpoint()
         if (run.retryAt && run.retryAt > now) {
           throw operationInProgress('Webflow is limiting requests. Continue the sync after its retry time.', { retryAt: run.retryAt })
         }
@@ -137,7 +165,7 @@ export class WebflowSnapshotRepository {
       )
       const run = tx.select().from(webflowSnapshotRuns).where(where).get()
       if (!run) throw operationInProgress('This Webflow sync lease has changed. Use the current resume cursor.')
-      if (run.sourceRevision !== null && input.sourceRevision !== null && run.sourceRevision !== input.sourceRevision) {
+      if (webflowRevisionChanged(run.sourceRevision, input.sourceRevision)) {
         throw wrongCheckpoint()
       }
       if (input.observations.length) {
@@ -148,11 +176,9 @@ export class WebflowSnapshotRepository {
       const seen = tx.select({ value: count() }).from(webflowSnapshotObservations)
         .where(eq(webflowSnapshotObservations.snapshotId, run.id)).get()?.value ?? 0
       const total = input.total ?? run.total
-      const paused = input.failure === 'provider_rate_limited' || input.failure === 'interrupted'
-      const catalogComplete = run.catalogComplete && input.catalogComplete
-        && (paused || input.nextCursor !== null || total === seen)
-      const status = paused || input.nextCursor !== null ? RunStatuses.running
-        : catalogComplete && input.failure === undefined ? RunStatuses.completed : RunStatuses.partial
+      const { catalogComplete, status } = webflowCheckpoint(
+        run.catalogComplete, input.catalogComplete, total, seen, input.nextCursor, input.failure,
+      )
       return tx.update(webflowSnapshotRuns).set({
         status, seen, catalogComplete, nextCursor: input.nextCursor, resolvedHost: run.resolvedHost ?? input.host ?? null,
         sourceRevision: run.sourceRevision ?? input.sourceRevision,
@@ -170,9 +196,7 @@ export class WebflowSnapshotRepository {
     const run = this.db.select().from(webflowSnapshotRuns).where(and(accessFilter(input.scope),
       eq(webflowSnapshotRuns.resumeKey, input.resume))).get()
     if (!run || run.status === RunStatuses.running || run.startedAt <= changeInstant(input.now, -MAX_RESUME_AGE_MS)) return undefined
-    if ((input.scope.host !== null && input.scope.host !== (run.resolvedHost ?? run.host))
-      || (input.scope.localeId !== null && input.scope.localeId !== run.localeId)
-      || (input.full !== undefined && input.full !== run.full)) throw wrongCheckpoint()
+    if (!matchesWebflowSelection(run, input.scope.host, input.scope.localeId, input.full)) throw wrongCheckpoint()
     return run
   }
 

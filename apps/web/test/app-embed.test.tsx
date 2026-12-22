@@ -10,7 +10,7 @@ import { CANONRY_COMMUNITY_LINKS, visibilityReportResponseSchema } from '@canonr
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadShellDetails } from '../src/App.js'
 import { parseVisibilitySelection, visibilityReportFirstPageQuery } from '../src/lib/measurement-view-url.js'
 import type { VisibilitySelectionState } from '../src/lib/measurement-view-url.js'
 import {
@@ -24,7 +24,7 @@ type EmbedBlock = { enabled: boolean; views?: string[]; projectTabs?: string[]; 
 type DashboardBlock = { showResourceLinks?: boolean; managedInstance?: boolean; whatsNewOnly?: boolean; showUpdateNotification?: boolean; showAgentBar?: boolean }
 
 beforeAll(async () => {
-  await preloadAllLazyRoutes()
+  await preloadShellDetails()
 })
 
 // The web suite runs in jsdom, so `window` (with `history`) already exists and

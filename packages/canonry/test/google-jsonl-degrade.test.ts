@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockGscCoverage = vi.fn()
@@ -6,14 +7,12 @@ const mockGoogleSetProperty = vi.fn()
 const mockGoogleConnect = vi.fn()
 const mockGoogleDisconnect = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    gscCoverage: mockGscCoverage,
-    gscInspect: mockGscInspect,
-    googleSetProperty: mockGoogleSetProperty,
-    googleConnect: mockGoogleConnect,
-    googleDisconnect: mockGoogleDisconnect,
-  }),
+mockApiClient(() => ({
+  gscCoverage: mockGscCoverage,
+  gscInspect: mockGscInspect,
+  googleSetProperty: mockGoogleSetProperty,
+  googleConnect: mockGoogleConnect,
+  googleDisconnect: mockGoogleDisconnect,
 }))
 
 /** Capture `console.log` (the machine-output path). */

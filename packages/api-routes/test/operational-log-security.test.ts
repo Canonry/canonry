@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
-import { apiKeys, createClient, migrate, OperationalLogStore, projects, runtimeLogs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, OperationalLogStore, projects, runtimeLogs } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
 import { addLogListener, createFastifyLogger } from '../src/runtime-logger.js'
 
@@ -13,8 +14,7 @@ afterEach(() => vi.restoreAllMocks())
 async function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-log-security-'))
   const dbPath = path.join(dir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'project-one', name: 'fixture', displayName: 'Fixture', canonicalDomain: 'fixture.invalid', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   for (const [name, scopes] of [['observer', ['logs.read']], ['explicit-reader', ['read', 'logs.read']], ['root', ['*']]] as const) {

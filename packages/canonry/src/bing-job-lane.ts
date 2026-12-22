@@ -38,11 +38,22 @@ export type BingJobKind = 'sync' | 'inspect'
 export const BING_LANE_MAX_COOLDOWN_WAIT_MS = BING_THROTTLE_COOLDOWN_MS + 60_000
 
 interface Lane {
+  onIdle?: Set<() => void>
   waiting: Array<{ kind: BingJobKind; start: () => void }>
 }
 
 /** Busy lanes by key digest. A key with no running job has no entry. */
 const lanes = new Map<string, Lane>()
+
+// Keep scheduled receipts in SQLite while an interactive job owns the key.
+// Repeated timer wakes register the same queue only once.
+export function deferUntilBingLaneIdle(key: string, wake: () => void): boolean {
+  const lane = lanes.get(key)
+  if (!lane) return false
+  lane.onIdle ??= new Set()
+  lane.onIdle.add(wake)
+  return true
+}
 
 function acquire(key: string, kind: BingJobKind): Promise<void> {
   const lane = lanes.get(key)
@@ -61,7 +72,10 @@ function release(key: string): void {
   const syncIndex = lane.waiting.findIndex((waiter) => waiter.kind === 'sync')
   const next = syncIndex >= 0 ? lane.waiting.splice(syncIndex, 1)[0] : lane.waiting.shift()
   if (next) next.start()
-  else lanes.delete(key)
+  else {
+    lanes.delete(key)
+    for (const wake of lane.onIdle ?? []) wake()
+  }
 }
 
 const realSleep: SleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms))

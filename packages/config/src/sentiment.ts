@@ -35,13 +35,23 @@ export function resolveSentimentInstallConfig(
   })
 }
 
+function sentimentInstallBlock(
+  invalid: boolean,
+  enabled: boolean,
+  provider: string,
+  model: string,
+  hasKey: boolean,
+): 'invalid-config' | 'install-disabled' | 'missing-credentials' | 'unsupported-model' | null {
+  if (invalid) return 'invalid-config'
+  if (!enabled) return 'install-disabled'
+  if (model !== (provider === 'openrouter' ? SENTIMENT_OPENROUTER_MODEL : SENTIMENT_MODEL)) return 'unsupported-model'
+  return hasKey ? null : 'missing-credentials'
+}
+
 /** Only 'install-disabled' is an operator disable; every other reason holds dispatch without canceling work. */
 export function sentimentInstallReadiness(config: SentimentInstallConfig): {
   enabled: boolean; ready: boolean; reason: 'invalid-config' | 'install-disabled' | 'missing-credentials' | 'unsupported-model' | null
 } {
-  const reason = config.invalid ? 'invalid-config'
-    : !config.enabled ? 'install-disabled'
-    : config.model !== (config.provider === 'openrouter' ? SENTIMENT_OPENROUTER_MODEL : SENTIMENT_MODEL) ? 'unsupported-model'
-      : !config.apiKey ? 'missing-credentials' : null
+  const reason = sentimentInstallBlock(Boolean(config.invalid), config.enabled, config.provider, config.model, Boolean(config.apiKey))
   return { enabled: config.enabled, ready: reason === null, reason }
 }

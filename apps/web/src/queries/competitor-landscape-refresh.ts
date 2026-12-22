@@ -18,7 +18,9 @@ export async function invalidateCompetitorLandscapes(
 ): Promise<void> {
   const predicate = (query: { queryKey: readonly unknown[] }) => {
     const key = query.queryKey[0] as { _id?: string; path?: { name?: string } } | undefined
-    return key?._id === 'getApiV1ProjectsByNameAnalyticsCompetitors' && key.path?.name === projectName
+    return key?.path?.name === projectName && (
+      key._id === 'getApiV1ProjectsByNameAnalyticsCompetitors' || key._id === 'getApiV1ProjectsByNameCompetitorSuggestions'
+    )
   }
   // invalidateQueries alone deduplicates an initial request with no cached
   // data, even with cancelRefetch enabled. A changed revision must supersede

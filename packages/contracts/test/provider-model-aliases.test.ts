@@ -39,6 +39,8 @@ describe('resolveProviderModel', () => {
   it('does not trim, fold case, or resolve inherited object keys', () => {
     expect(resolveProviderModel('perplexity', ' sonar ')).toBe(' sonar ')
     expect(resolveProviderModel('perplexity', 'Sonar')).toBe('Sonar')
+    expect(resolveProviderModel('constructor', 'name')).toBe('name')
+    expect(resolveProviderModel('__proto__', 'toString')).toBe('toString')
     expect(resolveProviderModel('perplexity', 'toString')).toBe('toString')
     expect(resolveProviderModel('perplexity', '__proto__')).toBe('__proto__')
   })

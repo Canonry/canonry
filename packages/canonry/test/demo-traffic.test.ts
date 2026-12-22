@@ -1,5 +1,6 @@
 import { asc, count, eq, max } from 'drizzle-orm'
-import { aiReferralEventsHourly, aiUserFetchEventsHourly, crawlerEventsHourly, createClient, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { aiReferralEventsHourly, aiUserFetchEventsHourly, crawlerEventsHourly, projects, trafficSources } from '@canonry/canonry-db'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { demoTrafficSourceId, insertDemoTraffic, keepDemoTrafficCurrent } from '../src/demo/traffic.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -9,8 +10,7 @@ const STARTED = new Date('2026-12-01T10:30:00.000Z')
 
 /** Both demo projects (Simple and Advanced) with their traffic seeded at STARTED. */
 function seededDemo() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   const context = createDemoSeedContext(STARTED)
   const createdAt = STARTED.toISOString()
   for (const project of [context.simple, context.portfolio]) {

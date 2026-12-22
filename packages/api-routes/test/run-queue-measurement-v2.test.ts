@@ -1,7 +1,4 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it, onTestFinished } from 'vitest'
@@ -14,11 +11,10 @@ import {
   type MeasurementPlanV2,
   type MeasurementV2ExecutionNode,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   runs,
@@ -127,10 +123,8 @@ function publishV2(db: DatabaseClient, projectId: string, plan: MeasurementPlanV
 }
 
 function seed(options: { queryIds?: string[]; projectProviders?: string[] } = {}) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-queue-v2-'))
-  onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
+  onTestFinished(() => { db.$client.close() })
 
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

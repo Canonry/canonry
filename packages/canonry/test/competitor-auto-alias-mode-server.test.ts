@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { and, eq } from 'drizzle-orm'
-import { apiKeys, auditLog, competitors, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, competitors, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 
 // The server's unattended competitor auto-alias passes (after a sweep, a
@@ -78,8 +79,7 @@ async function boot(seed?: (db: DatabaseClient) => void): Promise<Booted> {
   process.env.CANONRY_CONFIG_DIR = tmpDir
   process.env.CANONRY_TELEMETRY_DISABLED = '1'
   const dbPath = path.join(tmpDir, 'data.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   seed?.(db)
   const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values({
@@ -106,6 +106,7 @@ async function boot(seed?: (db: DatabaseClient) => void): Promise<Booted> {
     else process.env.CANONRY_CONFIG_DIR = origConfigDir
     if (origTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED
     else process.env.CANONRY_TELEMETRY_DISABLED = origTelemetryDisabled
+    db.$client.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
   return { db, app, auth: { authorization: `Bearer ${apiKeyPlain}` }, close }

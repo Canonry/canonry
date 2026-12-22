@@ -151,6 +151,10 @@ canonry ga status ainyc
 canonry ga disconnect ainyc
 ```
 
+### Schedule a GA4 sync
+
+Set a dedicated schedule with `canonry schedule set <project> --kind ga-sync --preset daily`. While enabled, it takes over the GA4 sync from the combined `data-refresh`.
+
 ### Search Console landing pages
 
 `canonry ga search-landing-pages` and the dashboard's **Google organic search traffic** table show GA4's own "Google organic search traffic: Landing page + query string" report (Reports, Library, Search Console collection). GA4 only has these figures once the property is linked to Search Console:
@@ -160,6 +164,7 @@ canonry ga disconnect ainyc
 
 What to expect:
 
+- When GA4 returns a shorter page than requested, sync continues until it reaches the reported row count or a limit. A repeated page that leaves fewer distinct rows than GA4 reported marks the window as capped.
 - Sync reuses complete snapshots only when the GA4 property, reporting time zone, exact dates and report definition match. A failed attempt is retried. Extending to 180 days fetches GA4's full 180-day report: distinct active users cannot be added from shorter windows. Reused snapshots keep their original sync time.
 - Each window (7, 28, 90 or 180 days) ends **yesterday in the GA4 property's time zone**, exactly like GA4's own "Last N days" ranges, so the 28-day window matches the report GA4 opens on.
 - The **Total** row is GA4's own total for every page, not a sum of the rows listed.

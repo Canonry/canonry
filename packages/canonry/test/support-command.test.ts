@@ -42,7 +42,11 @@ describe('canonry support', () => {
 
 describe('the help hint on errors', () => {
   const tty = (value: boolean) => Object.defineProperty(process.stderr, 'isTTY', { value, configurable: true })
-  afterEach(() => tty(false))
+  const stderrTTY = Object.getOwnPropertyDescriptor(process.stderr, 'isTTY')
+  afterEach(() => {
+    if (stderrTTY) Object.defineProperty(process.stderr, 'isTTY', stderrTTY)
+    else delete (process.stderr as { isTTY?: boolean }).isTTY
+  })
 
   it('points a person at a terminal to support after an unexpected error', () => {
     tty(true)

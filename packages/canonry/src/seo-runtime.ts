@@ -1,10 +1,11 @@
 import { eq, inArray } from 'drizzle-orm'
-import { SeoAdapterOutcomes, SeoProviders, SeoRunStatuses, type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult } from '@canonry/canonry-contracts'
+import { OutcomeReasonCodes, SeoAdapterOutcomes, SeoProviders, SeoRunStatuses, type OutcomeReasonCode, type SeoAdapter, type SeoAdapterRequest, type SeoAdapterResult } from '@canonry/canonry-contracts'
 import type { SeoInstallConfig } from '@canonry/canonry-config'
 import { createDataForSeoAdapter } from '@canonry/canonry-integration-dataforseo'
 import { SeoRepository, emptySeoResults, seoJobs, seoTasks, type DatabaseClient } from '@canonry/canonry-db'
 import { createLogger } from './logger.js'
-import type { SeoRoutesOptions } from '@canonry/canonry-api-routes'
+import { trackFeatureCompleted } from './outcome-telemetry.js'
+import { claimSeoOutcome, readSeoOutcome, type SeoRoutesOptions } from '@canonry/canonry-api-routes'
 
 type RuntimeSnapshot = ReturnType<NonNullable<SeoRoutesOptions['getSeoRuntime']>>
 interface PendingSettlement {
@@ -22,6 +23,9 @@ export class SeoRuntime {
   private running: Promise<void> | null = null
   private activeRequest: AbortController | null = null
   private readonly pending = new Map<string, PendingSettlement>()
+  private readonly observedJobs = new Set<string>()
+  private readonly reportedJobs = new Set<string>()
+  private readonly cancelReasons = new Map<string, OutcomeReasonCode>()
   private cached: { fingerprint: string; runtime: RuntimeSnapshot } | null = null
   private configUnavailable = false
   private readonly repository: SeoRepository
@@ -69,9 +73,21 @@ export class SeoRuntime {
   wake(): void {
     if (!this.started || this.running) return
     this.running = Promise.resolve().then(async () => {
+      const activeBeforeRecovery = this.db.select({ id: seoJobs.id, cancelRequested: seoJobs.cancelRequested }).from(seoJobs)
+        .where(inArray(seoJobs.status, [SeoRunStatuses.queued, SeoRunStatuses.running])).all()
+      for (const job of activeBeforeRecovery) this.observedJobs.add(job.id)
+      for (const entry of this.pending.values()) this.observedJobs.add(entry.jobId)
       // A known response must reach storage before stale-lease recovery considers its task.
       if (!this.flushSettlements()) return
       this.repository.recover()
+      for (const job of activeBeforeRecovery) {
+        const after = this.db.select({ status: seoJobs.status, cancelRequested: seoJobs.cancelRequested }).from(seoJobs).where(eq(seoJobs.id, job.id)).get()
+        if (after?.cancelRequested && !job.cancelRequested
+          && (after.status === SeoRunStatuses.cancelled || after.status === SeoRunStatuses.partial)) {
+          this.cancelReasons.set(job.id, OutcomeReasonCodes.SERVER_RESTARTED)
+        }
+        this.reportFinishedJob(job.id)
+      }
       await this.drain()
     }).catch(() => { createLogger('SeoRuntime').error('seo.dispatch.failed', { message: 'SEO dispatch paused; durable receipts remain available.' }) }).finally(() => { this.running = null })
   }
@@ -91,6 +107,20 @@ export class SeoRuntime {
     timer.unref()
     return timer
   }
+  private reportFinishedJob(jobId: string): void {
+    if (!this.observedJobs.has(jobId) || this.reportedJobs.has(jobId)) return
+    try {
+      const reasonOverride = this.cancelReasons.get(jobId)
+      const outcome = readSeoOutcome(this.db, jobId, reasonOverride ? { reasonOverride } : {})
+      if (!outcome) return
+      this.reportedJobs.add(jobId)
+      this.cancelReasons.delete(jobId)
+      if (!claimSeoOutcome(jobId)) return
+      trackFeatureCompleted(outcome)
+    } catch {
+      // Telemetry is best effort and never changes durable dispatch.
+    }
+  }
   private flushSettlements(): boolean {
     for (const [id, entry] of this.pending) {
       try {
@@ -104,7 +134,11 @@ export class SeoRuntime {
           }
           entry.settled = true
         }
-        if (entry.result.outcome === SeoAdapterOutcomes.unknown || entry.result.tasks.some(receipt => receipt.costMicros === null) || this.db.select().from(seoTasks).where(eq(seoTasks.id, id)).get()?.status === SeoRunStatuses['reconciliation-required']) this.repository.cancel(entry.jobId)
+        this.reportFinishedJob(entry.jobId)
+        if (entry.result.outcome === SeoAdapterOutcomes.unknown || entry.result.tasks.some(receipt => receipt.costMicros === null) || this.db.select().from(seoTasks).where(eq(seoTasks.id, id)).get()?.status === SeoRunStatuses['reconciliation-required']) {
+          this.repository.cancel(entry.jobId)
+          this.reportFinishedJob(entry.jobId)
+        }
         clearInterval(entry.heartbeat)
         this.pending.delete(id)
       } catch {
@@ -140,21 +174,49 @@ export class SeoRuntime {
     while (this.started) {
       const jobs = this.db.select().from(seoJobs).where(inArray(seoJobs.status, [SeoRunStatuses.queued, SeoRunStatuses.running])).all()
       let progressed = false
-      for (const job of jobs) {
+      for (const snapshot of jobs) {
+        // Re-read: another request may have cancelled this job while a prior job awaited its provider.
+        const job = this.db.select().from(seoJobs).where(eq(seoJobs.id, snapshot.id)).get()
+        if (!job || (job.status !== SeoRunStatuses.queued && job.status !== SeoRunStatuses.running)) continue
+        this.observedJobs.add(job.id)
         if (!this.started) return
         const runtime = this.getRuntime()
         if (!runtime && this.configUnavailable) return
         const connection = runtime?.connections.find(connection => connection.id === job.connectionId && connection.adapter.accountKey === job.accountKey)
-        if (!runtime || !connection || !job.projectId || !job.runId || job.cancelRequested) {
+        if (job.cancelRequested) {
           this.repository.cancel(job.id)
+          this.reportFinishedJob(job.id)
+          continue
+        }
+        if (!runtime || !connection) {
+          this.cancelReasons.set(job.id, OutcomeReasonCodes.NOT_CONNECTED)
+          this.repository.cancel(job.id)
+          this.reportFinishedJob(job.id)
+          continue
+        }
+        if (!job.projectId || !job.runId) {
+          this.cancelReasons.set(job.id, OutcomeReasonCodes.VALIDATION)
+          this.repository.cancel(job.id)
+          this.reportFinishedJob(job.id)
           continue
         }
         const heldTasks = this.db.select().from(seoTasks).where(eq(seoTasks.jobId, job.id)).all()
         let pricesSafe = false
         try { pricesSafe = heldTasks.filter(task => task.status === SeoRunStatuses.queued).every(task => { const estimate = connection.adapter.estimate(task.request); return estimate.maxCostMicros <= task.reservedMicros && estimate.catalogRevision === task.catalogRevision }) } catch { pricesSafe = false }
-        if (!pricesSafe) { this.repository.cancel(job.id); continue }
+        if (!pricesSafe) {
+          this.cancelReasons.set(job.id, OutcomeReasonCodes.VALIDATION)
+          this.repository.cancel(job.id)
+          this.reportFinishedJob(job.id)
+          continue
+        }
         const task = this.repository.claim(job.id, { ...runtime.policy, accountKey: connection.adapter.accountKey })
-        if (!task) continue
+        if (!task) {
+          const after = this.db.select({ status: seoJobs.status, cancelRequested: seoJobs.cancelRequested }).from(seoJobs).where(eq(seoJobs.id, job.id)).get()
+          // claim() cancels internally when a budget, ceiling or account limit no longer fits; partial jobs included.
+          if (after?.cancelRequested && !job.cancelRequested) this.cancelReasons.set(job.id, OutcomeReasonCodes.QUOTA_EXCEEDED)
+          this.reportFinishedJob(job.id)
+          continue
+        }
         progressed = true
         const owner = task.leaseOwner!
         const heartbeat = this.heartbeat(task.id, owner)

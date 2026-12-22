@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { invokeCli } from './cli-test-utils.js'
 
@@ -6,9 +7,7 @@ const { connectWebflow, previewWebflowOnboarding, applyWebflowOnboarding } = vi.
   previewWebflowOnboarding: vi.fn(),
   applyWebflowOnboarding: vi.fn(),
 }))
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ connectWebflow, previewWebflowOnboarding, applyWebflowOnboarding }),
-}))
+mockApiClient(() => ({ connectWebflow, previewWebflowOnboarding, applyWebflowOnboarding }))
 
 const SITE_ID = '0123456789abcdef01234567'
 const TOKEN = 'synthetic-webflow-token-canary'

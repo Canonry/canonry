@@ -564,7 +564,7 @@ set `list` to `strongest-mentions`, `weakest-mentions`, `excluded-mentions`,
 `markets`, `observed-names` or `cited-domains`. Selected-list mode omits sibling
 row lists while retaining complete totals and `detailsOmitted`. Keep list and
 filters unchanged across cursors; page size may change. Without `limit`, pages
-auto-size up to 50 rows; the byte budget may return fewer. A null cursor completes
+auto-size up to 50 rows; the formatted JSON limit may return fewer. A null cursor completes
 only `pageList`. `weakestMarkets` supplies the bounded full-rate weakest metro
 headline; compact rows omit per-Property answer evidence and tie-cohort details,
 available on drill-down tools or a raw `compact: false` read.
@@ -1244,6 +1244,16 @@ promote are outside this guard. Aero cannot supply this acknowledgement.
 
 Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` and `includeAgentSkills`. Agent integration checks default on; set `includeAgentSkills: false` to disable them. Geographic checks default off. Both participate in scan identity; differing selections cannot reuse an active scan. Geographic checks suit businesses serving specific places. These checks run inside the instance without a browser.
 
+
+### Integration refresh schedules
+
+Use `canonry_schedules_list` to inspect project schedules. Stdio adapters older than 7.200.0 see only the kinds 7.172.0 supports. Upgrade both server and adapter to manage the seven new kinds. Rolling the server back hides those timers until you upgrade again.
+
+For direct REST calls, send `x-canonry-integration-schedules: true` on `GET /api/v1/projects/{name}/schedules` to include the seven new kinds. Without the header, the list stays compatible with 7.172.0. The current CLI, MCP adapter and dashboard opt in automatically.
+
+Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. The current adapter keeps an existing refresh paused when you omit `enabled`, including on a 7.172.0 server. To reject edits based on an outdated schedule, pass its `updatedAt` as `expectedUpdatedAt`.
+
+With the 7.172.0 stdio adapter, pass `enabled: false` to keep a timer paused. That adapter sends `true` even when you omit `enabled`. The current server returns `409 CONFLICT` (`legacy-mcp-resume`) if that adapter sends `true` for a paused refresh. Nothing changes. To resume, upgrade the adapter or run `canonry schedule enable <project> --kind <kind>` with the required grants. Use `canonry_schedule_delete` with the same `kind` to remove it. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for permissions and how existing schedules interact.
 
 ### Preview schedule timing
 

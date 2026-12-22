@@ -10,6 +10,7 @@ import {
   RunTriggers,
   resolveProviderModel,
   isProviderAvailable,
+  ownValue,
   providerConnectionName,
   type ProviderRouteFamily,
   type RunCapture,
@@ -49,7 +50,7 @@ export interface RunFillInput {
   /** Route families, so a route is available through its connection and shares its quota. */
   routeFamilies?: readonly ProviderRouteFamily[] | null
   /** Provider → requests allowed per UTC day. Omitted skips the quota check. */
-  dailyLimits?: Readonly<Record<string, number>> | null
+  dailyLimits?: Readonly<Partial<Record<string, number>>> | null
 }
 
 export type RunFillEvaluation =
@@ -111,7 +112,7 @@ export function newerFullSweep(db: DatabaseClient, run: Pick<RunRow, 'id' | 'pro
  * frozen slots decide for it; from the switch on it is always recorded.
  */
 function measuredOnRetiredModel(run: RunRow, provider: string, missing: readonly MeasurementRunSlot[]): boolean {
-  const recorded = run.measurementExecutionIdentity?.models[provider]
+  const recorded = ownValue(run.measurementExecutionIdentity?.models, provider)
   if (recorded !== undefined) return resolveProviderModel(provider, recorded) !== recorded
   return missing.some(slot => typeof slot.requestedModel === 'string' && resolveProviderModel(provider, slot.requestedModel) !== slot.requestedModel)
 }
@@ -127,7 +128,7 @@ export function evaluateRunFill(db: DatabaseClient, run: RunRow, input: RunFillI
   if (run.status === 'queued' || run.status === 'running') {
     return { kind: 'run-in-progress', activeRunId: run.id, slots }
   }
-  if (!run.measurementPlanVersionId || !run.measurementManifest || !slots.planned) {
+  if (!run.measurementPlanVersionId || !slots.planned) {
     return refuse(RunFillRefusalCodes.not_plan_run,
       'Only a run of a published measurement plan has a frozen manifest to fill against; this run measured the live query set.')
   }
@@ -137,7 +138,7 @@ export function evaluateRunFill(db: DatabaseClient, run: RunRow, input: RunFillI
   }
   if (!slots.readable || slots.hasUnboundSnapshot) {
     return refuse(RunFillRefusalCodes.manifest_unreadable,
-      'This run cannot be reconciled to its manifest (an unreadable manifest, or an answer with no execution id), so no fill could ever complete it.')
+      'A fill cannot complete this run because its manifest is unreadable or its stored answers do not map to distinct planned slots.')
   }
   if (run.status === 'completed') return { kind: 'already-complete', slots }
   if (run.status !== 'partial') {
@@ -223,7 +224,7 @@ export function evaluateRunFill(db: DatabaseClient, run: RunRow, input: RunFillI
       neededByConnection.set(connection, (neededByConnection.get(connection) ?? 0) + (missingByProvider.get(provider)?.length ?? 0))
     }
     for (const [provider, needed] of neededByConnection) {
-      const limit = input.dailyLimits[provider]
+      const limit = ownValue(input.dailyLimits, provider)
       if (limit === undefined) continue
       const used = db.select({ count: usageCounters.count }).from(usageCounters).where(and(
         eq(usageCounters.scope, `${run.projectId}:${provider}`),
@@ -286,7 +287,7 @@ function readRunCapture(db: DatabaseClient, runId: string): RunCapture {
 export function readRunCompleteness(db: DatabaseClient, run: RunRow, input: RunFillInput = {}): RunCompletenessDto {
   const evaluation = evaluateRunFill(db, run, input)
   const { slots } = evaluation
-  const missingByProvider: Record<string, number> = {}
+  const missingByProvider = Object.create(null) as Record<string, number>
   for (const slot of slots.missing) missingByProvider[slot.provider] = (missingByProvider[slot.provider] ?? 0) + 1
   const latest = latestFillFor(db, run.id)
   const blocked = activeFillFor(db, run.projectId) !== undefined || activeSweepFor(db, run.projectId) !== undefined

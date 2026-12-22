@@ -1,36 +1,25 @@
+import fc from 'fast-check'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { getAuthUrl, exchangeCode, refreshAccessToken } from '../src/oauth.js'
-import { GOOGLE_AUTH_URL, GOOGLE_TOKEN_URL, GSC_SCOPE } from '../src/constants.js'
+import { GOOGLE_TOKEN_URL, GSC_SCOPE } from '../src/constants.js'
 
-describe('getAuthUrl', () => {
-  it('generates a valid Google OAuth URL with required params', () => {
-    const url = getAuthUrl('client-id-123', 'http://localhost:4100/callback', [GSC_SCOPE])
-    const parsed = new URL(url)
-    expect(parsed.origin + parsed.pathname).toBe(GOOGLE_AUTH_URL)
-    expect(parsed.searchParams.get('client_id')).toBe('client-id-123')
-    expect(parsed.searchParams.get('redirect_uri')).toBe('http://localhost:4100/callback')
-    expect(parsed.searchParams.get('response_type')).toBe('code')
-    expect(parsed.searchParams.get('scope')).toBe(GSC_SCOPE)
-    expect(parsed.searchParams.get('access_type')).toBe('offline')
-    expect(parsed.searchParams.get('prompt')).toBe('consent')
-  })
-
-  it('includes state parameter when provided', () => {
-    const url = getAuthUrl('client-id', 'http://localhost/cb', [GSC_SCOPE], 'my-state')
-    const parsed = new URL(url)
-    expect(parsed.searchParams.get('state')).toBe('my-state')
-  })
-
-  it('omits state parameter when not provided', () => {
-    const url = getAuthUrl('client-id', 'http://localhost/cb', [GSC_SCOPE])
-    const parsed = new URL(url)
-    expect(parsed.searchParams.get('state')).toBe(null)
-  })
-
-  it('joins multiple scopes with space', () => {
-    const url = getAuthUrl('client-id', 'http://localhost/cb', ['scope1', 'scope2'])
-    const parsed = new URL(url)
-    expect(parsed.searchParams.get('scope')).toBe('scope1 scope2')
+it('preserves the redirect, optional state and ordered scopes as separate Google OAuth parameters', () => {
+  const scopes = fc.subarray([GSC_SCOPE, 'https://www.googleapis.com/auth/indexing', 'openid'], { minLength: 1 })
+  const state = fc.option(fc.string({ maxLength: 40 }).map(value => `return:${value}`), { nil: undefined })
+  const redirect = 'http://localhost:4100/callback?next=/a&view=b'
+  fc.assert(fc.property(scopes, state, (requested, nonce) => {
+    const url = new URL(getAuthUrl('client-id-123', redirect, [...requested], nonce))
+    expect(url.origin + url.pathname).toBe('https://accounts.google.com/o/oauth2/v2/auth')
+    expect(url.hash).toBe('')
+    expect(url.searchParams.size).toBe(nonce === undefined ? 6 : 7)
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      client_id: 'client-id-123', redirect_uri: redirect, response_type: 'code',
+      access_type: 'offline', prompt: 'consent', scope: requested.join(' '),
+      ...(nonce === undefined ? {} : { state: nonce }),
+    })
+  }), {
+    seed: 4373, numRuns: 24,
+    examples: [[[GSC_SCOPE], undefined], [['scope1', 'scope2'], 'my-state'], [[GSC_SCOPE], 'a+b&scope=bad#fragment']],
   })
 })
 
@@ -77,12 +66,8 @@ describe('exchangeCode', () => {
   it('throws GoogleAuthError on non-OK response', async () => {
     globalThis.fetch = async () => new Response('{"error": "invalid_grant"}', { status: 400 })
 
-    await expect(
-      () => exchangeCode('cid', 'csecret', 'bad-code', 'http://localhost/cb'),
-    ).rejects.toThrow(/Token exchange failed/)
-    await expect(
-      () => exchangeCode('cid', 'csecret', 'bad-code', 'http://localhost/cb'),
-    ).rejects.toThrow(/400/)
+    await expect(exchangeCode('cid', 'csecret', 'bad-code', 'http://localhost/cb'))
+      .rejects.toThrow('Token exchange failed (400): invalid_grant')
   })
 
   it('sanitizes secrets when error response JSON parsing fails', async () => {
@@ -139,6 +124,41 @@ describe('refreshAccessToken', () => {
     expect((await pending).access_token).toBe('after-retry')
     expect(calls).toBe(2)
     vi.useRealTimers()
+  })
+
+  it('runs beforeRequest before each attempt, and sends no retry once it throws', async () => {
+    vi.useFakeTimers()
+    try {
+      let calls = 0
+      globalThis.fetch = async () => {
+        calls += 1
+        if (calls === 1) throw new TypeError('fetch failed', { cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }) })
+        return new Response(JSON.stringify({ access_token: 'after-retry', expires_in: 3600, token_type: 'Bearer' }), { status: 200 })
+      }
+
+      // While the hook allows it, it runs before both attempts, and the retry answers.
+      let checks = 0
+      const allowed = refreshAccessToken('cid', 'csecret', 'my-refresh-token', { beforeRequest: () => { checks += 1 } })
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect((await allowed).access_token).toBe('after-retry')
+      expect({ calls, checks }).toEqual({ calls: 2, checks: 2 })
+
+      // A refusal before the retry ends the refresh with that error: the reset
+      // request is the only one sent.
+      calls = 0
+      const refusal = new Error('the run was cancelled')
+      let attempts = 0
+      const refused = refreshAccessToken('cid', 'csecret', 'my-refresh-token', {
+        beforeRequest: () => {
+          if (++attempts === 2) throw refusal
+        },
+      }).catch((err: unknown) => err)
+      await vi.advanceTimersByTimeAsync(1_500)
+      expect(await refused).toBe(refusal)
+      expect(calls).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('gives up after one retry, and never retries an HTTP error', async () => {

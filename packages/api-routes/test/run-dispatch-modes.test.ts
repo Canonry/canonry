@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   buildProviderRunError,
   canonicalMeasurementPlanV2Json,
@@ -15,11 +13,10 @@ import {
   type MeasurementPlanV2,
   type SnapshotUsage,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   providerBatches,
   queries,
@@ -51,7 +48,6 @@ const ADAPTERS: ProviderAdapterInfo[] = ['claude', 'openai', 'gemini'].map(name 
   modelValidationHint: '',
 }))
 
-let tmpDir: string
 let db: DatabaseClient
 let app: ReturnType<typeof Fastify>
 let batchEligible: string[]
@@ -96,7 +92,11 @@ async function publishV1(name: string) {
 }
 
 /** An Advanced portfolio: a published v2 revision whose nodes froze their own engines and models. */
-function publishV2(projectId: string, models: Record<string, string> = { claude: 'claude-opus-5', openai: 'gpt-5.4' }) {
+function publishV2(
+  projectId: string,
+  models: Record<string, string> = { claude: 'claude-opus-5', openai: 'gpt-5.4' },
+  providers = ['claude', 'openai'],
+) {
   const tracked = db.select({ id: queries.id, query: queries.query }).from(queries).where(eq(queries.projectId, projectId)).all()
   const draft: MeasurementPlanV2 = {
     schemaVersion: 2,
@@ -116,8 +116,8 @@ function publishV2(projectId: string, models: Record<string, string> = { claude:
       stableKey: `exec-${index}`,
       queryId: row.id,
       queryText: row.query,
-      context: { providers: ['claude', 'openai'], models, location: NORTH },
-      expectedSnapshots: 2,
+      context: { providers, models, location: NORTH },
+      expectedSnapshots: providers.length,
     })),
     usageEdges: tracked.map((row, index) => ({ executionNodeKey: `exec-${index}`, targetKey: 'north-branch', queryId: row.id })),
     compiledChecksum: '0'.repeat(64),
@@ -170,12 +170,8 @@ function runRow(runId: string) {
   return db.select().from(runs).where(eq(runs.id, runId)).get()!
 }
 
-beforeEach(async () => {
-  tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-dispatch-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  batchEligible = ['claude', 'openai']
-  created.length = 0
+beforeAll(async () => {
+  db = createTestDatabase()
   app = Fastify()
   app.register(apiRoutes, {
     db,
@@ -189,9 +185,11 @@ beforeEach(async () => {
   await app.ready()
 })
 
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(tmpDir, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  batchEligible = ['claude', 'openai']
+  created.length = 0
 })
 
 describe.each(['simple', 'advanced'] as const)('queue-time dispatch freezing (%s portfolio)', (portfolio) => {
@@ -333,12 +331,16 @@ describe('dispatch rules that depend on the portfolio kind', () => {
 
   it('an advanced plan batches with the models its revision froze', async () => {
     const projectId = await seedProject('planned')
-    publishV2(projectId, { claude: 'claude-opus-5' })
+    const providers = ['claude', 'constructor', 'openai']
+    publishV2(projectId, { claude: 'claude-opus-5', constructor: 'custom-v1' }, providers)
 
-    // openai's nodes froze no model and the instance supplies none.
-    const result = queue(projectId, { trigger: 'manual', dispatchMode: 'batch', providerModels: {} })
+    // OpenAI has no frozen model. An inherited key cannot hold back a batch.
+    const result = queue(projectId, {
+      trigger: 'manual', dispatchMode: 'batch', providerModels: {},
+      runnableProviders: providers, batchEligibleProviders: providers,
+    })
 
-    expect(result.dispatch.modes).toEqual({ claude: 'batch' })
+    expect(result.dispatch.modes).toEqual({ claude: 'batch', constructor: 'batch' })
     expect(result.dispatch.ineligible).toEqual({ openai: 'model_not_frozen' })
   })
 })

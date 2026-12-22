@@ -4,7 +4,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { sql } from 'drizzle-orm'
-import { createClient, migrate, projects, extractLegacyCredentials, dropLegacyCredentialColumns } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, extractLegacyCredentials, dropLegacyCredentialColumns } from '@canonry/canonry-db'
 import { parse } from 'yaml'
 import type { CanonryConfig } from '../src/config.js'
 import { applyLegacyCredentials } from '../src/server.js'
@@ -19,8 +20,7 @@ function migrateAndApply(db: ReturnType<typeof createClient>, config: CanonryCon
 
 function setupDb(tmpDir: string) {
   const dbPath = path.join(tmpDir, 'canonry.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   return db
 }
 

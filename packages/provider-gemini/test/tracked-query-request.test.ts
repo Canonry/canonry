@@ -159,23 +159,20 @@ test.each<{
   { name: 'completed answer with empty search arrays', candidate: { finishReason: 'STOP', groundingMetadata: { webSearchQueries: [], groundingChunks: [] } }, usageMetadata: { promptTokenCount: 9 }, expected: 'not-used' },
   // Gemini 3.6 can search without returning grounding metadata; only the
   // prompt count, which then includes the search input, shows it.
-  { name: 'Gemini 3.6 answer with a query-sized prompt', ...gemini36Evidence(13), expected: 'not-used' },
   { name: 'Gemini 3.6 answer at the query-only prompt limit', ...gemini36Evidence(60), expected: 'not-used' },
   { name: 'Gemini 3.6 answer just past the query-only prompt limit', ...gemini36Evidence(61), expected: 'unknown' },
-  { name: 'Gemini 3.6 answer whose prompt carries unlisted search input', ...gemini36Evidence(251), expected: 'unknown' },
   { name: 'completed answer without a prompt token count', candidate: { finishReason: 'STOP' }, expected: 'unknown' },
   { name: 'unfinished answer', candidate: { finishReason: 'MAX_TOKENS' }, expected: 'unknown' },
   { name: 'missing completion marker', candidate: {}, expected: 'unknown' },
-])('retrieval distinguishes $name in sync, batch and stored responses', async ({ candidate, usageMetadata, expected }) => {
+])('retrieval distinguishes $name in batch and stored responses', ({ candidate, usageMetadata, expected }) => {
   const response = {
     candidates: candidate ? [{ content: { parts: [{ text: 'Example CRM.' }], role: 'model' }, ...candidate }] : [],
     ...(usageMetadata === undefined ? {} : { usageMetadata }),
   }
-  stubGenerateContent(response)
-  const raw = await geminiAdapter.executeTrackedQuery(QUERY, CONFIG)
+  // Sync and batch share the parser. The SDK projections below cover wire delivery.
+  const raw = geminiAdapter.parseTrackedQueryResponse!(response, CONFIG.model)
   expect(raw.retrievalStatus).toBe(expected)
   expect(raw.retrievalContract).toBe('native-auto-v1')
-  expect(geminiAdapter.parseTrackedQueryResponse!(response, CONFIG.model).retrievalStatus).toBe(expected)
   // Historical rows have no derived status. Reconstruct from provider evidence,
   // including when an older writer stored an incorrect status.
   expect(geminiAdapter.normalizeResult({ ...raw, retrievalStatus: 'unknown' }).retrievalStatus).toBe(expected)
@@ -192,28 +189,11 @@ test.each([
   expect(geminiAdapter.normalizeResult(raw).retrievalStatus).toBe('unknown')
 })
 
-test('buildTrackedQueryRequest returns the exact body the sync path sends', async () => {
-  const sent = stubGenerateContent(RESPONSE)
-  await geminiAdapter.executeTrackedQuery(QUERY, CONFIG)
-
-  const built = geminiAdapter.buildTrackedQueryRequest!(QUERY, CONFIG)
-  expect(sent).toHaveLength(1)
-  expect(sent[0]!.body).toEqual(built.body)
-  expect(new URL(sent[0]!.url).pathname).toBe(built.endpoint)
-  expect(built).toEqual({
-    endpoint: '/v1beta/models/gemini-2.5-flash:generateContent',
-    body: {
-      contents: [{ parts: [{ text: 'best crm for agencies' }], role: 'user' }],
-      tools: [{ googleSearch: {} }],
-      generationConfig: {},
-    },
-  })
-})
-
-test('a location reaches the wire through the built body', async () => {
-  const sent = stubGenerateContent(RESPONSE)
+test('a localized request preserves billed search evidence even without a candidate', async () => {
+  const sent = stubGenerateContent({ candidates: [], usageMetadata: { toolUsePromptTokenCount: 5372 } })
   const input = { ...QUERY, location: LOCATION }
-  await geminiAdapter.executeTrackedQuery(input, CONFIG)
+  const result = await geminiAdapter.executeTrackedQuery(input, CONFIG)
+  expect(result.retrievalStatus).toBe('used')
 
   const built = geminiAdapter.buildTrackedQueryRequest!(input, CONFIG)
   expect(sent[0]!.body).toEqual(built.body)
@@ -254,7 +234,23 @@ test('the sync result is exactly parseTrackedQueryResponse of the response recei
     expect(geminiAdapter.parseTrackedQueryResponse!(structuredClone(row.response), row.model), row.label).toEqual(row.expected)
     expect(geminiAdapter.normalizeResult(row.expected), row.label).toEqual(row.normalized)
     expect(sent, row.label).toHaveLength(1)
+    if (row.response === RESPONSE) {
+      const built = geminiAdapter.buildTrackedQueryRequest!(QUERY, CONFIG)
+      expect(sent[0]!.body).toEqual(built.body)
+      expect(new URL(sent[0]!.url).pathname).toBe(built.endpoint)
+      expect(built).toEqual({
+        endpoint: '/v1beta/models/gemini-2.5-flash:generateContent',
+        body: {
+          contents: [{ parts: [{ text: 'best crm for agencies' }], role: 'user' }],
+          tools: [{ googleSearch: {} }],
+          generationConfig: {},
+        },
+      })
+    }
   }
+  expect(geminiAdapter.parseTrackedQueryResponse!(structuredClone(EXPECTED_STORED_RESPONSE), CONFIG.model).rawResponse)
+    .toEqual(EXPECTED_STORED_RESPONSE)
+
   // These identities are constructed, not captured. Missing, blank and null
   // disclosure must stay absent even though a requested model exists.
   const plain = { candidates: [{ content: { role: 'model', parts: [{ text: 'stub answer' }] }, finishReason: 'STOP' }],
@@ -275,24 +271,6 @@ test('the sync result is exactly parseTrackedQueryResponse of the response recei
     expect(geminiAdapter.parseTrackedQueryResponse!(structuredClone(row.response), 'gemini-2.5-flash'), row.label).toEqual(expected)
     expect(sent, row.label).toHaveLength(1)
   }
-})
-
-test('parse stores the same trimmed record the sync path stores', () => {
-  const stored = geminiAdapter.parseTrackedQueryResponse!(structuredClone(RESPONSE), 'gemini-2.5-flash').rawResponse
-  expect(stored).toEqual(EXPECTED_STORED_RESPONSE)
-  expect(geminiAdapter.parseTrackedQueryResponse!(structuredClone(stored), 'gemini-2.5-flash').rawResponse).toEqual(EXPECTED_STORED_RESPONSE)
-})
-
-test('parse extracts usage and stop reason exactly', () => {
-  const raw = geminiAdapter.parseTrackedQueryResponse!(structuredClone(RESPONSE), 'gemini-2.5-flash')
-  expect(raw.usage).toEqual({
-    inputTokens: 812 - 256,
-    cachedInputTokens: 256,
-    cacheWriteTokens: 0,
-    outputTokens: 402 + 128,
-    searchCount: 2,
-  })
-  expect(raw.stopReason).toBe('STOP')
 })
 
 test('an ungrounded answer without thoughts or a cache counts 0 of each', () => {

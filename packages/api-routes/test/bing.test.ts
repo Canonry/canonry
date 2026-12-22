@@ -6,7 +6,8 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
-import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, createClient, projects, runs } from '@canonry/canonry-db'
 import { bingRoutes, __resetBingCrawlIssuesCacheForTest } from '../src/bing.js'
 import type { BingConnectionRecord, BingConnectionStore } from '../src/bing.js'
 import { createOutcomeEmitter, type OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
@@ -14,8 +15,7 @@ import { createOutcomeEmitter, type OutcomeTelemetryEvent } from '../src/outcome
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-routes-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const connections = new Map<string, BingConnectionRecord>()
   const bingConnectionStore: BingConnectionStore = {
@@ -44,7 +44,7 @@ function buildApp() {
 }
 
 describe('Bing routes', () => {
-  let app: ReturnType<typeof Fastify>
+  let app: ReturnType<typeof buildApp>['app']
   let db: ReturnType<typeof createClient>
   let tmpDir: string
   let connections: Map<string, BingConnectionRecord>
@@ -67,13 +67,13 @@ describe('Bing routes', () => {
       name: 'test-project',
       displayName: 'Test Project',
       canonicalDomain: 'example.com',
-      ownedDomains: '[]',
+      ownedDomains: [],
       country: 'US',
       language: 'en',
-      tags: '[]',
-      labels: '{}',
-      providers: '[]',
-      locations: '[]',
+      tags: [],
+      labels: {},
+      providers: [],
+      locations: [],
       defaultLocation: null,
       configSource: 'cli',
       configRevision: 1,
@@ -418,7 +418,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/indexed',
         httpCode: 200,
-        inIndex: 1,
+        inIndex: true,
         lastCrawledDate: '2026-03-15T10:00:00Z',
         inIndexDate: null,
         inspectedAt: '2026-03-20T10:00:00Z',
@@ -432,7 +432,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/not-indexed',
         httpCode: 404,
-        inIndex: 0,
+        inIndex: false,
         lastCrawledDate: null,
         inIndexDate: null,
         inspectedAt: '2026-03-20T11:00:00Z',
@@ -480,6 +480,11 @@ describe('Bing routes', () => {
     expect(body.indexed.map((row) => row.url)).toEqual(['https://example.com/indexed'])
     expect(body.notIndexed.map((row) => row.url)).toEqual(['https://example.com/not-indexed'])
     expect(body.unknown.map((row) => row.url)).toEqual(['https://example.com/unknown'])
+
+    const inspections = await app.inject('/projects/test-project/bing/inspections?limit=1.5')
+    expect(inspections.json<Array<{ url: string }>>().map(row => row.url)).toEqual([
+      'https://example.com/unknown', 'https://example.com/not-indexed', 'https://example.com/indexed',
+    ])
   })
 
   it('performance returns stored weekly query rows newest first, without calling Bing', async () => {
@@ -492,7 +497,7 @@ describe('Bing routes', () => {
       { ...base, id: crypto.randomUUID(), date: '2026-10-17', query: 'impression position only', clicks: 2, impressions: 40, avgClickPosition: null, avgImpressionPosition: 6 },
     ]).run()
 
-    const res = await app.inject({ method: 'GET', url: '/projects/test-project/bing/performance' })
+    const res = await app.inject({ method: 'GET', url: '/projects/test-project/bing/performance?limit=1foo' })
 
     expect(res.statusCode).toBe(200)
     const body = res.json() as Array<{ query: string; date: string; ctr: number; averagePosition: number }>
@@ -512,7 +517,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/not-indexed',
         httpCode: 404,
-        inIndex: 0,
+        inIndex: false,
         lastCrawledDate: null,
         inIndexDate: null,
         inspectedAt: '2026-03-20T11:00:00Z',
@@ -574,7 +579,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/indexed',
         httpCode: 200,
-        inIndex: 1,
+        inIndex: true,
         lastCrawledDate: '2026-03-15T10:00:00Z',
         inIndexDate: null,
         inspectedAt: '2026-03-20T10:00:00Z',
@@ -589,7 +594,7 @@ describe('Bing routes', () => {
         projectId,
         url: 'https://example.com/not-indexed',
         httpCode: 404,
-        inIndex: 0,
+        inIndex: false,
         lastCrawledDate: null,
         inIndexDate: null,
         inspectedAt: '2026-03-20T11:00:00Z',
@@ -626,7 +631,7 @@ describe('Bing routes', () => {
 
     const res = await app.inject({
       method: 'GET',
-      url: '/projects/test-project/bing/coverage/history',
+      url: '/projects/test-project/bing/coverage/history?limit=1&limit=2',
     })
 
     expect(res.statusCode).toBe(200)

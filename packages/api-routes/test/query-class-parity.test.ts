@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, queries } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries } from '@canonry/canonry-db'
 import { buildSimpleMeasurementDefinition, effectiveBrandNames, type QueryClass } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { proposeQueryClass } from '../src/measurement-draft-compile.js'
@@ -54,14 +52,12 @@ afterEach(async () => {
 })
 
 async function classesFromQueryList(): Promise<unknown[]> {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'query-class-parity-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   cleanups.push(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
   const now = '2026-09-01T12:00:00.000Z'
   const projectId = crypto.randomUUID()

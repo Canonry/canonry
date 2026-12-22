@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
 import {
   TrafficEventConfidences,
@@ -6,7 +7,8 @@ import {
   TrafficSourceTypes,
   type NormalizedTrafficRequest,
 } from '@canonry/canonry-contracts'
-import { createClient, crawlerEventsHourly, migrate, projects, trafficSources, unrecognizedAgentEventsHourly } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, crawlerEventsHourly, projects, trafficSources, unrecognizedAgentEventsHourly } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import { writeTrafficEventBatch } from '../src/traffic-event-ingest.js'
 
@@ -55,9 +57,8 @@ describe('unrecognized bots and agents', () => {
     })
   }
 
-  beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     for (const [id, name, sourceId] of [['project', 'example', 'source'], ['other', 'other', 'foreign']]) {
       db.insert(projects).values({ id: id!, name: name!, displayName: name!, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
       db.insert(trafficSources).values({ id: sourceId!, projectId: id!, sourceType: 'cloudflare', displayName: 'Edge', status: 'connected', createdAt: date, updatedAt: date }).run()
@@ -67,7 +68,7 @@ describe('unrecognized bots and agents', () => {
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('stores agents no rule recognizes by hour and name, summing later batches', () => {
     ingest([

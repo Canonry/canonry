@@ -3,6 +3,7 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { useServeListenerCleanup } from './helpers/serve-listeners.js'
 
 /**
  * The `--format jsonl` degrade trap: system/lifecycle and mutation commands that
@@ -158,6 +159,9 @@ const mockRepairSentimentMentionIdentity = vi.fn()
 vi.mock('@canonry/canonry-db', () => ({
   createClient: () => ({}),
   migrate: vi.fn(),
+  landingPathRepairNames: ['ga-traffic-paths', 'ga-ai-referral-paths'],
+  repairLandingPathsOnStartup: (_db: unknown, name: string) =>
+    name === 'ga-traffic-paths' ? mockRepairNormalizedPaths() : mockRepairAiReferralPaths(),
 }))
 vi.mock('../src/server.js', () => ({
   allowsKeylessFirstRunSetup: () => true,
@@ -177,15 +181,12 @@ vi.mock('../src/telemetry.js', () => ({
   }),
   maskAnonymousId: (value: string | undefined) => value ? `${value.slice(0, 8)}...` : undefined,
 }))
-vi.mock('../src/startup-path-repairs.js', () => ({
-  repairNormalizedPathsOnStartup: () => mockRepairNormalizedPaths(),
-  repairAiReferralPathsOnStartup: () => mockRepairAiReferralPaths(),
-}))
 vi.mock('../src/startup-sentiment-mention-identity.js', () => ({
   repairSentimentMentionIdentityOnStartup: () => mockRepairSentimentMentionIdentity(),
 }))
 
 describe('serve jsonl degrade', () => {
+  useServeListenerCleanup()
   beforeEach(() => {
     vi.clearAllMocks()
     mockConfigExists.mockReturnValue(true)
@@ -197,7 +198,7 @@ describe('serve jsonl degrade', () => {
     mockRepairSentimentMentionIdentity.mockReturnValue(null)
   })
 
-  it('awaits both versioned path repairs before creating the server', async () => {
+  it('awaits all versioned path repairs before creating the server', async () => {
     let finishTraffic!: () => void
     let finishReferrals!: () => void
     let referralsStarted!: () => void

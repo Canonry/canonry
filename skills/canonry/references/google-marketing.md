@@ -100,6 +100,21 @@ If organic performance is in scope, call `canonry_organic_evidence` from the
 loaded `monitoring` toolkit. Use integrity as a measurement-confidence gate.
 Do not attribute one organic question or citation to one paid conversion.
 
+## Scheduled syncs
+
+A schedule of kind `google-ads-sync` or `gtm-sync` runs that provider's sync on
+its own cadence, for example
+`cnry schedule set <project> --kind google-ads-sync --preset daily`. While it is
+enabled, the combined `data-refresh` skips that sync. Pause or remove it to give
+the sync back to the next combined refresh.
+
+A schedule is standing approval for recurring live syncs. Set one only when the
+operator asked for that cadence. Setting or enabling one needs the authority of
+a live sync: the administrator role for a signed-in user, or a key with `write`,
+`google-marketing.read-live` and `google-marketing.write`. Pausing one while a
+`data-refresh` schedule is enabled needs it too, because the combined refresh
+then runs that sync. An enabled `data-refresh` schedule also needs `ads.write`.
+
 ## Read authority
 
 Stored snapshot reads are local, redacted evidence. They do not call a provider.

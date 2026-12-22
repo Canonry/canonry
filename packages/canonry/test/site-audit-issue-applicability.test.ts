@@ -7,16 +7,16 @@ import {
   factorStatusFromScore, siteAuditIssuePagesResponseSchema, siteAuditIssuesResponseSchema,
   type SiteAuditIssueDto,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, migrate, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots,
+  projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots,
 } from '@canonry/canonry-db'
 
 describe('stored audit issue applicability', () => {
   it('excludes explicitly inapplicable findings while preserving applicable, legacy and independent defects', async () => {
-    const db = createClient(':memory:')
+    const db = createTestDatabase()
     const app = Fastify()
     try {
-      migrate(db)
       app.register(apiRoutes, { db, skipAuth: true })
       const now = '2026-10-12T12:00:00.000Z'
       const projectId = randomUUID()

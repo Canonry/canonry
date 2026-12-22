@@ -79,111 +79,56 @@ describe('pullCloudflareQueueMessages', () => {
     })
   })
 
-  it('decodes base64 json and bytes, and preserves text as plain UTF-8', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(pullResponse([
-      message(),
-      message({ id: 'bytes', lease_id: 'lease-bytes', metadata: { 'CF-Content-Type': 'bytes' }, body: 'AAEC' }),
-      message({ id: 'text', lease_id: 'lease-text', metadata: { 'CF-Content-Type': 'text' }, body: '{"plain":true}' }),
-      message({ id: 'plain-text', lease_id: 'lease-plain-text', metadata: { 'CF-Content-Type': 'text' }, body: 'not JSON' }),
-    ]))
+  it('accounts for every lease in a mixed pull without exposing poison bodies', async () => {
+    // Invalid UTF-8 inside otherwise valid JSON catches lossy replacement decoders.
+    const invalidUtf8 = Buffer.from([0x22, 0xff, 0x22]).toString('base64')
+    const brokenJson = '{"secret":"raw-body-must-not-escape"'
+    const badBodies = [
+      { body: 'not base64!' }, { body: brokenJson },
+      { body: Buffer.from(brokenJson).toString('base64') }, { body: invalidUtf8 },
+      { metadata: { 'CF-Content-Type': 'bytes' }, body: 'not base64!' },
+    ]
+    const badEnvelopes = [
+      { id: undefined }, { timestamp_ms: 'not-a-number' }, { attempts: -1 },
+      { metadata: { nested: { value: true } } }, { body: { secret: 'raw-body-must-not-escape' } },
+    ]
+    const unleased = [
+      'raw-body-must-not-escape',
+      ...[undefined, '', '   ', 123].map(leaseId => message({ lease_id: leaseId, body: 'raw-body-must-not-escape' })),
+    ]
+    const unsupported = ['v8', 'yaml'].map(type => ({ metadata: { 'CF-Content-Type': type } }))
+    const poisoned = [...unsupported, ...badBodies, ...badEnvelopes].map((fields, index) =>
+      message({ id: `bad-${index}`, lease_id: `lease-${index}`, ...fields }))
+    const batch = [
+      message({ id: 'direct', lease_id: 'direct-json', body: '{"direct":true}' }),
+      ...unleased, ...poisoned,
+      message({ id: 'bytes', lease_id: 'bytes', metadata: { 'CF-Content-Type': 'bytes' }, body: 'AAEC' }),
+      message({ id: 'text', lease_id: 'text', metadata: { 'CF-Content-Type': 'text' }, body: '{"plain":true}' }),
+      message({ id: 'plain', lease_id: 'plain', metadata: { 'CF-Content-Type': 'text' }, body: 'not JSON' }),
+      message({ id: 'default', lease_id: 'base64-json', metadata: {} }),
+    ]
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(pullResponse(batch))
+    const result = await pullCloudflareQueueMessages({ ...client, fetchImpl }, { batchSize: batch.length })
 
-    const result = await pullCloudflareQueueMessages({ ...client, fetchImpl })
-
-    expect(result.messages[1]).toMatchObject({ id: 'bytes', contentType: 'bytes', body: new Uint8Array([0, 1, 2]) })
-    expect(result.messages[2]).toMatchObject({ id: 'text', contentType: 'text', body: '{"plain":true}' })
-    expect(result.messages[3]).toMatchObject({ id: 'plain-text', contentType: 'text', body: 'not JSON' })
-  })
-
-  it('accepts direct JSON text returned by the Cloudflare pull API', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(pullResponse([
-      message({
-        id: 'direct-json',
-        lease_id: 'lease-direct-json',
-        body: JSON.stringify({ direct: true }),
-      }),
-    ]))
-
-    const result = await pullCloudflareQueueMessages({ ...client, fetchImpl })
-
-    expect(result.messages[0]).toMatchObject({
-      id: 'direct-json',
-      leaseId: 'lease-direct-json',
-      contentType: 'json',
-      body: { direct: true },
-    })
-  })
-
-  it('defaults a missing content type to JSON, as Cloudflare documents', async () => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(pullResponse([
-      message({ metadata: {} }),
-    ]))
-
-    const result = await pullCloudflareQueueMessages({ ...client, fetchImpl })
-
-    expect(result.messages[0]).toMatchObject({ contentType: 'json', body: { hello: 'queue' } })
-  })
-
-  it.each([
-    ['v8', message({ metadata: { 'CF-Content-Type': 'v8' } }), 'unsupported-content-type'],
-    ['unknown content type', message({ metadata: { 'CF-Content-Type': 'yaml' } }), 'unsupported-content-type'],
-    ['bad base64', message({ body: 'not base64!' }), 'malformed-body'],
-    ['malformed direct json', message({ body: '{"secret":"raw-body-must-not-escape"' }), 'malformed-body'],
-    ['malformed base64 json', message({
-      body: Buffer.from('{"secret":"raw-body-must-not-escape"').toString('base64'),
-    }), 'malformed-body'],
-    ['invalid UTF-8 base64 json', message({ body: Buffer.from([0xff]).toString('base64') }), 'malformed-body'],
-  ])('returns %s as safe poison while preserving its lease', async (_label, invalid, reason) => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(pullResponse([invalid]))
-
-    const result = await pullCloudflareQueueMessages({ ...client, fetchImpl })
-
-    expect(result.messages[0]).toEqual(expect.objectContaining({
-      id: 'message-1',
-      leaseId: 'lease-1',
-      contentType: 'poison',
-      reason,
-    }))
-    expect(result.messages[0]).not.toHaveProperty('body')
-    expect(JSON.stringify(result.messages[0])).not.toContain('raw-body-must-not-escape')
-  })
-
-  it.each([
-    ['non-object', 'raw-body-must-not-escape'],
-    ['missing lease', message({ lease_id: undefined, body: 'raw-body-must-not-escape' })],
-    ['empty lease', message({ lease_id: '', body: 'raw-body-must-not-escape' })],
-    ['whitespace lease', message({ lease_id: '   ', body: 'raw-body-must-not-escape' })],
-    ['non-string lease', message({ lease_id: 123, body: 'raw-body-must-not-escape' })],
-  ])('skips a %s entry and continues decoding valid siblings', async (_label, invalid) => {
-    const valid = message({ id: 'valid', lease_id: 'lease-valid' })
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(pullResponse([invalid, valid]))
-
-    const result = await pullCloudflareQueueMessages({ ...client, fetchImpl })
-
-    expect(result.skippedUnleasedMessageCount).toBe(1)
-    expect(result.messages).toHaveLength(1)
-    expect(result.messages[0]).toMatchObject({ id: 'valid', leaseId: 'lease-valid' })
-    expect(result.messages.length + result.skippedUnleasedMessageCount).toBe(2)
+    expect(result.skippedUnleasedMessageCount).toBe(unleased.length)
+    expect(result.messages.length + result.skippedUnleasedMessageCount).toBe(batch.length)
+    expect(result.messages.filter(row => row.contentType !== 'poison')).toMatchObject([
+      { id: 'direct', leaseId: 'direct-json', contentType: 'json', body: { direct: true } },
+      { id: 'bytes', leaseId: 'bytes', contentType: 'bytes', body: new Uint8Array([0, 1, 2]) },
+      { id: 'text', leaseId: 'text', contentType: 'text', body: '{"plain":true}' },
+      { id: 'plain', leaseId: 'plain', contentType: 'text', body: 'not JSON' },
+      { id: 'default', leaseId: 'base64-json', contentType: 'json', body: { hello: 'queue' } },
+    ])
+    const rejected = result.messages.filter(row => row.contentType === 'poison')
+    const reasons = [
+      ...unsupported.map(() => 'unsupported-content-type'),
+      ...badBodies.map(() => 'malformed-body'),
+      ...badEnvelopes.map(() => 'malformed-envelope'),
+    ]
+    expect(rejected.map(row => [row.id, row.leaseId, row.reason, 'body' in row])).toEqual(
+      reasons.map((reason, index) => [poisoned[index]!.id ?? '<malformed>', `lease-${index}`, reason, false]),
+    )
     expect(JSON.stringify(result)).not.toContain('raw-body-must-not-escape')
-  })
-
-  it.each([
-    ['missing id', { id: undefined }],
-    ['invalid timestamp', { timestamp_ms: 'not-a-number' }],
-    ['invalid attempts', { attempts: -1 }],
-    ['invalid metadata', { metadata: { nested: { value: true } } }],
-    ['invalid body', { body: { secret: 'raw-body-must-not-escape' } }],
-  ])('returns a malformed %s as safe poison when its lease can be acknowledged', async (_label, overrides) => {
-    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(pullResponse([message(overrides)]))
-
-    const result = await pullCloudflareQueueMessages({ ...client, fetchImpl })
-
-    expect(result.messages[0]).toEqual(expect.objectContaining({
-      leaseId: 'lease-1',
-      contentType: 'poison',
-      reason: 'malformed-envelope',
-    }))
-    expect(result.messages[0]).not.toHaveProperty('body')
-    expect(JSON.stringify(result.messages[0])).not.toContain('raw-body-must-not-escape')
   })
 
   it('rejects malformed non-success envelopes deterministically', async () => {

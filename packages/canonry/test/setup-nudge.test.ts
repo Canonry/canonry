@@ -30,17 +30,6 @@ describe('the stalled-setup nudge', () => {
     expect(line).not.toContain('answer sweeps cannot run')
   })
 
-  it('never pollutes machine formats', async () => {
-    // The whole reason it goes to stderr under a TTY gate: `--format json`
-    // consumers must get exactly the JSON document and nothing else.
-    expect(await buildSetupNudgeLine({ ...base, format: 'json' })).toBeNull()
-    expect(await buildSetupNudgeLine({ ...base, format: 'jsonl' })).toBeNull()
-  })
-
-  it('never interleaves into captured output', async () => {
-    expect(await buildSetupNudgeLine({ ...base, stderrIsTTY: false })).toBeNull()
-  })
-
   it('stays quiet once any provider exists', async () => {
     expect(
       await buildSetupNudgeLine({
@@ -60,11 +49,6 @@ describe('the stalled-setup nudge', () => {
     'start',
     'stop',
     'bootstrap',
-    'telemetry',
-    'project',
-    'agent-readiness',
-    'technical-aeo',
-    'site-health',
     'doctor',
     'demo',
     'status',
@@ -101,10 +85,14 @@ describe('the stalled-setup nudge', () => {
       throw new Error('setup state must not be read')
     }
     expect(await buildSetupNudgeLine({ ...base, command: 'telemetry', getSetupState: read })).toBeNull()
-    expect(await buildSetupNudgeLine({ ...base, format: 'json', getSetupState: read })).toBeNull()
+    for (const format of ['json', 'jsonl'] as const) {
+      expect(await buildSetupNudgeLine({ ...base, format, getSetupState: read })).toBeNull()
+    }
     expect(await buildSetupNudgeLine({ ...base, stderrIsTTY: false, getSetupState: read })).toBeNull()
-    expect(await buildSetupNudgeLine({ ...base, command: 'agent-readiness.progress', format: 'json', getSetupState: read })).toBeNull()
-    expect(await buildSetupNudgeLine({ ...base, command: 'technical-aeo.progress', format: 'json', getSetupState: read })).toBeNull()
+    // Polling commands must not read the DB or emit a handoff on every tick.
+    for (const command of ['agent-readiness.progress', 'agent-readiness.pages', 'agent-readiness.page-scores', 'technical-aeo.progress', 'technical-aeo.pages', 'site-health.pages', 'bootstrap']) {
+      expect(await buildSetupNudgeLine({ ...base, command, format: 'json', getSetupState: read })).toBeNull()
+    }
   })
 })
 
@@ -163,12 +151,5 @@ describe('the Agent Readiness handoff to AI Visibility', () => {
 
   it('stays quiet pre-init in every mode', async () => {
     expect(await buildSetupNudgeLine({ ...handoff, format: 'json', getSetupState: () => undefined })).toBeNull()
-  })
-
-  it('leaves the rest of the Agent Readiness path quiet in machine formats', async () => {
-    // `progress` is polled until a scan finishes; one line per poll is noise.
-    for (const command of ['agent-readiness.progress', 'agent-readiness.pages', 'agent-readiness.page-scores', 'technical-aeo.progress', 'technical-aeo.pages', 'site-health.pages', 'bootstrap']) {
-      expect(await buildSetupNudgeLine({ ...handoff, command, format: 'json' })).toBeNull()
-    }
   })
 })

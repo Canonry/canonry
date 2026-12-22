@@ -4,14 +4,14 @@ import { randomUUID } from 'node:crypto'
 import type { PlatformEnv } from '@canonry/canonry-config'
 import { resolveOperatorApiKeyIds } from '@canonry/canonry-config'
 import { OPENROUTER_MODEL_PATTERN } from '@canonry/canonry-contracts'
-import { createClient, migrate, OperationalLogStore } from '@canonry/canonry-db'
+import { createClient, landingPathRepairNames, migrate, OperationalLogStore, repairLandingPathsOnStartup } from '@canonry/canonry-db'
 import { apiRoutes, backfillProjectAnswerMentions, registerResponseCompression, resolveTrustProxy } from '@canonry/canonry-api-routes'
 import { addLogListener, createFastifyLogger } from '@canonry/canonry-api-routes/runtime-logger'
 
 import { registerHealthRoutes } from './routes/health.js'
 import { registerTelemetryCollectorRoutes } from './routes/telemetry-collector.js'
 
-export function buildApp(env: PlatformEnv) {
+export async function buildApp(env: PlatformEnv) {
   const operatorApiKeyIds = resolveOperatorApiKeyIds(process.env)
   // A cloud deployment is always behind at least one load balancer, so the
   // socket's peer is never the caller. Anything keyed on `request.ip` — the
@@ -48,6 +48,15 @@ export function buildApp(env: PlatformEnv) {
   // Runtime capture needs the new tables before the first log event. Apply
   // additive migrations on fresh installs and upgrades, just like local serve.
   try { migrate(db) } catch (error) { db.$client.close(); throw error }
+  // A large upgrade can exceed Fastify's ready-hook deadline. Complete
+  // repairs before starting that timer, without relaxing plugin deadlines.
+  for (const name of landingPathRepairNames) {
+    try {
+      await repairLandingPathsOnStartup(db, name)
+    } catch (err) {
+      app.log.warn({ err, name }, 'Landing-page repair will retry on next startup')
+    }
+  }
   const operationalLogs = new OperationalLogStore(db, {
     retention: env.databaseUrl === ':memory:' ? 'process' : 'durable',
   })
@@ -260,5 +269,7 @@ export function buildApp(env: PlatformEnv) {
     db.$client.close()
   })
 
-  return app
+  // Fastify instances are thenable. Keep readiness under the caller's
+  // control so startup errors reach the listen handler.
+  return { app }
 }

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type {
   ContentTargetsResponseDto,
@@ -9,12 +10,10 @@ const mockGetContentTargets = vi.fn()
 const mockGetContentSources = vi.fn()
 const mockGetContentGaps = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getContentTargets: mockGetContentTargets,
-    getContentSources: mockGetContentSources,
-    getContentGaps: mockGetContentGaps,
-  }),
+mockApiClient(() => ({
+  getContentTargets: mockGetContentTargets,
+  getContentSources: mockGetContentSources,
+  getContentGaps: mockGetContentGaps,
 }))
 
 /** Capture `process.stdout.write` (the jsonl path) rather than console.log. */

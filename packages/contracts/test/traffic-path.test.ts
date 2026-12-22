@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   classifyTrafficPath,
@@ -141,76 +142,40 @@ describe('classifyTrafficPath', () => {
     expect(classifyTrafficPath('/sitemap.xml?foo=bar')).toBe('sitemap')
     expect(classifyTrafficPath('/about#frag')).toBe('content')
   })
-
-  it('only emits the five documented classes', () => {
-    const seen = new Set<string>()
-    for (const p of ['/', '/robots.txt', '/sitemap.xml', '/app.css', '/x.pdf']) {
-      seen.add(classifyTrafficPath(p))
-    }
-    expect([...seen].sort()).toEqual(['asset', 'content', 'other', 'robots', 'sitemap'])
-    expect(Object.values(TrafficPathClasses).sort()).toEqual([
-      'asset',
-      'content',
-      'other',
-      'robots',
-      'sitemap',
-    ])
-  })
 })
 
 describe('segmentCrawlerHits', () => {
-  it('buckets and sums hits by class, and the buckets sum to the total', () => {
-    const rows = [
-      { pathNormalized: '/blog/foo', hits: 6 },
-      { pathNormalized: '/', hits: 4 },
-      { pathNormalized: '/sitemap_index.xml', hits: 50 },
-      { pathNormalized: '/news-sitemap.xml', hits: 12 },
-      { pathNormalized: '/robots.txt', hits: 20 },
-      { pathNormalized: '/styles/app.css', hits: 3 },
-      { pathNormalized: '/report.pdf', hits: 5 },
+  it('conserves counts across content, infrastructure and other traffic on mixed stored paths', () => {
+    const paths = [
+      '/', '/blog/foo', '/sitemap_index.xml', '/news-sitemap.xml', '/robots.txt',
+      '/styles/app.css', '/assets/main.js', '/report.pdf', '/blog/post/feed/', '/wp-json/wp/v2/pages/:id', '/xmlrpc.php',
     ]
-    const seg = segmentCrawlerHits(rows)
-    expect(seg.content).toBe(10) // 6 + 4
-    expect(seg.sitemap).toBe(62) // 50 + 12
-    expect(seg.robots).toBe(20)
-    expect(seg.asset).toBe(3)
-    expect(seg.other).toBe(5)
-
-    const total = rows.reduce((acc, r) => acc + r.hits, 0)
-    expect(seg.content + seg.sitemap + seg.robots + seg.asset + seg.other).toBe(total)
-    // the headline invariant the issue calls out: content + infra + other == total
-    expect(seg.content + sumInfraHits(seg) + seg.other).toBe(total)
-  })
-
-  it('reads 0 content for an all-infrastructure source', () => {
-    const seg = segmentCrawlerHits([
-      { pathNormalized: '/sitemap_index.xml', hits: 100 },
-      { pathNormalized: '/robots.txt', hits: 40 },
-      { pathNormalized: '/assets/main.js', hits: 7 },
-    ])
-    expect(seg.content).toBe(0)
-    expect(sumInfraHits(seg)).toBe(147)
-    expect(seg.content + sumInfraHits(seg) + seg.other).toBe(147)
-  })
-
-  it('routes WordPress feed/api/xmlrpc polling to other, out of content', () => {
-    const seg = segmentCrawlerHits([
-      { pathNormalized: '/', hits: 10 },
-      { pathNormalized: '/blog/post/feed/', hits: 30 },
-      { pathNormalized: '/wp-json/wp/v2/pages/:id', hits: 25 },
-      { pathNormalized: '/xmlrpc.php', hits: 15 },
-      { pathNormalized: '/sitemap_index.xml', hits: 100 },
-    ])
-    expect(seg.content).toBe(10) // only the real page, not the WP infra
-    expect(seg.other).toBe(70) // feed + wp-json + xmlrpc
-    expect(seg.sitemap).toBe(100)
-    const total = 10 + 30 + 25 + 15 + 100
-    expect(seg.content + sumInfraHits(seg) + seg.other).toBe(total)
+    const count = fc.nat(10_000)
+    const hits = fc.tuple(count, count, count, count, count, count, count, count, count, count, count)
+    fc.assert(fc.property(hits, values => {
+      const [home, blog, site, news, robots, css, js, pdf, feed, api, rpc] = values
+      const rows = values.flatMap((n, i) => n > 0 ? [{ pathNormalized: paths[i]!, hits: n }] : [])
+      const segments = segmentCrawlerHits(rows)
+      expect(segments).toEqual({
+        content: home + blog, sitemap: site + news, robots, asset: css + js, other: pdf + feed + api + rpc,
+      })
+      expect(segments.content + sumInfraHits(segments) + segments.other).toBe(values.reduce((a, b) => a + b, 0))
+    }), {
+      seed: 304, numRuns: 16,
+      examples: [
+        [[4, 6, 50, 12, 20, 3, 0, 5, 0, 0, 0]],
+        [[0, 0, 100, 0, 40, 0, 7, 0, 0, 0, 0]],
+        [[10, 0, 100, 0, 0, 0, 0, 0, 30, 25, 15]],
+      ],
+    })
   })
 
   it('returns an all-zero breakdown for no rows', () => {
-    expect(segmentCrawlerHits([])).toEqual(emptyCrawlerSegments())
-    expect(sumInfraHits(emptyCrawlerSegments())).toBe(0)
+    const empty = emptyCrawlerSegments()
+    expect(empty).toEqual({ content: 0, sitemap: 0, robots: 0, asset: 0, other: 0 })
+    expect(Object.keys(empty).sort()).toEqual(Object.values(TrafficPathClasses).sort())
+    expect(segmentCrawlerHits([])).toEqual(empty)
+    expect(sumInfraHits(empty)).toBe(0)
   })
 })
 

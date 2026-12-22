@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EngineSitemapDto } from '@canonry/canonry-contracts'
-import { bingSitemapState, buildSitemapCoverage, googleSitemapState, sitemapKey, type EngineList } from '../src/sitemap-coverage.js'
+import { bingSitemapState, buildSitemapCoverage, sitemapKey, type EngineList } from '../src/sitemap-coverage.js'
 
 const S = 'https://example.com'
 const row = (path: string, extra: Partial<EngineSitemapDto> = {}): EngineSitemapDto => ({
@@ -106,13 +106,6 @@ describe('buildSitemapCoverage', () => {
 })
 
 describe('sitemap states', () => {
-  it('words a Search Console sitemap as its console does', () => {
-    expect(googleSitemapState({ isPending: true, errors: 3, warnings: 0 })).toEqual({ state: 'pending', statusLabel: 'Processing' })
-    expect(googleSitemapState({ isPending: false, errors: 1, warnings: 2 })).toEqual({ state: 'errors', statusLabel: 'Errors' })
-    expect(googleSitemapState({ isPending: false, errors: 0, warnings: 2 })).toEqual({ state: 'warnings', statusLabel: 'Warnings' })
-    expect(googleSitemapState({ isPending: false, errors: null, warnings: null })).toEqual({ state: 'ok', statusLabel: 'Success' })
-  })
-
   it('maps Bing status words onto the shared states', () => {
     expect(['Success', 'Pending', 'Processing', 'Error', 'Failed', 'Warning', 'Unknown'].map(bingSitemapState))
       .toEqual(['ok', 'pending', 'pending', 'errors', 'errors', 'warnings', 'other'])

@@ -4,6 +4,8 @@ import { SeoRepository, auditLog, emptySeoResults, measurementPlans, measurement
 import { canonicalMeasurementPlanV2Json, compareText, seoCompetitorListSchema, seoKeywordGapListSchema, seoOverviewSchema, seoRankedKeywordListSchema, SeoCapabilities, SeoRunStatuses, validationError, type MeasurementPlanV2, type SeoContext, type SeoDomainIntelligence, type SeoProfileInput, type SeoQuote, type SeoRun, type SeoRunDetail } from '@canonry/canonry-contracts'
 import { createSeoHarness, seedSeoKey, seoProfileFixture } from './seo-fixture.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
+import { featureOutcomes } from './feature-outcome-capture.js'
+import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
 
 const harnesses: ReturnType<typeof createSeoHarness>[] = []
 afterEach(async () => { await Promise.all(harnesses.splice(0).map(h => h.close())); vi.useRealTimers() })
@@ -565,5 +567,117 @@ describe('SEO durable API', () => {
       { url: 'https://alpha.com/blog', keywordCount: 1, top3Count: 0, top10Count: 0, bestRank: 24, totalEstimatedTraffic: null, topKeyword: 'untracked search' },
     ])
     expect((await h.app.inject({ url: `${base}/ranked-keywords?profileId=main&band=invalid` })).statusCode).toBe(400)
+  })
+})
+
+describe('SEO outcome telemetry', () => {
+  it('leaves accepted and replayed syncs to the job finish and reports pre-admission refusals with their reason', async () => {
+    const outcomes: OutcomeTelemetryEvent[] = []
+    const h = harness({ onOutcome: event => { outcomes.push(event) } })
+    await save(h)
+    const intent = await quote(h)
+    const request = { quoteToken: intent.token, idempotencyKey: 'outcome-sync' }
+    expect((await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: request })).statusCode).toBe(202)
+    expect((await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: request })).statusCode).toBe(200)
+    expect(featureOutcomes(outcomes)).toEqual([])
+
+    h.state.policy.accountDailyLimitMicros = 50
+    expect((await sync(h, 'outcome-refused')).statusCode).toBe(400)
+    expect(featureOutcomes(outcomes)).toEqual([{
+      feature: 'seo',
+      operation: 'sync',
+      status: 'failed',
+      reasonCode: 'QUOTA_EXCEEDED',
+      errorName: 'AppError',
+      durationBucket: expect.any(String),
+    }])
+  })
+
+  it('emits a cancelled outcome when cancel terminalizes a queued refresh, and none while a claimed task is in flight', async () => {
+    const outcomes: OutcomeTelemetryEvent[] = []
+    const h = harness({ onOutcome: event => { outcomes.push(event) } })
+    await save(h)
+    const queued = (await sync(h, 'cancel-queued')).json<SeoRun>()
+    expect((await h.app.inject({ method: 'POST', url: `${base}/runs/${queued.id}/cancel` })).statusCode).toBe(200)
+    expect(featureOutcomes(outcomes)).toEqual([expect.objectContaining({
+      feature: 'seo',
+      operation: 'sync',
+      status: 'cancelled',
+      reasonCode: 'CANCELLED_BY_USER',
+      trigger: 'manual',
+      counts: { targets: 1 },
+    })])
+
+    outcomes.length = 0
+    const active = (await sync(h, 'cancel-running')).json<SeoRun>()
+    const repo = new SeoRepository(h.db)
+    repo.claim(active.id, { ...h.state.policy, accountKey: h.state.accountKey })
+    expect((await h.app.inject({ method: 'POST', url: `${base}/runs/${active.id}/cancel` })).json().status).toBe('running')
+    expect(featureOutcomes(outcomes)).toEqual([])
+  })
+
+  it('emits the finished job outcome once when reconciliation completes it', async () => {
+    const outcomes: OutcomeTelemetryEvent[] = []
+    const h = harness({ skipAuth: false, operatorApiKeyIds: ['operator'], onOutcome: event => { outcomes.push(event) } })
+    const admin = { authorization: `Bearer ${seedSeoKey(h.db, 'admin', ['*'])}` }
+    const operator = { authorization: `Bearer ${seedSeoKey(h.db, 'operator', ['*'])}` }
+    await save(h, seoProfileFixture, admin)
+    const accepted = await sync(h, 'reconcile-outcome', admin)
+    const id = accepted.json<SeoRun>().id
+    const repo = new SeoRepository(h.db)
+    const task = repo.claim(id, { ...h.state.policy, accountKey: h.state.accountKey })!
+    repo.settle(task.id, {
+      outcome: 'completed',
+      tasks: [{ remoteTaskId: 'remote', statusCode: 20000, costMicros: null }],
+      results: emptySeoResults(),
+      error: null,
+      fetchedAt: new Date().toISOString(),
+    }, task.leaseOwner!)
+    expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, id)).get()?.status).toBe(SeoRunStatuses['reconciliation-required'])
+    expect(featureOutcomes(outcomes)).toEqual([])
+
+    const payload = { actualCostMicros: 40, remoteTaskId: 'remote', outcome: 'completed', note: 'Verified exact task and cost in upstream account ledger.' }
+    expect((await h.app.inject({ method: 'POST', url: `/api/v1/seo/operator/tasks/${task.id}/reconcile`, headers: operator, payload })).statusCode).toBe(200)
+    expect(featureOutcomes(outcomes)).toEqual([expect.objectContaining({
+      feature: 'seo',
+      operation: 'sync',
+      status: 'succeeded',
+      trigger: 'manual',
+      counts: { targets: 1, costMicros: 40 },
+    })])
+    expect((await h.app.inject({ method: 'POST', url: `/api/v1/seo/operator/tasks/${task.id}/reconcile`, headers: operator, payload })).statusCode).toBe(200)
+    expect(featureOutcomes(outcomes)).toHaveLength(1)
+  })
+
+  it('reports a reconciliation failure as failed even when the runtime cancelled the job while awaiting reconciliation', async () => {
+    const outcomes: OutcomeTelemetryEvent[] = []
+    const h = harness({ skipAuth: false, operatorApiKeyIds: ['operator'], onOutcome: event => { outcomes.push(event) } })
+    const admin = { authorization: `Bearer ${seedSeoKey(h.db, 'admin', ['*'])}` }
+    const operator = { authorization: `Bearer ${seedSeoKey(h.db, 'operator', ['*'])}` }
+    await save(h, seoProfileFixture, admin)
+    const accepted = await sync(h, 'reconcile-failed-outcome', admin)
+    const id = accepted.json<SeoRun>().id
+    const repo = new SeoRepository(h.db)
+    const task = repo.claim(id, { ...h.state.policy, accountKey: h.state.accountKey })!
+    repo.settle(task.id, {
+      outcome: 'unknown',
+      tasks: [{ remoteTaskId: 'remote', statusCode: null, costMicros: null }],
+      results: emptySeoResults(),
+      error: null,
+      fetchedAt: new Date().toISOString(),
+    }, task.leaseOwner!)
+    // The runtime cancels queued work when reconciliation is required.
+    repo.cancel(id)
+    expect(featureOutcomes(outcomes)).toEqual([])
+
+    const payload = { actualCostMicros: 0, remoteTaskId: 'remote', outcome: 'failed', note: 'Verified upstream failure; no charge.' }
+    expect((await h.app.inject({ method: 'POST', url: `/api/v1/seo/operator/tasks/${task.id}/reconcile`, headers: operator, payload })).statusCode).toBe(200)
+    expect(featureOutcomes(outcomes)).toEqual([expect.objectContaining({
+      feature: 'seo',
+      operation: 'sync',
+      status: 'failed',
+      reasonCode: 'UNKNOWN',
+      trigger: 'manual',
+    })])
   })
 })

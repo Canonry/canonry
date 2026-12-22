@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { apiKeys, auditLog, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, createClient } from '@canonry/canonry-db'
 import { eq, inArray } from 'drizzle-orm'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -12,15 +10,12 @@ import { hashApiKey } from '../src/auth.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   keyId: string
   token: string
 }
 
 function buildCtx(): Ctx {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-core-audit-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const keyId = crypto.randomUUID()
   const token = 'cnry_core_audit_attribution_key'
   db.insert(apiKeys).values({
@@ -33,7 +28,7 @@ function buildCtx(): Ctx {
   }).run()
   const app = Fastify()
   app.register(apiRoutes, { db })
-  return { app, db, tmpDir, keyId, token }
+  return { app, db, keyId, token }
 }
 
 let ctx: Ctx
@@ -41,7 +36,6 @@ beforeEach(() => { ctx = buildCtx() })
 afterEach(async () => {
   await ctx.app.close()
   ctx.db.$client.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
 })
 
 describe('core HTTP audit attribution', () => {

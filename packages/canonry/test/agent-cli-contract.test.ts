@@ -194,6 +194,12 @@ describe('agent CLI contract', () => {
 
 it('passes scoped context and validated turn limits from CLI flags', async () => {
   const { agentAsk } = await import('../src/commands/agent-ask.js')
+  vi.mocked(agentAsk).mockClear()
+  for (const option of ['--max-tool-calls=4.0000000000000001', '--timeout-ms=']) {
+    await expect.soft(dispatchRegisteredCommand(['agent', 'ask', 'demo', 'Explain this page', option], 'json', AGENT_CLI_COMMANDS), option)
+      .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', exitCode: 1 })
+  }
+  expect(agentAsk).not.toHaveBeenCalled()
   const context = { view: 'site-health', page: { runId: 'scan-1', nodeKey: 'page-2' } }
   const result = await invokeAgentCli(['agent', 'ask', 'demo', 'Explain this page', '--context', JSON.stringify(context), '--max-tool-calls', '4', '--timeout-ms', '10000'])
   expect(result.exitCode).toBeUndefined()

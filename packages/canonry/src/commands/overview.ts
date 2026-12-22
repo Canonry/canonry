@@ -343,7 +343,7 @@ function renderHuman(overview: ProjectOverviewDto): void {
   if (providerScores.length > 0) {
     console.log('\n  Models:')
     for (const m of providerScores) {
-      const label = `${m.provider}/${m.model ?? 'unknown'}`.padEnd(28)
+      const label = (typeof m.model === 'string' ? `${m.provider}/${m.model}` : `${m.provider} (model unavailable)`).padEnd(28)
       console.log(m.score === null
         ? `    ${label} not measured (${m.total} answers without sources)`
         : `    ${label} ${m.cited}/${citedBase(m.total, m.citationNotMeasured)} (${formatPercent(m.score, 'percent')})`)

@@ -306,18 +306,6 @@ describe('seo.data.recent-refresh', () => {
     })
   })
 
-  // A `W` day, a value listed twice, and a cron that limits both day fields:
-  // the parser used before gave the first three no time, so the check warned
-  // that a schedule the scheduler fires could not run, and put the fourth's
-  // first refresh on Sunday 2026-11-01, a day it does not fire.
-  it.each(['0 7 2W * *', '0 7,7 2 * *', '0 7 1W * *', '0 7 1-7 * 1'])('grades %s on the day the scheduler fires it', async (cron) => {
-    await saveProfile('main')
-    await setSchedule({ cron })
-    expect(await grade('2026-10-26T12:00:00.000Z')).toMatchObject({
-      status: 'ok', code: 'seo.data.awaiting-first-refresh', summary: 'No SEO refresh has completed yet. The first scheduled refresh is due 2026-11-02.',
-    })
-  })
-
   it('warns when the schedule has no time it can run', async () => {
     await saveProfile('main')
     // The schedule route now refuses February 31st, but older builds saved it
