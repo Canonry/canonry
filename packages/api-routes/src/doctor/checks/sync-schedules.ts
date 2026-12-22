@@ -5,16 +5,30 @@ import {
   CheckStatuses,
   SchedulableRunKinds,
   TrafficSourceStatuses,
-  TrafficSourceTypes,
-  calendarRecurrenceSchema,
-  isScheduleEnabled,
   shellQuote,
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
-import { allSchedules, trafficSources } from '@canonry/canonry-db'
-import { TRAFFIC_SYNC_CRON, isValidTimezone, nextRunFromSchedule, schedulerRunsCron, validateCron } from '../../schedule-utils.js'
-import { isCloudflareDirectPush } from '../../traffic-recording.js'
+import { trafficSources } from '@canonry/canonry-db'
 import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
+import {
+  calendarRecurrence,
+  disableResaves,
+  everRuns,
+  feedingSchedule,
+  pausedFor,
+  projectSchedule,
+  pullsOnSchedule,
+  recordingSources,
+  savedTrafficSource,
+  scheduleOffDetails,
+  stops,
+  storedSchedules,
+  trafficSyncCommand,
+  turnRefreshOn,
+  turnTrafficSyncOn,
+  unknownZoneFlag,
+  type ScheduleRow,
+} from './stored-schedules.js'
 import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../types.js'
 
 /**
@@ -34,15 +48,7 @@ import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '.
  * Stored state only: no provider call, no scheduler call.
  */
 
-type ScheduleRow = typeof allSchedules.$inferSelect
 type SourceRow = typeof trafficSources.$inferSelect
-
-function projectSchedule(ctx: DoctorContext, projectId: string, kind: SchedulableRunKind): ScheduleRow | undefined {
-  // One schedule per (project, kind) in each of the two tables this view reads, and a kind lives in only one.
-  return ctx.db.select().from(allSchedules)
-    .where(and(eq(allSchedules.projectId, projectId), eq(allSchedules.kind, kind)))
-    .get()
-}
 
 /** What a project's one schedule of a kind does for the data it should keep current. */
 function scheduleState(stored: boolean, syncsThis: boolean, enabled: boolean, runs: boolean): 'missing' | 'other-source' | 'disabled' | 'invalid' | 'ok' {
@@ -50,17 +56,6 @@ function scheduleState(stored: boolean, syncsThis: boolean, enabled: boolean, ru
   if (!syncsThis) return 'other-source'
   if (!enabled) return 'disabled'
   return runs ? 'ok' : 'invalid'
-}
-
-/**
- * Whether the scheduler ever fires this schedule (packages/canonry/src/scheduler.ts):
- * a calendar recurrence the strict schema parses, with a next date (it registers
- * a calendar with none, but never fires it), or a cron `schedulerRunsCron`
- * accepts. `schedule-cron-scheduler-parity.test.ts` holds the two reads together.
- */
-function everRuns(schedule: ScheduleRow): boolean {
-  if (schedule.recurrence) return calendarRecurrence(schedule) !== null && nextRunFromSchedule(schedule) !== null
-  return schedulerRunsCron(schedule.cronExpr, schedule.timezone)
 }
 
 function scheduleDetails(schedule: ScheduleRow | undefined) {
@@ -85,56 +80,9 @@ function sourceDetails(source: SourceRow) {
   }
 }
 
-/** Pushed by a Cloudflare Worker, or imported from access logs: nothing for a schedule to pull. */
-function pullsOnSchedule(source: SourceRow): boolean {
-  return !isCloudflareDirectPush(source) && source.sourceType !== TrafficSourceTypes['generic-log']
-}
-
-/**
- * The sources that record the project's traffic: the connected one, or else
- * the ones whose last sync failed, which keep that role until another source
- * connects. This is the rule the sync route enforces ("Traffic source must be
- * active before it can sync"), so a failed source beside a connected one is
- * left out: it cannot sync, scheduled or not.
- */
-function recordingSources(sources: readonly SourceRow[]): SourceRow[] {
-  const connected = sources.filter(source => source.status === TrafficSourceStatuses.connected)
-  if (connected.length > 0) return connected
-  return sources.filter(source => source.status === TrafficSourceStatuses.error)
-}
-
-/** What it means for a source that no schedule syncs it, and the same with the time of its last sync. */
-function stops(source: SourceRow): string {
-  return source.lastSyncedAt ? 'its traffic stops at its last sync' : 'it will not sync on its own'
-}
+/** `stops`, with the time of the source's last sync. */
 function stopsAt(source: SourceRow): string {
   return `${stops(source)} (${source.lastSyncedAt ?? 'it has never synced'})`
-}
-
-/**
- * A running cron schedule's cron, shell-quoted as one word, when the schedule
- * route would save it again. node-cron runs some crons `validateCron` refuses
- * (`0 0 * * MON`), which a row an older version saved can hold.
- */
-function keptCron(schedule: ScheduleRow): string | null {
-  const cron = schedule.cronExpr.trim().split(/\s+/).join(' ')
-  return validateCron(cron) ? shellQuote(cron) : null
-}
-
-/**
- * Whether `schedule enable` turns this schedule back on. It resends the stored
- * timing and zone, and the route saves them only when the scheduler runs them
- * and, for a cron, `validateCron` reads it. A row an older version saved can
- * fail either: `5/15 * * * *` or `0 0 * * MON`.
- */
-function enableResavesTiming(schedule: ScheduleRow): boolean {
-  if (!everRuns(schedule)) return false
-  return schedule.recurrence !== null || schedule.preset !== null || keptCron(schedule) !== null
-}
-
-/** A calendar schedule's recurrence, or null for a cron schedule or a corrupt row. */
-function calendarRecurrence(schedule: ScheduleRow) {
-  return calendarRecurrenceSchema.safeParse(schedule.recurrence).data ?? null
 }
 
 /** How a schedule's timing reads in a summary: its cron or its calendar recurrence, then its time zone. */
@@ -144,43 +92,6 @@ function timingLabel(schedule: ScheduleRow): string {
     ? `every ${recurrence.everyDays === 1 ? 'day' : `${recurrence.everyDays} days`} at ${recurrence.time}`
     : schedule.cronExpr
   return `${when}, ${schedule.timezone}`
-}
-
-/**
- * The flag a printed `schedule set` needs for a row stored in a zone the
- * route refuses. The CLI resends the stored zone of any setting a command
- * leaves out, so without it the fix is refused as an invalid timezone.
- */
-function unknownZoneFlag(schedule: ScheduleRow | undefined): string {
-  return schedule && !isValidTimezone(schedule.timezone) ? ' --timezone=UTC' : ''
-}
-
-/**
- * The command that binds the traffic-sync schedule to `source`, keeping the
- * timing of a schedule that runs but points elsewhere. Every flag is written
- * out in full so the remediation guard checks it. The zone goes after `=`:
- * the CLI reads `--timezone -03:00` as a flag with no value.
- */
-function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: ScheduleRow): string {
-  const project = shellQuote(projectName)
-  const id = shellQuote(source.id)
-  if (schedule && everRuns(schedule)) {
-    const zone = schedule.timezone === 'UTC' ? null : shellQuote(schedule.timezone)
-    // The recurrence schema admits only digits, dashes and a colon in these values.
-    const recurrence = calendarRecurrence(schedule)
-    if (recurrence) {
-      return zone
-        ? `canonry schedule set ${project} --kind traffic-sync --source ${id} --every-days ${recurrence.everyDays} --start-date ${recurrence.startDate} --at ${recurrence.time} --timezone=${zone}`
-        : `canonry schedule set ${project} --kind traffic-sync --source ${id} --every-days ${recurrence.everyDays} --start-date ${recurrence.startDate} --at ${recurrence.time}`
-    }
-    const cron = keptCron(schedule)
-    if (cron) {
-      return zone
-        ? `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron ${cron} --timezone=${zone}`
-        : `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron ${cron}`
-    }
-  }
-  return `canonry schedule set ${project} --kind traffic-sync --source ${id} --cron "${TRAFFIC_SYNC_CRON}"${unknownZoneFlag(schedule)}`
 }
 
 /** One finding: the same commands, once in the fix and once in the alert. */
@@ -213,13 +124,12 @@ function quoted(commands: readonly string[]): string {
 
 /**
  * A schedule that is turned off. Only a person turns one off, so this is their
- * choice, not a fault: it says how to turn it back on, and skipped never alerts.
+ * choice, not a fault: it says how to turn it back on, and skipped never
+ * alerts. An alert this check had opened closes without being called fixed.
  */
-function turnedOff(code: string, summary: string, remediation: string, details: Record<string, unknown>): CheckOutput {
-  return { status: CheckStatuses.skipped, code, summary, remediation, details }
+function turnedOff(code: string, kind: SchedulableRunKind, summary: string, remediation: string, details: Record<string, unknown>): CheckOutput {
+  return { status: CheckStatuses.skipped, code, summary, remediation, details: { ...details, ...scheduleOffDetails(kind) } }
 }
-
-const NOT_RESAVED = 'because its stored one cannot be saved again'
 
 /**
  * The project's traffic sources, newest first, with the ones that record its
@@ -295,11 +205,21 @@ const trafficSyncScheduleCheck: CheckDefinition = {
           fix: 'Point it at this source',
           commands: [command],
         }, details)
-      case 'disabled':
-        return turnedOff('traffic.sync-schedule.disabled', `The traffic-sync schedule for "${name}" is turned off, so ${stopsAt(source)}.`, enableResavesTiming(schedule!)
-          ? `To turn it back on: \`canonry schedule enable ${shellQuote(project.name)} --kind traffic-sync\`.`
-          // `schedule set` turns a traffic-sync schedule back on.
-          : `To turn it back on, give it a new timing, ${NOT_RESAVED}: \`${command}\`.`, details)
+      case 'disabled': {
+        const turnOn = turnTrafficSyncOn(project, source, schedule!)
+        const savedFor = savedTrafficSource(ctx, project.id)
+        if (pausedFor(schedule!.enabled, savedFor, source.id)) {
+          return turnedOff('traffic.sync-schedule.disabled', SchedulableRunKinds['traffic-sync'], `The traffic-sync schedule for "${name}" is turned off, so ${stopsAt(source)}.`, turnOn, details)
+        }
+        // A connect moved the schedule here and left it off. Nobody chose that for this source, so its data checks still report.
+        return turnedOff(
+          'traffic.sync-schedule.disabled',
+          SchedulableRunKinds['traffic-sync'],
+          `The traffic-sync schedule was turned off before it moved to "${name}", so ${stopsAt(source)}.`,
+          disableResaves(schedule!) ? `${turnOn} To keep it off for this source too, which also quiets its data checks: \`canonry schedule disable ${shellQuote(project.name)} --kind traffic-sync\`.` : turnOn,
+          { ...details, turnedOffFor: savedFor },
+        )
+      }
       case 'invalid':
         return finding(CheckStatuses.fail, 'traffic.sync-schedule.invalid', {
           summary: `The traffic-sync schedule for "${name}" has a timing the scheduler cannot run, so ${stopsAt(source)}.`,
@@ -341,26 +261,21 @@ const REFRESHED_INTEGRATIONS = [
 
 /**
  * Each integration by the connection rules the sync failure checks use
- * (`integration-sync.ts`), with the jobs only the data-refresh schedule runs.
- * A job whose own schedule is on leaves the combined refresh, whether or not
- * the scheduler can run that schedule (`refresh-queue.ts`), and
- * `schedules.cron.runnable` reports a cron it cannot. One whose own schedule
- * is off goes back to the combined refresh. With none stored to go back to,
- * somebody turned that job off, so it is not asked about.
+ * (`integration-sync.ts`), with the jobs only the data-refresh schedule runs
+ * (`feedingSchedule`). A job whose own schedule is on leaves the combined
+ * refresh whether or not the scheduler can run that schedule, and
+ * `schedules.cron.runnable` reports a cron it cannot. One somebody turned off,
+ * with no combined refresh to go back to, is not asked about.
  */
 function refreshedIntegrations(ctx: DoctorContext, project: ProjectInfo) {
-  // Only these columns: a corrupt recurrence on any other row would throw here.
-  const on = new Map<string, boolean>(ctx.db
-    .select({ kind: allSchedules.kind, enabled: allSchedules.enabled, integrationEnabled: allSchedules.integrationEnabled })
-    .from(allSchedules).where(eq(allSchedules.projectId, project.id)).all()
-    .map(row => [row.kind, isScheduleEnabled(row)]))
+  const on = storedSchedules(ctx, project.id)
   const hasCombined = on.has(SchedulableRunKinds['data-refresh'])
   return REFRESHED_INTEGRATIONS.map(({ key, label, jobs, connection }) => ({
     key,
     label,
     state: connection(ctx, project).state,
     jobs,
-    combined: jobs.filter(job => (hasCombined ? on.get(job.kind) !== true : !on.has(job.kind))),
+    combined: jobs.filter(job => feedingSchedule(on.has(job.kind), on.get(job.kind) === true, hasCombined) !== 'own'),
     off: jobs.filter(job => on.get(job.kind) === false).map(job => job.kind),
   }))
 }
@@ -424,13 +339,8 @@ const dataRefreshScheduleCheck: CheckDefinition = {
           // A combined refresh would also run a job somebody turned off, so beside one each unscheduled job gets its own.
           commands: off.length === 0 ? [setDaily] : relying.map(kind => `canonry schedule set ${shellQuote(project.name)} --kind ${kind} --preset daily`),
         }, details)
-      case 'disabled': {
-        const enable = `canonry schedule enable ${shellQuote(project.name)} --kind data-refresh`
-        return turnedOff('data-refresh.schedule.disabled', `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`, enableResavesTiming(schedule!)
-          ? `To turn it back on: \`${enable}\`.`
-          // `schedule set` keeps a paused refresh schedule paused.
-          : `To turn it back on, first give it a new timing, ${NOT_RESAVED}: \`${setDaily}\`. Then: \`${enable}\`.`, details)
-      }
+      case 'disabled':
+        return turnedOff('data-refresh.schedule.disabled', SchedulableRunKinds['data-refresh'], `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`, turnRefreshOn(project, schedule!), details)
       case 'invalid':
         return finding(CheckStatuses.warn, 'data-refresh.schedule.invalid', {
           summary: `The data-refresh schedule has a timing the scheduler cannot run, so ${names} data stops at its last sync.`,

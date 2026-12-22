@@ -3,9 +3,13 @@ import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { CalendarRecurrence } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { integrationSchedules, projects, schedules, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import {
+  adsConnections, auditLog, gaDailyTotals, gbpLocations, gscDailyTotals, integrationSchedules, projects, schedules, trafficSources, type DatabaseClient,
+} from '@canonry/canonry-db'
 import type { BingConnectionStore } from '../src/bing.js'
+import type { GoogleMarketingDoctorInput } from '../src/doctor/checks/google-marketing.js'
 import { apiRoutes, type GoogleConnectionStore } from '../src/index.js'
+import type { CloudflareTrafficCredentialStore } from '../src/traffic.js'
 
 const STORED_AT = '2026-03-01T00:00:00.000Z'
 /** Each row was edited after it was created, so a printed version names this one. */
@@ -18,6 +22,8 @@ let db: DatabaseClient
 let app: FastifyInstance
 /** The integrations connected for `example.test`. */
 let connected: Set<'gsc' | 'ga4' | 'bing'>
+/** What Google Ads and Tag Manager last stored for it. */
+let marketing: GoogleMarketingDoctorInput
 /** Bing connects with an API key or with a sign-in. */
 const bingKey = { apiKey: 'test-bing-key' }
 const bingSignIn = { oauth: { grantId: 'grant', accountKey: 'account', accessToken: 'access', refreshToken: 'refresh', tokenExpiresAt: STORED_AT } }
@@ -40,6 +46,16 @@ const bingConnectionStore: BingConnectionStore = {
   updateConnection: () => undefined,
   deleteConnection: () => false,
 }
+/** What a source `connectQueue` stores and its credential agree on. */
+const QUEUE = {
+  workerVersion: '2026-11-01', expectedBotListVersion: '2026-11-01', zoneId: null, accountId: 'account', queueId: 'queue', queueName: 'canonry', retentionSeconds: 86_400,
+}
+const cloudflareTrafficCredentialStore: CloudflareTrafficCredentialStore = {
+  getConnection: () => undefined,
+  getConnectionBySourceId: sourceId => ({ ...QUEUE, projectName: 'example', sourceId, deliveryMode: 'queue-pull', apiToken: 'test-token', createdAt: STORED_AT, updatedAt: STORED_AT }),
+  upsertConnection: connection => connection,
+  deleteConnection: () => false,
+}
 
 beforeEach(async () => {
   db = createTestDatabase()
@@ -50,9 +66,10 @@ beforeEach(async () => {
     }).run()
   }
   connected = new Set()
+  marketing = { googleAds: null, gtm: null }
   bingAccess = bingKey
   app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore, bingConnectionStore })
+  app.register(apiRoutes, { db, skipAuth: true, googleConnectionStore, bingConnectionStore, cloudflareTrafficCredentialStore, getGoogleMarketingDoctorInput: () => marketing })
   await app.ready()
 })
 
@@ -70,14 +87,11 @@ function stored(projectId: string, kind: string, cronExpr: string, timezone: str
 }
 
 /** A connected source that pulls Cloudflare's Queue, as its connect stores it, with its last sync. */
-function connectQueue(id: string, lastSyncedAt: string, backlog = 0) {
+function connectQueue(id: string, lastSyncedAt: string, backlog = 0, extra: { displayName?: string; status?: string } = {}) {
   db.insert(trafficSources).values({
-    id, projectId: 'example', sourceType: 'cloudflare', displayName: 'Example Queue', status: 'connected', lastSyncedAt,
+    id, projectId: 'example', sourceType: 'cloudflare', displayName: extra.displayName ?? 'Example Queue', status: extra.status ?? 'connected', lastSyncedAt,
     queueBacklogCount: backlog, queueBacklogObservedAt: lastSyncedAt, createdAt: STORED_AT, updatedAt: STORED_AT,
-    configJson: {
-      schemaVersion: 1, deliveryMode: 'queue-pull', workerVersion: '2026-11-01', expectedBotListVersion: '2026-11-01', zoneId: null,
-      forwardPageViews: false, accountId: 'account', queueId: 'queue', queueName: 'canonry', retentionSeconds: 86_400,
-    },
+    configJson: { ...QUEUE, schemaVersion: 1, deliveryMode: 'queue-pull', forwardPageViews: false },
   }).run()
 }
 
@@ -213,7 +227,7 @@ it('reports an unrunnable sync schedule once, by its own check while something n
   expect(await codes()).toEqual({ cron: ['data-refresh', 'gsc-sync'], traffic: 'traffic.sync-schedule.invalid', refresh: 'data-refresh.schedule.own-schedules' })
 })
 
-it('fails a traffic source nothing syncs again, in place of the checks its data trips later', async () => {
+it('fails a traffic source nothing syncs again, in place of the checks its data trips later, until somebody turns its schedule off', async () => {
   // As its connect and one pull left it four hours ago, with 5,000 messages still waiting.
   const lastSyncedAt = new Date(Date.now() - 4 * 60 * 60_000).toISOString()
   connectQueue('queue', lastSyncedAt, 5_000)
@@ -247,15 +261,120 @@ it('fails a traffic source nothing syncs again, in place of the checks its data 
   expect(scheduled[TRAFFIC]).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok', summary: 'The traffic-sync schedule syncs "Example Queue" (*/30 * * * *, UTC).' })
   for (const [id, code] of Object.entries(later)) expect(scheduled[id]).toMatchObject({ status: 'warn', code })
 
-  // Turning it off is somebody's choice: shown without an alert, while the data checks go on as they did.
+  // Turning it off is somebody's choice, so the old data that follows is too: each check says so, and none alerts.
   await putSchedule({ kind: 'traffic-sync', cron: '*/30 * * * *', sourceId: 'queue', enabled: false })
   const paused = await read('example', [TRAFFIC, ...Object.keys(later)])
+  const turnOn = 'To turn it back on: `canonry schedule enable example --kind traffic-sync`.'
   expect(paused[TRAFFIC]).toMatchObject({
     status: 'skipped',
     code: 'traffic.sync-schedule.disabled',
     summary: `The traffic-sync schedule for "Example Queue" is turned off, so its traffic stops at its last sync (${lastSyncedAt}).`,
+    remediation: turnOn,
+    details: { scheduleOff: { kind: 'traffic-sync' } },
   })
-  for (const [id, code] of Object.entries(later)) expect(paused[id]).toMatchObject({ status: 'warn', code })
+  const aside = { 'traffic.source.sync-lag': 'traffic.sync-lag.schedule-off', 'traffic.source.recent-data': 'traffic.recent-data.schedule-off', 'traffic.source.queue-backlog': 'traffic.queue-backlog.schedule-off' }
+  for (const [id, code] of Object.entries(aside)) {
+    expect(paused[id]).toMatchObject({
+      status: 'skipped',
+      code,
+      summary: 'The traffic-sync schedule for "Example Queue" is turned off, so its traffic stops at its last sync.',
+      remediation: turnOn,
+      details: { scheduleOff: { kind: 'traffic-sync', finding: { status: 'warn', code: later[id as keyof typeof later] } } },
+    })
+    expect(paused[id]).not.toHaveProperty('alert')
+  }
+  // Traffic already lost still fails while the schedule is off: turning it back on does not bring that back.
+  db.update(trafficSources).set({ skippedThroughAt: STORED_AT }).run()
+  const withGap = await read('example', Object.keys(later))
+  expect(withGap['traffic.source.sync-lag']).toMatchObject({ status: 'fail', code: 'traffic.sync-lag.unrecovered-skip' })
+  expect(withGap['traffic.source.recent-data']?.code).toBe('traffic.recent-data.schedule-off')
+  db.update(trafficSources).set({ skippedThroughAt: null }).run()
+
+  // Back on with the same old data, every finding returns.
+  await putSchedule({ kind: 'traffic-sync', cron: '*/30 * * * *', sourceId: 'queue', enabled: true })
+  const resumed = await read('example', Object.keys(later))
+  for (const [id, code] of Object.entries(later)) expect(resumed[id]).toMatchObject({ status: 'warn', code })
+})
+
+it('sets old traffic data aside only for the source whose schedule somebody turned off', async () => {
+  const lastSyncedAt = new Date(Date.now() - 4 * 60 * 60_000).toISOString()
+  const checks = [TRAFFIC, 'traffic.source.sync-lag', 'traffic.source.recent-data', 'traffic.source.queue-backlog']
+  const codes = async () => {
+    const graded = await read('example', checks)
+    return checks.map(id => graded[id]!.code)
+  }
+  const aside = ['traffic.sync-schedule.disabled', 'traffic.sync-lag.schedule-off', 'traffic.recent-data.schedule-off', 'traffic.queue-backlog.schedule-off']
+  const reported = ['traffic.sync-schedule.disabled', 'traffic.sync-lag.behind', 'traffic.recent-data.stale', 'traffic.queue-backlog.remaining']
+  // A cutover, as `traffic activate` makes it: the project's one traffic-sync schedule moves with it, still off.
+  const activate = async (id: string) => {
+    const response = await app.inject({ method: 'POST', url: `/api/v1/projects/example/traffic/sources/${id}/activate` })
+    expect(response.statusCode, response.body).toBe(200)
+    expect(db.select().from(schedules).get()).toMatchObject({ sourceId: id, enabled: false })
+  }
+  const pause = (sourceId: string) => putSchedule({ kind: 'traffic-sync', cron: '*/30 * * * *', sourceId, enabled: false })
+
+  connectQueue('first', lastSyncedAt, 5_000, { displayName: 'First Queue' })
+  connectQueue('second', lastSyncedAt, 5_000, { displayName: 'Second Queue', status: 'paused' })
+  await pause('first')
+  // Newer entries that are no save of this schedule: another project's, another kind's, another entity's, and one nothing can read.
+  const newer = { projectId: 'example', actor: 'api', action: 'schedule.updated', entityType: 'schedule', createdAt: new Date(Date.now() + 60 * 60_000).toISOString() }
+  db.insert(auditLog).values([
+    { ...newer, id: 'other-project', projectId: 'quiet', diff: '{"kind":"traffic-sync","sourceId":"second"}' },
+    { ...newer, id: 'other-kind', diff: '{"kind":"data-refresh","sourceId":null}' },
+    { ...newer, id: 'other-entity', entityType: 'run', diff: '{"kind":"traffic-sync","sourceId":"second"}' },
+    { ...newer, id: 'unreadable', diff: '{' },
+  ]).run()
+  expect(await codes()).toEqual(aside)
+
+  // Nobody turned it off for the source it moved to, so that source's old data is still reported.
+  await activate('second')
+  expect(await codes()).toEqual(reported)
+  expect((await read('example', [TRAFFIC]))[TRAFFIC]).toMatchObject({
+    status: 'skipped',
+    summary: `The traffic-sync schedule was turned off before it moved to "Second Queue", so its traffic stops at its last sync (${lastSyncedAt}).`,
+    remediation: 'To turn it back on: `canonry schedule enable example --kind traffic-sync`. To keep it off for this source too, which also quiets its data checks: `canonry schedule disable example --kind traffic-sync`.',
+    details: { turnedOffFor: 'first' },
+  })
+  // The route saves neither an unknown zone nor a calendar it cannot read, so beside one no disable is offered.
+  const moved = db.select().from(schedules).get()!
+  for (const broken of [{ timezone: 'Mars/Olympus_Mons' }, { recurrence: { everyDays: 0, startDate: '2026-11-01', time: '09:00' } }]) {
+    const { cronExpr: cron, timezone, recurrence } = { ...moved, ...broken }
+    const disable = await app.inject({ method: 'PUT', url: '/api/v1/projects/example/schedule', payload: { kind: 'traffic-sync', timezone, sourceId: 'second', enabled: false, ...(recurrence ? { recurrence } : { cron }) } })
+    expect(disable.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR' } })
+    db.update(schedules).set(broken).run()
+    const { remediation } = (await read('example', [TRAFFIC]))[TRAFFIC]!
+    expect(remediation).toContain('To turn it back on')
+    expect(remediation).not.toContain('schedule disable')
+    db.update(schedules).set(moved).run()
+  }
+  // Back on the first source, the pause is the one somebody chose.
+  await activate('first')
+  expect(await codes()).toEqual(aside)
+  // A calendar that is not JSON breaks the schedule's own check only. No command turns that schedule on or off, so it sets nothing aside.
+  db.$client.exec(`UPDATE schedules SET recurrence = '{'`)
+  expect(await codes()).toEqual([`${TRAFFIC}.runtime-error`, ...reported.slice(1)])
+  db.$client.exec('UPDATE schedules SET recurrence = NULL')
+  // The disable printed above, as the CLI sends it, chooses it for the second source too.
+  await activate('second')
+  await pause('second')
+  // Of two saves in one millisecond, the later one counts.
+  db.update(auditLog).set({ createdAt: STORED_AT }).run()
+  expect(await codes()).toEqual(aside)
+
+  // A source that is not on this schedule keeps its own finding: the first one's last sync failed, and it still lags.
+  db.update(trafficSources).set({ status: 'error' }).where(eq(trafficSources.id, 'first')).run()
+  const lag = (await read('example', ['traffic.source.sync-lag']))['traffic.source.sync-lag']
+  expect(lag).toMatchObject({ status: 'warn', code: 'traffic.sync-lag.behind', summary: expect.stringContaining('1 traffic source(s) are more than 3h 0m behind: First Queue') })
+  // It cannot sync beside a connected source, so the project's traffic is still old because of the schedule.
+  expect((await read('example', ['traffic.source.recent-data']))['traffic.source.recent-data']?.code).toBe('traffic.recent-data.schedule-off')
+  db.delete(trafficSources).where(eq(trafficSources.id, 'first')).run()
+
+  // With no record of who turned it off, nothing says the schedule moved, so it reads as their choice.
+  db.delete(auditLog).run()
+  expect(await codes()).toEqual(aside)
+  // A Worker pushes to a direct-push source, so no schedule explains its silence.
+  db.update(trafficSources).set({ configJson: { ...QUEUE, schemaVersion: 1, deliveryMode: 'direct-push', forwardPageViews: false } }).run()
+  expect((await read('example', ['traffic.source.recent-data']))['traffic.source.recent-data']).toMatchObject({ status: 'warn', code: 'traffic.recent-data.stale' })
 })
 
 it('keeps a stored traffic timing in the fix only when the schedule route saves it again', async () => {
@@ -371,4 +490,87 @@ it('warns about each connected integration only the combined refresh keeps curre
   })
   store({ cronExpr: '', preset: null, timezone: 'UTC', recurrence: { everyDays: 1, startDate: '2026-11-01', time: '06:00' } })
   expect(await refresh()).toMatchObject({ status: 'ok', summary: 'The data-refresh schedule refreshes GA4 (every day at 06:00, UTC).' })
+})
+
+it('sets old integration data aside while the schedule that refreshes it is turned off', async () => {
+  const monthAgo = new Date(Date.now() - 40 * 24 * 60 * 60_000).toISOString()
+  const date = monthAgo.slice(0, 10)
+  connected.add('ga4').add('gsc')
+  db.insert(gaDailyTotals).values({ id: 'ga', projectId: 'example', date, syncedAt: monthAgo, createdAt: monthAgo }).run()
+  db.insert(gscDailyTotals).values({ id: 'gsc', projectId: 'example', date, clicks: 1, impressions: 1, position: '1', createdAt: monthAgo }).run()
+  db.insert(gbpLocations).values({ id: 'gbp', projectId: 'example', accountName: 'accounts/1', locationName: 'locations/1', displayName: 'Example', selected: true, syncedAt: monthAgo, createdAt: monthAgo, updatedAt: monthAgo }).run()
+  db.insert(adsConnections).values({ id: 'ads', projectId: 'example', adAccountId: 'account', lastSyncedAt: monthAgo, createdAt: monthAgo, updatedAt: monthAgo }).run()
+  marketing = {
+    googleAds: { credentialsPresent: true, grantedScopes: [], selectedLoginCustomerId: null, selectedCustomerId: '1', latestSnapshotAt: monthAgo },
+    gtm: { credentialsPresent: true, grantedScopes: [], selectedAccountId: '1', selectedContainerId: '1', selectedWorkspaceId: '1', latestSnapshotAt: monthAgo },
+  }
+  const data = {
+    'ga.data.recent-data': { job: 'ga-sync', finding: 'ga.data.not-syncing', aside: 'ga.data.schedule-off', name: 'GA4' },
+    'gsc.data.recent-data': { job: 'gsc-sync', finding: 'gsc.data.not-syncing', aside: 'gsc.data.schedule-off', name: 'Search Console' },
+    'gbp.data.recent-sync': { job: 'gbp-sync', finding: 'gbp.data.stale', aside: 'gbp.data.schedule-off', name: 'Business Profile' },
+    'ads.data.recent-sync': { job: 'ads-sync', finding: 'ads.data.stale', aside: 'ads.data.schedule-off', name: 'OpenAI ads' },
+    'google-ads.data.recent-snapshot': { job: 'google-ads-sync', finding: 'google-ads.data.snapshot-stale', aside: 'google-ads.data.schedule-off', name: 'Google Ads' },
+    'gtm.data.recent-snapshot': { job: 'gtm-sync', finding: 'gtm.data.snapshot-stale', aside: 'gtm.data.schedule-off', name: 'Tag Manager' },
+  }
+  type DataCheck = keyof typeof data
+  const ids = Object.keys(data) as DataCheck[]
+  /** Reads one pass: each check in `reporting` reports its finding, and every other one stands aside for the combined schedule or its job's own. */
+  const expectPass = async (reporting: readonly DataCheck[], schedule: 'combined' | 'own' = 'combined') => {
+    const checks = await read('example', ids)
+    expect(Object.fromEntries(ids.map(id => [id, checks[id]!.code]))).toEqual(Object.fromEntries(ids.map(id => [id, reporting.includes(id) ? data[id].finding : data[id].aside])))
+    for (const id of ids.filter(candidate => !reporting.includes(candidate))) {
+      const off = schedule === 'own' ? data[id].job : 'data-refresh'
+      expect(checks[id]).toMatchObject({
+        status: 'skipped',
+        summary: `The ${off} schedule is turned off, so ${data[id].name} data does not refresh on its own.`,
+        remediation: `To turn it back on: \`canonry schedule enable example --kind ${off}\`.`,
+        details: { scheduleOff: { kind: off, finding: { code: data[id].finding } } },
+      })
+    }
+    return checks
+  }
+
+  expect((await expectPass(ids))['ga.data.recent-data']).toMatchObject({ status: 'warn', urgent: true })
+  await putSchedule({ kind: 'data-refresh', preset: 'daily' })
+  await expectPass(ids)
+  await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
+  expect((await expectPass([]))['ga.data.recent-data']).not.toHaveProperty('urgent')
+  // The same for a combined refresh whose calendar is not JSON. A job on its own schedule stays on it, whatever that one's calendar holds.
+  db.$client.exec(`UPDATE schedules SET recurrence = '{'`)
+  expect((await expectPass(ids))['ga.data.recent-data']).toMatchObject({ status: 'warn', urgent: true })
+  db.$client.exec('UPDATE schedules SET recurrence = NULL')
+  await putSchedule({ kind: 'ga-sync', preset: 'daily' })
+  db.$client.exec(`UPDATE integration_schedules SET recurrence = '{'`)
+  await expectPass(['ga.data.recent-data'])
+  db.$client.exec('UPDATE integration_schedules SET recurrence = NULL')
+
+  // Each job leaves the combined refresh for its own schedule while that is on, and goes back to it while that is off.
+  for (const id of ids) {
+    await putSchedule({ kind: data[id].job, preset: 'daily' })
+    await expectPass([id])
+    await putSchedule({ kind: data[id].job, preset: 'daily', enabled: false })
+  }
+  await expectPass([])
+  await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: true })
+  await expectPass(ids)
+  // With no combined refresh to go back to, turning off its own schedule turned each job off. Nobody turned off one with no schedule at all.
+  for (const kind of ['data-refresh', 'gsc-sync']) {
+    expect((await app.inject({ method: 'DELETE', url: `/api/v1/projects/example/schedule?kind=${kind}` })).statusCode).toBe(204)
+  }
+  await expectPass(['gsc.data.recent-data'], 'own')
+
+  // A broken date is a bad row, not old data, so it is reported while the schedule is off.
+  await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
+  await expectPass([])
+  for (const table of [gaDailyTotals, gscDailyTotals]) db.update(table).set({ date: 'not-a-date' }).run()
+  const tomorrow = new Date(Date.now() + 24 * 60 * 60_000).toISOString()
+  for (const [googleAds, gtm, expected] of [
+    ['not-a-date', tomorrow, ['google-ads.data.snapshot-timestamp-invalid', 'gtm.data.snapshot-in-future']],
+    [tomorrow, 'not-a-date', ['google-ads.data.snapshot-in-future', 'gtm.data.snapshot-timestamp-invalid']],
+  ] as const) {
+    marketing.googleAds!.latestSnapshotAt = googleAds
+    marketing.gtm!.latestSnapshotAt = gtm
+    const checks = await read('example', ids)
+    expect(ids.map(id => checks[id]!.code)).toEqual(['ga.data.unreadable-date', 'gsc.data.unreadable-date', 'gbp.data.schedule-off', 'ads.data.schedule-off', ...expected])
+  }
 })

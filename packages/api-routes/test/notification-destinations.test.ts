@@ -407,6 +407,14 @@ test('a degraded alert leads with what is new, keeps the rest, and says what was
   // Both chat renderers carry the sections in that order.
   expect(renderDiscord(view).embeds[0]!.fields!.map(field => field.name)).toEqual(['Also open', 'Fixed'])
   expect(renderSlack(view).attachments[0]!.fields!.map(field => field.title)).toEqual(['Also open', 'Fixed'])
+
+  // What stopped only because somebody turned its schedule off has its own section, after the fixed ones.
+  const scheduleOff = [{ id: 'gbp.data.recent-sync', code: 'gbp.data.stale', summary: 'The gbp-sync schedule is turned off, so Business Profile data does not refresh on its own.', remediation: null }]
+  const withOff = toAlertView({ ...payload, health: { ...payload.health, scheduleOff } })
+  expect(withOff.fields.slice(-2)).toEqual([
+    { label: AlertFieldLabels.fixed, value: '• The traffic backlog is cleared.\n• 1 other problem fixed.' },
+    { label: AlertFieldLabels.scheduleOff, value: '• The gbp-sync schedule is turned off, so Business Profile data does not refresh on its own.' },
+  ])
 })
 
 test('a new problem under a standing one leads, and keeps its own next step', () => {
@@ -430,15 +438,23 @@ test('a new headline is never repeated under also open, and an empty section is 
   expect(alsoOpen(payload)).toEqual(['• Content analysis incomplete'])
 })
 
-test('a recovery says what was fixed in plain words, with no empty sections', () => {
-  const view = toAlertView({
-    ...health({ status: 'ok', code: 'health.ok', remediation: null, previousStatus: 'fail', failing: [], added: [], cleared: ['google.auth.refresh-unreachable', 'google.auth.api-disabled', 'ga.auth.api-disabled', 'ga.data.aging'] }),
+test('a recovery says what was fixed in plain words, with no empty sections, and what a turned-off schedule closed instead', () => {
+  const recovery = (cleared: string[], scheduleOff?: HealthWebhookPayload['health']['scheduleOff']) => toAlertView({
+    ...health({ status: 'ok', code: 'health.ok', remediation: null, previousStatus: 'fail', failing: [], added: [], cleared, ...(scheduleOff ? { scheduleOff } : {}) }),
     event: 'health.recovered',
   })
+  const view = recovery(['google.auth.refresh-unreachable', 'google.auth.api-disabled', 'ga.auth.api-disabled', 'ga.data.aging'])
   expect(view.severity).toBe(AlertSeverities.success)
   expect(view.title).toBe('harborline-hotel: Back to normal')
   expect(view.body).toBe('Google is reachable again. The Google Search Console API is on again. The Google Analytics Data API is on again. 1 other problem fixed.')
   expect(view.fields).toEqual([])
+
+  // Nobody fixed these, so the alert is neither green nor "Back to normal", and one schedule is named once.
+  const reason = 'The traffic-sync schedule for "Main site" is turned off, so its traffic stops at its last sync.'
+  const off = recovery([], ['traffic.sync-lag.behind', 'traffic.recent-data.stale'].map(code => ({ id: code, code, summary: reason, remediation: null })))
+  expect(off).toMatchObject({ severity: AlertSeverities.info, title: 'harborline-hotel: Alerts closed', body: reason, fields: [] })
+  const mixed = recovery(['google.auth.refresh-unreachable'], [{ id: 'traffic.source.sync-lag', code: 'traffic.sync-lag.behind', summary: reason, remediation: null }])
+  expect(mixed).toMatchObject({ severity: AlertSeverities.info, title: 'harborline-hotel: Alerts closed', body: `Google is reachable again. ${reason}` })
 })
 
 test('a no-signal alert, which has no failing check behind it, says health is unknown', () => {
@@ -516,6 +532,17 @@ test('an urgent problem that only eased is no longer urgent, never fixed', () =>
   const several = resolved('2 urgent problems are resolved.', ['ga.data.stale', 'gsc.data.stale'])
   expect(several.title).toBe('harborline-hotel: No longer urgent')
   expect(several.body).toBe('2 urgent problems are resolved.')
+
+  // One fixed and one whose schedule was turned off: both are said, and the alert is not green.
+  const summary = 'GA4 data is current through 2026-10-12. The gbp-sync schedule is turned off, so Business Profile data does not refresh on its own.'
+  const off = toAlertView({
+    ...health({
+      status: 'ok', code: 'health.urgent.resolved', summary: `${HEALTH_NO_LONGER_URGENT} ${summary}`, remediation: null, previousStatus: 'warn', failing: [],
+      cleared: ['ga.data.stale'], scheduleOff: [{ id: 'gbp.data.recent-sync', code: 'gbp.data.stale', summary: 'The gbp-sync schedule is turned off, so Business Profile data does not refresh on its own.', remediation: null }],
+    }),
+    event: 'health.urgent-resolved',
+  })
+  expect(off).toMatchObject({ severity: AlertSeverities.info, title: 'harborline-hotel: No longer urgent', body: summary, fields: [] })
 })
 
 test('a website outage keeps its own title on the urgent events', () => {

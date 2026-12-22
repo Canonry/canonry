@@ -1,7 +1,8 @@
 import { and, desc, eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses, RunKinds, RunStatuses, formatIsoDateInTimeZone, truncateUtf16, type RunKind, shellQuote } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, RunKinds, RunStatuses, SchedulableRunKinds, formatIsoDateInTimeZone, truncateUtf16, type RunKind, shellQuote } from '@canonry/canonry-contracts'
 import { gaDailyTotals, gscDailyTotals, gscDataWatermarks, runs } from '@canonry/canonry-db'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
+import { unlessRefreshOff } from './stored-schedules.js'
 import { readSyncRunState } from './sync-run-state.js'
 
 /**
@@ -11,7 +12,7 @@ import { readSyncRunState } from './sync-run-state.js'
  * returns nothing: a GA4 tag removed from a site left ga-sync completing with
  * zero new rows for two weeks while every check stayed green.
  *
- * Three things keep this from crying wolf:
+ * What keeps this from crying wolf:
  *  - Both APIs omit days with no data, so a quiet week looks identical to a dead
  *    tag from MAX(date) alone. Search Console keeps a monotonic watermark that
  *    advances anyway, and that is read in preference to the newest row.
@@ -20,6 +21,8 @@ import { readSyncRunState } from './sync-run-state.js'
  *  - If the newest sync failed, the finding is the failing sync and its error.
  *    Two timed-out GA4 syncs once read as "syncs are running" and pointed at
  *    the tag, because a failed run was not counted at all.
+ *  - If a person turned off the schedule that syncs the data, its age is their
+ *    choice, so the finding stands aside until the schedule is back on.
  *  - These stay `warn`. A broken credential is a `fail` in the auth category and
  *    must keep the headline; stale data is the downstream symptom, and it used
  *    to outrank its own cause and send a second alert pointing at the wrong fix.
@@ -225,7 +228,7 @@ const gaRecentDataCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'GA4 data still arriving',
-  run: (ctx) => {
+  run: unlessRefreshOff({ kind: SchedulableRunKinds['ga-sync'], data: 'GA4', code: 'ga.data.schedule-off' }, (ctx) => {
     if (!ctx.project) return skipped('ga.data.no-project', 'Project context required.')
     const connection = gaConnected(ctx)
     if (connection === 'store-unavailable') return skipped('ga.data.store-unavailable', 'No GA4 credential store configured for this deployment.')
@@ -238,7 +241,7 @@ const gaRecentDataCheck: CheckDefinition = {
       .limit(1)
       .get()
     return grade(ctx, GA_SPEC, newest?.date)
-  },
+  }),
 }
 
 const gscRecentDataCheck: CheckDefinition = {
@@ -246,7 +249,7 @@ const gscRecentDataCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Search Console data still arriving',
-  run: (ctx) => {
+  run: unlessRefreshOff({ kind: SchedulableRunKinds['gsc-sync'], data: 'Search Console', code: 'gsc.data.schedule-off' }, (ctx) => {
     if (!ctx.project) return skipped('gsc.data.no-project', 'Project context required.')
     if (!ctx.googleConnectionStore) return skipped('gsc.data.store-unavailable', 'No Google connection store configured for this deployment.')
     if (!ctx.googleConnectionStore.getConnection(ctx.project.canonicalDomain, 'gsc')) {
@@ -269,7 +272,7 @@ const gscRecentDataCheck: CheckDefinition = {
       .limit(1)
       .get()
     return grade(ctx, GSC_SPEC, newest?.date)
-  },
+  }),
 }
 
 export const DATA_FRESHNESS_CHECKS: readonly CheckDefinition[] = [gaRecentDataCheck, gscRecentDataCheck]
