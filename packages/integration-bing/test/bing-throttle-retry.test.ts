@@ -74,30 +74,41 @@ describe('bingFetch retry behaviour', () => {
     vi.useRealTimers()
   })
 
-  it('retries a throttled call and succeeds', async () => {
-    let calls = 0
-    globalThis.fetch = vi.fn(async () => {
-      calls++
-      if (calls <= 2) return errorResponse(400, THROTTLE_HOST_BODY)
-      return jsonResponse({ d: { HttpStatus: 200, DocumentSize: 1234 } })
-    }) as unknown as typeof globalThis.fetch
-
-    const info = await withTimersRun(getUrlInfo('key', 'https://example.com', 'https://example.com/page'))
-
-    expect(calls).toBe(3)
-    expect(info.DocumentSize).toBe(1234)
+  it('retries a page check once, right after the minute that refused it ends', async () => {
+    const minuteTurns = Date.parse('2026-12-22T13:03:00Z')
+    const check = async (sentAt: string, body: string, answersInMs = 0) => {
+      vi.setSystemTime(new Date(sentAt))
+      const calls: number[] = []
+      globalThis.fetch = vi.fn(async () => {
+        const at = calls[calls.length] = Date.now()
+        await new Promise(resolve => setTimeout(resolve, answersInMs))
+        return at < minuteTurns ? errorResponse(400, body) : jsonResponse({ d: { HttpStatus: 200, DocumentSize: 1234 } })
+      })
+      const info = await withTimersRun(getUrlInfo('key', 'https://example.com', 'https://example.com/page'))
+      expect(info.DocumentSize).toBe(1234)
+      return calls
+    }
+    // A real refusal: 34 seconds were left, more than four backoffs can cover.
+    for (const body of [THROTTLE_HOST_BODY, THROTTLE_USER_BODY]) {
+      expect(await check('2026-12-22T13:02:26Z', body)).toEqual([Date.parse('2026-12-22T13:02:26Z'), minuteTurns + 2_000])
+    }
+    // A refusal that arrives after the turn must not cost another minute.
+    expect(await check('2026-12-22T13:02:59.800Z', THROTTLE_HOST_BODY, 500)).toEqual([minuteTurns - 200, minuteTurns + 2_000])
   })
 
-  it('retries the per-key throttle too', async () => {
-    let calls = 0
-    globalThis.fetch = vi.fn(async () => {
-      calls++
-      if (calls === 1) return errorResponse(400, THROTTLE_USER_BODY)
-      return jsonResponse({ d: [] })
-    }) as unknown as typeof globalThis.fetch
-
-    await withTimersRun(getSites('key'))
-    expect(calls).toBe(2)
+  it('keeps the backoff for a plain 429 and for every call that is not a page check', async () => {
+    const page = () => getUrlInfo('key', 'https://example.com', 'https://example.com/page')
+    for (const [call, status, body] of [[page, 429, 'rate limited'], [() => getSites('key'), 400, THROTTLE_USER_BODY], [() => getSites('key'), 400, THROTTLE_HOST_BODY]] as const) {
+      vi.setSystemTime(new Date('2026-12-22T13:02:26Z'))
+      const calls: number[] = []
+      globalThis.fetch = vi.fn(async () => {
+        calls.push(Date.now())
+        return calls.length === 1 ? errorResponse(status, body) : jsonResponse({ d: [] })
+      })
+      await withTimersRun<unknown>(call())
+      expect(calls).toHaveLength(2)
+      expect(calls[1]! - calls[0]!).toBeLessThan(2_000)
+    }
   })
 
   it.each([
