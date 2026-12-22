@@ -157,6 +157,12 @@ export const httpRules = [
     '(outcome === 60) === (window === "60d")',
     'outcome === 30 || outcome === 60 || outcome === 90',
   ], { id: 'gaMeasurementWindowDays', strings: ['GaMeasurementAnalysisWindow'], output: 'number' }),
+  route('doctor/checks/schedules.ts', 'stopOffer(rows, unknownZones)', [
+    // A row in an unknown timezone cannot be paused, so a pause is offered only while some other row can be.
+    '(outcome === "pause") === (unknownZones === 0)',
+    '(outcome === "remove") === (unknownZones !== 0 && unknownZones === rows)',
+    '(outcome === "either") === (unknownZones !== 0 && unknownZones !== rows)',
+  ]),
   route('content.ts', 'winnabilityClassRank(winnabilityClass)', [
     'winnabilityClass !== "ownable" ? outcome === 1 : outcome === 0',
   ], { strings: ['WinnabilityClass'], output: 'number' }),
