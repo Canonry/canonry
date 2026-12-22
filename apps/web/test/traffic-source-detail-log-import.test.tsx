@@ -49,4 +49,9 @@ test('shows a pulled source\'s latest sync run, or how to start one', () => {
   expect(screen.getByText('completed')).toBeTruthy()
   expect(screen.getByText('run-1')).toBeTruthy()
   expect(screen.queryByText('Access-log imports')).toBeNull()
+  cleanup()
+
+  // The run's saved error is JSON. A person reads its message.
+  render(<LatestSyncSection detail={{ sourceType: TrafficSourceTypes['cloud-run'], lastSyncedAt: null, latestRun: { ...run, status: 'cancelled', error: '{"message":"Cancelled by user"}' } }} canSync />)
+  expect(screen.getByText('Cancelled by user')).toBeTruthy()
 })

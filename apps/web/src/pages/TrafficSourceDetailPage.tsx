@@ -3,6 +3,8 @@ import { Link, useCanGoBack, useParams } from '@tanstack/react-router'
 import { ArrowLeft, RefreshCw, X } from 'lucide-react'
 
 import {
+  formatRunErrorOneLine,
+  parseRunError,
   TrafficEventKinds,
   TrafficSourceTypes,
   type TrafficEventEntry,
@@ -248,7 +250,7 @@ export function LatestSyncSection({ detail, canSync, action }: {
           </details>
           {detail.latestRun.error ? (
             <p className="mt-2 rounded border border-negative-900/40 bg-negative-950/30 px-3 py-2 text-copy-13 text-negative">
-              {detail.latestRun.error}
+              {formatRunErrorOneLine(parseRunError(detail.latestRun.error)!)}
             </p>
           ) : null}
         </Card>
