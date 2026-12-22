@@ -556,7 +556,7 @@ export function RootLayout() {
         {(mobile ? mobileLayout : desktop) && currentProjectName && <div ref={setProjectSlot} className="shrink-0 empty:hidden" />}
         {!mobile && sidebarProject && !currentProjectName &&
           <ProjectSidebarLinks {...projectNavigation(sidebarProject.name, { account, canWrite })} />}
-        <div className="sidebar-group mt-auto shrink-0 pt-5">
+        <div className="sidebar-group sidebar-foot mt-auto shrink-0 pt-5">
           {isAdmin && <Link to="/settings" className="sidebar-link" activeProps={{ className: 'sidebar-link-active' }}>
             <Settings className="sidebar-icon" />Settings
           </Link>}

@@ -377,7 +377,6 @@
      the shell background + text: page content uses fixed Tailwind colors. */
   .app-shell-embed {
     @apply min-h-screen w-full;
-    --you: var(--color-link);
     background: var(--canonry-embed-bg, var(--color-bg));
     color: var(--canonry-embed-fg, inherit);
   }
@@ -504,6 +503,13 @@
   .sidebar-nav {
     @apply flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto overscroll-contain px-[13px] pb-4;
     scrollbar-width: thin;
+  }
+
+  /* Settings and the account stay in view when the reports no longer fit. */
+  .sidebar .sidebar-nav { background-color: inherit; }
+  .sidebar .sidebar-foot {
+    @apply sticky -bottom-4 -mb-4 pb-4;
+    background-color: inherit;
   }
 
   .sidebar-destinations {
@@ -1482,7 +1488,7 @@
   /* Segmented control: an inset track with a raised selected chip. Used for the
      trend chart's metric / series / window toggles. */
   .segmented {
-    @apply inline-flex items-center gap-0.5 rounded-md border border-base bg-surface-inset p-0.5;
+    @apply inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border border-base bg-surface-inset p-0.5;
   }
 
   .segmented-option {
@@ -1507,55 +1513,6 @@
   .theme-toggle .segmented-option-active {
     @apply bg-bg text-primary shadow-sm;
   }
-
-  /* ── AEO hero rows (the competitive card's gap rows, and a Property's paired
-     metrics on MeasurementPropertyPage) ── */
-
-  .aeo-hero {
-    @apply material-base px-5 py-5;
-  }
-
-
-  .aeo-hero-rows {
-    @apply space-y-4 sm:space-y-3;
-  }
-
-  .aeo-hero-row {
-    @apply grid items-center gap-x-4 gap-y-1;
-    /* Mobile: stack label / value / bar / detail so the fixed desktop columns
-       never overflow a narrow viewport. ≥480px restores the single-row layout.
-       First desktop col widened from 100px so "Mention share" fits on one line. */
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-areas: "label" "value" "bar" "detail";
-  }
-
-  @media (min-width: 480px) {
-    .aeo-hero-row {
-      grid-template-columns: 130px 90px minmax(0, 1fr) auto;
-      grid-template-areas: "label value bar detail";
-    }
-  }
-
-  .aeo-hero-row-label {
-    @apply text-strong flex items-center gap-1 text-label-14-strong;
-    grid-area: label;
-  }
-
-  .aeo-hero-row-value {
-    @apply tabular-nums text-heading-24;
-    grid-area: value;
-  }
-
-  .aeo-hero-row-bar {
-    @apply h-1.5 w-full rounded-full bg-mono-800 overflow-hidden;
-    grid-area: bar;
-  }
-
-  .aeo-hero-row-detail {
-    @apply text-muted tabular-nums text-copy-13;
-    grid-area: detail;
-  }
-
 
   /* ── Project overview ── */
 
@@ -1849,32 +1806,6 @@
     .av-grid-dense td,
     .av-grid-dense tbody th {
       @apply pr-2;
-    }
-  }
-
-  /* Past sweeps on a phone: the time takes its own line and the trigger,
-     duration and any status follow under it, so a long duration never pushes
-     the grid past the card. The trigger keeps a width so durations line up. */
-  @media (max-width: 639px) {
-    .av-grid-sweeps,
-    .av-grid-sweeps > tbody {
-      @apply block;
-    }
-
-    .av-grid-sweeps tbody tr {
-      @apply flex flex-wrap items-baseline gap-x-3 py-1;
-    }
-
-    .av-grid-sweeps tbody th {
-      @apply basis-full p-0;
-    }
-
-    .av-grid-sweeps td {
-      @apply whitespace-normal p-0;
-    }
-
-    .av-grid-sweeps td:first-of-type {
-      @apply min-w-[5.5rem];
     }
   }
 
@@ -2272,27 +2203,6 @@
 
   .mention-share-share {
     @apply text-primary tabular-nums text-right;
-  }
-
-  /* The gap rows sit below a rule because the class control has no authority
-     over them: `mentionGaps` and `gapQueries` have no class split in the DTO. */
-  .competitive-gaps {
-    @apply mt-5 pt-4 border-t border-mono-800/50;
-  }
-
-  .competitive-gaps-scope {
-    @apply text-secondary text-label-13-strong;
-  }
-
-  .competitive-gaps .aeo-hero-row {
-    grid-template-areas: "label" "value" "bar";
-  }
-
-  @media (min-width: 480px) {
-    .competitive-gaps .aeo-hero-row {
-      grid-template-columns: 130px 90px minmax(0, 1fr);
-      grid-template-areas: "label value bar";
-    }
   }
 
   /* ── Movement banner (Since Last Run) ── */

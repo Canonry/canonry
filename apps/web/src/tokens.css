@@ -41,6 +41,12 @@
   --line-row: #ededed;
 }
 
+/* In an embed your line and your bar take the agency's accent. After the themes, which sit on the same element. */
+.app-shell-embed {
+  --you: var(--color-link);
+  --you-fill: color-mix(in srgb, var(--color-link) 20%, transparent);
+}
+
 @utility text-heading-36 { font-family: var(--font-sans); font-size: 36px; line-height: 44px; font-weight: 600; letter-spacing: -.045em; }
 @utility text-heading-30 { font-family: var(--font-sans); font-size: 30px; line-height: 38px; font-weight: 600; letter-spacing: -.03em; }
 @utility text-heading-28 { font-family: var(--font-sans); font-size: 28px; line-height: 36px; font-weight: 600; letter-spacing: -.045em; }
@@ -49,6 +55,24 @@
 @utility text-copy-15-strong { font-family: var(--font-sans); font-size: 15px; line-height: 24px; font-weight: 500; }
 
 /* v8 shared semantic surface helpers */
+/* A wide table in a narrow space stacks: a row's name takes the first line, each number stands under its column's name. */
+/* Positioned, so a hidden label in a scrolled column cannot widen the page. */
+.stack-table { position: relative; container-type: inline-size; }
+@container (max-width: 760px) {
+  .stack-table > table, .stack-table > table > tbody { display: block; }
+  .stack-table > table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .stack-table > table > tbody > tr { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; height: auto; padding: 14px 0; }
+  .stack-table > table > tbody > tr > td { width: auto; height: auto; min-width: 0; }
+  .stack-table > table > tbody > tr > td:not([colspan]) { padding: 0; border: 0; text-align: left; }
+  .stack-table > table > tbody > tr > :is(td:first-child, td[colspan]) { grid-column: 1 / -1; }
+  .stack-table > table > tbody > tr > td[data-label] { white-space: normal; }
+  .stack-table > table > tbody > tr > td[data-label]:empty { display: none; }
+  .stack-table > table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; color: var(--ds-gray-900); font-size: 13px; line-height: 20px; font-weight: 400; }
+  /* The button that opens or changes a row stays at the end of its first line. */
+  .stack-table > table > tbody > tr > td:last-child:not([data-label], [colspan], :first-child) { position: absolute; top: 10px; right: 0; }
+  .stack-table > table > tbody > tr:has(> td:last-child:not([data-label], [colspan], :first-child)) > td:first-child { padding-right: 116px; }
+  .stack-table > table > tbody > tr:has(> td:last-child:not([data-label], [colspan], :first-child).w-11) > td:first-child { padding-right: 48px; }
+}
 .ring-da { display: block; flex: none; }
 .tab .v .soft, .v8-soft { font-size: 15px; line-height: 24px; font-weight: 500; letter-spacing: 0; color: var(--ds-gray-900); }
 .whys { list-style: none; margin: 4px 0 0; padding: 0; font-size: 14px; line-height: 22px; }
@@ -56,11 +80,11 @@
 .whys span { flex: 0 0 52px; color: var(--ds-gray-900); }
 
 /* v8 frameless numbers-as-tabs, sheet variants, and delta indicators */
-.tabs { display: flex; align-items: flex-end; border-bottom: 1px solid var(--line-row); }
-.tabset { display: flex; }
+.tabs { display: flex; border-bottom: 1px solid var(--line-row); }
 .tab { position: relative; }
-.tab .b { display: block; height: 24px; margin-top: 4px; color: var(--ds-gray-900); white-space: nowrap; }
-.aside { max-width: 264px; margin-left: auto; padding-bottom: 24px; color: var(--ds-gray-900); text-align: right; text-wrap: balance; }
+.tab .b { display: block; min-height: 24px; margin-top: 4px; color: var(--ds-gray-900); }
+.aside { padding-bottom: 24px; color: var(--ds-gray-900); text-wrap: balance; }
+@media (min-width: 960px) { .aside { max-width: 264px; margin-left: auto; text-align: right; } }
 .solo { display: grid; place-items: center; min-height: 280px; color: var(--ds-gray-900); }
 .delta { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; letter-spacing: 0; color: var(--ds-gray-900); white-space: nowrap; }
 .sheet { background: var(--ds-background-100); border-left: 1px solid var(--line-control); }
@@ -115,7 +139,7 @@
 .list { margin-top: 72px; }
 .list.first { margin-top: 0; }
 .listhead { display: flex; align-items: center; gap: 24px; margin-bottom: 12px; min-height: 40px; }
-.counts { display: flex; flex: none; gap: 2px; white-space: nowrap; }
+.counts { gap: 2px; white-space: nowrap; }
 .counts button[aria-selected='true'] { background: var(--picked); color: var(--ds-gray-1000); }
 .who { display: flex; flex-wrap: wrap; align-content: flex-start; align-items: center; gap: 14px; min-width: 0; }
 .empty { display: grid; justify-items: center; align-content: center; gap: 12px; min-height: 260px; padding: 32px; border-radius: 16px; background: var(--card); }

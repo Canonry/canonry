@@ -310,7 +310,6 @@ export function formatObservedInstantTick(instant: ObservedInstant): string {
 }
 
 const EASTERN_ZONE = 'America/New_York'
-const NOTE_MAX_LABEL_CHARS = 44
 
 /** Minimal note shape accepted by chart marker and note-list primitives. */
 export type ChartTeamNote = Pick<ProjectNote, 'id' | 'occurredOn' | 'body'>
@@ -328,7 +327,7 @@ export interface WhyListItem {
 
 /**
  * Narrow label + detail list (`.whys` in `tokens.css` / `parts.css`) used inside
- * v8 chart tooltips and below charts when inline labels lack room or width < 640 px.
+ * v8 chart tooltips and below charts, where the words behind a chart's marks stand.
  */
 export function WhyList({
   items,
@@ -372,14 +371,6 @@ export function noteTimestampEastern(occurredOn: string): number | null {
   const nyMinute = Number(zoned.find((part) => part.type === 'minute')?.value)
   if (!Number.isFinite(nyHour) || !Number.isFinite(nyMinute)) return utcNoon
   return utcNoon + ((12 - nyHour) * 60 - nyMinute) * 60_000
-}
-
-/** Cut inline chart note text at 44 characters with an ellipsis; full body stays in hover/WhyList. */
-export function truncateNoteText(body: string, maxChars = NOTE_MAX_LABEL_CHARS): string {
-  const trimmed = body.trim()
-  if (trimmed.length <= maxChars) return trimmed
-  if (maxChars <= 1) return '…'
-  return `${trimmed.slice(0, maxChars - 1).trimEnd()}…`
 }
 
 /** Hover/accessible callout string for a project note marker (TN-02). */
@@ -430,9 +421,6 @@ export interface NoteMarkerLineProps {
   axisType?: 'time' | 'date'
   xAxisId?: string | number
   yAxisId?: string | number
-  /** Show truncated inline label beside the hairline (TN-02). */
-  showLabel?: boolean
-  maxLabelChars?: number
   stroke?: string
   ifOverflow?: 'discard' | 'hidden' | 'visible' | 'extendDomain'
 }
@@ -440,6 +428,8 @@ export interface NoteMarkerLineProps {
 /**
  * Recharts `ReferenceLine` annotation marker at a project note's `occurredOn` date:
  * subtle vertical dashed hairline (`.cut`) + anchor dot + native `<title>` hover callout.
+ * The words stand in a {@link WhyList} under the chart: beside the line, two notes a few
+ * days apart print over each other and one near the edge is cut.
  */
 export function NoteMarkerLine({
   note,
@@ -447,15 +437,12 @@ export function NoteMarkerLine({
   axisType = 'date',
   xAxisId,
   yAxisId,
-  showLabel = false,
-  maxLabelChars = NOTE_MAX_LABEL_CHARS,
   stroke = CHART_NEUTRAL.text,
   ifOverflow = 'discard',
 }: NoteMarkerLineProps) {
   const resolvedX = x ?? (axisType === 'time' ? noteTimestampEastern(note.occurredOn) : note.occurredOn)
   if (resolvedX === null) return null
   const hoverTitle = formatNoteHoverTitle(note)
-  const labelText = showLabel ? truncateNoteText(note.body, maxLabelChars) : null
 
   return (
     <ReferenceLine
@@ -475,7 +462,7 @@ export function NoteMarkerLine({
         }
         const topY = Math.min(y1, y2)
         const bottomY = Math.max(y1, y2)
-        const dotY = topY + (labelText ? 18 : 3)
+        const dotY = topY + 3
         return (
           <g className="cursor-help" data-note-id={note.id} data-occurred-on={note.occurredOn}>
             <title>{hoverTitle}</title>
@@ -506,23 +493,6 @@ export function NoteMarkerLine({
               stroke="transparent"
               strokeWidth={10}
             />
-            {labelText ? (
-              <text
-                x={x2 + 6}
-                y={topY + 13}
-                fill={stroke}
-                fontSize={13}
-                fontWeight={500}
-                style={{
-                  paintOrder: 'stroke',
-                  stroke: 'var(--ds-background-100)',
-                  strokeWidth: 5,
-                  strokeLinejoin: 'round',
-                }}
-              >
-                {labelText}
-              </text>
-            ) : null}
           </g>
         )
       }}
@@ -538,8 +508,6 @@ export interface TeamNoteMarkersProps {
   resolveX?: (note: ChartTeamNote) => number | string | null | undefined
   xAxisId?: string | number
   yAxisId?: string | number
-  showLabels?: boolean
-  maxLabelChars?: number
   stroke?: string
   ifOverflow?: 'discard' | 'hidden' | 'visible' | 'extendDomain'
 }
@@ -552,8 +520,6 @@ export function TeamNoteMarkers({
   resolveX,
   xAxisId,
   yAxisId,
-  showLabels = false,
-  maxLabelChars,
   stroke,
   ifOverflow,
 }: TeamNoteMarkersProps) {
@@ -572,8 +538,6 @@ export function TeamNoteMarkers({
             axisType={axisType}
             xAxisId={xAxisId}
             yAxisId={yAxisId}
-            showLabel={showLabels}
-            maxLabelChars={maxLabelChars}
             stroke={stroke}
             ifOverflow={ifOverflow}
           />

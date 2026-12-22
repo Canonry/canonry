@@ -488,7 +488,7 @@ export function TrendCard({
       const hasInlineDelta = Boolean(figure.detail && effectiveChange)
       const labelContent = (
         <>
-          {mode === 'compare' && interactive && (
+          {mode === 'compare' && interactive && figure.color && (
             <span
               aria-hidden="true"
               className="inline-block size-2.5 shrink-0 rounded-full"
@@ -524,14 +524,17 @@ export function TrendCard({
               inlineChange={hasInlineDelta ? <ChangeLine change={effectiveChange} hideBasis={hideBasis} variant="v8" inline /> : null}
             />
           </span>
-          <span className="b mt-1 block min-h-6 text-copy-14 text-secondary whitespace-nowrap">
+          <span className="b mt-1 block min-h-6 text-copy-14 text-secondary min-[640px]:whitespace-nowrap min-[960px]:whitespace-normal">
             {figure.detail ?? (!hasInlineDelta && effectiveChange
               ? <ChangeLine change={effectiveChange} hideBasis={hideBasis} variant="v8" />
               : <span aria-hidden="true">&nbsp;</span>)}
           </span>
         </>
       )
-      const tabBaseClass = 'tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6'
+      // Up to three numbers keep the design's width. More share one row: each may narrow to its own words.
+      const tabBaseClass = `tab relative flex min-w-0 flex-col pb-6 min-[640px]:min-w-[136px] min-[640px]:pr-2 ${
+        figures.length > 3 ? 'min-[960px]:min-w-min min-[960px]:pr-0' : 'min-[1400px]:min-w-[176px] min-[1400px]:pr-6'
+      }`
       if (!groupInteractive) {
         return (
           <div key={figure.slot ?? figure.key} className={tabBaseClass}>
@@ -696,11 +699,11 @@ export function TrendCard({
                 </div>
               )}
               {interactive ? (
-                <div role={mode === 'single' ? 'tablist' : undefined} aria-label={mode === 'single' ? name : undefined} className="tabset flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10">
+                <div role={mode === 'single' ? 'tablist' : undefined} aria-label={mode === 'single' ? name : undefined} className="grid grid-cols-2 items-stretch gap-x-4 gap-y-3 min-[640px]:flex min-[640px]:flex-wrap min-[640px]:gap-x-6 min-[960px]:flex-nowrap min-[960px]:gap-x-[clamp(16px,2.2vw,40px)]">
                   {group.figures.map(figure => cell(figure, group, true))}
                 </div>
               ) : (
-                <dl className="tabset flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10">
+                <dl className="grid grid-cols-2 items-stretch gap-x-4 gap-y-3 min-[640px]:flex min-[640px]:flex-wrap min-[640px]:gap-x-6 min-[960px]:flex-nowrap min-[960px]:gap-x-[clamp(16px,2.2vw,40px)]">
                   {group.figures.map(figure => cell(figure, group, false))}
                 </dl>
               )}
