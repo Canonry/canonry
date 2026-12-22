@@ -10,7 +10,7 @@
     "canonry (sandbox)": {"files": 31, "tests": 305, "isolatedFiles": 31, "cpuSeconds": 33.52},
     "canonry (shared)": {"files": 331, "tests": 3685, "isolatedFiles": 0, "cpuSeconds": 65.81},
     "config": {"files": 6, "tests": 26, "isolatedFiles": 0, "cpuSeconds": 1.99},
-    "contracts": {"files": 154, "tests": 2301, "isolatedFiles": 0, "cpuSeconds": 4.56},
+    "contracts": {"files": 154, "tests": 2302, "isolatedFiles": 0, "cpuSeconds": 4.56},
     "db": {"files": 68, "tests": 262, "isolatedFiles": 0, "cpuSeconds": 29.58},
     "integration-bing": {"files": 3, "tests": 59, "isolatedFiles": 0, "cpuSeconds": 1.22},
     "integration-cloud-run": {"files": 1, "tests": 5, "isolatedFiles": 0, "cpuSeconds": 0.40},
@@ -46,7 +46,7 @@
     "provider-openai": {"files": 5, "tests": 22, "isolatedFiles": 0, "cpuSeconds": 2.11},
     "provider-openrouter": {"files": 1, "tests": 12, "isolatedFiles": 1, "cpuSeconds": 0.41},
     "provider-perplexity": {"files": 4, "tests": 50, "isolatedFiles": 0, "cpuSeconds": 1.83},
-    "web (dom)": {"files": 157, "tests": 2394, "isolatedFiles": 157, "cpuSeconds": 107.95},
+    "web (dom)": {"files": 157, "tests": 2397, "isolatedFiles": 157, "cpuSeconds": 107.95},
     "web (native)": {"files": 2, "tests": 2, "isolatedFiles": 0, "cpuSeconds": 2.37},
     "web (node)": {"files": 38, "tests": 285, "isolatedFiles": 0, "cpuSeconds": 4.60}
   },
