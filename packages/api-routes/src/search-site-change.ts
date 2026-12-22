@@ -7,7 +7,7 @@ import {
   gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
   gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
-import { hasArchivedHistory, moveConnectionHistory } from './connection-history.js'
+import { moveConnectionHistory } from './connection-history.js'
 import { writeAuditLog } from './helpers.js'
 
 type Database = FastifyInstance['db']
@@ -54,14 +54,12 @@ function moveHistory(
   tx: Transaction, engine: Engine, projectId: string, domain: string,
   previousSite: string | null | undefined, nextSite: string | null | undefined, actor: string,
 ): void {
-  const from = siteIdentity(previousSite)
-  const to = siteIdentity(nextSite)
   // Which sitemaps an engine holds is a current fact, read again by the next sync.
   tx.delete(sitemapListSyncs).where(and(
     eq(sitemapListSyncs.projectId, projectId), eq(sitemapListSyncs.engine, engine),
   )).run()
-  const moved = moveConnectionHistory(tx, searchSites[engine], projectId, from, to)
-  if (moved.archived || moved.deleted || moved.restored) writeAuditLog(tx, {
+  const moved = moveConnectionHistory(tx, searchSites[engine], projectId, siteIdentity(previousSite), siteIdentity(nextSite))
+  if (moved.archived || moved.restored) writeAuditLog(tx, {
     projectId,
     actor,
     action: engine === 'google' ? 'gsc.history-moved' : 'bing.history-moved',
@@ -94,10 +92,6 @@ export function moveSearchHistoryToDomain(
     const previousSite = siteOf(engine, previousDomain)
     const nextSite = siteOf(engine, nextDomain)
     if (isSameSearchSite(previousSite, nextSite)) continue
-    // A project can hold rows on a domain without a site: earlier versions left them
-    // there on a domain change. Whose they are is unknown, so the project keeps them,
-    // unless its next site has history of its own to bring back.
-    if (!previousSite && !hasArchivedHistory(tx, searchSites[engine], projectId, siteIdentity(nextSite))) continue
     refuseDuringSync(tx, engine, [projectId])
     moveHistory(tx, engine, projectId, nextDomain, previousSite, nextSite, actor)
   }
@@ -106,7 +100,8 @@ export function moveSearchHistoryToDomain(
 /**
  * Site-specific evidence has no property ID, so the live tables hold one site at
  * a time. Leaving a site archives its rows, and selecting a site brings back
- * what was archived for it. Rows from an unknown site are deleted.
+ * what was archived for it. Rows of an unknown site, which earlier versions left
+ * on a domain change, are archived without one before a site is selected.
  *
  * `write` saves the connection. If it throws, no history moves.
  */

@@ -193,19 +193,19 @@ describe('stored evidence after selecting a search property', () => {
       const empty = Object.fromEntries(tables.map(table => [table, []]))
       // More than one archive chunk in the first table.
       for (const table of tables) if (table !== 'gsc_data_watermarks') fill(table, table === tables[0] ? 1_100 : 4, 'old site')
-      fill(tables[0]!, 1, 'sibling site', 'sibling')
+      fill(tables[0]!, 2, 'sibling site', 'sibling')
       const [oldRows, sibling, unrelated] = [stored(), stored('sibling'), stored('unrelated')]
       const total = Object.values(oldRows).flat().length
       const lastMove = () => JSON.parse(sqlite.prepare("SELECT diff FROM audit_log WHERE project_id = 'owner' AND action LIKE '%.history-moved' ORDER BY rowid DESC").pluck().get() as string) as unknown
 
       await disconnect()
       expect([stored(), stored('sibling')], engine).toEqual([empty, empty])
-      expect(lastMove(), engine).toEqual({ previousSite: oldSite, nextSite: null, archived: total, deleted: 0, restored: 0 })
-      // Rows collected meanwhile under another domain belong to no known site.
+      expect(lastMove(), engine).toEqual({ previousSite: oldSite, nextSite: null, archived: total, restored: 0 })
+      // Rows collected meanwhile under another domain belong to no known site. They are kept apart, never returned to one.
       fill(tables[1]!, 2, 'stray')
       await connect(oldSite)
       expect(stored(), engine).toEqual(oldRows)
-      expect(lastMove(), engine).toEqual({ previousSite: null, nextSite: oldSite, archived: 0, deleted: 2, restored: total })
+      expect(lastMove(), engine).toEqual({ previousSite: null, nextSite: oldSite, archived: 2, restored: total })
 
       await select(newSite)
       expect(stored(), engine).toEqual(empty)
@@ -219,7 +219,7 @@ describe('stored evidence after selecting a search property', () => {
       sqlite.prepare(`UPDATE ${taken} SET id = 'unrelated' WHERE project_id = 'unrelated'`).run()
       await select(oldSite)
       expect([stored(), stored('sibling'), stored('unrelated')], engine).toEqual([oldRows, sibling, unrelated])
-      expect(sqlite.prepare('SELECT DISTINCT property_id AS site FROM archived_connection_history WHERE connection = ?').all(engine === 'google' ? 'gsc' : 'bing')).toEqual([{ site: newSite }])
+      expect(sqlite.prepare('SELECT DISTINCT property_id AS site FROM archived_connection_history WHERE connection = ? ORDER BY 1').all(engine === 'google' ? 'gsc' : 'bing')).toEqual([{ site: '' }, { site: newSite }])
       await disconnect()
       await connect(newSite)
       expect(stored(), engine).toEqual(newRows)
@@ -235,9 +235,10 @@ describe('stored evidence after selecting a search property', () => {
         expect(orphaned[table], `${engine} ${table}`).toEqual(expected)
       }
 
-      // A project put on this domain outside the API still has an archive when it collects the
-      // site's days again. No day may count twice, and tables it did not collect keep their archive.
+      // A project put on this domain outside the API still has an archive when it collects the site's days
+      // again. No day may count twice, the older copy is kept, and tables it did not collect keep their archive.
       const move = (canonicalDomain: string) => db.update(projects).set({ canonicalDomain }).where(eq(projects.id, 'sibling')).run()
+      const older = stored('sibling')[tables[0]!]!.length
       await disconnect()
       move('away.test')
       await connect(oldSite)
@@ -248,6 +249,8 @@ describe('stored evidence after selecting a search property', () => {
       await disconnect()
       await connect(oldSite)
       expect(stored('sibling'), engine).toEqual({ ...sibling, [tables[0]!]: again[tables[0]!] })
+      expect(sqlite.prepare("SELECT property_id AS site, table_name AS name, json_array_length(rows) AS rows FROM archived_connection_history WHERE project_id = 'sibling' AND connection = ?")
+        .all(engine === 'google' ? 'gsc' : 'bing')).toEqual([{ site: '', name: tables[0], rows: older }])
       await disconnect()
     }
     expect(sqlite.pragma('foreign_key_check')).toEqual([])
@@ -279,17 +282,20 @@ describe('stored evidence after selecting a search property', () => {
       expect(stored()).toEqual(everyone)
     }
 
-    // No connection says which site this project's rows came from. They stay with it...
+    // No connection says which site this project's rows came from. They stay while it has no site to mix them with...
     const unrelated = async (canonicalDomain: string) => expect((await send('PATCH', '/projects/unrelated', { canonicalDomain })).statusCode).toBe(200)
     await unrelated('away.test')
     expect(stored()).toEqual(everyone)
-    await unrelated(domain)
-    expect(stored()).toEqual(everyone)
-    // ...unless the site it moves to has its own history to bring back.
-    await unrelated('away.test')
-    db.insert(gscDailyTotals).values({ id: 'unknown', projectId: 'unrelated', date, clicks: 1, impressions: 1, position: '1', createdAt: now }).run()
-    await unrelated(domain)
-    expect(db.select({ id: gscDailyTotals.id }).from(gscDailyTotals).where(eq(gscDailyTotals.projectId, 'unrelated')).all()).toEqual([{ id: 'unrelated' }])
+    // ...and are then kept apart, whatever that site is later left for. A later batch joins them.
+    for (const id of ['first', 'second']) {
+      db.insert(gscDailyTotals).values({ id, projectId: 'unrelated', date: id, clicks: 1, impressions: 1, position: '1', createdAt: now }).run()
+      await unrelated(domain)
+      expect(stored()).toEqual(everyone.map(() => ['owner', 'sibling']))
+      await unrelated('away.test')
+      expect(stored()).toEqual(everyone.map(() => ['owner', 'sibling']))
+    }
+    expect(db.$client.prepare(`SELECT property_id AS site, group_concat(json_extract(row.value, '$[0]')) AS ids FROM archived_connection_history, json_each(rows) AS row
+      WHERE project_id = 'unrelated' AND table_name = 'gsc_daily_totals' GROUP BY property_id`).all()).toEqual([{ site: '', ids: 'unrelated,first,second' }])
   })
 
   it('keeps a platform profile out of the shared website selection and consent flow', async () => {
