@@ -1,8 +1,8 @@
 import { and, desc, eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses, RunKinds, RunStatuses, SchedulableRunKinds, formatIsoDateInTimeZone, truncateUtf16, type RunKind, shellQuote } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, RunKinds, RunStatuses, SchedulableRunKinds, formatIsoDateInTimeZone, truncateUtf16, type RefreshKind, type RunKind, shellQuote } from '@canonry/canonry-contracts'
 import { gaDailyTotals, gscDailyTotals, gscDataWatermarks, runs } from '@canonry/canonry-db'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
-import { refreshFix, refreshSchedules, unlessRefreshOff } from './stored-schedules.js'
+import { missingSchedule, unlessRefreshOff } from './stored-schedules.js'
 import { readSyncRunState } from './sync-run-state.js'
 
 /**
@@ -81,7 +81,7 @@ interface FreshnessSpec {
   agingDays: number
   staleDays: number
   timeZone?: string
-  syncKind: RunKind
+  syncKind: RunKind & RefreshKind
   syncCommand: (projectName: string) => string
   quietExplanation: string
   brokenExplanation: string
@@ -111,15 +111,14 @@ function grade(ctx: DoctorContext, spec: FreshnessSpec, newestDate: string | und
   const sync = spec.syncCommand(projectName)
   const syncAge = lastSyncAgeDays(ctx, spec.syncKind)
   const syncIdle = syncAge === null || syncAge >= SYNC_IDLE_DAYS
-  // A combined refresh would also run a job somebody turned off, so while one is, the fix is this job's own schedule.
-  const schedule = refreshFix(refreshSchedules(ctx, ctx.project!.id).anyOff, false) === 'combined' ? SchedulableRunKinds['data-refresh'] : spec.syncKind
+  const schedule = missingSchedule(ctx, ctx.project!, spec.syncKind)
 
   if (!newestDate) {
     return {
       status: CheckStatuses.warn,
       code: code('never-synced'),
       summary: `${spec.label} is connected but no daily data has been stored yet.`,
-      remediation: `Run \`${sync}\`, or set a ${schedule} schedule so it keeps itself current.`,
+      remediation: `Run \`${sync}\`${schedule ? `, or set a ${schedule} schedule so it keeps itself current` : ''}.`,
       details: { lastSyncAgeDays: syncAge },
     }
   }
@@ -175,7 +174,7 @@ function grade(ctx: DoctorContext, spec: FreshnessSpec, newestDate: string | und
       // longer than any schedule would leave them.
       ...(age >= spec.staleDays && (syncAge === null || syncAge >= NOT_SYNCING_URGENT_DAYS) ? { urgent: true } : {}),
       summary: `No ${spec.label} sync has completed in ${syncAge === null ? 'any recorded run' : `${syncAge} days`}, and stored data ends ${newestDate}.`,
-      remediation: `Run \`${sync}\`, or set a ${schedule} schedule: \`canonry schedule set ${shellQuote(projectName)} --kind ${schedule} --preset daily\`.`,
+      remediation: `Run \`${sync}\`${schedule ? `, or set a ${schedule} schedule: \`canonry schedule set ${shellQuote(projectName)} --kind ${schedule} --preset daily\`` : ''}.`,
       details,
     }
   }

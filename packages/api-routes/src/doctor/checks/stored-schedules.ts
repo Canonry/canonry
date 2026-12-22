@@ -70,10 +70,19 @@ export function refreshSchedules(ctx: DoctorContext, projectId: string) {
     .from(allSchedules).where(eq(allSchedules.projectId, projectId)).all()
     .map(row => [row.kind, { ...row, recurrence: parseJsonColumn<unknown>(row.recurrence, row.recurrence), on: isScheduleEnabled(row) }]))
   const combined = stored.get(SchedulableRunKinds['data-refresh'])
-  const combinedRuns = combined !== undefined && combined.on && everRuns(combined)
+  const combinedOn = combined !== undefined && combined.on
+  const combinedRuns = combinedOn && everRuns(combined)
+  const relies = (takesBack: boolean, kind: RefreshKind) => reliesOnCombinedRefresh(takesBack, stored.has(kind), stored.get(kind)?.on === true)
   return {
     stored,
-    relies: (kind: RefreshKind) => reliesOnCombinedRefresh(combinedRuns, stored.has(kind), stored.get(kind)?.on === true),
+    /** Whether the job needs a combined refresh that runs. A paused job does not need a broken one, because repairing that would restart the job. */
+    relies: (kind: RefreshKind) => relies(combinedRuns, kind),
+    /**
+     * The schedule somebody turned off if the job's data stopped on purpose.
+     * Pausing a job's own schedule hands the job back to a combined refresh
+     * that is on. If that one cannot run, the data stopped by a fault.
+     */
+    feeding: (kind: RefreshKind): SchedulableRunKind => (relies(combinedOn, kind) ? SchedulableRunKinds['data-refresh'] : kind),
     /** Whether any refresh job is turned off, connected or not. A combined refresh would run it again. */
     anyOff: refreshKinds.some(kind => stored.get(kind)?.on === false),
   }
@@ -242,6 +251,17 @@ export function refreshFix(anyOff: boolean, combinedOn: boolean): 'combined' | '
   return combinedOn ? 'own-and-remove' : 'own'
 }
 
+/**
+ * The schedule to suggest for a job that has none, by `refreshFix`. Null while
+ * one is stored: setting it again would replace its timing or leave it paused,
+ * and the schedule checks say what is wrong with it.
+ */
+export function missingSchedule(ctx: DoctorContext, project: ProjectInfo, kind: RefreshKind): SchedulableRunKind | null {
+  const { stored, anyOff } = refreshSchedules(ctx, project.id)
+  if (stored.has(kind) || stored.has(SchedulableRunKinds['data-refresh'])) return null
+  return refreshFix(anyOff, false) === 'combined' ? SchedulableRunKinds['data-refresh'] : kind
+}
+
 /** How to refresh these jobs again while the combined refresh they rely on is turned off. `data` names what they keep current. */
 export function refreshAgain(project: ProjectInfo, combined: StoredTiming, anyOff: boolean, jobs: { data: string; kinds: readonly RefreshKind[] }): string {
   return refreshFix(anyOff, false) === 'combined'
@@ -286,11 +306,11 @@ export function savedTrafficSource(ctx: DoctorContext, projectId: string): strin
  * own schedule is on leaves it, whether or not the scheduler can run that
  * schedule (`refresh-queue.ts`), and `schedules.cron.runnable` reports one it
  * cannot. One whose own schedule is off is back in a combined refresh that
- * runs. While none runs, somebody turned that job off, so nothing asks about it.
+ * `takesBack` such jobs. While none does, somebody turned that job off.
  */
-function reliesOnCombinedRefresh(combinedRuns: boolean, ownStored: boolean, ownOn: boolean): boolean {
+function reliesOnCombinedRefresh(takesBack: boolean, ownStored: boolean, ownOn: boolean): boolean {
   if (!ownStored) return true
-  return combinedRuns && !ownOn
+  return takesBack && !ownOn
 }
 
 /**
@@ -334,8 +354,8 @@ export function unlessRefreshOff(
   return (ctx) => {
     const output = grade(ctx)
     if (!ctx.project || !standsAside(output.status, hasOwnCause(output.code))) return output
-    const { stored, relies, anyOff } = refreshSchedules(ctx, ctx.project.id)
-    const kind = relies(job.kind) ? SchedulableRunKinds['data-refresh'] : job.kind
+    const { stored, feeding, anyOff } = refreshSchedules(ctx, ctx.project.id)
+    const kind = feeding(job.kind)
     const schedule = stored.get(kind)?.on === false ? readableSchedule(ctx, ctx.project.id, kind) : undefined
     if (!schedule) return output
     return setAside(job.code, output, {

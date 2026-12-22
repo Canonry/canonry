@@ -701,15 +701,20 @@ it('sets old integration data aside while the schedule that refreshes it is turn
   // Each job leaves the combined refresh for its own schedule while that is on. Turned off, it has none to go back to while that one is off too.
   for (const [index, id] of ids.entries()) {
     await putSchedule({ kind: data[id].job, preset: 'daily' })
-    await expectPass([id], ids.slice(0, index))
+    // Set again, a stored schedule would lose its timing or stay paused, so the fix never offers that.
+    expect((await expectPass([id], ids.slice(0, index)))[id]!.remediation).not.toContain('schedule set')
     await putSchedule({ kind: data[id].job, preset: 'daily', enabled: false })
   }
   await expectPass([], ids)
-  // A combined refresh takes them back only while it runs.
+  // A combined refresh that is on takes them back. One that cannot run is a fault, not somebody's choice, so the old data is reported.
   await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: true })
   await expectPass(ids)
   db.update(schedules).set({ timezone: 'Mars/Olympus_Mons' }).where(eq(schedules.kind, 'data-refresh')).run()
-  await expectPass([], ids)
+  const broken = await expectPass(ids)
+  expect(broken['ga.data.recent-data']).toMatchObject({ status: 'warn', urgent: true, remediation: 'Run `canonry ga sync example`.' })
+  db.$client.exec(`UPDATE schedules SET recurrence = '{' WHERE kind = 'data-refresh'`)
+  await expectPass(ids)
+  db.$client.exec(`UPDATE schedules SET recurrence = NULL WHERE kind = 'data-refresh'`)
   // With no combined refresh to go back to, turning off its own schedule turned each job off. Nobody turned off one with no schedule at all.
   for (const kind of ['data-refresh', 'gsc-sync']) {
     expect((await app.inject({ method: 'DELETE', url: `/api/v1/projects/example/schedule?kind=${kind}` })).statusCode).toBe(204)

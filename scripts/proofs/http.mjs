@@ -227,11 +227,11 @@ export const httpRules = [
     '(outcome === "cannot-run") === (!runs && enabled && limitDays !== null && ageDays > limitDays)',
     '(outcome === "unscheduled") === (!runs && !enabled && limitDays !== null && ageDays > limitDays)',
   ]),
-  route('doctor/checks/stored-schedules.ts', 'reliesOnCombinedRefresh(combinedRuns, ownStored, ownOn)', [
-    // A job with no schedule of its own has nothing else. One somebody turned off counts only while a combined refresh runs it.
+  route('doctor/checks/stored-schedules.ts', 'reliesOnCombinedRefresh(takesBack, ownStored, ownOn)', [
+    // A job with no schedule of its own has nothing else. One somebody turned off counts only while a combined refresh takes it back.
     '!ownStored ==> outcome',
     'ownStored && ownOn ==> !outcome',
-    'ownStored && !ownOn ==> outcome === combinedRuns',
+    'ownStored && !ownOn ==> outcome === takesBack',
   ]),
   route('doctor/checks/stored-schedules.ts', 'refreshFix(anyOff, combinedOn)', [
     // A combined refresh restarts every job that is off, so it is offered only while none is. A broken one never stays on beside the jobs' own schedules.
