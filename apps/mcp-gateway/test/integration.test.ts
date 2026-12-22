@@ -156,6 +156,7 @@ describe('gateway with two real isolated Canonry engines', () => {
   let config: GatewayConfig
   let directory: string
   let issuer: string
+  let reserved: Server | undefined
   const clientId = 'integration-client'
   const otherClientId = 'independent-integration-client'
   const callback = 'http://127.0.0.1:55999/client/callback'
@@ -304,6 +305,7 @@ describe('gateway with two real isolated Canonry engines', () => {
     await seedAdvanced(beta, 'beta-advanced')
     // Alpha is already on the first port tried, so every run checks that a taken port is given up for another.
     const { held, port } = await holdPort(Number(new URL(alpha.origin).port))
+    reserved = held
     issuer = `http://127.0.0.1:${port}`
     const tenants = []
     for (const [id, instance] of [['alpha', alpha], ['beta', beta]] as const) {
@@ -320,6 +322,7 @@ describe('gateway with two real isolated Canonry engines', () => {
   }, 120_000)
   afterAll(async () => {
     if (gateway) await gateway.close()
+    reserved?.close() // Still open only if setup failed before the gateway took it over.
     await beta?.close()
     await alpha?.close()
     if (directory) rmSync(directory, { recursive: true, force: true })
