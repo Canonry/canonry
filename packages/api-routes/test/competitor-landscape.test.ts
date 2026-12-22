@@ -638,10 +638,20 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect((await read('&runId=run_older')).runIds).toEqual(['run_older'])
     // A check of several locations is one run each, so a read can name them all.
     expect(await read('&runId=run_older,%20run_normal,run_older')).toMatchObject({ runCount: 2, runIds: ['run_normal', 'run_older'], evidence: { answeredResults: 2 } })
-    // One of them gone would read as a smaller check, so the read names it instead.
-    const gone = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&runId=run_older,run_gone' })
-    expect(gone.statusCode, gone.body).toBe(404)
-    expect(gone.json().error).toMatchObject({ code: 'NOT_FOUND', message: expect.stringContaining('run_gone') })
+    // One of them gone would read as a smaller check, so the read names it instead. So does another project's run, or an audit.
+    db.insert(projects).values({
+      id: 'project_other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example',
+      country: 'US', language: 'en', providers: ['openai'], locations: [], createdAt: NOW, updatedAt: NOW,
+    }).run()
+    db.insert(runs).values([
+      { id: 'run_elsewhere', projectId: 'project_other', kind: 'answer-visibility' as const, status: 'completed' as const, createdAt: NOW },
+      { id: 'run_audit', projectId: 'project_northwind', kind: 'site-audit' as const, status: 'completed' as const, createdAt: NOW },
+    ]).run()
+    for (const id of ['run_gone', 'run_elsewhere', 'run_audit']) {
+      const gone = await app.inject({ method: 'GET', url: `/api/v1/projects/northwind/analytics/competitors?window=all&runId=run_older,${id}` })
+      expect(gone.statusCode, gone.body).toBe(404)
+      expect(gone.json().error).toMatchObject({ code: 'NOT_FOUND', message: expect.stringContaining(id) })
+    }
     const nobody = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&runId=,' })
     expect(nobody.statusCode, nobody.body).toBe(400)
     expect(nobody.json().error).toMatchObject({ code: 'VALIDATION_ERROR' })
@@ -947,6 +957,10 @@ describe('GET /projects/:name/analytics/competitors', () => {
       citationCount: 1,
     })])
     expect(group.otherSources.some((row: { domain: string }) => row.domain === 'legacy-rival.example')).toBe(false)
+    // Only the older plan has it, and its answers were searched for it. The one that named it named the project too.
+    const legacy = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&groupKey=regional&namedInstead=legacy-rival.example' })
+    expect(legacy.statusCode, legacy.body).toBe(200)
+    expect(legacy.json().namedInstead).toEqual({ domain: 'legacy-rival.example', queries: [] })
 
     // A removed tracked-query row leaves its historic snapshot query_id NULL,
     // but the frozen execution still identifies its assigned class. The market reading
@@ -1375,7 +1389,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
     const south = [{ query: 'south homes', providers: ['openai'] }]
     for (const [scope, domain, mentionCount, queries] of [
       ['scope=all-markets', 'parentco.com', 2, south], ['groupKey=southern', 'parentco.com', 1, south], ['groupKey=regional', 'parentco.com', 1, []],
-      ['scope=all-markets', 'regionalonly.example', 1, south], ['groupKey=southern', 'regionalonly.example', 0, []],
+      ['scope=all-markets', 'regionalonly.example', 1, south],
     ] as const) {
       const opened = await app.inject({ method: 'GET', url: `/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand&${scope}&namedInstead=${domain}` })
       expect(opened.statusCode, opened.body).toBe(200)
@@ -1383,6 +1397,9 @@ describe('GET /projects/:name/analytics/competitors', () => {
       expect(body.namedInstead, `${scope} ${domain}`).toEqual({ domain, queries })
       expect([...body.pinned, ...body.observed, ...body.otherSources].find(row => row.domain === domain)?.mentionCount).toBe(mentionCount)
     }
+    // Southern only sees it cited. Its name was never looked for there, so no list can say it was not named.
+    const unread = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand&groupKey=southern&namedInstead=regionalonly.example' })
+    expect([unread.statusCode, unread.json().error?.code]).toEqual([404, 'NOT_FOUND'])
     db.update(querySnapshots).set({ answerText: 'Northwind and AlphaCo. Regionalonly.' }).where(eq(querySnapshots.id, 'south_alias')).run()
 
     const regionalSuggestions = await app.inject({
@@ -2039,7 +2056,13 @@ describe('share of voice comparison policy', () => {
     expect(measured).toMatchObject({ project: { citationCount: 1 }, evidence: base, trend: { points: [base] } })
     expect(measured.namedInstead).toBeUndefined()
     expect((await read('&namedInstead=https://www.Rival.example/')).namedInstead).toEqual({ domain: 'rival.example', queries: [{ query: 'best homes', providers: ['local', 'openai'] }] })
-    expect((await read('&namedInstead=stranger.example')).namedInstead).toEqual({ domain: 'stranger.example', queries: [] })
+    // Nobody tracks these two, or gave a name for a domain. An empty list would say no answer named them.
+    for (const unknown of ['stranger.example', 'Rival']) {
+      const refused = await app.inject({ method: 'GET', url: `/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand&namedInstead=${unknown}` })
+      expect([refused.statusCode, refused.json().error?.code], unknown).toEqual([404, 'NOT_FOUND'])
+    }
+    // The saved answers are searched for a competitor found in sources too, so its empty list is a true one.
+    expect((await read('&namedInstead=elmpark.example')).namedInstead).toEqual({ domain: 'elmpark.example', queries: [] })
     expect(measured.modelComparison.groups.map((group: { provider: string; evidence: object; project: { citationCount: number } }) => [group.provider, group.evidence, group.project.citationCount])).toEqual([
       ['local', expect.objectContaining({ answeredResults: 1, sourceResults: 0, citationMeasuredResults: 0 }), 0],
       ['openai', expect.objectContaining({ answeredResults: 2, sourceResults: 1, citationMeasuredResults: 2 }), 1],

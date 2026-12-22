@@ -53,6 +53,7 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   buildCompetitorLandscapeHistory,
+  storedDirectCompetitorDomains,
   type CompetitorLandscapeIdentity,
   type CompetitorLandscapeSurfaceClass,
   type ObservedShareFrame,
@@ -681,6 +682,13 @@ function landscapeContext(
     /** Every query with an answer that named this competitor and not the project, by the same matches as the counts. */
     const namedInstead = (competitor: string): NonNullable<CompetitorLandscapeResponse['namedInstead']> => {
       const domain = normalizedDomain(competitor) ?? competitor
+      // These are the names it looks for. An empty list for any other would say no answer named it.
+      const competitorDomains = [
+        ...pinned.map(pin => pin.domain),
+        ...storedDirectCompetitorDomains(classifications),
+        ...[...(advanced?.runScopes.values() ?? [])].flatMap(scope => scope.competitors.map(pin => pin.domain)),
+      ]
+      if (!competitorDomains.some(known => normalizedDomain(known) === domain)) throw notFound('Competitor', domain)
       const inputs = buildMentionShareInputs({ project, competitors: [], snapshots, queryTextById })
       const history = buildCompetitorLandscapeHistory({
         project: projectIdentity,

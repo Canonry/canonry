@@ -620,7 +620,7 @@ const competitorLandscapeLocationParameter: OpenApiParameter = {
 const competitorLandscapeNamedInsteadParameter: OpenApiParameter = {
   name: 'namedInstead',
   in: 'query',
-  description: 'A competitor\'s domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count.',
+  description: 'A competitor\'s domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count. A domain that is no competitor in the scope read is a 404, because the answers were not searched for it.',
   schema: stringSchema,
 }
 
@@ -2999,7 +2999,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Stored competitor landscape returned.', 'CompetitorLandscapeResponse'),
       400: errorResponse('The landscape filters or Advanced Measurement group are invalid.'),
-      404: errorResponse('Project or run not found.'),
+      404: errorResponse('Project, run or named competitor not found.'),
     },
   },
   {

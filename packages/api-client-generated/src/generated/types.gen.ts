@@ -33952,7 +33952,7 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsData = {
          */
         runId?: string;
         /**
-         * A competitor's domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count.
+         * A competitor's domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count. A domain that is no competitor in the scope read is a 404, because the answers were not searched for it.
          */
         namedInstead?: string;
     };
@@ -33965,7 +33965,7 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Project or run not found.
+     * Project, run or named competitor not found.
      */
     404: ErrorEnvelope;
 };
