@@ -283,7 +283,7 @@ it('warns about each connected integration only the combined refresh keeps curre
   expect(await refresh()).toMatchObject({
     status: 'skipped',
     code: 'data-refresh.schedule.own-schedules',
-    summary: 'Search Console, GA4 and Bing run on their own schedules, so no data-refresh schedule is needed.',
+    summary: 'Search Console, GA4 and Bing run on their own schedules, so they need no data-refresh schedule.',
   })
 
   // Pausing its own schedule returns a job to the combined refresh.

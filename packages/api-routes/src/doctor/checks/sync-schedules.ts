@@ -309,7 +309,11 @@ const trafficSyncScheduleCheck: CheckDefinition = {
   },
 }
 
-/** The connections that create no schedule, with the jobs the combined data refresh runs for each. */
+/**
+ * The connections this check covers, with the jobs the combined data refresh
+ * runs for each. It also refreshes Business Profile, the ad accounts, Tag
+ * Manager and web analytics; nothing here reports those without a schedule.
+ */
 const REFRESHED_INTEGRATIONS = [
   { key: 'gsc', label: 'Search Console', jobs: [SchedulableRunKinds['gsc-sync']], connection: gscConnection },
   { key: 'ga4', label: 'GA4', jobs: [SchedulableRunKinds['ga-sync']], connection: gaConnection },
@@ -356,7 +360,7 @@ const dataRefreshScheduleCheck: CheckDefinition = {
     if (connected.length === 0) {
       return integrations.every(integration => integration.state === 'store-unavailable')
         ? { status: CheckStatuses.skipped, code: 'data-refresh.schedule.store-unavailable', summary: 'No Search Console, GA4 or Bing connection store is configured for this deployment.' }
-        : { status: CheckStatuses.skipped, code: 'data-refresh.schedule.not-connected', summary: 'Search Console, GA4 and Bing are not connected, so no data-refresh schedule is needed.' }
+        : { status: CheckStatuses.skipped, code: 'data-refresh.schedule.not-connected', summary: 'Search Console, GA4 and Bing are not connected, so there is no refresh for this check to grade.' }
     }
     const refreshed = connected.filter(usesCombinedRefresh)
     if (refreshed.length === 0) {
@@ -364,7 +368,7 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       return {
         status: CheckStatuses.skipped,
         code: 'data-refresh.schedule.own-schedules',
-        summary: `${names} ${connected.length === 1 ? 'runs on its own schedule' : 'run on their own schedules'}, so no data-refresh schedule is needed.`,
+        summary: `${names} ${connected.length === 1 ? 'runs on its own schedule, so it needs' : 'run on their own schedules, so they need'} no data-refresh schedule.`,
       }
     }
 
