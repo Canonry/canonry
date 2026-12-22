@@ -1859,7 +1859,7 @@ function Ga4ConnectForm({ projectName, onConnected }: { projectName: string; onC
     <Card className="surface-card p-6">
       <h3 className="text-heading-16 text-primary mb-1">Connect Google Analytics 4</h3>
       <p className="text-copy-14 text-secondary mb-5">
-        Connect a GA4 property to see traffic data for this project. You'll need a service account key file from Google Cloud Console. Disconnecting keeps a property's saved history. It returns when you connect that property again.
+        Connect a GA4 property to see traffic data for this project. You'll need a service account key file from Google Cloud Console.
       </p>
 
       {error && (
