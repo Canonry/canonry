@@ -98,6 +98,12 @@ test('the backlinks card names each release by its crawl window', async () => {
   const sitesTable = screen.getByRole('table', { name: 'Sites linking to you per release' })
   expect(within(sitesTable).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['May-Jul 2026', 'Aug-Oct 2026'])
   expect(within(sitesTable).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['19', '17'])
+
+  // The ring's hover names the release too. A 0 is a site near the bottom as well as one the release leaves out.
+  expect(screen.getByTitle('Domain authority 54 of 100 in Common Crawl (Aug to Oct)')).toBeTruthy()
+  cleanup()
+  renderBacklinks(() => linkingSites(), undefined, { domainAuthority: 0 })
+  expect(await screen.findByTitle('Domain authority 0 of 100 in Common Crawl (Aug to Oct)')).toBeTruthy()
 })
 
 test('a release lists whole domains, so a subdomain has its domain\'s score and a site on a shared platform has nothing measured', async () => {

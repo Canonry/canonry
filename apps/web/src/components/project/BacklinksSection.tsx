@@ -963,9 +963,8 @@ function DomainAuthorityValue({ score, release }: { score: number | null; releas
   if (score === null) return <NotMeasured />
 
   const clamped = Math.max(0, Math.min(100, Math.round(score)))
-  const tip = clamped === 0
-    ? `Not ranked in Common Crawl (${formatReleaseName(release)})`
-    : `Domain authority ${clamped} of 100 in Common Crawl (${formatReleaseName(release)})`
+  // A site near the bottom of the ranking rounds to 0 too, so a 0 never reads as "not ranked".
+  const tip = `Domain authority ${clamped} of 100 in Common Crawl (${formatReleaseName(release)})`
 
   return (
     <span className="v mt-1.5 flex items-center">
