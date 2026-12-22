@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from 'drizzle-orm'
+import { and, desc, eq, ne, sql } from 'drizzle-orm'
 import {
   CheckCategories,
   CheckScopes,
@@ -6,15 +6,16 @@ import {
   SchedulableRunKinds,
   TrafficSourceStatuses,
   TrafficSourceTypes,
-  calendarRecurrenceSchema,
   isScheduleEnabled,
+  refreshKinds,
   shellQuote,
+  type CalendarRecurrence,
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
-import { allSchedules, trafficSources } from '@canonry/canonry-db'
-import { TRAFFIC_SYNC_CRON, isValidTimezone, nextRunFromSchedule, schedulerRunsCron, validateCron } from '../../schedule-utils.js'
+import { allSchedules, parseJsonColumn, trafficSources } from '@canonry/canonry-db'
+import { TRAFFIC_SYNC_CRON, calendarRecurrence, isValidTimezone, schedulerRefusal, validateCron } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
-import { bingConnection, gaConnection, gscConnection } from './integration-sync.js'
+import { adsConnection, bingConnection, gaConnection, gbpConnection, gscConnection, selectedGoogleMarketingConnection, webAnalyticsConnection } from './integration-sync.js'
 import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../types.js'
 
 /**
@@ -22,8 +23,8 @@ import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '.
  *
  * Connecting a source syncs it once. Only a schedule syncs it after that, and
  * the Cloud Run and WordPress connects create none (Vercel and Cloudflare
- * Queue connects do). Search Console, GA4 and Bing connects create none
- * either. A project left with only its `doctor` schedule froze every source
+ * Queue connects do). Nor does the connect of any source the data refresh
+ * covers. A project left with only its `doctor` schedule froze every source
  * after the first sync. The freshness checks spoke only once the data had aged
  * (traffic sync lag at 3 hours, GA4 and Search Console data at 3 and 5 days).
  * The GA4 and Search Console ones then suggest a data-refresh schedule beside
@@ -35,6 +36,8 @@ import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '.
  */
 
 type ScheduleRow = typeof allSchedules.$inferSelect
+/** A stored schedule's timing. Its calendar is untyped, because a row can hold one this version cannot read. */
+export type StoredTiming = Pick<ScheduleRow, 'kind' | 'cronExpr' | 'preset' | 'timezone'> & { recurrence: unknown }
 type SourceRow = typeof trafficSources.$inferSelect
 
 function projectSchedule(ctx: DoctorContext, projectId: string, kind: SchedulableRunKind): ScheduleRow | undefined {
@@ -52,15 +55,9 @@ function scheduleState(stored: boolean, syncsThis: boolean, enabled: boolean, ru
   return runs ? 'ok' : 'invalid'
 }
 
-/**
- * Whether the scheduler ever fires this schedule (packages/canonry/src/scheduler.ts):
- * a calendar recurrence the strict schema parses, with a next date (it registers
- * a calendar with none, but never fires it), or a cron `schedulerRunsCron`
- * accepts. `schedule-cron-scheduler-parity.test.ts` holds the two reads together.
- */
-function everRuns(schedule: ScheduleRow): boolean {
-  if (schedule.recurrence) return calendarRecurrence(schedule) !== null && nextRunFromSchedule(schedule) !== null
-  return schedulerRunsCron(schedule.cronExpr, schedule.timezone)
+/** Whether the scheduler ever fires this schedule. */
+function everRuns(schedule: StoredTiming): boolean {
+  return schedulerRefusal(schedule) === null
 }
 
 function scheduleDetails(schedule: ScheduleRow | undefined) {
@@ -116,7 +113,7 @@ function stopsAt(source: SourceRow): string {
  * route would save it again. node-cron runs some crons `validateCron` refuses
  * (`0 0 * * MON`), which a row an older version saved can hold.
  */
-function keptCron(schedule: ScheduleRow): string | null {
+export function keptCron(schedule: StoredTiming): string | null {
   const cron = schedule.cronExpr.trim().split(/\s+/).join(' ')
   return validateCron(cron) ? shellQuote(cron) : null
 }
@@ -127,23 +124,20 @@ function keptCron(schedule: ScheduleRow): string | null {
  * and, for a cron, `validateCron` reads it. A row an older version saved can
  * fail either: `5/15 * * * *` or `0 0 * * MON`.
  */
-function enableResavesTiming(schedule: ScheduleRow): boolean {
+function enableResavesTiming(schedule: StoredTiming): boolean {
   if (!everRuns(schedule)) return false
-  return schedule.recurrence !== null || schedule.preset !== null || keptCron(schedule) !== null
+  return Boolean(schedule.recurrence) || schedule.preset !== null || keptCron(schedule) !== null
 }
 
-/** A calendar schedule's recurrence, or null for a cron schedule or a corrupt row. */
-function calendarRecurrence(schedule: ScheduleRow) {
-  return calendarRecurrenceSchema.safeParse(schedule.recurrence).data ?? null
+/** How a calendar reads in a summary. */
+export function calendarLabel({ everyDays, time }: CalendarRecurrence): string {
+  return `every ${everyDays === 1 ? 'day' : `${everyDays} days`} at ${time}`
 }
 
 /** How a schedule's timing reads in a summary: its cron or its calendar recurrence, then its time zone. */
-function timingLabel(schedule: ScheduleRow): string {
-  const recurrence = calendarRecurrence(schedule)
-  const when = recurrence
-    ? `every ${recurrence.everyDays === 1 ? 'day' : `${recurrence.everyDays} days`} at ${recurrence.time}`
-    : schedule.cronExpr
-  return `${when}, ${schedule.timezone}`
+function timingLabel(schedule: StoredTiming): string {
+  const recurrence = calendarRecurrence(schedule.recurrence)
+  return `${recurrence ? calendarLabel(recurrence) : schedule.cronExpr}, ${schedule.timezone}`
 }
 
 /**
@@ -151,7 +145,7 @@ function timingLabel(schedule: ScheduleRow): string {
  * route refuses. The CLI resends the stored zone of any setting a command
  * leaves out, so without it the fix is refused as an invalid timezone.
  */
-function unknownZoneFlag(schedule: ScheduleRow | undefined): string {
+export function unknownZoneFlag(schedule: StoredTiming | undefined): string {
   return schedule && !isValidTimezone(schedule.timezone) ? ' --timezone=UTC' : ''
 }
 
@@ -167,7 +161,7 @@ function trafficSyncCommand(projectName: string, source: SourceRow, schedule?: S
   if (schedule && everRuns(schedule)) {
     const zone = schedule.timezone === 'UTC' ? null : shellQuote(schedule.timezone)
     // The recurrence schema admits only digits, dashes and a colon in these values.
-    const recurrence = calendarRecurrence(schedule)
+    const recurrence = calendarRecurrence(schedule.recurrence)
     if (recurrence) {
       return zone
         ? `canonry schedule set ${project} --kind traffic-sync --source ${id} --every-days ${recurrence.everyDays} --start-date ${recurrence.startDate} --at ${recurrence.time} --timezone=${zone}`
@@ -220,6 +214,23 @@ function turnedOff(code: string, summary: string, remediation: string, details: 
 }
 
 const NOT_RESAVED = 'because its stored one cannot be saved again'
+
+/**
+ * How to turn refresh schedules back on. `schedule enable` resends the stored
+ * timing, so a row whose timing the route refuses is set first, and
+ * `schedule set` keeps a paused refresh schedule paused.
+ */
+function turnBackOn(projectName: string, rows: readonly StoredTiming[]): string {
+  const project = shellQuote(projectName)
+  const them = rows.length === 1 ? 'it' : 'them'
+  const enable = quoted(rows.map(row => `canonry schedule enable ${project} --kind ${row.kind}`))
+  const retimed = rows.filter(row => !enableResavesTiming(row))
+  if (retimed.length === 0) return `To turn ${them} back on: ${enable}.`
+  const set = quoted(retimed.map(row => `canonry schedule set ${project} --kind ${row.kind} --preset daily${unknownZoneFlag(row)}`))
+  const which = rows.length === 1 ? 'it' : listed(retimed.map(row => row.kind))
+  const timing = retimed.length === 1 ? `a new timing, ${NOT_RESAVED}` : 'new timings, because their stored ones cannot be saved again'
+  return `To turn ${them} back on, first give ${which} ${timing}: ${set}. Then: ${enable}.`
+}
 
 /**
  * The project's traffic sources, newest first, with the ones that record its
@@ -320,10 +331,10 @@ const trafficSyncScheduleCheck: CheckDefinition = {
 }
 
 /**
- * The connections this check covers, with the jobs the combined data refresh
- * runs for each and the data each job keeps current. It also refreshes
- * Business Profile, the ad accounts, Tag Manager and web analytics; nothing
- * here reports those without a schedule.
+ * Every connection the combined data refresh covers, with the jobs it runs for
+ * each and the data each job keeps current. A source counts as connected once
+ * a sync has something to read: a selected Business Profile location, Google
+ * Ads customer or Tag Manager container.
  */
 const REFRESHED_INTEGRATIONS = [
   { key: 'gsc', label: 'Search Console', jobs: [{ kind: SchedulableRunKinds['gsc-sync'], data: 'Search Console' }], connection: gscConnection },
@@ -337,39 +348,60 @@ const REFRESHED_INTEGRATIONS = [
     ],
     connection: bingConnection,
   },
+  { key: 'gbp', label: 'Business Profile', jobs: [{ kind: SchedulableRunKinds['gbp-sync'], data: 'Business Profile' }], connection: gbpConnection },
+  { key: 'ads', label: 'OpenAI ads', jobs: [{ kind: SchedulableRunKinds['ads-sync'], data: 'OpenAI ads' }], connection: adsConnection },
+  { key: 'google-ads', label: 'Google Ads', jobs: [{ kind: SchedulableRunKinds['google-ads-sync'], data: 'Google Ads' }], connection: selectedGoogleMarketingConnection('googleAds') },
+  { key: 'gtm', label: 'Tag Manager', jobs: [{ kind: SchedulableRunKinds['gtm-sync'], data: 'Tag Manager' }], connection: selectedGoogleMarketingConnection('gtm') },
+  { key: 'web-analytics', label: 'web analytics', jobs: [{ kind: SchedulableRunKinds['web-analytics-sync'], data: 'web analytics' }], connection: webAnalyticsConnection },
 ] as const
 
 /**
- * Each integration by the connection rules the sync failure checks use
- * (`integration-sync.ts`), with the jobs only the data-refresh schedule runs.
- * A job whose own schedule is on leaves the combined refresh, whether or not
- * the scheduler can run that schedule (`refresh-queue.ts`), and
- * `schedules.cron.runnable` reports a cron it cannot. One whose own schedule
- * is off goes back to the combined refresh. With none stored to go back to,
- * somebody turned that job off, so it is not asked about.
+ * Whether only the combined refresh keeps a job's data current. A job whose
+ * own schedule is on leaves it, whether or not the scheduler can run that
+ * schedule (`refresh-queue.ts`), and `schedules.cron.runnable` reports one it
+ * cannot. One whose own schedule is off goes back to the combined refresh.
+ * With none stored to go back to, somebody turned that job off, so it is not
+ * asked about.
  */
-function refreshedIntegrations(ctx: DoctorContext, project: ProjectInfo) {
-  // Only these columns: a corrupt recurrence on any other row would throw here.
-  const on = new Map<string, boolean>(ctx.db
-    .select({ kind: allSchedules.kind, enabled: allSchedules.enabled, integrationEnabled: allSchedules.integrationEnabled })
-    .from(allSchedules).where(eq(allSchedules.projectId, project.id)).all()
-    .map(row => [row.kind, isScheduleEnabled(row)]))
-  const hasCombined = on.has(SchedulableRunKinds['data-refresh'])
-  return REFRESHED_INTEGRATIONS.map(({ key, label, jobs, connection }) => ({
-    key,
-    label,
-    state: connection(ctx, project).state,
-    jobs,
-    combined: jobs.filter(job => (hasCombined ? on.get(job.kind) !== true : !on.has(job.kind))),
-    off: jobs.filter(job => on.get(job.kind) === false).map(job => job.kind),
-  }))
+function reliesOnCombinedRefresh(combinedStored: boolean, ownStored: boolean, ownOn: boolean): boolean {
+  if (!ownStored) return true
+  return combinedStored && !ownOn
 }
 
-const usesCombinedRefresh = (integration: ReturnType<typeof refreshedIntegrations>[number]) => integration.state === 'connected' && integration.combined.length > 0
+/** Each integration by its connection rule (`integration-sync.ts`), with the jobs that rely on the combined refresh and the ones turned off. */
+function refreshedIntegrations(ctx: DoctorContext, project: ProjectInfo) {
+  const stored = new Map<string, StoredTiming & { on: boolean }>(ctx.db
+    .select({
+      kind: allSchedules.kind, enabled: allSchedules.enabled, integrationEnabled: allSchedules.integrationEnabled,
+      cronExpr: allSchedules.cronExpr, preset: allSchedules.preset, timezone: allSchedules.timezone,
+      // As text, because the column's JSON mode throws on one that does not parse, and this reads every schedule of the project.
+      recurrence: sql<string | null>`${allSchedules.recurrence}`,
+    })
+    .from(allSchedules).where(eq(allSchedules.projectId, project.id)).all()
+    .map(row => [row.kind, { ...row, recurrence: parseJsonColumn<unknown>(row.recurrence, row.recurrence), on: isScheduleEnabled(row) }]))
+  const combinedStored = stored.has(SchedulableRunKinds['data-refresh'])
+  return {
+    integrations: REFRESHED_INTEGRATIONS.map(({ key, label, jobs, connection }) => ({
+      key,
+      label,
+      state: connection(ctx, project).state,
+      jobs,
+      combined: jobs.filter(job => reliesOnCombinedRefresh(combinedStored, stored.has(job.kind), stored.get(job.kind)?.on === true)),
+      off: jobs.flatMap((job) => {
+        const own = stored.get(job.kind)
+        return own && !own.on ? [own] : []
+      }),
+    })),
+    /** Whether any refresh job is turned off, connected or not. A new combined refresh would run it again. */
+    anyOff: refreshKinds.some(kind => stored.get(kind)?.on === false),
+  }
+}
+
+const usesCombinedRefresh = (integration: ReturnType<typeof refreshedIntegrations>['integrations'][number]) => integration.state === 'connected' && integration.combined.length > 0
 
 /** Whether `data-refresh.schedule` grades the project's data-refresh schedule rather than skipping. */
 export function gradesDataRefreshSchedule(ctx: DoctorContext, project: ProjectInfo): boolean {
-  return refreshedIntegrations(ctx, project).some(usesCombinedRefresh)
+  return refreshedIntegrations(ctx, project).integrations.some(usesCombinedRefresh)
 }
 
 const dataRefreshScheduleCheck: CheckDefinition = {
@@ -382,24 +414,21 @@ const dataRefreshScheduleCheck: CheckDefinition = {
       return { status: CheckStatuses.skipped, code: 'data-refresh.schedule.no-project', summary: 'Project context required.' }
     }
     const project = ctx.project
-    const integrations = refreshedIntegrations(ctx, project)
+    const { integrations, anyOff } = refreshedIntegrations(ctx, project)
     const connected = integrations.filter(integration => integration.state === 'connected')
     if (connected.length === 0) {
       return integrations.every(integration => integration.state === 'store-unavailable')
-        ? { status: CheckStatuses.skipped, code: 'data-refresh.schedule.store-unavailable', summary: 'No Search Console, GA4 or Bing connection store is configured for this deployment.' }
-        : { status: CheckStatuses.skipped, code: 'data-refresh.schedule.not-connected', summary: 'Search Console, GA4 and Bing are not connected, so there is no refresh for this check to grade.' }
+        ? { status: CheckStatuses.skipped, code: 'data-refresh.schedule.store-unavailable', summary: 'This deployment has no connection store for any source a data refresh covers.' }
+        : { status: CheckStatuses.skipped, code: 'data-refresh.schedule.not-connected', summary: 'No source a data refresh covers is connected and ready to sync, so none needs a schedule.' }
     }
     const refreshed = connected.filter(usesCombinedRefresh)
-    const off = connected.flatMap(integration => integration.off)
     if (refreshed.length === 0) {
-      const names = listed(connected.map(integration => integration.label))
+      const off = connected.flatMap(integration => integration.off)
       return {
         status: CheckStatuses.skipped,
         code: 'data-refresh.schedule.own-schedules',
-        summary: `${names} ${connected.length === 1 ? 'has its own schedule, so it needs' : 'have their own schedules, so they need'} no data-refresh schedule.${off.length > 0 ? ` Turned off: ${listed(off)}.` : ''}`,
-        remediation: off.length > 0
-          ? `To turn ${off.length === 1 ? 'it' : 'them'} back on: ${quoted(off.map(kind => `canonry schedule enable ${shellQuote(project.name)} --kind ${kind}`))}.`
-          : null,
+        summary: `No data-refresh schedule is needed: ${listed(connected.map(integration => integration.label))} ${connected.length === 1 ? 'has its own schedule' : 'have their own schedules'}.${off.length > 0 ? ` Turned off: ${listed(off.map(row => row.kind))}.` : ''}`,
+        remediation: off.length > 0 ? turnBackOn(project.name, off) : null,
       }
     }
 
@@ -420,17 +449,11 @@ const dataRefreshScheduleCheck: CheckDefinition = {
           summary: `No data-refresh schedule exists, so ${names} data stops at its last sync.`,
           label: 'Data refresh not scheduled',
           line: `No schedule refreshes ${names}, so ${their} data stops at the last sync.`,
-          fix: off.length > 0 && relying.length > 1 ? 'Add one each' : 'Add one',
-          // A combined refresh would also run a job somebody turned off, so beside one each unscheduled job gets its own.
-          commands: off.length === 0 ? [setDaily] : relying.map(kind => `canonry schedule set ${shellQuote(project.name)} --kind ${kind} --preset daily`),
+          fix: anyOff && relying.length > 1 ? 'Add one each' : 'Add one',
+          commands: anyOff ? relying.map(kind => `canonry schedule set ${shellQuote(project.name)} --kind ${kind} --preset daily`) : [setDaily],
         }, details)
-      case 'disabled': {
-        const enable = `canonry schedule enable ${shellQuote(project.name)} --kind data-refresh`
-        return turnedOff('data-refresh.schedule.disabled', `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`, enableResavesTiming(schedule!)
-          ? `To turn it back on: \`${enable}\`.`
-          // `schedule set` keeps a paused refresh schedule paused.
-          : `To turn it back on, first give it a new timing, ${NOT_RESAVED}: \`${setDaily}\`. Then: \`${enable}\`.`, details)
-      }
+      case 'disabled':
+        return turnedOff('data-refresh.schedule.disabled', `The data-refresh schedule is turned off, so ${names} data stops at its last sync.`, turnBackOn(project.name, [schedule!]), details)
       case 'invalid':
         return finding(CheckStatuses.warn, 'data-refresh.schedule.invalid', {
           summary: `The data-refresh schedule has a timing the scheduler cannot run, so ${names} data stops at its last sync.`,

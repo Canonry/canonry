@@ -180,9 +180,9 @@ describe('GET /projects/:name/answerability', () => {
       })
     }
 
-    // That check grades no calendar, so a broken one keeps the general step.
+    // The same check grades a calendar, so one that never runs gets the same step.
     db.update(schedules).set({ cronExpr: '', recurrence: { everyDays: 1, startDate: '2026-10-01', time: '06:00' }, timezone: 'Mars/Olympus_Mons' }).run()
-    expect(signal((await read()).body, 'ai-answers')).toMatchObject({ reason: expect.stringMatching(/^The enabled schedule cannot run/), nextStep: unscheduled.nextStep })
+    expect(signal((await read()).body, 'ai-answers')).toMatchObject({ reason: expect.stringMatching(/^The enabled schedule cannot run/), nextStep: signal(broken, 'ai-answers').nextStep })
 
     db.update(schedules).set({ cronExpr: '0 6 * * *', recurrence: null, timezone: 'UTC' }).run()
     const scheduled = signal((await read()).body, 'ai-answers')

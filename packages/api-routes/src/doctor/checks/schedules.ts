@@ -1,9 +1,9 @@
 import { asc, eq } from 'drizzle-orm'
 import { CheckCategories, CheckScopes, CheckStatuses, isScheduleEnabled, SchedulableRunKinds, shellQuote } from '@canonry/canonry-contracts'
 import { allSchedules as schedules } from '@canonry/canonry-db'
-import { schedulerCronRefusal } from '../../schedule-utils.js'
+import { calendarRecurrence, isValidTimezone, schedulerRefusal } from '../../schedule-utils.js'
 import type { CheckDefinition, DoctorContext, ProjectInfo } from '../types.js'
-import { gradesDataRefreshSchedule, gradesTrafficSyncSchedule, listed } from './sync-schedules.js'
+import { calendarLabel, gradesDataRefreshSchedule, gradesTrafficSyncSchedule, keptCron, listed, unknownZoneFlag, type StoredTiming } from './sync-schedules.js'
 
 /**
  * The check that grades the project's schedule of this kind instead, if one
@@ -20,22 +20,73 @@ function gradedElsewhere(ctx: DoctorContext, project: ProjectInfo, kind: string)
 }
 
 /**
- * How to stop schedules the scheduler cannot run. `schedule disable` resends
- * the stored timezone, which the route refuses when the scheduler does not
- * know it, so a row in an unknown one is removed instead.
+ * What to offer for a schedule the scheduler cannot run. `schedule disable`
+ * resends the stored timing, so a row the route would refuse is removed
+ * instead. One nothing needs is only removed: the route refuses to set or
+ * pause a traffic-sync schedule whose source is gone.
  */
-function stopOffer(rows: number, unknownZones: number): 'pause' | 'remove' | 'either' {
-  if (unknownZones === 0) return 'pause'
-  return unknownZones === rows ? 'remove' : 'either'
+function offeredFix(needed: boolean, pausable: boolean): 'set-or-pause' | 'set-or-remove' | 'remove' {
+  if (!needed) return 'remove'
+  return pausable ? 'set-or-pause' : 'set-or-remove'
+}
+
+/** The cadence to suggest when a stored timing cannot be kept: weekly for the runs that cost most, and daily for the rest. */
+function suggestedPreset(kind: string): 'weekly' | 'daily' {
+  const costly = kind === SchedulableRunKinds['answer-visibility'] || kind === SchedulableRunKinds['site-audit'] || kind === SchedulableRunKinds['backlinks-sync']
+  return costly ? 'weekly' : 'daily'
 }
 
 /**
- * Every enabled cron schedule of the project is one the scheduler runs. The
- * writers refuse any other cron, but rows older versions saved stay stored:
- * the scheduler logs each as `cron.invalid` at every start and never runs it,
- * so without this check such a schedule stops without a word. Rows another
- * check grades (`gradedElsewhere`) are named, not graded; calendar rows are
- * not crons.
+ * The step that sets a schedule again, with a command that runs as printed.
+ * It keeps the stored timing when only the zone is at fault. Every flag is
+ * written out in full so the remediation guard checks it.
+ */
+function setAgain(projectName: string, row: StoredTiming): string {
+  const project = shellQuote(projectName)
+  const zone = unknownZoneFlag(row)
+  if (zone && schedulerRefusal({ ...row, timezone: 'UTC' }) === null) {
+    // The recurrence schema admits only digits, dashes and a colon in these values.
+    const calendar = calendarRecurrence(row.recurrence)
+    if (calendar) return `Set it again with \`canonry schedule set ${project} --kind ${row.kind} --every-days ${calendar.everyDays} --start-date ${calendar.startDate} --at ${calendar.time}${zone}\``
+    const cron = keptCron(row)
+    if (cron) return `Set it again with \`canonry schedule set ${project} --kind ${row.kind} --cron ${cron}${zone}\``
+  }
+  return `Set it again, for example with \`canonry schedule set ${project} --kind ${row.kind} --preset ${suggestedPreset(row.kind)}${zone}\``
+}
+
+/** One refused schedule's next step for an alert, and every way to clear it for the doctor. */
+function fixes(projectName: string, row: StoredTiming & { updatedAt: string }): { needed: boolean; next: string; all: string } {
+  const project = shellQuote(projectName)
+  // This check grades a traffic-sync row only while no source pulls on it.
+  const needed = row.kind !== SchedulableRunKinds['traffic-sync']
+  const pause = `\`canonry schedule disable ${project} --kind ${row.kind}\``
+  // A remove cannot be undone and may run long after this was printed, from
+  // an alert or a log, so it names the row's version: the route refuses it
+  // once the row has been set again.
+  const remove = `\`canonry schedule remove ${project} --kind ${row.kind} --expected-updated-at ${shellQuote(row.updatedAt)}\``
+  const offer = offeredFix(needed, isValidTimezone(row.timezone) && (!row.recurrence || calendarRecurrence(row.recurrence) !== null))
+  if (offer === 'remove') {
+    const next = `No traffic source needs it, so remove it with ${remove}.`
+    return { needed, next, all: next }
+  }
+  const set = setAgain(projectName, row)
+  return { needed, next: `${set}.`, all: `${set}, or ${offer === 'set-or-pause' ? `pause it with ${pause}` : `remove it with ${remove}`}.` }
+}
+
+/** How a refused schedule's timing reads in the summary. */
+function refusedTiming(row: StoredTiming): string {
+  if (!row.recurrence) return `cron \`${row.cronExpr}\` in ${row.timezone}`
+  const calendar = calendarRecurrence(row.recurrence)
+  return calendar ? `${calendarLabel(calendar)} in ${row.timezone}` : 'a calendar it cannot read'
+}
+
+/**
+ * Every enabled schedule of the project is one the scheduler runs. The
+ * writers refuse any other timing, but rows older versions saved stay stored:
+ * the scheduler skips a cron or calendar it cannot read at every start, and
+ * never fires a calendar in a timezone it does not know, so without this check
+ * such a schedule stops without a word. Rows another check grades
+ * (`gradedElsewhere`) are named, not graded.
  */
 const scheduleCronCheck: CheckDefinition = {
   id: 'schedules.cron.runnable',
@@ -48,14 +99,14 @@ const scheduleCronCheck: CheckDefinition = {
       return { status: CheckStatuses.skipped, code: 'schedules.cron.no-project', summary: 'Project context required.' }
     }
     const rows = ctx.db
-      .select({ enabled: schedules.enabled, integrationEnabled: schedules.integrationEnabled, kind: schedules.kind, cronExpr: schedules.cronExpr, timezone: schedules.timezone, recurrence: schedules.recurrence, updatedAt: schedules.updatedAt })
+      .select({ enabled: schedules.enabled, integrationEnabled: schedules.integrationEnabled, kind: schedules.kind, cronExpr: schedules.cronExpr, preset: schedules.preset, timezone: schedules.timezone, recurrence: schedules.recurrence, updatedAt: schedules.updatedAt })
       .from(schedules)
       .where(eq(schedules.projectId, project.id))
       .orderBy(asc(schedules.kind))
       .all()
-      .filter(row => isScheduleEnabled(row) && !row.recurrence)
+      .filter(isScheduleEnabled)
       .map(row => ({ ...row, gradedBy: gradedElsewhere(ctx, project, row.kind) }))
-    const crons = rows.filter(row => !row.gradedBy)
+    const graded = rows.filter(row => !row.gradedBy)
     const elsewhere = rows.flatMap(row => (row.gradedBy ? [{ kind: row.kind, check: row.gradedBy }] : []))
     // Named so a pass here is never read as covering a schedule another check grades.
     const elsewhereNote = elsewhere.length === 0
@@ -65,64 +116,48 @@ const scheduleCronCheck: CheckDefinition = {
         : ` The ${listed(elsewhere.map(row => row.kind))} schedules have their own checks: ${listed(elsewhere.map(row => row.check))}.`
     const here = elsewhere.length > 0 ? ' checked here' : ''
     const elsewhereDetails = elsewhere.length > 0 ? { gradedElsewhere: elsewhere } : {}
-    if (crons.length === 0) {
+    if (graded.length === 0) {
       return {
         status: CheckStatuses.skipped,
         code: 'schedules.cron.none',
-        summary: elsewhere.length > 0 ? `No enabled cron schedule to check here.${elsewhereNote}` : 'No enabled cron schedule to check.',
+        summary: elsewhere.length > 0 ? `No enabled schedule to check here.${elsewhereNote}` : 'No enabled schedule to check.',
         ...(elsewhere.length > 0 ? { details: elsewhereDetails } : {}),
       }
     }
-    const refused = crons.flatMap((row) => {
-      const refusal = schedulerCronRefusal(row.cronExpr, row.timezone)
-      return refusal
-        ? [{ kind: row.kind, cron: row.cronExpr, timezone: row.timezone, updatedAt: row.updatedAt, reason: refusal.details.reason, message: refusal.message }]
-        : []
+    const refused = graded.flatMap((row) => {
+      const refusal = schedulerRefusal(row)
+      return refusal ? [{ ...refusal, row, fix: fixes(project.name, row) }] : []
     })
     if (refused.length === 0) {
       return {
         status: CheckStatuses.ok,
         code: 'schedules.cron.ok',
-        summary: `${crons.length === 1 ? `The enabled cron schedule${here} can run.` : `All ${crons.length} enabled cron schedules${here} can run.`}${elsewhereNote}`,
-        details: { checked: crons.length, ...elsewhereDetails },
+        summary: `${graded.length === 1 ? `The enabled schedule${here} can run.` : `All ${graded.length} enabled schedules${here} can run.`}${elsewhereNote}`,
+        details: { checked: graded.length, ...elsewhereDetails },
       }
     }
-    const name = shellQuote(project.name)
     const only = refused.length === 1 ? refused[0]! : null
-    const kind = only ? only.kind : '<kind>'
-    const each = only ? 'it' : 'each'
-    const unknownZones = refused.filter(row => row.reason === 'timezone-unknown').length
-    // `schedule set` keeps every setting it is not given, so a stored timezone
-    // the scheduler does not know has to be replaced by name.
-    const fix = unknownZones > 0
-      ? `\`canonry schedule set ${name} --kind ${kind} --cron <expr> --timezone <tz>\``
-      : `\`canonry schedule set ${name} --kind ${kind} --cron <expr>\``
-    const pause = `\`canonry schedule disable ${name} --kind ${kind}\``
-    // A remove cannot be undone and may run long after this was printed, from
-    // an alert or a log, so it names the row's version: the route refuses it
-    // once the row has been set again.
-    const remove = `\`canonry schedule remove ${name} --kind ${kind} --expected-updated-at ${only ? shellQuote(only.updatedAt) : '<updatedAt>'}\``
-    const stop = {
-      pause: `pause ${each} with ${pause}`,
-      remove: `remove ${each} with ${remove}`,
-      either: `pause each with ${pause}; one in an unknown timezone can be paused only once it is set again with a zone, or removed with ${remove}`,
-    }[stopOffer(refused.length, unknownZones)]
     return {
       status: CheckStatuses.warn,
       code: 'schedules.cron.unrunnable',
       summary: only
-        ? `The scheduler cannot run the ${only.kind} schedule (cron \`${only.cron}\` in ${only.timezone}), so it never starts.`
-        : `The scheduler cannot run ${refused.length} enabled schedules, so they never start: ${refused.map(row => row.kind).join(', ')}.`,
+        ? `The scheduler cannot run the ${only.row.kind} schedule (${refusedTiming(only.row)}), so it never starts.`
+        : `The scheduler cannot run ${refused.length} enabled schedules, so they never start: ${refused.map(({ row }) => row.kind).join(', ')}.`,
       remediation: only
-        ? `${only.message} Then set it again with ${fix}, or ${stop}.`
-        : `Each schedule's reason${unknownZones > 0 ? ' and updatedAt are' : ' is'} in details, which the doctor prints with \`--format json\`. Set each again with ${fix}, or ${stop}.`,
-      details: { checked: crons.length, schedules: refused, ...elsewhereDetails },
+        ? `${only.fix.needed ? `${only.message} ` : ''}${only.fix.all}`
+        : `Each schedule's reason is in details, which the doctor prints with \`--format json\`. ${refused.map(({ row, fix }) => `${row.kind}: ${fix.all}`).join(' ')}`,
+      details: {
+        checked: graded.length,
+        schedules: refused.map(({ row, reason, message }) => ({ kind: row.kind, cron: row.cronExpr, recurrence: row.recurrence, timezone: row.timezone, updatedAt: row.updatedAt, reason, message })),
+        ...elsewhereDetails,
+      },
       alert: {
         label: 'Schedule never runs',
         line: only
-          ? `The scheduler cannot run the ${only.kind} schedule, so it never starts.`
+          ? `The scheduler cannot run the ${only.row.kind} schedule, so it never starts.`
           : `The scheduler cannot run ${refused.length} schedules, so they never start.`,
-        next: only ? `Set it again with ${fix}.` : `Set each again with ${fix}.`,
+        // Chat receivers cut a long field, and half a command is worse than none.
+        next: only ? only.fix.next : `Run \`canonry doctor --project ${shellQuote(project.name)} --check schedules.cron.runnable\` for each one's fix.`,
       },
     }
   },

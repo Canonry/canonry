@@ -184,11 +184,29 @@ export const httpRules = [
     '(outcome === "cannot-run") === (!runs && enabled && limitDays !== null && ageDays > limitDays)',
     '(outcome === "unscheduled") === (!runs && !enabled && limitDays !== null && ageDays > limitDays)',
   ]),
-  route('doctor/checks/schedules.ts', 'stopOffer(rows, unknownZones)', [
-    // A row in an unknown timezone cannot be paused, so a pause is offered only while some other row can be.
-    '(outcome === "pause") === (unknownZones === 0)',
-    '(outcome === "remove") === (unknownZones !== 0 && unknownZones === rows)',
-    '(outcome === "either") === (unknownZones !== 0 && unknownZones !== rows)',
+  route('doctor/checks/sync-schedules.ts', 'reliesOnCombinedRefresh(combinedStored, ownStored, ownOn)', [
+    // A job with no schedule of its own has nothing else. One turned off goes back only to a combined refresh that exists.
+    '!ownStored ==> outcome',
+    'ownStored && ownOn ==> !outcome',
+    'ownStored && !ownOn ==> outcome === combinedStored',
+  ]),
+  route('schedule-utils.ts', 'calendarRefusalReason(zoneKnown, readable, hasNextDate)', [
+    // A calendar fires only with all three. An unknown zone is named first, because no other fix helps until it is known.
+    '(outcome === null) === (zoneKnown && readable && hasNextDate)',
+    '(outcome === "timezone-unknown") === !zoneKnown',
+    '(outcome === "calendar-unreadable") === (zoneKnown && !readable)',
+    '(outcome === "calendar-never-runs") === (zoneKnown && readable && !hasNextDate)',
+  ], { output: 'string | null' }),
+  route('doctor/checks/schedules.ts', 'offeredFix(needed, pausable)', [
+    // A pause is offered only where the schedule route accepts one, and a schedule nothing needs is never set again.
+    '(outcome === "remove") === !needed',
+    '(outcome === "set-or-pause") === (needed && pausable)',
+    '(outcome === "set-or-remove") === (needed && !pausable)',
+  ]),
+  route('doctor/checks/schedules.ts', 'suggestedPreset(kind)', [
+    // A suggested cadence never puts a paid sweep, a site scan or a backlink sync on a daily timer.
+    '(outcome === "weekly") === (kind === "answer-visibility" || kind === "site-audit" || kind === "backlinks-sync")',
+    'outcome === "weekly" || outcome === "daily"',
   ]),
   route('content.ts', 'winnabilityClassRank(winnabilityClass)', [
     'winnabilityClass !== "ownable" ? outcome === 1 : outcome === 0',

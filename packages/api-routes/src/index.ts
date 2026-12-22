@@ -1051,6 +1051,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       allowLoopbackWebhooks: opts.allowLoopbackWebhooks,
       ga4CredentialStore: opts.ga4CredentialStore,
       adsCredentialStore: opts.adsCredentialStore,
+      webAnalyticsCredentialStore: opts.webAnalyticsCredentialStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
       getPlacesConfig: opts.getPlacesConfig,
       publicUrl: opts.publicUrl,

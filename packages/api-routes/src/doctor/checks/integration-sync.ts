@@ -11,7 +11,7 @@ import {
   type RunKind,
   shellQuote,
 } from '@canonry/canonry-contracts'
-import { gbpLocations } from '@canonry/canonry-db'
+import { adsConnections, gbpLocations } from '@canonry/canonry-db'
 import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../types.js'
 import { gaConnected } from './data-freshness.js'
 import { SYNC_FAILURE_WINDOW, readSyncRunState } from './sync-run-state.js'
@@ -82,6 +82,40 @@ export function googleMarketingConnection(provider: 'googleAds' | 'gtm') {
     const input = ctx.getGoogleMarketingDoctorInput?.(ctx)
     if (!input) return { state: 'store-unavailable' }
     return input[provider] ? CONNECTED : { state: 'not-connected' }
+  }
+}
+
+/**
+ * The same connection once a sync has something to read: a Google Ads
+ * customer, or a GTM account and container. Until one is selected every sync
+ * is refused, and `google-ads.account.context` or `gtm.container.context` fails.
+ */
+export function selectedGoogleMarketingConnection(provider: 'googleAds' | 'gtm') {
+  return (ctx: DoctorContext): Connection => {
+    const input = ctx.getGoogleMarketingDoctorInput?.(ctx)
+    if (!input) return { state: 'store-unavailable' }
+    const selected = provider === 'googleAds'
+      ? input.googleAds?.selectedCustomerId
+      : input.gtm?.selectedAccountId && input.gtm.selectedContainerId
+    return selected ? CONNECTED : { state: 'not-connected' }
+  }
+}
+
+/** OpenAI ads: the account row and its key, the pair a sync reads. A row without a key fails `ads.auth.connection`. */
+export function adsConnection(ctx: DoctorContext, project: ProjectInfo): Connection {
+  if (!ctx.adsCredentialStore) return { state: 'store-unavailable' }
+  const account = ctx.db.select({ id: adsConnections.id }).from(adsConnections).where(eq(adsConnections.projectId, project.id)).limit(1).get()
+  return account && ctx.adsCredentialStore.getConnection(project.name)?.apiKey ? CONNECTED : { state: 'not-connected' }
+}
+
+/** Web analytics: any provider the project connected, for the whole project or for one Property of an Advanced portfolio. */
+export function webAnalyticsConnection(ctx: DoctorContext, project: ProjectInfo): Connection {
+  if (!ctx.webAnalyticsCredentialStore) return { state: 'store-unavailable' }
+  try {
+    return ctx.webAnalyticsCredentialStore.list(project.id).length > 0 ? CONNECTED : { state: 'not-connected' }
+  } catch {
+    // The store refuses to answer while config.yaml cannot be read or was edited under the running server.
+    return { state: 'store-unavailable' }
   }
 }
 

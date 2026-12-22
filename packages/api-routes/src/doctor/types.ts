@@ -7,6 +7,7 @@ import type { WordpressConnectionStore } from '../wordpress.js'
 import type { WebflowConnectionStore } from '../webflow.js'
 import type { AdsCredentialStore } from '../ads.js'
 import type { Ga4CredentialStore } from '../ga.js'
+import type { WebAnalyticsCredentialStore } from '../web-analytics.js'
 import type { ProviderSummaryEntry } from '../settings.js'
 import type { ApiHostProbeResult } from '../api-host-probe.js'
 
@@ -84,6 +85,7 @@ export interface DoctorContext {
   probeSiteReachability?: (url: string) => Promise<import('../site-reachability.js').SiteReachabilityResult>
   probeApiHost?: (host: string) => Promise<ApiHostProbeResult>
   adsCredentialStore?: AdsCredentialStore
+  webAnalyticsCredentialStore?: WebAnalyticsCredentialStore
   getGoogleAuthConfig?: () => { clientId?: string; clientSecret?: string }
   /**
    * Resolved Google Places config (key + tier + refresh cadence) for the

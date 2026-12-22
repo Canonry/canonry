@@ -32,13 +32,16 @@ it.each([
   { cronExpr: '5/15 * * * *', timezone: 'UTC', runs: false },
 ])('grades a stored cron $cronExpr in $timezone the way the scheduler does', gradesLikeTheScheduler)
 
-// A calendar runs only while its stored recurrence is one this version reads.
+// A calendar runs only while its stored recurrence is one this version reads,
+// in a zone the scheduler knows. It registers one in any other zone, then
+// never finds it a due time, so only the missing next run gives it away.
 it.each([
   { timezone: 'UTC', recurrence: { everyDays: 2, startDate: '2026-11-01', time: '09:00' }, runs: true },
   { timezone: 'UTC', recurrence: { everyDays: 2, startDate: '2026-11-01', time: '09:00', weekday: 1 }, runs: false },
-])('grades a stored calendar $recurrence the way the scheduler does', gradesLikeTheScheduler)
+  { timezone: 'Mars/Olympus_Mons', recurrence: { everyDays: 2, startDate: '2026-11-01', time: '09:00' }, runs: false, registers: true },
+])('grades a stored calendar $recurrence in $timezone the way the scheduler does', gradesLikeTheScheduler)
 
-async function gradesLikeTheScheduler({ cronExpr = '', timezone, recurrence = null, runs }: { cronExpr?: string; timezone: string; recurrence?: CalendarRecurrence | null; runs: boolean }) {
+async function gradesLikeTheScheduler({ cronExpr = '', timezone, recurrence = null, runs, registers = runs }: { cronExpr?: string; timezone: string; recurrence?: CalendarRecurrence | null; runs: boolean; registers?: boolean }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-schedule-cron-parity-'))
   const db = createTestDatabase(path.join(directory, 'test.db'))
   const now = new Date().toISOString()
@@ -67,8 +70,9 @@ async function gradesLikeTheScheduler({ cronExpr = '', timezone, recurrence = nu
   app.register(apiRoutes, { db, skipAuth: true })
   try {
     for (const kind of kinds) scheduler.upsert('project', kind)
-    const registration = `${recurrence ? 'calendar' : 'cron'}.${runs ? 'registered' : 'invalid'}`
+    const registration = `${recurrence ? 'calendar' : 'cron'}.${registers ? 'registered' : 'invalid'}`
     expect(actions).toEqual({ 'seo-sync': [registration], 'answer-visibility': [registration], 'traffic-sync': [registration] })
+    if (recurrence) expect(db.select({ nextRunAt: schedules.nextRunAt }).from(schedules).all().map(row => row.nextRunAt !== null)).toEqual([runs, runs, runs])
 
     await app.ready()
     const response = await app.inject({ method: 'GET', url: '/api/v1/projects/example/doctor?check=seo.data.recent-refresh,traffic.source.sync-schedule,schedules.cron.runnable' })
@@ -79,10 +83,10 @@ async function gradesLikeTheScheduler({ cronExpr = '', timezone, recurrence = nu
     const traffic = checks.find(check => check.id === 'traffic.source.sync-schedule')
     expect(traffic?.code).toBe(runs ? 'traffic.sync-schedule.ok' : 'traffic.sync-schedule.invalid')
     // The schedules check grades the answer-visibility row and leaves the
-    // other two to their own checks, so a bad cron is reported once. It reads no calendar.
-    const crons = checks.find(check => check.id === 'schedules.cron.runnable')
-    expect(crons?.code).toBe(recurrence ? 'schedules.cron.none' : runs ? 'schedules.cron.ok' : 'schedules.cron.unrunnable')
-    expect(crons?.details?.schedules?.map(row => row.kind)).toEqual(runs || recurrence ? undefined : ['answer-visibility'])
+    // other two to their own checks, so a bad timing is reported once.
+    const general = checks.find(check => check.id === 'schedules.cron.runnable')
+    expect(general?.code).toBe(runs ? 'schedules.cron.ok' : 'schedules.cron.unrunnable')
+    expect(general?.details?.schedules?.map(row => row.kind)).toEqual(runs ? undefined : ['answer-visibility'])
   } finally {
     scheduler.stop()
     removeListener()
