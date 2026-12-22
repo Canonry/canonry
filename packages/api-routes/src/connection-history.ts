@@ -7,7 +7,7 @@ type Transaction = Parameters<Parameters<FastifyInstance['db']['transaction']>[0
 
 /** A connection, and the tables its syncs fill from the one site or property it has selected. */
 export interface HistorySource {
-  connection: 'gsc' | 'bing'
+  connection: 'gsc' | 'bing' | 'ga4'
   tables: readonly (SQLiteTable & { projectId: SQLiteColumn })[]
 }
 
@@ -30,6 +30,11 @@ function archiveOf(source: HistorySource, projectId: string, propertyId: string)
     eq(archivedConnectionHistory.connection, source.connection),
     eq(archivedConnectionHistory.propertyId, propertyId),
   )
+}
+
+export function hasArchivedHistory(tx: Transaction, source: HistorySource, projectId: string, propertyId: string | null): boolean {
+  return propertyId !== null && tx.select({ propertyId: archivedConnectionHistory.propertyId }).from(archivedConnectionHistory)
+    .where(archiveOf(source, projectId, propertyId)).limit(1).get() !== undefined
 }
 
 /**

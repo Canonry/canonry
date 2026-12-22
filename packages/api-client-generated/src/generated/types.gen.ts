@@ -9719,6 +9719,11 @@ export type Ga4SyncResponseDto = {
         window: '7d' | '30d' | '90d' | '180d';
         error: string;
     }>;
+    missedDays?: {
+        startDate: string;
+        endDate: string;
+        error: string;
+    };
 };
 
 export type GaAttributionTrendResponse = {
