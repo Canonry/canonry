@@ -1,12 +1,13 @@
-import { and, eq, getTableName, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { operationInProgress, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import {
-  archivedConnectionHistory, bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
+  bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
   gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
   gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
+import { hasArchivedHistory, moveConnectionHistory } from './connection-history.js'
 import { writeAuditLog } from './helpers.js'
 
 type Database = FastifyInstance['db']
@@ -38,85 +39,6 @@ export function isSameSearchSite(left: string | null | undefined, right: string 
 
 type Engine = keyof typeof searchSites
 
-const ARCHIVE_CHUNK_ROWS = 500
-
-function columnsOf(tx: Transaction, table: string) {
-  return tx.all<{ name: string; required: number }>(sql`SELECT name, "notnull" AS required FROM pragma_table_info(${table})`)
-}
-
-function archiveOf(engine: Engine, projectId: string, site: string) {
-  return and(
-    eq(archivedConnectionHistory.projectId, projectId),
-    eq(archivedConnectionHistory.connection, searchSites[engine].connection),
-    eq(archivedConnectionHistory.propertyId, site),
-  )
-}
-
-function hasArchive(tx: Transaction, engine: Engine, projectId: string, site: string | null | undefined): boolean {
-  const identity = siteIdentity(site)
-  return identity !== null && tx.select({ site: archivedConnectionHistory.propertyId }).from(archivedConnectionHistory)
-    .where(archiveOf(engine, projectId, identity)).limit(1).get() !== undefined
-}
-
-/**
- * Takes the project's live rows out, into the archive when their site is known.
- * Live rows replace an older archive of the same table and site: they are newer,
- * and `gsc_search_data` has no unique key to keep a day from counting twice.
- */
-function removeLiveRows(tx: Transaction, engine: Engine, projectId: string, site: string | null, archivedAt: string): number {
-  let removed = 0
-  for (const table of searchSites[engine].tables) {
-    const name = getTableName(table)
-    const live = tx.get(sql`SELECT 1 FROM ${sql.identifier(name)} WHERE project_id = ${projectId} LIMIT 1`)
-    if (!live) continue
-    if (site) {
-      tx.delete(archivedConnectionHistory).where(and(archiveOf(engine, projectId, site), eq(archivedConnectionHistory.tableName, name))).run()
-      const columns = columnsOf(tx, name).map(column => column.name)
-      const values = sql.join(columns.map(column => sql.identifier(column)), sql`, `)
-      tx.run(sql`
-        INSERT INTO archived_connection_history (project_id, connection, property_id, table_name, columns, rows, archived_at)
-        SELECT ${projectId}, ${searchSites[engine].connection}, ${site}, ${name}, ${JSON.stringify(columns)}, json_group_array(json_array(${values})), ${archivedAt}
-        FROM (
-          SELECT *, (row_number() OVER () - 1) / ${sql.raw(String(ARCHIVE_CHUNK_ROWS))} AS archive_chunk
-          FROM ${sql.identifier(name)} WHERE project_id = ${projectId}
-        ) GROUP BY archive_chunk`)
-    }
-    removed += tx.delete(table).where(eq(table.projectId, projectId)).run().changes
-  }
-  return removed
-}
-
-/**
- * Moves a site's archived rows back into the live tables.
- *
- * A sync run deleted meanwhile takes its rows with it, as it would have in the
- * live table: its link becomes NULL, or the row goes when the link is required.
- * Anything else that does not fit fails the whole change and loses nothing.
- */
-function restoreArchive(tx: Transaction, engine: Engine, projectId: string, site: string): number {
-  const archive = archiveOf(engine, projectId, site)
-  let restored = 0
-  for (const table of searchSites[engine].tables) {
-    const name = getTableName(table)
-    const live = new Map(columnsOf(tx, name).map(column => [column.name, column.required]))
-    const shapes = tx.selectDistinct({ columns: archivedConnectionHistory.columns }).from(archivedConnectionHistory)
-      .where(and(archive, eq(archivedConnectionHistory.tableName, name))).all()
-    for (const { columns } of shapes) {
-      const kept = columns.flatMap((column, index) => live.has(column) ? [{ column, value: sql`json_extract(archived.value, ${`$[${index}]`})` }] : [])
-      const run = kept.find(({ column }) => column === 'sync_run_id')?.value
-      restored += tx.run(sql`
-        INSERT INTO ${sql.identifier(name)} (${sql.join(kept.map(({ column }) => sql.identifier(column)), sql`, `)})
-        SELECT ${sql.join(kept.map(({ column, value }) => column === 'sync_run_id' ? sql`(SELECT id FROM runs WHERE id = ${value})` : value), sql`, `)}
-        FROM archived_connection_history AS history, json_each(history.rows) AS archived
-        WHERE history.project_id = ${projectId} AND history.connection = ${searchSites[engine].connection} AND history.property_id = ${site}
-          AND history.table_name = ${name} AND history.columns = ${JSON.stringify(columns)}
-          ${run && live.get('sync_run_id') ? sql`AND EXISTS (SELECT 1 FROM runs WHERE id = ${run})` : sql``}`).changes
-    }
-  }
-  tx.delete(archivedConnectionHistory).where(archive).run()
-  return restored
-}
-
 /** Rows a running sync still writes would land in the next site's tables. */
 function refuseDuringSync(tx: Transaction, engine: Engine, projectIds: string[]): void {
   const active = tx.select({ id: runs.id }).from(runs).where(and(
@@ -138,15 +60,14 @@ function moveHistory(
   tx.delete(sitemapListSyncs).where(and(
     eq(sitemapListSyncs.projectId, projectId), eq(sitemapListSyncs.engine, engine),
   )).run()
-  const removed = removeLiveRows(tx, engine, projectId, from, new Date().toISOString())
-  const restored = to ? restoreArchive(tx, engine, projectId, to) : 0
-  if (removed || restored) writeAuditLog(tx, {
+  const moved = moveConnectionHistory(tx, searchSites[engine], projectId, from, to)
+  if (moved.archived || moved.deleted || moved.restored) writeAuditLog(tx, {
     projectId,
     actor,
     action: engine === 'google' ? 'gsc.history-moved' : 'bing.history-moved',
     entityType: engine === 'google' ? 'google_connection' : 'bing_connection',
     entityId: domain,
-    diff: { previousSite: previousSite ?? null, nextSite: nextSite ?? null, archived: from ? removed : 0, deleted: from ? 0 : removed, restored },
+    diff: { previousSite: previousSite ?? null, nextSite: nextSite ?? null, ...moved },
   })
 }
 
@@ -176,7 +97,7 @@ export function moveSearchHistoryToDomain(
     // A project can hold rows on a domain without a site: earlier versions left them
     // there on a domain change. Whose they are is unknown, so the project keeps them,
     // unless its next site has history of its own to bring back.
-    if (!previousSite && !hasArchive(tx, engine, projectId, nextSite)) continue
+    if (!previousSite && !hasArchivedHistory(tx, searchSites[engine], projectId, siteIdentity(nextSite))) continue
     refuseDuringSync(tx, engine, [projectId])
     moveHistory(tx, engine, projectId, nextDomain, previousSite, nextSite, actor)
   }
