@@ -2314,14 +2314,15 @@ function V8AiVisibilitySection({
     }
     if (newestCheckAt) {
       parts.push(`${isTrailingAtLatest ? 'Checked' : 'Latest check'} ${v8FormatEasternInstant(newestCheckAt)}`)
-    } else if (reportQuery.isSuccess) {
+    } else if (reportQuery.isSuccess && !reportQuery.isPlaceholderData) {
       // The report only looks inside the period, so nothing in it says there was never a check.
+      // An Advanced one also leaves out checks from before its plan was published.
       const chosenDates = customRange || (mode === 'advanced' && (selection?.from || selection?.to))
-      parts.push(mode === 'simple' && !simpleDashboard.newestCheckAt ? 'No completed check yet'
-        : `No AI checks in the ${chosenDates ? 'selected dates' : periodPreset === '30d' ? 'last 30 days' : 'last 90 days'}`)
+      parts.push(simpleDashboard.newestCheckAt === null ? 'No completed check yet'
+        : `No AI checks ${mode === 'advanced' ? 'with this setup ' : ''}in the ${chosenDates ? 'selected dates' : periodPreset === '30d' ? 'last 30 days' : 'last 90 days'}`)
     }
     return parts.join(' · ')
-  }, [customRange, isTrailingAtLatest, mode, newestCheckAt, periodPreset, reportQuery.isSuccess, selection?.from, selection?.to, servedSelection?.market?.label, servedSelection?.scope, simpleDashboard.newestCheckAt, singlePlaceName])
+  }, [customRange, isTrailingAtLatest, mode, newestCheckAt, periodPreset, reportQuery.isPlaceholderData, reportQuery.isSuccess, selection?.from, selection?.to, servedSelection?.market?.label, servedSelection?.scope, simpleDashboard.newestCheckAt, singlePlaceName])
 
   // Build controls menus
   const locationMenuItems: ActionMenuItem[] = useMemo(() => [

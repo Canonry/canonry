@@ -1195,7 +1195,7 @@ export function CompetitorsPage(props: {
   const headerDates = !hasCompetitors
     ? null
     : hasResults && !hasChecksInPeriod
-      ? `No AI checks in the ${periodPreset === '30d' ? 'last 30 days' : customRange ? 'selected dates' : 'last 90 days'}`
+      ? `No AI checks ${isAdvancedV2 ? 'with this setup ' : ''}in the ${periodPreset === '30d' ? 'last 30 days' : customRange ? 'selected dates' : 'last 90 days'}`
       : latestCheckCreatedAt
         ? `${checkVerb} ${formatEasternInstantLabel(latestCheckCreatedAt)}`
         : null

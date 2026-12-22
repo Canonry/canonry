@@ -40,7 +40,7 @@ vi.mock('recharts', async () => {
 
 vi.mock('../src/hooks/use-drawer.js', () => ({ useDrawer: () => ({ openEvidence: vi.fn() }) }))
 
-import { CITATION_NOT_MEASURED_TREND_COPY, VisibilityTrendSection } from '../src/components/project/VisibilityTrendSection.js'
+import { CITATION_NOT_MEASURED_TREND_COPY, VisibilityOverview, VisibilityTrendSection } from '../src/components/project/VisibilityTrendSection.js'
 import { EvidenceTable } from '../src/components/project/EvidenceTable.js'
 import { PageHeadTarget } from '../src/components/project/page-head.js'
 import { useProjectDashboard } from '../src/queries/use-project-dashboard.js'
@@ -476,22 +476,15 @@ test('shows an empty state when there are no checks yet', async () => {
   // App v8 empty state
   cleanup()
   delete window.__CANONRY_CONFIG__
-  onTestFinished(mockFetch((url) => {
-    const path = url.split('?')[0]!
-    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
-    if (path.endsWith('/projects/test-project/visibility-report')) return jsonResponse(makeV8Report({ trend: [], completedAt: null, latestRunId: null }))
-    if (path.endsWith('/projects/test-project/analytics/competitors')) return jsonResponse(emptyLandscape())
-    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
-    throw new Error(`Unexpected fetch: ${url}`)
-  }))
-  const app = () => render(
+  onTestFinished(serveRuns([], []))
+  const app = (evidence?: []) => render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <WithPageHead><VisibilityTrendSection projectName="test-project" evidence={[]} /></WithPageHead>
+      <WithPageHead><VisibilityTrendSection projectName="test-project" evidence={evidence} /></WithPageHead>
     </QueryClientProvider>,
   )
   app()
   expect(await screen.findByText('The trend starts with the next check')).toBeTruthy()
-  expect(screen.getByTestId('page-subtitle').textContent).toBe(' · No completed check yet')
+  await waitFor(() => expect(screen.getByTestId('page-subtitle').textContent).toBe(' · No completed check yet'))
 
   // A read that failed is not a project without checks.
   cleanup()
@@ -504,7 +497,7 @@ test('shows an empty state when there are no checks yet', async () => {
     if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
     throw new Error(`Unexpected fetch: ${url}`)
   }))
-  app()
+  app([])
   const failure = await screen.findByRole('alert')
   expect(failure.textContent).toContain('AI visibility unavailable')
   expect(screen.getByTestId('page-subtitle').textContent).toBe('')
@@ -686,8 +679,8 @@ interface SavedRun {
   unfinished?: boolean
 }
 
-/** Answers every read AI Visibility makes from one table of saved runs, as the server derives them. */
-function serveRuns(runs: SavedRun[], tracked: string[]) {
+/** Answers every read AI Visibility makes from one table of saved runs, as the server derives them. The list of runs waits for `runsRead`. */
+function serveRuns(runs: SavedRun[], tracked: string[], runsRead?: Promise<void>) {
   const createdAt = (id: string) => runs.find(run => run.id === id)!.at
   const run = ({ id, at, status = 'completed', only, place = null }: SavedRun) => ({
     id, projectId: 'p1', kind: 'answer-visibility', status, trigger: 'manual', location: place, error: null,
@@ -705,11 +698,11 @@ function serveRuns(runs: SavedRun[], tracked: string[]) {
       runId, createdAt: createdAt(runId), answerMentioned, mentionState, citationState, location, transition: 'not-cited', mentionTransition: mentionState,
     }))
   const locations = [...new Set(runs.flatMap(({ place }) => place ?? []))].map(label => ({ label, city: label, region: '', country: 'GB' }))
-  return mockFetch((url) => {
+  return mockFetch(async (url) => {
     const { pathname, searchParams } = new URL(url, 'http://localhost')
     const path = pathname.replace(/^\/api\/v1/, '')
     if (path === '/projects/test-project') return jsonResponse({ id: 'p1', name: 'test-project', displayName: 'Northstar', canonicalDomain: 'test.example', country: 'US', language: 'en', tags: [], labels: {}, providers: ['gemini', 'openai'], locations })
-    if (path === '/projects/test-project/runs') return jsonResponse(runs.map(run))
+    if (path === '/projects/test-project/runs') { await runsRead; return jsonResponse(runs.map(run)) }
     if (path === '/projects/test-project/queries') return jsonResponse(tracked.map(query => ({ id: query, query, createdAt: '2026-01-01T00:00:00.000Z' })))
     if (path === '/projects/test-project/timeline') {
       const window = runs.slice(-Number(searchParams.get('limit')))
@@ -761,10 +754,10 @@ test('the change compares each answer with the check before, whatever else has a
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-14T14:00:00.000Z') })
   onTestFinished(() => { vi.useRealTimers() })
   Element.prototype.scrollIntoView = vi.fn()
-  const open = (runs: SavedRun[], tracked: string[]) => {
+  const open = (runs: SavedRun[], tracked: string[], page = <AiVisibility />, runsRead?: Promise<void>) => {
     cleanup()
-    onTestFinished(serveRuns(runs, tracked))
-    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><AiVisibility /></QueryClientProvider>)
+    onTestFinished(serveRuns(runs, tracked, runsRead))
+    render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{page}</QueryClientProvider>)
   }
   const pick = (from: string, to: string) => {
     fireEvent.click(screen.getByRole('button', { name: from }))
@@ -861,13 +854,16 @@ test('the change compares each answer with the check before, whatever else has a
   await change('Change since Mar 27', '75.0% 3 of 4 answers, up 50.0 pts since Mar 27')
   await waitFor(() => expect(tabs()).toEqual(['All2', 'Lost0', 'Gained2', 'Not mentioned0', 'Not cited2']))
 
-  // Last checked in January. The answers are still on the page, so it never says there was no check.
+  // Last checked in January. The answers are still on the page, so it never says there was no check, even before the runs are read.
+  let readRuns!: () => void
   open([
     { id: 'jan-5', at: '2026-01-05T15:00:00.000Z', answers: { 'metal roofs': { gemini: true } } },
     { id: 'by-hand', at: '2026-04-08T20:00:00.000Z', only: ['metal roofs'], answers: { 'metal roofs': { gemini: true } } },
-  ], ['metal roofs'])
+  ], ['metal roofs'], undefined, new Promise(resolve => { readRuns = resolve }))
   const head = () => screen.getByTestId('page-subtitle').textContent
-  await waitFor(() => expect(head()).toContain('No AI checks in the last 90 days'))
+  await waitFor(() => expect(head()).toMatch(/check/))
+  expect(head()).toContain('No AI checks in the last 90 days')
+  readRuns()
   pick('Last 90 days', 'Last 30 days')
   await waitFor(() => expect(head()).toContain('No AI checks in the last 30 days'))
   pick('Last 30 days', 'Other dates')
@@ -875,10 +871,19 @@ test('the change compares each answer with the check before, whatever else has a
   fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-04-14' } })
   await waitFor(() => expect(head()).toContain('No AI checks in the selected dates'))
   fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-02' } })
+  expect(head()).not.toContain('check')
   await waitFor(() => expect(head()).toContain('Latest check Jan 5, 10:00 AM EST'))
   // Setup asked only the chosen queries. That is no check of the project yet.
-  open([{ id: 'setup', at: '2026-04-13T15:00:00.000Z', only: ['metal roofs'], answers: { 'metal roofs': { gemini: true } } }], ['metal roofs'])
+  const setup: SavedRun = { id: 'setup', at: '2026-04-13T15:00:00.000Z', only: ['metal roofs'], answers: { 'metal roofs': { gemini: true } } }
+  open([setup], ['metal roofs'])
   await waitFor(() => expect(head()).toContain('No completed check yet'))
+  // An Advanced report leaves out what ran before its plan was published, so it only speaks for its own setup.
+  for (const [dates, period] of [[{}, 'last 90 days'], [{ from: '2026-04-01' }, 'selected dates']] as const) {
+    open([setup], ['metal roofs'], (
+      <WithPageHead><VisibilityOverview projectName="test-project" selection={{ measurementScope: 'project', queryClass: 'non-brand', ...dates }} onSelectionChange={() => {}} /></WithPageHead>
+    ))
+    await waitFor(() => expect(head()).toContain(`No AI checks with this setup in the ${period}`))
+  }
 
   // OpenAI answered one query then and all four now. The rate fell from 80%, and none of that is a change in an answer.
   open([

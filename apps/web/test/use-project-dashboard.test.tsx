@@ -172,6 +172,8 @@ describe('useProjectDashboard', () => {
       { initialProps: {}, wrapper: Wrapper },
     )
 
+    // Nothing says there was no check until the runs are read.
+    expect(result.current.newestCheckAt).toBeUndefined()
     await waitForState(() => expect(result.current.latestVisibilityRevision).toBe('2026-01-01T00:00:00.000Z:old'))
     await waitForState(() => expect(paths.some(path => /\/runs\/old(?:\?|$)/.test(path))).toBe(true))
     generation = 1
@@ -199,7 +201,9 @@ describe('useProjectDashboard', () => {
     expect(await readsOf(3, `${day(5, 13)}:place-18,place-19,place-20`)).toEqual({ history: 'limit=21', answers: ['place-18', 'place-19', 'place-20'] })
     // One place reads its own newest check, however old, and the history back to the check it had before.
     expect(await readsOf(4, `${day(7, 28)}:Leeds-28`)).toEqual({ history: 'limit=20', answers: ['Leeds-28'] })
+    expect(result.current.newestCheckAt).toBe(day(7, 28))
     expect(await readsOf(4, `${day(7, 3)}:York-3`, 'york')).toEqual({ history: 'limit=28', answers: ['York-3'] })
+    expect(result.current.newestCheckAt).toBe(day(7, 3))
     // Both read the same newest check. York's needs more history, so picking York reads again.
     expect(await readsOf(5, `${day(7, 29)}:York-29`)).toEqual({ history: 'limit=20', answers: ['York-29'] })
     paths.length = 0

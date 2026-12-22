@@ -267,8 +267,9 @@ export function useProjectDashboard(
     overviewError: options.overview === true && overviewQuery.isError && !overviewQuery.data,
     evidenceLoading,
     evidenceError: options.evidence === true && evidenceQuery.isError && !evidenceQuery.data,
-    /** When the newest check of the whole project (or of the picked place) started, however long ago. */
-    newestCheckAt: checks.newestAt,
+    /** When the newest check of the whole project (or of the picked place) started, however long ago.
+     * Null when there never was one, undefined until the runs are read. */
+    newestCheckAt: runsQuery.data ? checks.newestAt : undefined,
     firstCheckAt: checks.firstAt,
     latestVisibilityRevision,
     selectedQueriesRunId,

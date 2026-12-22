@@ -101,6 +101,8 @@ test('on an Advanced site a competitor is drafted for the picked market and neve
   })
   // Competitors kept only on markets still count as tracked, and all markets is read-only.
   expect(await screen.findByText('2 tracked competitors')).toBeTruthy()
+  // Checks from before the plan was published are not its own, so the page only speaks for this setup.
+  expect(screen.getByText(/No AI checks/).textContent).toContain('No AI checks with this setup in the last 90 days')
   expect(screen.queryByRole('button', { name: 'Add competitor' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Stop tracking' })).toBeNull()
 
