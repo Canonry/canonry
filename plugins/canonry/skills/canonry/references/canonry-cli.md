@@ -156,6 +156,11 @@ pm2 restart canonry
 cnry project list                              # list all projects
 cnry project create <name> --domain <url> --country US --language en   # brand name from the domain unless --display-name
 cnry project create <name> --domain example.com --owned-url github.com/owner/repo
+# A name cannot start with "-": the CLI reads it as an option. A project stored with
+# such a name before is named after `--`, options first, or as `--project=<name>`
+# where the command has that option (doctor, key and most backfills):
+#   cnry schedule disable --kind gbp-sync -- -acme
+#   cnry doctor --project=-acme
 cnry project update <name> --add-owned-url npmjs.com/package/@owner/repo
 cnry project update <name> --remove-owned-url github.com/owner/repo
 cnry project show <name>                       # project detail
@@ -900,7 +905,7 @@ cnry schedule disable <project>
 cnry schedule remove <project> [--kind <kind>] [--expected-updated-at <timestamp>]
 ```
 
-`schedule preview`, `schedule set`, `schedule enable` and `apply` refuse a cron the scheduler cannot run, so it is never saved: `VALIDATION_ERROR` with `details.reason` `cron-unreadable` or `cron-never-runs`. A cron runs only on days that match both its day of month and its day of week, at times that exist in its timezone. `schedule disable` does not check the cron it keeps. `cnry doctor --project <project> --check schedules.cron.runnable` lists stored schedules the scheduler skips, with each one's reason.
+`schedule preview`, `schedule set`, `schedule enable` and `apply` refuse a cron the scheduler cannot run, so it is never saved: `VALIDATION_ERROR` with `details.reason` `cron-unreadable` or `cron-never-runs`. A cron runs only on days that match both its day of month and its day of week, at times that exist in its timezone. `schedule disable` does not check the cron it keeps, but it resends the stored timezone, so a schedule stored in a timezone the scheduler does not know cannot be paused until it is set again: repeat its timing (`--cron`, `--preset` or `--every-days`) with a `--timezone` the scheduler knows, then pause it, or remove it with `schedule remove`. To stop a project's `doctor` schedule, pause it: the next server start adds a removed one again, on its default timing. `cnry doctor --project <project> --check schedules.cron.runnable` lists stored schedules the scheduler skips, with each one's reason.
 
 ### Integration refresh schedules
 
