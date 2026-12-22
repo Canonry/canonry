@@ -12,7 +12,9 @@ import {
 } from 'lucide-react'
 import {
   formatLocaleLabel,
+  formatRunErrorOneLine,
   measurementConfigSchema,
+  parseRunError,
   RunKinds,
   SeoAvailability,
   type RunKind,
@@ -1177,7 +1179,7 @@ export function ProjectConnectionsTab({
               >
                 <p>{FEEDS.amp}</p>
                 {conn.lastSync?.error ? (
-                  <p role="alert" className="text-copy-14 text-negative">{conn.lastSync.error}</p>
+                  <p role="alert" className="text-copy-14 text-negative">{formatRunErrorOneLine(parseRunError(conn.lastSync.error)!)}</p>
                 ) : null}
                 {changingProperty === rowId && descriptor && editable ? (
                   <Fields>

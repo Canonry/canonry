@@ -14,7 +14,8 @@ function mountSettings(reconnectRequired = false) {
     reconnectRequired: reconnectRequired && stableKey === 'harbor',
     provider: 'amplitude', displayName: 'Amplitude', countUnit: 'page_views', settings: {},
     connectedAt: '2026-10-02T12:00:00Z', updatedAt: '2026-10-02T12:00:00Z', revision: 'revision-' + stableKey,
-    targetKey: stableKey, lastSync: null, dataFrom: null, dataThrough: null,
+    targetKey: stableKey, dataFrom: null, dataThrough: null,
+    lastSync: reconnectRequired ? null : { runId: 'sync-' + stableKey, status: 'cancelled', startedAt: null, finishedAt: null, error: '{"message":"Cancelled by user"}' },
   }))
   onTestFinished(mockFetch((url, init) => {
     const path = new URL(url).pathname
@@ -57,6 +58,7 @@ test('whole-project sync reviews and refreshes all linked Properties without a p
   await waitFor(() => expect(writes).toEqual([{ provider: 'amplitude', days: 7 }]))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   fireEvent.change(screen.getByRole('combobox', { name: 'Amplitude scope' }), { target: { value: 'harbor' } })
+  expect(screen.getByText('Cancelled by user')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Sync Amplitude' }))
   fireEvent.click(screen.getByRole('button', { name: 'Confirm sync' }))
   await waitFor(() => expect(writes[1]).toEqual({ provider: 'amplitude', targetKey: 'harbor', days: 7 }))

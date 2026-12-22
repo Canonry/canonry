@@ -98,10 +98,11 @@ test('a viewer sees what is connected without controls or administrator reads', 
   const answers = {
     '/google/connections': [google('gsc', null)],
     '/web-analytics/providers': { providers: [{ id: 'amplitude', displayName: 'Amplitude', credentials: [], settings: [] }] },
-    '/web-analytics/status': { connections: [{ provider: 'amplitude', displayName: 'Amplitude', settings: {}, conflicts: [], revision: 'a1' }] },
+    '/web-analytics/status': { connections: [{ provider: 'amplitude', displayName: 'Amplitude', settings: {}, conflicts: [], revision: 'a1', lastSync: { runId: 'sync-1', status: 'cancelled', startedAt: null, finishedAt: null, error: '{"message":"Cancelled by user"}' } }] },
   }
   const asViewer = open(answers, viewer)
-  await waitFor(() => expect(connected().getByRole('button', { name: /Amplitude/ })).toBeTruthy())
+  await waitFor(() => fireEvent.click(connected().getByRole('button', { name: /Amplitude/ })))
+  expect((await screen.findByRole('alert')).textContent).toBe('Cancelled by user')
   fireEvent.click(connected().getByRole('button', { name: /Google Search Console/ }))
   expect(within(screen.getByRole('region', { name: /Google Search Console/ })).queryByRole('button')).toBeNull()
   expect(asViewer.sent).not.toEqual(expect.arrayContaining(['/settings']))

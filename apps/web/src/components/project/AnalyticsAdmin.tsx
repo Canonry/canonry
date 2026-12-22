@@ -14,7 +14,7 @@ import {
   getApiV1ProjectsByNameWebAnalyticsStatusQueryKey,
 } from '@canonry/canonry-api-client/react-query'
 import {
-  RunStatuses, WEB_ANALYTICS_DEFAULT_SYNC_DAYS, webAnalyticsFieldKindSchema,
+  formatRunErrorOneLine, parseRunError, RunStatuses, WEB_ANALYTICS_DEFAULT_SYNC_DAYS, webAnalyticsFieldKindSchema,
   type WebAnalyticsConnectionDto, type WebAnalyticsField, type WebAnalyticsProviderDescriptor,
   type WebAnalyticsProvidersResponse, type WebAnalyticsStatusResponse,
 } from '@canonry/canonry-contracts'
@@ -249,7 +249,7 @@ function ProviderRow({ projectName, provider, descriptor, connections, propertie
           {connection.dataThrough ? 'Data through ' + connection.dataThrough : 'No stored data'}
           {connection.lastSync && ' · Last sync ' + connection.lastSync.status}
         </p>}
-        {connection?.lastSync?.error && <p className="max-w-prose break-words text-copy-13 text-negative">{connection.lastSync.error}</p>}
+        {connection?.lastSync?.error && <p className="max-w-prose break-words text-copy-13 text-negative">{formatRunErrorOneLine(parseRunError(connection.lastSync.error)!)}</p>}
       </div>
       <div className="flex flex-wrap gap-2">
         {canSync && <Button type="button" size="sm" variant="outline" disabled={syncing}
