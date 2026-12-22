@@ -6,9 +6,10 @@ import {
   getApiV1RunsQueryKey,
   postApiV1RunsByIdCancelMutation,
 } from '@canonry/canonry-api-client/react-query'
-import { describeError, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 
-import { heyClient, type ApiRun } from '../../api.js'
+import { heyClient, isDashboardManagedSweeps, type ApiRun } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { addToast } from '../../lib/toast-store.js'
 import { cn } from '../../lib/utils.js'
@@ -84,6 +85,7 @@ function formatRunningLabel(runs: readonly ApiRun[]): string {
 
 export function JobLine({ projectId, runs: providedRuns, className }: JobLineProps) {
   const { canWrite } = useAccount()
+  const canStop = canWrite && !isDashboardManagedSweeps()
   const queryClient = useQueryClient()
 
   const runsQuery = useQuery({
@@ -106,7 +108,7 @@ export function JobLine({ projectId, runs: providedRuns, className }: JobLinePro
   const statusText = formatRunningLabel(activeCheck.runs)
 
   const handleStop = async () => {
-    if (!canWrite || cancelMutation.isPending) return
+    if (!canStop || cancelMutation.isPending) return
     try {
       const results = await Promise.allSettled(
         activeCheck.runs.map(run => cancelMutation.mutateAsync({ path: { id: run.id } })),
@@ -127,14 +129,14 @@ export function JobLine({ projectId, runs: providedRuns, className }: JobLinePro
       if (failed) {
         addToast({
           title: 'Could not stop AI check',
-          detail: describeError(failed.reason),
+          detail: extractErrorMessage(failed.reason),
           tone: 'negative',
         })
       }
     } catch (err: unknown) {
       addToast({
         title: 'Could not stop AI check',
-        detail: describeError(err),
+        detail: extractErrorMessage(err),
         tone: 'negative',
       })
     }
@@ -144,7 +146,7 @@ export function JobLine({ projectId, runs: providedRuns, className }: JobLinePro
     <span role="status" className={cn('busy inline-flex items-center gap-2.5 pr-2 text-copy-14 text-secondary', className)}>
       <LoaderCircle className="size-4 shrink-0 text-(--you) motion-safe:animate-spin" aria-hidden="true" />
       <span className="truncate">{statusText}</span>
-      {canWrite && (
+      {canStop && (
         <button
           type="button"
           disabled={cancelMutation.isPending}

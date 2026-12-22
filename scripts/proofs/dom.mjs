@@ -647,15 +647,24 @@ function callerClaims(read, claim, gate) {
       ['demo', condition(local(runsPage.body, 'demo'), {})],
     ]),
   })
-  const sheetRendered = rendered(sheet, { expanded: new Map([['canOperate', canOperate]]) }, runsPage)
-  claim('runs page check sheet gate', sheetRendered, '(and canWrite (not (or isEmbed__called isPublicDemo__called)))')
+  const canRunChecks = condition(local(runsPage.body, 'canRunChecks'), {
+    expanded: new Map([
+      ['canOperate', canOperate],
+      ['managedChecks', condition(local(runsPage.body, 'managedChecks'), {})],
+    ]),
+  })
+  const checksAllowed = '(and canWrite (not (or isEmbed__called isPublicDemo__called isDashboardManagedSweeps__called)))'
+  const sheetRendered = rendered(sheet, { expanded: new Map([['canRunChecks', canRunChecks]]) }, runsPage)
+  claim('runs page check sheet gate', sheetRendered, checksAllowed)
+  // Run again and Stop on one project's checks follow the same gate as the sheet they open.
+  claim('runs page check row gate', condition(prop(singleTag(runsPage, 'ChecksProjectRow'), 'canOperate'), { expanded: new Map([['canRunChecks', canRunChecks]]) }), checksAllowed)
   const checkSheet = owner(runs, 'RunCheckSheet')
   const multiBtn = only(actions(checkSheet, 'handleMultiSubmit'), 'multi project check submit')
   claim('all projects check submit', '(and ' + sheetRendered + ' ' + tagAvailability(multiBtn, gate, { tree: runs }, checkSheet, true) + ')',
-    '(and canWrite mode__string_all (not (or isEmbed__called isPublicDemo__called isSubmitting anyMultiLoading selectedEntries_length__zero)))')
+    '(and canWrite mode__string_all (not (or isEmbed__called isPublicDemo__called isDashboardManagedSweeps__called isSubmitting anyMultiLoading selectedEntries_length__zero)))')
   const singleBtn = only(actions(checkSheet, 'handleSingleSubmit'), 'single project check submit')
   claim('single project check submit', '(and ' + sheetRendered + ' ' + tagAvailability(singleBtn, gate, { tree: runs }, checkSheet, true) + ')',
-    '(and canWrite singlePreview__opt__canStart singlePreview_previewToken (not (or isEmbed__called isPublicDemo__called mode__string_all isSubmitting)))')
+    '(and canWrite singlePreview__opt__canStart singlePreview_previewToken (not (or isEmbed__called isPublicDemo__called isDashboardManagedSweeps__called mode__string_all isSubmitting)))')
 
   const directory = 'components/project/advanced-measurement/'
   const section = read(directory + 'AdvancedMeasurementSection')
@@ -933,7 +942,7 @@ export function domClaims() {
     check(project + 'SeoDataSection', 'UpdateRankingsSheet', 'handleStartUpdate',
       '(and quote quote_availability__equals__SeoAvailability_ready (not (or busy activeRun sourceIssue)))')
     check(project + 'BacklinksSection', 'BacklinksSection', 'handleReadNewestRelease',
-      '(and canWrite (not (or embedded publicDemo summary loading (and installStatus (not installStatus_duckdbInstalled)) extracting activeRun runningSync)))',
+      '(and canWrite (not (or embedded publicDemo summary loading loadError (and installStatus (not installStatus_duckdbInstalled)) extracting activeRun runningSync)))',
       { branches: true, expand: ['canEdit'] })
     check('pages/BacklinksPage', 'BacklinksPage', 'handleSync',
       '(and status__opt__duckdbInstalled (or releaseInput__trim latestAvailable) (not (or loading syncing)))')

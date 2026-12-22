@@ -9,7 +9,6 @@ import {
   Copy,
 } from 'lucide-react'
 import {
-  describeError,
   formatModelName,
   formatRunErrorOneLine,
   formatZonedInstant,
@@ -81,7 +80,7 @@ import { serviceStatusTooltip } from '../lib/health-helpers.js'
 import { toneFromService } from '../lib/tone-helpers.js'
 import { useHealth } from '../queries/use-health.js'
 import { asyncHandler } from '../lib/async-handler.js'
-import { extractApiErrorInfo } from '../lib/extract-error-message.js'
+import { extractApiErrorInfo, extractErrorMessage } from '../lib/extract-error-message.js'
 import { parsePreset } from '../lib/format-helpers.js'
 import { trackRun } from '../lib/run-tracker-store.js'
 import { addToast } from '../lib/toast-store.js'
@@ -403,7 +402,7 @@ function RunIdCopy({ runId }: { runId: string }) {
       timerRef.current = setTimeout(() => setCopied(false), 1800)
     } catch (err) {
       addToast({
-        title: err instanceof TypeError ? 'Copy unavailable. Select and copy manually.' : describeError(err),
+        title: err instanceof TypeError ? 'Copy unavailable. Select and copy manually.' : extractErrorMessage(err),
         tone: 'negative',
       })
     }
@@ -427,13 +426,20 @@ function RunIdCopy({ runId }: { runId: string }) {
   )
 }
 
+/** A read that failed is not an empty answer, so no row says "Never" or "Not scheduled" for it. */
+function CouldNotLoad() {
+  return <span className="text-copy-14 text-caution">Could not load</span>
+}
+
 function ScheduleCells({
   schedule,
+  failed,
   projectName,
   hash,
   canEdit,
 }: {
   schedule: ScheduleDto | undefined
+  failed: boolean
   projectName: string
   hash: string
   canEdit: boolean
@@ -443,8 +449,8 @@ function ScheduleCells({
 
   return (
     <>
-      <td className="py-3 pr-4">
-        {label ? (
+      <td data-label="Schedule" className="py-3 pr-4">
+        {failed ? <CouldNotLoad /> : label ? (
           <span className="text-copy-14 text-primary">{label}</span>
         ) : (
           <span className="grid gap-0.5">
@@ -463,7 +469,7 @@ function ScheduleCells({
           </span>
         )}
       </td>
-      <td className="py-3 pr-4 text-copy-14 text-secondary tabular-nums">
+      <td data-label="Next" className="py-3 pr-4 text-copy-14 text-secondary tabular-nums">
         {nextDate ?? ''}
       </td>
     </>
@@ -523,6 +529,8 @@ function ExpandButton({
 function ChecksProjectRow({
   project,
   displayName,
+  runsFailed,
+  schedulesFailed,
   checks,
   schedule,
   setup,
@@ -536,6 +544,8 @@ function ChecksProjectRow({
 }: {
   project: ProjectDto
   displayName: string
+  runsFailed: boolean
+  schedulesFailed: boolean
   checks: readonly CheckGroup[]
   schedule: ScheduleDto | undefined
   setup: ProjectSetupDto | undefined
@@ -567,8 +577,8 @@ function ChecksProjectRow({
         )}
       >
         <ProjectCell project={project} />
-        <td className="py-3 pr-4 text-copy-14 whitespace-nowrap">
-          {!latest ? (
+        <td data-label="Latest check" className="py-3 pr-4 text-copy-14 whitespace-nowrap">
+          {runsFailed ? <CouldNotLoad /> : !latest ? (
             <span className="text-secondary">Never</span>
           ) : isActive ? (
             <span className="text-primary">Now</span>
@@ -578,10 +588,10 @@ function ChecksProjectRow({
             </span>
           )}
         </td>
-        <td className="py-3 pr-4 whitespace-nowrap">
+        <td data-label="Status" className="py-3 pr-4 whitespace-nowrap">
           {latest ? <StatusWord status={latest.status} reason={latest.errorSummary} /> : null}
         </td>
-        <td className="py-3 pr-4 whitespace-nowrap">
+        <td data-label="Answers" className="py-3 pr-4 whitespace-nowrap">
           {!latest ? null : isActive ? (
             <span className="inline-flex items-center gap-3">
               <span className="text-copy-14 font-medium text-primary tabular-nums">
@@ -617,7 +627,7 @@ function ChecksProjectRow({
             </span>
           )}
         </td>
-        <ScheduleCells schedule={schedule} projectName={project.name} hash="alerts" canEdit={canOperate} />
+        <ScheduleCells schedule={schedule} failed={schedulesFailed} projectName={project.name} hash="alerts" canEdit={canOperate} />
         <td className="py-3 text-right">
           {canExpand ? <ExpandButton isOpen={isOpen} displayName={displayName} onToggle={onToggle} /> : null}
         </td>
@@ -748,6 +758,8 @@ function ChecksProjectRow({
 function ScansProjectRow({
   project,
   displayName,
+  runsFailed,
+  schedulesFailed,
   scans,
   schedule,
   trend,
@@ -763,6 +775,8 @@ function ScansProjectRow({
 }: {
   project: ProjectDto
   displayName: string
+  runsFailed: boolean
+  schedulesFailed: boolean
   scans: readonly RunDto[]
   schedule: ScheduleDto | undefined
   trend: SiteAuditTrendResponseDto | undefined
@@ -795,8 +809,8 @@ function ScansProjectRow({
         )}
       >
         <ProjectCell project={project} />
-        <td className="py-3 pr-4 text-copy-14 whitespace-nowrap">
-          {!latest ? (
+        <td data-label="Latest scan" className="py-3 pr-4 text-copy-14 whitespace-nowrap">
+          {runsFailed ? <CouldNotLoad /> : !latest ? (
             <span className="text-secondary">Never</span>
           ) : isActive ? (
             <span className="text-primary">Now</span>
@@ -806,14 +820,14 @@ function ScansProjectRow({
             </span>
           )}
         </td>
-        <td className="py-3 pr-4 text-copy-14 text-primary tabular-nums whitespace-nowrap">
+        <td data-label="Pages read" className="py-3 pr-4 text-copy-14 text-primary tabular-nums whitespace-nowrap">
           {!latest ? null : pagesRead !== undefined ? (
             pagesFound !== undefined && pagesFound > 0
               ? `${pagesRead.toLocaleString('en-US')} of ${Math.max(pagesFound, pagesRead).toLocaleString('en-US')}`
               : pagesRead.toLocaleString('en-US')
           ) : null}
         </td>
-        <td className="py-3 pr-4 whitespace-nowrap">
+        <td data-label="Score" className="py-3 pr-4 whitespace-nowrap">
           {!latest ? null : isActive ? (
             <span className="inline-flex items-center gap-3">
               <StatusWord status={latest.status} />
@@ -839,7 +853,7 @@ function ScansProjectRow({
             <StatusWord status={latest.status} reason={extractRunErrorOneLine(latest.error)} />
           )}
         </td>
-        <ScheduleCells schedule={schedule} projectName={project.name} hash="audit-scans" canEdit={canOperate} />
+        <ScheduleCells schedule={schedule} failed={schedulesFailed} projectName={project.name} hash="audit-scans" canEdit={canOperate} />
         <td className="py-3 text-right">
           {canExpand ? <ExpandButton isOpen={isOpen} displayName={displayName} onToggle={onToggle} /> : null}
         </td>
@@ -945,6 +959,8 @@ function ScansProjectRow({
 function UpdatesProjectRow({
   project,
   displayName,
+  runsFailed,
+  schedulesFailed,
   integrations,
   syncRuns,
   schedules,
@@ -958,6 +974,8 @@ function UpdatesProjectRow({
 }: {
   project: ProjectDto
   displayName: string
+  runsFailed: boolean
+  schedulesFailed: boolean
   integrations: readonly IntegrationStatusRow[]
   syncRuns: readonly RunDto[]
   schedules: readonly ScheduleDto[]
@@ -1039,8 +1057,8 @@ function UpdatesProjectRow({
         )}
       >
         <ProjectCell project={project} />
-        <td className="py-3 pr-4 text-copy-14 whitespace-nowrap">
-          {!lastUpdatedIso ? (
+        <td data-label="Last updated" className="py-3 pr-4 text-copy-14 whitespace-nowrap">
+          {runsFailed && !lastUpdatedIso ? <CouldNotLoad /> : !lastUpdatedIso ? (
             <span className="text-secondary">Never</span>
           ) : (
             <span className="text-primary" title={formatEasternInstant(lastUpdatedIso)}>
@@ -1048,8 +1066,8 @@ function UpdatesProjectRow({
             </span>
           )}
         </td>
-        <td className="py-3 pr-4 whitespace-nowrap">{sourcesNode}</td>
-        <ScheduleCells schedule={schedule} projectName={project.name} hash="alerts" canEdit={canOperate} />
+        <td data-label="Sources" className="py-3 pr-4 whitespace-nowrap">{sourcesNode}</td>
+        <ScheduleCells schedule={schedule} failed={schedulesFailed} projectName={project.name} hash="alerts" canEdit={canOperate} />
         <td className="py-3 text-right">
           {hasAnyData ? <ExpandButton isOpen={isOpen} displayName={displayName} onToggle={onToggle} /> : null}
         </td>
@@ -1366,7 +1384,7 @@ function RunCheckSheet({
           succeeded.push(entry.project.name)
         } else {
           const info = extractApiErrorInfo(outcome.reason)
-          failures.push(`${entry.displayName}: ${info.message || describeError(outcome.reason)}`)
+          failures.push(`${entry.displayName}: ${info.message || extractErrorMessage(outcome.reason)}`)
           void queryClient.invalidateQueries({
             queryKey: getApiV1ProjectsByNameRunPreviewQueryKey({ client: heyClient, path: { name: entry.project.name } }),
           })
@@ -1387,7 +1405,7 @@ function RunCheckSheet({
       }
       onOpenChange(false)
     } catch (error) {
-      setSubmitErrors([describeError(error)])
+      setSubmitErrors([extractErrorMessage(error)])
     } finally {
       submitInFlightRef.current = false
       setIsSubmitting(false)
@@ -1424,7 +1442,7 @@ function RunCheckSheet({
       onOpenChange(false)
     } catch (error) {
       const info = extractApiErrorInfo(error)
-      setSubmitErrors([info.message || describeError(error)])
+      setSubmitErrors([info.message || extractErrorMessage(error)])
       void singlePreviewQuery.refetch()
     } finally {
       submitInFlightRef.current = false
@@ -1481,7 +1499,7 @@ function RunCheckSheet({
                       )
                     }
                     const reason = entry.isError
-                      ? describeError(entry.error)
+                      ? extractErrorMessage(entry.error)
                       : entry.preview?.blockedReason
                         ? PREVIEW_BLOCKED_COPY[entry.preview.blockedReason]
                         : 'Not ready to check'
@@ -1506,7 +1524,7 @@ function RunCheckSheet({
                 <p className="text-copy-14 text-secondary" role="status">Loading check details…</p>
               ) : singlePreviewQuery.isError ? (
                 <div role="alert" className="space-y-3">
-                  <p className="text-copy-14 text-negative">{describeError(singlePreviewQuery.error)}</p>
+                  <p className="text-copy-14 text-negative">{extractErrorMessage(singlePreviewQuery.error)}</p>
                   <Button type="button" variant="outline" size="sm" onClick={() => void singlePreviewQuery.refetch()}>
                     Try again
                   </Button>
@@ -1631,6 +1649,9 @@ export function RunsPage() {
   const embed = isEmbed()
   const demo = isPublicDemo()
   const canOperate = canWrite && !embed && !demo
+  // Where the Canonry team runs the AI checks, no role here can start or stop one.
+  const managedChecks = isDashboardManagedSweeps()
+  const canRunChecks = canOperate && !managedChecks
 
   const [view, setView] = useState<RunsView>(() => resolveInitialView(search))
   const [searchQuery, setSearchQuery] = useState('')
@@ -1851,7 +1872,7 @@ export function RunsPage() {
         outcome.status === 'rejected' && extractApiErrorInfo(outcome.reason).code !== 'RUN_NOT_CANCELLABLE',
       )
       if (failure) {
-        addToast({ title: `Could not stop: ${describeError(failure.reason)}`, tone: 'negative' })
+        addToast({ title: `Could not stop: ${extractErrorMessage(failure.reason)}`, tone: 'negative' })
       } else {
         addToast({ title: 'Stopping run', tone: 'neutral' })
       }
@@ -1905,6 +1926,10 @@ export function RunsPage() {
         const runs = Array.isArray(rawRuns) ? rawRuns : []
         const displayName = project.displayName || project.name
         const integrations = statusByProjectName.get(project.name) ?? []
+        const failures = {
+          runsFailed: rawRuns === undefined && Boolean(runsQuery?.isError) || (view === 'updates' && statusQuery.isError && !statusQuery.data),
+          schedulesFailed: rawSchedules === undefined && Boolean(schedulesQueries.at(index)?.isError),
+        }
 
         if (view === 'checks') {
           const checks = checksByProject.get(project.id) ?? []
@@ -1917,6 +1942,7 @@ export function RunsPage() {
           return {
             project,
             displayName,
+            ...failures,
             schedules,
             schedule,
             needsAttention,
@@ -1945,6 +1971,7 @@ export function RunsPage() {
           return {
             project,
             displayName,
+            ...failures,
             schedules,
             schedule,
             needsAttention,
@@ -1985,6 +2012,7 @@ export function RunsPage() {
         return {
           project,
           displayName,
+          ...failures,
           schedules,
           schedule,
           needsAttention,
@@ -2021,6 +2049,8 @@ export function RunsPage() {
     schedulesQueries,
     setupQueries,
     statusByProjectName,
+    statusQuery.data,
+    statusQuery.isError,
     view,
   ])
 
@@ -2055,7 +2085,7 @@ export function RunsPage() {
       <div className="page-room" role="alert">
         <h1 className="text-heading-30 text-primary">Runs</h1>
         <p className="mt-3 text-copy-15 text-primary">Runs could not be loaded.</p>
-        <p className="mt-1 text-copy-14 text-secondary">{describeError(projectsQuery.error)}</p>
+        <p className="mt-1 text-copy-14 text-secondary">{extractErrorMessage(projectsQuery.error)}</p>
         <Button
           type="button"
           variant="outline"
@@ -2082,7 +2112,7 @@ export function RunsPage() {
         </div>
 
         {canOperate ? (
-          isDashboardManagedSweeps() ? (
+          managedChecks ? (
             <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>
           ) : projects.length > 0 ? (
             <Button
@@ -2145,7 +2175,7 @@ export function RunsPage() {
           {allRunsFailed ? (
             <div role="alert" className="border-t border-(--line-control) py-8">
               <p className="text-copy-15-strong text-primary">Runs could not be loaded</p>
-              <p className="mt-1 text-copy-14 text-secondary">{extractApiErrorInfo(firstRunError).message || describeError(firstRunError)}</p>
+              <p className="mt-1 text-copy-14 text-secondary">{extractErrorMessage(firstRunError)}</p>
               <Button
                 type="button"
                 variant="outline"
@@ -2158,7 +2188,7 @@ export function RunsPage() {
               </Button>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="stack-table overflow-x-auto">
               <table className="w-full border-collapse text-left">
                 <thead>
                   {view === 'checks' ? (
@@ -2208,11 +2238,13 @@ export function RunsPage() {
                           key={row.project.id}
                           project={row.project}
                           displayName={row.displayName}
+                          runsFailed={row.runsFailed}
+                          schedulesFailed={row.schedulesFailed}
                           checks={row.checks}
                           schedule={row.schedule}
                           setup={row.setup}
                           isOpen={isOpen}
-                          canOperate={canOperate}
+                          canOperate={canRunChecks}
                           highlightedRunId={highlightedRunId}
                           cancellingKey={cancellingKey}
                           onToggle={() => toggleProjectRow(row.project.id)}
@@ -2227,6 +2259,8 @@ export function RunsPage() {
                           key={row.project.id}
                           project={row.project}
                           displayName={row.displayName}
+                          runsFailed={row.runsFailed}
+                          schedulesFailed={row.schedulesFailed}
                           scans={row.scans}
                           schedule={row.schedule}
                           trend={row.trend}
@@ -2247,6 +2281,8 @@ export function RunsPage() {
                         key={row.project.id}
                         project={row.project}
                         displayName={row.displayName}
+                        runsFailed={row.runsFailed}
+                        schedulesFailed={row.schedulesFailed}
                         integrations={row.integrations}
                         syncRuns={row.syncRuns}
                         schedules={row.schedules}
@@ -2267,7 +2303,7 @@ export function RunsPage() {
         </>
       )}
 
-      {canOperate ? (
+      {canRunChecks ? (
         <RunCheckSheet
           open={sheetOpen}
           mode={sheetMode}

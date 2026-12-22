@@ -65,11 +65,15 @@ async function renderRuns({
   account = null,
   runsByProject = {},
   previews = {},
+  failing = () => false,
+  view = 'checks',
 }: {
   projectCount?: number
   account?: SignedInAccount | null
   runsByProject?: Record<string, RunDto[]>
   previews?: Record<string, ReturnType<typeof runPreviewFixture>>
+  failing?: (path: string) => boolean
+  view?: 'checks' | 'scans' | 'updates'
 } = {}) {
   const fixture = createDashboardFixture({})
   fixture.dashboard.projects = fixture.dashboard.projects.slice(0, projectCount)
@@ -80,6 +84,7 @@ async function renderRuns({
   const restore = mockFetch((url, init) => {
     const path = pathOf(url).split('?')[0]!
     const method = init?.method ?? 'GET'
+    if (method === 'GET' && failing(decodeURIComponent(path))) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
     if (path === '/api/v1/projects' && method === 'GET') return jsonResponse(projects)
     if (path === '/api/v1/status' && method === 'GET') return jsonResponse({ projects: [] })
     if (path.endsWith('/schedules') && method === 'GET') return jsonResponse([])
@@ -108,7 +113,7 @@ async function renderRuns({
   onTestFinished(restore)
 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const router = createAppRouter(queryClient, { initialEntries: ['/runs'] })
+  const router = createAppRouter(queryClient, { initialEntries: [view === 'checks' ? '/runs' : `/runs?runsView=${view}`] })
   await router.load()
   render(
     <QueryClientProvider client={queryClient}>
@@ -252,4 +257,19 @@ test('RunsPage orders failed projects first across projects, expands history lin
   await waitFor(() => expect(singleRunPosts).toEqual([
     { projectName: projects[1]!.name, body: { previewToken: `tok-${projects[1]!.name}`.padEnd(64, 'a') } },
   ]))
+})
+
+// The second project's reads succeed and are empty, so its own row still says Never and Not scheduled.
+test.each(['checks', 'scans'] as const)('a project whose runs or schedule did not load says so on %s, never Never or Not scheduled', async view => {
+  const [unread] = createDashboardFixture().dashboard.projects.map(entry => entry.project.name)
+  const { projects } = await renderRuns({
+    projectCount: 2, view,
+    failing: path => [`/api/v1/projects/${unread}/runs`, `/api/v1/projects/${unread}/schedules`].includes(path),
+  })
+  const rowOf = (index: number) => within(document.querySelector('tbody')!).getByText(projects[index]!.displayName || projects[index]!.name).closest('tr')!
+
+  await waitFor(() => expect(within(rowOf(0)).getAllByText('Could not load')).toHaveLength(2))
+  expect(within(rowOf(0)).queryByText(/^(Never|Not scheduled)$/)).toBeNull()
+  expect(within(rowOf(1)).getByText('Never')).toBeTruthy()
+  expect(within(rowOf(1)).getByText('Not scheduled')).toBeTruthy()
 })
