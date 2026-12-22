@@ -332,6 +332,7 @@ export async function historyRoutes(app: FastifyInstance) {
 
     const runIds = projectRuns.map(r => r.id)
     const runCreatedAtById = new Map(projectRuns.map(r => [r.id, r.createdAt]))
+    const runLocationById = new Map(projectRuns.map(r => [r.id, r.location]))
 
     // Project only the columns timeline computes from (never load unused
     // rawResponse / answerEvidence / citedUrls / usage blobs) and push the
@@ -465,11 +466,12 @@ export async function historyRoutes(app: FastifyInstance) {
     // spellings of a query moves both spellings' answers onto the kept one,
     // so a run that asked both holds two answers in one engine's slot. Read
     // them as one answer, as `runs` does (mentioned if either was, cited if
-    // either was), so an engine's history never changes inside one run.
+    // either was), so an engine's history never changes inside one run. The
+    // location is the one `computeTransitions` compares by.
     function oneAnswerPerRunAndLocation(snaps: readonly ResolvedTimelineSnapshot[]): ResolvedTimelineSnapshot[] {
       const slots = new Map<string, { snap: ResolvedTimelineSnapshot; states: CitationState[] }>()
       for (const snap of snaps) {
-        const key = JSON.stringify([snap.runId, snap.location])
+        const key = JSON.stringify([snap.runId, snap.location ?? runLocationById.get(snap.runId) ?? null])
         const slot = slots.get(key)
         if (!slot) {
           slots.set(key, { snap, states: [snap.citationState] })
@@ -485,11 +487,14 @@ export async function historyRoutes(app: FastifyInstance) {
 
     function computeTransitions(snaps: readonly ResolvedTimelineSnapshot[], scope: 'query' | 'location') {
       // Query points combine all locations. Engine and model points keep
-      // their own history for each location, including the unlocated slot.
+      // their own history for each location. An answer whose engine ignored
+      // the location is saved without one and counts at its run's location,
+      // as in the visibility report. Answers of runs that asked from no
+      // location keep their own unlocated slot.
       const previous = new Map<string | null, { answerMentioned: boolean; lastMeasured: CitationState | null }>()
       return snaps.map(snap => {
         const runCreatedAt = runCreatedAtById.get(snap.runId)
-        const key = scope === 'location' ? snap.location : null
+        const key = scope === 'location' ? snap.location ?? runLocationById.get(snap.runId) ?? null : null
         const prev = previous.get(key)
         const lastMeasured = prev?.lastMeasured ?? null
         const transition = citationTransition(lastMeasured, snap.citationState)

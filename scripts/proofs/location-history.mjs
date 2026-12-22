@@ -147,7 +147,7 @@ function sweep({ fn, scopes }) {
   const [change, compute] = declaration(transition)
   const [legacy, initialLegacy] = declaration(visibility, ts.NodeFlags.Let)
   const [canonical, initialMention] = declaration(mention, ts.NodeFlags.Let)
-  const locals = [rows, scope, map, row, stamp, key, prev, baseline, change, legacy, canonical, 'runCreatedAtById']
+  const locals = [rows, scope, map, row, stamp, key, prev, baseline, change, legacy, canonical, 'runCreatedAtById', 'runLocationById']
   assert.equal(new Set(locals).size, locals.length)
 
   const values = new Map([[scope, 'scope']])
@@ -184,6 +184,16 @@ function sweep({ fn, scopes }) {
           assert.equal(name(node.left.name), 'lastMeasured')
           assert.equal(node.right.kind, ts.SyntaxKind.NullKeyword)
           return '(if prior.Some? then prior.value.lastMeasured else None)'
+        }
+        // The answer's own location, else its run's. sweep-order.mjs binds
+        // runLocationById to the selected runs.
+        if (ts.isBinaryExpression(node.left)) {
+          assert.equal(node.left.operatorToken.kind, ts.SyntaxKind.QuestionQuestionToken)
+          assert.equal(node.right.kind, ts.SyntaxKind.NullKeyword)
+          const own = expr(node.left.left)
+          const [asked] = args(node.left.right, 'runLocationById', 'get', 1)
+          const run = expr(asked)
+          return `(if ${own}.Some? then ${own} else if ${run} in places then places[${run}] else None)`
         }
         assert.equal(name(node.left), stamp)
         return '(if stamp.Some? then stamp.value else ' + expr(node.right) + ')'
@@ -244,11 +254,11 @@ function sweep({ fn, scopes }) {
     'visibilityTransition', 'mentionState', 'mentionTransition', 'location',
   ], node => expr(node))
   return `
-function ComputeTransitions(xs: seq<TimelineAnswer>, times: map<string, string>, series: TimelineSeries): TimelineHistory
+function ComputeTransitions(xs: seq<TimelineAnswer>, times: map<string, string>, places: map<string, Option<string>>, series: TimelineSeries): TimelineHistory
   decreases |xs|
 {
   if |xs| == 0 then TimelineHistory(map[], []) else
-  var history := ComputeTransitions(xs[..|xs|-1], times, series);
+  var history := ComputeTransitions(xs[..|xs|-1], times, places, series);
   var row := xs[|xs|-1];
   var scope := if series == QuerySeries then ${scopes.get('runEntries')}
                else if series == ProviderSeries then ${scopes.get('providerRuns')} else ${scopes.get('modelRuns')};

@@ -193,6 +193,7 @@ export const indexes = {
   ],
   'packages/api-routes/src/history.ts': [
     ['historyRoutes.get /projects/:name/timeline', 'runCreatedAtById', 'projectRuns', 'id', 'createdAt'],
+    ['historyRoutes.get /projects/:name/timeline', 'runLocationById', 'projectRuns', 'id', 'location'],
     ['historyRoutes.get /projects/:name/snapshots/diff', 'runsById', 'runRows', 'id', '*'],
   ],
   'packages/api-routes/src/market-competitor-names.ts': [
