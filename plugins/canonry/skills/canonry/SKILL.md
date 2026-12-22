@@ -309,6 +309,7 @@ Read only references relevant to the requested task. They are not required for M
 - [Getting started: the first-run loop and questions to ask](references/getting-started.md)
 - [CLI commands and JSON return shapes](references/canonry-cli.md)
 - [Interpreting stored evidence and regressions](references/aeo-analysis.md)
+- [Connect Search Console, Analytics and SEO rankings, and turn searches into queries](references/connect-search-data.md)
 - [Indexing workflow after inspection and approval](references/indexing.md)
 - [Approved WordPress workflow](references/wordpress-integration.md)
 - [Server-side traffic setup and diagnosis](references/server-side-traffic.md)

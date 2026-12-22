@@ -43,8 +43,12 @@ Use these Google guides:
 5. Add these scopes:
    - `https://www.googleapis.com/auth/adwords`
    - `https://www.googleapis.com/auth/tagmanager.readonly`
-6. If the OAuth application is in Testing, add the authorizing Google account
-   as a test user.
+6. If the OAuth application is External, choose **Publish app** on the
+   [Audience page](https://console.cloud.google.com/auth/audience). In Testing,
+   Google ends each connection after seven days.
+   Google shows a warning screen for these permissions until it reviews your
+   application. [The setup page](google-search-console-setup.md#external-or-internal-app)
+   shows how to continue.
 7. Create an OAuth client of type **Web application**.
 8. Add Canonry's exact callback to the client's authorized redirect URIs.
 
@@ -381,7 +385,9 @@ After you change its Google permissions, reconnect Tag Manager.
 ### OAuth stops after seven days
 
 An external OAuth application in Google testing mode can issue a refresh token
-that expires after seven days. Use production status for scheduled operation.
+that expires after seven days. Choose **Publish app** on the
+[Audience page](https://console.cloud.google.com/auth/audience), then connect
+each provider again.
 
 ### Integrity remains `runtime-unverified`
 

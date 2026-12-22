@@ -1124,7 +1124,7 @@ cnry key whoami [--format json]                # introspect the CURRENT key (nam
 
 ```bash
 cnry google connect <project>                          # initiate OAuth flow
-cnry google disconnect <project>                       # disconnect GSC
+cnry google disconnect <project>                       # disconnect GSC; deletes the saved Search Console history
 cnry google status <project>                           # connection status
 cnry google properties <project>                       # list websites and platform profiles
 cnry google set-property <project> <url>               # select a website for sync

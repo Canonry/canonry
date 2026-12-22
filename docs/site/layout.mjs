@@ -19,7 +19,7 @@ function icon(name) {
 }
 const symbols = {
   '/': 'home', '/quickstart': 'box', '/features': 'grid', '/directory': 'book', '/agents': 'agent', '/recipes': 'book',
-  '/guides/ai-visibility-json': 'book', '/guides/multi-location': 'book',
+  '/guides/connect-search-data': 'book', '/guides/ai-visibility-json': 'book', '/guides/multi-location': 'book',
   '/guides/competitor-citation-gaps': 'book', '/guides/crawlers-citations-referrals': 'book',
   '/cli': 'cli', '/api': 'api', '/tools': 'tool', '/handbook': 'book',
 }
