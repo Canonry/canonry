@@ -11,9 +11,16 @@ import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 afterEach(cleanup)
 
 const createdAt = '2026-08-01T12:00:00.000Z'
-const market = (stableKey: string, label: string, domain: string) => ({
-  stableKey, label, targetKeys: ['harbor'], competitors: [{ stableKey: domain, domain, label: domain, aliases: [] }],
+const market = (stableKey: string, label: string, domain: string, target: string) => ({
+  stableKey, label, targetKeys: [target], competitors: [{ stableKey: domain, domain, label: domain, aliases: [] }],
 })
+const house = (stableKey: string, label: string) => ({
+  stableKey, label, aliases: [label], urlMatchers: [{ kind: 'prefix', host: 'stays.example', pathPrefix: `/${stableKey}`, pathCase: 'insensitive' }], mentionNotApplicable: false, discoveryIdentity: `sitemap:${stableKey}`,
+})
+const node = (stableKey: string, queryId: string, queryText: string) => ({
+  stableKey, queryId, queryText, context: { providers: ['openai'], models: { openai: 'search-model' }, location: null }, expectedSnapshots: 1,
+})
+const provenance = { source: 'manual', sourceId: null, capturedAt: createdAt }
 const ADVANCED = measurementPlanResponseSchema.parse({ active: {
   revision: 7,
   checksum: 'a'.repeat(64),
@@ -21,12 +28,15 @@ const ADVANCED = measurementPlanResponseSchema.parse({ active: {
   plan: {
     schemaVersion: 2,
     identities: { projectBrand: { canonicalHost: 'stays.example', ownedHosts: ['stays.example'], names: ['Stays'] } },
-    targets: [{ stableKey: 'harbor', label: 'Harbor House', aliases: ['Harbor House'], urlMatchers: [{ kind: 'prefix', host: 'stays.example', pathPrefix: '/harbor', pathCase: 'insensitive' }], mentionNotApplicable: false, discoveryIdentity: 'sitemap:harbor' }],
-    groups: [market('coast', 'Coast', 'coast-rival.example'), market('lake', 'Lake', 'lake-rival.example')],
-    querySnapshots: [{ queryId: 'q1', queryText: 'nearby stays', provenance: { source: 'manual', sourceId: null, capturedAt: createdAt } }],
-    assignments: [{ targetKey: 'harbor', queryId: 'q1', queryClass: 'non-brand', executionNodeKey: 'node1' }],
-    executionNodes: [{ stableKey: 'node1', queryId: 'q1', queryText: 'nearby stays', context: { providers: ['openai'], models: { openai: 'search-model' }, location: null }, expectedSnapshots: 1 }],
-    usageEdges: [{ executionNodeKey: 'node1', targetKey: 'harbor', queryId: 'q1' }],
+    targets: [house('harbor', 'Harbor House'), house('pier', 'Pier House')],
+    groups: [market('coast', 'Coast', 'coast-rival.example', 'pier'), market('lake', 'Lake', 'lake-rival.example', 'harbor')],
+    querySnapshots: [{ queryId: 'q1', queryText: 'nearby stays', provenance }, { queryId: 'q2', queryText: 'rooms by the sea', provenance }],
+    assignments: [
+      { targetKey: 'harbor', queryId: 'q1', queryClass: 'non-brand', executionNodeKey: 'node1' },
+      { targetKey: 'pier', queryId: 'q2', queryClass: 'non-brand', executionNodeKey: 'node2' },
+    ],
+    executionNodes: [node('node1', 'q1', 'nearby stays'), node('node2', 'q2', 'rooms by the sea')],
+    usageEdges: [{ executionNodeKey: 'node1', targetKey: 'harbor', queryId: 'q1' }, { executionNodeKey: 'node2', targetKey: 'pier', queryId: 'q2' }],
     compiledChecksum: 'b'.repeat(64),
   },
 } })
@@ -39,11 +49,12 @@ const NO_CHECKS = competitorLandscapeResponseSchema.parse({
   marketState: null,
   truncated: false,
 })
+const cited = (domain: string, citationCount: number) => ({ ...NO_CHECKS.project, domain, label: domain, surfaceClass: 'other' as const, citationCount })
 
 const failure = (message: string, code = 'INTERNAL_ERROR', status = 500) => jsonResponse({ error: { code, message } }, status)
 
-/** Mounts the page over stored reads. `writes` is every write it sends; `failReads` makes the next results read fail. */
-async function mount(plan: () => unknown, competitors: () => unknown, results: (runId: string | null) => Response | Promise<Response> = () => jsonResponse(NO_CHECKS), refuse: () => Response | null = () => null) {
+/** Mounts the page over stored reads, with any others in `reads`. `writes` is every write it sends; `failReads` makes the next results read fail. */
+async function mount(plan: () => unknown, competitors: () => unknown, results: (query: URLSearchParams) => Response | Promise<Response> = () => jsonResponse(NO_CHECKS), refuse: () => Response | null = () => null, reads: Record<string, unknown> = {}) {
   const writes: { path: string; body: unknown }[] = []
   const answer = (body: unknown) => body instanceof Response ? body : jsonResponse(body)
   let failing = false
@@ -56,8 +67,9 @@ async function mount(plan: () => unknown, competitors: () => unknown, results: (
     if (path === '/projects/stays') return jsonResponse({ id: 'p1', name: 'stays', displayName: 'Stays', canonicalDomain: 'stays.example', providers: ['openai'], locations: [] })
     if (path === '/projects/stays/measurement-plan') return answer(plan())
     if (path === '/projects/stays/competitors') return answer(competitors())
-    if (path === '/projects/stays/analytics/competitors') return failing ? failure('temporary failure') : results(new URL(url, 'http://localhost').searchParams.get('runId'))
+    if (path === '/projects/stays/analytics/competitors') return failing ? failure('temporary failure') : results(new URL(url, 'http://localhost').searchParams)
     if (path === '/projects/stays/notes') return jsonResponse({ notes: [] })
+    if (path in reads) return jsonResponse(reads[path])
     return jsonResponse({ error: { code: 'NOT_FOUND', message: 'outside the fixture' } }, 404)
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -108,6 +120,29 @@ test('on an Advanced site a competitor is drafted for the picked market and neve
   ]))
 })
 
+test('a picked market shows its own cited sites and queries, not every market\'s', async () => {
+  const lake = competitorLandscapeResponseSchema.parse({
+    ...NO_CHECKS, scope: { kind: 'group', groupKey: 'lake' }, runCount: 1, runIds: ['r1'],
+    pinned: [{ ...cited('lake-rival.example', 1), pinned: true, mentionCount: 2 }], otherSources: [cited('lake-guide.example', 3)],
+    evidence: { ...NO_CHECKS.evidence, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, mentionCredits: 2 },
+  })
+  const named = (query: string) => ({ query, provider: 'openai', model: 'search-model', answerMentioned: false, mentionedCompetitorDomains: ['lake-rival.example'] })
+  await mount(() => ADVANCED, () => [], query => jsonResponse(query.get('groupKey') === 'lake' ? lake : NO_CHECKS), undefined, {
+    '/runs/r1': { id: 'r1', snapshots: [named('nearby stays'), named('rooms by the sea')] },
+    '/projects/stays/analytics/sources': { answerTotal: 9, byProvider: {}, ranked: { answerTotal: 9, domainTotal: 1, truncatedDomainCount: 0, entries: [{ domain: 'coast-guide.example', count: 9 }] } },
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /All markets/ }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Lake' }))
+
+  fireEvent.click(await screen.findByRole('button', { name: /^Expand lake.rival/i }))
+  expect(await screen.findByText('nearby stays')).toBeTruthy()
+  expect(screen.queryByText('rooms by the sea')).toBeNull()
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Cited sites 2' }))
+  const rows = within(screen.getByRole('table', { name: 'Cited sites' })).getAllByRole('row').slice(1).map(row => row.textContent)
+  expect(rows).toEqual([expect.stringMatching(/^lake-guide\.example.*75.*3 of 4/), expect.stringMatching(/^lake-rival\.example.*25.*1 of 4/)])
+})
+
 test('a site without an Advanced plan adds to its one list, and keeps it on screen when a refresh fails', async () => {
   let list = (): unknown => failure('Database is busy')
   const { writes, failReads } = await mount(() => ({ active: null }), () => list())
@@ -126,16 +161,23 @@ test('a site without an Advanced plan adds to its one list, and keeps it on scre
   expect(screen.getByText('rival.example')).toBeTruthy()
 })
 
-test('the numbers wait for the latest check, and a failed read is an error rather than Not measured', async () => {
+test('the numbers wait for the latest check in every location, and a failed read is an error rather than Not measured', async () => {
+  const project = { ...NO_CHECKS.project, mentionCount: 3, citationCount: 1, shareOfVoice: 75, answeredResults: 4 }
   const results = competitorLandscapeResponseSchema.parse({
-    ...NO_CHECKS, runCount: 1, runIds: ['r1'],
-    project: { ...NO_CHECKS.project, mentionCount: 3, citationCount: 1, shareOfVoice: 75, answeredResults: 4 },
+    ...NO_CHECKS, runCount: 2, runIds: ['south', 'north'], project,
     // One answer listed no source. It still counts as an answer that did not cite the site.
     evidence: { ...NO_CHECKS.evidence, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, mentionCredits: 4 },
+    trend: { truncated: false, points: [{
+      runId: 'south', runIds: ['south', 'north'], createdAt, comparableToPrevious: false,
+      mentionCredits: 4, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, brands: [project].map(({ domain, mentionCount, citationCount, shareOfVoice }) => ({ domain, mentionCount, citationCount, shareOfVoice })),
+    }] },
   })
+  const list = (answerTotal: number) => ({ answerTotal, domainTotal: 1, truncatedDomainCount: 0, entries: [{ domain: 'guide.example', count: 2 }] })
   let settle!: (response: Response) => void
   let latest = new Promise<Response>(resolve => { settle = resolve })
-  await mount(() => ({ active: null }), () => [{ id: 'c1', domain: 'rival.example', aliases: [], autoAliases: [], createdAt }], runId => runId ? latest : jsonResponse(results))
+  await mount(() => ({ active: null }), () => [{ id: 'c1', domain: 'rival.example', aliases: [], autoAliases: [], createdAt }],
+    query => query.get('runId') === 'south,north' ? latest.then(response => response.clone()) : query.has('runId') ? failure('one location is not the whole check') : jsonResponse(results),
+    undefined, { '/projects/stays/analytics/sources': { answerTotal: 4, ranked: list(4), byProvider: { openai: list(2) } } })
   expect(await screen.findByText('Loading competitors')).toBeTruthy()
   expect(screen.queryByText('Not measured')).toBeNull()
 
@@ -154,4 +196,12 @@ test('the numbers wait for the latest check, and a failed read is an error rathe
   fireEvent.click(screen.getByRole('button', { name: /^Expand rival/i }))
   expect((await screen.findByRole('alert')).textContent).toContain('Could not load the answers.')
   expect(screen.queryByText('Never named where you were missing')).toBeNull()
+
+  // A site's share is of the answers in view: every engine's, then the picked engine's.
+  fireEvent.click(screen.getByRole('tab', { name: 'Cited sites 1' }))
+  expect(await screen.findByText('2 of 4')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /All engines/ }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'OpenAI' }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Cited sites 1' }))
+  expect(await screen.findByText('2 of 2')).toBeTruthy()
 })

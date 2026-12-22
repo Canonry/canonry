@@ -1085,7 +1085,7 @@ const competitorAliasBlockInputSchema = competitorAliasBlockRequestSchema.safeEx
   project: projectNameSchema,
   domain: competitorDomainInputSchema,
 })
-const latestSweepRunIdDescription = 'A run id, or latest for the latest sweep (the run the measurement reads display). Omit to pool all sweeps in the selected window, including when filtering by query class.'
+const latestSweepRunIdDescription = 'A run id, several separated by commas (one per location of a check), or latest for the latest sweep (the run the measurement reads display). Omit to pool all sweeps in the selected window, including when filtering by query class.'
 const competitorLandscapeInputSchema = competitorLandscapeQuerySchema.safeExtend({
   project: projectNameSchema,
   runId: z.string().trim().min(1).optional().describe(latestSweepRunIdDescription),

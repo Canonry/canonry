@@ -27,6 +27,7 @@ import {
   hostOf,
   isCitationStateMeasured,
   LATEST_RUN_ID,
+  parseRunIdFilter,
   parseInclusiveEndMs,
   parseStoredMeasurementPlanAnyVersion,
   parseWindow,
@@ -151,7 +152,7 @@ export function selectLandscapePopulation(
     eq(runs.projectId, project.id),
     eq(runs.kind, RunKinds['answer-visibility']),
     selection?.runIds ? inArray(runs.id, [...selection.runIds]) : undefined,
-    latestRunIds ? inArray(runs.id, latestRunIds) : filters.runId ? eq(runs.id, filters.runId) : undefined,
+    latestRunIds ? inArray(runs.id, latestRunIds) : filters.runId ? inArray(runs.id, parseRunIdFilter(filters.runId)) : undefined,
     lowerBound ? gte(runs.createdAt, lowerBound) : undefined,
     upperBound ? lte(runs.createdAt, upperBound) : undefined,
   )).all()
@@ -281,7 +282,10 @@ export { COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT }
 
 /**
  * Whether an answer belongs in a cited rate: its engine returns sources, even
- * if this answer listed none. The visibility report divides by the same answers.
+ * if this answer listed none. The visibility report divides by the same answers,
+ * except that on an Advanced plan it leaves out one whose sources were only
+ * partly saved. Here that answer stays, with the links it did save, and
+ * `incompleteSourceResults` counts it.
  */
 function citationMeasured(snapshot: StoredCitationObservation): boolean {
   return isCitationStateMeasured(readCitationState(snapshot))

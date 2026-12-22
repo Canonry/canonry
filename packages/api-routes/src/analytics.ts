@@ -10,7 +10,7 @@ import {
   effectiveDomains, emptyGapAnalysis, evaluateModelPointerExposure, normalizeProjectDomain, parseWindow, RunKinds, RunStatuses,
   RunTriggers, windowCutoff, validationError, notFound, compileBrandAliases, hostMatchesAnyDomain, hostMatchesDomain,
   hostOf, matcherMatchesText, normalizeQueryText, queryClassFilterSchema, sourceBreakdownQuerySchema, answerProseForMentions,
-  prepareBrandMatchText, LATEST_RUN_ID, SOURCE_BREAKDOWN_COUNT_UNITS, SOURCE_CATEGORY_TOP_DOMAIN_LIMIT, RatioUnits, roundRatio,
+  prepareBrandMatchText, LATEST_RUN_ID, parseRunIdFilter, SOURCE_BREAKDOWN_COUNT_UNITS, SOURCE_CATEGORY_TOP_DOMAIN_LIMIT, RatioUnits, roundRatio,
 } from '@canonry/canonry-contracts'
 import type {
   BrandMetricsDto, CitationState, GapAnalysisDto, SourceBreakdownDto,
@@ -855,7 +855,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
     // class-scoped read can name the current sweep without knowing its id.
     const latestRequested = parsedFilters.data.runId === LATEST_RUN_ID
     const latestRuns = latestRequested ? latestSweepRuns(app.db, project.id) : null
-    const requestedRunId = latestRequested ? null : parsedFilters.data.runId ?? null
+    const requestedRunIds = latestRequested || parsedFilters.data.runId === undefined ? [] : parseRunIdFilter(parsedFilters.data.runId)
     const queryClass = parsedFilters.data.queryClass ?? 'all'
     const includeByQuery = parsedFilters.data.includeByQuery !== 'false' && parsedFilters.data.includeByQuery !== '0'
 
@@ -907,7 +907,7 @@ export async function analyticsRoutes(app: FastifyInstance) {
       if (mapped) storedSurfaceClasses.set(normalizeProjectDomain(row.domain), mapped)
     }
 
-    if (requestedRunId) {
+    for (const requestedRunId of requestedRunIds) {
       // An unknown id and an excluded run both used to read as "no sources".
       // Say which one it is instead.
       const requested = app.db
@@ -943,8 +943,8 @@ export async function analyticsRoutes(app: FastifyInstance) {
       )
     }
 
-    // All sweep runs in window (or the one requested run)
-    const runsInWindow = readWindowRuns(latestRuns?.map(run => run.id) ?? (requestedRunId ? [requestedRunId] : undefined))
+    // All sweep runs in window (or the requested ones)
+    const runsInWindow = readWindowRuns(latestRuns?.map(run => run.id) ?? (requestedRunIds.length ? requestedRunIds : undefined))
     // A sweep is every run that shares a timestamp: one per location of a
     // multi-location sweep. `lastSweeps` keeps the newest N of them whole.
     const sweepsInWindow = groupRunsByCreatedAt(runsInWindow)
@@ -1150,9 +1150,9 @@ export async function analyticsRoutes(app: FastifyInstance) {
       pooledAcrossRuns: windowRuns.length > 1,
       unclassifiedAnswers,
       filters,
-      // Compatibility field: the requested run, else the newest sweep's
-      // representative. A pooled read is scoped by `runIds`, never by this.
-      runId: requestedRunId ?? latestRunId,
+      // Compatibility field: the newest sweep's representative, which is the
+      // requested run when one was named. A pooled read is scoped by `runIds`.
+      runId: latestRunId,
       runIds: pooledRunIds(windowRuns),
       countUnits: SOURCE_BREAKDOWN_COUNT_UNITS,
       window,

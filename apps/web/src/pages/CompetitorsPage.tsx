@@ -27,8 +27,10 @@ import {
   formatPercent,
   formatPointDelta,
   formatZonedInstant,
+  LATEST_RUN_ID,
   normalizeCompetitorDomain,
   normalizeProjectDomain,
+  normalizeQueryText,
   ownValue,
   ProviderNames,
   QueryClasses,
@@ -574,11 +576,11 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
 
   const periodLandscape = periodLandscapeQuery.data
   const latestTrendPoint = periodLandscape?.trend?.points.at(-1)
-  const latestRunId = latestTrendPoint?.runId ?? periodLandscape?.runIds?.[0] ?? null
-  const latestRunIds = useMemo(() => {
-    if (latestTrendPoint?.runIds?.length) return latestTrendPoint.runIds
-    return latestRunId ? [latestRunId] : []
-  }, [latestTrendPoint, latestRunId])
+  // The newest check in the period, with every location's run. Where nobody was named there is
+  // no trend to say which runs that is.
+  const latestCheck = latestTrendPoint
+    ? (latestTrendPoint.runIds ?? [latestTrendPoint.runId]).join(',')
+    : (customRange ? periodLandscape?.runIds?.[0] : periodLandscape?.runCount ? LATEST_RUN_ID : undefined) ?? null
 
   const latestLandscapeQuery = useQuery({
     ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
@@ -588,7 +590,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
         ...(effectiveWindow ? { window: effectiveWindow } : {}),
         ...(customRange ? { from: customRange.from, to: customRange.to } : {}),
         queryClass,
-        runId: latestRunId ?? undefined,
+        runId: latestCheck ?? undefined,
         ...(selectedProvider ? { provider: selectedProvider } : {}),
         ...(selectedProvider && selectedModel ? { model: selectedModel } : {}),
         ...(isAdvancedV2
@@ -598,7 +600,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
           : {}),
       },
     }),
-    enabled: Boolean(projectName) && !embedded && Boolean(latestRunId),
+    enabled: Boolean(projectName) && !embedded && Boolean(latestCheck),
     staleTime: 0,
   })
 
@@ -608,12 +610,13 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
       path: { name: projectName },
       query: {
         window: effectiveWindow ?? 'all',
-        runId: latestRunId ?? undefined,
+        runId: latestCheck ?? undefined,
         queryClass,
         includeByQuery: 'false',
       },
     }),
-    enabled: Boolean(projectName) && !embedded && Boolean(latestRunId),
+    // It covers every market, so one market's sites come from that market's results.
+    enabled: Boolean(projectName) && !embedded && Boolean(latestCheck) && activeGroupKey === null,
     staleTime: 0,
   })
 
@@ -634,7 +637,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   })
 
   const runDetailQueries = useQueries({
-    queries: latestRunIds.map(id => ({
+    queries: (latestLandscapeQuery.data?.runIds ?? []).map(id => ({
       ...getApiV1RunsByIdOptions({ client: heyClient, path: { id } }),
       enabled: Boolean(expandedCompetitor) && activeTab === 'rows' && !embedded,
       staleTime: 60_000,
@@ -996,25 +999,36 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
     }
   }, [latestLandscape?.observedNames, latestLandscape?.observedNamesTotal, periodLandscape?.observedNames, periodLandscape?.observedNamesTotal, project?.aliases, projectDomain, projectLabel, trackedCompetitors])
 
-  // Cited sites list from analytics/sources
+  // Cited sites come from analytics/sources, or from the picked market's own results.
   const citedSitesData = useMemo(() => {
-    const sources = sourcesQuery.data
-    if (!sources) return { rows: [], truncated: false, totalCount: 0 }
-    const list = selectedProvider ? ownValue(sources.byProvider, selectedProvider) : sources.ranked
-    if (!list) return { rows: [], truncated: false, totalCount: 0 }
+    let sites: { domain: string; count: number }[] = []
+    let truncated = false
+    let answerTotal = latestCitedBase
+    if (activeGroupKey !== null) {
+      if (latestLandscape) {
+        sites = [latestLandscape.project, ...latestLandscape.pinned, ...latestLandscape.observed, ...latestLandscape.otherSources]
+          .filter(row => row.citationCount > 0)
+          .map(row => ({ domain: row.domain, count: row.citationCount }))
+        truncated = latestLandscape.truncated
+      }
+    } else {
+      const list = selectedProvider ? ownValue(sourcesQuery.data?.byProvider ?? {}, selectedProvider) : sourcesQuery.data?.ranked
+      if (list) {
+        sites = [...list.entries]
+        truncated = list.truncatedDomainCount > 0 || list.domainTotal > sites.length
+        // The picked engine's own answers, not every engine's.
+        answerTotal = list.answerTotal ?? latestCitedBase
+      }
+    }
     const ownDomains = project?.ownedDomains ?? []
-    const sorted = [...list.entries].sort((a, b) => {
+    sites.sort((a, b) => {
       const aOwn = isOwnDomain(a.domain, projectDomain, ownDomains)
       const bOwn = isOwnDomain(b.domain, projectDomain, ownDomains)
       if (aOwn !== bOwn) return aOwn ? -1 : 1
       return b.count - a.count || a.domain.localeCompare(b.domain)
     })
-    return {
-      rows: sorted,
-      truncated: list.truncatedDomainCount > 0 || list.domainTotal > sorted.length,
-      totalCount: list.domainTotal || sorted.length,
-    }
-  }, [project?.ownedDomains, projectDomain, selectedProvider, sourcesQuery.data])
+    return { rows: sites, truncated, answerTotal }
+  }, [activeGroupKey, latestCitedBase, latestLandscape, project?.ownedDomains, projectDomain, selectedProvider, sourcesQuery.data])
 
   const tabOptions = useMemo(() => {
     const tabs: [CompetitorListTab, string][] = [
@@ -1056,6 +1070,18 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
     })
   }, [citedSitesData.rows, needle, trackedRows])
 
+  // On an Advanced site the plan says which queries a market and a query class ask.
+  const planQueries = useMemo(() => {
+    if (activePlan?.plan.schemaVersion !== 2) return null
+    const { assignments, groups, querySnapshots } = activePlan.plan
+    const market = groups.find(group => group.stableKey === activeGroupKey)
+    const targets = market && new Set(market.targetKeys)
+    const asked = new Set(assignments
+      .filter(assignment => assignment.queryClass === queryClass && (!targets || targets.has(assignment.targetKey)))
+      .map(assignment => assignment.queryId))
+    return new Set(querySnapshots.filter(query => asked.has(query.queryId)).map(query => normalizeQueryText(query.queryText)))
+  }, [activeGroupKey, activePlan, queryClass])
+
   // "Named here and you were not" queries for the currently expanded competitor row
   const namedInsteadQueries = useMemo(() => {
     if (!expandedCompetitor) return []
@@ -1070,10 +1096,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
         if (selectedModel && (snap.model ?? null) !== selectedModel) continue
         const queryText = snap.query?.trim()
         if (!queryText) continue
-        if (brandClassifier && !isAdvancedV2) {
-          const detectedClass = brandClassifier.classify(queryText)
-          if (detectedClass !== queryClass) continue
-        }
+        if (planQueries ? !planQueries.has(normalizeQueryText(queryText)) : brandClassifier && brandClassifier.classify(queryText) !== queryClass) continue
         if (snap.answerMentioned !== false) continue
         const mentionedCompetitors = snap.mentionedCompetitorDomains
         if (!mentionedCompetitors.some(d => d.toLowerCase() === targetLower)) continue
@@ -1088,7 +1111,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
       query,
       engines: [...engines].join(', '),
     }))
-  }, [brandClassifier, expandedCompetitor, isAdvancedV2, queryClass, runDetailQueries, selectedModel, selectedProvider])
+  }, [brandClassifier, expandedCompetitor, planQueries, queryClass, runDetailQueries, selectedModel, selectedProvider])
 
   const brandMetaList: CompetitorTrendBrandMeta[] = useMemo(() => {
     const labelByDomain = new Map((latestLandscape?.pinned ?? []).map(row => [row.domain.toLowerCase(), row.label]))
@@ -1205,7 +1228,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const hasCompetitors = trackedCompetitors.length > 0 || marketGroups.some(group => (group.competitors?.length ?? 0) > 0)
   // The trend comes from every check in the period and the numbers from the latest one, so
   // nothing here is a result until both reads are in.
-  const hasResults = periodLandscape !== undefined && (latestRunId === null || latestLandscape !== undefined)
+  const hasResults = periodLandscape !== undefined && (latestCheck === null || latestLandscape !== undefined)
   const failedResults = [periodLandscapeQuery, latestLandscapeQuery].filter(query => query.isError)
   const hasChecksInPeriod = hasResults && (periodLandscape?.runCount ?? 0) > 0
   const latestCheckCreatedAt = latestPoint?.createdAt ?? null
@@ -1478,7 +1501,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                     </span>
                   ) : null}
 
-                  {effectiveTab === 'sites' && selectedProvider && selectedModel ? (
+                  {effectiveTab === 'sites' && selectedProvider && selectedModel && activeGroupKey === null ? (
                     <span className="text-copy-14 text-secondary">Every model on {providerDisplayName(selectedProvider)}</span>
                   ) : null}
 
@@ -1758,7 +1781,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                           const isOpen = expandedSite === site.domain
                           const own = isOwnDomain(site.domain, projectDomain, project?.ownedDomains ?? [])
                           const knownBrand = domainToBrandName.get(site.domain.toLowerCase())
-                          const answerTotal = sourcesQuery.data?.answerTotal ?? latestCitedBase
+                          const { answerTotal } = citedSitesData
                           const siteRate = answerTotal > 0 ? (site.count / answerTotal) * 100 : null
 
                           const toggleSite = () => {
@@ -1838,7 +1861,9 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                                       <p className="text-copy-14 text-secondary">No captured page paths for this site.</p>
                                     ) : (
                                       <div className="grid gap-3">
-                                        <p className="text-copy-13 text-secondary">Pages linked in the selected period</p>
+                                        <p className="text-copy-13 text-secondary">
+                                          {`Pages linked in ${customRange ? 'all saved checks' : 'the selected period'}${activeGroupKey === null ? '' : ', in every market'}`}
+                                        </p>
                                         <ul className="divide-y divide-(--line-row)">
                                           {citedUrlsQuery.data.urls.slice(0, expandedSiteLimit).map((entry) => {
                                             const href = safeExternalHref(entry.url)

@@ -671,6 +671,19 @@ export type RankedSourceList = z.infer<typeof rankedSourceListSchema>
  */
 export const LATEST_RUN_ID = 'latest'
 
+/**
+ * What `runId` accepts on the source and competitor reads: one stored run,
+ * several separated by commas (a check of several locations is one run each),
+ * or `latest` (`LATEST_RUN_ID`).
+ */
+export const runIdFilterSchema = z.string().trim().min(1)
+  .refine(value => parseRunIdFilter(value).length > 0, '"runId" must name a run')
+
+/** Each run id a `runId` filter names, once, in the order given. */
+export function parseRunIdFilter(value: string): string[] {
+  return [...new Set(value.split(',').map(id => id.trim()).filter(Boolean))]
+}
+
 /** Pooled run ids listed per response, newest first. `runCount` always carries the full count. */
 export const POOLED_RUN_ID_LIMIT = 50
 
@@ -720,10 +733,11 @@ export const sourceBreakdownQuerySchema = z.object({
   /** Paging only. Skip this many rows independently in each ranked list. */
   offset: z.string().regex(/^\d+$/).pipe(z.coerce.number<string>().int().nonnegative()).optional(),
   /**
-   * One stored answer-visibility run, or `latest` (`LATEST_RUN_ID`) for the
-   * project's latest sweep. Omit to pool every run in the window.
+   * One stored answer-visibility run, several separated by commas, or `latest`
+   * (`LATEST_RUN_ID`) for the project's latest sweep. Omit to pool every run in
+   * the window.
    */
-  runId: z.string().trim().min(1).optional(),
+  runId: runIdFilterSchema.optional(),
   /**
    * Branded or non-brand answers only. With an active v2 measurement plan the
    * class comes from each run's frozen plan assignments; otherwise from the
@@ -898,8 +912,8 @@ export const competitorLandscapeQuerySchema = z.object({
   groupBy: z.literal('model').optional(),
   queryClass: competitorLandscapeQueryClassSchema.optional(),
   location: z.string().trim().min(1).optional(),
-  /** One stored answer-visibility run, or `latest` (`LATEST_RUN_ID`) for the project's latest sweep. Omit to pool every run in the window. */
-  runId: z.string().trim().min(1).optional(),
+  /** One stored answer-visibility run, several separated by commas, or `latest` (`LATEST_RUN_ID`) for the project's latest sweep. Omit to pool every run in the window. */
+  runId: runIdFilterSchema.optional(),
   /** Answer evidence where no frozen target Property (or Simple project brand) was mentioned. */
   answers: z.enum(['all', 'not-mentioned']).optional(),
 }).strict().superRefine((value, context) => {

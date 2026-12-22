@@ -610,7 +610,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect((await read('runId=run_normal&queryClass=branded')).trend).toBeUndefined()
   })
 
-  it('names the runs it pools and reads the latest sweep with runId=latest', async () => {
+  it('names the runs it pools and reads the latest sweep with runId=latest, or the runs named', async () => {
     const OLDER = '2026-08-10T12:00:00.000Z'
     db.insert(runs).values({
       id: 'run_older', projectId: 'project_northwind', kind: 'answer-visibility', status: 'completed',
@@ -636,6 +636,11 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect(latest).toMatchObject({ runCount: 1, runIds: ['run_normal'], evidence: { answeredResults: 1 }, competitorListRestated: false })
     expect(latest.filters.runId).toBe('latest')
     expect((await read('&runId=run_older')).runIds).toEqual(['run_older'])
+    // A check of several locations is one run each, so a read can name them all.
+    expect(await read('&runId=run_older,%20run_normal,run_older')).toMatchObject({ runCount: 2, runIds: ['run_normal', 'run_older'], evidence: { answeredResults: 2 } })
+    const nobody = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&runId=,' })
+    expect(nobody.statusCode, nobody.body).toBe(400)
+    expect(nobody.json().error).toMatchObject({ code: 'VALIDATION_ERROR' })
   })
 
   it('resolves runId=latest to the run the measurement reads display on a v2 project', async () => {

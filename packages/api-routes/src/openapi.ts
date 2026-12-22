@@ -620,14 +620,14 @@ const competitorLandscapeLocationParameter: OpenApiParameter = {
 const competitorLandscapeRunIdParameter: OpenApiParameter = {
   name: 'runId',
   in: 'query',
-  description: 'Restrict evidence to one stored answer-visibility run, or pass latest for the latest sweep (same rule as analytics/sources).',
+  description: 'Restrict evidence to one stored answer-visibility run, or to several separated by commas (a check of several locations is one run each: a trend point lists them in runIds). Pass latest for the latest sweep (same rule as analytics/sources).',
   schema: stringSchema,
 }
 
 const sourcesRunIdParameter: OpenApiParameter = {
   name: 'runId',
   in: 'query',
-  description: 'Read one stored answer-visibility run instead of pooling every run in the window. An unknown id is 404; a probe, unfinished, partially measured, or out-of-window run is 400. Pass latest to read the latest sweep: with an active measurement plan, the run the measurement reads display; otherwise the newest completed or partial sweep, every location included. A latest sweep older than the window is 400.',
+  description: 'Read one stored answer-visibility run, or several separated by commas (a check of several locations is one run each), instead of pooling every run in the window. An unknown id is 404; a probe, unfinished, partially measured, or out-of-window run is 400. Pass latest to read the latest sweep: with an active measurement plan, the run the measurement reads display; otherwise the newest completed or partial sweep, every location included. A latest sweep older than the window is 400.',
   schema: stringSchema,
 }
 
