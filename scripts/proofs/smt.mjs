@@ -8,12 +8,13 @@ import { availableParallelism } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 
-// Z3 counts its own work, and a claim takes the same amount on a busy machine as
-// on an idle one. A clock does not: it would fail a claim that holds. The hardest
-// claim takes 15 million units. The limit is about 30 seconds of one core.
-const WORK_LIMIT = 100_000_000
+// For each claim here and each Dafny proof. The solver counts its own work, and a
+// proof takes the same amount on a busy machine as on an idle one. A clock would
+// fail a proof that holds. The hardest one takes 15 million units.
+export const WORK_LIMIT = 50_000_000
 // Only for a solver that hangs.
-const DEADLINE_MINUTES = 10
+export const DEADLINE_MINUTES = 10
+export const UNDECIDED = 'It is not proved, and not shown to be wrong. At the resource limit, simplify it or raise WORK_LIMIT in scripts/proofs/smt.mjs.'
 
 function solver(dafny) {
   if (process.env.Z3_PATH) return process.env.Z3_PATH
@@ -80,12 +81,12 @@ export async function proveEquivalences(dafny, claims, cwd) {
     }
     if (answer === 'unknown') {
       const { answers: [, reason] } = await run(file, text + '\n(get-info :reason-unknown)')
-      return `Z3 could not decide ${name} ${reason}. It is not proved, and not shown to be wrong. At the resource limit, simplify the claim or raise WORK_LIMIT in scripts/proofs/smt.mjs.`
+      return `Z3 could not decide ${name} ${reason}. ${UNDECIDED}`
     }
     return `Z3 stopped at ${name}: ${[answer, stopped].filter(Boolean).join(' ') || `${answers.length} answers for ${part.length} claims`}`
   }
-  // `verify` runs three lanes side by side, so the solvers take a third of the
-  // cores at most. A fifth part would only wait for the hardest claim.
+  // `pnpm verify` runs three lanes side by side, so this one takes a third of the
+  // cores. The hardest claim is a fifth of all the work: more parts gain little.
   const count = Math.max(1, Math.min(4, problems.length, Math.floor(availableParallelism() / 3)))
   const parts = Array.from({ length: count }, (_, part) => problems.filter((_, index) => index % count === part))
   const failures = (await Promise.all(parts.map((part, index) => solve(part, `claims-${index}.smt2`)))).filter(Boolean)

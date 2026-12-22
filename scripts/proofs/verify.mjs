@@ -8,6 +8,7 @@ import { availableParallelism, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dafny } from './dafny.mjs'
+import { DEADLINE_MINUTES, UNDECIDED, WORK_LIMIT } from './smt.mjs'
 import { translate } from './translate.mjs'
 
 const compiler = fileURLToPath(new URL('../../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
@@ -86,7 +87,7 @@ export async function verify(rules, { program, models, alongside } = {}) {
     assert.ok(!/\b(?:assume|axiom|requires)\b|:verify\s+false/.test(code), 'The new proof would rest on an assumption. `%` is not supported.')
     const proof = [generated, ...rules.map(rule => oneAnswer(generated, rule))].join('\n')
     writeFileSync(join(cwd, 'rules.dfy'), proof)
-    const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--verification-time-limit', '30', 'rules.dfy'], cwd)
+    const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--resource-limit', String(WORK_LIMIT), '--verification-time-limit', String(DEADLINE_MINUTES * 60), 'rules.dfy'], cwd)
     const [{ status, stdout, stderr }, sideFailures = []] = await Promise.all([verification, alongside?.()])
     console.log(stdout.trim())
     if (status === 0) return sideFailures
@@ -95,15 +96,19 @@ export async function verify(rules, { program, models, alongside } = {}) {
     // Point at the production function or the model lemma. The generated file is already gone when an agent reads this.
     const lines = proof.split('\n')
     const failures = new Map()
-    for (const [, line] of stdout.matchAll(/^rules\.dfy\((\d+),\d+\): Error/gm)) {
+    for (const [, line, error] of stdout.matchAll(/^rules\.dfy\((\d+),\d+\): Error:? ?(.*)$/gm)) {
       const owner = lines.slice(0, Number(line)).findLast(text => /^(?:function|lemma|method|predicate) /.test(text)) ?? ''
       const [, declared] = /^(?:function|lemma|method|predicate) (\w+)/.exec(owner) ?? []
       const [, id, kind = 'function'] = /^(\w+?)(?:_(ensures|one_answer))?$/.exec(declared ?? '') ?? []
       const rule = byId.get(id) ?? byId.get(declared)
       const found = rule && byId.get(id) === rule ? kind : 'function'
-      const message = rule
-        ? `${rule.file}#${rule.name}${rule.id ? ` (${rule.id})` : ''}: ${rule && owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
-        : `the proof model ${declared ? `${declared} in ${modelFile(declared) ?? 'scripts/proofs/'}` : `on generated line ${line}`} does not verify. Read its lemma and the production code that file binds it to.`
+      const subject = rule
+        ? `${rule.file}#${rule.name}${rule.id ? ` (${rule.id})` : ''}`
+        : `the proof model ${declared ? `${declared} in ${modelFile(declared) ?? 'scripts/proofs/'}` : `on generated line ${line}`}`
+      const refuted = rule
+        ? `${subject}: ${owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
+        : `${subject} does not verify. Read its lemma and the production code that file binds it to.`
+      const message = /out of resource|timed out/.test(error) ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
       const key = rule ? (rule.id ?? rule.name) : declared ?? line
       failures.set(key, { ...failures.get(key), [found]: message })
     }

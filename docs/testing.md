@@ -194,6 +194,7 @@ is also clearer production code.
 |---|---|
 | `the code breaks this contract` | Compare both with the business rule. Fix the code, or update the contract if the rule changed and say so in the PR. |
 | `the contract allows two different answers` | Add postconditions. |
+| `could not decide` | The solver stopped without an answer. That is not a proof, and does not show the code is wrong. At the resource limit, simplify the claim, or raise `WORK_LIMIT` in [smt.mjs](../scripts/proofs/smt.mjs) and say so in the PR. |
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
 | `cannot be modelled`, `not supported` | Check the limits above. |
@@ -210,7 +211,12 @@ so run `pnpm prove` at final validation. To see whether a function is proved,
 run `pnpm proof:inventory` or search for its name under `scripts/proofs`.
 
 Z3 runs beside LemmaScript and Dafny on hosts with four or more CPUs; smaller
-hosts run them in sequence. Dafny uses at most two workers.
+hosts run them in sequence. Dafny uses at most two workers. The Z3 claims run in
+up to four parts, on a third of the cores.
+
+Each proof has a limit on solver work, not on time. A proof takes the same work
+at any load, so a busy machine makes the proofs slower and does not change the
+result. The 10-minute limit only stops a solver that hangs.
 
 `pnpm install` pins LemmaScript 0.6.23, which translates the production code.
 That translation is trusted. The first run downloads Dafny 4.11.0 with its
