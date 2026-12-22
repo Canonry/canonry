@@ -1,7 +1,8 @@
 import { eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses, shellQuote } from '@canonry/canonry-contracts'
+import { CheckCategories, CheckScopes, CheckStatuses, SchedulableRunKinds, shellQuote } from '@canonry/canonry-contracts'
 import { adsConnections } from '@canonry/canonry-db'
 import type { CheckDefinition } from '../types.js'
+import { unlessRefreshOff } from './stored-schedules.js'
 
 export const ADS_RECENT_SYNC_WARN_DAYS = 7
 export const ADS_RECENT_SYNC_FAIL_DAYS = 30
@@ -67,7 +68,7 @@ const adsRecentSyncCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'OpenAI ads recent sync',
-  run: (ctx) => {
+  run: unlessRefreshOff({ kind: SchedulableRunKinds['ads-sync'], data: 'OpenAI ads', code: 'ads.data.schedule-off' }, (ctx) => {
     if (!ctx.project) {
       return {
         status: CheckStatuses.skipped,
@@ -122,7 +123,7 @@ const adsRecentSyncCheck: CheckDefinition = {
       remediation: null,
       details,
     }
-  },
+  }),
 }
 
 export const ADS_CHECKS: readonly CheckDefinition[] = [adsConnectionCheck, adsRecentSyncCheck]

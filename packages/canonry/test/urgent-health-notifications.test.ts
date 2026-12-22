@@ -1,8 +1,10 @@
-import { test, expect, vi } from 'vitest'
+import { test, expect, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
+import Fastify from 'fastify'
+import { apiRoutes } from '@canonry/canonry-api-routes'
 import { createSchemaFixture } from '../../db/test/fixture.js'
-import { doctorHealthState, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
+import { doctorHealthState, gaDailyTotals, notifications, projects, siteLivenessState } from '@canonry/canonry-db'
 import { Notifier } from '../src/notifier.js'
 
 // Health alerts reach every webhook on a project, routine warnings included,
@@ -36,7 +38,7 @@ function harness(opts: { urgentEvents?: string[] | null; accept?: (url: string) 
   if (urgentEvents) addWebhook(URGENT, urgentEvents)
 
   const notifier = new Notifier(db, 'https://canonry.test')
-  type Sent = { url: string; event: string; health: { status: string; code: string; summary: string; previousStatus: string | null; failing: Array<{ id: string; code: string }>; added?: string[]; cleared?: string[] } }
+  type Sent = { url: string; event: string; health: { status: string; code: string; summary: string; previousStatus: string | null; failing: Array<{ id: string; code: string }>; added?: string[]; cleared?: string[]; scheduleOff?: Array<{ id: string; code: string }> } }
   const sent: Sent[] = []
   let accept = opts.accept ?? (() => true)
   const observe = (instance: Notifier) => vi.spyOn(instance as never, 'sendWebhook').mockImplementation(async (...args: unknown[]) => {
@@ -589,4 +591,95 @@ test('easing back to a warning is announced as no longer urgent, not as fixed', 
   await notifier.onHealthChecked(projectId, pass(gaStale))
   await notifier.onHealthChecked(projectId, pass(gaAging))
   expect(sent.filter(s => s.url === URGENT).at(-1)!.health.summary).toBe(`No longer urgent. ${gaAging.summary}`)
+})
+
+test('an alert open when somebody turns its schedule off closes as not fixed, and opens again with the schedule', async () => {
+  const { db, notifier, projectId, sent, to } = harness()
+  const app = Fastify()
+  onTestFinished(() => app.close())
+  app.register(apiRoutes, {
+    db,
+    skipAuth: true,
+    googleConnectionStore: {
+      listConnections: () => [],
+      getConnection: (domain, connectionType) => (connectionType === 'ga4'
+        ? { domain, connectionType, createdAt: '2026-09-01T00:00:00.000Z', updatedAt: '2026-09-01T00:00:00.000Z' }
+        : undefined),
+      upsertConnection: connection => connection,
+      updateConnection: () => undefined,
+      deleteConnection: () => false,
+    },
+  })
+  const schedule = async (payload: Record<string, unknown>) => {
+    const response = await app.inject({ method: 'PUT', url: '/api/v1/projects/urgentproj/schedule', payload })
+    expect(response.statusCode, response.body).toBeLessThan(300)
+  }
+  /** One scheduled health pass: the doctor grades the project and the notifier reads its report. */
+  const doctorPass = async () => {
+    const response = await app.inject({ method: 'GET', url: '/api/v1/projects/urgentproj/doctor?check=ga.data.recent-data,data-refresh.schedule,schedules.cron.runnable' })
+    expect(response.statusCode, response.body).toBe(200)
+    const report = response.json<{ generatedAt: string; checks: never[] }>()
+    return notifier.onHealthChecked(projectId, { checks: report.checks, checkedAt: report.generatedAt })
+  }
+  const last = (url: string) => sent.filter(s => s.url === url).at(-1)!.health
+  const old = new Date(Date.now() - 10 * 24 * 60 * 60_000).toISOString()
+  db.insert(gaDailyTotals).values({ id: 'ga', projectId, date: old.slice(0, 10), syncedAt: old, createdAt: old }).run()
+
+  await schedule({ kind: 'doctor', cron: '0 */6 * * *' })
+  await schedule({ kind: 'data-refresh', preset: 'daily' })
+  expect(await doctorPass()).toBe('health.degraded')
+  expect([to(GENERAL), to(URGENT)]).toEqual([['health.degraded'], ['health.urgent']])
+
+  await schedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
+  expect(await doctorPass()).toBe('health.recovered')
+  const reason = 'The data-refresh schedule is turned off, so GA4 data does not refresh on its own.'
+  const scheduleOff = [{ id: 'ga.data.recent-data', code: 'ga.data.not-syncing', summary: reason, remediation: 'To turn it back on: `canonry schedule enable urgentproj --kind data-refresh`.' }]
+  expect(last(GENERAL)).toMatchObject({ status: 'ok', cleared: [], scheduleOff })
+  expect(last(URGENT)).toMatchObject({ status: 'ok', summary: `No longer urgent. ${reason}`, cleared: [], scheduleOff })
+  // It stays off: nothing more to say, however old the data gets.
+  expect(await doctorPass()).toBeNull()
+  expect([to(GENERAL), to(URGENT)]).toEqual([['health.degraded', 'health.recovered'], ['health.urgent', 'health.urgent-resolved']])
+
+  // Back on, the same old data is a problem again.
+  await schedule({ kind: 'data-refresh', preset: 'daily', enabled: true })
+  expect(await doctorPass()).toBe('health.degraded')
+  expect(last(GENERAL).added).toEqual(['ga.data.not-syncing'])
+  expect(to(URGENT).at(-1)).toBe('health.urgent')
+  // New data is what fixes it.
+  db.update(gaDailyTotals).set({ date: new Date().toISOString().slice(0, 10) }).run()
+  expect(await doctorPass()).toBe('health.recovered')
+  for (const url of [GENERAL, URGENT]) {
+    expect(last(url).cleared).toEqual(['ga.data.not-syncing'])
+    expect(last(url)).not.toHaveProperty('scheduleOff')
+  }
+})
+
+test('beside another urgent problem, one closed by a turned-off schedule is quiet, then named as not fixed', async () => {
+  const gaOff = {
+    id: 'ga.data.recent-data', status: 'skipped', code: 'ga.data.schedule-off', summary: 'The data-refresh schedule is turned off.',
+    details: { scheduleOff: { kind: 'data-refresh', finding: { status: 'warn', code: 'ga.data.stale' } } },
+  }
+  const { notifier, projectId, sent, to, stored, setAccept } = harness()
+  const last = () => sent.filter(s => s.url === URGENT).at(-1)!.health
+  await notifier.onHealthChecked(projectId, pass(gaStale, gscFailing))
+  // Search Console still fails, so the urgent episode is not over.
+  await notifier.onHealthChecked(projectId, pass(gaOff, gscFailing))
+  expect(to(URGENT)).toEqual(['health.urgent'])
+  // Back on, the GA4 problem is news again beside it.
+  await notifier.onHealthChecked(projectId, pass(gaStale, gscFailing))
+  expect(to(URGENT)).toEqual(['health.urgent', 'health.urgent'])
+  expect(last().added).toEqual(['ga.data.stale'])
+
+  // One is fixed and the other's schedule is turned off. The webhook refuses the message, so it is owed again.
+  setAccept(url => url !== URGENT)
+  await notifier.onHealthChecked(projectId, pass(gaOff, gscOk))
+  setAccept(() => true)
+  await notifier.onHealthChecked(projectId, pass(gaOff, gscOk))
+  expect(to(URGENT)).toEqual(['health.urgent', 'health.urgent', 'health.urgent-resolved', 'health.urgent-resolved'])
+  expect(last()).toMatchObject({
+    summary: 'No longer urgent. Search Console syncs are succeeding. The data-refresh schedule is turned off.',
+    cleared: ['gsc.sync.repeated-failures'],
+    scheduleOff: [{ id: 'ga.data.recent-data', code: 'ga.data.stale' }],
+  })
+  expect(stored()!.urgentNotified).toBeNull()
 })
