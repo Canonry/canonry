@@ -1,9 +1,10 @@
 import crypto from 'node:crypto'
 import { eq, and, min, sql } from 'drizzle-orm'
-import { claimSearchSite } from '@canonry/canonry-api-routes'
+import { claimSearchSite, reconnectProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscSitemaps, sitemapListSyncs } from '@canonry/canonry-db'
 import {
+  describeGoogleFailure,
   fetchSearchAnalytics,
   listSitemaps,
   GSC_DATA_LAG_DAYS,
@@ -135,6 +136,7 @@ export async function executeGscSync(
   if (!claimSyncRun(db, runId, projectId, kind)) return false
   const running = syncRunInState(runId, projectId, kind, RunStatuses.running)
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.search_console, 'sync')
+  let reconnectFrom: string | null | undefined
 
   try {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
@@ -149,6 +151,7 @@ export async function executeGscSync(
     }
 
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gsc')
+    reconnectFrom = reconnectProject(db, project, conn)
     if (!conn || !conn.refreshToken) {
       throw withOutcomeReason(new Error('No GSC connection found or connection is incomplete'), OutcomeReasonCodes.NOT_CONNECTED)
     }
@@ -462,7 +465,7 @@ export async function executeGscSync(
     return true
   } catch (err) {
     if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
-    const errorMsg = describeError(err)
+    const errorMsg = describeGoogleFailure(err, 'gsc', reconnectFrom)
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: errorMsg, finishedAt: new Date().toISOString() })
       .where(running).run()

@@ -3,11 +3,22 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { enablePage, googleApiOff, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+
+/** Drive the polling sleep while the loopback HTTP requests and the real sync worker continue on the event loop. */
+function skipPollingWaits(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const clock = setInterval(() => { vi.advanceTimersByTime(2_000) }, 25)
+  onTestFinished(() => {
+    clearInterval(clock)
+    vi.useRealTimers()
+  })
+}
 
 describe('google CLI commands', () => {
   let tmpDir: string
@@ -310,17 +321,12 @@ describe('google CLI commands', () => {
       return response
     })
     const output = vi.spyOn(console, 'log').mockImplementation(() => {})
-    // Drive the two-second polling sleep while the loopback HTTP requests
-    // and the real sync worker continue on the event loop.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    const clock = setInterval(() => { vi.advanceTimersByTime(2_000) }, 25)
     onTestFinished(() => {
       provider.resolve()
-      clearInterval(clock)
-      vi.useRealTimers()
       output.mockRestore()
       transport.mockRestore()
     })
+    skipPollingWaits()
     await googleRefresh('test-proj', format === 'json' ? format : undefined)
     expect([RunStatuses.queued, RunStatuses.running]).toContain(statuses[0])
     expect([RunStatuses.completed, RunStatuses.partial]).toContain(statusAtCoverage)
@@ -329,6 +335,96 @@ describe('google CLI commands', () => {
     else expect(printed).toMatch(/No URL inspections found/)
     expect(await client.listRuns('test-proj', 2, RunKinds['gsc-sync'])).toHaveLength(1)
   }, 30_000)
+
+  it('googleSync --wait ends with the reason the run recorded, or with what the finished run saved', async () => {
+    await client.putProject('test-proj', {
+      displayName: 'Test',
+      canonicalDomain: 'example.com',
+      country: 'US',
+      language: 'en',
+    })
+
+    const { googleSync } = await import('../src/commands/google.js')
+    const originalFetch = globalThis.fetch
+    let google = () => Response.json(googleApiOff(SEARCH_CONSOLE_API), { status: 403 })
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      return url.includes('googleapis.com') ? google() : originalFetch(input, init)
+    })
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    onTestFinished(() => {
+      output.mockRestore()
+      transport.mockRestore()
+    })
+    skipPollingWaits()
+
+    await expect(googleSync('test-proj', { wait: true, format: 'json' })).rejects.toMatchObject({
+      code: 'GOOGLE_SYNC_FAILED',
+      exitCode: 1,
+      message: 'GSC sync failed: The Google Search Console API is not enabled for your Google Cloud project (project 123456789). '
+        + `Enable it on this page, wait a few minutes, then try again: ${enablePage(SEARCH_CONSOLE_API.service)}`,
+      details: { project: 'test-proj', runId: expect.any(String), status: 'failed' },
+    })
+    expect(output).not.toHaveBeenCalled()
+
+    google = () => Response.json({ rows: [] })
+    await googleSync('test-proj', { wait: true, format: 'json' })
+    expect(JSON.parse(output.mock.calls.flat().join('\n'))).toMatchObject({
+      kind: 'gsc-sync',
+      status: 'completed',
+      startedAt: expect.any(String),
+      finishedAt: expect.any(String),
+      syncSummary: { type: 'gsc', searchRows: 0 },
+    })
+  }, 30_000)
+
+  it.each([
+    { command: 'googleSync', post: { id: 'run_1', kind: 'gsc-sync', status: 'queued' }, subject: 'GSC sync', code: 'GOOGLE_SYNC_FAILED' },
+    { command: 'googleInspectSitemap', post: { id: 'run_1', kind: 'inspect-sitemap', status: 'queued' }, subject: 'Sitemap inspection', code: 'GOOGLE_INSPECT_SITEMAP_FAILED' },
+    {
+      command: 'googleDiscoverSitemaps', subject: 'Sitemap inspection', code: 'GOOGLE_DISCOVER_SITEMAPS_FAILED',
+      post: { sitemaps: [], primarySitemapUrl: 'https://example.com/sitemap.xml', run: { id: 'run_1', kind: 'inspect-sitemap', status: 'queued' } },
+    },
+  ] as const)('$command --wait says how the run ended, and why', async ({ command, post, subject, code }) => {
+    const google = await import('../src/commands/google.js')
+    const run = { id: 'run_1', startedAt: '2026-10-01T00:00:00.000Z', finishedAt: '2026-10-01T00:01:00.000Z' }
+    let ended: Record<string, unknown> = {}
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const method = input instanceof Request ? input.method : init?.method
+      return Response.json(method === 'POST' ? post : { ...run, ...ended })
+    })
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    onTestFinished(() => {
+      output.mockRestore()
+      transport.mockRestore()
+    })
+    skipPollingWaits()
+
+    // A cancel ends the wait too: a run stays cancelled.
+    for (const [status, error, message] of [
+      ['cancelled', { message: 'Cancelled by user' }, `${subject} cancelled: Cancelled by user`],
+      ['failed', null, `${subject} failed.`],
+    ] as const) {
+      ended = { status, error }
+      await expect(google[command]('test-proj', { wait: true, format: 'json' })).rejects.toMatchObject({
+        code, exitCode: 1, message, details: { project: 'test-proj', runId: 'run_1', status },
+      })
+    }
+    expect(output).not.toHaveBeenCalled()
+
+    // The finished run replaces what was still empty in the answer that queued it.
+    const syncSummary = { type: 'gsc', searchRows: 3 }
+    ended = { status: 'completed', error: null, syncSummary }
+    await google[command]('test-proj', { wait: true, format: 'json' })
+    const printed = JSON.parse(output.mock.calls.flat().join('\n'))
+    expect('run' in post ? printed.run : printed).toEqual({ ...('run' in post ? post.run : post), ...run, ...ended })
+
+    if (command === 'googleSync') return
+    output.mockClear()
+    ended = { status: 'partial', error: { message: 'GSC API error (400): invalid url' } }
+    await google[command]('test-proj', { wait: true })
+    expect(output.mock.calls.flat().at(-1)).toBe('Sitemap inspection completed with some errors: GSC API error (400): invalid url')
+  })
 
   it('googleRequestIndexing throws a usage error when neither URL nor --all-unindexed is provided', async () => {
     await client.putProject('test-proj', {

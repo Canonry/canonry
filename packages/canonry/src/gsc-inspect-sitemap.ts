@@ -1,9 +1,9 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { claimSearchSite } from '@canonry/canonry-api-routes'
+import { claimSearchSite, reconnectProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gscUrlInspections } from '@canonry/canonry-db'
-import { inspectUrl } from '@canonry/canonry-integration-google'
+import { describeGoogleFailure, disabledSearchConsoleApi, inspectUrl } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
@@ -43,6 +43,7 @@ export async function executeInspectSitemap(
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.search_console, 'inspect')
   // The error a breaker trip wraps, so the outcome reports its cause.
   let abortCause: unknown
+  let reconnectFrom: string | null | undefined
 
   try {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
@@ -56,6 +57,7 @@ export async function executeInspectSitemap(
     }
 
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gsc')
+    reconnectFrom = reconnectProject(db, project, conn)
     if (!conn || !conn.refreshToken) {
       throw withOutcomeReason(new Error('No GSC connection found or connection is incomplete'), OutcomeReasonCodes.NOT_CONNECTED)
     }
@@ -172,7 +174,9 @@ export async function executeInspectSitemap(
         // reads an error without a status as a network failure, and not a
         // request that failed after the cancel, whose backoff and retry slot
         // would hold the rate gate every sweep of this property shares.
-        isRetryable: (err) => !(err instanceof SyncRunStopped) && isRetryableGscInspectError(err) && isRunningSync(db, running),
+        // An API that is off refuses every page alike, so it is not retried either.
+        isRetryable: (err) => !(err instanceof SyncRunStopped) && !disabledSearchConsoleApi(err) && isRetryableGscInspectError(err) && isRunningSync(db, running),
+        abortOnError: (err) => disabledSearchConsoleApi(err) !== null,
         log: {
           info: (action, ctx) => log.info(action, { runId, projectId, ...ctx }),
           error: (action, ctx) => log.error(action, { runId, projectId, ...ctx }),
@@ -182,6 +186,8 @@ export async function executeInspectSitemap(
 
     if (aborted) {
       abortCause = abortError
+      // An API that is off refuses every page, so it is the whole cause and no other is guessed.
+      if (disabledSearchConsoleApi(abortError)) throw abortError
       const detail = describeError(abortError)
       throw new Error(
         `URL inspection aborted after ${INSPECT_FAILFAST_THRESHOLD} consecutive rate/access failures (likely GSC URL Inspection quota exhaustion or property access loss). Last error: ${detail}`,
@@ -203,8 +209,10 @@ export async function executeInspectSitemap(
     // independently here silently overwrote what gsc-sync derived and reset the
     // provenance columns to their defaults.
     const coverage = db.transaction((tx) => {
+      // Too few pages failed to stop the sweep, so the run saves the last cause here.
+      const error = errors > 0 ? describeError(lastInspectError) : null
       const finished = tx.update(runs)
-        .set({ status, finishedAt: new Date().toISOString() })
+        .set({ status, error, finishedAt: new Date().toISOString() })
         .where(running).run()
       if (finished.changes !== 1) return null
       return writeCoverageSnapshot(tx, projectId, runId)
@@ -224,7 +232,7 @@ export async function executeInspectSitemap(
     }
     return true
   } catch (err) {
-    const errorMsg = describeError(err)
+    const errorMsg = describeGoogleFailure(err, 'gsc', reconnectFrom)
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: errorMsg, finishedAt: new Date().toISOString() })
       .where(running).run()

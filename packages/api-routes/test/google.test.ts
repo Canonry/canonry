@@ -5,6 +5,7 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
+import { enablePage, googleApiOff, INDEXING_API, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, apiKeys, projects, users, runs, auditLog, gscCoverageSnapshots, gscUrlInspections, gscSearchData, gscDailyTotals, gscDataWatermarks } from '@canonry/canonry-db'
 import { AppError, formatPercent, googleOAuthStartResponseSchema, gscCoverageSummaryDtoSchema, gscSubmitSitemapsResponseDtoSchema, indexingRequestResponseDtoSchema, RatioUnits, type GscCoverageSummaryDto, type GscPerformanceDailyDto } from '@canonry/canonry-contracts'
@@ -1314,6 +1315,7 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
       'four.xml': () => new Response('Backend Error', { status: 503 }),
       'five.xml': () => { throw new TypeError('fetch failed') },
       'six.xml': () => new Response(null, { status: 204 }),
+      'seven.xml': () => Response.json(googleApiOff(SEARCH_CONSOLE_API), { status: 403 }),
     }
     globalThis.fetch = async (url: string | URL | Request) => {
       const name = decodeURIComponent(String(url)).split('/').pop()!
@@ -1324,7 +1326,7 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
 
     expect(res.statusCode).toBe(200)
     const body = gscSubmitSitemapsResponseDtoSchema.parse(res.json())
-    expect(body.summary).toEqual({ total: 6, accepted: 1, failed: 5 })
+    expect(body.summary).toEqual({ total: 7, accepted: 1, failed: 6 })
     expect(body.results.map((result) => [result.sitemapUrl.split('/').pop(), result.status, result.code])).toEqual([
       ['one.xml', 'error', 'PROVIDER_ERROR'],
       ['two.xml', 'error', 'FORBIDDEN'],
@@ -1332,7 +1334,10 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
       ['four.xml', 'error', 'PROVIDER_ERROR'],
       ['five.xml', 'error', 'PROVIDER_ERROR'],
       ['six.xml', 'accepted', undefined],
+      ['seven.xml', 'error', 'FORBIDDEN'],
     ])
+    expect(body.results[1]!.error).toMatch(/User does not have sufficient permission for site/)
+    expect(body.results[6]!.error).toMatch(/^The Google Search Console API is not enabled for your Google Cloud project \(project 123456789\)\. Enable it on this page, /)
   })
 
   it('rejects sitemap URLs outside the configured property before making a network request', async () => {
@@ -1437,21 +1442,28 @@ describe('googleRoutes: POST /projects/:name/google/indexing/request', () => {
       const { url } = JSON.parse(String(init?.body ?? '{}')) as { url: string }
       if (url.endsWith('/denied')) return new Response('{"error":{"code":403,"message":"Permission denied. Failed to verify the URL ownership."}}', { status: 403 })
       if (url.endsWith('/expired')) return new Response('Unauthorized', { status: 401 })
+      if (url.endsWith('/off')) return Response.json(googleApiOff(INDEXING_API), { status: 403 })
       return new Response('{"error":{"code":400,"message":"Invalid attribute. \'url\' is not in standard URL format"}}', { status: 400 })
     }
 
     const res = await app.inject({
       method: 'POST',
       url: '/projects/testproj/google/indexing/request',
-      payload: { urls: ['https://example.com/denied', 'https://example.com/expired', 'https://example.com/bad'] },
+      payload: { urls: ['https://example.com/denied', 'https://example.com/expired', 'https://example.com/bad', 'https://example.com/off'] },
     })
 
     expect(res.statusCode).toBe(200)
     const body = indexingRequestResponseDtoSchema.parse(res.json())
-    expect(body.summary).toEqual({ total: 3, succeeded: 0, failed: 3 })
-    expect(body.results.map((result) => result.code)).toEqual(['FORBIDDEN', 'FORBIDDEN', 'VALIDATION_ERROR'])
+    expect(body.summary).toEqual({ total: 4, succeeded: 0, failed: 4 })
+    expect(body.results.map((result) => result.code)).toEqual(['FORBIDDEN', 'FORBIDDEN', 'VALIDATION_ERROR', 'FORBIDDEN'])
     // Google read each request and answered it: a refusal counts as sent.
-    expect(body.results.map((result) => result.sent)).toEqual([true, true, true])
+    expect(body.results.map((result) => result.sent)).toEqual([true, true, true, true])
+    // Each refusal keeps its own text, and the API that is off comes with the page that enables it.
+    expect(body.results[0]!.error).toMatch(/Failed to verify the URL ownership/)
+    expect(body.results[3]!.error).toBe(
+      'The Web Search Indexing API is not enabled for your Google Cloud project (project 123456789). '
+      + `Enable it on this page, wait a few minutes, then try again: ${enablePage(INDEXING_API.service)}`,
+    )
   })
 
   it('marks a URL not sent only when Google turned it away as a rate limit', async () => {
@@ -3043,10 +3055,11 @@ describe('googleRoutes: OAuth state replay and browser binding', () => {
         id: 'key-sibling', name: 'sibling', keyHash: hashApiKey(siblingToken),
         keyPrefix: siblingToken.slice(0, 9), scopes: ['*'], projectId: 'proj-sibling', createdAt: NOW,
       }).run()
-      ctx.ga4ServiceAccounts.set('acme-sibling', {
+      const siblingServiceAccount = {
         projectName: 'acme-sibling', propertyId: '999', clientEmail: 'sa@example.test',
         privateKey: 'key', createdAt: NOW, updatedAt: NOW,
-      })
+      }
+      ctx.ga4ServiceAccounts.set('acme-sibling', siblingServiceAccount)
       const siblingHeaders = { authorization: `Bearer ${siblingToken}` }
       const adminGbpState = new URL((await start('acme', 'gbp')).body.authUrl!).searchParams.get('state')!
       const adminGa4State = new URL((await start('acme', 'ga4')).body.authUrl!).searchParams.get('state')!
@@ -3068,6 +3081,58 @@ describe('googleRoutes: OAuth state replay and browser binding', () => {
         method: 'GET',
         url: `${ctx.prefix}/google/callback?code=admin-ga4-survived&state=${encodeURIComponent(adminGa4State)}`,
       })).statusCode).toBe(200)
+      // An administrator who removes the saved sign-in cancels a new one too. Removing the service account
+      // of the sibling leaves it alone, without a saved sign-in (second round) and with one (third round).
+      for (const [name, finished] of [['acme', 400], ['acme-sibling', 200], ['acme-sibling', 200]] as const) {
+        if (name === 'acme-sibling') ctx.ga4ServiceAccounts.set(name, siblingServiceAccount)
+        const again = new URL((await start('acme', 'ga4')).body.authUrl!).searchParams.get('state')!
+        expect((await ctx.app.inject({
+          method: 'DELETE',
+          url: `${ctx.prefix}/projects/${name}/ga/disconnect`,
+          headers: ctx.bearerHeaders,
+        })).statusCode).toBe(204)
+        expect(ctx.ga4ServiceAccounts.has(name)).toBe(false)
+        expect((await ctx.app.inject({
+          method: 'GET',
+          url: `${ctx.prefix}/google/callback?code=admin-ga4-survived&state=${encodeURIComponent(again)}`,
+        })).statusCode).toBe(finished)
+      }
+      // What a project leaves behind on the domain is an administrator's to remove, not a project key's.
+      // The key still removes the service account of its own project, and a new sign-in under way goes on.
+      ctx.db.update(projects).set({ canonicalDomain: 'moved.example' }).where(eq(projects.name, 'acme')).run()
+      ctx.ga4ServiceAccounts.set('acme-sibling', siblingServiceAccount)
+      const takeoverState = new URL((await start('acme-sibling', 'ga4')).body.authUrl!).searchParams.get('state')!
+      expect((await ctx.app.inject({
+        method: 'DELETE',
+        url: `${ctx.prefix}/projects/acme-sibling/ga/disconnect`,
+        headers: siblingHeaders,
+      })).statusCode).toBe(204)
+      expect(ctx.ga4ServiceAccounts.has('acme-sibling')).toBe(false)
+      expect(ctx.connections.find(c => c.connectionType === 'ga4')?.accessToken).toBe('access-admin-ga4-survived')
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=takeover&state=${encodeURIComponent(takeoverState)}`,
+      })).statusCode).toBe(200)
+      // Alone on the domain, the key removes the sign-in that its own project made.
+      const signIn = { ...ctx.connections.find(c => c.connectionType === 'ga4')! }
+      expect(signIn.createdByProjectId).toBe('proj-sibling')
+      for (const [maker, headers, status] of [
+        ['proj-sibling', siblingHeaders, 204], ['deleted-project', siblingHeaders, 403], ['deleted-project', ctx.bearerHeaders, 204],
+      ] as const) {
+        ctx.connections.splice(0, ctx.connections.length, ...ctx.connections.filter(c => c.connectionType !== 'ga4'), { ...signIn, createdByProjectId: maker })
+        const url = `${ctx.prefix}/projects/acme-sibling/ga/disconnect`
+        expect((await ctx.app.inject({ method: 'DELETE', url, headers })).statusCode).toBe(status)
+        expect(ctx.connections.some(c => c.connectionType === 'ga4')).toBe(status === 403)
+      }
+      // With only a service account left, a new sign-in on the domain can only be its own, so it goes too.
+      ctx.ga4ServiceAccounts.set('acme-sibling', siblingServiceAccount)
+      const own = new URL((await start('acme-sibling', 'ga4')).body.authUrl!).searchParams.get('state')!
+      const url = `${ctx.prefix}/projects/acme-sibling/ga/disconnect`
+      expect((await ctx.app.inject({ method: 'DELETE', url, headers: siblingHeaders })).statusCode).toBe(204)
+      expect((await ctx.app.inject({
+        method: 'GET',
+        url: `${ctx.prefix}/google/callback?code=cancelled&state=${encodeURIComponent(own)}`,
+      })).statusCode).toBe(400)
 
       // 3. Bounded pending-flow store caps distinct pending slots at 256 while allowing slot replacement and TTL pruning.
       vi.useFakeTimers({ toFake: ['Date'] })

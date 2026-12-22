@@ -1,5 +1,8 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { projects } from '@canonry/canonry-db'
 import * as google from '@canonry/canonry-integration-google'
+import { enablePage, googleApiOff, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { GOOGLE_AUTH_CHECK_BY_ID } from '../src/doctor/checks/google-auth.js'
 import type { DoctorContext, ProjectInfo } from '../src/doctor/types.js'
 import type { GoogleConnectionRecord, GoogleConnectionStore } from '../src/google.js'
@@ -19,6 +22,17 @@ const project: ProjectInfo = {
   name: 'demo',
   canonicalDomain: 'example.com',
   displayName: 'Demo',
+}
+
+/** A database in which project `p2` shares the domain, and with it the connection. */
+function dbWithSibling() {
+  const db = createTestDatabase()
+  onTestFinished(() => { db.$client.close() })
+  db.insert(projects).values({
+    id: 'p2', name: 'sibling', displayName: 'Sibling', canonicalDomain: project.canonicalDomain, country: 'US', language: 'en',
+    createdAt: '2026-04-01T00:00:00.000Z', updatedAt: '2026-04-01T00:00:00.000Z',
+  }).run()
+  return db
 }
 
 function buildStore(connection?: Partial<GoogleConnectionRecord>): GoogleConnectionStore {
@@ -90,12 +104,24 @@ describe('google.auth.connection', () => {
     expect(result.code).toBe('google.auth.no-connection')
   })
 
-  it('returns refresh-failed when refresh throws', async () => {
-    refreshAccessTokenMock.mockRejectedValue(new Error('invalid_grant'))
-    const result = await check.run(ctx({}))
-    expect(result.status).toBe('fail')
-    expect(result.code).toBe('google.auth.refresh-failed')
-    expect(result.details).toMatchObject({ error: 'invalid_grant' })
+  it.each([
+    {
+      cause: 'a sign-in that ended', madeBy: 'p1', status: 400, code: 'invalid_grant',
+      summary: 'The Google sign-in ended.',
+      remediation: 'Reconnect Google Search Console from the project. From the CLI: `canonry google connect demo`. The saved data and property stay.',
+    },
+    {
+      cause: 'a sign-in that ended and another project made', madeBy: 'p2', status: 400, code: 'invalid_grant',
+      summary: 'The Google sign-in ended.',
+      remediation: 'Reconnect Google Search Console from the project that made the connection, which is another project with this domain. '
+        + 'From the CLI: `canonry google connect <project>`. The saved data and property stay.',
+    },
+  ])('returns refresh-failed with the repair for $cause', async ({ madeBy, status, code, summary, remediation }) => {
+    const error = `Token refresh failed (${status}): ${code}`
+    refreshAccessTokenMock.mockRejectedValue(new google.GoogleAuthError(error, undefined, code))
+    expect(await check.run(ctx({ db: dbWithSibling(), googleConnectionStore: buildStore({ createdByProjectId: madeBy }) }))).toEqual({
+      status: 'fail', code: 'google.auth.refresh-failed', summary, remediation, details: { domain: 'example.com', error },
+    })
   })
 
   it('returns refresh-unreachable, not a rejected token, when Google cannot be reached', async () => {
@@ -112,10 +138,17 @@ describe('google.auth.connection', () => {
     expect(result.remediation).not.toContain('re-authorize')
   })
 
-  it('returns refresh-unreachable when the token request times out', async () => {
-    refreshAccessTokenMock.mockRejectedValue(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
+  it.each([
+    [new DOMException('The operation was aborted due to timeout', 'TimeoutError')],
+    // An answer about Google, not about the sign-in.
+    [new google.GoogleAuthError('Token refresh failed (503): backend error')],
+    [new google.GoogleAuthError('Google OAuth rate limit exceeded', 429)],
+  ])('returns refresh-unreachable, with no step to reconnect, for %s', async (error) => {
+    refreshAccessTokenMock.mockRejectedValue(error)
     const result = await check.run(ctx({}))
-    expect(result.code).toBe('google.auth.refresh-unreachable')
+    expect(result).toMatchObject({ status: 'fail', code: 'google.auth.refresh-unreachable', details: { domain: 'example.com', error: error.message } })
+    expect(result.summary).toContain(error.message)
+    expect(result.remediation).not.toMatch(/connect demo|re-authorize/)
   })
 })
 
@@ -159,6 +192,24 @@ describe('google.auth.property-access', () => {
     const result = await check.run(ctx({}))
     expect(result.status).toBe('fail')
     expect(result.code).toBe('google.auth.principal-forbidden')
+  })
+
+  it('returns api-disabled, not an account without access, when the Search Console API is off', async () => {
+    const enableUrl = enablePage(SEARCH_CONSOLE_API.service)
+    refreshAccessTokenMock.mockResolvedValue({ access_token: 'tok', expires_in: 3600 })
+    listSitesMock.mockRejectedValue(new google.GoogleApiError(`GSC API error (403): ${JSON.stringify(googleApiOff(SEARCH_CONSOLE_API))}`, 403))
+    expect(await check.run(ctx({}))).toEqual({
+      status: 'fail',
+      code: 'google.auth.api-disabled',
+      summary: 'The Google Search Console API is not enabled for your Google Cloud project (project 123456789).',
+      remediation: `Enable it on this page, wait a few minutes, then try again: ${enableUrl}`,
+      details: { ...SEARCH_CONSOLE_API, projectNumber: '123456789', enableUrl },
+      alert: {
+        label: 'Google API is off',
+        line: "The Google Search Console API is off, so Search Console data didn't refresh.",
+        next: `Enable it on this page: ${enableUrl}`,
+      },
+    })
   })
 
   it('returns list-sites-unreachable when the Search Console API cannot be reached', async () => {

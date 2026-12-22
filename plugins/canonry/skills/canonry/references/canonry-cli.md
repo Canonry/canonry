@@ -1159,6 +1159,11 @@ cnry google sync <project> --days 30 --full --wait     # full sync with wait
 # startDate, endDate, days, searchRows, dailyTotals, queryTotals, sitemaps
 # (null when the list could not be read), dataThroughDate. The same summary is
 # on the run (`cnry run show <id> --format json`).
+# With --wait, a failed or cancelled run ends the wait with its cause, such as
+# `GSC sync failed: <cause>` or `GSC sync cancelled: Cancelled by user`. The JSON
+# of a finished one holds its startedAt, finishedAt, error and syncSummary.
+# `inspect-sitemap` and `discover-sitemaps` do the same, and a partial
+# inspection says why some pages failed.
 # `--full` re-fetches 480 days (GSC's 16-month retention ceiling) and is also the
 # BACKFILL path: it repopulates the accurate per-query totals (`dimensions:
 # ['date','query']`, no `page` fan-out) and the property daily totals for the
@@ -1623,7 +1628,9 @@ GA4 integration supports service-account auth and OAuth (`canonry google connect
 ```bash
 cnry ga connect <project> --property-id <id> --key-file ./sa-key.json
                                                   # connect via service account (auth method = service_account)
-cnry ga disconnect <project>                  # disconnect; deletes all synced rows for the project
+cnry ga disconnect <project>                  # disconnect; deletes all synced rows for the project.
+                                                  # A Google sign-in that another project made or uses can stay.
+                                                  # Then disconnected is false, and remaining names what is left
 cnry ga status <project>                      # connected, propertyId, authMethod, lastSyncedAt
 cnry ga properties <project>                  # list GA4 properties the connected account can read,
                                                   # with their numeric ids. OAuth connections only —

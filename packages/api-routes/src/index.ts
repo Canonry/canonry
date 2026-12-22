@@ -1168,6 +1168,8 @@ export type { WebhookDeliveryOptions, WebhookDeliveryResult } from './webhooks.j
 export { webhookOutcomeTarget, webhookResponseReason, webhookTargetRefusalReason } from './connection-telemetry.js'
 // Audit rows written by a host route, so they carry the same request context.
 export { auditFromRequest, notProbeRun, writeAuditLog } from './helpers.js'
+// The project that a domain's shared connection can be made again from, for the jobs that store why a sync failed.
+export { reconnectProject } from './helpers.js'
 // A spot check (a list of queries, or a slice of a plan) is never a whole sweep.
 export { isScopedRun, notScopedRun } from './run-scope.js'
 // The read-time mention of stored answers, null when never checked; the notifier compares two.

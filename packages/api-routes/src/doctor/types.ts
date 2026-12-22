@@ -252,7 +252,8 @@ export interface CheckDefinition {
 
 /**
  * Ends the code of a check whose provider call got no answer (DNS, connect,
- * TLS, timeout), such as `google.auth.refresh-unreachable`. Such a result says
+ * TLS, timeout), such as `google.auth.refresh-unreachable`, or for a Google
+ * token refresh only a rate limit or an error of Google's own. Such a result says
  * nothing about the credential or access the check grades, so the runner never
  * lets it supersede a symptom (`CheckDefinition.supersededBy`).
  */

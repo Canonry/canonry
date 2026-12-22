@@ -9153,6 +9153,8 @@ export const postApiV1ProjectsByNameGaConnectMutation = (options?: Partial<Optio
 
 /**
  * Disconnect Google Analytics 4
+ *
+ * Removes the service account of the project and the Google sign-in of its domain. A sign-in that another project with the same domain made stays: disconnect it from that project. A sign-in that the caller may not remove stays too. GET /api/v1/projects/{name}/ga/status shows the property that the project still reads, if any.
  */
 export const deleteApiV1ProjectsByNameGaDisconnectMutation = (options?: Partial<Options<DeleteApiV1ProjectsByNameGaDisconnectData>>): UseMutationOptions<DeleteApiV1ProjectsByNameGaDisconnectResponse, DeleteApiV1ProjectsByNameGaDisconnectError, Options<DeleteApiV1ProjectsByNameGaDisconnectData>> => {
     const mutationOptions: UseMutationOptions<DeleteApiV1ProjectsByNameGaDisconnectResponse, DeleteApiV1ProjectsByNameGaDisconnectError, Options<DeleteApiV1ProjectsByNameGaDisconnectData>> = {

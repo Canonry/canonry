@@ -10,7 +10,8 @@ Shared Google OAuth 2.0 helpers and a Google Search Console (GSC) client. The cl
 |------|------|
 | `src/gsc-client.ts` | Search analytics, URL inspection, sitemaps, and Indexing API notifications |
 | `src/oauth.ts` | Google OAuth 2.0 flow — authorization URL generation, token exchange, refresh |
-| `src/types.ts` | Type definitions and `GoogleApiError` custom error class |
+| `src/failures.ts` | Failures a person can repair: a refused refresh (`googleRefreshFailure` sorts it, `googleRefreshRepair` gives the repair), an API that is off (`disabledSearchConsoleApi`), and the text to store or list (`describeGoogleFailure`) |
+| `src/types.ts` | Type definitions, `GoogleApiError`, and `GoogleAuthError` (`refreshError` holds Google's error code for a refused refresh) |
 | `src/constants.ts` | API URLs, OAuth scopes, timeouts |
 | `src/index.ts` | Re-exports public API |
 

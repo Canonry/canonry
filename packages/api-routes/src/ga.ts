@@ -2,10 +2,10 @@ import crypto from 'node:crypto'
 import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
-import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, googleOAuthNotConfigured, googleApiDisabledRepair, googleReconnectSteps, googleRepairText, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
-import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
+import { madeByAnotherProject, ownsConnectionAlone, reconnectProject, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
 import { isInstanceAdministrator, requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
 import { credentialFailure, startRouteOutcome } from './feature-outcome.js'
@@ -40,10 +40,28 @@ import {
   GA4ApiError,
   type GA4DateRange,
 } from '@canonry/canonry-integration-google-analytics'
-import { googleOAuthDisconnectShouldRevoke, type GoogleConnectionStore } from './google.js'
+import { googleConnectionOwnedElsewhere, googleRefreshRefusal, type GoogleConnectionStore } from './google.js'
 import { connectionRoute } from './connection-telemetry.js'
 import { createRefusalBackoff, createVerifyCache, isInteractiveCaller, verifyCacheKey } from './connection-verify-cache.js'
-import { GoogleAuthError, refreshAccessToken } from '@canonry/canonry-integration-google'
+import { describeGoogleFailure, GoogleAuthError, refreshAccessToken } from '@canonry/canonry-integration-google'
+
+/**
+ * What `ga disconnect` removes, or why it refuses. A project can always remove
+ * its own service account. The sign-in serves every project on the domain, so it
+ * goes only for a caller who may remove it, and stays for everybody else.
+ */
+export function ga4DisconnectOutcome(
+  hasServiceAccount: boolean,
+  hasSignIn: boolean,
+  madeElsewhere: boolean,
+  isAdmin: boolean,
+  ownsAlone: boolean,
+): 'everything' | 'service-account-only' | 'not-connected' | 'owned-elsewhere' | 'administrator-only' {
+  if (!hasSignIn) return hasServiceAccount ? 'everything' : 'not-connected'
+  if (!madeElsewhere && (isAdmin || ownsAlone)) return 'everything'
+  if (hasServiceAccount) return 'service-account-only'
+  return madeElsewhere ? 'owned-elsewhere' : 'administrator-only'
+}
 
 function gaLog(level: 'info' | 'warn' | 'error', action: string, ctx?: Record<string, unknown>): void {
   const entry = { ts: new Date().toISOString(), level, module: 'GA4Routes', action, ...ctx }
@@ -562,6 +580,35 @@ function ga4RateLimit(err: unknown, context: string, details?: Record<string, un
 }
 
 /**
+ * A failed GA4 call whose cause has its own repair whatever the route was
+ * doing: an API that is off in the Google Cloud project, a Google sign-in that
+ * ended, or a Google app that Google refuses. Null for anything else.
+ *
+ * `signInError` is `forbidden`, except on connect, which keeps its 400. It is
+ * never a 5xx: trying again cannot renew a sign-in.
+ */
+function ga4RepairError(
+  err: unknown,
+  context: string,
+  reconnectFrom: string | null,
+  signInError: (message: string, details: Record<string, unknown>) => AppError,
+  details?: Record<string, unknown>,
+): AppError | null {
+  if (err instanceof GA4ApiError && err.disabledApi) {
+    const repair = googleApiDisabledRepair(err.disabledApi)
+    return forbidden(googleRepairText(repair, context), {
+      ...details,
+      reason: 'ga4-api-disabled',
+      upstreamStatus: err.status,
+      ...err.disabledApi,
+      remediation: repair.remediation,
+      retryable: false,
+    })
+  }
+  return googleRefreshRefusal(err, 'ga4', context, reconnectFrom, signInError, details)
+}
+
+/**
  * Map a GA4 client failure onto a Canonry error.
  *
  * Without this an upstream 401 propagates as-is and a web caller is treated as
@@ -569,7 +616,7 @@ function ga4RateLimit(err: unknown, context: string, details?: Record<string, un
  * the operator's GOOGLE credential, never about the caller's Canonry session.
  * Mirrors `gscErrorToAppError` in google.ts.
  */
-function ga4ErrorToAppError(err: unknown, context: string): AppError {
+function ga4ErrorToAppError(err: unknown, context: string, reconnectFrom: string | null): AppError {
   if (err instanceof AppError) return err
 
   // Before the 401/403 branch: a rate limit can arrive as a 403 with a quota
@@ -582,8 +629,7 @@ function ga4ErrorToAppError(err: unknown, context: string): AppError {
       // Deliberately NOT authRequired(): that is a 401 and logs the dashboard
       // caller out. The Canonry request authenticated fine; the stored Google
       // grant is what failed.
-      // The project name is not known here, so the command keeps `<project>`.
-      const remediation = connectSteps('ga4', undefined, { reconnect: true })
+      const remediation = reconnectFrom === null ? googleReconnectSteps('ga4', null) : connectSteps('ga4', reconnectFrom, { reconnect: true })
       return forbidden(
         `${context}: the connected Google account was rejected by Google (${err.status}). ${remediation}`,
         { reason: 'ga4-upstream-auth', upstreamStatus: err.status, remediation },
@@ -596,17 +642,30 @@ function ga4ErrorToAppError(err: unknown, context: string): AppError {
 }
 
 /**
+ * The error for a failed GA4 sync whose cause is known. Null leaves the answer
+ * to the route: Google's other 4xx passes on, and the rest is unexpected.
+ * Google's 401 must not pass on. It would read as the end of the caller's own
+ * session and sign the dashboard out.
+ */
+function ga4SyncError(err: unknown, reconnectFrom: string | null): AppError | null {
+  if (err instanceof AppError) return err
+  const context = 'GA4 sync failed'
+  const rejected = err instanceof GA4ApiError && err.status === 401
+  return rejected ? ga4ErrorToAppError(err, context, reconnectFrom) : ga4RepairError(err, context, reconnectFrom, forbidden)
+}
+
+/**
  * The error for a GA4 connect whose credential check failed.
  *
  * Google refusing the property (403) stays refused until someone grants the
  * account access, so it is a 403 with its own reason a client can stop on,
- * not the 400 a malformed body gets. Google rate-limiting the check passes,
- * so it is a provider rate limit (502), tested first because Google can send
- * it as a 403. Anything else keeps the 400.
+ * not the 400 a malformed body gets. An API that is off and a rate limit (502)
+ * are tested first: Google can send both as a 403, and granting access fixes
+ * neither. Anything else keeps the 400.
  */
-function ga4ConnectError(err: unknown, propertyId: string, principal: string, context: string): AppError {
-  const limited = ga4RateLimit(err, context, { propertyId })
-  if (limited) return limited
+function ga4ConnectError(err: unknown, propertyId: string, principal: string, context: string, reconnectFrom: string | null): AppError {
+  const known = ga4RepairError(err, context, reconnectFrom, validationError, { propertyId }) ?? ga4RateLimit(err, context, { propertyId })
+  if (known) return known
   if (err instanceof GA4ApiError && err.status === 403) {
     return forbidden(
       `Google refused access to GA4 property ${propertyId} for ${principal}. ` +
@@ -667,6 +726,15 @@ async function resolveGa4AccessToken(
     tokenExpiresAt: oauthConn.tokenExpiresAt,
   })
   return { accessToken, propertyId: oauthConn.propertyId }
+}
+
+/** The project the credential of `resolveGa4AccessToken` is renewed from. A service account is always the project's own. */
+function ga4ReconnectProject(
+  db: DatabaseClient, opts: GA4RoutesOptions, project: { id: string; name: string; canonicalDomain: string },
+): string | null {
+  const saConn = opts.ga4CredentialStore?.getConnection(project.name)
+  const ownKey = saConn?.clientEmail && saConn.privateKey && saConn.propertyId
+  return ownKey ? project.name : reconnectProject(db, project, opts.googleConnectionStore?.getConnection(project.canonicalDomain, 'ga4'))
 }
 
 /**
@@ -770,7 +838,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const check = await checkGa4Access(
         verifyCacheKey('ga4-service-account', project.id, propertyId, clientEmail, privateKey),
         () => verifyConnection(clientEmail, privateKey, propertyId),
-        (err) => ga4ConnectError(err, propertyId, clientEmail, 'Failed to verify GA4 credentials'),
+        (err) => ga4ConnectError(err, propertyId, clientEmail, 'Failed to verify GA4 credentials', project.name),
       )
       if (!check.ok) {
         gaLog('error', 'connect.verify-failed', { projectId: project.id, propertyId, error: check.error.message })
@@ -841,7 +909,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         })
         return verifyConnectionWithToken(accessToken, propertyId)
       },
-      (err) => err instanceof AppError ? err : ga4ConnectError(err, propertyId, 'the connected Google account', 'Failed to verify GA4 access'),
+      (err) => err instanceof AppError ? err : ga4ConnectError(err, propertyId, 'the connected Google account', 'Failed to verify GA4 access', reconnectProject(app.db, project, googleStore.getConnection(project.canonicalDomain, 'ga4'))),
     )
     if (!check.ok) {
       gaLog('error', 'connect.verify-failed.oauth', { projectId: project.id, propertyId, error: check.error.message })
@@ -882,12 +950,22 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const project = resolveProject(app.db, request.params.name)
 
     const saConn = opts.ga4CredentialStore?.getConnection(project.name)
-    const oauthConn = opts.googleConnectionStore?.getConnection(project.canonicalDomain, 'ga4')
+    const signIn = opts.googleConnectionStore?.getConnection(project.canonicalDomain, 'ga4')
 
-    if (!saConn && !oauthConn) {
+    const outcome = ga4DisconnectOutcome(
+      !!saConn,
+      !!signIn,
+      madeByAnotherProject(app.db, project, signIn),
+      isInstanceAdministrator(request),
+      ownsConnectionAlone(app.db, project, signIn),
+    )
+    if (outcome === 'not-connected') {
       attempt.failed(undefined, 'NOT_CONNECTED')
       throw notFound('GA4 connection', project.name)
     }
+    if (outcome === 'owned-elsewhere') throw googleConnectionOwnedElsewhere('ga4')
+    if (outcome === 'administrator-only') requireInstanceAdministrator(request)
+    const oauthConn = outcome === 'everything' ? signIn : undefined
 
     const propertyId = saConn?.propertyId ?? oauthConn?.propertyId ?? null
     // The other projects on this domain lose the OAuth connection too.
@@ -895,10 +973,10 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       opts,
       projectsSharingGoogleConnection(app.db, project.canonicalDomain).filter((other) => other.id !== project.id),
     )
-    if (oauthConn && others.length > 0) requireInstanceAdministrator(request)
     opts.ga4CredentialStore?.deleteConnection(project.name)
-    opts.googleConnectionStore?.deleteConnection(project.canonicalDomain, 'ga4')
-    if (googleOAuthDisconnectShouldRevoke(!!oauthConn, isInstanceAdministrator(request), others.length + 1)) {
+    if (oauthConn) opts.googleConnectionStore?.deleteConnection(project.canonicalDomain, 'ga4')
+    // A new sign-in on this domain goes with the saved one. Without a saved one, it can be another project's.
+    if (outcome === 'everything' && (oauthConn || others.length === 0)) {
       opts.onGaOAuthDisconnected?.(project.canonicalDomain)
     }
 
@@ -906,7 +984,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       // Every GA row came from the disconnected property, so all of them go,
       // and every GA read shows the project as never synced.
       clearGaPropertyData(tx, project.id)
-      clearGaDataOnPropertyChange(tx, opts, others)
+      if (oauthConn) clearGaDataOnPropertyChange(tx, opts, others)
       writeAuditLog(tx, {
         projectId: project.id,
         actor: 'api',
@@ -957,7 +1035,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
 
       return { properties: await listProperties(accessToken) }
     } catch (err) {
-      throw ga4ErrorToAppError(err, 'Failed to list GA4 properties')
+      const context = 'Failed to list GA4 properties'
+      const reconnectFrom = reconnectProject(app.db, project, googleStore.getConnection(project.canonicalDomain, 'ga4'))
+      throw ga4RepairError(err, context, reconnectFrom, forbidden) ?? ga4ErrorToAppError(err, context, reconnectFrom)
     }
   })
 
@@ -1636,7 +1716,8 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         ...(syncedComponents ? { syncedComponents } : {}),
       }
     } catch (e) {
-      const msg = describeError(e)
+      const reconnectFrom = ga4ReconnectProject(app.db, opts, project)
+      const msg = describeGoogleFailure(e, 'ga4', reconnectFrom)
       const saved = app.db.update(runs)
         .set({ status: RunStatuses.failed, error: msg, finishedAt: new Date().toISOString() })
         .where(running)
@@ -1647,10 +1728,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       }
       gaLog('error', 'sync.fetch-failed', { projectId: project.id, runId, error: msg })
       outcome.report({ status: OutcomeStatuses.failed, ...ga4SyncFailure(e, credentialsResolved, opts, project) })
+      const answer = ga4SyncError(e, reconnectFrom)
+      if (answer) throw new AppError(answer.code, answer.message, answer.statusCode, { ...answer.details, runId })
       if (!saved) throw e
-      if (e instanceof AppError) {
-        throw new AppError(e.code, e.message, e.statusCode, { ...e.details, runId })
-      }
       const error = asRecord(e)
       const httpStatus = error?.statusCode ?? error?.status ?? 500
       if (typeof httpStatus === 'number' && httpStatus >= 400 && httpStatus < 500) throw e

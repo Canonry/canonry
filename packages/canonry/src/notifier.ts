@@ -575,7 +575,10 @@ export class Notifier {
     const added = newBreaches === null ? null : breachCodes(failingNow.filter(b => newsIds.has(b.id)))
 
     // A check that left the failing set is cleared, unless the runner only set
-    // it aside under its failing cause: that symptom is hidden, not fixed.
+    // it aside under its failing cause: that symptom is hidden, not fixed. Nor
+    // is a check that this pass skipped, such as one that needs a sign-in that
+    // has ended since: it was not graded.
+    const skipped = new Set(healthChecks.filter(c => c.status === CheckStatuses.skipped).map(c => c.id))
     const hidden = new Set<string>()
     for (const c of healthChecks) {
       if (c.status !== CheckStatuses.skipped || typeof c.details?.supersededCode !== 'string') continue
@@ -584,7 +587,7 @@ export class Notifier {
     }
     const goneFrom = (earlier: ReadonlyMap<string, Breach>): string[] => breachCodes(
       [...earlier]
-        .filter(([key]) => !current.has(key) && !hidden.has(key))
+        .filter(([key, was]) => !current.has(key) && !hidden.has(key) && !(was.id !== null && skipped.has(was.id)))
         .map(([, was]) => was)
         .sort((a, b) => b.rank - a.rank || a.code.localeCompare(b.code)),
     )
