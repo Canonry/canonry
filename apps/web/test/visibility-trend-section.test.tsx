@@ -193,6 +193,9 @@ function makeV8Report(overrides: {
     citedNum: number
     citedDenom: number
     continuityState?: 'first' | 'comparable' | 'definition-changed' | 'model-changed'
+    queryCount?: number
+    /** Some of its answers are missing, so the server gives it no rates. */
+    unfinished?: boolean
   }>
   providers?: string[]
   latestRunId?: string | null
@@ -206,6 +209,9 @@ function makeV8Report(overrides: {
     { runId: 'run-2', createdAt: '2026-04-11T08:05:00.000Z', mentionNum: 2, mentionDenom: 4, citedNum: 3, citedDenom: 4, continuityState: 'comparable' as const },
   ]
   const last = trendPoints.at(-1)
+  const coverage = (numerator: number, denominator: number, unfinished = false) => unfinished
+    ? { numerator: null, denominator: null, rate: null, reason: 'evidence-incomplete' }
+    : { numerator, denominator, rate: denominator > 0 ? numerator / denominator : null }
   return {
     selection: {
       mode: 'simple',
@@ -235,8 +241,8 @@ function makeV8Report(overrides: {
       summary: {
         queryCount: 4,
         answerCount: last?.mentionDenom ?? 0,
-        mentionCoverage: last ? { numerator: last.mentionNum, denominator: last.mentionDenom, rate: last.mentionDenom > 0 ? last.mentionNum / last.mentionDenom : null } : { numerator: null, denominator: null, rate: null },
-        citationCoverage: last ? { numerator: last.citedNum, denominator: last.citedDenom, rate: last.citedDenom > 0 ? last.citedNum / last.citedDenom : null } : { numerator: null, denominator: null, rate: null },
+        mentionCoverage: last ? coverage(last.mentionNum, last.mentionDenom, last.unfinished) : { numerator: null, denominator: null, rate: null },
+        citationCoverage: last ? coverage(last.citedNum, last.citedDenom, last.unfinished) : { numerator: null, denominator: null, rate: null },
         propertyReach: { numerator: null, denominator: null, rate: null, reason: 'no-population' },
         outcomes: { bothSignals: 0, mentionedOnly: 0, citedOnly: 0, neither: 0, notMeasured: 0, total: 0 },
       },
@@ -248,10 +254,10 @@ function makeV8Report(overrides: {
         createdAt: pt.createdAt,
         revision: null,
         provenance: PROVENANCE,
-        queryCount: 4,
+        queryCount: pt.queryCount ?? 4,
         answerCount: pt.mentionDenom,
-        mentionCoverage: { numerator: pt.mentionNum, denominator: pt.mentionDenom, rate: pt.mentionDenom > 0 ? pt.mentionNum / pt.mentionDenom : null },
-        citationCoverage: { numerator: pt.citedNum, denominator: pt.citedDenom, rate: pt.citedDenom > 0 ? pt.citedNum / pt.citedDenom : null },
+        mentionCoverage: coverage(pt.mentionNum, pt.mentionDenom, pt.unfinished),
+        citationCoverage: coverage(pt.citedNum, pt.citedDenom, pt.unfinished),
         continuity: { state: pt.continuityState ?? (idx === 0 ? 'first' : 'comparable'), comparedRunId: idx > 0 ? trendPoints[idx - 1]!.runId : null },
       })),
       queries: { items: [], nextCursor: null, total: 0 },
@@ -672,6 +678,8 @@ interface SavedRun {
   place?: string
   /** Each query's answers: whether each engine named the brand. An engine that failed has none. */
   answers: Record<string, Partial<Record<Engine, boolean>>>
+  /** The run froze the answers it expected. The report gives no rates to a check that is missing one. */
+  unfinished?: boolean
 }
 
 /** Answers every read AI Visibility makes from one table of saved runs, as the server derives them. */
@@ -719,7 +727,10 @@ function serveRuns(runs: SavedRun[], tracked: string[]) {
         trend: [...new Set(checks.map(({ at }) => at))].map((at) => {
           const asked = checks.filter(saved => saved.at === at)
           const counted = asked.flatMap(answers).filter(answer => !engine || answer.provider === engine)
-          return { runId: asked[0]!.id, createdAt: at, mentionNum: counted.filter(answer => answer.answerMentioned).length, mentionDenom: counted.length, citedNum: 0, citedDenom: counted.length, continuityState: 'comparable' as const }
+          return {
+            runId: asked[0]!.id, createdAt: at, mentionNum: counted.filter(answer => answer.answerMentioned).length, mentionDenom: counted.length, citedNum: 0, citedDenom: counted.length,
+            continuityState: 'comparable' as const, queryCount: new Set(asked.flatMap(saved => Object.keys(saved.answers))).size, unfinished: asked.some(saved => saved.unfinished),
+          }
         }),
       }))
     }
@@ -793,7 +804,7 @@ test('the change compares each answer with the check before, whatever else has a
     { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: false }, 'tile roofs': { gemini: false }, 'flat roofs': { gemini: false } } },
     { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true } } },
   ], ['metal roofs', 'roof repair'])
-  await change('Change since Apr 3', '100% 2 of 2 answers, up 50.0 pts since Apr 3')
+  await change('Change since Apr 3, on the 2 queries asked both times', '100% 2 of 2 answers, up 50.0 pts since Apr 3')
   endOn('2026-04-05')
   await change('Change since Mar 20', '25.0% 1 of 4 answers, down 25.0 pts since Mar 20')
 
@@ -826,7 +837,7 @@ test('the change compares each answer with the check before, whatever else has a
   ], ['metal roofs', 'roof repair'])
   const tabs = () => screen.getAllByRole('tab').map(tab => tab.textContent)
   const york = ['All2', 'Lost1', 'Gained2', 'Not mentioned0', 'Not cited2']
-  await change('Change since Apr 3', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
+  await change('Change since Apr 3, on the 4 answers both checks have', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
   await waitFor(() => expect(tabs()).toEqual(york))
   pick('All places', 'York')
   await change('Change since Apr 3', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
@@ -834,6 +845,29 @@ test('the change compares each answer with the check before, whatever else has a
   pick('York', 'Leeds')
   await change('Change since Mar 27', '75.0% 3 of 4 answers, up 50.0 pts since Mar 27')
   await waitFor(() => expect(tabs()).toEqual(['All2', 'Lost0', 'Gained2', 'Not mentioned0', 'Not cited2']))
+
+  // OpenAI answered one query then and all four now. The rate fell from 80%, and none of that is a change in an answer.
+  open([
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true }, 'slate roofs': { gemini: true }, 'flat roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: true, openai: false }, 'slate roofs': { gemini: true, openai: false }, 'flat roofs': { gemini: false, openai: false } } },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
+  await change('Change since Apr 3, on the 5 answers both checks have', '50.0% 4 of 8 answers, no change since Apr 3')
+  // One answer missing out of twelve moves nothing worth a note.
+  const sixQueries = ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs', 'tile roofs', 'green roofs']
+  const everyAnswer = Object.fromEntries(sixQueries.map(query => [query, { gemini: true, openai: true }]))
+  open([
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', status: 'partial', answers: { ...everyAnswer, 'metal roofs': { gemini: false } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', answers: everyAnswer },
+  ], sixQueries)
+  await change('Change since Apr 3', '100% 12 of 12 answers, up 9.1 pts since Apr 3')
+
+  // Stopped after two of its four queries. It has no rate, so nothing says it went up.
+  open([
+    { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: true }, 'slate roofs': { gemini: true }, 'flat roofs': { gemini: true } } },
+    { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', status: 'partial', unfinished: true, answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true }, 'slate roofs': {}, 'flat roofs': {} } },
+  ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
+  await change('Answers are missing, so no change is shown', 'Not measured')
+  expect(screen.getByRole('button', { name: '1 query gained' })).toBeTruthy()
 
   // Checked every midnight. The newest started 2 ms early, on the same Eastern day as the one before, and still compares with it.
   const roofs = (...named: boolean[]) => Object.fromEntries(['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'].map((query, index) => [query, { gemini: named[index]! }]))

@@ -56,7 +56,7 @@ import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../shared/AnswerMarkdown.j
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { SourceLink } from '../shared/SourceLink.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
-import { dispatchQueriesTabJump, tallyEvidenceQueries } from './EvidenceTable.js'
+import { dispatchQueriesTabJump, tallyEvidenceQueries, type EvidenceTallyResult } from './EvidenceTable.js'
 import {
   CHART_AXIS_STROKE,
   CHART_AXIS_TICK,
@@ -1840,6 +1840,31 @@ function collapseChecksByDay(points: readonly VisibilityReportTrendPoint[]): V8C
   })
 }
 
+/** A check that stopped partway, or that an engine failed in, has answers and no rates. */
+function hasNoRates(check: V8CollapsedCheck): boolean {
+  return check.mentionCoverage.rate === null && check.citationCoverage.rate === null
+}
+
+/**
+ * What the change leaves out, for the line that dates it. Queries that came or went and engines
+ * with answers in only one check are named. When over one answer in ten is still missing from one
+ * of the checks, the line counts the answers both have instead: that covers everything left out.
+ */
+function comparedOn(tally: EvidenceTallyResult, check: V8CollapsedCheck, before: V8CollapsedCheck | undefined): string {
+  const engines = tally.uncomparedProviders
+  const queries = tally.matchedQueries < Math.max(check.queryCount, before?.queryCount ?? 0)
+    ? `, on the ${tally.matchedQueries} ${tally.matchedQueries === 1 ? 'query' : 'queries'} asked both times` : ''
+  // The tally only knows the places the newest check asked. With the same queries and engines, each
+  // check's own count also has the answers from a place the other did not ask.
+  const comparable = queries === '' && engines.length === 0
+    ? Math.max(tally.comparableAnswers, check.answerCount, before?.answerCount ?? 0) : tally.comparableAnswers
+  if (tally.matchedAnswers < 0.9 * comparable) {
+    return `, on the ${tally.matchedAnswers} ${tally.matchedAnswers === 1 ? 'answer' : 'answers'} both checks have`
+  }
+  if (engines.length === 0) return queries
+  return `${queries}, without ${engines.length > 2 ? `${engines.length} AI engines` : engines.map(provider => providerDisplayName(provider)).join(' and ')}`
+}
+
 function v8BuildFractionDelta(
   prevNum: number | null,
   prevDenom: number | null,
@@ -2588,8 +2613,7 @@ function V8AiVisibilitySection({
       soft: mRate === null,
       detail: mNum !== null && mDenom !== null ? `${mNum.toLocaleString('en-US')} of ${mDenom.toLocaleString('en-US')} answers` : undefined,
       interactive: collapsedChecks.length >= 2,
-      change: mentionChangeInfo.change,
-      changeMeta: mentionChangeInfo.meta,
+      ...(mRate !== null ? { change: mentionChangeInfo.change, changeMeta: mentionChangeInfo.meta } : {}),
     })
 
     const cNum = newestCitationCoverage?.numerator ?? null
@@ -2602,8 +2626,7 @@ function V8AiVisibilitySection({
       soft: cRate === null,
       detail: cNum !== null && cDenom !== null ? `${cNum.toLocaleString('en-US')} of ${cDenom.toLocaleString('en-US')} answers` : undefined,
       interactive: collapsedChecks.length >= 2,
-      change: citationChangeInfo.change,
-      changeMeta: citationChangeInfo.meta,
+      ...(cRate !== null ? { change: citationChangeInfo.change, changeMeta: citationChangeInfo.meta } : {}),
     })
 
     if (canQueryCompetitors) {
@@ -2697,22 +2720,18 @@ function V8AiVisibilitySection({
           New setup, so no change is shown
         </InfoTooltip>
       )
+    } else if (hasNoRates(latestCheckPoint) || (!evidenceTally && hasNoRates(prevCheckPoint))) {
+      primary = 'Answers are missing, so no change is shown'
     } else {
       const prevDay = v8FormatEasternDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)
-      const matchedSuffix = evidenceTally
-        && (evidenceTally.matchedQueries < evidenceTally.answeredQueries || evidenceTally.answers < latestCheckPoint.answerCount)
-        ? `, on the ${evidenceTally.matchedQueries} ${evidenceTally.matchedQueries === 1 ? 'query' : 'queries'} asked both times`
-        : ''
-      const uncompared = evidenceTally?.uncomparedProviders ?? []
-      const withoutSuffix = uncompared.length === 0 ? ''
-        : `, without ${uncompared.length > 2 ? `${uncompared.length} AI engines` : uncompared.map(provider => providerDisplayName(provider)).join(' and ')}`
+      const basis = evidenceTally ? comparedOn(evidenceTally, latestCheckPoint, collapsedChecks.find(check => check.createdAt === evidenceTally.previousDate)) : ''
       const changedProviders = evidenceTally?.changedModelProviders ?? []
       const modelSuffix = changedProviders.length === 1
         ? `, with a new ${providerDisplayName(changedProviders[0]!)} model`
         : changedProviders.length > 1 || (!evidenceTally && latestCheckPoint.continuityState === 'model-changed')
           ? ', with new AI models'
           : ''
-      primary = `Change since ${prevDay}${matchedSuffix}${withoutSuffix}${modelSuffix}`
+      primary = `Change since ${prevDay}${basis}${modelSuffix}`
     }
 
     // The links open the Queries list, which always shows the newest check.

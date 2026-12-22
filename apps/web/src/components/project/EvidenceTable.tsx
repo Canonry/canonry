@@ -514,10 +514,11 @@ export interface EvidenceTallyResult {
   hasComparableCheck: boolean
   /** What the check on show has in this selection. */
   answers: number
-  answeredQueries: number
   /** What of that the check before has too. The change is on these. */
   matchedAnswers: number
   matchedQueries: number
+  /** The most answers either check has on the queries and engines compared. An engine or a place missing part of one check leaves fewer matched. */
+  comparableAnswers: number
   /** When the check these answers are compared with started. Null when no earlier check asked any of them. */
   previousDate: string | null
   changedModelProviders: string[]
@@ -576,7 +577,6 @@ export function tallyEvidenceQueries(
   })
 
   let answers = 0
-  let answeredQueries = 0
   let matchedAnswers = 0
   let matchedQueries = 0
   const answeredProviders = new Set<string>()
@@ -585,13 +585,19 @@ export function tallyEvidenceQueries(
   const mentionMatched = { prevNum: 0, currNum: 0, denom: 0 }
   const citedMatched = { prevNum: 0, currNum: 0, denom: 0 }
 
+  const onMatchedQueries: { provider: string; now: boolean; before: boolean }[] = []
+
   for (const row of summaries) {
-    const pairs = row.rawItems.map(item => ({ item, pair: evaluateAnswerPair(item, previousDate, checkAt) }))
-    if (pairs.some(({ pair }) => pair.inCheck)) answeredQueries += 1
-    if (pairs.some(({ pair }) => pair.hasPrevious)) matchedQueries += 1
-    for (const { item, pair } of pairs) {
+    const pairs = row.rawItems.map(item => ({
+      item, pair: evaluateAnswerPair(item, previousDate, checkAt), before: Boolean(pointInCheck(item, previousDate)),
+    }))
+    if (row.hasComparableCheck) {
+      matchedQueries += 1
+      onMatchedQueries.push(...pairs.map(({ item, pair, before }) => ({ provider: item.provider, now: pair.inCheck, before })))
+    }
+    for (const { item, pair, before } of pairs) {
       if (pair.inCheck) answers += 1
-      if (pair.inCheck || pointInCheck(item, previousDate)) answeredProviders.add(item.provider)
+      if (pair.inCheck || before) answeredProviders.add(item.provider)
       if (!pair.hasPrevious) continue
       matchedAnswers += 1
       comparedProviders.add(item.provider)
@@ -609,6 +615,8 @@ export function tallyEvidenceQueries(
     }
   }
 
+  const comparable = onMatchedQueries.filter(answer => comparedProviders.has(answer.provider))
+
   return {
     rows: summaries,
     totalCount: summaries.length,
@@ -618,9 +626,9 @@ export function tallyEvidenceQueries(
     notCitedCount: summaries.filter(row => row.isNotCited).length,
     hasComparableCheck: summaries.some(row => row.hasComparableCheck),
     answers,
-    answeredQueries,
     matchedAnswers,
     matchedQueries,
+    comparableAnswers: Math.max(comparable.filter(answer => answer.now).length, comparable.filter(answer => answer.before).length),
     previousDate,
     changedModelProviders: [...changedProviders],
     uncomparedProviders: [...answeredProviders].filter(provider => !comparedProviders.has(provider)),
