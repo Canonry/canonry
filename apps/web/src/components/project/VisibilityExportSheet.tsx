@@ -14,7 +14,7 @@ import {
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 
 import { heyClient, isEmbed } from '../../api.js'
-import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
+import { citedRateBase, providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
 import { Field, Fields, Saves, Tick, Ticks } from '../shared/SettingRows.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
@@ -240,8 +240,9 @@ export function VisibilityExportSheet({
             const mentionRate = row.answeredResults > 0
               ? formatPercent(row.mentionCount / row.answeredResults, RatioUnits.fraction)
               : ''
-            const citationRate = landscape.evidence.sourceResults > 0
-              ? formatPercent(row.citationCount / landscape.evidence.sourceResults, RatioUnits.fraction)
+            const citedBase = citedRateBase(landscape.evidence)
+            const citationRate = citedBase > 0
+              ? formatPercent(row.citationCount / citedBase, RatioUnits.fraction)
               : 'Not measured'
             competitorRows.push([
               cls,
@@ -250,7 +251,7 @@ export function VisibilityExportSheet({
               row.isYou ? 'You' : 'Tracked competitor',
               `${row.mentionCount} of ${row.answeredResults}`,
               mentionRate,
-              `${row.citationCount} of ${landscape.evidence.sourceResults}`,
+              `${row.citationCount} of ${citedBase}`,
               citationRate,
               row.shareOfVoice !== null ? formatPercent(row.shareOfVoice, RatioUnits.percent) : '',
             ])

@@ -28,6 +28,7 @@ import {
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 import { cn } from '../../lib/utils.js'
+import { citedRateBase } from '../../lib/visibility-trend-helpers.js'
 
 type History = NonNullable<CompetitorLandscapeResponse['trend']>
 type TrendPoint = History['points'][number]
@@ -131,12 +132,13 @@ function extractMetricPoint(
       countText: `${entry.mentionCount.toLocaleString('en-US')} of ${point.answeredResults.toLocaleString('en-US')}`,
     }
   }
-  if (point.sourceResults <= 0 || !entry) {
+  const citedBase = citedRateBase(point)
+  if (citedBase <= 0 || !entry) {
     return { value: null, countText: 'Not measured' }
   }
   return {
-    value: (entry.citationCount / point.sourceResults) * 100,
-    countText: `${entry.citationCount.toLocaleString('en-US')} of ${point.sourceResults.toLocaleString('en-US')}`,
+    value: (entry.citationCount / citedBase) * 100,
+    countText: `${entry.citationCount.toLocaleString('en-US')} of ${citedBase.toLocaleString('en-US')}`,
   }
 }
 

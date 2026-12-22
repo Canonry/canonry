@@ -25,12 +25,14 @@ import {
   COMPETITOR_LANDSCAPE_OBSERVED_NAME_LIMIT,
   COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT,
   hostOf,
+  isCitationStateMeasured,
   LATEST_RUN_ID,
   parseInclusiveEndMs,
   parseStoredMeasurementPlanAnyVersion,
   parseWindow,
   percentOf,
   POOLED_RUN_ID_LIMIT,
+  readCitationState,
   registrableDomain,
   RunKinds,
   RunStatuses,
@@ -45,6 +47,7 @@ import {
   type CompetitorIdentityInput,
   type CompetitorLandscapeModelComparison,
   type CompetitorLandscapeResponse,
+  type StoredCitationObservation,
 } from '@canonry/canonry-contracts'
 import {
   buildCompetitorLandscapeHistory,
@@ -180,6 +183,8 @@ export function selectLandscapePopulation(
         ? querySnapshots.answerText
         : sql<string | null>`null`,
       recommendedCompetitors: querySnapshots.recommendedCompetitors,
+      citationState: querySnapshots.citationState,
+      retrievalStatus: querySnapshots.retrievalStatus,
       citedDomains: querySnapshots.citedDomains,
       citedUrls: querySnapshots.citedUrls,
       captureStatus: querySnapshots.captureStatus,
@@ -273,6 +278,14 @@ export function selectLandscapePopulation(
 }
 
 export { COMPETITOR_LANDSCAPE_RANKED_ROW_LIMIT }
+
+/**
+ * Whether an answer belongs in a cited rate: its engine returns sources, even
+ * if this answer listed none. The visibility report divides by the same answers.
+ */
+function citationMeasured(snapshot: StoredCitationObservation): boolean {
+  return isCitationStateMeasured(readCitationState(snapshot))
+}
 
 /**
  * Read-time competitor landscape over persisted snapshots only. This route does
@@ -604,8 +617,9 @@ function landscapeContext(
       createdAt: snapshot.createdAt,
       answerText: snapshot.answerText,
       projectMentioned: projectMentionedAt(i),
-      citedDomains: snapshot.citedDomains,
-      citedUrls: snapshot.sourceUrls,
+      // An engine that returns no sources cites nobody, whatever its row stored.
+      citedDomains: citationMeasured(snapshot) ? snapshot.citedDomains : [],
+      citedUrls: citationMeasured(snapshot) ? snapshot.sourceUrls : null,
       ...(advanced ? { frozenCompetitors: advanced.runScopes.get(snapshot.runId)?.competitors ?? [] } : {}),
     }))
     const buildHistory = (selectedSnapshots: typeof snapshots, observedFrame?: ObservedShareFrame, trendRunIds?: ReadonlySet<string>) => {
@@ -679,7 +693,8 @@ export function readCompetitorLandscape(
       ? trendSweeps(countedRuns, advanced) : undefined
     const { mentionsByRun, ...history } = buildHistory(snapshots, undefined, trend?.runIds)
     const countIncompleteSources = (selectedSnapshots: typeof snapshots) => selectedSnapshots.filter(snapshot => (
-      (snapshot.citedDomains.length > 0 || (snapshot.sourceUrls?.length ?? 0) > 0)
+      citationMeasured(snapshot)
+      && (snapshot.citedDomains.length > 0 || (snapshot.sourceUrls?.length ?? 0) > 0)
       && snapshot.captureStatus !== CitedUrlCaptureStatuses.complete
     )).length
     const incompleteSourceResults = countIncompleteSources(snapshots)
@@ -734,6 +749,7 @@ export function readCompetitorLandscape(
           otherSources: groupOtherSources,
           evidence: {
             ...groupHistory.evidence,
+            citationMeasuredResults: group.snapshots.filter(citationMeasured).length,
             incompleteSourceResults: countIncompleteSources(group.snapshots),
             excludedProbeResults: excluded?.probes ?? 0,
             excludedNonCompletedResults: excluded?.nonCompleted ?? 0,
@@ -768,6 +784,7 @@ export function readCompetitorLandscape(
       otherSources,
       evidence: {
         ...history.evidence,
+        citationMeasuredResults: snapshots.filter(citationMeasured).length,
         incompleteSourceResults,
         excludedProbeResults,
         excludedNonCompletedResults,
@@ -901,6 +918,7 @@ function landscapeTrend(
       mentionCredits,
       answeredResults: checkHistory.evidence.answeredResults,
       sourceResults: checkHistory.evidence.sourceResults,
+      citationMeasuredResults: checkSnapshots.filter(citationMeasured).length,
       brands,
       ...(check.length > 1 ? { runIds: check.slice(0, POOLED_RUN_ID_LIMIT).map(run => run.id) } : {}),
     }

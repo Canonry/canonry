@@ -1992,8 +1992,17 @@ describe('share of voice comparison policy', () => {
   it('distinguishes a measured zero from a configured zero denominator', async () => {
     seed(['Rival.', 'Rival.', 'Rival.'])
     db.insert(competitors).values({ id: 'zero-pin', projectId: 'project_northwind', domain: 'rival.example', provenance: 'manual', createdAt: NOW }).run()
-    const measured = await read()
+    // One answer listed no source. Another engine returns none at all, though its old row stored a domain from the prose.
+    db.update(querySnapshots).set({ citedDomains: [] }).where(eq(querySnapshots.id, 'sov_1')).run()
+    db.update(querySnapshots).set({ provider: 'local', citationState: 'cited' }).where(eq(querySnapshots.id, 'sov_2')).run()
+    const measured = await read('&groupBy=model')
     expect(measured).toMatchObject({ basis: 'tracked', availability: 'measured', project: { mentionCount: 0, shareOfVoice: 0 }, evidence: { mentionCredits: 3 } })
+    const base = { answeredResults: 3, sourceResults: 1, citationMeasuredResults: 2 }
+    expect(measured).toMatchObject({ project: { citationCount: 1 }, evidence: base, trend: { points: [base] } })
+    expect(measured.modelComparison.groups.map((group: { provider: string; evidence: object; project: { citationCount: number } }) => [group.provider, group.evidence, group.project.citationCount])).toEqual([
+      ['local', expect.objectContaining({ answeredResults: 1, sourceResults: 0, citationMeasuredResults: 0 }), 0],
+      ['openai', expect.objectContaining({ answeredResults: 2, sourceResults: 1, citationMeasuredResults: 2 }), 1],
+    ])
     db.update(querySnapshots).set({ answerText: 'No named brands.' }).run()
     const empty = await read()
     expect(empty).toMatchObject({ basis: 'tracked', availability: 'not-measured', reason: 'no-mentions', project: { mentionCount: 0, shareOfVoice: null }, evidence: { mentionCredits: 0 } })

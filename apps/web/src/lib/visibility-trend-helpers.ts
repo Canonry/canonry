@@ -23,6 +23,15 @@ import { formatMonthDay, formatSweepDay, observedInstant, type ObservedInstant }
  * (UI/CLI parity). Tested in `apps/web/test/visibility-trend-helpers.test.ts`.
  */
 
+/**
+ * The answers behind a cited rate on a competitor read: every answer whose
+ * engine returns sources, the same base AI Visibility divides by. Servers
+ * before `citationMeasuredResults` sent only the answers that listed a source.
+ */
+export function citedRateBase(counts: { sourceResults: number; citationMeasuredResults?: number }): number {
+  return counts.citationMeasuredResults ?? counts.sourceResults
+}
+
 /** Series keys for the two overall lines (overall mode plots both at once). */
 export const CITED_KEY = '__cited__'
 export const MENTIONED_KEY = '__mentioned__'

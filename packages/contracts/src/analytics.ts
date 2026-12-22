@@ -954,7 +954,14 @@ export type CompetitorLandscapeRow = z.infer<typeof competitorLandscapeRowSchema
 
 export const competitorLandscapeEvidenceSchema = z.object({
   answeredResults: z.number().int().nonnegative(),
+  /** Results that listed a source. Never the base of a cited rate: an answer that lists none cited nobody. */
   sourceResults: z.number().int().nonnegative(),
+  /**
+   * Results whose engine returns sources, whether or not they listed any: the
+   * base of every cited rate, as in the visibility report. Absent from servers
+   * before it existed.
+   */
+  citationMeasuredResults: z.number().int().nonnegative().optional(),
   missingAnswerTextResults: z.number().int().nonnegative(),
   /** Project plus direct-competitor named credits behind SOV. */
   mentionCredits: z.number().int().nonnegative(),
@@ -983,7 +990,7 @@ export type CompetitorLandscapeCountUnits = z.infer<typeof competitorLandscapeCo
  * the envelope (and each model group).
  */
 export const COMPETITOR_LANDSCAPE_COUNT_UNITS: CompetitorLandscapeCountUnits = {
-  answers: ['mentionCount', 'citationCount', 'answeredResults', 'evidence.sourceResults', 'observedNames[].answerCount'],
+  answers: ['mentionCount', 'citationCount', 'answeredResults', 'evidence.sourceResults', 'evidence.citationMeasuredResults', 'observedNames[].answerCount'],
   distinctNames: ['observedNamesTotal'],
   runs: ['runCount'],
 }
@@ -1044,6 +1051,8 @@ const competitorLandscapeTrendSchema = z.object({
     answeredResults: z.number().int().nonnegative(),
     /** Results carrying any source-domain or source-URL evidence in this check. */
     sourceResults: z.number().int().nonnegative(),
+    /** Results in this check whose engine returns sources: the base of its cited rates. Absent from servers before it existed. */
+    citationMeasuredResults: z.number().int().nonnegative().optional(),
     /** The project first, then rivals. No credits means all shares are null. */
     brands: z.array(competitorLandscapeRowSchema.pick({
       domain: true, mentionCount: true, citationCount: true, shareOfVoice: true,

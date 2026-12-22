@@ -511,10 +511,11 @@ export function CompetitorLandscape({
   const pendingDraftCompetitorCount = landscape?.marketState?.draft?.pendingCompetitorDomains.length ?? 0
   const truncated = landscape?.truncated === true
 
-  // Named counts answers with text; Cited also counts answers that kept a
-  // source list without text, the same results the server credits citations on.
+  // Named counts answers with text; Cited counts the answers whose engine
+  // returns sources. Older servers did not send that count.
   const named = evidence?.answeredResults ?? 0
-  const cited = !evidence ? 0 : autoCompare ? evidence.sourceResults : evidence.answeredResults + evidence.missingAnswerTextResults
+  const cited = !evidence ? 0 : evidence.citationMeasuredResults
+    ?? (autoCompare ? evidence.sourceResults : evidence.answeredResults + evidence.missingAnswerTextResults)
   // A window can have measured counts even when there is no share to compare.
   // Older servers may omit the explicit availability field.
   const shareState = metricState !== 'measured' ? metricState

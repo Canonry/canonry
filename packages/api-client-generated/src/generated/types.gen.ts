@@ -7647,6 +7647,7 @@ export type CompetitorLandscapeResponse = {
     evidence: {
         answeredResults: number;
         sourceResults: number;
+        citationMeasuredResults?: number;
         missingAnswerTextResults: number;
         mentionCredits: number;
         incompleteSourceResults: number;
@@ -7736,6 +7737,7 @@ export type CompetitorLandscapeResponse = {
             evidence: {
                 answeredResults: number;
                 sourceResults: number;
+                citationMeasuredResults?: number;
                 missingAnswerTextResults: number;
                 mentionCredits: number;
                 incompleteSourceResults: number;
@@ -7780,6 +7782,7 @@ export type CompetitorLandscapeResponse = {
             mentionCredits: number;
             answeredResults: number;
             sourceResults: number;
+            citationMeasuredResults?: number;
             brands: Array<{
                 domain: string;
                 mentionCount: number;
