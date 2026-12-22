@@ -92,14 +92,14 @@ it('warns about each stored schedule the scheduler cannot run until its named fi
   await putSchedule({ kind: 'gbp-sync', cron: '5/15 * * * *', timezone: 'UTC', enabled: false, expectedUpdatedAt: EDITED_AT })
   // Pausing resends the stored zone, which the route refuses when the scheduler
   // does not know it, so with only such rows left the check offers no pause.
-  stored('example', 'ga-sync', '0 4 * * *', 'Not/AZone')
+  stored('example', 'doctor', '0 4 * * *', 'Not/AZone')
   const zones = await grade('example')
-  expect(zones).toMatchObject({ status: 'warn', summary: 'The scheduler cannot run 2 enabled schedules, so they never start: backlinks-sync, ga-sync.' })
+  expect(zones).toMatchObject({ status: 'warn', summary: 'The scheduler cannot run 2 enabled schedules, so they never start: backlinks-sync, doctor.' })
   expect(zones!.remediation).toContain('or remove each with `canonry schedule remove example --kind <kind> --expected-updated-at <updatedAt>`.')
   expect(zones!.remediation).not.toContain('schedule disable')
-  const pause = await app.inject({ method: 'PUT', url: '/api/v1/projects/example/schedule', payload: { kind: 'ga-sync', cron: '0 4 * * *', timezone: 'Not/AZone', enabled: false, expectedUpdatedAt: EDITED_AT } })
+  const pause = await app.inject({ method: 'PUT', url: '/api/v1/projects/example/schedule', payload: { kind: 'doctor', cron: '0 4 * * *', timezone: 'Not/AZone', enabled: false, expectedUpdatedAt: EDITED_AT } })
   expect(pause.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: 'Invalid timezone: Not/AZone' } })
-  expect((await removeSchedule('ga-sync')).statusCode).toBe(204)
+  expect((await removeSchedule('doctor')).statusCode).toBe(204)
   expect(await grade('example')).toMatchObject({
     status: 'warn',
     code: 'schedules.cron.unrunnable',
