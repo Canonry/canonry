@@ -1,6 +1,6 @@
 import React from 'react'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { TrendsResponse } from '@canonry/canonry-contracts'
 
 // jsdom has no layout, so Recharts is stubbed; the axis tick formatter is kept
@@ -49,22 +49,24 @@ function releaseTrend(): TrendsResponse {
   }
 }
 
-/** A project with two releases read. `domains` answers the list of linking sites. */
-function renderBacklinks(domains: () => Response) {
+const busy = () => jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+
+/** A project with two releases read. `domains` answers each read of the linking sites. */
+function renderBacklinks(domains: (query: URLSearchParams) => Response | Promise<Response>, trends: () => Response = () => jsonResponse(releaseTrend())) {
   pinClockIn2026()
   const restore = mockFetch((url) => {
-    const path = pathOf(url).split('?')[0]
+    const [path, query] = pathOf(url).split('?')
     if (path === '/api/v1/backlinks/syncs/latest') return jsonResponse(null)
     if (path === '/api/v1/backlinks/status') return jsonResponse({ duckdbInstalled: true })
     if (path === '/api/v1/projects/test-project') return jsonResponse({ name: 'test-project', canonicalDomain: 'example.com' })
     if (path === '/api/v1/projects/test-project/runs') return jsonResponse([])
-    if (path === '/api/v1/projects/test-project/trends') return jsonResponse(releaseTrend())
+    if (path === '/api/v1/projects/test-project/trends') return trends()
     if (path === '/api/v1/projects/test-project/backlinks/summary') return jsonResponse({
       projectId: 'p1', release: 'cc-main-2026-aug-sep-oct', targetDomain: 'example.com',
       totalLinkingDomains: 17, totalHosts: 93, top10HostsShare: '0.903226', domainAuthority: 54,
       queriedAt: '2026-10-26T06:06:36.303Z', source: 'commoncrawl',
     })
-    if (path === '/api/v1/projects/test-project/backlinks/domains') return domains()
+    if (path === '/api/v1/projects/test-project/backlinks/domains') return domains(new URLSearchParams(query))
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restore)
@@ -99,15 +101,46 @@ test('the backlinks card names each release by its crawl window', async () => {
   expect(within(sitesTable).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['19', '17'])
 })
 
-test('a list of linking sites that did not load is an error with a retry, never a release with no links', async () => {
-  let answer = () => jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
-  renderBacklinks(() => answer())
+test('a list or history of linking sites that did not load is an error with a retry, never a release with no links', async () => {
+  let answer = busy
+  let history = busy
+  renderBacklinks(() => answer(), () => history())
 
+  // Without the history nobody can say this is the first reading.
+  const historyAlert = await screen.findByText('Release history could not be loaded')
+  expect(screen.getByText('out of 100')).toBeTruthy()
+  expect(screen.queryByText(/first reading/i)).toBeNull()
+  history = () => jsonResponse(releaseTrend())
+  fireEvent.click(within(historyAlert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
+
+  expect(await screen.findByRole('tab', { name: 'Sites linking to you 17' })).toBeTruthy()
   const alert = await screen.findByText('Could not load the linking sites: Database is busy')
-  expect(screen.getByRole('tab', { name: 'Sites linking to you 17' })).toBeTruthy()
+  // A count that did not load is not a count of none, so its tab stays, without a number.
+  await waitFor(() => expect(within(screen.getByRole('tablist', { name: 'Sites filter' })).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All17', 'New', 'Gone']))
   expect(screen.queryByText('No sites link here in this release')).toBeNull()
   answer = () => linkingSites()
   fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('No sites link here in this release')).toBeTruthy()
   expect(screen.queryByText(/Could not load/)).toBeNull()
+
+  // More rows asked for one list never land in the next one.
+  cleanup()
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
+  const page = (total: number, sites: string[]) => jsonResponse({
+    source: 'commoncrawl', summary: null, total, rows: sites.map(linkingDomain => ({ linkingDomain, numHosts: 3, source: 'commoncrawl' })),
+  })
+  renderBacklinks(async (query) => {
+    if (query.get('change') === 'new') return page(1, ['new.example'])
+    if (query.get('change') === 'gone') return page(0, [])
+    if (query.get('offset') === '0') return page(12, Array.from({ length: 10 }, (_, index) => `site-${index}.example`))
+    await slow
+    return page(12, ['late-1.example', 'late-2.example'])
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /^Show all 12/ }))
+  fireEvent.click(await screen.findByRole('tab', { name: /^New/ }))
+  expect(await screen.findByText('new.example')).toBeTruthy()
+  await act(async () => { release(); await slow })
+  await waitFor(() => expect(screen.queryByText('site-0.example')).toBeNull())
+  expect(screen.queryByText('late-1.example')).toBeNull()
 })

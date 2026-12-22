@@ -180,6 +180,16 @@ function selectReport(name: string) {
   fireEvent.click(screen.getByRole('radio', { name, exact: true }))
 }
 
+const busy = () => json({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+
+/** A list that did not load says so, never that nothing matches. Try again reads it once `recover` has run. */
+async function retryList(what: string, recover: () => void) {
+  const alert = (await screen.findByText(`Could not load ${what}: Database is busy`)).closest('[role="alert"]') as HTMLElement
+  expect(screen.queryByText(/^No matching/)).toBeNull()
+  recover()
+  fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+}
+
 test('Rankings opens on Your rankings trends and keeps detail reads pinned to the selected site and refresh', async () => {
   pinClockIn2026()
   const reads: URL[] = []
@@ -335,6 +345,7 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
     monthlySearches: [{ year: 2026, month: 9, searchVolume: 950 }],
     provenance: { ...source, dataset: 'dataforseo_labs/google/keyword_metrics' },
   }
+  let failing = true
   const secondSearch: SeoKeywordMetrics = {
     ...demand, keyword: 'solar installer', searchVolume: 25, cpcUsd: null, keywordDifficulty: null, searchIntent: null,
   }
@@ -364,6 +375,7 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
     if (url.pathname.endsWith('/trends')) return trendEvidence(url, { points: [trendGap], hasRankingReadings: false })
     if (url.pathname.endsWith('/ranked-keywords')) return json({ runId: saved.id, total: 1, limit: 10, offset: 0, items: [ranked] })
     if (url.pathname.endsWith('/keyword-metrics')) {
+      if (failing) return busy()
       const offset = Number(url.searchParams.get('offset'))
       const items = offset === 0
         ? [demand, ...Array.from({ length: 25 }, (_, index) => ({ ...demand, keyword: `solar panel ${index + 1}` })), secondSearch]
@@ -377,6 +389,7 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
 
   await screen.findByRole('radio', { name: 'Search demand' })
   selectReport('Search demand')
+  await retryList('search demand', () => { failing = false })
 
   const table = await screen.findByRole('table', { name: '27 searches' })
   expect(await within(table).findByText('example keyword')).toBeTruthy()
@@ -404,6 +417,7 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
 test('organic research reads Search competitors and Gaps without write controls or mutations', async () => {
   pinClockIn2026()
   const reads: URL[] = []
+  let failing = true
   vi.stubGlobal('fetch', async (request: Request) => {
     expect(request.method).toBe('GET')
     const url = new URL(request.url)
@@ -419,6 +433,7 @@ test('organic research reads Search competitors and Gaps without write controls 
         keywordGapCounts: { missing: 0, outranked: 26, shared: 0 },
       })
     }
+    if (failing && /\/(?:seo\/competitors|keyword-gaps)$/.test(url.pathname)) return busy()
     if (url.pathname.endsWith('/seo/competitors')) {
       return json({
         runId: 'saved-research',
@@ -453,14 +468,17 @@ test('organic research reads Search competitors and Gaps without write controls 
   await screen.findByRole('radio', { name: 'Search competitors' })
   selectReport('Search competitors')
   const competitors = await screen.findByRole('table', { name: 'Rank for the same searches' })
-  expect(within(competitors).getByText('rival.com')).toBeTruthy()
+  await retryList('the search competitors', () => { failing = false })
+  expect(await within(competitors).findByText('rival.com')).toBeTruthy()
   expect(within(competitors).getByText('0')).toBeTruthy()
   expect(within(competitors).getByText('1,250')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Track' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
 
+  failing = true
   selectReport('Gaps')
   const gaps = await screen.findByRole('table', { name: 'Search gaps' })
+  await retryList('the keyword gaps', () => { failing = false })
   expect(screen.getByRole('tab', { name: /^They rank higher\s*26$/, selected: true })).toBeTruthy()
   expect((await within(gaps).findAllByText('organic comparison')).length).toBeGreaterThanOrEqual(1)
   expect(within(gaps).getAllByText('13').length).toBeGreaterThanOrEqual(1)
@@ -840,7 +858,8 @@ test('Tracked queries leads with server outcome counts, header caveat, and filte
 
 test('Tracked queries tabs and search box issue exact API reads', async () => {
   pinClockIn2026()
-  const { lastRead } = stubMarkets(() => summary())
+  let failing = false
+  const { lastRead } = stubMarkets(() => summary(), (_request, url) => failing && url.pathname.endsWith('/market-rankings') ? Promise.resolve(busy()) : null)
   await mount('markets')
 
   const table = await screen.findByRole('table', { name: 'Queries' })
@@ -850,7 +869,13 @@ test('Tracked queries tabs and search box issue exact API reads', async () => {
   expect(within(table).getByText('Not finished')).toBeTruthy()
   expect(within(table).getByText('Not read')).toBeTruthy()
 
+  // The rows of the tab before never stand in for a tab that did not load.
+  failing = true
   fireEvent.click(screen.getByRole('tab', { name: /^Lower\s*4$/ }))
+  await screen.findByText('Could not load the tracked queries: Database is busy')
+  expect(within(table).queryByText('apartments near the harbor')).toBeNull()
+  await retryList('the tracked queries', () => { failing = false })
+  expect(await within(table).findByText('apartments near the harbor')).toBeTruthy()
   await waitForState(() => expect(lastRead('/market-rankings')).toMatchObject({ outcome: 'lower', offset: '0' }))
 
   fireEvent.click(screen.getByRole('tab', { name: /^Competitor ahead\s*5$/ }))
@@ -914,6 +939,7 @@ test('a scope with nothing off page 1 opens on every query and omits Place when 
 test('Your rankings shows Where you rank, In AI Visibility notes, Any position menu, sorting, and Pages expansion', async () => {
   pinClockIn2026()
   const reads: URL[] = []
+  let failing = true
   const richOverview: SeoOverview = {
     ...overview(simple),
     evidenceRun: { ...saved, capabilities: [...simple.capabilities, ...research.capabilities] },
@@ -941,6 +967,7 @@ test('Your rankings shows Where you rank, In AI Visibility notes, Any position m
     if (url.pathname.endsWith('/overview')) return json(richOverview)
     if (url.pathname.endsWith('/trends')) return trendEvidence(url)
     if (url.pathname.endsWith('/ranked-keywords')) {
+      if (failing) return busy()
       const band = url.searchParams.get('band')
       const includePages = url.searchParams.get('includePages') === 'true'
       const items = band === '11-20'
@@ -974,7 +1001,11 @@ test('Your rankings shows Where you rank, In AI Visibility notes, Any position m
 
   // Searches table shows 'In AI Visibility' and 'Under 1' visits for 0.25.
   const table = await screen.findByRole('table', { name: 'Searches you rank for' })
-  expect(within(table).getByText('best aeo platform')).toBeTruthy()
+  await screen.findByText('Could not load this list: Database is busy')
+  // Nobody has counted the pages yet, so their tab has no number.
+  expect(screen.getByRole('tab', { name: 'Pages' })).toBeTruthy()
+  await retryList('this list', () => { failing = false })
+  expect(await within(table).findByText('best aeo platform')).toBeTruthy()
   expect(within(table).getByText('In AI Visibility')).toBeTruthy()
   expect(within(table).getByText('Under 1')).toBeTruthy()
 

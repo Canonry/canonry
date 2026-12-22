@@ -94,6 +94,7 @@ import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.j
 import { ActionMenu } from '../shared/ActionMenu.js'
 import { DataTableSearch, DEFAULT_SHOW_MORE_STEP, MiddleTruncatedText, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
@@ -430,7 +431,8 @@ function CountTabs<T extends string>({
   onChange,
   label,
 }: {
-  tabs: ReadonlyArray<{ key: T; label: string; count: number }>
+  /** A tab whose count is not known yet shows its name alone. */
+  tabs: ReadonlyArray<{ key: T; label: string; count?: number }>
   active: T
   onChange: (key: T) => void
   label: string
@@ -456,7 +458,7 @@ function CountTabs<T extends string>({
       role="tablist"
       aria-label={label}
       onKeyDown={handleKeyDown}
-      className="flex flex-none flex-wrap items-center gap-0.5"
+      className="flex min-w-0 flex-wrap items-center gap-0.5"
     >
       {tabs.map(tab => {
         const selected = tab.key === active
@@ -476,10 +478,14 @@ function CountTabs<T extends string>({
             )}
           >
             <span>{tab.label}</span>
-            {' '}
-            <em className="not-italic font-normal text-secondary tabular-nums">
-              {INTEGER.format(tab.count)}
-            </em>
+            {tab.count !== undefined && (
+              <>
+                {' '}
+                <em className="not-italic font-normal text-secondary tabular-nums">
+                  {INTEGER.format(tab.count)}
+                </em>
+              </>
+            )}
           </button>
         )
       })}
@@ -663,12 +669,10 @@ export function SeoDataSection({
   if (!selectedProfile) {
     return (
       <section aria-label="Rankings" className="min-w-0 space-y-6">
-        <div className="space-y-1.5">
-          <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
-          <p className="text-copy-14 text-secondary">
-            {normalizeHost(projectDomain) ?? projectName}
-          </p>
-        </div>
+        <PageHead
+          heading={<h2 className={embedded || hasPageTitle ? 'sr-only' : 'mb-1.5 text-heading-30 text-primary'}>Rankings</h2>}
+          line={[normalizeHost(projectDomain) ?? projectName]}
+        />
         <div className="empty grid min-h-[260px] content-center justify-items-start gap-2 rounded-2xl bg-(--card) p-8">
           <h3 className="text-heading-18 text-primary">No search data saved</h3>
           <p className="max-w-lg text-copy-15 text-secondary">
@@ -892,50 +896,41 @@ function RankingsWorkspace({
 
   return (
     <section aria-label="Rankings" className="min-w-0 space-y-8">
-      {/* Page Head */}
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 space-y-1.5">
-          <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-copy-14 text-secondary [overflow-wrap:anywhere]">
-            <span>
-              {siteLabel} · Google, {countryLabel} · {updatedDate ? `Updated ${updatedDate}` : 'Never updated'}
-            </span>
-            {caveat ? (
-              <>
-                <span aria-hidden="true">·</span>
-                <InfoTooltip trigger="word" tone="caution" placement="bottom" text={caveat.text}>
-                  <span className="inline-flex items-center gap-1">
-                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>{caveat.label}</span>
-                  </span>
-                </InfoTooltip>
-              </>
-            ) : null}
-          </p>
-          {activeRun && latestRun && (
-            <p role="status" className="text-copy-14 text-secondary">
-              Updating… {INTEGER.format(latestRun.completedTasks)} of {INTEGER.format(latestRun.taskCount)}
-            </p>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {selectedRunId && (
-            <button type="button" onClick={onReturnToLatest} className={secondaryBtnClass}>
-              View latest data
-            </button>
-          )}
-          {canAdminRun && !selectedRunId && views.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setUpdateSheetOpen(true)}
-              className={secondaryBtnClass}
-            >
-              <Search className="size-4 text-secondary" aria-hidden="true" />
-              <span>Update</span>
-            </button>
-          )}
-        </div>
-      </div>
+      <PageHead
+        heading={<h2 className={embedded || hasPageTitle ? 'sr-only' : 'mb-1.5 text-heading-30 text-primary'}>Rankings</h2>}
+        line={[
+          siteLabel,
+          `Google, ${countryLabel}`,
+          updatedDate ? `Updated ${updatedDate}` : 'Never updated',
+          caveat && (
+            <InfoTooltip trigger="word" tone="caution" placement="bottom" text={caveat.text}>
+              <span className="inline-flex items-center gap-1">
+                <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{caveat.label}</span>
+              </span>
+            </InfoTooltip>
+          ),
+        ]}
+        actions={selectedRunId ? (
+          <button type="button" onClick={onReturnToLatest} className={secondaryBtnClass}>
+            View latest data
+          </button>
+        ) : canAdminRun && views.length > 0 ? (
+          <button
+            type="button"
+            onClick={() => setUpdateSheetOpen(true)}
+            className={secondaryBtnClass}
+          >
+            <Search className="size-4 text-secondary" aria-hidden="true" />
+            <span>Update</span>
+          </button>
+        ) : null}
+      />
+      {activeRun && latestRun && (
+        <p role="status" className="text-copy-14 text-secondary">
+          Updating… {INTEGER.format(latestRun.completedTasks)} of {INTEGER.format(latestRun.taskCount)}
+        </p>
+      )}
 
       {overview.error && (
         <RankingsError what="the ranking totals" error={overview.error} retry={() => { void overview.refetch() }} />
@@ -1632,11 +1627,12 @@ function RankedSearchesAndPagesList({
   const [filteredTotal, setFilteredTotal] = useState(rankedTotal)
   const [bandCounts, setBandCounts] = useState<Partial<Record<SeoRankedKeywordBand, number>>>({})
   const [pages, setPages] = useState<SeoRankedKeywordPage[]>([])
-  const [totalPages, setTotalPages] = useState(0)
+  const [totalPages, setTotalPages] = useState<number | null>(null)
   const [visiblePageCount, setVisiblePageCount] = useState(INITIAL_ROWS)
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryKey, setRetryKey] = useState(0)
   const [expandedKeyword, setExpandedKeyword] = useState<string | null>(null)
   const [expandedPageUrl, setExpandedPageUrl] = useState<string | null>(null)
 
@@ -1676,7 +1672,7 @@ function RankedSearchesAndPagesList({
       })
       .catch(() => { /* Handled by main read below if needed */ })
     return () => { cancelled = true }
-  }, [projectName, profileId, runId])
+  }, [projectName, profileId, runId, retryKey])
 
   // Sync URL query when debounced text changes.
   useEffect(() => {
@@ -1729,13 +1725,17 @@ function RankedSearchesAndPagesList({
         }
       })
       .catch(cause => {
-        if (!cancelled) setError(extractErrorMessage(cause))
+        if (cancelled) return
+        // Rows read for another filter would pass for this one's.
+        if (byPage) setPages([])
+        else setRows([])
+        setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [projectName, profileId, runId, byPage, debouncedQuery, activeBand, sort])
+  }, [projectName, profileId, runId, byPage, debouncedQuery, activeBand, sort, retryKey])
 
   const handleShowMoreSearches = async () => {
     if (loadingMore) return
@@ -1743,6 +1743,7 @@ function RankedSearchesAndPagesList({
     if (nextBatch <= 0) return
     const prevCount = rows.length
     setLoadingMore(true)
+    setError(null)
     try {
       const res = await invokeWeb<SeoRankedKeywordList>(() => getApiV1ProjectsByNameSeoRankedKeywords({
         client: heyClient,
@@ -1810,6 +1811,8 @@ function RankedSearchesAndPagesList({
   ], [activeBand, bandCounts, updateSearchParams])
 
   const visiblePages = useMemo(() => pages.slice(0, visiblePageCount), [pages, visiblePageCount])
+  // With rows on screen, only "Show more" failed.
+  const listFailed = error !== null && (byPage ? pages : rows).length === 0
 
   const partNote = allSearchesTotal > rankedTotal
     ? byPage
@@ -1832,8 +1835,8 @@ function RankedSearchesAndPagesList({
             })
           }}
           tabs={[
-            { key: 'searches', label: 'Searches', count: debouncedQuery && !byPage ? filteredTotal : rankedTotal },
-            { key: 'pages', label: 'Pages', count: totalPages },
+            { key: 'searches', label: 'Searches', count: !debouncedQuery || byPage ? rankedTotal : listFailed ? undefined : filteredTotal },
+            { key: 'pages', label: 'Pages', count: totalPages ?? undefined },
           ]}
         />
         <div className="ml-auto flex flex-wrap items-center gap-3">
@@ -1853,7 +1856,7 @@ function RankedSearchesAndPagesList({
         </div>
       </div>
 
-      {error && <RankingsError what="this list" error={error} retry={() => updateSearchParams({})} />}
+      {error && <RankingsError what="this list" error={error} retry={() => { if (listFailed) setRetryKey(key => key + 1); else void handleShowMoreSearches() }} />}
 
       {byPage ? (
         <>
@@ -1927,7 +1930,7 @@ function RankedSearchesAndPagesList({
                     </Fragment>
                   )
                 })}
-                {!loading && visiblePages.length === 0 && (
+                {!loading && !error && visiblePages.length === 0 && (
                   <tr className="h-15 border-b border-(--line-row)">
                     <td colSpan={5} className="text-copy-14 text-secondary">No matching pages</td>
                   </tr>
@@ -1945,7 +1948,7 @@ function RankedSearchesAndPagesList({
             buttonRef={buttonRef}
             onShowMore={handleShowMorePages}
             onShowFewer={handleShowFewer}
-            note={partNote}
+            note={listFailed ? undefined : partNote}
           />
         </>
       ) : (
@@ -2052,7 +2055,7 @@ function RankedSearchesAndPagesList({
                     </Fragment>
                   )
                 })}
-                {!loading && rows.length === 0 && (
+                {!loading && !error && rows.length === 0 && (
                   <tr className="h-15 border-b border-(--line-row)">
                     <td colSpan={hasPastReadings && !selectedRunId ? 6 : 5} className="text-copy-14 text-secondary">
                       No matching searches
@@ -2064,7 +2067,7 @@ function RankedSearchesAndPagesList({
           </div>
           <ShowMoreRows
             visibleCount={rows.length}
-            totalCount={filteredTotal}
+            totalCount={listFailed ? 0 : filteredTotal}
             itemLabel="searches"
             initialLimit={INITIAL_ROWS}
             step={BATCH_STEP}
@@ -2072,7 +2075,7 @@ function RankedSearchesAndPagesList({
             buttonRef={buttonRef}
             onShowMore={asyncHandler(handleShowMoreSearches)}
             onShowFewer={handleShowFewer}
-            note={partNote}
+            note={listFailed ? undefined : partNote}
           />
         </>
       )}
@@ -2270,6 +2273,7 @@ function TrackedQueriesView({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryKey, setRetryKey] = useState(0)
 
   const summary = useQuery({
     ...getApiV1ProjectsByNameSeoMarketRankingsSummaryOptions({
@@ -2341,13 +2345,17 @@ function TrackedQueriesView({
         setTotal(res.total)
       })
       .catch(cause => {
-        if (!cancelled) setError(extractErrorMessage(cause))
+        if (cancelled) return
+        // Rows read for another tab or search would pass for this one's.
+        setRows([])
+        setTotal(0)
+        setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [projectName, profileId, runId, regionKey, marketKey, effectiveTab, debouncedQuery, legacySort])
+  }, [projectName, profileId, runId, regionKey, marketKey, effectiveTab, debouncedQuery, legacySort, retryKey])
 
   const handleShowMore = async () => {
     if (!runId || loadingMore) return
@@ -2355,6 +2363,7 @@ function TrackedQueriesView({
     if (nextBatch <= 0) return
     const prevCount = rows.length
     setLoadingMore(true)
+    setError(null)
     try {
       const res = await invokeWeb<SeoMarketRankingList>(() => getApiV1ProjectsByNameSeoMarketRankings({
         client: heyClient,
@@ -2473,7 +2482,7 @@ function TrackedQueriesView({
           </div>
         </div>
 
-        {error && <RankingsError what="the tracked queries" error={error} retry={() => setActiveTab(effectiveTab)} />}
+        {error && <RankingsError what="the tracked queries" error={error} retry={() => { if (rows.length === 0) setRetryKey(key => key + 1); else void handleShowMore() }} />}
 
         <div className="stack-table overflow-x-auto">
           <table aria-labelledby={queriesHeadingId} className="w-full table-fixed border-collapse text-copy-15">
@@ -2522,7 +2531,7 @@ function TrackedQueriesView({
                   </tr>
                 )
               })}
-              {!loading && rows.length === 0 && (
+              {!loading && !error && rows.length === 0 && (
                 <tr className="h-15 border-b border-(--line-row)">
                   <td colSpan={hasPlaces ? 5 : 4} className="text-copy-14 text-secondary">
                     No matching queries
@@ -2569,6 +2578,7 @@ function SearchDemandView({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryKey, setRetryKey] = useState(0)
 
   // Fetch initial rows (or remaining rows when searching across all entries).
   useEffect(() => {
@@ -2598,13 +2608,16 @@ function SearchDemandView({
         setTotal(res.total)
       })
       .catch(cause => {
-        if (!cancelled) setError(extractErrorMessage(cause))
+        if (cancelled) return
+        setLoadedRows([])
+        setTotal(0)
+        setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [projectName, profileId, runId])
+  }, [projectName, profileId, runId, retryKey])
 
   const filtered = useMemo(() => {
     if (!needle) return loadedRows
@@ -2632,7 +2645,9 @@ function SearchDemandView({
     <div className="list first space-y-4">
       <div className="listhead flex flex-wrap items-center gap-4">
         <h2 id={headingId} className="text-heading-18 text-primary">
-          {INTEGER.format(total || loadedRows.length)} {(total || loadedRows.length) === 1 ? 'search' : 'searches'}
+          {loadedRows.length === 0 && (loading || error)
+            ? 'Searches'
+            : `${INTEGER.format(total || loadedRows.length)} ${(total || loadedRows.length) === 1 ? 'search' : 'searches'}`}
         </h2>
         <div className="ml-auto">
           <DataTableSearch
@@ -2647,7 +2662,7 @@ function SearchDemandView({
         </div>
       </div>
 
-      {error && <RankingsError what="search demand" error={error} retry={() => setVisibleLimit(INITIAL_ROWS)} />}
+      {error && <RankingsError what="search demand" error={error} retry={() => setRetryKey(key => key + 1)} />}
 
       <div className="stack-table overflow-x-auto">
         <table aria-labelledby={headingId} className="w-full table-fixed border-collapse text-copy-15">
@@ -2695,7 +2710,7 @@ function SearchDemandView({
                 </td>
               </tr>
             ))}
-            {!loading && visibleRows.length === 0 && (
+            {!loading && !error && visibleRows.length === 0 && (
               <tr className="h-15 border-b border-(--line-row)">
                 <td colSpan={5} className="text-copy-14 text-secondary">No matching searches</td>
               </tr>
@@ -2747,10 +2762,11 @@ function KeywordGapsView({
   const [loading, setLoading] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [retryKey, setRetryKey] = useState(0)
 
-  const tabs = useMemo<ReadonlyArray<{ key: SeoKeywordGapKind; label: string; count: number }>>(() => {
+  const tabs = useMemo<ReadonlyArray<{ key: SeoKeywordGapKind; label: string; count?: number }>>(() => {
     if (!gapCounts) {
-      return [{ key: SeoKeywordGapKinds.missing, label: 'You don’t rank', count: rawTotal }]
+      return [{ key: SeoKeywordGapKinds.missing, label: 'You don’t rank', count: rawTotal || undefined }]
     }
     const items: Array<{ key: SeoKeywordGapKind; label: string; count: number }> = []
     if (gapCounts.missing > 0) items.push({ key: SeoKeywordGapKinds.missing, label: 'You don’t rank', count: gapCounts.missing })
@@ -2811,13 +2827,18 @@ function KeywordGapsView({
         setRawTotal(backendTotal)
       })
       .catch(cause => {
-        if (!cancelled) setError(extractErrorMessage(cause))
+        if (cancelled) return
+        // Rows read for another tab or search would pass for this one's.
+        setRows([])
+        setRawOffset(0)
+        setRawTotal(0)
+        setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [fetchGapBatch, runId])
+  }, [fetchGapBatch, runId, retryKey])
 
   const tabTotalCount = useMemo(() => {
     if (!debouncedQuery && gapCounts) {
@@ -2835,6 +2856,7 @@ function KeywordGapsView({
     if (loadingMore) return
     const prevCount = rows.length
     setLoadingMore(true)
+    setError(null)
     try {
       const target = prevCount + BATCH_STEP
       const { items, nextOffset, backendTotal } = await fetchGapBatch(target, rawOffset, rows)
@@ -2875,7 +2897,7 @@ function KeywordGapsView({
         </div>
       </div>
 
-      {error && <RankingsError what="the keyword gaps" error={error} retry={() => setActiveTab(effectiveTab)} />}
+      {error && <RankingsError what="the keyword gaps" error={error} retry={() => { if (rows.length === 0) setRetryKey(key => key + 1); else void handleShowMore() }} />}
 
       <div className="stack-table overflow-x-auto">
         <table className="w-full table-fixed border-collapse text-copy-15">
@@ -2928,7 +2950,7 @@ function KeywordGapsView({
                 </td>
               </tr>
             ))}
-            {!loading && rows.length === 0 && (
+            {!loading && !error && rows.length === 0 && (
               <tr className="h-15 border-b border-(--line-row)">
                 <td colSpan={isMissingTab ? 5 : 6} className="text-copy-14 text-secondary">
                   No matching searches
@@ -3043,7 +3065,9 @@ function SearchCompetitorsView({
           setDomainRows(sorted)
         })
         .catch(cause => {
-          if (!cancelled) setError(extractErrorMessage(cause))
+          if (cancelled) return
+          setDomainRows([])
+          setError(extractErrorMessage(cause))
         })
         .finally(() => {
           if (!cancelled) setLoading(false)
@@ -3071,7 +3095,9 @@ function SearchCompetitorsView({
           setCompetitorTotal(res.total)
         })
         .catch(cause => {
-          if (!cancelled) setError(extractErrorMessage(cause))
+          if (cancelled) return
+          setCompetitorRows([])
+          setError(extractErrorMessage(cause))
         })
         .finally(() => {
           if (!cancelled) setLoading(false)
@@ -3119,14 +3145,13 @@ function SearchCompetitorsView({
   const handleTrackSingle = async (domain: string) => {
     if (!canWriteProject || trackingDomain) return
     setTrackingDomain(domain)
-    setError(null)
     try {
       await appendCompetitors(projectName, [domain])
       await queryClient.invalidateQueries({ queryKey: ['project-competitors', projectName] })
       await invalidateProjectQueryDomain(queryClient, 'project', { projectName })
       addToast({ tone: 'positive', title: `Tracking ${domain}` })
     } catch (cause) {
-      setError(extractErrorMessage(cause))
+      addToast({ tone: 'negative', title: `Could not track ${domain}`, detail: extractErrorMessage(cause) })
     } finally {
       setTrackingDomain(null)
     }
@@ -3206,7 +3231,7 @@ function SearchCompetitorsView({
                   </tr>
                 )
               })}
-              {!loading && visibleDomainRows.length === 0 && (
+              {!loading && !error && visibleDomainRows.length === 0 && (
                 <tr className="h-15 border-b border-(--line-row)">
                   <td colSpan={4} className="text-copy-14 text-secondary">No matching sites</td>
                 </tr>
@@ -3266,7 +3291,7 @@ function SearchCompetitorsView({
                   </tr>
                 )
               })}
-              {!loading && visibleCompetitorRows.length === 0 && (
+              {!loading && !error && visibleCompetitorRows.length === 0 && (
                 <tr className="h-15 border-b border-(--line-row)">
                   <td colSpan={canWriteProject ? 5 : 4} className="text-copy-14 text-secondary">
                     No matching sites

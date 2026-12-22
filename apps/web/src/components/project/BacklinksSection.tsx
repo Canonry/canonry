@@ -53,6 +53,7 @@ import {
 import { Button } from '../ui/button.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PageHead } from './page-head.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
 
 const INITIAL_ROWS = 10
@@ -159,8 +160,9 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
 
   const [selectedMetric, setSelectedMetric] = useState<BacklinkMetric>('score')
   const [activeTab, setActiveTab] = useState<BacklinkListTab>('all')
-  const [newTotal, setNewTotal] = useState(0)
-  const [goneTotal, setGoneTotal] = useState(0)
+  // `null` when a count could not be read: its tab stays, without a number.
+  const [newTotal, setNewTotal] = useState<number | null>(0)
+  const [goneTotal, setGoneTotal] = useState<number | null>(0)
 
   const [searchInput, setSearchInput] = useState('')
   const [debouncedQuery, setDebouncedQuery] = useState('')
@@ -171,6 +173,8 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
   const [listError, setListError] = useState<string | null>(null)
   const [listAttempt, setListAttempt] = useState(0)
   const [loadingMore, setLoadingMore] = useState(false)
+  /** Counts the lists asked for, so rows that arrive for an earlier one are dropped. */
+  const listRef = useRef(0)
 
   const tabsId = useId()
   const numbersId = useId()
@@ -239,8 +243,8 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
       fetchDomains(projectName, { limit: 1, offset: 0, change: 'gone' }).catch(() => null),
     ]).then(([newRes, goneRes]) => {
       if (cancelled) return
-      setNewTotal(newRes?.total ?? 0)
-      setGoneTotal(goneRes?.total ?? 0)
+      setNewTotal(newRes?.total ?? null)
+      setGoneTotal(goneRes?.total ?? null)
     })
     return () => { cancelled = true }
   }, [projectName, summary, hasMultipleReleases])
@@ -254,6 +258,8 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
 
   // Fetch initial 10 rows whenever project, tab, summary, or debounced query changes.
   useEffect(() => {
+    listRef.current += 1
+    setLoadingMore(false)
     if (!summary) {
       setRows([])
       setListTotal(0)
@@ -376,6 +382,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
     const nextBatch = Math.min(SHOW_MORE_STEP, Math.max(0, listTotal - rows.length))
     if (nextBatch <= 0) return
     const prevLength = rows.length
+    const list = listRef.current
     setLoadingMore(true)
     try {
       const res = await fetchDomains(projectName, {
@@ -384,13 +391,14 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
         q: debouncedQuery || undefined,
         change: effectiveTab,
       })
+      if (list !== listRef.current) return
       pendingFocusIndexRef.current = prevLength
       setRows((prev) => [...prev, ...res.rows])
       setListTotal(res.total)
     } catch (err) {
-      setError(`Could not load more linking sites: ${extractErrorMessage(err)}`)
+      if (list === listRef.current) setError(`Could not load more linking sites: ${extractErrorMessage(err)}`)
     } finally {
-      setLoadingMore(false)
+      if (list === listRef.current) setLoadingMore(false)
     }
   }
 
@@ -442,20 +450,21 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
   const prevSitesReading = sitesMeasured.length >= 2 ? sitesMeasured[sitesMeasured.length - 2] : undefined
 
   const daBase = useMemo(() => {
-    if (currentDomainAuthority === null) return 'out of 100'
+    if (currentDomainAuthority === null) return 'Comes with the next release'
+    if (trend === null) return 'out of 100'
     if (!prevDaReading || prevDaReading.value === null) return 'out of 100, first reading'
     const mon = formatReleaseMonth(prevDaReading.date)
     if (prevDaReading.value === currentDomainAuthority) return `out of 100, same as ${mon}`
     return `out of 100, was ${prevDaReading.value} in ${mon}`
-  }, [currentDomainAuthority, prevDaReading])
+  }, [currentDomainAuthority, prevDaReading, trend])
 
   const sitesBase = useMemo(() => {
-    if (!summary) return ''
+    if (!summary || trend === null) return ''
     if (!prevSitesReading || prevSitesReading.value === null) return 'First reading'
     const mon = formatReleaseMonth(prevSitesReading.date)
     if (prevSitesReading.value === summary.totalLinkingDomains) return `Same as ${mon}`
     return `Was ${prevSitesReading.value.toLocaleString('en-US')} in ${mon}`
-  }, [summary, prevSitesReading])
+  }, [summary, prevSitesReading, trend])
 
   const prevReleaseMonth = useMemo(() => {
     if (releaseSeries.length < 2) return null
@@ -474,15 +483,15 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
 
   const daHelpText = 'Canonry’s own score: where this site stands among every site in Common Crawl’s ranking by links, from 0 to 100 on a log scale. Moz, Ahrefs and Semrush each count their own, so their numbers differ'
 
-  const listTabs: ReadonlyArray<{ key: BacklinkListTab; label: string; count: number }> = useMemo(() => {
+  const listTabs: ReadonlyArray<{ key: BacklinkListTab; label: string; count: number | null }> = useMemo(() => {
     if (!summary) return []
-    const items: Array<{ key: BacklinkListTab; label: string; count: number }> = [
+    const items: Array<{ key: BacklinkListTab; label: string; count: number | null }> = [
       { key: 'all', label: 'All', count: summary.totalLinkingDomains },
     ]
-    if (hasMultipleReleases && newTotal > 0) {
+    if (hasMultipleReleases && newTotal !== 0) {
       items.push({ key: 'new', label: 'New', count: newTotal })
     }
-    if (hasMultipleReleases && goneTotal > 0) {
+    if (hasMultipleReleases && goneTotal !== 0) {
       items.push({ key: 'gone', label: 'Gone', count: goneTotal })
     }
     return items
@@ -509,18 +518,12 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
 
   return (
     <section aria-label="Backlinks" className="min-w-0 space-y-8">
-      <div>
-        <p className="text-copy-14 text-secondary">
-          {summary
-            ? `${domainLabel} · Common Crawl, ${formatReleaseName(summary.release)}`
-            : domainLabel}
+      <PageHead line={[domainLabel, summary && `Common Crawl, ${formatReleaseName(summary.release)}`]} />
+      {showRunningLine && (
+        <p className="text-copy-14 text-secondary" role="status">
+          Reading the {runningRelease} release
         </p>
-        {showRunningLine && (
-          <p className="mt-2 text-copy-14 text-secondary" role="status">
-            Reading the {runningRelease} release
-          </p>
-        )}
-      </div>
+      )}
 
       {error && (
         <p role="alert" className="text-copy-14 text-negative">
@@ -583,7 +586,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
               <div
                 role={daInteractive || sitesInteractive ? 'tablist' : undefined}
                 aria-label="Backlinks figures"
-                className="flex flex-wrap items-stretch gap-x-8 min-[1400px]:gap-x-12"
+                className="flex flex-wrap items-stretch gap-x-8 gap-y-3 min-[1400px]:gap-x-12"
               >
                 {/* Domain authority ring */}
                 <div
@@ -792,15 +795,20 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
                   </div>
                 </>
               ) : (
-                <p className="solo grid min-h-[280px] place-items-center px-6 text-center text-copy-15 text-secondary">
-                  {trend === null ? 'Release history could not be loaded' : 'The trend starts with the next release'}
-                </p>
+                <div className="solo grid min-h-[280px] place-items-center px-6 text-center text-copy-15 text-secondary">
+                  {trend === null ? (
+                    <p role="alert" className="flex flex-wrap items-center justify-center gap-3">
+                      <span>Release history could not be loaded</span>
+                      <button type="button" onClick={() => { void loadSummaryAndTrends() }} className="link text-copy-15">Try again</button>
+                    </p>
+                  ) : <p>The trend starts with the next release</p>}
+                </div>
               )}
             </div>
           </div>
 
           {/* Sites list */}
-          {(summary.totalLinkingDomains > 0 || listTotal > 0 || debouncedQuery.length > 0 || newTotal > 0 || goneTotal > 0) && (
+          {(summary.totalLinkingDomains > 0 || listTotal > 0 || debouncedQuery.length > 0 || newTotal !== 0 || goneTotal !== 0) && (
             <section className="pt-4" aria-label="Sites linking to you">
               <div className="flex flex-wrap items-center justify-between gap-4 pb-4">
                 {listTabs.length > 1 ? (
@@ -825,9 +833,11 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
                           )}
                         >
                           <span>{tab.label}</span>
-                          <span className="tabular-nums text-secondary">
-                            {tab.count.toLocaleString('en-US')}
-                          </span>
+                          {tab.count === null ? null : (
+                            <span className="tabular-nums text-secondary">
+                              {tab.count.toLocaleString('en-US')}
+                            </span>
+                          )}
                         </button>
                       )
                     })}
