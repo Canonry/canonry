@@ -2,9 +2,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { installStatePropertiesSchema, type LocationContext, type SnapshotUsage } from '@canonry/canonry-contracts'
+import { installStatePropertiesSchema, type InstallStateProperties, type LocationContext, type SnapshotUsage } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   adsConnections,
@@ -99,13 +98,9 @@ function seedInstall(db: DatabaseClient): void {
     { id: id(), projectId: beta, sourceType: 'cloud-run', displayName: 'API', status: 'connected', createdAt: at, updatedAt: at },
     { id: id(), projectId: beta, sourceType: 'wordpress', displayName: 'Blog', status: 'error', createdAt: at, updatedAt: at },
   ]).run()
-  db.insert(googleConnections).values([
-    { id: id(), domain: 'alpha.example', connectionType: 'gsc', createdAt: at, updatedAt: at },
-    { id: id(), domain: 'alpha.example', connectionType: 'ga4', createdAt: at, updatedAt: at },
-  ]).run()
-  // A database that has not been through the boot-time credential move still has the legacy key column.
-  db.run(sql`INSERT INTO ga_connections (id, project_id, property_id, client_email, private_key, created_at, updated_at) VALUES (${id()}, ${beta}, '123', 'svc@example.iam', 'legacy', ${at}, ${at})`)
-  db.insert(bingConnections).values({ id: id(), domain: 'alpha.example', createdAt: at, updatedAt: at }).run()
+  // Rows as only the demo writes them. A real connection is saved in config.yaml, so none of these count.
+  db.insert(googleConnections).values({ id: id(), domain: 'demo.example', connectionType: 'gsc', createdAt: at, updatedAt: at }).run()
+  db.insert(bingConnections).values({ id: id(), domain: 'demo.example', createdAt: at, updatedAt: at }).run()
   const summary = { targetDomain: 'alpha.example', totalLinkingDomains: 10, totalHosts: 20, top10HostsShare: '0.5', queriedAt: at, createdAt: at }
   db.insert(backlinkSummaries).values([
     { id: id(), projectId: alpha, source: 'commoncrawl', release: 'CC-2026-08', ...summary },
@@ -180,13 +175,24 @@ describe('install.state contents', () => {
     const db = tempDb()
     seedInstall(db)
     const claudeModel = getAgentProvider('claude').defaultModel
-    const config = {
+    const saved = { createdAt: inWindow, updatedAt: inWindow }
+    const config: CanonryConfig = {
+      apiUrl: 'http://localhost:4100',
       apiKey: 'test',
       database: ':memory:',
       providers: { gemini: { apiKey: 'g' }, openai: { apiKey: 'o' }, openrouter: { apiKey: 'r' } },
       cdp: { host: '127.0.0.1' },
+      google: {
+        connections: [
+          { domain: 'alpha.example', connectionType: 'gsc', ...saved },
+          { domain: 'beta.example', connectionType: 'gsc', ...saved },
+          { domain: 'alpha.example', connectionType: 'gbp', ...saved },
+        ],
+      },
+      ga4: { connections: [{ projectName: 'beta', propertyId: '123', clientEmail: 'svc@example.iam', privateKey: 'k', ...saved }] },
+      bing: { connections: [{ domain: 'alpha.example', apiKey: 'b', ...saved }, { domain: 'beta.example', apiKey: 'b', ...saved }] },
       agent: { provider: 'claude', model: claudeModel },
-    } as unknown as CanonryConfig
+    }
     const stop = startInstallStateTelemetry({ db, config, agentEnabled: true, isBacklinksInstalled: () => false })
     onTestFinished(stop)
 
@@ -195,7 +201,7 @@ describe('install.state contents', () => {
     const [state] = installStates()
     expect(state).toEqual({
       providers: ['gemini', 'openai', 'openrouter', 'cdp:chatgpt'],
-      integrations: ['gsc', 'ga4', 'bing', 'google_ads', 'openai_ads', 'traffic_cloudflare', 'traffic_cloud_run', 'wordpress', 'backlinks', 'webhook', 'agent_webhook', 'cdp'],
+      integrations: ['gsc', 'ga4', 'bing', 'gbp', 'google_ads', 'openai_ads', 'traffic_cloudflare', 'traffic_cloud_run', 'wordpress', 'backlinks', 'webhook', 'agent_webhook', 'cdp'],
       counts: {
         projects: 2,
         queries: 5,
@@ -205,8 +211,8 @@ describe('install.state contents', () => {
         webhooks: 1,
         agentWebhooks: 1,
         trafficSources: 3,
-        googleConnections: 3,
-        bingConnections: 1,
+        googleConnections: 4,
+        bingConnections: 2,
         backlinkSources: 2,
         adsAccounts: 2,
       },
@@ -231,6 +237,16 @@ describe('install.state contents', () => {
     })
     expect(installStatePropertiesSchema.parse(state)).toEqual(state)
     expect(Buffer.byteLength(JSON.stringify(state))).toBeLessThanOrEqual(1_400)
+
+    // Saving or removing a connection swaps its section of the running server's config, and the next report follows.
+    // Analytics signed in through Google counts like the service account did; a Bing key alone connects nothing.
+    config.google = { connections: [{ domain: 'beta.example', connectionType: 'ga4', ...saved }] }
+    delete config.ga4
+    config.bing = { apiKey: 'b' }
+    vi.advanceTimersByTime(24 * HOUR)
+    const next = installStates()[1] as Pick<InstallStateProperties, 'counts' | 'integrations'>
+    expect(next.counts).toMatchObject({ googleConnections: 1, bingConnections: 0 })
+    expect(next.integrations.filter(name => ['gsc', 'ga4', 'gbp', 'bing'].includes(name))).toEqual(['ga4'])
   })
 
   it('sends known zeros for an idle install, and never a model id outside the catalog', () => {

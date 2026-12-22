@@ -34,7 +34,6 @@ const registry = [
     '=usage.inputTokens': 'inputTokens', '=usage.outputTokens': 'outputTokens', '=usage.costMicros': 'estimatedCostMicros??0',
   }),
   cli('install-state-telemetry.ts', 'buildInstallState', 'values(providerCalls)', { 'Usage24h.providerCalls': '$' }),
-  cli('install-state-telemetry.ts', 'buildInstallState', 'values(googleByType)', { 'counts.googleConnections:left': '$' }),
   api('ads-activation-routes.ts', 'countManifest', 'manifest.campaign.adGroups', { '.adCount': 'ads.length' }),
   contracts('research.ts', 'researchBatchCreateSchema.superRefine', 'value.runs', { totalQueries: 'queries.length' }),
 

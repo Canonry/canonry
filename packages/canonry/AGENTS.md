@@ -1239,6 +1239,8 @@ top-level envelope:
 
 Bing outcomes identify `operationKind` (`data-refresh`, `url-coverage`, `url-inspection`), Aero turns `agent-turn`, and crawl executor outcomes `site-audit`. Their random `operationId` correlates local start/result logs without transmitting stored run, project or conversation IDs. Optional `diagnostics` carries the observed phase, structured HTTP status, known retry count, coarse Retry-After duration and unresolved work (URLs or refresh sections). Missing fields remain unknown. Audit failures additionally report observed page/error counts from received crawl events; these are progress evidence, not a completed scorecard. No raw error text or URLs are sent. Older client outcomes remain readable without these additive fields.
 
+`install.state` counts Google, GA4 and Bing connections from `config.yaml`, where they are saved; only the demo fills their database tables. Versions before 7.202.0 counted the tables, so they sent zero whatever was connected: read those zeros as unknown.
+
 The three outcome events go through the helpers in `src/outcome-telemetry.ts` (`app.emitOutcome` in api-routes), never `trackEvent`: they validate against contracts `outcome-telemetry.ts`, where a new feature, operation, integration, count or reason is added, and carry reason codes, never messages.
 
 A new event name must also be added to `ALLOWED_EVENTS` in the canonry.ai collector (`lib/telemetry/validation.ts`) before it ships; the collector rejects unknown names with a 400, and `trackEvent` never surfaces that failure. Property values must be string, number, boolean, string array, or a flat object: `null` rejects the whole event.
