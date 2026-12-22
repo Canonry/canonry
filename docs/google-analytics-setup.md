@@ -210,7 +210,7 @@ Projects with the same domain share one connection. If the message says that ano
 
 If this occurs every seven days, your Google app is External and its status is **Testing**. [Publish the app](google-search-console-setup.md#the-connection-stops-after-seven-days).
 
-> CAUTION: Do not disconnect to repair a connection. Connect again. Then Canonry keeps the saved data and the property.
+> CAUTION: Do not disconnect to repair a connection. Connect again. A disconnect removes the property for every project that uses the connection, and their saved data returns only when the property is selected again.
 
 ### `The stored Google credentials are no longer valid`
 
