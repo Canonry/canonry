@@ -499,17 +499,26 @@ test.each([SeoRunStatuses.completed, SeoRunStatuses.partial, null])('selected pr
   selectedOverview.latestRun = selectedOverview.evidenceRun
   selectedOverview.summary = null
   selectedOverview.rankedKeywordCount = status ? 1 : 0
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
     if (url.pathname.endsWith('/context')) return json(context)
     if (url.pathname.endsWith('/profiles')) return json({ profiles: [simple, advanced] })
-    if (url.pathname.endsWith('/overview')) return json(selectedOverview)
+    if (url.pathname.endsWith('/overview')) {
+      await slow
+      return json(selectedOverview)
+    }
     if (url.pathname.endsWith('/trends')) return trendEvidence(url, { profileId: advanced.id, points: [], hasRankingReadings: false })
     if (url.pathname.endsWith('/ranked-keywords')) return json({ runId: 'saved-advanced', total: 1, limit: 10, offset: 0, items: [ranked] })
     throw new Error(`Unexpected request ${url.pathname}`)
   })
 
   await mount('advanced')
+
+  // Until the saved results are read, nobody can say when they were updated.
+  await screen.findByText('fr.example.com · Google, France')
+  release()
 
   if (status) {
     await screen.findByText('fr.example.com · Google, United States · Updated Oct 18')
@@ -847,6 +856,8 @@ test('Tracked queries leads with server outcome counts, header caveat, and filte
   expect(within(outcomes).getByText('in the first 50')).toBeTruthy()
   expect(within(outcomes).getByText('a tracked one is higher')).toBeTruthy()
   expect(within(outcomes).getByText('update stopped early')).toBeTruthy()
+  // These counts never chart, so no empty chart sits under them.
+  expect(within(outcomes).queryByRole('region')).toBeNull()
 
   // Count tabs render non-empty outcomes only.
   expect(screen.getByRole('tab', { name: /^All\s*18$/, selected: true })).toBeTruthy()

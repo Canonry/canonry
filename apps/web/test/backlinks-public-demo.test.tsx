@@ -40,7 +40,6 @@ test('public demo retains stored backlinks without administrator controls', asyn
     const path = pathOf(url).split('?')[0]
     if (path === '/api/v1/backlinks/syncs/latest') return jsonResponse(null)
     if (path === '/api/v1/backlinks/status') return jsonResponse({ duckdbInstalled: true })
-    if (path === '/api/v1/projects/test-project') return jsonResponse({ name: 'test-project', canonicalDomain: 'example.com' })
     if (path === '/api/v1/projects/test-project/runs') return jsonResponse([])
     // One release so far: the figures stand alone, with no trend to chart yet.
     if (path === '/api/v1/projects/test-project/trends') return jsonResponse(oneReleaseTrend())
@@ -56,8 +55,10 @@ test('public demo retains stored backlinks without administrator controls', asyn
   })
   onTestFinished(restoreFetch)
 
-  render(<BacklinksSection projectName="test-project" />)
+  render(<BacklinksSection projectName="test-project" projectDomain="example.com" />)
 
+  // The page names its site before the release is read, never the project's short name.
+  expect(screen.getByText('example.com')).not.toBeNull()
   await waitFor(() => expect(screen.getByText('linker.com')).not.toBeNull())
   expect(screen.getByText('example.com · Common Crawl, Jul to Sep')).not.toBeNull()
 

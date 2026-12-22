@@ -901,7 +901,7 @@ function RankingsWorkspace({
         line={[
           siteLabel,
           `Google, ${countryLabel}`,
-          updatedDate ? `Updated ${updatedDate}` : 'Never updated',
+          updatedDate ? `Updated ${updatedDate}` : overview.data && 'Never updated',
           caveat && (
             <InfoTooltip trigger="word" tone="caution" placement="bottom" text={caveat.text}>
               <span className="inline-flex items-center gap-1">

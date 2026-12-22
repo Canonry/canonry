@@ -18,7 +18,6 @@ import {
   fetchBacklinksStatus,
   fetchBacklinkSummary,
   fetchLatestReleaseSync,
-  fetchProject,
   fetchProjectRuns,
   fetchRunDetail,
   fetchTrends,
@@ -139,13 +138,12 @@ async function fetchDomains(
   )
 }
 
-export function BacklinksSection({ projectName }: { projectName: string }) {
+export function BacklinksSection({ projectName, projectDomain }: { projectName: string; projectDomain?: string }) {
   const publicDemo = isPublicDemo()
   const embedded = isEmbed()
   const { canWrite } = useAccount()
   const canEdit = canWrite && !embedded && !publicDemo
 
-  const [projectDomain, setProjectDomain] = useState<string | null>(null)
   const [summary, setSummary] = useState<BacklinkSummaryDto | null>(null)
   const [trend, setTrend] = useState<TrendsResponse | null>(null)
   const [latestSync, setLatestSync] = useState<CcReleaseSyncDto | null>(null)
@@ -198,19 +196,17 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
     setError(null)
     setLoadError(null)
     try {
-      const [sync, sum, releases, runs, status, project] = await Promise.all([
+      const [sync, sum, releases, runs, status] = await Promise.all([
         fetchLatestReleaseSync().catch(() => null),
         fetchBacklinkSummary(projectName, { excludeCrawlers: true }),
         fetchTrends(projectName, { surface: TrendSurfaces.backlinks }).catch(() => null),
         fetchProjectRuns(projectName).catch(() => [] as ApiRun[]),
         fetchBacklinksStatus().catch(() => null),
-        fetchProject(projectName).catch(() => null),
       ])
       setLatestSync(sync)
       setSummary(sum)
       setTrend(releases)
       setInstallStatus(status)
-      setProjectDomain(project?.canonicalDomain ?? null)
       setActiveRun(findActiveExtractRun(runs))
     } catch (err) {
       setSummary(null)
@@ -407,7 +403,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
     queueMicrotask(() => moreButtonRef.current?.focus())
   }
 
-  const domainLabel = summary?.targetDomain ?? projectDomain ?? projectName
+  const domainLabel = summary?.targetDomain ?? (projectDomain || projectName)
   const runningSync = isRunningSync(latestSync)
   const runningRelease = latestSync?.release ? formatReleaseName(latestSync.release) : summary?.release ? formatReleaseName(summary.release) : 'newest'
   const showRunningLine = Boolean(activeRun || runningSync)

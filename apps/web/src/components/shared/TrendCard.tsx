@@ -449,6 +449,8 @@ export function TrendCard({
   const summary = lead ? `${lead.label} ${per}${chartScope ? `, ${chartScope}` : ''}${hasPrevious ? ' and the previous period' : ''}` : ''
 
   const interactiveKeys = figures.filter(isTrendFigureInteractive).map(figure => figure.key)
+  // Numbers that never chart, with nothing to say about it, end at the numbers.
+  const numbersOnly = isV8 && mode === 'single' && interactiveKeys.length === 0 && !emptyChartMessage && !notice && !legendExtra && !controls
   // The tab reached by Tab: the selected one, or the first that charts when the selection cannot.
   const tabStop = interactiveKeys.includes(selected[0] ?? '') ? selected[0] : interactiveKeys[0]
   const focusTab = (key: string) => {
@@ -763,7 +765,7 @@ export function TrendCard({
         </div>
       )}
 
-      <div
+      {!numbersOnly && <div
         id={`${id}-panel`}
         {...(mode === 'single' && lead && interactiveKeys.length > 0 && (!compact || figures.length > 1) ? { role: 'tabpanel', 'aria-labelledby': `${id}-tab-${lead.key}` } : { role: 'region', 'aria-label': `${name} chart` })}
         className={isV8 ? 'pt-8' : `border-t border-default px-4 ${compact ? 'py-2' : 'pb-3 pt-4'}`}
@@ -865,7 +867,7 @@ export function TrendCard({
               </table>
             </div>
         )}
-      </div>
+      </div>}
     </div>
   )
 }

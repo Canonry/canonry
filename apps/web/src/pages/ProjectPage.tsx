@@ -2480,7 +2480,7 @@ function ProjectPageContent({
           initialCloudRunTarget={projectSearchParams.connectCloudRun}
         />
       ) : tab === 'backlinks' ? (
-        <BacklinksSection key={model.project.id} projectName={model.project.name} />
+        <BacklinksSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} />
       ) : tab === 'seo-data' ? (
         <SeoDataSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} hasPageTitle={Boolean(sectionTitle)} />
       ) : tab === 'journeys' ? (

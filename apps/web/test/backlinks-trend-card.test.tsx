@@ -58,7 +58,6 @@ function renderBacklinks(domains: (query: URLSearchParams) => Response | Promise
     const [path, query] = pathOf(url).split('?')
     if (path === '/api/v1/backlinks/syncs/latest') return jsonResponse(null)
     if (path === '/api/v1/backlinks/status') return jsonResponse({ duckdbInstalled: true })
-    if (path === '/api/v1/projects/test-project') return jsonResponse({ name: 'test-project', canonicalDomain: 'example.com' })
     if (path === '/api/v1/projects/test-project/runs') return jsonResponse([])
     if (path === '/api/v1/projects/test-project/trends') return trends()
     if (path === '/api/v1/projects/test-project/backlinks/summary') return jsonResponse({
@@ -71,7 +70,7 @@ function renderBacklinks(domains: (query: URLSearchParams) => Response | Promise
   })
   onTestFinished(restore)
 
-  render(<BacklinksSection projectName="test-project" />)
+  render(<BacklinksSection projectName="test-project" projectDomain="example.com" />)
 }
 
 const linkingSites = (...rows: string[]) => jsonResponse({
