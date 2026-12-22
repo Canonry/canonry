@@ -6,11 +6,11 @@ It is one provider-neutral layer. Each analytics tool plugs in as an adapter tha
 
 ## Dashboard
 
-Open **Activity → Traffic**. When multiple providers are available, use **Analytics source** to switch between GA4 sessions and Amplitude page views. Changing providers keeps the project and period. The server report stays separate. A missing day means no measurement. An incomplete day does not contribute to the totals.
+Open **Activity**. When multiple providers are available, use **Analytics source** to switch between GA4 sessions and Amplitude page views. Changing providers keeps the project and period. The server report stays separate. A missing day means no measurement. An incomplete day does not contribute to the totals.
 
 For Advanced portfolios, select a **Property**. A direct connection uses that Property’s own data. When a project-wide connection supplies the data, Canonry matches landing pages to Properties. Ambiguous traffic cannot be assigned. The report labels the minimum count and omits the site total and share.
 
-Choose **Manage analytics** to open **Project settings → Analytics**. Project writers can review connections, choose scope and sync period, and verify a new source. Choose **Sync** for one linked Property or **Sync all** for that provider across the project. For **Sync all**, select **Whole project** even when only individual Properties have accounts. Review the listed scopes before confirming. Disconnect permanently deletes that connection’s stored counts. GA4 has its own [shared access rules](google-analytics-setup.md).
+Project writers connect a provider for the whole project, change its credentials or disconnect it in **Project settings → Connections**. Connect one account per Property with the CLI (`--target-key`). Saved data updates on the **Data updates** schedule, or with `canonry web-analytics sync`. Disconnect permanently deletes that connection’s stored counts. GA4 has its own [shared access rules](google-analytics-setup.md).
 
 Before replacing or removing a connection, the dashboard checks the current scope and sends the reviewed revision. CLI users can pass `--expected-revision` with the connection’s `revision` from status or `absent` when creating a new connection. API clients send `expectedRevision` in the connect body or disconnect query. A changed connection or sync produces HTTP 409. Reload status and review it before retrying. A guarded CLI disconnect stops if the server cannot verify the selected connection’s revision.
 

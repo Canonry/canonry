@@ -297,7 +297,7 @@ status in its tooltip, and "branded queries" in its screen-reader text.
 The Sentiment block (`SentimentHeadlines`) opens with a title row: the
 "Sentiment" heading and its subtitle on the left and, when the caller passes
 `manage`, Manage sentiment (`SentimentControls`) on the right. The bar legend
-sits under the title. Every query-class view shows only the Branded line
+sits under the line. Every query-class view shows only the Branded line
 (`headlineClasses` returns `['branded']`). The all-queries and non-brand views
 add the non-brand line (`NonBrandCriticism`) under it: the server's non-brand
 `coverage.counts.unfavorable` and `.mixed`, never a favorable share, with a
@@ -361,13 +361,13 @@ or a count toward the minimum; the portfolio's branded figure reads "too few"
 instead of its score. The bar is then a plain track with no segments (they would
 draw the hidden share), and its Details list the rated outcomes and the
 "Favorable share: Shown from 10 ratings" row. No ratings draws an empty track
-over the line's short state. In Query evidence (`QueryEvidenceSummary`) keep the primary
-filters and Manage queries with the evidence. Place the Simple sentiment summary
-below the query table. On desktop the Sentiment control lives in the report header.
-A narrower layout keeps it in the section. An embed has neither control. The Advanced report's block always passes `manage`, and
-`VisibilityOverview` shows `SentimentControls` on its own only when the report
-view does not render. The query editor opens directly under the controls
-(`actionPanel`). Branded query rows keep their score beside its rating count.
+over the line's short state. AI Visibility draws the block under the chart and its lists,
+with no control in it. An administrator turns sentiment on or off and rates past checks
+in Project settings, AI checks (the Sentiment row in `ProjectEngineSettingsSection`),
+which shows the API's `disclosure` beside the switch and the cost before Confirm.
+`VisibilityOverview` shows `SentimentControls` only while an Advanced project has no
+report to draw. An embed has neither. Keep Manage queries with the queries; the query
+editor opens directly under them (`actionPanel`). Branded query rows keep their score beside its rating count.
 Non-brand query rows (`SentimentQueryScore`) show only their unfavorable and
 mixed counts, which open that query's evidence filtered to them (marked
 Provisional while unfinished), or a muted em dash with sr-only "No unfavorable
@@ -381,11 +381,13 @@ Hide previous scores until the stored summaries match this sweep. Use no revisio
 (`useSentimentResolvedSource(run, null)`), so the sweep is read at its own plan
 revision: the report restates an older sweep onto the current plan, which
 matches no stored assessment. Coverage and confidence belong in closed Details
-disclosures; data-processing disclosure belongs in Enable/Manage sentiment.
+disclosures; the data-processing notice belongs beside the switch.
 
-AI Visibility has one page header. `ProjectPage` owns the title, the site and the
-check controls. The report adds its check date and Export through
-`VisibilityHeadTarget`. Do not put a second heading or a summary card above it.
+Every project page has one header, and it names the site once. `ProjectPage` owns
+the title and the check controls. A report puts its own line ("canonry.ai ·
+Scanned Dec 17") and its main button there with `PageHead`; AI Visibility uses the
+same `PageHeadTarget` for its check date and Export. Do not put a second heading,
+a second site line or a summary card above the report.
 
 In the app, `V8AiVisibilitySection` shows the filters, the numbers, the chart for
 the picked number and the Brands or AI engines list beside it. Queries follow
@@ -515,7 +517,8 @@ skeleton. When it fails, name what could not load and offer Try again
 Not scheduled, Not measured or an empty-list line for a value nobody has read.
 
 **Tables on a phone.** Give a wide table `stack-table` and put each column's name
-in `data-label` on its cells. Below 640 px each row becomes a labelled block.
+in `data-label` on its cells. Where the table has less than 760 px, each row becomes
+a labelled block and the columns that sort keep their buttons in one row above.
 
 Keep the Latest signals block and suggested queries out of the Simple overview.
 The underlying insights and suggestions remain available through the API.
@@ -592,58 +595,43 @@ Keep AI shares beside the trend in `ReportFacts` with distinct bases.
 
 Use one active Google report at a time. Keep the range and totals independent from table filters. Use `GscReportTable` for column order, narrow sort controls, page size and direct navigation. Show loaded-subset limits for local sorts, distinguish referring URLs from an inspection method and require deliberate live reads. See the [report matrix](../../docs/dashboard-design.md#table-behavior-for-every-report).
 
-### Activity tab
+### Activity page
 
-Keep the provider and period attached to their dataset. Pair the daily Social
-chart with ReportFacts and keep the platform table underneath. Account
-administration and identity details belong in Settings.
+Activity reads Google Analytics. `activityReport` picks Visitors, Pages or Social, and
+`activityWindow` is its one period (`7d | 30d | 90d | 180d`); both live in the URL and the
+period survives a change of report. Server traffic is its own page after Activity
+(`ServerTrafficReport`). Never add server requests to Google Analytics visits. Connecting,
+changing and disconnecting sit in Project settings, Connections; a `#analytics` link opens
+the Google Analytics row.
 
-Use `activityReport` and `activityWindow` for Traffic and Social. Preserve the selected period across reports. Social labels actual GA4 coverage and separates per-platform attribution from channel totals. Only report landing pages when the project, window, channel, source, medium and session total agree.
+`ActivitySection` waits for `/ga/overview`, then reads `/ga/traffic` and
+`/ga/ai-referral-daily` with the overview's own `current` dates and the window, so one
+period means one span: complete days ending yesterday. The window goes along because
+`/ga/traffic` reads dates alone as all time. If the overview fails, both read the rolling
+window. A figure nobody could read says Could not load; Not recorded needs an overview that
+loaded without it. Never show one period's numbers under another period.
 
-`AnalyticsSources` keeps one provider and Property in `activitySource` and `activityTargetKey`. Include the latest sync, source revision and plan revision in the report cache key. Preserve the period across switches. GA4 sessions, Amplitude page views and server arrivals have distinct units. In Social, `activitySocialSource` controls GA4 vs server. Never use request counts as arrivals. Follow the [provider and Social rules](../../docs/dashboard-design.md#adding-another-analytics-source).
+- **Visitors** keeps five figures (Visits, From search, From AI assistants, Engaged visits,
+  Key events). Picking one charts it by day with the previous period dashed. Every figure
+  and change is the API's. Channels, AI assistants and Pages AI visitors land on follow as
+  ranked lists. A channel or an "All …" link opens the full list on the same page
+  (`activityList`), with Back to Activity. Channel pages come from `/ga/acquisition`, read
+  only when that list opens. Organic search opens GA4's Search Console report, where 30 days
+  is GA4's 28-day snapshot with GA4's own Total.
+- **Pages** charts Page views, Average time and Pages per visit above the pages themselves
+  (`/ga/pages`, sorted by `activityPagesBy`).
+- **Social** pairs the daily chart with a platform table; a row opens its sources. Its
+  platforms can include visits GA4 files under another channel. Show landing pages only when
+  the project, window, channel, source, medium and visit total agree.
 
-**Manage analytics** links to project settings at `#analytics`. Read the provider catalog and active plan. Recheck the affected connections and plan before submitting, send the reviewed connection revision on connect and disconnect, and stop for fresh review on conflict. Keep credentials out of caches. Hide write controls in read-only, public demo and embedded views.
-
-For GA4, `ActivitySection` orders Server activity (always last 24 hours), a sticky
-period bar (`7d | 30d | 90d | 180d`, active UTC date span, and compact section
-jump links), Site traffic (GA4's overview), AI traffic history, then the GA4
-detail sections (Traffic by channel and unified Landing pages).
-`ActivitySection` owns the one `7d/30d/90d/180d` control and keeps the sticky
-period bar visible in every GA4 state; `ClickThroughActivity` renders the AI
-traffic history in its `between` slot, outside every GA4 state, so a
-disconnected GA4 removes neither. GA4 `Last synced` sits beside the GA4
-property status in Site traffic instead of a duplicate bottom footer. Site
-traffic is `SiteTrafficCard` over `/ga/overview` (complete days ending yesterday
-against the previous period, as GA4 counts them): five figure slots whose labels
-are pickers (picking a figure already shown swaps the two; the choice is kept in
-this browser), and the chosen figure by day with the previous period dashed.
-Every figure and change is the API's; colour follows `gaOverviewChangeTone`,
-so a falling bounce rate reads as good news. Traffic by channel, Landing
-pages, the AI sessions chart and its sessions baseline wait for the overview,
-then read `/ga/traffic`, `/ga/ai-referral-daily` and `/ga/session-history` with
-its own `current` start and end dates, so the page shows one span for a window,
-never the overview's complete days beside a rolling window through today. The
-window rides along with the dates: `/ga/traffic` reads dates alone as the
-all-time window and can swap in the all-time summary. If the overview read
-fails, all three read the rolling window. Under Traffic by channel,
-charts and tables are closed `.visibility-disclosure` rows
-(`DisclosureRow`) that mount their detail only while open, each summary carrying
-the API's count, or "None in this period". Clicking a channel figure drills into
-Landing pages (filtering Organic/Direct or opening AI visitors) or jumps to
-Social. Unified Landing pages presents four tabs (`All traffic`, `AI visitors`,
-`Google organic search`, `All crawlers`): `All traffic` displays Sessions,
-Organic, Direct, and Organic share with expandable rows that query
-`/ga/acquisition` on demand (`groupBy=channelGroup,source,medium`) to show where
-that page's sessions came from; `Google organic search` syncs to the sticky
-period bar (`30d` maps to GA4's `28d` snapshot) while keeping its standalone
-picker when mounted independently, and renders the stored GA4 Total without
-summing its rows; `All crawlers` reads `/traffic/analytics` on demand for the
-selected period. Its crawled paths count search engine crawlers too, so its
-copy never calls them AI crawlers, and they keep the robots.txt and sitemap
-fetches that the All crawlers figure leaves out, so its help says so. Window changes preserve previous data (`keepPreviousData`)
-across AI traffic history and Google organic search so tables and date spans
-never collapse during refetch. Never drop a figure while restyling this tab;
-the site-wide sessions chart disappeared once that way.
+`AnalyticsSources` offers a source switch under Visitors once a project has another
+provider. Keep one provider and Property in `activitySource` and `activityTargetKey`, and
+put the latest sync, source revision and plan revision in the report's cache key. GA4 counts
+visits and Amplitude counts page views, so never add them. Follow the
+[provider rules](../../docs/dashboard-design.md#adding-another-analytics-source). Changing a
+connection sends the revision it showed and stops for a fresh review on conflict. Keep
+credentials out of caches, and hide write controls in read-only, public demo and embedded
+views. Never drop a figure while restyling this page.
 
 ### Trend cards
 
@@ -1245,7 +1233,8 @@ read, not two. Only a part moving between two known values refreshes.
   Never claim no competitors while names were observed.
 - Advanced Measurement reads must pass the selected `groupKey`, or explicit
   `scope=all-markets`.
-- Use `MentionShareBar` for the server’s historical share (percent). Keep historical rows in server order with the
+- Use `MentionShareBar` for the server’s latest ranked share (fraction) and
+  historical share (percent). Keep historical rows in server order with the
   project first. A zero has an empty track. Unavailable shares have no track.
   Advanced report competitor rates use separate `ReportRateBar` tracks with
   each signal’s own answer base and exclusions, never a share of the rows.

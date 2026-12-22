@@ -276,9 +276,9 @@ value `0` still disables management unless the new environment list is set.
 
 Simple and Advanced Measurement dashboards use the same presentation policy:
 
-- `answer-visibility` hides launch controls for **all dashboard roles, including
-  admins**. This preserves the original managed-sweeps deployment behavior.
-  Operators retain `canonry run <project>` as their manual lever. Settings keeps
+- `answer-visibility` hides start and stop controls for **all dashboard roles,
+  including admins**. This preserves the original managed-sweeps deployment behavior.
+  Operators keep `canonry run <project>` and `canonry run cancel <project>`. Settings keeps
   schedule reads but hides schedule changes. Dashboard Aero uses read-only tools
   and disables its sweep shortcut and write-scope toggle. Aero is also refused
   sweep and schedule writes on the server; see below.
