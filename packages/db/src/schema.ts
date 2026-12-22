@@ -2322,22 +2322,24 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
 ])
 
 /**
- * Search history of a site the project no longer has selected, moved out of the
- * live tables so nothing can read it as the current site's. Each row holds up
+ * History of a site or property the project no longer has selected, moved out of
+ * the live tables so nothing can read it as the current one's. Each row holds up
  * to 500 rows of one table as a JSON array of value arrays, in `columns` order.
- * Selecting the site again moves them back. A migration that renames a column of
- * those tables, or adds a required one, must update the archived rows too.
+ * Selecting the property again moves them back. A migration that renames a column
+ * of those tables, or adds a required one, must update the archived rows too.
  */
-export const archivedSearchHistory = sqliteTable('archived_search_history', {
+export const archivedConnectionHistory = sqliteTable('archived_connection_history', {
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  engine: text('engine').notNull(),
-  siteUrl: text('site_url').notNull(),
+  /** `gsc` or `bing`. */
+  connection: text('connection').notNull(),
+  /** The Search Console property or Bing site the rows came from. */
+  propertyId: text('property_id').notNull(),
   tableName: text('table_name').notNull(),
   columns: text('columns', { mode: 'json' }).$type<string[]>().notNull(),
   rows: text('rows').notNull(),
   archivedAt: text('archived_at').notNull(),
 }, (table) => [
-  index('idx_archived_search_history_site').on(table.projectId, table.engine, table.siteUrl),
+  index('idx_archived_connection_history_property').on(table.projectId, table.connection, table.propertyId),
 ])
 
 /**

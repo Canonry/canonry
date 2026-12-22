@@ -149,7 +149,7 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | **bing_url_inspections** | URL inspection results from Bing |
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
-| **archived_search_history** | Search Console and Bing rows of a site the project no longer has selected (migration 243), as JSON chunks of up to 500 rows per table. Selecting the site again moves them back. |
+| **archived_connection_history** | Search Console and Bing rows of a site the project no longer has selected (migration 243), as JSON chunks of up to 500 rows per table. Selecting the site again moves them back. |
 
 ### Integrations — IndexNow
 

@@ -135,7 +135,7 @@ test('apply rejects malformed Search Console website IDs before retiring evidenc
 
 test('a failed SQLite commit keeps the Search Console property and its history together on retry', async () => {
   // The project commits first. Then its history moves and the website is saved, in a second transaction.
-  const history = 'INSERT ON archived_search_history'
+  const history = 'INSERT ON archived_connection_history'
   for (const [fault, displayName, putBackFails] of [['UPDATE OF display_name ON projects', 'owner', false], [history, 'Renamed', false], [history, 'Renamed', true]] as const) {
     const { apply, close, connection, db, evidence, owner, website, next } = googleApplyFixture((record, patch) => {
       if (putBackFails && patch.propertyId === website) throw new Error('config write failed')

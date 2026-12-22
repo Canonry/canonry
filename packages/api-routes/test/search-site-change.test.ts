@@ -219,7 +219,7 @@ describe('stored evidence after selecting a search property', () => {
       sqlite.prepare(`UPDATE ${taken} SET id = 'unrelated' WHERE project_id = 'unrelated'`).run()
       await select(oldSite)
       expect([stored(), stored('sibling'), stored('unrelated')], engine).toEqual([oldRows, sibling, unrelated])
-      expect(sqlite.prepare('SELECT DISTINCT site_url AS site FROM archived_search_history WHERE engine = ?').all(engine)).toEqual([{ site: newSite }])
+      expect(sqlite.prepare('SELECT DISTINCT property_id AS site FROM archived_connection_history WHERE connection = ?').all(engine === 'google' ? 'gsc' : 'bing')).toEqual([{ site: newSite }])
       await disconnect()
       await connect(newSite)
       expect(stored(), engine).toEqual(newRows)

@@ -2,7 +2,7 @@ import { and, eq, getTableName, inArray, sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { operationInProgress, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import {
-  archivedSearchHistory, bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
+  archivedConnectionHistory, bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
   gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
   gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
@@ -14,10 +14,12 @@ type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 
 const searchSites = {
   google: {
+    connection: 'gsc',
     tables: [gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscUrlInspections, gscCoverageSnapshots, gscSitemaps],
     runs: [RunKinds['gsc-sync'], RunKinds['inspect-sitemap']],
   },
   bing: {
+    connection: 'bing',
     // Keyword demand measures a query in a market independently of the site.
     tables: [bingTrafficDaily, bingKeywordStats, bingQueryStats, bingPageStats, bingCrawlStats, bingCoverageSnapshots, bingSiteSnapshots, bingSitemaps, bingUrlInspections],
     runs: [RunKinds['bing-sync'], RunKinds['bing-inspect'], RunKinds['bing-inspect-sitemap']],
@@ -44,13 +46,15 @@ function columnsOf(tx: Transaction, table: string) {
 
 function archiveOf(engine: Engine, projectId: string, site: string) {
   return and(
-    eq(archivedSearchHistory.projectId, projectId), eq(archivedSearchHistory.engine, engine), eq(archivedSearchHistory.siteUrl, site),
+    eq(archivedConnectionHistory.projectId, projectId),
+    eq(archivedConnectionHistory.connection, searchSites[engine].connection),
+    eq(archivedConnectionHistory.propertyId, site),
   )
 }
 
 function hasArchive(tx: Transaction, engine: Engine, projectId: string, site: string | null | undefined): boolean {
   const identity = siteIdentity(site)
-  return identity !== null && tx.select({ site: archivedSearchHistory.siteUrl }).from(archivedSearchHistory)
+  return identity !== null && tx.select({ site: archivedConnectionHistory.propertyId }).from(archivedConnectionHistory)
     .where(archiveOf(engine, projectId, identity)).limit(1).get() !== undefined
 }
 
@@ -66,12 +70,12 @@ function removeLiveRows(tx: Transaction, engine: Engine, projectId: string, site
     const live = tx.get(sql`SELECT 1 FROM ${sql.identifier(name)} WHERE project_id = ${projectId} LIMIT 1`)
     if (!live) continue
     if (site) {
-      tx.delete(archivedSearchHistory).where(and(archiveOf(engine, projectId, site), eq(archivedSearchHistory.tableName, name))).run()
+      tx.delete(archivedConnectionHistory).where(and(archiveOf(engine, projectId, site), eq(archivedConnectionHistory.tableName, name))).run()
       const columns = columnsOf(tx, name).map(column => column.name)
       const values = sql.join(columns.map(column => sql.identifier(column)), sql`, `)
       tx.run(sql`
-        INSERT INTO archived_search_history (project_id, engine, site_url, table_name, columns, rows, archived_at)
-        SELECT ${projectId}, ${engine}, ${site}, ${name}, ${JSON.stringify(columns)}, json_group_array(json_array(${values})), ${archivedAt}
+        INSERT INTO archived_connection_history (project_id, connection, property_id, table_name, columns, rows, archived_at)
+        SELECT ${projectId}, ${searchSites[engine].connection}, ${site}, ${name}, ${JSON.stringify(columns)}, json_group_array(json_array(${values})), ${archivedAt}
         FROM (
           SELECT *, (row_number() OVER () - 1) / ${sql.raw(String(ARCHIVE_CHUNK_ROWS))} AS archive_chunk
           FROM ${sql.identifier(name)} WHERE project_id = ${projectId}
@@ -95,21 +99,21 @@ function restoreArchive(tx: Transaction, engine: Engine, projectId: string, site
   for (const table of searchSites[engine].tables) {
     const name = getTableName(table)
     const live = new Map(columnsOf(tx, name).map(column => [column.name, column.required]))
-    const shapes = tx.selectDistinct({ columns: archivedSearchHistory.columns }).from(archivedSearchHistory)
-      .where(and(archive, eq(archivedSearchHistory.tableName, name))).all()
+    const shapes = tx.selectDistinct({ columns: archivedConnectionHistory.columns }).from(archivedConnectionHistory)
+      .where(and(archive, eq(archivedConnectionHistory.tableName, name))).all()
     for (const { columns } of shapes) {
       const kept = columns.flatMap((column, index) => live.has(column) ? [{ column, value: sql`json_extract(archived.value, ${`$[${index}]`})` }] : [])
       const run = kept.find(({ column }) => column === 'sync_run_id')?.value
       restored += tx.run(sql`
         INSERT INTO ${sql.identifier(name)} (${sql.join(kept.map(({ column }) => sql.identifier(column)), sql`, `)})
         SELECT ${sql.join(kept.map(({ column, value }) => column === 'sync_run_id' ? sql`(SELECT id FROM runs WHERE id = ${value})` : value), sql`, `)}
-        FROM archived_search_history AS history, json_each(history.rows) AS archived
-        WHERE history.project_id = ${projectId} AND history.engine = ${engine} AND history.site_url = ${site}
+        FROM archived_connection_history AS history, json_each(history.rows) AS archived
+        WHERE history.project_id = ${projectId} AND history.connection = ${searchSites[engine].connection} AND history.property_id = ${site}
           AND history.table_name = ${name} AND history.columns = ${JSON.stringify(columns)}
           ${run && live.get('sync_run_id') ? sql`AND EXISTS (SELECT 1 FROM runs WHERE id = ${run})` : sql``}`).changes
     }
   }
-  tx.delete(archivedSearchHistory).where(archive).run()
+  tx.delete(archivedConnectionHistory).where(archive).run()
   return restored
 }
 
