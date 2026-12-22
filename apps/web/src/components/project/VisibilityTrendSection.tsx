@@ -2439,14 +2439,17 @@ function V8AiVisibilitySection({
   const showPropertyReach = mode === 'advanced' && activeScope !== 'property' && Boolean(population?.summary.propertyReach)
 
   // Compute matched-answer change from dashboard evidence on Simple (AV-03 / AV-04)
+  // The saved answers are the newest check's, so they say nothing about the change up to an older one.
+  const newestRunId = collapsedChecks.at(-1)?.runId
   const evidenceTally = useMemo(() => {
     if (mode !== 'simple' || evidenceRows.length === 0) return null
+    if (customRange && !evidenceRows.some(row => row.sourceRunId === newestRunId)) return null
     return tallyEvidenceQueries(evidenceRows, {
       queryClass: activeClass,
       provider: activeProvider,
       location: activeLocation || undefined,
     })
-  }, [activeClass, activeLocation, activeProvider, evidenceRows, mode])
+  }, [activeClass, activeLocation, activeProvider, customRange, evidenceRows, mode, newestRunId])
 
   // Landscape data & competitor lookup by Eastern day / runId
   const periodCompetitors = periodCompetitorsQuery.data
@@ -2496,7 +2499,7 @@ function V8AiVisibilitySection({
 
   const mentionChangeInfo = useMemo(() => {
     if (collapsedChecks.length < 2 || !prevCheckPoint || !latestCheckPoint) return { change: undefined, meta: undefined }
-    const basis = `since ${v8FormatEasternDay(prevCheckPoint.createdAt)}`
+    const basis = `since ${v8FormatEasternDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)}`
     if (evidenceTally && evidenceTally.matchedAnswers > 0 && evidenceTally.mentionMatched.denom > 0) {
       const { prevNum, currNum, denom } = evidenceTally.mentionMatched
       return {
@@ -2530,7 +2533,7 @@ function V8AiVisibilitySection({
 
   const citationChangeInfo = useMemo(() => {
     if (collapsedChecks.length < 2 || !prevCheckPoint || !latestCheckPoint) return { change: undefined, meta: undefined }
-    const basis = `since ${v8FormatEasternDay(prevCheckPoint.createdAt)}`
+    const basis = `since ${v8FormatEasternDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)}`
     if (evidenceTally && evidenceTally.matchedAnswers > 0 && evidenceTally.citedMatched.denom > 0) {
       const { prevNum, currNum, denom } = evidenceTally.citedMatched
       return {

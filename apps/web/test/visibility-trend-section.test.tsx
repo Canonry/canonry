@@ -610,6 +610,57 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   expect(screen.queryByText(/^(No checks in this period|The trend starts with the next check)$/)).toBeNull()
 })
 
+test('the change compares with the check before the one shown, not a query run by hand since then or a newer check', async () => {
+  const checks = {
+    'run-0': '2026-03-27T14:00:00.000Z', 'run-1': '2026-04-03T14:00:00.000Z',
+    'by-hand': '2026-04-08T20:00:00.000Z', 'run-2': '2026-04-11T14:00:00.000Z',
+  }
+  const point = (runId: keyof typeof checks, mentionNum: number) => ({ runId, createdAt: checks[runId], mentionNum, mentionDenom: 4, citedNum: 1, citedDenom: 4, continuityState: 'comparable' as const })
+  const answers = (query: string, history: Array<[keyof typeof checks, boolean]>): CitationInsightVm => ({
+    id: query, query, queryClass: 'non-brand', provider: 'gemini', model: 'gemini-test', location: null,
+    sourceSnapshotId: `${query}-latest`, sourceRunId: 'run-2', answerMentioned: history.at(-1)![1], citationState: 'cited',
+    changeLabel: '', answerSnippet: '', citedDomains: [], evidenceUrls: [], competitorDomains: [], relatedTechnicalSignals: [], groundingSources: [], summary: '',
+    runHistory: history.map(([runId, answerMentioned]) => ({ runId, createdAt: checks[runId], citationState: 'cited', answerMentioned })),
+  })
+  onTestFinished(mockFetch((url) => {
+    const path = url.split('?')[0]!
+    if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
+    if (path.endsWith('/projects/test-project/visibility-report')) {
+      const older = url.includes('to=2026-04-05')
+      return jsonResponse(makeV8Report({ trend: [point('run-0', 1), point('run-1', 3), ...(older ? [] : [point('run-2', 2)])] }))
+    }
+    if (path.endsWith('/projects/test-project/analytics/competitors')) return jsonResponse(emptyLandscape())
+    if (path.endsWith('/projects/test-project/notes')) return jsonResponse({ notes: [] })
+    throw new Error(`Unexpected fetch: ${url}`)
+  }))
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <WithPageHead>
+        <VisibilityTrendSection projectName="test-project" evidence={[
+          answers('metal roofs', [['run-0', false], ['run-1', true], ['run-2', true]]),
+          answers('roof repair', [['run-0', false], ['run-1', false], ['run-2', true]]),
+          answers('slate roofs', [['run-0', true], ['run-1', true], ['run-2', false]]),
+          answers('flat roofs', [['by-hand', true], ['run-2', false]]),
+        ]} />
+      </WithPageHead>
+    </QueryClientProvider>,
+  )
+  const mentioned = await screen.findByRole('button', { name: /^Mentioned/ })
+  expect(await screen.findByText(/^Change since Apr 3(, 2026)?, on the 3 queries asked both times$/)).toBeTruthy()
+  expect(mentioned.textContent).toContain('No change')
+  expect(screen.getByRole('button', { name: '2 queries lost' })).toBeTruthy()
+
+  // The saved answers are the newest check's. Dates that end before it read the change from their own checks.
+  fireEvent.click(screen.getByRole('button', { name: 'Last 90 days' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Other dates' }))
+  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-03-20' } })
+  fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-04-05' } })
+  expect(await screen.findByText(/^Change since Mar 27(, 2026)?$/)).toBeTruthy()
+  expect(screen.getByTestId('page-subtitle').textContent).toMatch(/Latest check Apr 3/)
+  expect(screen.getByRole('button', { name: /^Mentioned/ }).textContent).toContain('50.0 pts')
+  expect(screen.queryByRole('button', { name: /quer(y|ies) lost|gained/ })).toBeNull()
+})
+
 test('reads the head and legend from the API rates, so a rate near either end never prints as 0% or 100%', async () => {
   const edgeBuckets = [
     { ...TWO_BUCKETS[0]!, mentionRate: 0.9996, byProvider: { gemini: provider(0.25, 0.5) } },

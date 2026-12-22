@@ -4,6 +4,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, SlidersHorizontal } from
 import {
   CitationStates,
   ComputedTransitions,
+  formatIsoDateInTimeZone,
   formatModelName,
   hostOf,
   MentionStates,
@@ -543,38 +544,34 @@ export function tallyEvidenceQueries(
     return a.phrase.localeCompare(b.phrase)
   })
 
-  let matchedAnswers = 0
-  let matchedQueries = 0
-  let previousDate: string | null = null
+  // The check before is the day most of these answers were last asked. An answer last asked on another
+  // day, such as a query someone ran by hand since then, stays out of the change instead of dating it.
+  const pairs = summaries.flatMap(row => row.rawItems.flatMap(item => {
+    const pair = evaluateAnswerPair(item)
+    return pair.previousCreatedAt
+      ? [{ row, item, pair, askedAt: pair.previousCreatedAt, day: formatIsoDateInTimeZone(pair.previousCreatedAt, 'America/New_York') }]
+      : []
+  }))
+  const answersPerDay = new Map<string, number>()
+  for (const { day } of pairs) answersPerDay.set(day, (answersPerDay.get(day) ?? 0) + 1)
+  const [previousDay] = [...answersPerDay].sort(([dayA, a], [dayB, b]) => b - a || dayB.localeCompare(dayA))[0] ?? []
+  const matched = pairs.filter(({ day }) => day === previousDay)
+
   const changedProviders = new Set<string>()
   const mentionMatched = { prevNum: 0, currNum: 0, denom: 0 }
   const citedMatched = { prevNum: 0, currNum: 0, denom: 0 }
-
-  for (const row of summaries) {
-    let rowMatched = false
-    for (const item of row.rawItems) {
-      const pair = evaluateAnswerPair(item)
-      if (!pair.hasPrevious) continue
-      rowMatched = true
-      matchedAnswers += 1
-      if (pair.previousCreatedAt && (!previousDate || pair.previousCreatedAt > previousDate)) {
-        previousDate = pair.previousCreatedAt
-      }
-      if (pair.modelChanged && item.provider) {
-        changedProviders.add(item.provider)
-      }
-      if (pair.mentionPrevious !== null && pair.mentionCurrent !== null) {
-        mentionMatched.denom += 1
-        if (pair.mentionPrevious) mentionMatched.prevNum += 1
-        if (pair.mentionCurrent) mentionMatched.currNum += 1
-      }
-      if (pair.citedPrevious !== null && pair.citedCurrent !== null) {
-        citedMatched.denom += 1
-        if (pair.citedPrevious) citedMatched.prevNum += 1
-        if (pair.citedCurrent) citedMatched.currNum += 1
-      }
+  for (const { item, pair } of matched) {
+    if (pair.modelChanged && item.provider) changedProviders.add(item.provider)
+    if (pair.mentionPrevious !== null && pair.mentionCurrent !== null) {
+      mentionMatched.denom += 1
+      if (pair.mentionPrevious) mentionMatched.prevNum += 1
+      if (pair.mentionCurrent) mentionMatched.currNum += 1
     }
-    if (rowMatched) matchedQueries += 1
+    if (pair.citedPrevious !== null && pair.citedCurrent !== null) {
+      citedMatched.denom += 1
+      if (pair.citedPrevious) citedMatched.prevNum += 1
+      if (pair.citedCurrent) citedMatched.currNum += 1
+    }
   }
 
   return {
@@ -585,10 +582,10 @@ export function tallyEvidenceQueries(
     notMentionedCount: summaries.filter(row => row.isNotMentioned).length,
     notCitedCount: summaries.filter(row => row.isNotCited).length,
     hasComparableCheck: summaries.some(row => row.hasComparableCheck),
-    matchedAnswers,
-    matchedQueries,
+    matchedAnswers: matched.length,
+    matchedQueries: new Set(matched.map(({ row }) => row)).size,
     totalQueries: summaries.length,
-    previousDate,
+    previousDate: matched[0]?.askedAt ?? null,
     changedModelProviders: [...changedProviders],
     mentionMatched,
     citedMatched,
