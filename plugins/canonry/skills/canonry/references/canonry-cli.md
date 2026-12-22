@@ -138,7 +138,9 @@ cnry start --embed --embed-allow-origin https://app.example.com   # daemon form 
 ```
 
 - **Framing:** emits `Content-Security-Policy: frame-ancestors <origins>` on the SPA document, **failing CLOSED to `frame-ancestors 'none'`** when no valid origins are configured (so a misconfigured embed is un-framable, not open to everyone). Origins must be bare `scheme://host[:port]` — paths, wildcards (`*.host`), and non-http(s) schemes are rejected. No `X-Frame-Options` is emitted (CSP is the single source of truth).
-- **Read-only is server-enforced:** embed mode adds NO write surface; the read-only API-key gate (403 on POST/PUT/PATCH/DELETE) is unchanged.
+- Simple dashboards show the next scheduled AI Visibility check in the viewer's local time. Read the same instant with `cnry get <project> nextVisibilityCheckAt`. It is null without a future enabled check.
+- Simple embeds include all queries. For the same engine totals, read `allQueryProviders` in `echo '{"queryClass":"all"}' | cnry measurement-plan visibility <project> - --format json` for a measured check.
+- An embed is read-only unless the proxy explicitly grants limited query editing.
 - **Cross-origin auth caveat:** the `SameSite=Lax` session cookie is NOT sent in a cross-site iframe and the shipped bundle has no API key. v1 works for a **same-origin** embed (cookie flows) OR a self-hosted build with a read-only `VITE_API_KEY` baked in (then client-visible). Do not loosen the cookie to `SameSite=None`.
 
 Production managed by PM2:
@@ -889,7 +891,7 @@ does not execute providers.
 ```bash
 cnry schedule set <project> --preset daily     # or: weekly, twice-daily, daily@09
 cnry schedule set <project> --cron "0 9 * * *" --timezone America/New_York
-cnry schedule set <project> --kind data-refresh --preset daily   # refresh all connected GSC/Bing (coverage + full data sync)/GA/GBP integrations (no --source)
+cnry schedule set <project> --kind data-refresh --preset daily   # refresh connected integrations on one schedule
 cnry schedule set <project> --kind backlinks-sync --preset weekly # re-probe Common Crawl; sync only when a newer rolling window is published (no --source/--provider)
 cnry doctor --project <project> --check site.reachability   # probe the homepage now; the server also probes every 10 min and pages health.degraded after two failed passes
 cnry schedule set <project> --kind site-audit --preset weekly     # Agent Readiness audit scan: bounded full-site crawl and audit (no --source/--provider)
@@ -904,6 +906,39 @@ cnry schedule remove <project> [--kind <kind>] [--expected-updated-at <timestamp
 ```
 
 `schedule preview`, `schedule set`, `schedule enable` and `apply` refuse a cron the scheduler cannot run, so it is never saved: `VALIDATION_ERROR` with `details.reason` `cron-unreadable` or `cron-never-runs`. A cron runs only on days that match both its day of month and its day of week, at times that exist in its timezone. `schedule disable` does not check the cron it keeps. `cnry doctor --project <project> --check schedules.cron.runnable` lists stored schedules the scheduler skips, with each one's reason.
+
+### Integration refresh schedules
+
+Set one schedule per job in **Settings → Scheduled runs** for a Simple or Advanced portfolio. Each job uses the project's saved integration connections and settings.
+
+| Job | Schedule kind |
+| --- | --- |
+| Search Console sync | `gsc-sync` |
+| Bing sitemap inspection | `bing-inspect-sitemap` |
+| Bing Webmaster Tools sync | `bing-sync` |
+| Google Analytics 4 sync | `ga-sync` |
+| Google Business Profile sync | `gbp-sync` |
+| ChatGPT Ads sync | `ads-sync` |
+| Google Ads sync | `google-ads-sync` |
+| Google Tag Manager sync | `gtm-sync` |
+| Web analytics sync | `web-analytics-sync` |
+
+A new dedicated schedule takes over its job from the combined `data-refresh` while enabled. Pause or remove it to return the job to the next combined refresh.
+
+If you already had both `data-refresh` and a Google Business Profile or ChatGPT Ads schedule in 7.172.0, both times still run. A shared time runs the job once. Editing either schedule keeps this behavior. To use only the dedicated time for that job, delete and recreate its dedicated schedule.
+
+`schedule set` keeps the enabled or paused state of an existing dedicated integration or `data-refresh` schedule. Use `schedule enable` to resume a paused schedule. The command aborts if it cannot read the current state or if the schedule changes before the save.
+
+```bash
+cnry schedule set <project> --kind bing-sync --preset weekly
+cnry schedule show <project> --kind bing-sync --format json
+cnry schedule disable <project> --kind bing-sync
+cnry schedule enable <project> --kind bing-sync
+```
+
+Schedule changes require write access to the project. Enabling `google-ads-sync` or `gtm-sync` requires an administrator account or a key with `google-marketing.read-live` and `google-marketing.write`. Enabling `ads-sync` requires `ads.write`. Setting an active `data-refresh` needs all three scopes. Pausing or deleting one of those dedicated schedules while a combined refresh is active requires the same privileges as enabling that job. Existing timers keep running. If an older key receives `403 FORBIDDEN`, check `cnry key whoami` and ask an operator for a replacement with the same project boundary and the required scopes. Aero leaves Bing sitemap scheduling and enabling the combined refresh to an operator.
+
+### Notifications
 
 ```bash
 cnry notify add <project> --webhook <url> --events mention.lost,mention.gained,citation.lost,citation.gained
@@ -1237,7 +1272,7 @@ cnry bing request-indexing <project> <url>    # submit URL for indexing
 cnry bing request-indexing <project> --all-unindexed  # submit all unindexed (capped at the site's remaining Bing quota)
 cnry bing performance <project>               # stored query rows, one per query per week (`date`); `bing queries` gives window totals
 
-# Stored Bing data (written by `cnry bing sync`, which the daily data refresh runs)
+# Stored Bing data (written by a manual or scheduled Bing sync)
 cnry bing sync <project> [--wait]             # read every Bing data method and store it (about 20 to 50 Bing calls)
 cnry bing traffic <project> [--window 30d] [--days 28]  # daily site clicks + impressions, window totals (the Bing site total), trend fits and a period comparison
 cnry bing queries <project> [--window 30d] [--query text [--exact]] [--group-by week] [--limit n] [--offset n]  # per-query totals summed from Bing's weekly rows, plus all-matching totals vs the prior window
@@ -1260,7 +1295,7 @@ cnry bing keywords <project> <keyword> [--country us] [--language en-US]  # any 
 
 `cnry bing traffic` is the Bing site total; `queries` and `pages` list only what Bing chooses to name, so never sum them for a total. Bing reports queries and pages per **week**: each stored row is one weekly bucket, and a window total sums the buckets dated inside it. Positions are impression-weighted; Bing's `-1` "no value" is stored as null. `latestAvailableDate` trails today by 2 to 3 days because Bing publishes late. `--window` takes `7d`, `30d`, `90d` or `all` and ends at the newest stored day. `bing traffic` returns `periodComparison` (the window against the stored window before it, or the window's own halves when the sync does not reach back that far, as `basis` says) and `trends` fitted over the calendar; days before the first sync never count as zero. `bing queries` and `bing pages` return `totals` (every matching row, before paging) and `comparison` against the window before, or null when the stored weeks do not reach it. `--exact` matches one whole query or page URL, which is how a single query's weeks are read (`--exact --group-by week`).
 
-`cnry bing sync` runs as part of every `data-refresh` (with `inspect-sitemap`). It reads daily traffic, weekly query and page stats, daily crawl stats, sitemaps (expanding up to 20 sitemap indexes), 12 site settings and weekly search demand for tracked queries (refreshed once a week per query, at most 30 queries per sync, in the project's country and language). Every call goes through the same per-account pacing as the URL inspection sweep (one request start every 2 seconds per Bing key), and a throttle that outlasts the client's retries ends the run as `partial` instead of hammering the account. Bing jobs on one key run one at a time across projects, data syncs before `inspect-sitemap` sweeps, and a job that finds the key in a throttle cooldown waits it out before starting (the run stays `queued`). `inspect-sitemap` checks 20 pages per run, never-checked first and then the oldest, and is `completed` when it checks that batch; the rest of the sitemap rotates in on later runs. Sections fail independently: one failure marks the run `partial` and the rest still land. Owner-only settings (`connected-pages`, `site-roles`) are stored as `unauthorized` when the key is not the site owner's; that is not a failure. Bing AI Performance and Topics Portfolio (Copilot citations, grounding queries) are not in Bing's API, so Canonry cannot read them.
+By default, `data-refresh` runs both `bing-sync` and `bing-inspect-sitemap`. You can give either job a dedicated schedule. It reads daily traffic, weekly query and page stats, daily crawl stats, sitemaps (expanding up to 20 sitemap indexes), 12 site settings and weekly search demand for tracked queries (refreshed once a week per query, at most 30 queries per sync, in the project's country and language). Its calls start at most every 2 seconds per Bing key, on the same clock as the URL inspection sweep. The sweep starts a page check about every 7 seconds, because Bing answers ten a minute per account. A throttle that outlasts the client's retries ends the run as `partial` instead of hammering the account. Bing jobs on one key run one at a time across projects, data syncs before `inspect-sitemap` sweeps, and a job that finds the key in a throttle cooldown waits it out before starting (the run stays `queued`). `inspect-sitemap` checks 20 pages per run, never-checked first and then the oldest, and is `completed` when it checks that batch; the rest of the sitemap rotates in on later runs. Sections fail independently: one failure marks the run `partial` and the rest still land. Owner-only settings (`connected-pages`, `site-roles`) are stored as `unauthorized` when the key is not the site owner's; that is not a failure. Bing AI Performance and Topics Portfolio (Copilot citations, grounding queries) are not in Bing's API, so Canonry cannot read them.
 
 `cnry bing request-indexing` reads the site's remaining submission quota first (often 100 a day, not the documented 10,000) and submits only what Bing will accept; the rest come back as per-URL errors with the reason, and the response carries `quota`. After printing, it exits `0` only when Bing took every URL. Each failed URL carries a `code`: `PROVIDER_ERROR` (exit `2`) for a URL past the quota, a throttle (including Bing's `400` `ThrottleHost` and `ThrottleUser` answers), a failure on Bing's side (a 5xx, or its `400` `InternalError` and `UnknownError` answers) or no answer, all worth retrying later; `FORBIDDEN`, `NOT_FOUND` or `VALIDATION_ERROR` (exit `1`) when it needs a fix first. Every URL also carries `sent`: `false` when it never reached Bing (past the quota, or during a throttle cooldown) or Bing throttled it, so asking for it again cannot submit it twice; `true` when Bing took it, refused it, or may have acted on it (a 5xx or no answer). Text prints `Sent: no` only for `false`. The command exits with the most severe, and stderr carries `BING_REQUEST_INDEXING_INCOMPLETE` with `details.failed` (`url`, `code`, `exitCode`, `error`, `sent`).
 
@@ -1713,7 +1748,7 @@ cnry web-analytics connect <project> --provider amplitude [--target-key <propert
                                                   # --target-key binds it to one Property of the measurement plan
 cnry web-analytics status <project>           # per connection: targetKey, settings, last sync run, first/last stored day; never secrets
 cnry web-analytics sync <project> [--provider amplitude] [--target-key <property>] [--days 30]   # MCP: canonry_web_analytics_sync
-                                                  # one web-analytics-sync run per connection; also runs in the daily refresh
+                                                  # one run per connection; use --kind web-analytics-sync with schedule set for a dedicated schedule
 cnry web-analytics ai-referrals <project> [--target-key <property>] [--window 7d|30d|90d|180d|all] [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--limit 50]
                                                   # MCP: canonry_web_analytics_ai_referrals; totals.aiShare, engines,
                                                   # sources (referrer or no-referrer utm), days[], landingPages (host, path)

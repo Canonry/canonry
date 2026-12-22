@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
 import { and, eq } from 'drizzle-orm'
-import { apiKeys, auditLog, competitors, createClient, migrate, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, competitors, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { createCompetitorAutoAliasRunner } from '../src/competitor-auto-alias-runner.js'
 import { extractStoredAnswerAnchors } from '../src/stored-answer-anchors.js'
 import { createServer } from '../src/server.js'
@@ -86,12 +87,11 @@ function seedAnswers(db: DatabaseClient, projectId: string, provider: 'gemini' |
 describe('createCompetitorAutoAliasRunner', () => {
   function seededDb() {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-auto-alias-runner-'))
-    const db = createClient(path.join(tmpDir, 'test.db'))
+    const db = createTestDatabase(path.join(tmpDir, 'test.db'))
     onTestFinished(() => {
       db.$client.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     })
-    migrate(db)
     const projectId = crypto.randomUUID()
     const now = '2026-09-01T00:00:00.000Z'
     db.insert(projects).values({ id: projectId, name: 'rotorwise', displayName: 'Rotorwise', canonicalDomain: 'rotorwise.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
@@ -179,8 +179,7 @@ describe('server wiring', () => {
     process.env.CANONRY_CONFIG_DIR = tmpDir
     process.env.CANONRY_TELEMETRY_DISABLED = '1'
     const dbPath = path.join(tmpDir, 'data.db')
-    db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),
@@ -198,6 +197,7 @@ describe('server wiring', () => {
 
   afterEach(async () => {
     await app.close()
+    db.$client.close()
     if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
     else process.env.CANONRY_CONFIG_DIR = origConfigDir
     if (origTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED

@@ -1,10 +1,9 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, gaAiReferrals, gaSocialReferrals, gaTrafficSummaries, migrate } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gaAiReferrals, gaSocialReferrals, gaTrafficSummaries } from '@canonry/canonry-db'
 import { ga4AiReferralDailyDtoSchema, gaTrafficResponseSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import type { Ga4CredentialRecord, Ga4CredentialStore } from '../src/ga.js'
@@ -18,9 +17,7 @@ const NOW = '2026-10-21T12:00:00.000Z'
 const PERIOD = { periodStart: '2026-10-01', periodEnd: '2026-10-07' }
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-ga-groups-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const credentials = new Map<string, Ga4CredentialRecord>()
   const ga4CredentialStore: Ga4CredentialStore = {
     getConnection: projectName => credentials.get(projectName),
@@ -32,7 +29,7 @@ function buildApp() {
   }
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, ga4CredentialStore })
-  return { app, db, credentials, tmpDir }
+  return { app, db, credentials }
 }
 
 type Ctx = ReturnType<typeof buildApp> & { projectId: string }
@@ -53,7 +50,7 @@ function ai(ctx: Ctx, date: string, source: string, medium: string, trafficClass
 describe('GA4 referral groups', () => {
   let ctx: Ctx
 
-  beforeEach(async () => {
+  beforeAll(async () => {
     const base = buildApp()
     await base.app.ready()
     const res = await base.app.inject({
@@ -71,10 +68,7 @@ describe('GA4 referral groups', () => {
     }).run()
   })
 
-  afterEach(async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-  })
+  useSharedRouteFixture(() => ctx)
 
   async function traffic() {
     const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/groups/ga/traffic' })

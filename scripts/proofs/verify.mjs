@@ -1,0 +1,133 @@
+// Prove that production functions keep their postconditions, and that the
+// postconditions leave only one answer for every input. Without the second
+// check a loose or empty contract would pass on broken code.
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { availableParallelism, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { dafny } from './dafny.mjs'
+import { translate } from './translate.mjs'
+
+const compiler = fileURLToPath(new URL('../../node_modules/lemmascript/tools/dist/lsc.js', import.meta.url))
+
+const LIMITS = 'cannot be modelled. See the limits in docs/testing.md#formal-verification.'
+const problems = {
+  function: LIMITS,
+  ensures: 'the code breaks this contract.',
+  one_answer: 'the contract allows two different answers for the same input, so it could pass on broken code. Add postconditions until only one outcome fits.',
+}
+
+function run(command, args, cwd) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { cwd, env: { ...process.env, LSC_RUN_LOG: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', chunk => { stdout += chunk })
+    child.stderr.on('data', chunk => { stderr += chunk })
+    child.once('error', reject)
+    child.once('close', status => resolve({ status, stdout, stderr }))
+  })
+}
+
+// Restate the contract for two free answers. Both fit only if they are the same.
+// A sort comparator may return any number with the right sign. A switch compiles
+// to a method whose contract names its result `res`.
+function oneAnswer(proof, { file, name, id = name, ensures, unique }) {
+  assert.ok(unique === undefined || unique === 'sign', `${id}: unknown unique option`)
+  const same = unique === 'sign'
+    ? '(answer_a < 0) == (answer_b < 0) && (answer_a > 0) == (answer_b > 0)'
+    : 'answer_a == answer_b'
+  const method = proof.match(new RegExp(`^method ${id}\\((.*)\\) returns \\(res: (.+)\\)\\n((?:  ensures .+\\n)+)\\{$`, 'm'))
+  let parameters, output, fits, contract
+  if (method) {
+    [, parameters, output, contract] = method
+    fits = answer => contract.replace(/\bres\b/g, answer).replace(/^ {2}ensures /gm, '  requires ')
+  } else {
+    [, output] = proof.match(new RegExp(`^function ${id}\\(.*\\): (.+)$`, 'm')) ?? []
+    ;[, parameters, contract] = proof.match(new RegExp(`^lemma ${id}_ensures\\((.*)\\)\\n((?:  ensures .+\\n)+)\\{\\n\\}$`, 'm')) ?? []
+    const call = `${id}(${[...(parameters ?? '').matchAll(/(\w+): /g)].map(([, parameter]) => parameter).join(', ')})`
+    fits = answer => contract.replaceAll(call, answer).replace(/^ {2}ensures /gm, '  requires ')
+  }
+  assert.ok(output && contract, `${file}#${name}: ${LIMITS}`)
+  assert.equal(contract.match(/^ {2}ensures /gm).length, ensures.length, `${file}#${name}: expected ${ensures.length} postconditions in the generated proof`)
+  return `lemma ${id}_one_answer(${[parameters, `answer_a: ${output}`, `answer_b: ${output}`].filter(Boolean).join(', ')})
+${fits('answer_a')}${fits('answer_b')}  ensures ${same}
+{
+}
+`
+}
+
+/**
+ * Returns one message per failed check, or an empty list.
+ * `models` returns further Dafny (histories and other lemmas) to verify in the same run.
+ * `alongside` runs while Dafny verifies, on hosts with the cores for it.
+ * @param {object[]} rules
+ * @param {{ program?: string, models?: () => Promise<string>, alongside?: () => Promise<string[]> }} [options]
+ * @returns {Promise<string[]>}
+ */
+export async function verify(rules, { program, models, alongside } = {}) {
+  const byId = new Map(rules.map(rule => [rule.id ?? rule.name, rule]))
+  assert.ok(byId.size, 'Empty proof registry')
+  assert.equal(byId.size, rules.length, 'Duplicate proof names')
+  const verifier = dafny()
+  const cores = availableParallelism()
+  const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
+  try {
+    writeFileSync(join(cwd, 'rules.ts'), program ?? await translate(rules))
+    const [generator, extra = ''] = await Promise.all([
+      run(process.execPath, [compiler, 'gen', '--backend=dafny', 'rules.ts'], cwd),
+      models?.(),
+    ])
+    assert.equal(generator.status, 0, `A function ${LIMITS} ${generator.stderr.trim().split('\n').at(-1)}`)
+    const generated = readFileSync(join(cwd, 'rules.dfy'), 'utf8') + '\n' + extra
+    const code = generated.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+    assert.ok(!/\b(?:assume|axiom|requires)\b|:verify\s+false/.test(code), 'The new proof would rest on an assumption. `%` is not supported.')
+    const proof = [generated, ...rules.map(rule => oneAnswer(generated, rule))].join('\n')
+    writeFileSync(join(cwd, 'rules.dfy'), proof)
+    const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--verification-time-limit', '30', 'rules.dfy'], cwd)
+    const [{ status, stdout, stderr }, sideFailures = []] = await Promise.all([verification, alongside?.()])
+    console.log(stdout.trim())
+    if (status === 0) return sideFailures
+    if (!stdout.trim()) return [...sideFailures, `Dafny failed with exit ${status}: ${stderr.trim().split('\n').at(-1)}`]
+
+    // Point at the production function or the model lemma. The generated file is already gone when an agent reads this.
+    const lines = proof.split('\n')
+    const failures = new Map()
+    for (const [, line] of stdout.matchAll(/^rules\.dfy\((\d+),\d+\): Error/gm)) {
+      const owner = lines.slice(0, Number(line)).findLast(text => /^(?:function|lemma|method|predicate) /.test(text)) ?? ''
+      const [, declared] = /^(?:function|lemma|method|predicate) (\w+)/.exec(owner) ?? []
+      const [, id, kind = 'function'] = /^(\w+?)(?:_(ensures|one_answer))?$/.exec(declared ?? '') ?? []
+      const rule = byId.get(id) ?? byId.get(declared)
+      const found = rule && byId.get(id) === rule ? kind : 'function'
+      const message = rule
+        ? `${rule.file}#${rule.name}${rule.id ? ` (${rule.id})` : ''}: ${rule && owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
+        : `the proof model ${declared ? `${declared} in ${modelFile(declared) ?? 'scripts/proofs/'}` : `on generated line ${line}`} does not verify. Read its lemma and the production code that file binds it to.`
+      const key = rule ? (rule.id ?? rule.name) : declared ?? line
+      failures.set(key, { ...failures.get(key), [found]: message })
+    }
+    // A body that cannot be modelled makes every later message about it noise.
+    const messages = [...failures.values()].flatMap(entry => entry.function ?? Object.values(entry))
+    return [...sideFailures, ...(messages.length ? messages : [`Dafny failed with exit ${status}`])]
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+  }
+}
+
+// The file that declares a model lemma, so a failure names where to start reading.
+function modelFile(lemma) {
+  const folder = new URL('.', import.meta.url)
+  const declaration = new RegExp(`\\blemma ${lemma}\\b`)
+  const file = readdirSync(folder).sort().find(name => /\.(?:dfy|mjs)$/.test(name) && declaration.test(readFileSync(new URL(name, folder), 'utf8')))
+  return file && `scripts/proofs/${file}`
+}
+
+/** The proof counts are explicit, so a proof cannot disappear unnoticed. */
+export function countProblem(kind, actual, expected) {
+  if (actual === expected) return undefined
+  const count = `PROOF_COUNT_CHANGED: test-setup/test-budget.json lists ${expected} ${kind}, the proofs have ${actual}.`
+  return actual < expected
+    ? `${count} Restore the missing proof, or lower "${kind}" and say in the PR what covers that rule now.`
+    : `${count} Raise "${kind}" to ${actual}.`
+}

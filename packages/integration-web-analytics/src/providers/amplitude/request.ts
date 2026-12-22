@@ -1,4 +1,4 @@
-import { shiftIsoCalendarDate } from '@canonry/canonry-contracts'
+import { isCalendarDate, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import type { WebAnalyticsConnection, WebAnalyticsDateRange, WebAnalyticsHttpRequest } from '../../core/types.js'
 
 /**
@@ -130,11 +130,14 @@ export function amplitudeMaxRequestDays(event: AmplitudeEventDefinition): number
 
 /** Consecutive inclusive ranges of at most `maxDays` days covering `range` exactly once. */
 export function amplitudeRequestRanges(range: WebAnalyticsDateRange, maxDays: number): WebAnalyticsDateRange[] {
+  if (!Number.isSafeInteger(maxDays) || maxDays < 1) throw new RangeError('Expected a positive whole number of days')
+  if (!isCalendarDate(range.startDate) || !isCalendarDate(range.endDate)) throw new RangeError('Expected calendar dates')
   const ranges: WebAnalyticsDateRange[] = []
   for (let startDate = range.startDate; startDate <= range.endDate;) {
     const chunkEnd = shiftIsoCalendarDate(startDate, maxDays - 1)
     const endDate = chunkEnd < range.endDate ? chunkEnd : range.endDate
     ranges.push({ startDate, endDate })
+    if (endDate === range.endDate) break
     startDate = shiftIsoCalendarDate(endDate, 1)
   }
   return ranges

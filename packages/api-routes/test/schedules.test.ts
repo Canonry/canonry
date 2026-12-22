@@ -1,11 +1,10 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
-import { apiKeys, auditLog, createClient, migrate, projects, schedules, trafficSources } from '@canonry/canonry-db'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, auditLog, createClient, integrationSchedules, projects, schedules, trafficSources } from '@canonry/canonry-db'
 import { SchedulableRunKinds, TrafficSourceStatuses, TrafficSourceTypes, type SchedulableRunKind } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -13,7 +12,6 @@ import { hashApiKey } from '../src/auth.js'
 interface Harness {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   trafficSourceId: string
   otherProjectId: string
@@ -21,10 +19,7 @@ interface Harness {
 }
 
 async function buildHarness(onScheduleUpdated?: (action: 'upsert' | 'delete', projectId: string, kind: SchedulableRunKind) => void, authenticate = false): Promise<Harness> {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'schedules-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase()
 
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
@@ -105,18 +100,17 @@ async function buildHarness(onScheduleUpdated?: (action: 'upsert' | 'delete', pr
   app.register(apiRoutes, { db, skipAuth: !authenticate, onScheduleUpdated })
   await app.ready()
 
-  return { app, db, tmpDir, projectId, trafficSourceId, otherProjectId, otherTrafficSourceId }
+  return { app, db, projectId, trafficSourceId, otherProjectId, otherTrafficSourceId }
 }
 
 async function teardown(harness: Harness) {
-  await harness.app.close()
-  fs.rmSync(harness.tmpDir, { recursive: true, force: true })
+  try { await harness.app.close() } finally { harness.db.$client.close() }
 }
 
 describe('schedule per-kind invariants', () => {
   let harness: Harness
-  beforeEach(async () => { harness = await buildHarness() })
-  afterEach(async () => { await teardown(harness) })
+  beforeAll(async () => { harness = await buildHarness() })
+  useSharedRouteFixture(() => harness)
 
   it('lists schedules with a successful empty result and keeps projects isolated', async () => {
     const emptyRes = await harness.app.inject({
@@ -145,6 +139,13 @@ describe('schedule per-kind invariants', () => {
     })
     expect(foreign.statusCode).toBe(201)
 
+    // A newer server may have left a kind that this release's MCP schema rejects.
+    const now = new Date().toISOString()
+    harness.db.insert(schedules).values({
+      id: 'future', projectId: harness.projectId, kind: 'future-sync', enabled: false,
+      cronExpr: '0 4 * * *', createdAt: now, updatedAt: now,
+    }).run()
+
     const listRes = await harness.app.inject({
       method: 'GET',
       url: '/api/v1/projects/site-a/schedules',
@@ -156,6 +157,78 @@ describe('schedule per-kind invariants', () => {
     ])
   })
 
+  it('shows independent timers only to clients that opt in to the expanded schedule list', async () => {
+    const url = '/api/v1/projects/site-a/schedule'
+    for (const kind of ['gbp-sync', 'ads-sync', 'ga-sync', 'gsc-sync']) {
+      const saved = await harness.app.inject({
+        method: 'PUT', url, payload: { kind, preset: 'daily', enabled: kind !== SchedulableRunKinds['ga-sync'] },
+      })
+      expect(saved.statusCode).toBe(201)
+    }
+    const list = (headers: Record<string, string>) => harness.app.inject({ method: 'GET', url: `${url}s`, headers })
+    const stdio = {
+      'user-agent': 'canonry-mcp',
+      'x-canonry-surface': 'mcp-stdio',
+      'x-canonry-mcp-tool': 'canonry_schedules_list',
+    }
+    // Rolled-back servers read this table directly without capability negotiation.
+    expect(harness.db.select().from(schedules).all().map(row => row.kind).sort()).toEqual(['ads-sync', 'gbp-sync'])
+    const supported = [{ kind: 'ads-sync' }, { kind: 'gbp-sync' }]
+    const all = [{ kind: 'ads-sync' }, { kind: 'ga-sync', enabled: false }, { kind: 'gbp-sync' }, { kind: 'gsc-sync', enabled: true }]
+    const clients: Record<string, string>[] = [
+      {}, stdio,
+      { 'user-agent': 'canonry-cli/7.172.0', 'x-canonry-surface': 'cli' },
+      { 'user-agent': 'canonry-mcp/7.172.0', 'x-canonry-surface': 'mcp-http' },
+    ]
+    for (const headers of clients) {
+      const legacy = await list(headers)
+      expect(legacy.statusCode).toBe(200)
+      expect(legacy.json()).toMatchObject(supported)
+      expect(String(legacy.headers.vary).toLowerCase().split(/, */)).toContain('x-canonry-integration-schedules')
+      expect((await list({ ...headers, 'x-canonry-integration-schedules': 'true' })).json()).toMatchObject(all)
+    }
+    expect((await list({ 'x-canonry-integration-schedules': 'false' })).json()).toMatchObject(supported)
+  })
+
+  it('round-trips a dedicated timer while keeping older schedulers from picking it up', async () => {
+    const url = '/api/v1/projects/site-a/schedule'
+    const kind = 'gsc-sync'
+    const write = (enabled: boolean, expectedUpdatedAt: string | null) => harness.app.inject({
+      method: 'PUT', url, payload: { kind, enabled, expectedUpdatedAt, preset: 'daily' },
+    })
+    const stored = () => harness.db.select().from(integrationSchedules).where(eq(integrationSchedules.kind, kind)).get()!
+    const created = await write(true, null)
+    expect(created.statusCode).toBe(201)
+    expect(created.json()).toMatchObject({ kind, enabled: true, nextRunAt: expect.any(String) })
+    expect(stored()).toMatchObject({ enabled: false, integrationEnabled: true, enabledAt: created.json().updatedAt })
+
+    const edited = await write(true, created.json().updatedAt)
+    expect(edited.statusCode).toBe(200)
+    expect(stored().enabledAt).toBe(created.json().updatedAt)
+    const paused = await write(false, edited.json().updatedAt)
+    expect(paused.json()).toMatchObject({ kind, enabled: false, nextRunAt: null })
+    expect(stored()).toMatchObject({ enabled: false, integrationEnabled: false, enabledAt: null })
+    const resumed = await write(true, paused.json().updatedAt)
+    expect(resumed.statusCode).toBe(200)
+    expect(stored().enabledAt).toBe(resumed.json().updatedAt)
+
+    const listed = await harness.app.inject({
+      method: 'GET', url: '/api/v1/projects/site-a/schedules', headers: { 'x-canonry-integration-schedules': 'true' },
+    })
+    expect(listed.json()).toEqual([resumed.json()])
+    const invalid = await harness.app.inject({ method: 'PUT', url, payload: { kind, preset: 'daily', providers: ['openai'] } })
+    expect(invalid.statusCode).toBe(400)
+    const remediation = 'Send the schedule without providers. From the CLI: leave out `--provider`.'
+    expect(invalid.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: `"providers" is not valid for kind "gsc-sync". ${remediation}`,
+      details: { reason: 'providers-not-applicable', kind, remediation },
+    })
+    // The same save without providers is accepted.
+    const control = await harness.app.inject({ method: 'PUT', url, payload: { kind, preset: 'daily', enabled: true } })
+    expect(control.statusCode, control.body).toBe(200)
+  })
+
   it('preserves the singular schedule 404 contract when the collection is empty', async () => {
     const res = await harness.app.inject({
       method: 'GET',
@@ -165,15 +238,15 @@ describe('schedule per-kind invariants', () => {
   })
 
   it('returns the final version persisted by the scheduler callback', async () => {
-    await teardown(harness)
     const callbackDb: { current?: Harness['db'] } = {}
     const schedulerUpdatedAt = '2099-01-01T00:00:00.000Z'
     const nextRunAt = '2099-01-02T06:00:00.000Z'
-    harness = await buildHarness((action, projectId, kind) => {
+    const harness = await buildHarness((action, projectId, kind) => {
       if (action !== 'upsert') return
       callbackDb.current!.update(schedules).set({ updatedAt: schedulerUpdatedAt, nextRunAt })
         .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind))).run()
     })
+    onTestFinished(() => teardown(harness))
     callbackDb.current = harness.db
 
     const response = await harness.app.inject({
@@ -328,23 +401,6 @@ describe('schedule per-kind invariants', () => {
     expect(body.error.message).toMatch(/sourceId.*traffic-sync/)
   })
 
-  it('rejects PUT /schedule with kind=traffic-sync and providers set', async () => {
-    const res = await harness.app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/site-a/schedule',
-      payload: {
-        kind: 'traffic-sync',
-        preset: 'daily',
-        sourceId: harness.trafficSourceId,
-        providers: ['gemini'],
-      },
-    })
-    expect(res.statusCode).toBe(400)
-    const body = JSON.parse(res.payload)
-    expect(body.error.code).toBe('VALIDATION_ERROR')
-    expect(body.error.message).toMatch(/providers.*not valid.*traffic-sync/)
-  })
-
   it('rejects PUT /schedule when sourceId belongs to a different project', async () => {
     const res = await harness.app.inject({
       method: 'PUT',
@@ -493,27 +549,38 @@ describe('schedule per-kind invariants', () => {
     expect(body.error.message).toMatch(/sourceId.*traffic-sync/)
   })
 
-  it('rejects PUT /schedule with kind=backlinks-sync and providers set', async () => {
-    const res = await harness.app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/site-a/schedule',
-      payload: { kind: 'backlinks-sync', preset: 'weekly', providers: ['gemini'] },
+  it.each([
+    ['traffic-sync', { preset: 'daily' }, 201],
+    ['backlinks-sync', { preset: 'weekly' }, 201],
+    ['site-audit', { recurrence: { everyDays: 7, startDate: '2030-01-03', time: '07:00' } }, 201],
+    // A paused seo-sync needs only ordinary write access, so the control saves without spend authority.
+    ['seo-sync', { cron: '0 7 2 * *', enabled: false }, 201],
+    ['gsc-sync', { preset: 'daily' }, 201],
+  ] as const)('refuses providers on a %s schedule with the same cause and next step', async (kind, timing, accepted) => {
+    const payload = { kind, ...timing, ...(kind === 'traffic-sync' ? { sourceId: harness.trafficSourceId } : {}) }
+    const url = '/api/v1/projects/site-a/schedule'
+    const refused = await harness.app.inject({ method: 'PUT', url, payload: { ...payload, providers: ['gemini'] } })
+    expect(refused.statusCode).toBe(400)
+    const remediation = 'Send the schedule without providers. From the CLI: leave out `--provider`.'
+    expect(refused.json().error).toEqual({
+      code: 'VALIDATION_ERROR',
+      message: `"providers" is not valid for kind "${kind}". ${remediation}`,
+      details: { reason: 'providers-not-applicable', kind, remediation },
     })
-    expect(res.statusCode).toBe(400)
-    const body = JSON.parse(res.payload)
-    expect(body.error.code).toBe('VALIDATION_ERROR')
-    expect(body.error.message).toMatch(/providers.*not valid.*backlinks-sync/)
+    // The same save without providers is accepted.
+    const control = await harness.app.inject({ method: 'PUT', url, payload })
+    expect(control.statusCode, control.body).toBe(accepted)
   })
 })
 
 describe('crons the scheduler cannot run', () => {
   let harness: Harness
   let registered: SchedulableRunKind[]
-  beforeEach(async () => {
-    registered = []
+  beforeAll(async () => {
     harness = await buildHarness((_action, _projectId, kind) => { registered.push(kind) })
   })
-  afterEach(async () => { await teardown(harness) })
+  useSharedRouteFixture(() => harness)
+  beforeEach(() => { registered = [] })
 
   const matchStep = 'Change a field so some time matches: the scheduler runs a cron only on days that match both its day of month and its day of week, and only at times that exist in its timezone.'
   const formatStep = 'Separate its five fields with single spaces, and write each as `*`, a number, a range (`1-5`) or a list (`1,15`), with a step only after `*` or a range (`*/15`), on dates that exist.'
@@ -561,8 +628,8 @@ describe('crons the scheduler cannot run', () => {
 
 describe('site-audit schedule checks', () => {
   let harness: Harness
-  beforeEach(async () => { harness = await buildHarness() })
-  afterEach(async () => { await teardown(harness) })
+  beforeAll(async () => { harness = await buildHarness() })
+  useSharedRouteFixture(() => harness)
 
   const put = (payload: Record<string, unknown>) => harness.app.inject({ method: 'PUT', url: '/api/v1/projects/site-a/schedule', payload })
   const get = async () => JSON.parse((await harness.app.inject({ method: 'GET', url: '/api/v1/projects/site-a/schedule?kind=site-audit' })).payload)
@@ -613,8 +680,8 @@ describe('site-audit schedule checks', () => {
 
 describe('apply preserves traffic-sync schedules', () => {
   let harness: Harness
-  beforeEach(async () => { harness = await buildHarness() })
-  afterEach(async () => { await teardown(harness) })
+  beforeAll(async () => { harness = await buildHarness() })
+  useSharedRouteFixture(() => harness)
 
   async function seedBothSchedules() {
     // 1. Create the answer-visibility schedule via the public route.
@@ -712,12 +779,13 @@ describe('apply preserves traffic-sync schedules', () => {
 describe('native calendar schedule persistence', () => {
   let harness: Harness
   const recurrence = { everyDays: 14, startDate: '2026-09-23', time: '00:00' }
-  beforeEach(async () => {
+  beforeAll(async () => { harness = await buildHarness() })
+  useSharedRouteFixture(() => harness)
+  beforeEach(() => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-09-09T18:00:00Z'))
-    harness = await buildHarness()
   })
-  afterEach(async () => { await teardown(harness); vi.useRealTimers() })
+  afterEach(() => { vi.useRealTimers() })
 
   it.each([
     { timing: { preset: 'daily@9', timezone: 'America/New_York' }, cronExpr: '0 9 * * *', nextRunAt: '2026-09-10T13:00:00.000Z' },
@@ -825,5 +893,107 @@ it('allows a scoped read key to preview timing without granting schedule writes 
     expect(harness.db.select().from(schedules).all()).toEqual([])
     expect(harness.db.select().from(auditLog).all()).toEqual([])
     expect(changed).not.toHaveBeenCalled()
+  } finally { await teardown(harness) }
+})
+
+it('keeps paused refreshes paused on 7.172 timing edits and checks grants on explicit resume', async () => {
+  const changed = vi.fn()
+  const harness = await buildHarness(changed, true)
+  try {
+    const key = 'cnry_legacy_schedule_writer'
+    const { db, projectId } = harness
+    const scopes = ['read', 'write']
+    db.insert(apiKeys).values({
+      id: 'legacy', name: 'legacy', keyHash: hashApiKey(key), keyPrefix: key.slice(0, 9),
+      scopes, projectId, createdAt: new Date().toISOString(),
+    }).run()
+    const headers = { authorization: `Bearer ${key}`, 'user-agent': 'canonry-cli/7.172.0' }
+    const save = (payload: object, client = headers) => harness.app.inject({ method: 'PUT', url: '/api/v1/projects/site-a/schedule', headers: client, payload })
+    for (const kind of ['gbp-sync', 'ads-sync', 'data-refresh']) {
+      const paused = await save({ kind, preset: 'daily', enabled: false })
+      expect(paused.statusCode).toBe(201)
+      const edited = await save({ kind, preset: 'weekly', expectedUpdatedAt: paused.json().updatedAt })
+      expect(edited.json()).toMatchObject({ kind, enabled: false, preset: 'weekly', nextRunAt: null })
+    }
+    const stdio = { ...headers, 'user-agent': 'canonry-mcp' }
+    const current = { ...stdio, 'x-canonry-integration-schedules': 'true' }
+    const paused = db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['data-refresh'])).get()!
+    const payload = { kind: 'data-refresh', preset: 'daily', enabled: true, expectedUpdatedAt: paused.updatedAt }
+    for (const client of [headers, stdio, current]) {
+      const denied = await save(payload, client)
+      expect(denied.statusCode).toBe(403)
+      expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'This action requires the "google-marketing.read-live" scope on your API key.' })
+    }
+    db.update(apiKeys).set({ scopes: [...scopes, 'ads.write', 'google-marketing.write', 'google-marketing.read-live'] }).run()
+    const ambiguous = await save(payload, stdio)
+    expect(ambiguous.statusCode).toBe(409)
+    expect(ambiguous.json().error.message).toContain('canonry schedule enable site-a --kind data-refresh')
+    expect(ambiguous.json().error).toMatchObject({ code: 'CONFLICT', details: { reason: 'legacy-mcp-resume', kind: 'data-refresh' } })
+    expect(db.select().from(schedules).where(eq(schedules.id, paused.id)).get()).toEqual(paused)
+    expect(changed).toHaveBeenCalledTimes(6)
+    expect(db.select().from(auditLog).all()).toHaveLength(6)
+    expect(db.select().from(schedules).where(eq(schedules.enabled, true)).all()).toEqual([])
+    expect((await save({ ...payload, enabled: false }, stdio)).json()).toMatchObject({ enabled: false, preset: 'daily' })
+    expect((await save(payload, stdio)).json().error.code).toBe('SCHEDULE_VERSION_CONFLICT')
+    const resume = { ...payload, expectedUpdatedAt: undefined }
+    expect((await save(resume)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+    expect((await save({ ...resume, enabled: false }, stdio)).json()).toMatchObject({ enabled: false })
+    expect((await save(resume, current)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+    expect((await save(resume, stdio)).json()).toMatchObject({ kind: 'data-refresh', enabled: true })
+  } finally { await teardown(harness) }
+})
+
+it('requires manual sync privileges alongside schedule writes for advertising and Tag Manager', async () => {
+  const harness = await buildHarness(undefined, true)
+  try {
+    const key = 'cnry_schedule_write'
+    harness.db.insert(apiKeys).values({
+      id: 'writer', name: 'writer', keyHash: hashApiKey(key), keyPrefix: key.slice(0, 9),
+      scopes: ['write'], projectId: harness.projectId, createdAt: new Date().toISOString(),
+    }).run()
+    const save = (kind: string, scopes: string[], enabled = true) => {
+      harness.db.update(apiKeys).set({ scopes }).where(eq(apiKeys.id, 'writer')).run()
+      return harness.app.inject({
+        method: 'PUT', url: '/api/v1/projects/site-a/schedule',
+        headers: { authorization: `Bearer ${key}` }, payload: { kind, preset: 'daily', enabled },
+      })
+    }
+    for (const kind of ['google-ads-sync', 'gtm-sync']) {
+      for (const [held, missing] of [['google-marketing.write', 'google-marketing.read-live'], ['google-marketing.read-live', 'google-marketing.write']] as const) {
+        const denied = await save(kind, ['write', held])
+        expect(denied.statusCode).toBe(403)
+        expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: `This action requires the "${missing}" scope on your API key.` })
+      }
+      const granted = await save(kind, ['write', 'google-marketing.write', 'google-marketing.read-live'])
+      expect(granted.statusCode, granted.body).toBe(201)
+    }
+    const denied = await save('ads-sync', ['write'])
+    expect(denied.json().error).toMatchObject({ code: 'FORBIDDEN', message: 'This action requires the "ads.write" scope on your API key.' })
+    expect((await save('ads-sync', ['write', 'ads.write'])).statusCode).toBe(201)
+
+    const all = ['write', 'ads.write', 'google-marketing.write', 'google-marketing.read-live']
+    for (const missing of all.slice(1)) {
+      const absent = await save('data-refresh', all.filter(scope => scope !== missing))
+      expect(absent.json().error).toMatchObject({ code: 'FORBIDDEN', message: `This action requires the "${missing}" scope on your API key.` })
+    }
+    expect((await save('data-refresh', all)).statusCode).toBe(201)
+    const remove = (kind: string) => harness.app.inject({
+      method: 'DELETE', url: `/api/v1/projects/site-a/schedule?kind=${kind}`, headers: { authorization: `Bearer ${key}` },
+    })
+    for (const [kind, grant] of [['ads-sync', 'ads.write'], ['google-ads-sync', 'google-marketing.write'], ['gtm-sync', 'google-marketing.read-live']] as const) {
+      const denial = { code: 'FORBIDDEN', message: `This action requires the "${grant}" scope on your API key.` }
+      const paused = await save(kind, all.filter(scope => scope !== grant), false)
+      expect(paused.json().error).toMatchObject(denial)
+      expect((await remove(kind)).json().error).toMatchObject(denial)
+      const permitted = await save(kind, all, false)
+      expect(permitted.json()).toMatchObject({ kind, enabled: false })
+      await save(kind, all)
+      expect((await remove(kind)).statusCode).toBe(204)
+    }
+    // Stopping the bundle stops provider work. With the bundle paused, removing
+    // a dedicated timer does too, so ordinary schedule writers can do both.
+    expect((await save('ads-sync', all)).statusCode).toBe(201)
+    expect((await save('data-refresh', ['write'], false)).json()).toMatchObject({ kind: 'data-refresh', enabled: false })
+    expect((await remove('ads-sync')).statusCode).toBe(204)
   } finally { await teardown(harness) }
 })

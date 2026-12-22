@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockWordpressStatus = vi.fn()
@@ -5,13 +6,11 @@ const mockWordpressDiff = vi.fn()
 const mockWordpressUpdatePage = vi.fn()
 const mockWordpressSchema = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    wordpressStatus: mockWordpressStatus,
-    wordpressDiff: mockWordpressDiff,
-    wordpressUpdatePage: mockWordpressUpdatePage,
-    wordpressSchema: mockWordpressSchema,
-  }),
+mockApiClient(() => ({
+  wordpressStatus: mockWordpressStatus,
+  wordpressDiff: mockWordpressDiff,
+  wordpressUpdatePage: mockWordpressUpdatePage,
+  wordpressSchema: mockWordpressSchema,
 }))
 
 /** Capture console.log output (printJson and the human printers both use console.log). */

@@ -1,9 +1,6 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { BingApiError } from '@canonry/canonry-integration-bing'
 import { GA4ApiError } from '@canonry/canonry-integration-google-analytics'
 import { GoogleAuthError } from '@canonry/canonry-integration-google'
@@ -19,9 +16,7 @@ const CLI_ATTRIBUTION = { userAgent: 'canonry-cli/7.19.0', surfaceLabel: 'cli', 
 const SCHEDULER = { 'user-agent': 'canonry-cli/7.19.0', 'x-canonry-surface': 'system', 'x-canonry-agent': 'none' }
 
 async function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'integration-sync-outcomes-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const outcomes: OutcomeTelemetryEvent[] = []
   const googleConnections: GoogleConnectionRecord[] = []
   const bingConnections = new Map<string, BingConnectionRecord>()
@@ -74,7 +69,7 @@ async function buildApp() {
   })
   // The project PUT reports nothing; start each test from an empty sink.
   outcomes.length = 0
-  return { app, db, tmpDir, outcomes, googleConnections, bingConnections, gaCredentials }
+  return { app, db, outcomes, googleConnections, bingConnections, gaCredentials }
 }
 
 let ctx: Awaited<ReturnType<typeof buildApp>>
@@ -88,7 +83,7 @@ afterEach(async () => {
   globalThis.fetch = originalFetch
   vi.restoreAllMocks()
   await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
+  ctx.db.$client.close()
 })
 
 function gscConnection(scopes: string[], propertyId: string | null = 'sc-domain:example.com'): GoogleConnectionRecord {

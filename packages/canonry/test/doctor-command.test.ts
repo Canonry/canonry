@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type { DoctorReportDto } from '@canonry/canonry-contracts'
 import { CliError } from '../src/cli-error.js'
@@ -5,11 +6,9 @@ import { CliError } from '../src/cli-error.js'
 const mockRunDoctor = vi.fn()
 const mockListProjects = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    runDoctor: mockRunDoctor,
-    listProjects: mockListProjects,
-  }),
+mockApiClient(() => ({
+  runDoctor: mockRunDoctor,
+  listProjects: mockListProjects,
 }))
 
 /** Capture `process.stdout.write` (the jsonl path) rather than console.log. */

@@ -128,6 +128,11 @@ export function systemError(
   })
 }
 
+/** Local AppErrors and HTTP responses must tell agents the same retry policy. */
+export function httpExitCode(status: number): CliExitCode {
+  return status < 500 ? EXIT_USER_ERROR : EXIT_SYSTEM_ERROR
+}
+
 /**
  * The exit code for an error a command threw. A `CliError` carries its own. An
  * `AppError` from contracts (`validationError`, `notFound`, …) is the caller's
@@ -136,7 +141,7 @@ export function systemError(
  */
 export function exitCodeFor(err: unknown): CliExitCode {
   if (err instanceof CliError) return err.exitCode
-  if (err instanceof AppError) return err.statusCode < 500 ? EXIT_USER_ERROR : EXIT_SYSTEM_ERROR
+  if (err instanceof AppError) return httpExitCode(err.statusCode)
   return EXIT_SYSTEM_ERROR
 }
 

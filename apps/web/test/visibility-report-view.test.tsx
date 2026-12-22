@@ -36,7 +36,7 @@ export function reportFixture(): VisibilityReportResponse {
       queryClass: 'non-brand',
       summary: { queryCount: 1, answerCount: 3, mentionCoverage: rate, citationCoverage: missing, propertyReach: missing, outcomes: { bothSignals: 0, mentionedOnly: 1, citedOnly: 0, neither: 0, notMeasured: 224, total: 225 } },
       trend: [],
-      queries: { items: [{ queryKey: 'query-context', queryId: 'q1', query: 'apartments near transit', provider: 'gemini', model: null, location: null, targetKeys: ['p1'], answerCount: 3, mentionCoverage: rate, citationCoverage: missing }], total: 1, nextCursor: null },
+      queries: { items: [{ queryKey: 'query-context', queryId: 'q1', query: 'apartments near transit', provider: 'gemini', model: null, location: null, targetKeys: ['p1'], sourceSnapshotIds: [], answerCount: 3, mentionCoverage: rate, citationCoverage: missing }], total: 1, nextCursor: null },
       evidence: { items: [], total: 0, nextCursor: null }, competitors: [], competitorAvailability: { state: 'available' }, observedCompetitors: [],
       breakdown: { properties: [], groups: [{ id: 'metro-alpha', label: 'Metro Alpha', queryCount: 1, mentionCoverage: rate, citationCoverage: missing }] },
     }],
@@ -59,6 +59,7 @@ function reportWithAnswer(queryKey: string, answerText: string): VisibilityRepor
       targetKeys: ['p1'],
       mentioned: true,
       cited: false,
+      observedCompetitors: [],
       answerText,
       sources: [],
       createdAt: '2026-09-01T10:00:00Z',
@@ -84,7 +85,7 @@ function legacyReportFixture(): VisibilityReportResponse {
     const summary = queryClass === 'unknown' ? saved.summary : { ...saved.summary, queryCount: 0, answerCount: 0, mentionCoverage: missing, citationCoverage: missing }
     return {
       ...saved, queryClass, summary,
-      trend: [{ runId: 'run-2', createdAt: '2026-09-01T10:00:00Z', revision: null, provenance: report.selection.provenance, queryCount: summary.queryCount, answerCount: summary.answerCount, mentionCoverage: summary.mentionCoverage, citationCoverage: summary.citationCoverage, continuity: { state: 'first' } }],
+      trend: [{ runId: 'run-2', createdAt: '2026-09-01T10:00:00Z', revision: null, provenance: report.selection.provenance, queryCount: summary.queryCount, answerCount: summary.answerCount, mentionCoverage: summary.mentionCoverage, citationCoverage: summary.citationCoverage, continuity: { state: 'first', comparedRunId: null } }],
       queries: queryClass === 'unknown' ? saved.queries : { items: [], total: 0, nextCursor: null },
       evidence: queryClass === 'unknown' ? saved.evidence : { items: [], total: 0, nextCursor: null },
     }
@@ -93,8 +94,9 @@ function legacyReportFixture(): VisibilityReportResponse {
 }
 
 describe('shared production visibility view', () => {
-  it('shows the completed measurement date in the results toolbar without its clock time', () => {
+  it('keeps the measurement date in the toolbar and scope controls outside its filters', () => {
     const report = reportFixture()
+    expect(report.scopeOptions).toHaveLength(2)
     const measuredDate = formatObservedInstantLabel(observedInstant('2026-09-01T10:00:00Z'))
     const { container } = render(<>
       <VisibilityResultsToolbar report={report} selection={parseVisibilitySelection({ queryClass: 'non-brand' })} onSelectionChange={() => {}} />
@@ -110,6 +112,15 @@ describe('shared production visibility view', () => {
     expect(results.textContent).not.toContain(measuredDate)
     expect(screen.queryByText('No measured trend for this selection.')).toBeNull()
     expect(screen.getByRole('button', { name: 'No trend history is available for this selection.' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    expect(container.querySelector('.visibility-scope-trigger')).toBeNull()
+    expect(screen.queryByRole('searchbox', { name: 'Search scopes' })).toBeNull()
+    expect(within(toolbar).getAllByRole('combobox').map(control => control.getAttribute('aria-label'))).toEqual(['Query type'])
+    const filters = screen.getByRole('group', { name: 'Visibility filters' })
+    expect(filters.hasAttribute('data-has-scope')).toBe(false)
+    expect(within(filters).getAllByRole('combobox').map(control => (control as HTMLSelectElement).labels[0]?.textContent)).toEqual(['Answer engine', 'Requested search location', 'AI model', 'Results from'])
+    expect(within(screen.getByRole('region', { name: 'AI visibility results' })).queryAllByRole('combobox')).toEqual([])
   })
 
   it('recovers a retired group link without changing query class, engine, or unrelated URL state', async () => {
@@ -131,7 +142,7 @@ describe('shared production visibility view', () => {
     expect(screen.getByRole('alert').textContent).toContain(VISIBILITY_SCOPE_RECOVERY_COPY.retiredScope)
     expect(screen.queryByRole('button', { name: VISIBILITY_SCOPE_RECOVERY_COPY.showAllMarkets })).toBeNull()
     fireEvent.click(recovery)
-    await screen.findByRole('region', { name: 'Non-brand queries', exact: true })
+    await screen.findByRole('region', { name: 'Non-brand queries' })
     expect(currentSearch).toMatchObject({ measurementScope: 'project', queryClass: 'non-brand', measurementProvider: 'gemini', tab: 'overview' })
     expect(currentSearch.measurementScopeKey).toBeUndefined()
     expect(requests.at(-1)!.searchParams.get('scope')).toBe('project')
@@ -155,7 +166,7 @@ describe('shared production visibility view', () => {
     expect(screen.getByRole('alert').textContent).toContain(VISIBILITY_SCOPE_RECOVERY_COPY.retiredMarket)
     expect(screen.queryByRole('button', { name: VISIBILITY_SCOPE_RECOVERY_COPY.showWholeSite })).toBeNull()
     fireEvent.click(recovery)
-    await screen.findByRole('region', { name: 'Non-brand queries', exact: true })
+    await screen.findByRole('region', { name: 'Non-brand queries' })
     expect(currentSearch).toMatchObject({ measurementScope: 'group', measurementScopeKey: 'metro-alpha', queryClass: 'non-brand', measurementProvider: 'gemini', tab: 'overview' })
     expect(currentSearch.measurementMarketKey).toBeUndefined()
     expect(Object.fromEntries(requests.at(-1)!.searchParams)).toEqual({ scope: 'group', scopeKey: 'metro-alpha', queryClass: 'non-brand', provider: 'gemini', limit: '25' })
@@ -234,14 +245,14 @@ describe('shared production visibility view', () => {
     render(<QueryClientProvider client={queryClient}><Workspace /></QueryClientProvider>)
     // Recording the served class remounts the keyed results once, as on the page.
     await waitFor(() => expect(currentSearch.queryClass).toBe('unknown'))
-    const population = await screen.findByRole('region', { name: 'Unclassified queries', exact: true })
+    const population = await screen.findByRole('region', { name: 'Unclassified queries' })
     expect(requests[0]!.searchParams.get('queryClass')).toBe('all')
     expect(requests.map(request => request.searchParams.get('queryClass'))).toEqual(['all'])
     expect((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).value).toBe('unknown')
     expect([...((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).options)].map(option => option.value)).not.toContain('all')
     expect(within(population).getByText('1 measured query · 3 answers')).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Branded queries', exact: true })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Branded queries' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Non-brand queries' })).toBeNull()
     fireEvent.click(within(population).getByText('Query results', { selector: 'span' }).closest('summary')!)
     fireEvent.click(within(population).getByRole('button', { name: /View answers for/ }))
     expect(await screen.findByText('A saved answer from an older check.')).toBeTruthy()
@@ -253,9 +264,9 @@ describe('shared production visibility view', () => {
     const report = legacyReportFixture()
     report.selection.queryClass = 'branded'
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-    expect(screen.getByRole('region', { name: 'Branded queries', exact: true })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
-    expect(screen.queryByRole('region', { name: 'Unclassified queries', exact: true })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Branded queries' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Non-brand queries' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Unclassified queries' })).toBeNull()
     expect(screen.getAllByRole('region').filter(region => /queries$/.test(region.getAttribute('aria-label') ?? ''))).toHaveLength(1)
     expect(document.querySelectorAll('details[data-query-results]')).toHaveLength(1)
     expect(screen.queryByRole('img', { name: /mention and citation trend/ })).toBeNull()
@@ -278,13 +289,13 @@ describe('shared production visibility view', () => {
     }
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(<QueryClientProvider client={queryClient}><Workspace /></QueryClientProvider>)
-    await screen.findByRole('region', { name: 'Non-brand queries', exact: true })
+    await screen.findByRole('region', { name: 'Non-brand queries' })
     fireEvent.change(screen.getByRole('combobox', { name: 'Query type' }), { target: { value: 'unknown' } })
     await waitFor(() => expect(requests.at(-1)!.searchParams.get('queryClass')).toBe('unknown'))
     // The keyed results reload under the toolbar, which already shows the new class.
     expect((screen.getByRole('combobox', { name: 'Query type' }) as HTMLSelectElement).value).toBe('unknown')
-    expect(await screen.findByRole('region', { name: 'Unclassified queries', exact: true })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
+    expect(await screen.findByRole('region', { name: 'Unclassified queries' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Non-brand queries' })).toBeNull()
     expect(screen.queryByRole('img', { name: /mention and citation trend/ })).toBeNull()
     expect(screen.queryByText('No measured trend for this selection.')).toBeNull()
     fireEvent.click(screen.getByText('Measurement details', { selector: 'summary' }))
@@ -297,7 +308,7 @@ describe('shared production visibility view', () => {
     report.selection.queryClass = 'non-brand'
     report.populations = [report.populations[1]!]
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
-    expect(screen.getByRole('heading', { name: 'Non-brand queries', exact: true })).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Non-brand queries' })).toBeTruthy()
     expect(screen.getByText('No measured trend for this selection.')).toBeTruthy()
     expect(screen.queryByRole('img', { name: /mention and citation trend/ })).toBeNull()
   })
@@ -358,24 +369,6 @@ describe('shared production visibility view', () => {
     expect(screen.getByText(`1 result · Metro Beta · ${kindLabel}`)).toBeTruthy()
   })
 
-  it('leaves the scope control to the project context row', () => {
-    const report = reportFixture()
-    expect(report.scopeOptions).toHaveLength(2)
-    const { container } = render(<>
-      <VisibilityResultsToolbar report={report} selection={parseVisibilitySelection({ queryClass: 'non-brand' })} onSelectionChange={() => {}} />
-      <VisibilityReportView report={report} onSelectionChange={() => {}} />
-    </>)
-    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
-    expect(container.querySelector('.visibility-scope-trigger')).toBeNull()
-    expect(screen.queryByRole('searchbox', { name: 'Search scopes' })).toBeNull()
-    const toolbar = container.querySelector<HTMLElement>('.visibility-results-toolbar')!
-    expect(within(toolbar).getAllByRole('combobox').map(control => control.getAttribute('aria-label'))).toEqual(['Query type'])
-    const filters = screen.getByRole('group', { name: 'Visibility filters' })
-    expect(filters.hasAttribute('data-has-scope')).toBe(false)
-    expect(within(filters).getAllByRole('combobox').map(control => (control as HTMLSelectElement).labels[0]?.textContent)).toEqual(['Answer engine', 'Requested search location', 'AI model', 'Results from'])
-    expect(within(screen.getByRole('region', { name: 'AI visibility results' })).queryAllByRole('combobox')).toEqual([])
-  })
-
   it('names OpenRouter models separately while preserving their exact engine filter identities', () => {
     const report = reportFixture()
     const gemini = 'openrouter:google/gemini-2.5-pro'
@@ -415,11 +408,11 @@ describe('shared production visibility view', () => {
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const breakdown = screen.getByRole('region', { name: 'Scope breakdown' })
     expect(within(breakdown).getAllByRole('row')).toHaveLength(26)
-    expect(within(breakdown).queryByRole('button', { name: 'Property 25', exact: true })).toBeNull()
-    fireEvent.click(within(breakdown).getByRole('button', { name: 'Next', exact: true }))
-    expect(within(breakdown).getByRole('button', { name: 'Property 25', exact: true })).toBeTruthy()
+    expect(within(breakdown).queryByRole('button', { name: 'Property 25' })).toBeNull()
+    fireEvent.click(within(breakdown).getByRole('button', { name: 'Next' }))
+    expect(within(breakdown).getByRole('button', { name: 'Property 25' })).toBeTruthy()
     fireEvent.change(within(breakdown).getByRole('searchbox', { name: 'Search breakdown' }), { target: { value: 'Property 224' } })
-    expect(within(breakdown).getByRole('button', { name: 'Property 224', exact: true })).toBeTruthy()
+    expect(within(breakdown).getByRole('button', { name: 'Property 224' })).toBeTruthy()
     expect(within(breakdown).getAllByRole('row')).toHaveLength(2)
     expect(screen.getAllByText('43.0%').length).toBeGreaterThan(0)
     expect(screen.getByText('1 measured query · 3 answers')).toBeTruthy()
@@ -479,7 +472,7 @@ describe('shared production visibility view', () => {
     const { container } = render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     fireEvent.click(screen.getByText('Query results', { selector: 'span' }).closest('summary')!)
 
-    const table = container.querySelector('table.measurement-responsive-table')!
+    const table = container.querySelector<HTMLTableElement>('table.measurement-responsive-table')!
     expect(table.querySelectorAll('[data-query-key="query-context"]')).toHaveLength(1)
     expect(within(table).getByRole('button', { name: 'View answers for apartments near transit · Gemini' })).toBeTruthy()
     expect(within(table).getByRole('button', { name: 'View answers for apartments near transit · OpenAI' })).toBeTruthy()
@@ -682,8 +675,8 @@ describe('shared production visibility view', () => {
     historicalNonBrand.populations[1]!.trend[0] = { ...historicalNonBrand.populations[2]!.trend[0]!, queryCount: 1 }
     historicalNonBrand.populations[2]!.summary = { ...historicalNonBrand.populations[2]!.summary, queryCount: 0, answerCount: 0 }
     render(<VisibilityReportView report={historicalNonBrand} onSelectionChange={() => {}} />)
-    expect(screen.getByRole('region', { name: 'Non-brand queries', exact: true })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Branded queries', exact: true })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Non-brand queries' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Branded queries' })).toBeNull()
     cleanup()
 
     const brandedOnly = legacyReportFixture()
@@ -695,8 +688,8 @@ describe('shared production visibility view', () => {
     brandedOnly.populations[2]!.summary = { ...brandedOnly.populations[2]!.summary, queryCount: 0, answerCount: 0 }
     brandedOnly.populations[2]!.trend = []
     render(<VisibilityReportView report={brandedOnly} onSelectionChange={() => {}} />)
-    expect(screen.getByRole('region', { name: 'Branded queries', exact: true })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Branded queries' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Non-brand queries' })).toBeNull()
   })
 
   it('keeps a branded answer deep link in its branded population when the aggregate selection is all', async () => {
@@ -713,8 +706,8 @@ describe('shared production visibility view', () => {
     render(<QueryClientProvider client={queryClient}><VisibilityOverview projectName="demo" selection={parseVisibilitySelection({ queryClass: 'all', measurementQueryKey: answer.queryKey, measurementAnswer: JSON.stringify(answer) })} onSelectionChange={() => {}} /></QueryClientProvider>)
     expect(await screen.findByText('Saved branded answer.')).toBeTruthy()
     expect(screen.getByRole('combobox', { name: 'Query type' })).toHaveProperty('value', 'branded')
-    expect(screen.getByRole('region', { name: 'Branded queries', exact: true })).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
+    expect(screen.getByRole('region', { name: 'Branded queries' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Non-brand queries' })).toBeNull()
     expect(requests.find(request => request.searchParams.has('queryKey'))?.searchParams.get('queryClass')).toBe('branded')
   })
 
@@ -1290,11 +1283,11 @@ describe('shared production visibility view', () => {
     expect(requests.filter(request => !request.searchParams.has('queryKey')).map(request => request.searchParams.get('queryClass'))).toEqual(['all'])
 
     releaseEvidence!(jsonResponse(brandedEvidence))
-    expect(await screen.findByRole('region', { name: 'Branded queries', exact: true })).toBeTruthy()
+    expect(await screen.findByRole('region', { name: 'Branded queries' })).toBeTruthy()
     await waitFor(() => expect(requests.some(request => request.searchParams.has('queryKey') && request.searchParams.get('queryClass') === 'branded')).toBe(true))
     expect(await screen.findByText('Saved branded answer beyond the aggregate page.')).toBeTruthy()
     expect(requests.filter(request => !request.searchParams.has('queryKey')).map(request => request.searchParams.get('queryClass'))).toEqual(['all'])
-    expect(screen.queryByRole('region', { name: 'Non-brand queries', exact: true })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Non-brand queries' })).toBeNull()
   })
 
   it('keeps the report available when an answer request fails and retries only the detail', async () => {
@@ -1334,7 +1327,7 @@ describe('shared production visibility view', () => {
     view.rerender(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const breakdown = within(screen.getByRole('region', { name: 'Scope breakdown' }))
     expect(breakdown.getByRole('button', { name: 'Harbor House' })).toBeTruthy()
-    fireEvent.click(breakdown.getByRole('button', { name: 'Groups', exact: true }))
+    fireEvent.click(breakdown.getByRole('button', { name: 'Groups' }))
     expect(breakdown.getByRole('button', { name: 'Central District' })).toBeTruthy()
     expect(breakdown.queryByRole('button', { name: 'Metro Alpha' })).toBeNull()
   })
@@ -1382,7 +1375,7 @@ describe('market-aware report selection', () => {
     report.populations[0]!.breakdown = { groups: [], properties: [{ id: property.id, label: property.label, queryCount: 1, mentionCoverage: report.populations[0]!.summary.mentionCoverage, citationCoverage: report.populations[0]!.summary.citationCoverage }] }
     const onSelectionChange = vi.fn()
     render(<VisibilityReportView report={report} onSelectionChange={onSelectionChange} />)
-    fireEvent.click(screen.getByRole('button', { name: property.label, exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: property.label }))
     expect(onSelectionChange).toHaveBeenCalledWith({ measurementScope: 'property', measurementScopeKey: property.id, measurementMarketKey: market.id })
   })
 
@@ -1394,7 +1387,7 @@ describe('market-aware report selection', () => {
     report.populations[0]!.breakdown = { properties: [], groups: [{ id: group.id, label: group.label, queryCount: 1, mentionCoverage: report.populations[0]!.summary.mentionCoverage, citationCoverage: report.populations[0]!.summary.citationCoverage }] }
     const onSelectionChange = vi.fn()
     render(<VisibilityReportView report={report} onSelectionChange={onSelectionChange} />)
-    fireEvent.click(screen.getByRole('button', { name: group.label, exact: true }))
+    fireEvent.click(screen.getByRole('button', { name: group.label }))
     expect(onSelectionChange).toHaveBeenCalledWith({ measurementScope: 'group', measurementScopeKey: group.id, measurementMarketKey: marketKey })
   })
 

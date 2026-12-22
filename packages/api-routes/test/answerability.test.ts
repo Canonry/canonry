@@ -1,10 +1,7 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   crawlerEventsHourly,
   gbpDailyMetrics,
   gbpLocations,
@@ -13,7 +10,6 @@ import {
   gscDataWatermarks,
   measurementPlanVersions,
   measurementPlans,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -36,15 +32,12 @@ const DAY = 86_400_000
 const PROJECT_ID = 'project-1'
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString()
 
-let dir: string
 let db: DatabaseClient
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-answerability-'))
-  db = createClient(path.join(dir, 'answerability.db'))
-  migrate(db)
+  db = createTestDatabase()
   db.insert(projects).values({
     id: PROJECT_ID, name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en',
     ownedDomains: '[]', tags: '[]', providers: '[]', createdAt: ago(90), updatedAt: ago(90),
@@ -54,7 +47,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   db.$client.close()
-  fs.rmSync(dir, { recursive: true, force: true })
 })
 
 async function read(query = '', options: Partial<ApiRoutesOptions> = {}): Promise<{ status: number; body: AnswerabilityDto & { error?: { message: string } } }> {

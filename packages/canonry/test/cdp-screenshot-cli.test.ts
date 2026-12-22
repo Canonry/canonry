@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -7,9 +8,7 @@ import { invokeCli } from './cli-test-utils.js'
 
 const mocks = vi.hoisted(() => ({ cdpScreenshot: vi.fn(), getCdpStatus: vi.fn(), getGlobalHistory: vi.fn() }))
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ cdpScreenshot: mocks.cdpScreenshot, getCdpStatus: mocks.getCdpStatus, getGlobalHistory: mocks.getGlobalHistory }),
-}))
+mockApiClient(() => ({ cdpScreenshot: mocks.cdpScreenshot, getCdpStatus: mocks.getCdpStatus, getGlobalHistory: mocks.getGlobalHistory }))
 
 let dir: string
 

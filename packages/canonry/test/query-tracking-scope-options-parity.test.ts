@@ -1,8 +1,9 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { queryTrackingWorkspaceResponseSchema } from '@canonry/canonry-contracts'
 
 const client = vi.hoisted(() => ({ getQueryTrackingWorkspace: vi.fn() }))
-vi.mock('../src/client.js', () => ({ createApiClient: () => client }))
+mockApiClient(() => client)
 
 import type { CliCommandSpec } from '../src/cli-dispatch.js'
 import { MEASUREMENT_PLAN_CLI_COMMANDS } from '../src/cli-commands/measurement-plan.js'

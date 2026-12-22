@@ -1,8 +1,9 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { storedIssuePages, storedIssues, unavailableIssues } from './fixtures/site-audit-issues.js'
 
 const client = vi.hoisted(() => ({ getSiteAuditIssues: vi.fn(), getSiteAuditIssuePages: vi.fn() }))
-vi.mock('../src/client.js', () => ({ createApiClient: () => client }))
+mockApiClient(() => client)
 
 import { TECHNICAL_AEO_CLI_COMMANDS } from '../src/cli-commands/technical-aeo.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'

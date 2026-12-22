@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { aiReferralEventsHourly, aiReferralVisitors, createClient, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { aiReferralEventsHourly, aiReferralVisitors, createClient, projects, trafficSources } from '@canonry/canonry-db'
 import { TrafficEventConfidences, TrafficEvidenceKinds, TrafficSourceTypes, type NormalizedTrafficRequest } from '@canonry/canonry-contracts'
 import { MAX_STORED_AI_REFERRAL_ARRIVALS, mergeAiReferralArrivals, saveAiReferralArrivals } from '../src/ai-referral-arrivals.js'
 import { writeTrafficEventBatch } from '../src/traffic-event-ingest.js'
@@ -40,8 +41,7 @@ describe('AI referral arrivals at ingest', () => {
   }).from(aiReferralEventsHourly).orderBy(aiReferralEventsHourly.landingPathNormalized, aiReferralEventsHourly.evidenceType).all()
 
   beforeEach(() => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'https://example.com', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
     db.insert(trafficSources).values({ id: 'source', projectId: 'project', sourceType: TrafficSourceTypes.cloudflare, displayName: 'source', status: 'connected', createdAt: NOW, updatedAt: NOW }).run()
   })

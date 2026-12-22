@@ -1,28 +1,17 @@
+import { mockWebhookDelivery } from './helpers/mock-webhook-delivery.js'
 import crypto from 'node:crypto'
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { deliverWebhook } from '@canonry/canonry-api-routes'
-import { auditLog, createClient, insightNotifyState, migrate, notifications, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, insightNotifyState, notifications, projects, runs } from '@canonry/canonry-db'
 import type { AnalysisResult, Insight } from '@canonry/canonry-intelligence'
 import type { InsightWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
 
 // Keep the dispatcher, retry loop, payload assembly and SQLite receipts real;
 // replace only destination lookup and the external HTTP delivery boundary.
-vi.mock('@canonry/canonry-api-routes', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
-  return {
-    ...actual,
-    resolveWebhookTarget: vi.fn(async (url: string) => ({
-      ok: true,
-      target: { url: new URL(url), address: '203.0.113.1', family: 4 },
-    })),
-    deliverWebhook: vi.fn(),
-  }
-})
+mockWebhookDelivery()
 
-beforeEach(() => {
-  vi.mocked(deliverWebhook).mockReset().mockResolvedValue({ status: 204, error: null })
-})
 afterEach(() => vi.useRealTimers())
 
 const NOW = '2026-09-28T00:00:00.000Z'
@@ -35,8 +24,7 @@ function finding(title = TITLE, overrides: Partial<Insight> = {}): Insight {
 }
 
 function harness() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   onTestFinished(() => db.$client.close())
   const projectId = 'insight-project'
   db.insert(projects).values({

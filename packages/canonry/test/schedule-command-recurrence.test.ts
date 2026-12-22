@@ -1,11 +1,13 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScheduleDto } from '@canonry/canonry-contracts'
+import { SCHEDULE_CLI_COMMANDS } from '../src/cli-commands/schedule.js'
+import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 
 const mockGetSchedule = vi.fn()
 const mockPutSchedule = vi.fn()
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ getSchedule: mockGetSchedule, putSchedule: mockPutSchedule }),
-}))
+const mockPreviewSchedule = vi.fn()
+mockApiClient(() => ({ getSchedule: mockGetSchedule, putSchedule: mockPutSchedule, previewSchedule: mockPreviewSchedule }))
 
 const { disableSchedule, enableSchedule, setSchedule } = await import('../src/commands/schedule.js')
 
@@ -47,16 +49,32 @@ describe('schedule command recurrence payloads', () => {
   it('still creates a schedule when none exists yet', async () => {
     mockGetSchedule.mockRejectedValue(new Error('not found'))
 
-    await setSchedule('project', { everyDays: '7', startDate: '2026-10-01', at: '09:00', timezone: 'UTC' })
+    await setSchedule('project', { everyDays: '3650', startDate: '2026-10-01', at: '09:00', timezone: 'UTC' })
 
     const [, payload] = mockPutSchedule.mock.calls[0]!
-    expect(payload).toMatchObject({ recurrence: { everyDays: 7, startDate: '2026-10-01', time: '09:00' }, timezone: 'UTC' })
+    expect(payload).toMatchObject({ recurrence: { everyDays: 3650, startDate: '2026-10-01', time: '09:00' }, timezone: 'UTC' })
     // No row to guard against, so a create must not send a CAS version.
     expect(payload).not.toHaveProperty('expectedUpdatedAt')
   })
 
   it('sets recurrence from CLI flags and retains it when toggling with a CAS version', async () => {
-    await setSchedule('project', { everyDays: '14', startDate: '2026-09-23', at: '00:00', timezone: 'America/New_York' })
+    const dispatch = (action: string, days: string, date = '2026-09-23', at = '00:00') => dispatchRegisteredCommand([
+      'schedule', action, 'project', '--every-days', days, '--start-date', date, '--at', at, '--timezone', 'America/New_York',
+    ], 'json', SCHEDULE_CLI_COMMANDS)
+    await expect.soft(dispatch('preview', '14.0000000000000001')).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR' })
+    await expect.soft(dispatch('set', '14.0000000000000001')).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR' })
+    await expect(dispatch('preview', '3651')).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR' })
+    await expect.soft(dispatch('set', '3651', '2026-02-30', '24:00')).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+      details: { issues: [{ path: 'recurrence.everyDays' }, { path: 'recurrence.startDate' }, { path: 'recurrence.time' }] },
+    })
+    expect(mockPreviewSchedule).not.toHaveBeenCalled()
+    expect.soft(mockGetSchedule).not.toHaveBeenCalled()
+    expect(mockPutSchedule).not.toHaveBeenCalled()
+    mockPreviewSchedule.mockResolvedValue({ nextRunAt: null })
+    await dispatch('preview', '14')
+    expect(mockPreviewSchedule).toHaveBeenCalledWith('project', expect.objectContaining({ recurrence: schedule.recurrence }))
+    await dispatch('set', '14')
     // `set` now reads the current row and carries forward what the caller did
     // not set, so the payload also pins kind, sourceId and the CAS version.
     expect(mockPutSchedule).toHaveBeenNthCalledWith(1, 'project', {

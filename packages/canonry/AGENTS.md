@@ -39,7 +39,7 @@ The publishable npm package (`@canonry/canonry`). Bundles the CLI, local Fastify
 | `src/run-coordinator.ts` | Post-run orchestrator — dispatches to intelligence + notifications |
 | `src/intelligence-service.ts` | Runs analysis after sweeps, persists insights + health snapshots |
 | `src/execute-site-audit.ts` | `executeSiteAudit` — the Agent Readiness audit scan: site crawl and page audit (see "Agent Readiness") |
-| `src/data-refresh.ts` | `refreshAllIntegrations` — fires GSC + Bing + GA + GBP + ads syncs for a project (see "Data refresh") |
+| `src/refresh-queue.ts`, `src/data-refresh.ts` | Reserve and dispatch integration syncs (see "Data refresh") |
 | `src/gbp-sync.ts` | `executeGbpSync` — Google Business Profile sync (see "Google Business Profile") |
 | `src/ads-sync.ts` | `executeAdsSync` — OpenAI ads sync worker and insight-range builders (see "Ads sync") |
 | `src/discovery-run.ts` | `executeDiscoveryRun` — Gemini-backed discovery run (see "Discovery") |
@@ -56,14 +56,19 @@ File-specific rules live under "Patterns", grouped by topic and naming their fil
 
 ### Local builds
 
-Use `pnpm build:cli` from the root for CLI and server changes. Use `pnpm build:web` for dashboard changes.
-`pnpm build` produces the complete publishable package. `build:web --force` bypasses the dashboard cache.
+Run `pnpm build:cli:dev` from the root for local CLI, server and MCP iteration. It copies agent assets and rebuilds JavaScript, clearing any previous declarations in `dist/`.
+Use `pnpm build:cli` to include checked declarations and `pnpm build:web` for dashboard changes.
+Run `pnpm build` before packing. The prepack hook rejects missing or empty public declarations, JS entry points, the visibility report worker and CLI/MCP launchers. `build:web --force` bypasses the dashboard cache.
 The web workspace is a development dependency so recursive builds finish it before Canonry starts.
 Canonry then reuses the checked web output. Keep this dependency when changing build scripts.
 
 `build-web.ts` preserves `agent-workspace/` and checks asset references before copying.
-The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output; the static handler negotiates these encodings, while HTML keeps its runtime config injection.
+The asset copy stages beneficial Brotli/gzip siblings for JavaScript and CSS outside Vite's cached output. It reuses them when the source, compressor and packaged files still match. The static handler negotiates these encodings, while HTML keeps its runtime config injection.
 `build:cli` skips the SPA. `build` runs both `build:cli` and `build:web`.
+
+The tsup build creates the visibility report worker separately after the server build. Bundle only the Drizzle code it uses. The server keeps its external Drizzle dependency for caller-supplied handles. Keep `better-sqlite3` external in both builds.
+
+Run tsup first because it cleans `dist/`. `scripts/build-types.mjs` runs a fresh, checked TypeScript emit from `src/index.ts` and bundles the declarations with Rolldown. Map private packages that appear in exported types in `scripts/tsconfig.dts.json`. Check the installed tarball with `test/fixtures/packaged-types.mts` from the repository root.
 
 ### How to add a CLI command
 
@@ -108,6 +113,8 @@ function getClient() {
   return createApiClient() // handles basePath, config loading automatically
 }
 ```
+
+The one exception is a client the server builds for itself, which must not read the CLI's `config.yaml` or environment: the server's own clients in `server.ts`, viewer sessions (`src/agent/viewer-sessions.ts`), MCP over HTTP (`src/mcp-http.ts`) and the scheduled refresh client (`src/scheduled-refresh-client.ts`). They take the URL and key the server already resolved. The scheduled refresh client calls through `app.inject`, so it takes only the base path and never reads `apiUrl`.
 
 All `ApiClient` methods must return typed DTOs from `@canonry/canonry-contracts`. Never cast responses with `as Record<string, unknown>`. Define response interfaces in `packages/contracts/` when they don't already exist, and add a typed client method for every new API endpoint.
 
@@ -249,7 +256,7 @@ The exit code tells an agent whether to retry: 1 for the caller's mistake, 2 for
 
 A next step in CLI output names a command that runs as written: `test/remediation-commands.test.ts` reads the CLI package too. It finds `canonry` and `cnry` commands in backticks, in double quotes, and bare (in parentheses, after a label such as `Poll: canonry run show <id>`, or in a sentence), in templates and in strings joined with `+`. A bare command ends at a comma, semicolon, dash, full stop or closing parenthesis, so a command that prose follows with no break goes in backticks. A refusal's usage line is the command's full one, the same as `--help`.
 
-A usage line shows as required everything the command refuses to run without: `(--a <x> | --b)` for exactly one of several options, `(--a <x> | --b)...` for one or more, and one line per form when the forms require different things (`history <project>` and `history --all`). `test/cli-usage-requirements.test.ts` reads each command's refusals, including a check that every value is missing (`Object.values(changes).every(v => v === undefined)`), and checks every form of its usage line.
+A usage line shows as required everything the command refuses to run without: `(--a <x> | --b)` for exactly one of several options, `(--a <x> | --b)...` for one or more, and one line per form when the forms require different things (`history <project>` and `history --all`). `pnpm prove` checks direct option reads against parser types. `test/helpers/cli-registration.ts` reads each command's refusals, including a check that every value is missing (`Object.values(changes).every(v => v === undefined)`), and checks every form of its usage line.
 
 ### Run exit code
 
@@ -319,6 +326,8 @@ Flag-driven, no prompts; delegates to `ApiClient.listApiKeys` / `createApiKey` /
 
 ### Run completion pipeline
 
+`runSweepSlots` feeds Simple and Advanced API work into the shared provider gate on dispatch. Keep at most one waiting slot per active sweep and provider, including synchronous batch fallbacks. Check cancellation before charging a dispatch. Browser work retains tab order.
+
 Different run kinds may overlap on one project. Preserve shared provider gates
 and same-kind admission guards. Project-only cancellation requires exactly one
 active run; otherwise the CLI lists the candidates and requires a run ID.
@@ -326,9 +335,10 @@ Fill admission tests use distinct eligible runs and another project to isolate
 the project lock. Failed-fill budget tests observe actual peer dispatch before
 the minute window ends and native usage counts; private gate-call counts alone
 are not the resource contract.
-Boot recovery fails every queued/running run and its active crawl attempts;
-it does not resume interrupted work. The one exception is a running sweep that
-wrote provider batches (see "Finalizing a sweep" below).
+Post-bind recovery normally fails unfinished runs and their active crawl attempts.
+Only a matching, never-started calendar GBP sync may resume by its original ID.
+Running sweeps with provider batches reconcile their receipts (see "Finalizing
+a sweep" below). SEO owns its own recovery.
 
 After it reserves quota and before the first provider call, `executeRun` writes `runs.planned_answers`: the answers the sweep sets out to collect, from the work it reserves (every query times every engine it calls, or the plan's slots for those engines; engines it skips are left out). The run detail (`plannedAnswers`) and the setup read (`progress.answersPlanned`) report it, so no surface needs to remember the launch.
 
@@ -540,15 +550,19 @@ Neither is visible in a fixture-only test. A test that seeds two sweeps at one
 location never puts a foreign kind or a sibling arm in the window, which is why
 both survived a green suite for so long.
 
-Two supporting rules:
+Three supporting rules
 
 - **Eligibility is a property of the run, not of its recency.** Resolve the run
   being analyzed by id under `analyzableRunPredicates()`; never find it inside
   the window. Finding it there silently makes "is this analyzable?" depend on
   "is it one of the N newest rows?" — that coupling is what dropped fan-out
-  arms. The window is then anchored with `lte(runChronologyKey, …)` so it never
-  looks forward, which also makes re-analyzing a historical run correct instead
-  of refused.
+  arms. Anchor history strictly before the selected run in
+  `(finishedAt ?? createdAt, createdAt, id)` order.
+- **A planned sweep must fill its manifest.** Use `incompleteMeasurementRuns`
+  once per batch and page past incomplete runs until the window is full.
+  Exclude them from current analysis, baselines and severity recurrence.
+  Backfill counts them as skipped. Recheck after a fill. Planless partial
+  runs still supply measured observations.
 - **A run with no snapshots is not a comparison point.** The kind filter drops
   sync/audit runs, but an `answer-visibility` run can still measure nothing (a
   `completed` sweep with no tracked queries at sweep time) and anchor the same
@@ -601,11 +615,17 @@ The chained run is `trigger: scheduled`; a refresh failure is logged, never bubb
 
 That is not a style preference. The gate used to be a `let` inside `inspectUrlsPaced`, so it lived exactly as long as one call: every concurrent sweep got its own "1 req/sec" budget while Bing meters the **API key**, which one instance shares across every connected project. Pacing a second caller can ignore is not a rate limit. For the same reason **every** request start takes a slot, including the first — exempting index 0 let each concurrent sweep fire one ungated request the moment it began.
 
+A stopped sweep stops drawing on the gate. The sweep stops when its breaker trips, when `abortOnError` matches, or when a worker throws, as `onError` does on a cancel. Then no worker takes another URL or starts another request, a retry backoff ends at once, and each slot the sweep holds ends at once, or when the gate gets to it, so the sweeps queued behind it wait only their own spacing. A URL whose retry the stop cuts short gets no callback, so it counts as neither inspected nor failed. The requests in flight are answered and passed to the callbacks; a failure among them is counted but trips nothing again, so `abortError` stays the error that stopped the sweep. The driver settles only after that, so no callback runs after it settles. When a worker threw, the driver rejects with the first error.
+
 **Do not stack retry layers.** `bing-inspect-sitemap` passes `maxRetries: 0` because `bingFetch` already retries: the two multiplied rather than added (5 client attempts x 4 driver attempts = 20 HTTP requests for one throttled URL), so the breaker's five-failure budget spent ~100 requests and 335 s to inspect nothing. Retry belongs to the client (see the root AGENTS.md "Third-party HTTP calls" rule); the driver owns pacing and the circuit breaker.
 
-Bing coverage uses `abortOnError` to stop on the first account throttle that survives the client's retries, including its crawl-issue enrichment call. It resumes from stored successful inspections: never-inspected URLs first, then oldest, at most `BING_INSPECT_RUN_MAX_URLS` (20) per run. Finishing that batch is `completed`; the pages left are the rotation's later batches, not missing work. Only a batch cut short (a failed page or an aborting throttle) is partial, and a zero-measurement run leaves coverage unchanged. `server.ts` runs both Bing kinds through `runBingJob` (`src/bing-job-lane.ts`): one job per Bing key at a time across projects, a waiting `bing-sync` before a waiting `bing-inspect-sitemap`, and an open throttle cooldown waited out (bounded by `BING_LANE_MAX_COOLDOWN_WAIT_MS`) before a job starts. Outcome `operationKind` distinguishes `url-coverage` from `data-refresh` and individual `url-inspection`. Coverage `counts.skipped` now means all unattempted URLs, not only cap exclusions, and `diagnostics.remainingWork` also includes failed attempts. In `bing-sync`, work units are the seven sections; deferred sections are skipped rather than failed, and rows already saved by a partial section remain in its outcome count. See `docs/bing-webmaster-setup.md` for the telemetry interpretation across releases.
+Bing coverage uses `abortOnError` to stop on the first account throttle that survives the client's retries, including its crawl-issue enrichment call. It resumes from stored successful inspections: never-inspected URLs first, then oldest, at most `BING_INSPECT_RUN_MAX_URLS` (20) per run, started at most nine a minute (`BING_INSPECT_SPACING_MS`), one under Bing's per-minute limit. Finishing that batch is `completed`; the pages left are the rotation's later batches, not missing work. Only a batch cut short (a failed page or an aborting throttle) is partial, and a zero-measurement run leaves coverage unchanged. `server.ts` runs both Bing kinds through `runBingJob` (`src/bing-job-lane.ts`): one job per Bing key at a time across projects, a waiting `bing-sync` before a waiting `bing-inspect-sitemap`, and an open throttle cooldown waited out (bounded by `BING_LANE_MAX_COOLDOWN_WAIT_MS`) before a job starts. Outcome `operationKind` distinguishes `url-coverage` from `data-refresh` and individual `url-inspection`. Coverage `counts.skipped` now means all unattempted URLs, not only cap exclusions, and `diagnostics.remainingWork` also includes failed attempts. In `bing-sync`, work units are the seven sections; deferred sections are skipped rather than failed, and rows already saved by a partial section remain in its outcome count. See `docs/bing-webmaster-setup.md` for the telemetry interpretation across releases.
+
+**The driver logs the stop.** `inspectUrlsPaced` logs `inspect.account-paused` when `abortOnError` matches and `inspect.circuit-break` when the breaker trips. Both sweeps pass it a `log` that adds the run's ids and log no stop entry of their own. A run that then fails still logs `inspect.failed`.
 
 `executeInspectSitemap` drives its `inspectUrl` calls through `inspectUrlsPaced` (`src/gsc-inspect-paced.ts`), which paces ~1 req/sec with jitter, retries transient rate responses with jittered exponential backoff, and trips a consecutive-failure circuit breaker. The endpoint signals per-minute quota pressure with a transient 403 (`PERMISSION_DENIED`-shaped) rather than a 429, so a 403 is treated as a soft, retryable rate signal here while genuine 401/400 stay non-retryable. When the breaker trips, `inspect-sitemap` fails the run, so a quota or property-access outage does not overwrite the coverage snapshot with a misleading all-not-indexed reading.
+
+A cancel stops `inspect-sitemap` at its next request. The worker claims its queued run with `claimSyncRun` (`src/sync-claim.ts`) and rechecks it before each attempt to refresh its token (`refreshAccessToken`'s `beforeRequest`, shared with `gsc-sync` through `gscJobAccessToken`), before each sitemap file it fetches (`fetchAndParseSitemap`'s `beforeRequest`, so an index fetches no child after a cancel) and after the download, so a cancel there takes no slot on the property's shared rate gate, and in `inspectOne`, so every request, a retry included, needs a running run. Its `isRetryable` never retries `SyncRunStopped`: `isRetryableGscInspectError` reads an error without a status as a network failure, so on its own it would retry the stop with backoff. It also retries nothing once the run is no longer running (`isRunningSync`), so a 429 or 503 that lands after a cancel waits out no backoff and takes no retry slot. `onError` rechecks the run, so the stop, or a request that fails after a cancel, throws there and stops the sweep (see "Rate gating across runs"). The check in `inspectOne` comes after the request's rate slot, so the first worker to reach a request after a cancel still takes that slot, a retry whose backoff began before the cancel included. Once it stops the sweep, the other workers' slot waits and backoffs end at once. The driver rejects with that error once the requests in flight are answered. A response is saved, and the run's status and coverage snapshot are written, only in a transaction that finds the run still `running`.
 
 ### GSC sitemap submission
 
@@ -613,11 +633,16 @@ Bing coverage uses `abortOnError` to stop on the first account throttle that sur
 
 ### Data refresh
 
-`src/data-refresh.ts`: `refreshAllIntegrations` fires GSC + Bing + GA + GBP + ads syncs for a project via the in-process API client, `Promise.allSettled` for per-integration isolation. Wired to the scheduler's `data-refresh` kind in `server.ts`. The host claims each scheduled integration before calling its endpoint and clears the claim in `finally`; the route consumes the claim when it inserts the run, so scheduled data-refresh and traffic-sync rows store `trigger: scheduled` while ordinary CLI and API calls remain manual. Only GA syncs before its endpoint answers, so only GA logs `integration.refreshed`; every other endpoint only queues a run and logs `integration.queued` with its `runId`, and its real outcome lands on that run row. The `<integration>.sync.recent-failures` doctor checks grade the run rows of Google Ads, GTM, GBP, GSC, GA and Bing (`bing-sync`). Bing `bing-inspect-sitemap` runs are not graded, and OpenAI Ads is covered only by `ads.data.recent-sync`. `src/bing-sync.ts` (`executeBingSync`) shares the `bing:<key digest>` rate gate with the inspection sweep, so the two never exceed one Bing request start per 2 s per account. A refused endpoint logs `integration.refresh-failed` and releases its claim. A GA server failure returns its exact saved `runId`; the refresh reads that run, verifies its project, kind, failed status and time window, and logs its stored error. A missing or unusable receipt leaves the original error without substituting another run.
+When a combined timer and dedicated timers share a UTC occurrence, advance them together and reserve eligible `refreshKinds` in one transaction before dispatch. Older servers see only the legacy timers and cannot check receipts. An enabled dedicated timer owns its integration unless both it and the combined timer have null `integrationEnabled` (legacy GBP or Ads). Pausing or removing it restores the combined `data-refresh`. Both paths share one receipt per project and integration, keyed by the UTC due time. Keep an older pending request only if its schedule and connection revision still match. Dedicated GBP and OpenAI Ads reserve their run directly.
+
+`RefreshQueue` holds up to three slots, each until its sync settles. Admit at most one scheduled Bing job per API key. Choose pending scheduled syncs before scheduled inspections on that key. Manual requests join the Bing lane directly, which prioritizes syncs already waiting there. A refresh's follow-up GSC coverage sweep runs outside the queue: `releaseSlot()` frees the slot, the Bing key and the receipt before it starts, and `maybeRefreshGscCoverage`'s in-flight and spacing guards bound it. A scheduled refresh whose kind has a queued or running run waits for it (`refresh.waiting`), then a scheduled sync of its kind that succeeded after it fell due serves it (`refresh.served`); otherwise it runs. A claim that meets such a run started after the queue checked sends the refresh back to wait (`integration.refresh-requeued`), even while the server stops: nothing reached a provider. So does a request that answers with such a run and claims nothing (`POST /ads/sync` returns one in flight). A manual sync never serves it, because it may have read a narrower scope (`--days`, `--only`, one provider or location). A dedicated GBP or Ads timer skips beside an active run and logs `refresh.skipped-active`. It calls `refreshIntegration` through an authenticated in-process request whose claim stays local to that request. Recheck ownership before starting another Property or leaving the Bing lane. After the listener binds, recover only current, unstarted requests. Never replay an uncertain dispatch.
+
+GA4 and web analytics finish before replying and log `integration.refreshed`. Other endpoints log `integration.queued` with the run ID. For GA4 failures, read the exact saved run only after checking project, kind, failure status and time window. Keep the original error if the run is unavailable. The `<integration>.sync.recent-failures` doctor checks grade the run rows of Google Ads, GTM, GBP, GSC, GA and Bing (`bing-sync`). Bing `bing-inspect-sitemap` runs are not graded, and OpenAI Ads is covered only by `ads.data.recent-sync`.
 
 ### Backfill behavior
 
-`startup-path-repairs.ts` runs GA traffic and AI-referral path repairs once per
+Both HTTP hosts run `packages/db/src/landing-paths.ts` for GA traffic,
+referrals, acquisition, page-attributed leads and web analytics once per
 `URL_PATH_NORMALIZATION_VERSION`, with independent `data_repair_completions`
 records. Mark a version complete only after the whole pass succeeds without
 conditional-write conflicts; interrupted/failed passes retry next startup.
@@ -625,8 +650,7 @@ The explicit backfill commands always run and never mark a project-scoped
 repair as database-wide completion. Increment the contracts normalization
 version when historical paths need recalculation.
 
-Both tables share one paged repair (`repairStoredPaths` in
-`src/commands/backfill.ts`) that walks the primary-key id index. A
+The tables share one paged repair (`repairStoredPaths`) that walks the primary-key id index. A
 project-scoped pass filters with unary `+project_id`: a plain project filter
 makes SQLite sort that project's rows for every page.
 `test/path-repair-query-plan.test.ts` pins both plans. The explicit commands
@@ -1043,9 +1067,10 @@ provenance and pagination evidence. They never refresh provider data.
 
 - Cloudflare direct bearer/HMAC and Queue API tokens stay only in local config; generated source/TOML, stdout, API descriptions, and transcripts must never contain them.
 - Entries are keyed by source ID so a paused staged mode can coexist with the active source.
-- Credential selection tests use multiple valid projects with distinct secrets and
-  a populated unknown lookup. Initial upserts assert the complete stored record;
-  keep legacy-mode, Queue validation, staged-source, and deletion contracts here.
+- Check credential selection in one populated fixture with multiple valid
+  projects, distinct secrets and an unknown lookup. Check the complete stored
+  record on the initial upsert. Keep legacy-mode, Queue validation,
+  staged-source and deletion contracts here.
 
 ### AI visitor journeys
 
@@ -1086,6 +1111,8 @@ not write to the active config. Never print the secret.
 - Resolve managed run kinds at boot: new environment list, legacy environment
   boolean, new YAML list, legacy YAML boolean. Validate `managedRunKinds` against
   `schedulableRunKindSchema`; an unknown kind names the key and refuses boot.
+  Keep independent integration kinds in `dashboard.managedIntegrationKinds` on disk
+  for older clients. Combine them with the YAML settings below both environment overrides.
   The legacy boolean maps to answer-visibility only. Inject `managedRunKinds`
   only when non-empty so an unset deployment's client config stays identical.
   Otherwise this is presentation only: managed sweeps hide all dashboard
@@ -1130,7 +1157,7 @@ not write to the active config. Never print the secret.
 - Large Aero competitor results can shorten text with explicit omission counts.
   Preserve the complete structured response in the tool result's `details`.
 
-- **Instantiating `ApiClient` directly** — use `createApiClient()` which handles basePath and config.
+- **Instantiating `ApiClient` directly** — use `createApiClient()` which handles basePath and config (server-built clients excepted; see "ApiClient usage").
 - **Casting API responses** — use typed DTOs from contracts, not `as { ... }`.
 - **Forgetting `--format json` support** — every output command needs it.
 - **Forgetting to register command in `cli-commands.ts`** — the command won't be accessible.
@@ -1186,7 +1213,7 @@ top-level envelope:
 | `cli.init` | `{ providerCount, providers, setup_state?, googleConfigured, agentConfigured, setupState, skillsInstalled, installSource?, installRef? }` | Fires after successful `canonry init`; `setup_state` is the post-init snapshot. `setupState` is retained temporarily for report compatibility. |
 | `cli.upgraded` | `{ fromVersion, toVersion }` | Fires once when the on-disk `lastSeenVersion` differs from the running build. Suppressed on a fresh install (no prior version recorded). |
 | `serve.started` | `{ providerCount, providers, installSource?, installRef? }` | Fires after `canonry serve` opens its listener; this is also when `source` flips to `cli-server`. `installSource` is how this copy was installed (`npm`, `homebrew`, `docker`, `source`); `installRef` is the first campaign tag the install arrived with (`--ref` on `init`/`bootstrap`, or `CANONRY_REF`), kept in config and never overwritten. |
-| `run.completed` | `{ status, providerCount, providers, queryCount, durationMs, trigger?, domainHash?, phases?, location?, providerOutcomes?, providerHttpStatus?, failureStreak?, sampleRate?, errorName?, errorSysCode?, errorSite?, providerCalls?, usage?, providerLatencyMs? }` | `trigger` mirrors `runs.trigger` (`manual` / `scheduled` / `config-apply`). `domainHash` = SHA-256 of the project canonical hostname (no raw domains stored). `phases = { setup_ms, provider_call_ms, total_ms }`. A run where providers failed sets top-level `errorCode` to the most actionable `ProviderErrorCode` (`PROVIDER_AUTH` > `PROVIDER_BILLING` (402 / out of credit / exhausted quota; Gemini's `RESOURCE_EXHAUSTED` limits stay `RATE_LIMITED`) > `RATE_LIMITED` > `PROVIDER_UNAVAILABLE` (5xx / overloaded) > `TIMEOUT` > `NETWORK` > `PARSE_ERROR` > `UNKNOWN`), plus `providerOutcomes` (`{ <provider>: 'ok' \| 'skipped' \| <code> }`) and `providerHttpStatus` (`{ <provider>: <status> }`, only for failures whose message carried one). `skipped` is a provider the run did not call because it keeps failing on its account (`runs.skipped_providers`); the run is partial, and `errorCode` counts it with that account code. An exception that escapes the runner itself sets `errorCode` `INTERNAL` with `errorName` (class name), `errorSysCode` (e.g. `SQLITE_BUSY`) and `errorSite` (`setup` / `provider_call` / `finalize`); `UNKNOWN` therefore means only provider text that matched no pattern. `cancelled` uses `RUN_CANCELLED`, a server restart `SERVER_RESTARTED`. Failed and partial runs carry `failureStreak` (failed/partial runs of the same kind created before this one, in a row, per project; probes excluded, other kinds and pre-provider aborts skipped; capped at 50); from a streak of 5 on, only a stable 1-in-20 sample by run id is sent, stamped `sampleRate: 20` so analysis can weight it back up. `providerCalls` counts saved answers per provider, `usage` is `{ inputTokens?, outputTokens?, costMicros? }` (cost only when every answer was priced), and `providerLatencyMs` the median sync-call latency per provider. Raw error text is never sent. Composed in `src/run-telemetry.ts`. |
+| `run.completed` | `{ status, providerCount, providers, queryCount, durationMs, trigger?, domainHash?, phases?, location?, providerOutcomes?, providerHttpStatus?, failureStreak?, sampleRate?, errorName?, errorSysCode?, errorSite?, providerCalls?, usage?, providerLatencyMs?, providerModels? }` | `trigger` mirrors `runs.trigger` (`manual` / `scheduled` / `config-apply`). `domainHash` = SHA-256 of the project canonical hostname (no raw domains stored). `phases = { setup_ms, provider_call_ms, total_ms }`. A run where providers failed sets top-level `errorCode` to the most actionable `ProviderErrorCode` (`PROVIDER_AUTH` > `PROVIDER_BILLING` (402 / out of credit / exhausted quota; Gemini's `RESOURCE_EXHAUSTED` limits stay `RATE_LIMITED`) > `RATE_LIMITED` > `PROVIDER_UNAVAILABLE` (5xx / overloaded) > `TIMEOUT` > `NETWORK` > `PARSE_ERROR` > `UNKNOWN`), plus `providerOutcomes` (`{ <provider>: 'ok' \| 'skipped' \| <code> }`) and `providerHttpStatus` (`{ <provider>: <status> }`, only for failures whose message carried one). `skipped` is a provider the run did not call because it keeps failing on its account (`runs.skipped_providers`); the run is partial, and `errorCode` counts it with that account code. An exception that escapes the runner itself sets `errorCode` `INTERNAL` with `errorName` (class name), `errorSysCode` (e.g. `SQLITE_BUSY`) and `errorSite` (`setup` / `provider_call` / `finalize`); `UNKNOWN` therefore means only provider text that matched no pattern. `cancelled` uses `RUN_CANCELLED`, a server restart `SERVER_RESTARTED`. Failed and partial runs carry `failureStreak` (failed/partial runs of the same kind created before this one, in a row, per project; probes excluded, other kinds and pre-provider aborts skipped; capped at 50); from a streak of 5 on, only a stable 1-in-20 sample by run id is sent, stamped `sampleRate: 20` so analysis can weight it back up. `providerCalls` counts saved answers per provider, `usage` is `{ inputTokens?, outputTokens?, costMicros? }` (cost only when every answer was priced), `providerLatencyMs` the median sync-call latency per provider, and `providerModels` maps flat `provider/model` keys to answer counts (served model preferred over requested; only ids in the registered providers' public catalog or a dated snapshot / fixed public variant suffix are sent, everything else folds to `custom`; at most 12 keys and a 340-byte serialized budget keep the whole event under the collector's 2048-byte limit). OpenRouter routes keep their live model catalog outside the static registry list, so their sweep models report as `custom`; content/research/discovery model fields use the same catalog check. Raw error text is never sent. Composed in `src/run-telemetry.ts`. |
 | `onboarding.started` | `{ flowVersion, onboardingSessionId, step, resumed }` | Dashboard setup entry/resume. Accepted through the strict `/api/v1/telemetry/onboarding` contract; the browser-generated top-level `eventId` is preserved across one delivery retry. |
 | `onboarding.step_completed` | `{ flowVersion, onboardingSessionId, step, method, countBucket? }` | Durable setup milestone; raw domains, queries, and keys are forbidden by the contract. |
 | `onboarding.blocked` | `{ flowVersion, onboardingSessionId, step, action, reasonCode }` | Stable recovery point and low-cardinality blocker. |
@@ -1207,8 +1234,8 @@ top-level envelope:
 | `mcp.session.started` | `{ surface, agent, mcpClient? }` | Once per MCP connection (keyed by the client's `x-canonry-actor-session` correlation value), on its first tool call, which is the first request that carries the MCP client name. |
 | `telemetry.disabled` | `{ method, surface, agent? }` | The last event an install sends, so the opt-out rate is measurable. `surface` and `agent` say who turned it off: the CLI and its detected agent, or the request's surface and agent as `api.request` classifies them. Whether to send it is decided while telemetry is still on; it is sent only after the opt-out is written, so an opt-out that could not be persisted (read-only config) is never announced. `method` is `cli` (`canonry telemetry disable`) or `api` (`PUT /telemetry`: dashboard checkbox, settings, MCP, or `--target server`). Not sent when telemetry is already effectively off, including env overrides. All preference writes go through `setTelemetryPreference` in `src/telemetry.ts`; the CLI awaits delivery so process exit cannot drop it. |
 | `integration.connection` | `{ integration, provider?, action, status, reasonCode?, errorName?, target?, surface?, agent?, durationBucket?, attempt?, first? }` | One per connect, disconnect, test, reauth or select attempt for any integration (answer-engine providers, Search Console, GA4, Bing, Business Profile, Google Ads, GTM, OpenAI Ads, traffic sources, WordPress, backlinks, webhooks, agent webhooks, CDP). `started` marks a multi-step flow (an OAuth redirect) whose result arrives later. A failed or cancelled attempt always carries a `reasonCode`. `first` marks the install's first success of its kind. |
-| `feature.completed` | `{ feature, operation, status, trigger?, surface?, agent?, reasonCode?, errorName?, durationBucket?, counts?, target?, eventType?, statusClass?, provider?, model?, modelProvider?, sampleRate?, droppedBefore?, domainHash?, first? }` | One per job, sync, delivery, agent turn or other operation, for every feature in `FEATURE_OPERATIONS`. `counts` holds up to 12 integer results from `OUTCOME_COUNT_KEYS` (rows synced, links found, model and tool calls, tokens, cost in micro-USD). Anything but `succeeded` carries a `reasonCode`. High-volume operations (webhook deliveries, traffic push ingest) go through `createOutcomeSampler`, and `droppedBefore` keeps totals reconstructable. |
-| `install.state` | `{ providers, integrations, counts, usage24h, providerCalls24h?, agentProvider?, agentModel?, uptimeBucket?, installSource?, installRef? }` | One per running server per day: which providers and integrations are set up, setup counts, and 24-hour usage totals (sweeps, audits, answer-engine provider calls, tokens and cost, Aero turns and LLM usage, webhook deliveries). It shows headless installs and separates churn from silence. |
+| `feature.completed` | `{ feature, operation, status, trigger?, surface?, agent?, reasonCode?, errorName?, durationBucket?, counts?, target?, eventType?, statusClass?, provider?, model?, modelProvider?, sampleRate?, droppedBefore?, domainHash?, first? }` | One per job, sync, delivery, agent turn or other operation, for every feature in `FEATURE_OPERATIONS`. `counts` holds up to 12 integer results from `OUTCOME_COUNT_KEYS` (rows synced, links found, model and tool calls, tokens, cost in micro-USD). Anything but `succeeded` carries a `reasonCode`. LLM-backed outcomes carry the validated `model` and provider slug when available (`modelProvider` for content and discovery; `provider` for research/sweeps, plus `model`). SEO refreshes report `seo.sync` with targets, failures and cost counts; AI Visibility runs report `providerModels` on `run.completed`. High-volume operations (webhook deliveries, traffic push ingest) go through `createOutcomeSampler`, and `droppedBefore` keeps totals reconstructable. |
+| `install.state` | `{ providers, integrations, counts, usage24h, providerCalls24h?, seoProfiles?, agentProvider?, agentModel?, uptimeBucket?, installSource?, installRef? }` | One per running server per day: which providers and integrations are set up, setup counts, and 24-hour usage totals (sweeps, audits, answer-engine provider calls, tokens and cost, Aero turns and LLM usage, webhook deliveries). `seoProfiles` counts saved third-party SEO profiles. It shows headless installs and separates churn from silence. |
 
 Bing outcomes identify `operationKind` (`data-refresh`, `url-coverage`, `url-inspection`), Aero turns `agent-turn`, and crawl executor outcomes `site-audit`. Their random `operationId` correlates local start/result logs without transmitting stored run, project or conversation IDs. Optional `diagnostics` carries the observed phase, structured HTTP status, known retry count, coarse Retry-After duration and unresolved work (URLs or refresh sections). Missing fields remain unknown. Audit failures additionally report observed page/error counts from received crawl events; these are progress evidence, not a completed scorecard. No raw error text or URLs are sent. Older client outcomes remain readable without these additive fields.
 
@@ -1226,7 +1253,7 @@ No additional endpoint, replay service, browser SDK, or raw URL collection is us
 1. Pick a stable `event` name and add it to the catalog above.
 2. Call `trackEvent(event, properties, options)` from the originating code path. Pass `options.source` if the default global source is wrong; pass `options.errorCode` for failure events.
 3. If the event represents a run/job result, compose the payload through a helper in `src/run-telemetry.ts` (or a sibling) so the shape stays in one place — never inline a new property bag in three call sites.
-4. Add tests that assert the new field/event in `packages/canonry/test/telemetry.test.ts` (or a dedicated file like `run-telemetry.test.ts`).
+4. Extend the matching event scenario in `packages/canonry/test/telemetry.test.ts` or `run-telemetry.test.ts`. Assert new fields on the same captured payload. Trigger another event only for a distinct input, state, permission or transition.
 5. Bump the version in both `package.json` files.
 
 ## See Also

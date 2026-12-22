@@ -1,17 +1,19 @@
+import * as google from '@canonry/canonry-integration-google'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
-import { createClient, gscSitemaps, migrate, projects, runs, sitemapListSyncs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, gscSitemaps, projects, runs, sitemapListSyncs } from '@canonry/canonry-db'
 import type { GscSitemap } from '@canonry/canonry-integration-google'
 
 const listSitemapsMock = vi.fn<(token: string, property: string, index?: string) => Promise<GscSitemap[]>>()
-vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
-  listSitemaps: (token: string, property: string, index?: string) => listSitemapsMock(token, property, index),
-}))
+beforeEach(() => {
+  vi.spyOn(google, 'listSitemaps').mockImplementation(listSitemapsMock)
+  return () => { vi.restoreAllMocks() }
+})
 const { syncGscSitemaps, GSC_SITEMAP_INDEX_MAX_PER_SYNC } = await import('../src/gsc-sync.js')
 
 const S = 'https://example.com'
@@ -36,8 +38,7 @@ const stored = () => db.select().from(gscSitemaps).where(eq(gscSitemaps.projectI
 
 beforeEach(() => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gsc-sitemaps-'))
-  db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmp, 'test.db'))
   db.insert(projects).values({ id: projectId, name: 'sitemaps', displayName: 'Sitemaps', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: '2026-10-01T00:00:00.000Z', updatedAt: '2026-10-01T00:00:00.000Z' }).run()
   listSitemapsMock.mockReset()
 })

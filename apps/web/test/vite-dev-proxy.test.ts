@@ -28,14 +28,13 @@ describe('Vite dev proxy', () => {
     return (server.address() as AddressInfo).port
   }
 
-  test.each(['/api/v1/session', '/health'])('marks %s as forwarded when it reaches canonry serve', async (route) => {
+  test('marks session and health requests as forwarded when they reach canonry serve', async () => {
     const received: http.IncomingHttpHeaders[] = []
     const upstreamPort = await listen(http.createServer((request, response) => {
       received.push(request.headers)
       response.writeHead(200, { 'content-type': 'application/json' }).end('{}')
     }))
     vi.stubEnv('CANONRY_API_URL', `http://127.0.0.1:${upstreamPort}`)
-    vi.resetModules()
     const { default: viteConfig } = await import('../vite.config.js')
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-vite-proxy-'))
@@ -51,12 +50,15 @@ describe('Vite dev proxy', () => {
     await dev.listen()
     const devPort = (dev.httpServer!.address() as AddressInfo).port
 
-    const response = await fetch(`http://127.0.0.1:${devPort}${route}`)
-    expect(response.status).toBe(200)
-    expect(received).toHaveLength(1)
-    expect(received[0]).toMatchObject({
-      host: `127.0.0.1:${upstreamPort}`,
-      'x-forwarded-for': '127.0.0.1',
-    })
+    for (const route of ['/api/v1/session', '/health']) {
+      const response = await fetch(`http://127.0.0.1:${devPort}${route}`)
+      expect(response.status, route).toBe(200)
+      await response.body?.cancel()
+      expect(received, route).toHaveLength(1)
+      expect(received.shift(), route).toMatchObject({
+        host: `127.0.0.1:${upstreamPort}`,
+        'x-forwarded-for': '127.0.0.1',
+      })
+    }
   })
 })

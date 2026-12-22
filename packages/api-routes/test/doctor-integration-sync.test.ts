@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as google from '@canonry/canonry-integration-google'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { createClient, gbpLocations, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, gbpLocations, projects, runs } from '@canonry/canonry-db'
 import { CheckCategories, GBP_NO_SELECTED_LOCATIONS_ERROR, serializeRunError } from '@canonry/canonry-contracts'
 import { INTEGRATION_SYNC_CHECKS } from '../src/doctor/checks/integration-sync.js'
 import type { GoogleMarketingDoctorInput } from '../src/doctor/checks/google-marketing.js'
@@ -14,10 +13,10 @@ import type { GoogleConnectionStore } from '../src/google.js'
 
 // The Search Console auth checks refresh the token live; nothing here may reach Google.
 const refreshAccessTokenMock = vi.fn()
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>('@canonry/canonry-integration-google')
-  return { ...actual, refreshAccessToken: (...args: unknown[]) => refreshAccessTokenMock(...args) }
+beforeAll(() => {
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation((...args) => refreshAccessTokenMock(...args))
 })
+afterAll(() => { vi.restoreAllMocks() })
 
 // A queued sync answers its endpoint before any provider call, so a sync that
 // fails every day leaves only failed run rows behind. These pin when that
@@ -51,7 +50,6 @@ function store(connected: Partial<Record<'gsc' | 'gbp' | 'ga4', StoredConnection
 }
 
 describe('integration sync failure checks', () => {
-  let tmp: string
   let db: ReturnType<typeof createClient>
   let project: ProjectInfo
 
@@ -88,9 +86,7 @@ describe('integration sync failure checks', () => {
   beforeEach(() => {
     refreshAccessTokenMock.mockReset()
     refreshAccessTokenMock.mockRejectedValue(new Error('unexpected token refresh'))
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doctor-integration-sync-'))
-    db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -100,7 +96,7 @@ describe('integration sync failure checks', () => {
     project = { id, name: 'client', canonicalDomain: 'client.example', displayName: 'client' }
     marketing = { googleAds: null, gtm: null }
   })
-  afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
+  afterEach(() => { db.$client.close() })
 
   it('fails after three straight failures, naming the latest error, the streak, and the last success', async () => {
     connectGoogleAds()

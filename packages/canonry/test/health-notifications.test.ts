@@ -1,10 +1,8 @@
 import { test, expect, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, doctorHealthState, notifications, projects } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { doctorHealthState, notifications, projects } from '@canonry/canonry-db'
 import type { HealthWebhookPayload } from '@canonry/canonry-contracts'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 import { Notifier } from '../src/notifier.js'
@@ -22,10 +20,7 @@ import { Notifier } from '../src/notifier.js'
 // failure with extra steps.
 
 function harness() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-health-'))
-  onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
@@ -43,7 +38,7 @@ function harness() {
 const check = (id: string, status: string, code: string, summary = 'x', category?: string) => ({ id, status, code, summary, category })
 const at = (iso: string) => ({ checkedAt: iso })
 
-test('a first pass that is already degraded notifies once', async () => {
+test('a first failure and its recovery deliver one event each', async () => {
   const { notifier, projectId, db } = harness()
   const sent: unknown[] = []
   vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async (...args: unknown[]) => { sent.push(args[1]); return true })
@@ -68,9 +63,17 @@ test('a first pass that is already degraded notifies once', async () => {
 
   const stored = db.select().from(doctorHealthState).where(eq(doctorHealthState.projectId, projectId)).get()!
   expect(stored.status).toBe('fail')
+
+  const recovered = await notifier.onHealthChecked(projectId, {
+    checks: [check('traffic.source.sync-lag', 'ok', 'traffic.sync-lag.current')],
+    ...at('2026-08-01T05:00:00.000Z'),
+  })
+  expect(recovered).toBe('health.recovered')
+  expect(sent).toHaveLength(2)
+  expect(sent[1]).toMatchObject({ event: 'health.recovered', health: { previousStatus: 'fail' } })
 })
 
-test('a repeat of the same problem stays silent so the channel keeps meaning something', async () => {
+test('repeated warnings stay quiet until the cause changes', async () => {
   const { notifier, projectId } = harness()
   const sent: unknown[] = []
   vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async (...args: unknown[]) => { sent.push(args[1]); return true })
@@ -84,45 +87,13 @@ test('a repeat of the same problem stays silent so the channel keeps meaning som
   expect(second).toBeNull()
   expect(third).toBeNull()
   expect(sent).toHaveLength(1)
-})
 
-test('a different cause at the same severity does notify, because it is different news', async () => {
-  const { notifier, projectId } = harness()
-  vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async () => true)
-
-  const first = await notifier.onHealthChecked(projectId, {
-    checks: [check('traffic.source.sync-lag', 'warn', 'traffic.sync-lag.behind')],
-    ...at('2026-07-31T05:00:00.000Z'),
-  })
-  const second = await notifier.onHealthChecked(projectId, {
+  const changed = await notifier.onHealthChecked(projectId, {
     checks: [check('traffic.source.connected', 'warn', 'traffic.source.partially-errored')],
-    ...at('2026-08-01T05:00:00.000Z'),
+    ...at('2026-08-03T05:00:00.000Z'),
   })
-
-  expect(first).toBe('health.degraded')
-  expect(second).toBe('health.degraded')
-})
-
-test('recovery closes the loop', async () => {
-  const { notifier, projectId } = harness()
-  const sent: { event: string; health: { previousStatus: string | null } }[] = []
-  vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async (...args: unknown[]) => {
-    sent.push(args[1] as never)
-    return true
-  })
-
-  await notifier.onHealthChecked(projectId, {
-    checks: [check('traffic.source.sync-lag', 'fail', 'traffic.sync-lag.discarding')],
-    ...at('2026-07-31T05:00:00.000Z'),
-  })
-  const recovered = await notifier.onHealthChecked(projectId, {
-    checks: [check('traffic.source.sync-lag', 'ok', 'traffic.sync-lag.current')],
-    ...at('2026-08-01T05:00:00.000Z'),
-  })
-
-  expect(recovered).toBe('health.recovered')
-  expect(sent.at(-1)!.event).toBe('health.recovered')
-  expect(sent.at(-1)!.health.previousStatus).toBe('fail')
+  expect(changed).toBe('health.degraded')
+  expect(sent).toHaveLength(2)
 })
 
 test('a healthy first pass says nothing, so enabling this does not announce working projects', async () => {
@@ -139,14 +110,16 @@ test('a healthy first pass says nothing, so enabling this does not announce work
   expect(sent).toHaveLength(0)
 })
 
-test('a skipped check does not mask a failing one', async () => {
+test('the worst graded check wins even among skipped checks', async () => {
   const { notifier, projectId, db } = harness()
   vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async () => true)
 
   await notifier.onHealthChecked(projectId, {
     checks: [
       check('traffic.source.sync-lag', 'skipped', 'traffic.sync-lag.no-source'),
+      check('a.warn', 'warn', 'a.warn.code'),
       check('traffic.source.credentials', 'fail', 'traffic.credentials.failed'),
+      check('c.ok', 'ok', 'c.ok.code'),
     ],
     ...at('2026-07-31T05:00:00.000Z'),
   })
@@ -182,24 +155,6 @@ test('a pass where every check skipped is unknown, never healthy', async () => {
   expect(stored.code).toBe('health.no-signal')
   expect(stored.summary).toMatch(/unknown, not confirmed/)
   expect(sent.at(-1)!.health.code).toBe('health.no-signal')
-})
-
-test('worst status wins when several checks are unhappy', async () => {
-  const { notifier, projectId, db } = harness()
-  vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async () => true)
-
-  await notifier.onHealthChecked(projectId, {
-    checks: [
-      check('a.warn', 'warn', 'a.warn.code'),
-      check('b.fail', 'fail', 'b.fail.code'),
-      check('c.ok', 'ok', 'c.ok.code'),
-    ],
-    ...at('2026-07-31T05:00:00.000Z'),
-  })
-
-  const stored = db.select().from(doctorHealthState).where(eq(doctorHealthState.projectId, projectId)).get()!
-  expect(stored.status).toBe('fail')
-  expect(stored.code).toBe('b.fail.code')
 })
 
 test('the headline leads with the broken instrument, not the alphabetically first check', async () => {
@@ -288,22 +243,13 @@ test('a breach opening under an existing one still notifies', async () => {
   expect(sent.at(-1)!.health.code).toBe('a.first.code')
   expect(sent.at(-1)!.health.added).toEqual(['b.second.code'])
   expect(sent.at(-1)!.health.cleared).toEqual([])
-})
 
-test('an unchanged breach set stays silent', async () => {
-  // Re-firing on the SET must not decay into re-firing on every pass. An
-  // operator who gets the same warning every six hours stops reading the
-  // channel, which recreates the original failure with extra steps.
-  const { notifier, projectId } = harness()
-  const sent: unknown[] = []
-  vi.spyOn(notifier as never, 'sendWebhook').mockImplementation(async (...a: unknown[]) => { sent.push(a[1]); return true })
-
-  const twoBreaches = [check('a.first', 'warn', 'a.first.code'), check('b.second', 'warn', 'b.second.code')]
-  await notifier.onHealthChecked(projectId, { checks: twoBreaches, ...at('2026-07-31T05:00:00.000Z') })
-  const event = await notifier.onHealthChecked(projectId, { checks: twoBreaches, ...at('2026-07-31T11:00:00.000Z') })
-
-  expect(event).toBeNull()
-  expect(sent).toHaveLength(1)
+  const repeated = await notifier.onHealthChecked(projectId, {
+    checks: [check('b.second', 'warn', 'b.second.code'), check('a.first', 'warn', 'a.first.code')],
+    ...at('2026-07-31T17:00:00.000Z'),
+  })
+  expect(repeated).toBeNull()
+  expect(sent).toHaveLength(2)
 })
 
 test('a row written before the signature column does not page on the first pass', async () => {

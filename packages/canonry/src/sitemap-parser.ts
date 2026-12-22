@@ -98,13 +98,22 @@ async function readSitemapBody(res: Response): Promise<string> {
   return decompressed.toString('utf8')
 }
 
-export async function fetchAndParseSitemap(sitemapUrl: string, connectedSite?: string): Promise<string[]> {
+export interface FetchSitemapOptions {
+  /**
+   * Runs before each sitemap file is fetched, a child of an index included. A
+   * job passes its run check: a throw ends the walk with that error, where a
+   * failing child would only be skipped.
+   */
+  beforeRequest?: () => void
+}
+
+export async function fetchAndParseSitemap(sitemapUrl: string, connectedSite?: string, options: FetchSitemapOptions = {}): Promise<string[]> {
   const site = connectedSite && URL.parse(connectedSite)
   const localOrigin = site && site.hostname && isLoopbackBindHost(site.hostname) && URL.parse(sitemapUrl)?.origin === site.origin
     ? site.origin : undefined
   const urls = new Set<string>()
   const visited = new Set<string>()
-  await parseSitemapRecursive(sitemapUrl, urls, visited, 0, localOrigin)
+  await parseSitemapRecursive(sitemapUrl, urls, visited, 0, localOrigin, options.beforeRequest)
   return [...urls]
 }
 
@@ -114,12 +123,16 @@ async function parseSitemapRecursive(
   visited: Set<string>,
   depth: number,
   localOrigin: string | undefined,
+  beforeRequest: (() => void) | undefined,
 ): Promise<void> {
   const isChild = depth > 0
   if (depth > 3) return // Prevent infinite recursion
   if (visited.has(url)) return // Skip sitemaps we've already fetched in this run
   if (visited.size >= MAX_SITEMAPS) return // Bound total fetched sitemaps per index
   visited.add(url)
+  // Outside the try below, so a refusal stops the walk rather than being
+  // skipped like a failing child.
+  beforeRequest?.()
 
   let res: Response
   try {
@@ -169,7 +182,7 @@ async function parseSitemapRecursive(
       LOC_REGEX.lastIndex = 0
       const inner = locMatch?.[1]?.trim()
       if (inner) {
-        await parseSitemapRecursive(inner, urls, visited, depth + 1, localOrigin)
+        await parseSitemapRecursive(inner, urls, visited, depth + 1, localOrigin, beforeRequest)
       }
     }
     return

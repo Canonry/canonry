@@ -1,10 +1,14 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import * as contracts from '@canonry/canonry-contracts'
+import * as database from '@canonry/canonry-db'
+import * as routes from '@canonry/canonry-api-routes'
 import { count, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { determineAnswerMentioned, effectiveBrandNames, effectiveDomains, RetrievalContracts } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { backfillProjectAnswerMentions } from '@canonry/canonry-api-routes'
 import { backfillAnswerMentionsCommand, backfillAnswerVisibilityCommand } from '../src/commands/backfill.js'
 import { storeAdvancedRun } from './helpers/advanced-plan.js'
@@ -15,61 +19,46 @@ import { claimSentimentAssessment } from './helpers/sentiment-assessment.js'
 // scores a page: after the page was read, before it is written. Scoring the
 // answer is that moment, and where the server reads what the backfill has
 // committed so far.
-const midPage = vi.hoisted(() => ({
+const midPage = {
   answerText: null as string | null,
   serverWrite: null as (() => void) | null,
   onScore: null as ((answerText: string, brandNames: readonly string[]) => void) | null,
-}))
-vi.mock('@canonry/canonry-contracts', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
-  return {
-    ...actual,
-    determineAnswerMentioned: (...args: Parameters<typeof actual.determineAnswerMentioned>) => {
-      midPage.onScore?.(args[0] ?? '', args[1])
-      const serverWrite = midPage.serverWrite
-      if (serverWrite && args[0] === midPage.answerText) {
-        midPage.serverWrite = null
-        serverWrite()
-      }
-      return actual.determineAnswerMentioned(...args)
-    },
-  }
-})
+}
 
-// SQLite waits out another connection's write lock for `busy_timeout`
-// (5 s) before it gives up. A test sets how long connections opened from
-// then on wait, so a lock the server keeps fails the backfill's write at once.
-const lockWait = vi.hoisted(() => ({ busyTimeoutMs: null as number | null }))
-vi.mock('@canonry/canonry-db', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-db')>()
-  return {
-    ...actual,
-    createClient: (...args: Parameters<typeof actual.createClient>) => {
-      const client = actual.createClient(...args)
-      if (lockWait.busyTimeoutMs !== null) client.$client.pragma(`busy_timeout = ${lockWait.busyTimeoutMs}`)
-      return client
-    },
-  }
-})
+// Only change the wait on connections that the backfill opens. The server
+// keeps its own connection so it can still win a real SQLite write race.
+const lockWait = { busyTimeoutMs: null as number | null, opened: [] as DatabaseClient[] }
+const writeFault = { codes: [] as string[], afterCommit: null as (() => void) | null }
 
-// A test makes the backfill's next chunk writes fail with these SQLite codes,
-// before the real write runs.
-const writeFault = vi.hoisted(() => ({ codes: [] as string[], afterCommit: null as (() => void) | null }))
-vi.mock('@canonry/canonry-api-routes', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
-  return {
-    ...actual,
-    writeRescoredSnapshots: (...args: Parameters<typeof actual.writeRescoredSnapshots>) => {
-      const code = writeFault.codes.shift()
-      if (code !== undefined) throw Object.assign(new Error('database is locked'), { code })
-      const result = actual.writeRescoredSnapshots(...args)
-      const afterCommit = writeFault.afterCommit
-      writeFault.afterCommit = null
-      afterCommit?.()
-      return result
-    },
-  }
-})
+function observeBackfill() {
+  const score = contracts.determineAnswerMentioned
+  const open = database.createClient
+  const write = routes.writeRescoredSnapshots
+  vi.spyOn(contracts, 'determineAnswerMentioned').mockImplementation((...args) => {
+    midPage.onScore?.(args[0] ?? '', args[1])
+    const serverWrite = midPage.serverWrite
+    if (serverWrite && args[0] === midPage.answerText) {
+      midPage.serverWrite = null
+      serverWrite()
+    }
+    return score(...args)
+  })
+  vi.spyOn(database, 'createClient').mockImplementation((...args) => {
+    const client = open(...args)
+    lockWait.opened.push(client)
+    if (lockWait.busyTimeoutMs !== null) client.$client.pragma(`busy_timeout = ${lockWait.busyTimeoutMs}`)
+    return client
+  })
+  vi.spyOn(routes, 'writeRescoredSnapshots').mockImplementation((...args) => {
+    const code = writeFault.codes.shift()
+    if (code !== undefined) throw Object.assign(new Error('database is locked'), { code })
+    const result = write(...args)
+    const afterCommit = writeFault.afterCommit
+    writeFault.afterCommit = null
+    afterCommit?.()
+    return result
+  })
+}
 
 const NOW = '2026-12-01T00:00:00.000Z'
 // Both name the brand, "Canonry"; the first means the word it shares.
@@ -94,8 +83,8 @@ beforeEach(() => {
   const configDir = path.join(tmpDir, 'config')
   fs.mkdirSync(configDir)
   const dbPath = path.join(tmpDir, 'canonry.db')
-  db = createClient(dbPath)
-  migrate(db)
+  db = createTestDatabase(dbPath)
+  observeBackfill()
   originalConfigDir = process.env.CANONRY_CONFIG_DIR
   process.env.CANONRY_CONFIG_DIR = configDir
   fs.writeFileSync(path.join(configDir, 'config.yaml'), JSON.stringify({ apiUrl: 'http://localhost:4100', database: dbPath, apiKey: 'cnry_test_key', providers: {} }), 'utf-8')
@@ -104,6 +93,7 @@ beforeEach(() => {
 
 afterEach(() => {
   lockWait.busyTimeoutMs = null
+  for (const client of lockWait.opened.splice(0)) if (client.$client.open) client.$client.close()
   writeFault.codes = []
   writeFault.afterCommit = null
   midPage.answerText = null

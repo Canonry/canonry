@@ -1,16 +1,25 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { and, eq, inArray } from 'drizzle-orm'
+import { RunStatuses, serializeRunError } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gscCoverageSnapshots, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from '../src/config.js'
+import { addLogListener, type LogEntry } from '../src/logger.js'
 
 const trackEvent = vi.hoisted(() => vi.fn())
 const fetchSearchAnalyticsMock = vi.hoisted(() => vi.fn())
 const inspectUrlMock = vi.hoisted(() => vi.fn())
 const refreshAccessTokenMock = vi.hoisted(() => vi.fn())
 const fetchAndParseSitemapMock = vi.hoisted(() => vi.fn())
+const listSitemapsMock = vi.hoisted(() => vi.fn())
+/** Every wait a sweep asks for (each rate slot, each retry backoff), and a worker count a test can pin. */
+const paced = vi.hoisted(() => ({ waits: [] as number[], concurrency: undefined as number | undefined }))
 
 vi.mock('../src/telemetry.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../src/telemetry.js')>()),
@@ -20,7 +29,7 @@ vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
   fetchSearchAnalytics: fetchSearchAnalyticsMock,
   // The sync also stores the sitemap list; these tests are about its outcome.
-  listSitemaps: async () => [],
+  listSitemaps: listSitemapsMock,
   inspectUrl: inspectUrlMock,
   refreshAccessToken: refreshAccessTokenMock,
 }))
@@ -31,13 +40,21 @@ vi.mock('../src/gsc-inspect-paced.js', async (importOriginal) => {
   return {
     ...actual,
     INSPECT_SWEEP_MAX_URLS: 5,
-    inspectUrlsPaced: ((urls, callbacks, deps) =>
-      actual.inspectUrlsPaced(urls, callbacks, { ...deps, sleep: async () => {}, jitter: () => 0 })) as typeof actual.inspectUrlsPaced,
+    inspectUrlsPaced: ((urls, callbacks, deps) => actual.inspectUrlsPaced(urls, callbacks, {
+      ...deps,
+      sleep: async (ms: number) => {
+        paced.waits.push(ms)
+      },
+      jitter: () => 0,
+      concurrency: paced.concurrency ?? deps.concurrency,
+    })) as typeof actual.inspectUrlsPaced,
   }
 })
 
 const { executeGscSync } = await import('../src/gsc-sync.js')
 const { executeInspectSitemap } = await import('../src/gsc-inspect-sitemap.js')
+const { SyncRunStopped } = await import('../src/sync-claim.js')
+const { INSPECT_BASE_DELAY_MS } = await import('../src/gsc-inspect-paced.js')
 
 const DOMAIN = 'harborline.example.com'
 const PROPERTY = 'sc-domain:harborline.example.com'
@@ -46,8 +63,8 @@ const NOW = '2026-10-09T12:00:00.000Z'
 function setup(options: { trigger?: 'manual' | 'scheduled'; kind?: 'gsc-sync' | 'inspect-sitemap' } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gsc-outcome-test-'))
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
   db.insert(projects).values({
     id: 'proj_gsc', name: 'harborline', displayName: 'Harborline', canonicalDomain: DOMAIN,
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
@@ -95,6 +112,10 @@ beforeEach(() => {
   inspectUrlMock.mockReset()
   refreshAccessTokenMock.mockReset()
   fetchAndParseSitemapMock.mockReset()
+  listSitemapsMock.mockReset()
+  listSitemapsMock.mockResolvedValue([])
+  paced.waits.length = 0
+  paced.concurrency = undefined
 })
 
 it.each([
@@ -125,7 +146,82 @@ it.each([
   expect(refreshAccessTokenMock).toHaveBeenCalledOnce()
 })
 
+it.each([
+  ['gsc-sync', executeGscSync],
+  ['inspect-sitemap', executeInspectSitemap],
+] as const)('%s passes its run check to the token refresh, which refuses once the run is cancelled', async (kind, execute) => {
+  const db = setup({ kind })
+  const saveConfigPatch = vi.fn()
+  let refusal: unknown
+  refreshAccessTokenMock.mockImplementationOnce(async (_clientId: string, _secret: string, _refreshToken: string, options?: { beforeRequest?: () => void }) => {
+    // The client runs this check before each attempt, a retry included
+    // (oauth.test.ts). Here the mock calls it as the client would: once while
+    // the run is running, which passes, and again after the cancel, which
+    // refuses.
+    options?.beforeRequest?.()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+    try {
+      options?.beforeRequest?.()
+    } catch (err) {
+      refusal = err
+      throw err
+    }
+    return { access_token: 'fresh', expires_in: 3600 }
+  })
+  fetchSearchAnalyticsMock.mockResolvedValue([])
+  fetchAndParseSitemapMock.mockResolvedValue(['https://harborline.example.com/'])
+
+  await expect(execute(db, 'run_1', 'proj_gsc', { config: config({ tokenExpiresAt: '2020-01-01T00:00:00Z' }), saveConfigPatch })).resolves.toBe(false)
+  expect(refusal).toBeInstanceOf(SyncRunStopped)
+  // The cancelled run saves no token and asks Google for nothing else.
+  expect(saveConfigPatch).not.toHaveBeenCalled()
+  expect(fetchSearchAnalyticsMock).not.toHaveBeenCalled()
+  expect(fetchAndParseSitemapMock).not.toHaveBeenCalled()
+  expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW })
+  expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' }])
+})
+
 describe('search_console sync outcome', () => {
+  it('keeps the replacement Search Console data when a cancelled request returns late', async () => {
+    const db = setup({ trigger: 'scheduled' })
+    const settings = config()
+    const pending = Promise.withResolvers<ReturnType<typeof searchRow>[]>()
+    const requested = Promise.withResolvers<string>()
+    fetchSearchAnalyticsMock.mockImplementationOnce((_token: string, _property: string, opts: { endDate: string }) => {
+      requested.resolve(opts.endDate)
+      return pending.promise
+    })
+    const work = executeGscSync(db, 'run_1', 'proj_gsc', { config: settings })
+    const date = await Promise.race([requested.promise, work.then(() => { throw new Error('The expected Search Console request did not start') })])
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, 'run_1')).run()
+    db.insert(runs).values({
+      id: 'run_2', projectId: 'proj_gsc', kind: 'gsc-sync', status: 'queued', trigger: 'manual', createdAt: finishedAt,
+    }).run()
+    const old = searchRow('https://harborline.example.com/decks')
+    const replacement = searchRow('https://harborline.example.com/patios')
+    old.keys[4] = date
+    replacement.keys[4] = date
+    fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
+      opts.dimensions ? [] : [replacement])
+    await expect(executeGscSync(db, 'run_2', 'proj_gsc', { config: settings })).resolves.toBe(true)
+    const calls = fetchSearchAnalyticsMock.mock.calls.length
+
+    pending.resolve([old])
+    await expect(work).resolves.toBe(false)
+    expect(fetchSearchAnalyticsMock).toHaveBeenCalledTimes(calls)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, finishedAt, syncSummary: null,
+    })
+    expect(db.select().from(gscSearchData).all()).toMatchObject([{ page: replacement.keys[1], date, syncRunId: 'run_2' }])
+    expect(db.select().from(gscCoverageSnapshots).all()).toMatchObject([{ syncRunId: 'run_2' }])
+    // Each sync reports one outcome: the replacement's success, then the cancelled one.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }),
+    ])
+  })
+
   it('reports rows and distinct pages after the sync is saved', async () => {
     const db = setup()
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
@@ -139,6 +235,85 @@ describe('search_console sync outcome', () => {
         durationBucket: 'under_1s', counts: { rows: 3, urls: 2 },
       },
       undefined,
+    ])
+  })
+
+  it('reports nothing for a sync cancelled before it started, and one outcome for the next sync', async () => {
+    const db = setup()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+    fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
+      opts.dimensions ? [] : [searchRow('https://harborline.example.com/')])
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(fetchSearchAnalyticsMock).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, startedAt: null, finishedAt: NOW })
+    expect(trackEvent.mock.calls.filter((call) => call[0] === 'feature.completed')).toEqual([])
+
+    // The same sync, queued and not cancelled, reports its one outcome.
+    db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'gsc-sync', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+    await expect(executeGscSync(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
+    expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'succeeded' }), undefined])
+  })
+
+  it('reports a sync whose request fails after a cancel as cancelled, not failed', async () => {
+    const db = setup()
+    fetchSearchAnalyticsMock.mockImplementation(async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+      throw new GoogleApiError('GSC API error (403): no access', 403)
+    })
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
+    expect(featureCompleted()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' },
+    ])
+  })
+
+  // The sitemap list's write rechecks the run (answers), and a failed list is
+  // logged and skipped, so the completed write is what finds the cancel (fails).
+  it.each(['answers', 'fails'] as const)('reports a sync cancelled while Google lists its sitemaps as cancelled, once, when the list %s', async (answer) => {
+    const db = setup()
+    fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[] }) =>
+      opts.dimensions ? [] : [searchRow('https://harborline.example.com/')])
+    listSitemapsMock.mockImplementationOnce(async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+      if (answer === 'fails') throw new GoogleApiError('GSC API error (500): backend error', 500)
+      return [{ path: 'https://harborline.example.com/sitemap.xml' }]
+    })
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(listSitemapsMock).toHaveBeenCalledOnce()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: null })
+    expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
+    expect(featureCompleted()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' },
+    ])
+  })
+
+  it.each([0, 1, 2])('stops paging Search Console once its run is cancelled during request %i of 3', async (cancelAt) => {
+    const db = setup()
+    let call = 0
+    // What the check before the cancelled request's next page did. The sync
+    // catches whatever the request throws, so this is asserted after the run.
+    let nextPage: unknown = 'never checked'
+    fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[]; beforeRequest?: () => void }) => {
+      if (!opts.beforeRequest) throw new Error('Each Search Console request must check its run before every page')
+      opts.beforeRequest()
+      if (call++ === cancelAt) {
+        db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: NOW }).where(eq(runs.id, 'run_1')).run()
+        try {
+          opts.beforeRequest()
+          nextPage = 'requested'
+        } catch (err) {
+          nextPage = err
+          throw err
+        }
+      }
+      return opts.dimensions ? [] : [searchRow('https://harborline.example.com/')]
+    })
+    await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(nextPage).toBeInstanceOf(SyncRunStopped)
+    expect(fetchSearchAnalyticsMock).toHaveBeenCalledTimes(cancelAt + 1)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW })
+    expect(featureCompleted()).toEqual([
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' },
     ])
   })
 
@@ -273,5 +448,242 @@ describe('search_console inspect outcome', () => {
       },
       { errorCode: 'NO_DATA' },
     ])
+  })
+
+  const CANCEL_ERROR = serializeRunError({ message: 'Cancelled by user' })
+  /** What POST /runs/:id/cancel writes: a conditional move from queued or running to cancelled. */
+  const cancelRun = (db: ReturnType<typeof setup>, runId: string) => db.update(runs)
+    .set({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    .where(and(eq(runs.id, runId), inArray(runs.status, [RunStatuses.queued, RunStatuses.running])))
+    .run().changes
+  /** Let every pending continuation run. */
+  const settle = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve))
+  }
+  const outcomes = () => trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)
+  const cancelledOutcome = [expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }), { errorCode: 'CANCELLED_BY_USER' }]
+  const expiredToken = '2020-01-01T00:00:00.000Z'
+
+  it('reports nothing for an inspection cancelled while queued, and one outcome for the next inspection', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    // An expired token makes its refresh the inspection's first Google request.
+    const settings = config({ tokenExpiresAt: expiredToken })
+    const saveConfigPatch = vi.fn()
+    refreshAccessTokenMock.mockResolvedValue({ access_token: 'fresh', expires_in: 3600 })
+    fetchAndParseSitemapMock.mockResolvedValue(urls(2))
+    inspectUrlMock.mockResolvedValue(indexed)
+    expect(cancelRun(db, 'run_1')).toBe(1)
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: settings, saveConfigPatch })).resolves.toBe(false)
+    expect(refreshAccessTokenMock).not.toHaveBeenCalled()
+    expect(fetchAndParseSitemapMock).not.toHaveBeenCalled()
+    expect(inspectUrlMock).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({
+      status: RunStatuses.cancelled, startedAt: null, finishedAt: NOW, error: CANCEL_ERROR,
+    })
+    expect(outcomes()).toEqual([])
+
+    // The next inspection, queued and not cancelled, runs and reports its one outcome.
+    db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'inspect-sitemap', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+    await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: settings, saveConfigPatch })).resolves.toBe(true)
+    expect(inspectUrlMock.mock.calls.map(([token, url]) => [token, url])).toEqual(urls(2).map((url) => ['fresh', url]))
+    expect(db.select().from(runs).where(eq(runs.id, 'run_2')).get()).toMatchObject({ status: RunStatuses.completed, error: null })
+    expect(db.select().from(gscCoverageSnapshots).all()).toMatchObject([{ syncRunId: 'run_2' }])
+    expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'succeeded', counts: { urls: 2, failures: 0, skipped: 0 } }), undefined])
+  })
+
+  it.each(['answers', 'fails'] as const)('stops an inspection cancelled while Google refreshes its token, when the refresh %s', async (answer) => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    const saveConfigPatch = vi.fn()
+    let cancelled = 0
+    refreshAccessTokenMock.mockImplementationOnce(async () => {
+      cancelled = cancelRun(db, 'run_1')
+      if (answer === 'fails') throw new GoogleAuthError('Token refresh failed (400): invalid_grant')
+      return { access_token: 'fresh', expires_in: 3600 }
+    })
+    fetchAndParseSitemapMock.mockResolvedValue(urls(2))
+    inspectUrlMock.mockResolvedValue(indexed)
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config({ tokenExpiresAt: expiredToken }), saveConfigPatch })).resolves.toBe(false)
+    expect(cancelled).toBe(1)
+    // The cancelled run saves no refreshed token, reads no sitemap and inspects nothing.
+    expect(saveConfigPatch).not.toHaveBeenCalled()
+    expect(fetchAndParseSitemapMock).not.toHaveBeenCalled()
+    expect(inspectUrlMock).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    expect(featureCompleted()).toEqual(cancelledOutcome)
+  })
+
+  it('stops an inspection cancelled while its sitemap downloads, before any worker waits for a rate slot', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    let cancelled = 0
+    fetchAndParseSitemapMock.mockImplementationOnce(async () => {
+      cancelled = cancelRun(db, 'run_1')
+      return urls(5)
+    })
+    fetchAndParseSitemapMock.mockResolvedValue(urls(5))
+    inspectUrlMock.mockResolvedValue(indexed)
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await settle()
+    expect(cancelled).toBe(1)
+    // Every sweep of the property queues behind one rate gate, so a stopped sweep takes no slot on it.
+    expect(paced.waits).toEqual([])
+    expect(inspectUrlMock).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    expect(featureCompleted()).toEqual(cancelledOutcome)
+
+    // The next sweep of the property waits for its own five requests and nothing else.
+    trackEvent.mockReset()
+    db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'inspect-sitemap', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+    await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
+    expect(paced.waits).toEqual(Array.from({ length: 5 }, () => INSPECT_BASE_DELAY_MS))
+    expect(featureCompleted()).toEqual([expect.objectContaining({ status: 'succeeded', counts: { urls: 5, failures: 0, skipped: 0 } }), undefined])
+  })
+
+  it('stops reading a sitemap index once the inspection is cancelled, and fetches none of its children', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    const requested: string[] = []
+    let cancelled = 0
+    const server = http.createServer((req, res) => {
+      requested.push(req.url ?? '')
+      const { port } = server.address() as AddressInfo
+      res.writeHead(200, { 'Content-Type': 'application/xml' })
+      if (req.url === '/sitemap_index.xml') {
+        // The cancel lands while the index downloads.
+        cancelled = cancelRun(db, 'run_1')
+        res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex>\n${['a', 'b', 'c'].map((name) => `  <sitemap><loc>http://127.0.0.1:${port}/${name}.xml</loc></sitemap>`).join('\n')}\n</sitemapindex>`)
+        return
+      }
+      res.end(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset><url><loc>http://127.0.0.1:${port}${req.url}-page</loc></url></urlset>`)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    onTestFinished(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    // The real parser, against a URL-prefix property it may read from this machine.
+    const { fetchAndParseSitemap } = await vi.importActual<typeof import('../src/sitemap-parser.js')>('../src/sitemap-parser.js')
+    fetchAndParseSitemapMock.mockImplementationOnce(fetchAndParseSitemap)
+    inspectUrlMock.mockResolvedValue(indexed)
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', {
+      config: config({ propertyId: `${origin}/` }),
+      sitemapUrl: `${origin}/sitemap_index.xml`,
+    })).resolves.toBe(false)
+    expect(cancelled).toBe(1)
+    // The index names three child sitemaps, and none is fetched after the cancel.
+    expect(requested).toEqual(['/sitemap_index.xml'])
+    expect(paced.waits).toEqual([])
+    expect(inspectUrlMock).not.toHaveBeenCalled()
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    expect(featureCompleted()).toEqual(cancelledOutcome)
+  })
+
+  it('stops an inspection cancelled mid-sweep at its next request, and saves nothing from the response in flight', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    fetchAndParseSitemapMock.mockResolvedValue(urls(3))
+    const inFlight = Promise.withResolvers<typeof indexed>()
+    let cancelled = 0
+    inspectUrlMock.mockImplementationOnce(() => {
+      cancelled = cancelRun(db, 'run_1')
+      return inFlight.promise
+    })
+    inspectUrlMock.mockResolvedValue(indexed)
+    const logs: LogEntry[] = []
+    const removeListener = addLogListener((entry) => {
+      if (entry.module === 'InspectSitemap') logs.push(entry)
+    })
+    onTestFinished(() => {
+      removeListener()
+    })
+
+    const work = executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
+    // The other workers stop at their next request. The sweep waits for the one in flight.
+    await expect(Promise.race([work, settle().then(() => 'still running')])).resolves.toBe('still running')
+    expect(cancelled).toBe(1)
+    expect(inspectUrlMock).toHaveBeenCalledOnce()
+
+    // The next inspection runs while the cancelled one's response is still out.
+    db.insert(runs).values({ id: 'run_2', projectId: 'proj_gsc', kind: 'inspect-sitemap', status: 'queued', trigger: 'manual', createdAt: NOW }).run()
+    await expect(executeInspectSitemap(db, 'run_2', 'proj_gsc', { config: config() })).resolves.toBe(true)
+    // The response lands late. The cancelled sweep then stops, and saves nothing of it.
+    inFlight.resolve(indexed)
+    await expect(work).resolves.toBe(false)
+    expect(db.select({ url: gscUrlInspections.url, syncRunId: gscUrlInspections.syncRunId }).from(gscUrlInspections).all()
+      .sort((a, b) => a.url.localeCompare(b.url))).toEqual(urls(3).map((url) => ({ url, syncRunId: 'run_2' })))
+    expect(db.select().from(gscCoverageSnapshots).all()).toMatchObject([{ syncRunId: 'run_2' }])
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    // The stop is neither retried nor logged as a failed page.
+    expect(logs.map((entry) => entry.action).filter((action) => action === 'inspect.retry' || action === 'inspect.url-failed')).toEqual([])
+    // Each inspection reports one outcome: the next one's success, then the
+    // cancelled one's, once its response is in.
+    expect(outcomes()).toEqual([expect.objectContaining({ status: 'succeeded' }), cancelledOutcome[0]])
+  })
+
+  // A retryable failure must not be retried either: its backoff and its retry's
+  // slot would hold the rate gate that every sweep of the property shares.
+  it.each([
+    [400, 'invalid url'],
+    [429, 'quota exceeded'],
+    [503, 'backend error'],
+  ] as const)('stops the worker whose request fails with a %i after a cancel, retries nothing, and reports the run as cancelled', async (status, detail) => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    // One worker, so the page after the failed one is that worker's next request.
+    paced.concurrency = 1
+    const pages = urls(3)
+    fetchAndParseSitemapMock.mockResolvedValue(pages)
+    let cancelled = 0
+    inspectUrlMock.mockImplementation(async (_token: string, url: string) => {
+      if (url !== pages[1]) return indexed
+      cancelled = cancelRun(db, 'run_1')
+      throw new GoogleApiError(`GSC API error (${status}): ${detail}`, status)
+    })
+    const failedPages: unknown[] = []
+    const removeListener = addLogListener((entry) => {
+      if (entry.module === 'InspectSitemap' && entry.action === 'inspect.url-failed') failedPages.push(entry.url)
+    })
+    onTestFinished(() => {
+      removeListener()
+    })
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    await settle()
+    expect(cancelled).toBe(1)
+    // The worker stops at the failure: no backoff, no slot and no request for the
+    // last page, and the cancelled run logs no failed page.
+    expect(inspectUrlMock.mock.calls.map(([, url]) => url)).toEqual(pages.slice(0, 2))
+    expect(paced.waits).toEqual([INSPECT_BASE_DELAY_MS, INSPECT_BASE_DELAY_MS])
+    expect(failedPages).toEqual([])
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    // The page inspected before the cancel stays saved; the run's coverage snapshot is never written.
+    expect(db.select({ url: gscUrlInspections.url }).from(gscUrlInspections).all().map((row) => row.url)).toEqual(pages.slice(0, 1))
+    expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
+    expect(featureCompleted()).toEqual(cancelledOutcome)
+  })
+
+  it('reports an inspection cancelled after its last page is saved as cancelled, and writes no coverage', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    const pages = urls(3)
+    fetchAndParseSitemapMock.mockResolvedValue(pages)
+    inspectUrlMock.mockResolvedValue(indexed)
+    // The cancel lands once the last page is saved, before the run records its result.
+    let saved = 0
+    let cancelled = 0
+    const removeListener = addLogListener((entry) => {
+      if (entry.module === 'InspectSitemap' && entry.action === 'inspect.url-done' && ++saved === pages.length) cancelled = cancelRun(db, 'run_1')
+    })
+    onTestFinished(() => {
+      removeListener()
+    })
+
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(cancelled).toBe(1)
+    expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW, error: CANCEL_ERROR })
+    // Every page was saved before the cancel and stays saved; the run's coverage snapshot is never written.
+    expect(db.select({ url: gscUrlInspections.url }).from(gscUrlInspections).all().map((row) => row.url).sort()).toEqual(pages)
+    expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
+    expect(featureCompleted()).toEqual(cancelledOutcome)
   })
 })

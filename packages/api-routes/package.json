@@ -58,10 +58,12 @@
     "micromark": "4.0.3",
     "micromark-extension-gfm": "3.0.0",
     "node-cron": "^4.6.0",
+    "tsx": "^4.23.15",
     "undici": "^8.12.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@canonry/canonry-provider-answer-services": "workspace:*"
+    "@canonry/canonry-provider-answer-services": "workspace:*",
+    "fast-check": "4.3.0"
   }
 }

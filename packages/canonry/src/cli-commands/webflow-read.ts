@@ -1,4 +1,5 @@
 import {
+  parseDecimalInteger,
   webflowAssetsQuerySchema,
   webflowSchemaCheckQuerySchema,
   webflowCollectionsQuerySchema,
@@ -15,7 +16,7 @@ import { parseCliInput, usageError } from '../cli-error.js'
 import { printWebflowResponse } from '../commands/webflow.js'
 
 const schemaUsage = 'canonry webflow schema-check <project> <item-id> [--host <host>] [--locale <id>]'
-const pagingOptions = { cursor: stringOption(), limit: stringOption() }
+export const pagingOptions = { cursor: stringOption(), limit: stringOption() }
 const localeOptions = { locale: stringOption() }
 const locationOptions = { ...localeOptions, host: stringOption() }
 const lookupOptions = { id: stringOption(), url: stringOption() }
@@ -30,9 +31,9 @@ const sourceHelp = '[--source staged|live|both]'
 const collectionHelp = '[--collection <id|slug>]'
 const itemsHelp = `${collectionHelp} [--state draft|published|changed|archived] [--reference <ref>] ${sourceHelp}`
 
-function paging(values: CliValues) {
+export function paging(values: CliValues) {
   const limit = getString(values, 'limit')
-  return { cursor: getString(values, 'cursor'), limit: limit === undefined ? undefined : Number(limit) }
+  return { cursor: getString(values, 'cursor'), limit: limit === undefined ? undefined : parseDecimalInteger(limit) }
 }
 
 function location(values: CliValues) {

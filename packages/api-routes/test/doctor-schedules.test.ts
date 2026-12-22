@@ -1,9 +1,7 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
-import { createClient, migrate, projects, schedules, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, schedules, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 const STORED_AT = '2026-03-01T00:00:00.000Z'
@@ -11,14 +9,11 @@ const matchStep = 'Change a field so some time matches: the scheduler runs a cro
 const formatStep = 'Separate its five fields with single spaces, and write each as `*`, a number, a range (`1-5`) or a list (`1,15`), with a step only after `*` or a range (`*/15`), on dates that exist.'
 const timezoneStep = 'Use an IANA timezone name, such as `UTC` or `America/New_York`.'
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 
 beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-doctor-schedules-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
   for (const name of ['example', 'quiet']) {
     db.insert(projects).values({
       id: name, name, displayName: name, canonicalDomain: `${name}.test`,
@@ -33,7 +28,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await app.close()
   db.$client.close()
-  fs.rmSync(directory, { recursive: true, force: true })
 })
 
 /** A schedule row as an older version saved it, before the writers refused crons the scheduler cannot run. */
@@ -114,6 +108,7 @@ it('skips a project with no enabled cron schedule to grade', async () => {
   stored('quiet', 'seo-sync', '5/15 * * * *', 'UTC')
   expect(await grade('quiet')).toMatchObject({ status: 'skipped', code: 'schedules.cron.none' })
   // Control: the same project with one enabled cron is graded.
-  stored('quiet', 'doctor', '0 */6 * * *', 'UTC')
+  const created = await app.inject({ method: 'PUT', url: '/api/v1/projects/quiet/schedule', payload: { kind: 'bing-sync', cron: '0 */6 * * *' } })
+  expect(created.statusCode, created.body).toBe(201)
   expect(await grade('quiet')).toMatchObject({ status: 'ok', code: 'schedules.cron.ok', summary: 'The enabled cron schedule can run.' })
 })

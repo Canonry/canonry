@@ -99,7 +99,7 @@ import type { FeedbackRoutesOptions } from './feedback.js'
 import { scheduleRoutes } from './schedules.js'
 import type { ScheduleRoutesOptions } from './schedules.js'
 import { notificationRoutes, type NotificationRoutesOptions } from './notifications.js'
-import { googleRoutes } from './google.js'
+import { googleRoutes, PendingGoogleOAuthFlows } from './google.js'
 import type { GoogleRoutesOptions } from './google.js'
 import { googleMarketingRoutes } from './google-marketing.js'
 import type { GoogleMarketingRoutesOptions } from './google-marketing.js'
@@ -202,6 +202,7 @@ export interface ApiRoutesOptions {
   getMcpHealth?: StatusRoutesOptions['getMcpHealth']
   /** Consumes a host-owned scheduler claim at a sync run insert. */
   claimScheduledSync?: ScheduledSyncClaim
+  canContinueScheduledWebAnalyticsSync?: WebAnalyticsRoutesOptions['canContinueScheduledSync']
   /** Host-approved direct bearer IDs, never inferred from customer roles or scopes. */
   operatorApiKeyIds?: readonly string[]
   /**
@@ -367,6 +368,8 @@ export interface ApiRoutesOptions {
    * `explainContentRecommendation`.
    */
   briefContentRecommendation?: import('./content.js').SynthesizeContentBriefFn
+  /** Public catalog model check for content outcome telemetry (see ContentRoutesOptions). */
+  isPublicTelemetryModel?: import('./content.js').ContentRoutesOptions['isPublicTelemetryModel']
   /** Current brief prompt version — scopes the brief cache lookup (see ContentRoutesOptions). */
   briefPromptVersion?: string
   /** Telemetry status/toggle callbacks */
@@ -824,6 +827,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     await api.register(contentRoutes, {
       explainContentRecommendation: opts.explainContentRecommendation,
       briefContentRecommendation: opts.briefContentRecommendation,
+      isPublicTelemetryModel: opts.isPublicTelemetryModel,
       briefPromptVersion: opts.briefPromptVersion,
     })
     await api.register(settingsRoutes, {
@@ -899,6 +903,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
     } satisfies SitemapRoutesOptions)
+    const pendingGoogleOAuthFlows = new PendingGoogleOAuthFlows()
     await api.register(googleRoutes, {
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
       googleConnectionStore: opts.googleConnectionStore,
@@ -910,6 +915,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       onInspectSitemapRequested: opts.onInspectSitemapRequested,
       onGbpSyncRequested: opts.onGbpSyncRequested,
       claimScheduledSync: opts.claimScheduledSync,
+      pendingOAuthFlows: pendingGoogleOAuthFlows,
     } satisfies GoogleRoutesOptions)
     await api.register(googleMarketingRoutes, {
       googleMarketingCredentialStore: opts.googleMarketingCredentialStore,
@@ -945,6 +951,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
       claimScheduledSync: opts.claimScheduledSync,
+      onGaOAuthDisconnected: domain => pendingGoogleOAuthFlows.revoke(domain, 'ga4'),
     } satisfies GA4RoutesOptions)
     await api.register(gaMeasurementAnalysisRoutes)
     await api.register(gaAcquisitionRoutes)
@@ -957,6 +964,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       webAnalyticsProviders: opts.webAnalyticsProviders,
       webAnalyticsTransport: opts.webAnalyticsTransport,
       claimScheduledSync: opts.claimScheduledSync,
+      canContinueScheduledSync: opts.canContinueScheduledWebAnalyticsSync,
     } satisfies WebAnalyticsRoutesOptions)
     await api.register(trafficRoutes, {
       dashboardPath: opts.dashboardPath,
@@ -1129,7 +1137,7 @@ export {
 } from './snapshot-competitor-refresh.js'
 export { captureSimpleMeasurementDefinition } from './simple-measurement-definitions.js'
 export { ensureCurrentQueryBasketRevision, latestQueryBasketRevision } from './query-basket.js'
-export { nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule, schedulerRunsCron } from './schedule-utils.js'
+export { reconciledRunAt, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule, schedulerRunsCron } from './schedule-utils.js'
 export {
   executeDiscovery,
   classifyProbeBucket,
@@ -1485,4 +1493,5 @@ function buildTrafficSourceValidators(opts: ApiRoutesOptions): Record<string, Tr
 }
 
 export type { SeoRoutesOptions, SeoConnection, SeoPolicy, ScheduledSeoRefreshOutcome } from './seo.js'
-export { startScheduledSeoRefreshes } from './seo.js'
+export { emitSeoJobOutcome, startScheduledSeoRefreshes } from './seo.js'
+export { buildSeoOutcome, claimSeoOutcome, readSeoOutcome, resetSeoOutcomeClaimsForTest, seoFailureReason, type SeoOutcomeInput, type SeoOutcomeJob, type SeoOutcomeRun, type SeoOutcomeTask } from './seo-outcome.js'

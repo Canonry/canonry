@@ -47,7 +47,6 @@ describe('official SDK v2 modern and legacy interoperability', () => {
   const instances: SyntheticMcpInstance[] = []
   const clients: { close: () => Promise<void> }[] = []
   let alpha: SyntheticMcpInstance
-  let beta: SyntheticMcpInstance
 
   beforeEach(async () => {
     vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
@@ -57,8 +56,6 @@ describe('official SDK v2 modern and legacy interoperability', () => {
     vi.stubEnv('CANONRY_BASE_PATH', undefined)
     alpha = await startSyntheticMcpInstance({ name: 'modern-alpha' })
     instances.push(alpha)
-    beta = await startSyntheticMcpInstance({ name: 'modern-beta', basePath: '/nested' })
-    instances.push(beta)
   })
 
   afterEach(async () => {
@@ -68,6 +65,8 @@ describe('official SDK v2 modern and legacy interoperability', () => {
   })
 
   it('negotiates modern, preserves v2 legacy and v1 clients, and isolates both instances', async () => {
+    const beta = await startSyntheticMcpInstance({ name: 'modern-beta', basePath: '/nested' })
+    instances.push(beta)
     const tokenA = await authorizeSyntheticMcp(alpha)
     const tokenB = await authorizeSyntheticMcp(beta)
     for (const [instance, tokens, project] of [[alpha, tokenA, 'modern-alpha'], [beta, tokenB, 'modern-beta']] as const) {

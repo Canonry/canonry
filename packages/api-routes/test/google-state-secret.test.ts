@@ -3,15 +3,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { AppError } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
 function makeApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'google-no-secret-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   app.decorate('db', db)

@@ -8,7 +8,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
 import { googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 import { bingRoutes, type BingConnectionRecord } from '../src/bing.js'
@@ -19,8 +20,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) fs.rmSync(dir, { recursive: 
 function baseApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'not-connected-refusals-'))
   dirs.push(tmpDir)
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'p-demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   const app = Fastify()

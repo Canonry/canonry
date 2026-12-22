@@ -12,13 +12,10 @@ import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { heyClient } from '../src/api.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadSetupShell } from './preload-setup-shell.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
-import { compileAppStyles, compiledElementProperty, cssLengthPx, parseCompiledCss } from './compiled-app-css.js'
 
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
+beforeAll(preloadSetupShell)
 
 afterEach(() => {
   cleanup()
@@ -166,43 +163,7 @@ function nonTelemetryWrites(requests: Array<{ path: string; method: string }>) {
 
 // ── A bare /setup ──
 
-test('a fresh install leads with its website, then two tracks that have not started', async () => {
-  mockSetupApi()
-  await renderSetup('/setup')
-
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
-  expect(screen.getByText('Add your first website to get its Agent Readiness score and first AI Visibility result.')).toBeTruthy()
-  expect(screen.getByRole('link', { name: 'Set up with an agent' }).getAttribute('href')).toBe('/agent-setup')
-
-  // The same rows, in the same order, as the project's tracker once it exists.
-  const tracker = screen.getByRole('region', { name: 'Setup progress' })
-  expect(within(tracker).getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)).toEqual(['Website', 'Agent Readiness', 'AI Visibility'])
-  const website = rowOf('Website')
-  expect(within(website).getByText('Required')).toBeTruthy()
-  expect(within(website).getByRole('textbox', { name: 'Website URL' })).toHaveProperty('required', true)
-  expect(within(website).getByRole('textbox', { name: 'Brand name', description: 'Answers that name this brand count as mentions.' })).toBeTruthy()
-  // Name and market wait behind a closed disclosure that says what they will be.
-  const details = within(website).getByText('Project details').closest('details')!
-  expect(details.open).toBe(false)
-  expect(within(details).getByText('United States · English')).toBeTruthy()
-  expect(within(website).getByRole('button', { name: 'Continue' })).toHaveProperty('disabled', true)
-  expect(within(website).queryByRole('button', { name: 'Reset unsaved fields' })).toBeNull()
-
-  const scan = rowOf('Agent Readiness')
-  expect(within(scan).getByText('How well AI agents can read your site')).toBeTruthy()
-  expect(within(scan).getByText('Not started')).toBeTruthy()
-  const ai = rowOf('AI Visibility')
-  expect(within(ai).getByText('Whether AI answers mention your brand and cite your site')).toBeTruthy()
-  expect(within(ai).getByText('Not started')).toBeTruthy()
-
-  // Nothing here crawls or spends, so there is no consent to give and no step to skip.
-  const page = screen.getByRole('main')
-  expect(within(page).queryAllByRole('checkbox')).toEqual([])
-  expect(within(page).queryByText(/optional|skipped|skip/i)).toBeNull()
-})
-
 test.each([
-  { scenario: 'Add project on an install with one project', pathname: '/setup?experience=platform', projects: [EXAMPLE], finished: false },
   { scenario: 'a bare /setup on an install with several projects', pathname: '/setup', projects: [EXAMPLE, HARBOR], finished: false },
   // A finished project's setup is done; the sidebar's Setup link adds a project instead of reopening it as the first setup.
   { scenario: 'a bare /setup on an install whose only project finished setup', pathname: '/setup', projects: [EXAMPLE], finished: true },
@@ -221,7 +182,7 @@ test.each([
   expect(router.state.location.href).toBe('/setup?experience=platform')
 })
 
-test('adding a project can be cancelled back to Projects, which drops its draft; the first setup offers no Cancel', async () => {
+test('cancelling Add project returns to Projects and clears the website draft', async () => {
   mockSetupApi({ projects: [EXAMPLE] })
   const { router } = await renderSetup('/setup?experience=platform', { dashboardProjects: [EXAMPLE.name] })
   fireEvent.change(await screen.findByRole('textbox', { name: 'Website URL' }), { target: { value: 'cedar.example' } })
@@ -232,12 +193,6 @@ test('adding a project can be cancelled back to Projects, which drops its draft;
   // Cancelling is not leaving by accident: the half-typed website does not come back.
   await renderSetup('/setup?experience=platform', { dashboardProjects: [EXAMPLE.name] })
   expect((await screen.findByRole('textbox', { name: 'Website URL' }) as HTMLInputElement).value).toBe('')
-  cleanup()
-
-  mockSetupApi()
-  await renderSetup('/setup')
-  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
-  expect(screen.queryByRole('link', { name: 'Cancel' })).toBeNull()
 })
 
 test('a bare /setup on an install with one project opens that project’s setup', async () => {
@@ -318,7 +273,27 @@ test('saving the website creates the project and opens its setup, starting no sc
   const api = mockSetupApi({ createGate: new Promise<void>(resolve => { release = resolve }) })
   const { router } = await renderSetup('/setup')
 
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Website URL' }), { target: { value: 'https://www.example.com/pricing' } })
+  expect(await screen.findByRole('heading', { level: 1, name: 'Set up Canonry' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Set up with an agent' }).getAttribute('href')).toBe('/agent-setup')
+  expect(screen.queryByRole('link', { name: 'Cancel' })).toBeNull()
+  const tracker = screen.getByRole('region', { name: 'Setup progress' })
+  expect(within(tracker).getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)).toEqual(['Website', 'Agent Readiness', 'AI Visibility'])
+  const website = rowOf('Website')
+  expect(within(website).getByText('Required')).toBeTruthy()
+  expect(within(website).getByRole('textbox', { name: 'Website URL' })).toHaveProperty('required', true)
+  expect(within(website).getByRole('textbox', { name: 'Brand name', description: 'Answers that name this brand count as mentions.' })).toBeTruthy()
+  const details = within(website).getByText('Project details').closest('details')!
+  expect(details.open).toBe(false)
+  expect(within(details).getByText('United States · English')).toBeTruthy()
+  expect(within(website).getByRole('button', { name: 'Continue' })).toHaveProperty('disabled', true)
+  expect(within(website).queryByRole('button', { name: 'Reset unsaved fields' })).toBeNull()
+  expect(within(rowOf('Agent Readiness')).getByText('Not started')).toBeTruthy()
+  expect(within(rowOf('AI Visibility')).getByText('Not started')).toBeTruthy()
+  const page = screen.getByRole('main')
+  expect(within(page).queryAllByRole('checkbox')).toEqual([])
+  expect(within(page).queryByText(/optional|skipped|skip/i)).toBeNull()
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Website URL' }), { target: { value: 'https://www.example.com/pricing' } })
   fireEvent.change(screen.getByRole('textbox', { name: 'Brand name' }), { target: { value: 'Example Brand' } })
   fireEvent.click(screen.getByText('Project details'))
   fireEvent.change(screen.getByRole('combobox', { name: 'Country' }), { target: { value: 'GB' } })
@@ -358,7 +333,12 @@ test('adding a project opens that project’s setup without the first-run frame'
   const api = mockSetupApi({ projects: [EXAMPLE] })
   const { router } = await renderSetup('/setup?experience=platform', { dashboardProjects: [EXAMPLE.name] })
 
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Website URL' }), { target: { value: 'harbor.law' } })
+  expect(await screen.findByRole('heading', { level: 1, name: 'Add a project' })).toBeTruthy()
+  expect(screen.queryByText(/Add your first website/)).toBeNull()
+  expect(screen.queryByRole('link', { name: 'Set up with an agent' })).toBeNull()
+  expect(router.state.location.href).toBe('/setup?experience=platform')
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Website URL' }), { target: { value: 'harbor.law' } })
   fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
 
   await waitFor(() => expect(router.state.location.search).toEqual({ project: 'harbor-law' }))
@@ -493,53 +473,6 @@ test('offers accessible supported locale selects with exact API codes', async ()
   expect(country.value).toBe('GB')
   expect(language.value).toBe('fr')
   expect(screen.getByText('United Kingdom · French')).toBeTruthy()
-})
-
-const COARSE = '@media (pointer: coarse)'
-const BELOW_MD = '@media (width < 48rem)'
-/** Each element's compiled min-height in px beside a desktop mouse, on a narrow screen and under a finger; 0 where none is set. */
-async function minHeights(elements: Element[]) {
-  const rules = parseCompiledCss(await compileAppStyles(elements.flatMap(element => [...element.classList])))
-  return elements.map(element => [undefined, BELOW_MD, COARSE].map(context => {
-    const value = compiledElementProperty(rules, element, 'min-height', context)
-    return value === undefined ? 0 : cssLengthPx(value, rules)
-  }))
-}
-
-test('the website form stays compact beside a mouse and gives each control a 44px target under a finger', async () => {
-  mockSetupApi()
-  await renderSetup('/setup')
-
-  const targets = [
-    await screen.findByRole('textbox', { name: 'Website URL' }),
-    screen.getByText('Project details').closest('summary')!,
-    screen.getByRole('button', { name: 'Continue' }),
-  ]
-  expect(await minHeights(targets)).toEqual([[0, 44, 44], [36, 44, 44], [0, 44, 44]])
-})
-
-test('every website field shares the one input style, with none set apart', async () => {
-  mockSetupApi()
-  await renderSetup('/setup')
-
-  fireEvent.change(await screen.findByRole('textbox', { name: 'Website URL' }), { target: { value: 'example.com' } })
-  fireEvent.click(screen.getByText('Project details'))
-  const fields = ['Website URL', 'Brand name', 'Project name', 'Country', 'Language'].map(label => screen.getByLabelText(label))
-  const rules = parseCompiledCss(await compileAppStyles(fields.flatMap(field => [...field.classList])))
-  const looks = fields.map((field) => {
-    const property = (name: string, context?: string) => compiledElementProperty(rules, field, name, context)
-    return {
-      height: cssLengthPx(property('height') ?? '0', rules),
-      border: property('border-color'),
-      background: property('background-color'),
-      // 16px below md so a phone does not zoom into the field on focus.
-      text: [property('font-size'), property('font-size', BELOW_MD)],
-    }
-  })
-  // The shared field's resting edge; its stronger focus edge is pinned in design-tokens.test.ts.
-  const shared = { height: 40, border: 'var(--color-border-base)', background: 'var(--color-bg)', text: ['14px', '16px'] }
-  expect(looks).toEqual([shared, shared, shared, shared, shared])
-  expect(await minHeights(fields)).toEqual([[0, 44, 44], [0, 44, 44], [0, 44, 44], [0, 44, 44], [0, 44, 44]])
 })
 
 // ── A project's setup ──

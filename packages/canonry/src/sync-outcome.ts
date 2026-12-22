@@ -8,7 +8,12 @@ import {
   OutcomeStatuses,
   OutcomeSurfaces,
   OutcomeTriggers,
+  RunStatuses,
   RunTriggers,
+  describeError,
+  serializeRunError,
+  type RunKind,
+  type FeatureCompletedProperties,
   type FeatureName,
   type FeatureOperation,
   type OutcomeCountKey,
@@ -21,6 +26,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { currentOutcomeOrigin, outcomeFailure, startOutcomeTimer, trackFeatureCompleted } from './outcome-telemetry.js'
 import { createLogger } from './logger.js'
+import { syncRunInState } from './sync-claim.js'
 
 const log = createLogger('RunOutcome')
 
@@ -38,6 +44,9 @@ export interface RunOutcome {
   status: OutcomeStatus
   reasonCode?: OutcomeReasonCode
   errorName?: string
+  provider?: FeatureCompletedProperties['provider']
+  modelProvider?: FeatureCompletedProperties['modelProvider']
+  model?: FeatureCompletedProperties['model']
   counts?: Partial<Record<OutcomeCountKey, number>>
 }
 
@@ -85,6 +94,9 @@ export function startRunOutcome<F extends FeatureName>(
         status: outcome.status,
         reasonCode: outcome.reasonCode,
         errorName: outcome.errorName,
+        ...(outcome.provider ? { provider: outcome.provider } : {}),
+        ...(outcome.modelProvider ? { modelProvider: outcome.modelProvider } : {}),
+        ...(outcome.model ? { model: outcome.model } : {}),
         durationBucket: elapsed(),
         counts: compactCounts(outcome.counts),
       })
@@ -94,15 +106,56 @@ export function startRunOutcome<F extends FeatureName>(
   }
 }
 
+/**
+ * A claimed sync found its run no longer running: a caller cancelled it, or
+ * deleted it with its project. Report that as the sync's one outcome, as the
+ * routes report a cancelled sync, and resolve the worker's result: it stored
+ * nothing more. Call it at each point the worker stops after its claim.
+ */
+export function syncStopped(reportOutcome: (outcome: RunOutcome) => void): false {
+  reportOutcome({ status: OutcomeStatuses.cancelled, reasonCode: OutcomeReasonCodes.CANCELLED_BY_USER })
+  return false
+}
+
 /** Report a queued run that the server could not start. Call it from the callback that was asked to start it. */
 export function reportUnstartedRun<F extends FeatureName>(
   db: DatabaseClient,
   runId: string,
+  projectId: string,
+  kind: RunKind,
   feature: F,
   operation: FeatureOperation<F>,
   reasonCode: OutcomeReasonCode,
+  message: string,
 ): void {
+  const finished = db.update(runs)
+    .set({ status: RunStatuses.failed, error: serializeRunError({ message }), finishedAt: new Date().toISOString() })
+    .where(syncRunInState(runId, projectId, kind, RunStatuses.queued)).run()
+  if (finished.changes !== 1) return
   startRunOutcome(db, runId, feature, operation)({ status: OutcomeStatuses.failed, reasonCode })
+}
+
+/**
+ * A scheduled GBP or Ads handoff that threw before its worker claimed the run
+ * left the run queued, and a queued run blocks every later sync of its kind.
+ * Fail it; a run the worker already claimed is the worker's to finish.
+ */
+export function failUnclaimedRun<F extends FeatureName>(
+  db: DatabaseClient,
+  runId: string,
+  projectId: string,
+  kind: RunKind,
+  feature: F,
+  operation: FeatureOperation<F>,
+  err: unknown,
+): void {
+  try {
+    reportUnstartedRun(db, runId, projectId, kind, feature, operation, runFailure(err).reasonCode, describeError(err))
+  } catch (cleanup) {
+    // The fault that stopped the handoff can stop this write too. Never throw
+    // from the handler that caught the first one.
+    log.error('unclaimed-run.cleanup-failed', { runId, kind, error: describeError(cleanup) })
+  }
 }
 
 const knownReasons = new WeakMap<object, OutcomeReasonCode>()

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
 
 // Mock the API client so the GA command handlers run against canned DTOs and
@@ -9,13 +10,11 @@ const gaTrafficMock = vi.fn()
 const gaAttributionTrendMock = vi.fn()
 const gaSyncMock = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    gaStatus: gaStatusMock,
-    gaTraffic: gaTrafficMock,
-    gaAttributionTrend: gaAttributionTrendMock,
-    gaSync: gaSyncMock,
-  }),
+mockApiClient(() => ({
+  gaStatus: gaStatusMock,
+  gaTraffic: gaTrafficMock,
+  gaAttributionTrend: gaAttributionTrendMock,
+  gaSync: gaSyncMock,
 }))
 
 function captureLog(): { logs: string[]; restore: () => void } {

@@ -1060,7 +1060,7 @@ export const getApiV1ProjectsByNameSentimentJobsByJobId = <ThrowOnError extends 
 /**
  * Read a consistently scoped AI visibility report
  *
- * Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. All classes returns separate populations, never a pooled rate. Market scopes select frozen execution edges; groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.
+ * Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. With queryClass=all, a selected Simple sweep also returns engine coverage across all queries in allQueryProviders. Market scopes select frozen execution edges. Groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.
  */
 export const getApiV1ProjectsByNameVisibilityReport = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameVisibilityReportData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameVisibilityReportResponses, GetApiV1ProjectsByNameVisibilityReportErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameVisibilityReportResponses, GetApiV1ProjectsByNameVisibilityReportErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -1784,7 +1784,7 @@ export const getApiV1ProjectsByNameAnswerMentions = <ThrowOnError extends boolea
 /**
  * Suggest competitors from stored evidence
  *
- * Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.
+ * Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. mentionTotals counts the project and all detected competitors once per brand per answer before limit and minAnswers. The tracked comparison stays separate. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.
  */
 export const getApiV1ProjectsByNameCompetitorSuggestions = <ThrowOnError extends boolean = false>(options: Options<GetApiV1ProjectsByNameCompetitorSuggestionsData, ThrowOnError>): RequestResult<GetApiV1ProjectsByNameCompetitorSuggestionsResponses, GetApiV1ProjectsByNameCompetitorSuggestionsErrors, ThrowOnError> => (options.client ?? client).get<GetApiV1ProjectsByNameCompetitorSuggestionsResponses, GetApiV1ProjectsByNameCompetitorSuggestionsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -2468,7 +2468,7 @@ export const getApiV1ProjectsByNameSchedule = <ThrowOnError extends boolean = fa
 /**
  * Create or update a schedule
  *
- * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.
+ * Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.
  */
 export const putApiV1ProjectsByNameSchedule = <ThrowOnError extends boolean = false>(options: Options<PutApiV1ProjectsByNameScheduleData, ThrowOnError>): RequestResult<PutApiV1ProjectsByNameScheduleResponses, PutApiV1ProjectsByNameScheduleErrors, ThrowOnError> => (options.client ?? client).put<PutApiV1ProjectsByNameScheduleResponses, PutApiV1ProjectsByNameScheduleErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

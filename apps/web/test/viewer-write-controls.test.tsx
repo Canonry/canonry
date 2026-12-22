@@ -13,7 +13,8 @@ import React from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { AccountProvider, VIEW_ONLY_LABEL } from '../src/contexts/account-context.js'
-import { assertCanWrite, ViewOnlyError } from '../src/lib/write-guard.js'
+import { WriteButton } from '../src/components/shared/AccessControls.js'
+import { assertCanWrite } from '../src/lib/write-guard.js'
 
 afterEach(() => {
   cleanup()
@@ -26,74 +27,26 @@ function renderAs(role: 'admin' | 'viewer' | null, ui: React.ReactNode) {
   )
 }
 
-/**
- * The write controls a person actually meets on a project. Each is rendered
- * through the same component the page uses, so a control that regresses to a
- * plain button fails here.
- */
-describe('project write controls', () => {
-  const controls = [
-    'Run AI sweep',
-    'Delete project',
-    'Add competitor',
-    'Manage queries',
-    'Refresh',
-  ]
+test('a write control activates after a viewer becomes an administrator', () => {
+  const onClick = vi.fn()
+  const action = <WriteButton onClick={onClick}>Add competitor</WriteButton>
+  const { rerender } = renderAs('viewer', action)
+  const button = screen.getByRole('button', { name: 'Add competitor' })
+  expect(button.hasAttribute('disabled')).toBe(true)
+  expect(button.getAttribute('title')).toBe(VIEW_ONLY_LABEL)
+  fireEvent.click(button)
+  expect(onClick).not.toHaveBeenCalled()
 
-  test.each(controls)('%s is offered to an administrator', async (label) => {
-    const { WriteButton } = await import('../src/components/shared/AccessControls.js')
-    renderAs('admin', <WriteButton>{label}</WriteButton>)
-    expect(screen.getByRole('button', { name: label }).hasAttribute('disabled')).toBe(false)
-  })
-
-  test.each(controls)('%s is switched off for a viewer, with the reason attached', async (label) => {
-    const { WriteButton } = await import('../src/components/shared/AccessControls.js')
-    renderAs('viewer', <WriteButton>{label}</WriteButton>)
-    const button = screen.getByRole('button', { name: label })
-    expect(button.hasAttribute('disabled')).toBe(true)
-    expect(button.getAttribute('title')).toBe(VIEW_ONLY_LABEL)
-  })
+  rerender(<AccountProvider account={{ name: 'someone', role: 'admin' }}>{action}</AccountProvider>)
+  fireEvent.click(screen.getByRole('button', { name: 'Add competitor' }))
+  expect(onClick).toHaveBeenCalledOnce()
 })
 
-/**
- * The belt to the WriteButton's braces. A page has dozens of controls and one
- * of them will eventually be added without the wrapper; this makes that a
- * refusal rather than a wasted round trip that ends in a 403.
- */
-describe('the write guard under every mutation', () => {
-  test('lets an administrator through', () => {
-    expect(() => assertCanWrite({ account: { name: 'a', role: 'admin' }, canWrite: true, isAdmin: true })).not.toThrow()
-  })
-
-  test('lets an install with no accounts through', () => {
-    expect(() => assertCanWrite({ account: null, canWrite: true, isAdmin: true })).not.toThrow()
-  })
-
-  test('stops a viewer before the request is made', () => {
-    expect(() => assertCanWrite({ account: { name: 'a', role: 'viewer' }, canWrite: false, isAdmin: false }))
-      .toThrow(ViewOnlyError)
-  })
-
-  test('explains itself in the same words the server uses', () => {
-    try {
-      assertCanWrite({ account: { name: 'a', role: 'viewer' }, canWrite: false, isAdmin: false })
-      expect.unreachable('should have refused')
-    } catch (error) {
-      expect((error as Error).message).toBe(VIEW_ONLY_LABEL)
-      expect((error as Error).message).not.toMatch(/403|forbidden|scope/i)
-    }
-  })
-})
-
-describe('a control that would still fire', () => {
-  test('a viewer pressing a missed control does not reach the network', async () => {
-    const { WriteButton } = await import('../src/components/shared/AccessControls.js')
-    const onClick = vi.fn()
-    renderAs('viewer', <WriteButton onClick={onClick}>Add competitor</WriteButton>)
-
-    fireEvent.click(screen.getByRole('button', { name: 'Add competitor' }))
-    expect(onClick).not.toHaveBeenCalled()
-  })
+test('the mutation guard refuses viewers and permits both kinds of writer', () => {
+  expect(() => assertCanWrite({ account: { name: 'a', role: 'viewer' }, canWrite: false, isAdmin: false }))
+    .toThrow(expect.objectContaining({ name: 'ViewOnlyError', message: VIEW_ONLY_LABEL }))
+  assertCanWrite({ account: { name: 'a', role: 'admin' }, canWrite: true, isAdmin: true })
+  assertCanWrite({ account: null, canWrite: true, isAdmin: true })
 })
 
 describe('every mutation hook carries the guard', () => {

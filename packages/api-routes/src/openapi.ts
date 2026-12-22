@@ -8,10 +8,12 @@ import {
   AdsOperationStates,
   MIN_PCT_BASE,
   GBP_REVIEWER_MATCH_HEADER,
+  INTEGRATION_SCHEDULES_HEADER,
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
   SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
+  googleMarketingSnapshotPageQuerySchema,
   gscReportParamsSchema,
   gaSearchLandingWindowSchema,
   gaSyncOnlySchema,
@@ -403,12 +405,7 @@ const googleMarketingContainerIdParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
-const googleMarketingSnapshotCursorParameter: OpenApiParameter = {
-  name: 'cursor',
-  in: 'query',
-  description: 'Opaque cursor returned by the preceding Google Marketing snapshot page.',
-  schema: stringSchema,
-}
+const googleMarketingSnapshotParameters = schemaQueryParameters(googleMarketingSnapshotPageQuerySchema, 'Google Marketing')
 
 const googleAdsMetricsWindowParameter: OpenApiParameter = {
   name: 'window',
@@ -435,6 +432,13 @@ const locationQueryParameter: OpenApiParameter = {
   name: 'location',
   in: 'query',
   description: 'Filter by location label. Use an empty value to request locationless results.',
+  schema: stringSchema,
+}
+
+const excludeBacklinkCrawlersParameter: OpenApiParameter = {
+  name: 'excludeCrawlers',
+  in: 'query',
+  description: 'Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.',
   schema: stringSchema,
 }
 
@@ -1784,7 +1788,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
-      { name: 'compact', in: 'query', description: 'Byte-bounded whole-row page; omits optional heavy detail with explicit metadata. Default false for compatibility.', schema: { type: 'boolean' } },
+      { name: 'compact', in: 'query', description: 'Return whole rows within 18,000 UTF-16 code units of formatted JSON. Metadata identifies omitted details. Default false for compatibility.', schema: { type: 'boolean' } },
       { name: 'scope', in: 'query', required: true, description: 'Reporting scope. group is every query of the group\'s Properties; market is only the market\'s own queries.', schema: { type: 'string', enum: ['all', 'group', 'market', 'property'] } },
       { name: 'groupKey', in: 'query', description: 'Group stable key, required when scope is "group".', schema: stringSchema },
       { name: 'marketKey', in: 'query', description: 'Market stable key (a frozen reporting scope), required when scope is "market" and refused (400) with any other scope.', schema: stringSchema },
@@ -1863,14 +1867,14 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/visibility-report',
     summary: 'Read a consistently scoped AI visibility report',
-    description: 'Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. All classes returns separate populations, never a pooled rate. Market scopes select frozen execution edges; groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.',
+    description: 'Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. With queryClass=all, a selected Simple sweep also returns engine coverage across all queries in allQueryProviders. Market scopes select frozen execution edges. Groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.',
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
       { name: 'mode', in: 'query', description: 'Auto selects the current project measurement mode.', schema: { type: 'string', enum: ['auto', 'simple', 'advanced'], default: 'auto' } },
       { name: 'scope', in: 'query', description: 'A project, property collection, frozen market edge set, or property.', schema: { type: 'string', enum: ['project', 'group', 'market', 'property'], default: 'project' } },
       { name: 'scopeKey', in: 'query', description: 'Stable scope key. Required for non-project scopes.', schema: stringSchema },
-      { name: 'queryClass', in: 'query', description: 'All returns independent populations, never pooled coverage.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
+      { name: 'queryClass', in: 'query', description: 'All returns separate populations and, for a selected Simple sweep, engine totals across all queries.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
       ...Object.entries({ provider: 'Exact answer engine.', model: 'Exact observed model.', location: 'Exact location label, or none for no location.', from: 'Inclusive ISO start time.', to: 'Inclusive ISO end time.', runId: 'Exact official measured run, independent of browser drawer state.', queryKey: 'Exact query-context key for answer detail.', queryId: 'Tracked query identity for answer detail; mutually exclusive with queryKey.', cursor: 'Opaque page cursor. Reuse with the identical selection.', search: 'Query list search only. Does not change summary or trend denominators.' }).map(([name, description]) => ({ name, in: 'query' as const, description, schema: stringSchema })),
       { name: 'revision', in: 'query', description: 'Exact frozen measurement revision.', schema: { type: 'integer', minimum: 1 } },
       { name: 'limit', in: 'query', description: 'Maximum query or answer rows per page.', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
@@ -1880,6 +1884,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid selection. mode=simple without runId on a project with an active v2 plan is 400; use mode advanced or omit mode.'),
       404: errorResponse('Project, scope, revision, or run not found.'),
       409: errorResponse('The evidence changed while paging.'),
+      429: errorResponse('The large visibility report queue is full. Retry shortly.'),
     },
   },
   {
@@ -1914,7 +1919,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
-      { name: 'compact', in: 'query', description: 'Byte-bounded whole-row page of pageList, default weakest-properties. Other initial lists are bounded summaries. Default false for compatibility.', schema: { type: 'boolean' } },
+      { name: 'compact', in: 'query', description: 'Return whole rows of pageList (default weakest-properties) within 18,000 UTF-16 code units of formatted JSON. Other initial lists are bounded summaries. Default false for compatibility.', schema: { type: 'boolean' } },
       { name: 'cursor', in: 'query', description: 'nextCursor from the preceding compact page; keep every selection unchanged.', schema: stringSchema },
       { name: 'list', in: 'query', description: 'Compact page selection identity; enumerate this list only and omit sibling row lists. observed-names and cited-domains require answers=not-mentioned. Keep unchanged across cursors.', schema: { type: 'string', enum: ['weakest-properties', 'strongest-mentions', 'weakest-mentions', 'excluded-mentions', 'markets', 'observed-names', 'cited-domains'] } },
       { name: 'answers', in: 'query', description: 'Competitor evidence population. not-mentioned excludes every answer naming any targeted Property.', schema: { type: 'string', enum: ['all', 'not-mentioned'] } },
@@ -1923,7 +1928,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'provider', in: 'query', description: 'Restrict to one answer provider.', schema: stringSchema },
       { name: 'location', in: 'query', description: 'Restrict to one execution location label.', schema: stringSchema },
       { name: 'runId', in: 'query', description: 'Read this completed or partial active-revision run, including a named spot check.', schema: stringSchema },
-      { name: 'limit', in: 'query', description: 'Compact selected-list page size: auto-sized up to 50 by default; the byte budget may return fewer whole rows. Raw reads default to 4 Property rows and never cap markets.', schema: { type: 'integer', minimum: 1, maximum: 50 } },
+      { name: 'limit', in: 'query', description: 'Compact selected-list page size: auto-sized up to 50 by default; the formatted JSON limit may reduce the number of whole rows. Raw reads default to 4 Property rows and never cap markets.', schema: { type: 'integer', minimum: 1, maximum: 50 } },
       { name: 'includeNestedMarkets', in: 'query', description: 'Return every market in scope at every level. Defaults to false: one level (every top-level market, or every direct child of the selected group).', schema: { type: 'boolean' } },
     ],
     responses: {
@@ -2971,7 +2976,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/competitor-suggestions',
     summary: 'Suggest competitors from stored evidence',
-    description: 'Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.',
+    description: 'Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. mentionTotals counts the project and all detected competitors once per brand per answer before limit and minAnswers. The tracked comparison stays separate. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.',
     tags: ['competitors'],
     parameters: [
       nameParameter,
@@ -4058,9 +4063,15 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/schedule',
     summary: 'Create or update a schedule',
-    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.',
+    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.',
     tags: ['schedules'],
-    parameters: [nameParameter, scheduleKindQueryParameter],
+    parameters: [
+      nameParameter, scheduleKindQueryParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: stringSchema,
+        description: 'MCP adapters that preserve explicit schedule enablement send "true" to support resuming a paused refresh.',
+      },
+    ],
     requestBody: {
       required: true,
       content: {
@@ -4102,7 +4113,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Schedule updated.', 'ScheduleDto'),
       201: jsonResponse('Schedule created.', 'ScheduleDto'),
       400: errorResponse('Invalid payload (e.g. sourceId missing for kind=traffic-sync, providers set for kind=traffic-sync, or siteAudit set for a kind other than site-audit).'),
-      409: errorResponse('The schedule changed since the caller loaded it.'),
+      409: errorResponse('The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.'),
     },
   },
   {
@@ -4110,7 +4121,13 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/schedules',
     summary: 'List schedules',
     tags: ['schedules'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: { type: 'string' },
+        description: 'Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.',
+      },
+    ],
     responses: {
       200: jsonArrayResponse('Schedules returned.', 'ScheduleDto'),
     },
@@ -4575,7 +4592,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/google-ads/snapshots',
     summary: 'List sanitized Google Ads snapshots',
     tags: ['google-ads'],
-    parameters: [nameParameter, limitQueryParameter, googleMarketingSnapshotCursorParameter],
+    parameters: [nameParameter, ...googleMarketingSnapshotParameters],
     responses: {
       200: jsonResponse('Google Ads snapshot page returned.', 'GoogleAdsStoredSnapshotPage'),
       400: errorResponse('Invalid snapshot cursor or limit.'),
@@ -4720,7 +4737,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/gtm/snapshots',
     summary: 'List sanitized GTM snapshots',
     tags: ['gtm'],
-    parameters: [nameParameter, limitQueryParameter, googleMarketingSnapshotCursorParameter],
+    parameters: [nameParameter, ...googleMarketingSnapshotParameters],
     responses: {
       200: jsonResponse('GTM snapshot page returned.', 'GtmStoredSnapshotPage'),
       400: errorResponse('Invalid snapshot cursor or limit.'),
@@ -4887,6 +4904,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Google auth URL returned.', 'GoogleOAuthStartResponse'),
       400: errorResponse('Invalid Google connection request.'),
       403: errorResponse('Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.'),
+      429: errorResponse('Too many pending OAuth starts.'),
     },
   },
   {
@@ -7956,6 +7974,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('GA4 sync completed.', 'GA4SyncResponseDto'),
       400: errorResponse('GA4 is not connected.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.'),
     },
   },
   {
@@ -8172,6 +8191,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Sync completed for every provider asked.', 'WebAnalyticsSyncResponse'),
       400: errorResponse('Invalid request, unknown provider, no connection to sync, or refused credentials.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: a run was cancelled during the sync (details.reason cancelled), or a newer sync of its connection started (details.reason superseded, details.supersededBy). That run, details.runId, stored nothing. CONFLICT: a stored connection no longer matches its source (details.reason web-analytics-connection-changed); reconnect it. The server\'s own scheduled refresh also gets CONFLICT, with no details.reason, when it is no longer current before its next connection starts. details.completed lists the connections that synced.'),
       429: errorResponse('The provider rate limit held through every retry.'),
       502: errorResponse('The provider could not be reached or answered with an error.'),
     },
@@ -9005,6 +9025,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
+      excludeBacklinkCrawlersParameter,
       { name: 'release', in: 'query', description: 'Release id filter.', schema: stringSchema },
       { name: 'source', in: 'query', description: 'Stored source. Common Crawl is active; bing-webmaster is historical-only.', schema: stringSchema },
     ],
@@ -9022,6 +9043,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
+      excludeBacklinkCrawlersParameter,
       { name: 'release', in: 'query', description: 'Release id filter.', schema: stringSchema },
       { name: 'limit', in: 'query', description: 'Max results (1-500).', schema: stringSchema },
       { name: 'offset', in: 'query', description: 'Pagination offset.', schema: stringSchema },
@@ -9055,7 +9077,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
-      { name: 'excludeCrawlers', in: 'query', description: 'When "1"/"true", count linking domains excluding crawler/proxy hosts (matches the dashboard). Default off.', schema: stringSchema },
+      excludeBacklinkCrawlersParameter,
     ],
     responses: {
       200: jsonResponse('Per-source availability returned.', 'BacklinkSourcesResponse'),

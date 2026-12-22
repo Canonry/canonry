@@ -1,16 +1,12 @@
+import * as telemetry from '../src/telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys } from '@canonry/canonry-db'
 import { getConfigPath } from '../src/config.js'
-
-const setTelemetryPreference = vi.hoisted(() => vi.fn(async () => {}))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...await importOriginal<typeof import('../src/telemetry.js')>(),
-  setTelemetryPreference,
-}))
 
 const { createServer } = await import('../src/server.js')
 
@@ -24,8 +20,10 @@ it('attributes an opt-out through PUT /telemetry to the surface and agent of the
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-telemetry-optout-'))
   cleanup.push(() => fs.rmSync(dir, { recursive: true, force: true }))
   const database = path.join(dir, 'data.db')
-  const db = createClient(database)
-  migrate(db)
+  const db = createTestDatabase(database)
+  cleanup.push(() => { db.$client.close() })
+  const setTelemetryPreference = vi.spyOn(telemetry, 'setTelemetryPreference').mockResolvedValue(undefined)
+  cleanup.push(() => { setTelemetryPreference.mockRestore() })
   const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values({
     id: 'operator-key', name: 'default', scopes: ['*'], createdAt: '2026-10-09T00:00:00.000Z',

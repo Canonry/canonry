@@ -16,7 +16,7 @@
  * auditable. No LLM-generated prose; every driver is a derived label.
  */
 
-import { formatPercent, type ContentAction, type DemandSource } from '@canonry/canonry-contracts'
+import { clamp01, formatPercent, type ContentAction, type DemandSource } from '@canonry/canonry-contracts'
 
 export interface ScorerInput {
   // Demand signals
@@ -25,6 +25,7 @@ export interface ScorerInput {
 
   // Competitor signals
   competitorCount: number
+  citedCompetitorCount: number
   recentMissRate: number
   citationCount: number
 
@@ -33,6 +34,7 @@ export interface ScorerInput {
 
   // Action context (for gap severity + driver labeling)
   action: ContentAction | null
+  hasPage: boolean
   position: number | null
 }
 
@@ -101,18 +103,17 @@ function classifyDemandSource(gscImpressions: number, competitorCount: number): 
   return 'gsc'
 }
 
-function clamp01(value: number): number {
-  if (value < 0) return 0
-  if (value > 1) return 1
-  return value
-}
-
 function buildDrivers(input: ScorerInput): string[] {
   const drivers: string[] = []
 
-  if (input.competitorCount > 0) {
-    const noun = input.competitorCount === 1 ? 'competitor' : 'competitors'
-    drivers.push(`${input.competitorCount} ${noun} cited`)
+  if (input.citedCompetitorCount > 0) {
+    const noun = input.citedCompetitorCount === 1 ? 'competitor' : 'competitors'
+    drivers.push(`${input.citedCompetitorCount} ${noun} cited`)
+  }
+  const mentionOnly = input.competitorCount - input.citedCompetitorCount
+  if (mentionOnly > 0) {
+    const noun = mentionOnly === 1 ? 'competitor' : 'competitors'
+    drivers.push(`${mentionOnly} ${noun} mentioned only`)
   }
 
   if (input.gscImpressions > 0) {
@@ -120,10 +121,10 @@ function buildDrivers(input: ScorerInput): string[] {
   }
 
   if (input.recentMissRate >= 0.5 && input.competitorCount > 0) {
-    drivers.push(`missed in ${formatPercent(clamp01(input.recentMissRate))} of recent runs`)
+    drivers.push(`missed in ${formatPercent(clamp01(input.recentMissRate))} of measured answers`)
   }
 
-  if (input.action === 'create' && input.position === null) {
+  if (input.action === 'create' && !input.hasPage) {
     drivers.push('no existing page')
   }
 

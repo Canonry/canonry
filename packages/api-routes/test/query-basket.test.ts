@@ -5,7 +5,8 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, queries, runs, querySnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, runs, querySnapshots } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import {
   ensureCurrentQueryBasketRevision,
@@ -33,8 +34,7 @@ import { queueRunIfProjectIdle } from '../src/run-queue.js'
 
 function harness() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'basket-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = crypto.randomUUID()
   const now = new Date().toISOString()
   db.insert(projects).values({

@@ -1,11 +1,11 @@
 import type { MeasurementPlanResponse, MeasurementReportResponse } from '@canonry/canonry-api-client'
 
 import type {
-  AdvancedMeasurementEvidence,
   AdvancedMeasurementMetric,
   AdvancedMeasurementOverviewReport,
   AdvancedMeasurementProperty,
 } from './AdvancedMeasurementOverview.js'
+import { evidenceKind, evidenceTone } from './model.js'
 
 type ActivePlan = NonNullable<MeasurementPlanResponse['active']>
 type PlanV1 = Extract<ActivePlan['plan'], { schemaVersion: 1 }>
@@ -35,22 +35,6 @@ function metric(rate: ReportTarget['mentionCoverage']): AdvancedMeasurementMetri
     ...(rate.unchecked === undefined ? {} : { unchecked: rate.unchecked }),
     ...(rate.citationNotMeasured === undefined ? {} : { citationNotMeasured: rate.citationNotMeasured }),
   }
-}
-
-function evidenceKind(classification: ReportEvidence['classification']): AdvancedMeasurementEvidence['kind'] {
-  if (classification === 'assigned') return 'this-property'
-  if (classification === 'sibling') return 'another-property'
-  if (classification === 'ownedUnmapped') return 'owned-unassigned'
-  if (classification === 'external') return 'external'
-  if (classification === 'ambiguous') return 'multiple-properties'
-  return 'invalid-url'
-}
-
-function evidenceTone(classification: ReportEvidence['classification']): AdvancedMeasurementEvidence['tone'] {
-  if (classification === 'assigned') return 'positive'
-  if (classification === 'external') return 'neutral'
-  if (classification === 'invalid') return 'negative'
-  return 'caution'
 }
 
 function reportDate(value: string | null): string {

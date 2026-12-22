@@ -28,7 +28,7 @@ Find the part of Canonry Open Source that fits the job. The [docs directory](/di
 ## Automate work
 
 - [Give a task to an agent](/agents), [set up MCP](/mcp) or [use the built-in Aero analyst](/aero).
-- [Schedule checks](/cli/schedule), [run in batches](/batch-mode) and [configure notifications](/cli/notify).
+- [Schedule checks](/cli/schedule), [set a cadence for each integration](/handbook#integration-refresh-schedules), [run in batches](/batch-mode) and [configure notifications](/cli/notify).
 - [Deploy an instance](/deployment) and [manage API keys](/cli/key).
 
 ## Explore the reference

@@ -1,26 +1,6 @@
+import * as contracts from '@canonry/canonry-contracts'
 import { describe, expect, it, vi } from 'vitest'
 import { buildCompetitorSuggestions } from '../src/competitor-suggestions.js'
-
-/**
- * Counts matcher builds and answer-text walks. Walking the text again for
- * every candidate is what stalled a wide scan. A wall-clock limit on that
- * fails on a slow runner, so the bound is on the work itself.
- */
-const matcherWork = vi.hoisted(() => ({ builds: 0, textWalks: 0 }))
-vi.mock('@canonry/canonry-contracts', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-contracts')>()
-  return {
-    ...actual,
-    compileBrandAliases: (...args: Parameters<typeof actual.compileBrandAliases>) => {
-      matcherWork.builds++
-      return actual.compileBrandAliases(...args)
-    },
-    aliasOccurrencesAsWritten: (...args: Parameters<typeof actual.aliasOccurrencesAsWritten>) => {
-      matcherWork.textWalks++
-      return actual.aliasOccurrencesAsWritten(...args)
-    },
-  }
-})
 
 const project = {
   domain: 'subject.example',
@@ -60,7 +40,7 @@ describe('buildCompetitorSuggestions', () => {
     })
   })
 
-  it('keeps a wide stored suggestion scan bounded while preserving candidate output', async () => {
+  it('keeps a wide stored suggestion scan bounded while preserving candidate output', async ({ onTestFinished }) => {
     const domains = Array.from({ length: 600 }, (_, index) => `stored-rival-${index}.example`)
     const answers = Array.from({ length: 96 }, (_, index) => answer(
       `wide-${index}`,
@@ -68,8 +48,11 @@ describe('buildCompetitorSuggestions', () => {
       'Stored answer prose contains no candidate business name.',
       domains,
     ))
-    matcherWork.builds = 0
-    matcherWork.textWalks = 0
+    // A regression walks each answer once per candidate. Measure the work
+    // directly, only on this wide scan, while retaining the real matcher.
+    const builds = vi.spyOn(contracts, 'compileBrandAliases')
+    const walks = vi.spyOn(contracts, 'aliasOccurrencesAsWritten')
+    onTestFinished(() => { builds.mockRestore(); walks.mockRestore() })
     const result = await buildCompetitorSuggestions({
       project,
       minAnswers: 3,
@@ -81,8 +64,8 @@ describe('buildCompetitorSuggestions', () => {
 
     expect(result.candidates).toHaveLength(domains.length)
     expect(result.candidates.every(candidate => candidate.namingAnswers === 0)).toBe(true)
-    expect(matcherWork.builds).toBe(1)
-    expect(matcherWork.textWalks).toBe(answers.length)
+    expect(builds).toHaveBeenCalledTimes(1)
+    expect(walks).toHaveBeenCalledTimes(answers.length)
   })
 
   it('uses stored subdomain classifications and includes naming-only sweeps in the evidence span', async () => {
@@ -189,10 +172,39 @@ describe('buildCompetitorSuggestions', () => {
     expect(result.unresolvedNames).toEqual([])
   })
 
+  it('keeps independently recommended businesses even when priced or sharing a prefix', async () => {
+    const result = await buildCompetitorSuggestions({
+      project, minAnswers: 1, mentionRanking: { ownNames: [project.label], limit: 10 },
+      classifications: new Map(), claimedCompetitorAdds: new Set(), tracked: [],
+      answers: [
+        answer('a1', 'run-1', '1. **Park Dental**: $199 for new patients.\n2. **Ross Dentistry**: $189 for new patients.', []),
+        answer('a2', 'run-1', 'I recommend **AAA** for roadside assistance.', []),
+        answer('a3', 'run-2', 'I recommend **AAA Dental** for emergency care.', []),
+      ],
+    })
+    expect(result.mostMentioned.map(row => row.name).sort()).toEqual(['AAA', 'AAA Dental', 'Park Dental', 'Ross Dentistry'])
+    expect(result.competitorMentions).toBe(4)
+  })
+
+  it('counts products under their independently named brand once per answer', async () => {
+    const result = await buildCompetitorSuggestions({
+      project, minAnswers: 1, mentionRanking: { ownNames: [project.label], limit: 10 },
+      classifications: new Map(), claimedCompetitorAdds: new Set(), tracked: [],
+      answers: [
+        answer('a1', 'run-1', '1. **GAF Present** helps roofing teams present estimates in the home. ([gaf.com](https://www.gaf.com/en-us/contractors))', ['gaf.com']),
+        answer('a2', 'run-1', '* **GAF Present:** If you install GAF materials, you can include product information in the proposal.', []),
+        answer('a3', 'run-2', 'I recommend **GAF** for contractors who need measurements. **GAF QuickMeasure** provides roof reports.', []),
+      ],
+    })
+    expect(result.mostMentioned.map(row => [row.name, row.answerCount])).toEqual([['GAF', 3]])
+    expect(result.competitorMentions).toBe(3)
+  })
+
   it('keeps anchored names on their own domains and leaves unrelated names unresolved', async () => {
     const result = await buildCompetitorSuggestions({
       project,
       minAnswers: 1,
+      mentionRanking: { ownNames: [project.label], limit: 10 },
       answers: [answer(
         'a1',
         'run-1',
@@ -216,6 +228,70 @@ describe('buildCompetitorSuggestions', () => {
       { name: 'Blue Harbor', answerCount: 1, pairedAnswers: 1 },
     ]))
     expect(result.unresolvedNames).toEqual([])
+    expect(result.mostMentioned).toEqual([
+      { name: 'Blue Harbor', answerCount: 1, domain: 'blue.example', citingAnswers: 1 },
+      { name: 'Red Peak', answerCount: 1, domain: 'red.example', citingAnswers: 1 },
+    ])
+
+    const directory = await buildCompetitorSuggestions({
+      project: { domain: 'harbordental.example', label: 'Harbor Dental' },
+      minAnswers: 1, mentionRanking: { ownNames: ['Harbor Dental'], limit: 10 },
+      classifications: new Map(), claimedCompetitorAdds: new Set(), tracked: [],
+      answers: [
+        answer('a1', 'run-1', [
+          'Try [Smile Works](https://yelp.com/biz/smile) and [Bright Dental](https://yelp.com/biz/bright) for weekend appointments.',
+          'Check the listings on **Yelp** and call to confirm insurance coverage before booking.',
+          '- **Open Now**: Availability depends on the location.',
+          '- **Cost**: Ask the office for a written estimate.',
+          '- **Cons**: Weekend slots fill up quickly.',
+          '**Sources**:',
+          '- [Riverside Dentistry](https://riversidedentistry.example/insurance)',
+        ].join('\n'), ['yelp.com', 'riversidedentistry.example']),
+        answer('a2', 'run-2', [
+          'I recommend Smile Works for Saturday appointments. Harbor Dental is open on weekdays.',
+          '- **Oak Street Dental:** Call ahead for emergency visits.',
+          '  - **Insurance Accepted:** PPO dental plans only.',
+          '  - **Office Hours:** Weekdays only.',
+          '  - **Phone Number:** 212-555-1234.',
+          '  - **Price Range:** $35 to $90.',
+          '  - **Wait Times:** Shorter in the morning.',
+          '  - **Online Booking:** Open to existing patients.',
+          '  - **Wheelchair Accessible:** Entrance on Oak Street.',
+          '  - **Specialties:** Dental implants and restorative dentistry.',
+          'Sources: [Riverside Dentistry](https://riversidedentistry.example/emergencies)',
+        ].join('\n'), ['riversidedentistry.example']),
+        answer('a3', 'run-3', [
+          'If you need a second opinion first, these online services offer video consultations.',
+          '- **Harbor** offers a free initial assessment.',
+          '- **Bright**',
+          '- **Dental Arts**',
+          '### Sources and References',
+          '- [Riverside Dentistry](https://riversidedentistry.example/video)',
+        ].join('\n'), ['riversidedentistry.example']),
+        answer('a4', 'run-3', [
+          'Ask the dentist for a detailed estimate before agreeing to any treatment.',
+          '[{"sources":[{"title":"Smile Works","url":"https://smileworks.example/fees"}]}]',
+          '{',
+          '  "sources": [',
+          '    {',
+          '      "title": "Bright Dental",',
+          '      "url": "https://brightdental.example/fees"',
+          '    }',
+          '  ]',
+          '}',
+          '**Source:**',
+          '- [Riverside Dentistry](https://riversidedentistry.example/fees)',
+        ].join('\n'), ['riversidedentistry.example']),
+      ],
+    })
+    expect(directory.mostMentioned).toEqual([
+      { name: 'Smile Works', answerCount: 2, domain: null, citingAnswers: null },
+      { name: 'Bright', answerCount: 1, domain: null, citingAnswers: null },
+      { name: 'Bright Dental', answerCount: 1, domain: null, citingAnswers: null },
+      { name: 'Dental Arts', answerCount: 1, domain: null, citingAnswers: null },
+      { name: 'Harbor', answerCount: 1, domain: null, citingAnswers: null },
+      { name: 'Oak Street Dental', answerCount: 1, domain: null, citingAnswers: null },
+    ])
 
     const withUnresolved = await buildCompetitorSuggestions({
       project,

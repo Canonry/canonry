@@ -1,13 +1,14 @@
 import Fastify from 'fastify'
 import { and, eq } from 'drizzle-orm'
 import { describe, expect, onTestFinished, test, vi } from 'vitest'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, runs } from '@canonry/canonry-db'
 
-import { gaRefreshDays, refreshAllIntegrations, type DataRefreshClient } from '../src/data-refresh.js'
+import { gaRefreshDays, refreshIntegration, type DataRefreshClient } from '../src/data-refresh.js'
 import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR } from '../src/cli-error.js'
-import { RunKinds, RunStatuses, RunTriggers, type RunTrigger } from '@canonry/canonry-contracts'
-import { apiRoutes, syncRunClaimKey } from '@canonry/canonry-api-routes'
-import { ApiClient } from '../src/client.js'
+import { refreshKinds, RunKinds, RunStatuses, RunTriggers, USAGE_TELEMETRY_HEADERS, type RunTrigger } from '@canonry/canonry-contracts'
+import { apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
+import { createScheduledRefreshClient } from '../src/scheduled-refresh-client.js'
 import * as gaIntegration from '../../integration-google-analytics/src/index.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
 
@@ -55,55 +56,25 @@ describe('gaRefreshDays', () => {
   })
 })
 
-describe('refreshAllIntegrations', () => {
-  test('holds one claim per integration while its scheduled call is pending and clears every claim', async () => {
-    const claims = new Set<string>()
-    const pending = Array.from({ length: 9 }, () => deferred<void>())
-    const client = makeClient({
-      gscSync: vi.fn(async () => { await pending[0]!.promise; return { id: 'gsc-run', status: 'queued' } }),
-      bingInspectSitemap: vi.fn(async () => { await pending[1]!.promise; return { id: 'bing-run', status: 'queued' } }),
-      gaSync: vi.fn(async () => { await pending[2]!.promise; return { synced: true } }),
-      triggerGbpSync: vi.fn(async () => { await pending[3]!.promise; return { runId: 'gbp-run', status: 'running' } }),
-      triggerAdsSync: vi.fn(async () => { await pending[4]!.promise; return { runId: 'ads-run', status: 'queued' } }),
-      triggerGoogleAdsSync: vi.fn(async () => { await pending[5]!.promise; return { id: 'google-ads-run', status: 'queued' } }),
-      triggerGtmSync: vi.fn(async () => { await pending[6]!.promise; return { id: 'gtm-run', status: 'queued' } }),
-      bingSync: vi.fn(async () => { await pending[7]!.promise; return { id: 'bing-sync-run', status: 'queued' } }),
-      webAnalyticsSync: vi.fn(async () => { await pending[8]!.promise; return { syncs: [] } }),
-    })
+test.each([
+  [RunKinds['ga-sync'], 'gaSync', { days: 32 }],
+  [RunKinds['web-analytics-sync'], 'webAnalyticsSync', {}],
+] as const)('dispatches %s alone with its scheduled options', async (kind, method, body) => {
+  const client = makeClient()
+  await refreshIntegration(client, 'proj', kind, new Date('2026-10-02T06:00:00Z'), () => false)
+  expect(client[method]).toHaveBeenCalledExactlyOnceWith('proj', body)
+  for (const [name, sync] of Object.entries(client)) {
+    if (name !== method) expect(sync).not.toHaveBeenCalled()
+  }
+})
 
-    const refresh = refreshAllIntegrations(client, 'proj', new Date('2026-09-28T12:00:00Z'), {
-      add: (key) => claims.add(key),
-      delete: (key) => claims.delete(key),
-    })
-    await vi.waitFor(() => expect(claims.has(syncRunClaimKey('proj', RunKinds['gsc-sync']))).toBe(true))
-    expect(claims).toEqual(new Set([
-      syncRunClaimKey('proj', RunKinds['gsc-sync']),
-      syncRunClaimKey('proj', RunKinds['bing-inspect-sitemap']),
-      syncRunClaimKey('proj', RunKinds['bing-sync']),
-      syncRunClaimKey('proj', RunKinds['ga-sync']),
-      syncRunClaimKey('proj', RunKinds['gbp-sync']),
-      syncRunClaimKey('proj', RunKinds['ads-sync']),
-      syncRunClaimKey('proj', RunKinds['google-ads-sync']),
-      syncRunClaimKey('proj', RunKinds['gtm-sync']),
-      syncRunClaimKey('proj', RunKinds['web-analytics-sync']),
-    ]))
-    pending.forEach(item => item.resolve())
-    await refresh
-    expect(claims).toHaveLength(0)
-  })
+// The authenticated host test exercises scheduling, overlap, and claimant
+// isolation. Run each adapter here against the same deterministic client.
+async function refreshAllIntegrations(client: DataRefreshClient, name: string, now = new Date()) {
+  await Promise.all(refreshKinds.map(kind => refreshIntegration(client, name, kind, now, () => false)))
+}
 
-  test('clears a claim when an endpoint refuses before inserting a run', async () => {
-    const claims = new Set<string>()
-    const client = makeClient({
-      gscSync: vi.fn(async () => { throw new Error('No GSC connection') }),
-    })
-
-    await refreshAllIntegrations(client, 'proj', new Date('2026-09-28T12:00:00Z'), {
-      add: (key) => claims.add(key),
-      delete: (key) => claims.delete(key),
-    })
-    expect(claims).toHaveLength(0)
-  })
+describe('scheduled integration requests', () => {
   test('fans out every integration sync for the project with explicit Google provider calls', async () => {
     const client = makeClient()
 
@@ -222,8 +193,7 @@ describe('refreshAllIntegrations', () => {
   })
 
   test('names only the GA failure saved by its response despite competing runs', async () => {
-    const db = createClient(':memory:')
-    migrate(db)
+    const db = createTestDatabase()
     const app = Fastify()
     const entries: LogEntry[] = []
     const remove = addLogListener(entry => { if (entry.module === 'DataRefresh') entries.push(entry) })
@@ -252,15 +222,22 @@ describe('refreshAllIntegrations', () => {
       vi.setSystemTime(new Date('2026-09-28T12:00:01.800Z'))
       throw new Error(runError)
     })
+    const surfaces: unknown[] = []
     app.addHook('onRequest', async request => {
+      if (request.url.endsWith('/ga/sync')) surfaces.push(request.headers[USAGE_TELEMETRY_HEADERS.surface])
       if (request.url.includes('/runs/')) {
         // This failure arrives after the refresh captured its end time.
         vi.setSystemTime(new Date('2026-09-28T12:00:02.000Z'))
         seedFailure('later-manual-failure', '2026-09-28T12:00:02.000Z')
       }
     })
+    const token = 'cnry_test_scheduler'
+    db.insert(apiKeys).values({
+      id: 'scheduler-key', name: 'scheduler', keyHash: hashApiKey(token),
+      keyPrefix: token.slice(0, 9), createdAt: startedAt,
+    }).run()
     await app.register(apiRoutes, {
-      db, skipAuth: true,
+      db, routePrefix: '/canonry/api/v1',
       ga4CredentialStore: {
         getConnection: () => ({
           projectName: 'proj', propertyId: '123', clientEmail: 'test@example.test',
@@ -270,8 +247,10 @@ describe('refreshAllIntegrations', () => {
         deleteConnection: () => false,
       },
     })
-    const address = await app.listen({ host: '127.0.0.1', port: 0 })
-    const api = new ApiClient(address, 'test-key', { skipProbe: true })
+    const api = createScheduledRefreshClient(app, '/canonry/', token)
+    const invalid = createScheduledRefreshClient(app, '/canonry/', 'revoked-key')
+    await expect(invalid.getProject('proj')).rejects.toMatchObject({ code: 'AUTH_INVALID', exitCode: 1, details: { httpStatus: 401 } })
+    await expect(api.getProject('proj')).resolves.toMatchObject({ id: 'proj' })
     let responseError: unknown
     const client = makeClient({
       gaSync: async () => {
@@ -293,6 +272,7 @@ describe('refreshAllIntegrations', () => {
       eq(runs.projectId, 'proj'), eq(runs.kind, RunKinds['ga-sync']),
       eq(runs.createdAt, '2026-09-28T12:00:01.000Z'),
     )).get()!
+    expect(surfaces).toEqual(['system'])
     expect(saved.status).toBe(RunStatuses.failed)
     const runId = saved.id
     expect(responseError).toMatchObject({ code: 'INTERNAL_ERROR', details: { httpStatus: 500, runId } })
@@ -387,10 +367,3 @@ describe('refreshAllIntegrations', () => {
     expect(failed).not.toHaveProperty('runId')
   })
 })
-
-function deferred<T>() {
-  let resolve!: (value: T | PromiseLike<T>) => void
-  let reject!: (reason?: unknown) => void
-  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}

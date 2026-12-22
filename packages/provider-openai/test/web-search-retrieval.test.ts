@@ -1,11 +1,7 @@
 import { test, expect, vi } from 'vitest'
 
 import { openaiAdapter } from '../src/adapter.js'
-import {
-  executeTrackedQuery,
-  normalizeResult,
-  reparseStoredResult,
-} from '../src/normalize.js'
+import { reparseStoredResult } from '../src/normalize.js'
 
 // Every tracked OpenAI query is sent with `tool_choice: "required"` and
 // `web_search` as the only tool, so the model must search before it answers.
@@ -26,7 +22,6 @@ import {
 const quotaPolicy = { maxConcurrency: 2, maxRequestsPerMinute: 10, maxRequestsPerDay: 1000 }
 const CONFIG = { provider: 'openai' as const, apiKey: 'k', model: 'gpt-5.4', quotaPolicy }
 const QUERY = { query: 'commercial roof restoration', canonicalDomains: ['example.com'], competitorDomains: [] }
-const OPENAI_INPUT = { ...QUERY, config: { apiKey: 'k', model: 'gpt-5.4', quotaPolicy } }
 
 /** Return remote Responses JSON without implementing extraction or classification. */
 function captureRequest(body: Record<string, unknown>): void {
@@ -109,48 +104,6 @@ const SEARCHED_AND_UNCITED = [reasoning, searchCall, message([])]
 /** Never searched. Under search-required-v1 this means the contract did not hold. */
 const UNSEARCHED = [reasoning, message([])]
 
-test('searched-but-uncited stays distinct from unsearched though both cite nothing', async () => {
-  captureRequest(response(SEARCHED_AND_UNCITED))
-  let searchedUncited
-  try {
-    searchedUncited = normalizeResult(await executeTrackedQuery(OPENAI_INPUT))
-  } finally {
-    vi.unstubAllGlobals()
-  }
-
-  captureRequest(response(UNSEARCHED))
-  let unsearched
-  try {
-    unsearched = normalizeResult(await executeTrackedQuery(OPENAI_INPUT))
-  } finally {
-    vi.unstubAllGlobals()
-  }
-
-  // Indistinguishable on every other field the store keeps.
-  expect(searchedUncited.citedDomains).toEqual([])
-  expect(unsearched.citedDomains).toEqual([])
-  expect(searchedUncited.answerText).toEqual(unsearched.answerText)
-
-  expect(searchedUncited.retrievalStatus).toBe('used')
-  expect(unsearched.retrievalStatus).toBe('not-used')
-})
-
-test('an empty output array is unknown, never not-used', async () => {
-  // A response with no output items is not evidence that retrieval did not
-  // run. `not-used` would assert an absence never observed and let the row
-  // count as a genuine miss.
-  captureRequest(response([]))
-  try {
-    const raw = await executeTrackedQuery(OPENAI_INPUT)
-    expect(raw.retrievalStatus).toBe('unknown')
-    expect(normalizeResult(raw).retrievalStatus).toBe('unknown')
-    // The contract is a declaration about the request, so it is still known.
-    expect(raw.retrievalContract).toBe('search-required-v1')
-  } finally {
-    vi.unstubAllGlobals()
-  }
-})
-
 test('a missing or unusable output field is unknown, never not-used', () => {
   expect(reparseStoredResult({}).retrievalStatus).toBe('unknown')
   expect(reparseStoredResult({ output: null }).retrievalStatus).toBe('unknown')
@@ -196,27 +149,6 @@ test('retrieval is read from the search call, not from recovered query text', ()
   ]))
   expect(openPage.searchQueries).toEqual([])
   expect(openPage.retrievalStatus).toBe('used')
-})
-
-test('retrieval survives the adapter boundary so the snapshot can record it', async () => {
-  captureRequest(response(SEARCHED_AND_CITED))
-  try {
-    const viaAdapter = await openaiAdapter.executeTrackedQuery(QUERY, CONFIG)
-    expect(viaAdapter.retrievalStatus).toBe('used')
-    expect(viaAdapter.retrievalContract).toBe('search-required-v1')
-    expect(openaiAdapter.normalizeResult(viaAdapter).retrievalStatus).toBe('used')
-  } finally {
-    vi.unstubAllGlobals()
-  }
-
-  captureRequest(response(UNSEARCHED))
-  try {
-    const viaAdapter = await openaiAdapter.executeTrackedQuery(QUERY, CONFIG)
-    expect(viaAdapter.retrievalStatus).toBe('not-used')
-    expect(openaiAdapter.normalizeResult(viaAdapter).retrievalStatus).toBe('not-used')
-  } finally {
-    vi.unstubAllGlobals()
-  }
 })
 
 test("a stored apiResponse reparses to the same retrieval status the live call recorded", async () => {

@@ -7,7 +7,8 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } fr
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { recordSentimentCompletion, parseJsonColumn, providerBatches, providerBatchRequests, runFills, runs, queries, competitors, projects, querySnapshots, siteCrawlAttempts, usageCounters } from '@canonry/canonry-db'
 import type { PricingTier, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchResultLine, ProviderBatchStatus, ProviderBatchSubmitResult, ProviderDispatchMode, ProviderErrorCode, ProviderName, LocationContext, MeasurementRunManifestV1, RawQueryResult, RunCompletionOrigin, RunFillStatus, RunProviderErrorDto, RunStatus, TrackedQueryRequest } from '@canonry/canonry-contracts'
-import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
+import {
+  modelIdSchema, type PublicModelCatalog, AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RunFillStatuses, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, ownValue, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
 import { CITED_URL_CAPTURE_VERSION, ONBOARDING_FLOW_VERSION, RunKinds, RunStatuses, RunTriggers, competitorIdentityAliases, competitorLabelFromDomain, computeCompetitorOverlap, extractRecommendedCompetitors, type CompetitorIdentityInput, bucketOnboardingCount, buildSimpleMeasurementDefinition, classifyProviderErrorMessage, mostActionableProviderErrorCode, withSkippedProviders, buildProviderRunError, buildRunErrorFromMessages, determineAnswerMentioned, isSearchLocationIgnored, isBrowserProvider, normalizeMeasurementExecutionQueryText, parseMeasurementRunManifestV1, providerSupportsLocationContext, serializeRunError, describeError } from '@canonry/canonry-contracts'
 import { answerIdentityChanged, answerIdentityFrom, backfillProjectAnswerMentions, captureSimpleMeasurementDefinition, createRunCompetitorResolver, measurementRunSlotState, measurementSlotKey, newerFullSweep, readAnswerIdentity, readMarketCompetitorNames, type AnswerIdentityFingerprint, type RunCompetitors } from '@canonry/canonry-api-routes'
 import type { ProviderRegistry, RegisteredProvider } from './provider-registry.js'
@@ -40,13 +41,83 @@ export async function runWithConcurrency<T>(
   const cap = Math.max(1, Math.min(limit, items.length))
   let cursor = 0
   const next = async (): Promise<void> => {
-    while (true) {
+    for (;;) {
       const idx = cursor++
       if (idx >= items.length) return
       await worker(items[idx]!)
     }
   }
   await Promise.all(Array.from({ length: cap }, next))
+}
+
+interface SweepQueue {
+  run(task: () => Promise<void>): Promise<void>
+}
+
+/**
+ * An API sweep keeps one waiter per provider behind its active calls. Pull at
+ * dispatch so the shared gate can raise or lower capacity during the run, and
+ * another project joins behind at most one waiting query from this producer.
+ * The gate drains its FIFO iteratively, including work added during dispatch.
+ */
+function runSweepSlots<T>(
+  items: readonly T[],
+  worker: (item: T, queue: SweepQueue) => Promise<void>,
+  gate: ProviderExecutionGate,
+  cancelled: AbortSignal,
+  admit: () => void,
+  stopped: () => boolean,
+): Promise<void> {
+  if (!items.length) return Promise.resolve()
+  const cancelReason = () => (
+    cancelled.reason instanceof Error
+      ? cancelled.reason
+      : new DOMException('Sweep canceled', 'AbortError')
+  )
+  if (cancelled.aborted) return Promise.reject(cancelReason())
+  const breaker = new AbortController()
+  const signal = AbortSignal.any([cancelled, breaker.signal])
+  return new Promise<void>((resolve, reject) => {
+    let cursor = 0
+    let pending = 0
+    function pull() {
+      if (cursor === items.length || signal.aborted) return
+      let advanced = false
+      const advance = () => {
+        if (advanced) return
+        advanced = true
+        pull()
+      }
+      const queue: SweepQueue = {
+        async run(task) {
+          try {
+            await gate.run(async () => {
+              advance()
+              try {
+                await task()
+              } finally {
+                // Remove the waiter before the gate charges another minute slot.
+                // Already dispatched calls still finish and record their results.
+                if (stopped()) breaker.abort()
+              }
+            }, signal, admit)
+          } catch (error) {
+            if (!breaker.signal.aborted || error !== breaker.signal.reason) throw error
+          }
+        },
+      }
+      pending++
+      void worker(items[cursor++]!, queue).then(() => {
+        // Guard against a worker returning without calling queue.run().
+        if (!advanced && !signal.aborted) advance()
+        if (--pending === 0) {
+          if (cancelled.aborted) reject(cancelReason())
+          else resolve()
+        }
+      }, reject)
+    }
+    pull()
+  })
 }
 
 const PROVIDER_FANOUT_DEFAULT = 8
@@ -236,6 +307,10 @@ function tallyBatchLedger(db: DatabaseClient, batchId: string): BatchLedgerTally
   }
 }
 
+function releasableBatchQuota(unbilled: number, reserved: number, released: number): number {
+  return Math.max(0, Math.min(unbilled, reserved) - released)
+}
+
 /**
  * Give back the reservation of a batch's unbilled lines: never more than the
  * row reserved, and never what was already given back. Returns the count
@@ -247,7 +322,7 @@ function releaseUnbilledBatchQuota(
   batch: Pick<typeof providerBatches.$inferSelect, 'quotaScope' | 'quotaPeriod' | 'quotaReserved' | 'quotaReleased'>,
   unbilled: number,
 ): number {
-  const released = Math.max(0, Math.min(unbilled, batch.quotaReserved) - batch.quotaReleased)
+  const released = releasableBatchQuota(unbilled, batch.quotaReserved, batch.quotaReleased)
   releaseDailyQueryQuota(db, { scope: batch.quotaScope, period: batch.quotaPeriod, count: released })
   return released
 }
@@ -273,6 +348,13 @@ const LEDGER_INSERT_ROWS = 1_000
 /** `{"requests":[` and `]}`: what one submission adds around its lines. */
 const BATCH_ENVELOPE_BYTES = 15
 
+/** A fresh submission drops the comma that an appended line would need. */
+function batchPlacement(count: number, bytes: number, lineBytes: number, maxRequests: number, maxBytes: number): 'sync' | 'split' | 'append' {
+  if (BATCH_ENVELOPE_BYTES + lineBytes > maxBytes) return 'sync'
+  if (count > 0 && (count >= maxRequests || bytes + lineBytes + 1 > maxBytes)) return 'split'
+  return 'append'
+}
+
 /**
  * Split one model's lines into submissions no larger than the request and
  * byte limits. A line too large for any submission cannot be batched at all;
@@ -284,13 +366,12 @@ function chunkBatchLines(lines: readonly BatchLine[], maxRequests: number, maxBy
   let current: BatchLine[] = []
   let currentBytes = BATCH_ENVELOPE_BYTES
   for (const line of lines) {
-    if (BATCH_ENVELOPE_BYTES + line.bytes > maxBytes) {
+    const placement = batchPlacement(current.length, currentBytes, line.bytes, maxRequests, maxBytes)
+    if (placement === 'sync') {
       oversized.push(line)
       continue
     }
-    // Lines after the first are joined by a comma.
-    const added = line.bytes + (current.length > 0 ? 1 : 0)
-    if (current.length > 0 && (current.length >= maxRequests || currentBytes + added > maxBytes)) {
+    if (placement === 'split') {
       chunks.push(current)
       current = []
       currentBytes = BATCH_ENVELOPE_BYTES
@@ -331,7 +412,18 @@ type SkippedProviders = Readonly<Record<string, ProviderAccountStreak>>
  * count) is not a failure of its own; its skip says why instead.
  */
 function calledProviderErrors(providerErrors: ReadonlyMap<ProviderName, string>, skipped: SkippedProviders): Map<ProviderName, string> {
-  return new Map([...providerErrors].filter(([provider]) => !(provider in skipped)))
+  return new Map([...providerErrors].filter(([provider]) => !Object.hasOwn(skipped, provider)))
+}
+
+function sweepFinalStatus(inserted: number, failed: number, shortfall: number, skipped: number): FinalRunStatus {
+  if (failed > 0 || shortfall > 0 || skipped > 0) return inserted === 0 ? RunStatuses.failed : RunStatuses.partial
+  return RunStatuses.completed
+}
+
+/** A fill can finish its parent only with a readable plan, no missing slots and no unbound snapshots. */
+function fillFinalStatus(planned: boolean, readable: boolean, missing: number, unbound: boolean, filled: number): RunFillStatus {
+  if (planned && readable && missing === 0 && !unbound) return RunFillStatuses.completed
+  return filled > 0 ? RunFillStatuses.partial : RunFillStatuses.failed
 }
 
 /**
@@ -347,11 +439,10 @@ function runOutcome(
   skipped: SkippedProviders,
 ): { status: FinalRunStatus; error: string | null } {
   const errors = calledProviderErrors(providerErrors, skipped)
-  const someFailed = errors.size > 0 || planShortfall > 0 || Object.keys(skipped).length > 0
-  const allFailed = inserted === 0 && someFailed
+  const status = sweepFinalStatus(inserted, errors.size, planShortfall, Object.keys(skipped).length)
   return {
-    status: allFailed ? RunStatuses.failed : someFailed ? RunStatuses.partial : RunStatuses.completed,
-    error: someFailed ? serializeRunError(withSkippedProviders(buildProviderRunError(errors), skipped)) : null,
+    status,
+    error: status === RunStatuses.completed ? null : serializeRunError(withSkippedProviders(buildProviderRunError(errors), skipped)),
   }
 }
 
@@ -427,7 +518,11 @@ function resolvePlanExecution(
   run: RunState,
   projectQueries: readonly typeof queries.$inferSelect[],
 ): PlanExecution | null {
-  if (!run.measurementPlanVersionId || !run.measurementManifest) return null
+  if (run.measurementPlanVersionId === null && run.measurementManifest === null) return null
+  // Never spend against the current project basket for a damaged frozen run.
+  if (run.measurementPlanVersionId === null || run.measurementManifest === null) {
+    throw new Error('MEASUREMENT_PLAN_INCOMPLETE: missing run revision or manifest')
+  }
   const manifest = parseMeasurementRunManifestV1(run.measurementManifest)
   const queryIdByText = new Map<string, string>()
   for (const row of projectQueries) {
@@ -589,7 +684,7 @@ export class JobRunner {
    * the sweep. The database marker (`pending_provider_errors`) covers the same
    * handoff across a restart.
    */
-  private readonly executing = new Map<string, number>()
+  private readonly executing = new Map<string, Set<AbortController>>()
   private readonly executingBatchRegistrations = new Map<symbol, {
     runId: string
     registrations: readonly RegisteredProvider[]
@@ -611,15 +706,12 @@ export class JobRunner {
 
 
   /** Claim a run for one `executeRun` call. The returned release is idempotent. */
-  private enterExecution(runId: string): () => void {
-    this.executing.set(runId, (this.executing.get(runId) ?? 0) + 1)
-    let released = false
+  private enterExecution(runId: string, execution: AbortController): () => void {
+    const active = this.executing.get(runId) ?? new Set<AbortController>()
+    active.add(execution)
+    this.executing.set(runId, active)
     return () => {
-      if (released) return
-      released = true
-      const remaining = (this.executing.get(runId) ?? 1) - 1
-      if (remaining > 0) this.executing.set(runId, remaining)
-      else this.executing.delete(runId)
+      if (active.delete(execution) && active.size === 0) this.executing.delete(runId)
     }
   }
 
@@ -639,7 +731,7 @@ export class JobRunner {
       .where(eq(providerBatches.runId, runId)).limit(1).get() !== undefined
   }
 
-  recoverStaleRuns(): void {
+  recoverStaleRuns(resumeGbpSync?: (runId: string, projectId: string) => boolean): void {
     // A fill the process died under never finalized. Fail the attempt only:
     // its parent stays `partial` and keeps every answer the fill recorded, so
     // a later fill picks up exactly the slots that are still missing.
@@ -672,6 +764,7 @@ export class JobRunner {
         status: runs.status,
         trigger: runs.trigger,
         startedAt: runs.startedAt,
+        finishedAt: runs.finishedAt,
       })
       .from(runs)
       .where(inArray(runs.status, ['running', 'queued']))
@@ -683,6 +776,9 @@ export class JobRunner {
     for (const run of stale) {
       // SEO receipts and uncertain billing are recovered by SeoRuntime.
       if (run.kind === RunKinds['seo-sync']) continue
+      if (run.kind === RunKinds['gbp-sync'] && run.trigger === RunTriggers.scheduled
+        && run.status === RunStatuses.queued && run.startedAt === null && run.finishedAt === null
+        && resumeGbpSync?.(run.id, run.projectId)) continue
       // A run that reached a provider batch is not lost with the process: its
       // batches live at the provider, and the poller resumes them.
       if (run.status === RunStatuses.running && this.recoverBatchRun(run.id)) continue
@@ -816,7 +912,8 @@ export class JobRunner {
     // The provider batches this sweep writes, so a failure or a cancellation
     // can stop them rather than leave them billing into a run that is over.
     const batchRowIds: string[] = []
-    const releaseExecution = this.enterExecution(runId)
+    const execution = new AbortController()
+    const releaseExecution = this.enterExecution(runId, execution)
     const batchExecution = Symbol(runId)
 
     try {
@@ -824,7 +921,7 @@ export class JobRunner {
       if (!existingRun) {
         throw new Error(`Run ${runId} not found`)
       }
-      runTrigger = existingRun.trigger ?? undefined
+      runTrigger = existingRun.trigger
       // A running run that already reached a provider batch is past (or in)
       // its sweep. Running it again would resubmit batches already paid for.
       if (
@@ -927,7 +1024,7 @@ export class JobRunner {
       } else {
         const projectProviders = providerOverride ?? (project.providers as ProviderName[])
         activeProviders = this.registry.getForProject(projectProviders).map((entry) => {
-          const override = project.providerModels[entry.adapter.name]
+          const override = ownValue(project.providerModels, entry.adapter.name)
           // An override stored before its model was retired resolves to the id
           // that answers now, matching what the registry holds for config.yaml.
           const model = override === undefined ? undefined : resolveProviderModel(entry.adapter.name, override)
@@ -948,7 +1045,7 @@ export class JobRunner {
       // telemetry), but nothing is dispatched to them and each is recorded as
       // skipped. A probe or a forced run skips none.
       const skipped: SkippedProviders = existingRun.skippedProviders ?? {}
-      const calledProviders = activeProviders.filter(provider => !(provider.adapter.name in skipped))
+      const calledProviders = activeProviders.filter(provider => !Object.hasOwn(skipped, provider.adapter.name))
 
       log.info('run.dispatch', {
         runId,
@@ -1057,9 +1154,8 @@ export class JobRunner {
       const batchProviders = new Set<ProviderName>()
       if (planExecution) {
         // Queued dispatch modes stay frozen; an unsupported adapter falls back to sync.
-        const frozenModes = existingRun.providerDispatchModes ?? {}
         for (const provider of apiProviders) {
-          if (frozenModes[providerKey(provider)] !== ProviderDispatchModes.batch) continue
+          if (ownValue(existingRun.providerDispatchModes, providerKey(provider)) !== ProviderDispatchModes.batch) continue
           if (adapterSupportsBatch(provider.adapter)) batchProviders.add(provider.adapter.name)
           else log.warn('run.batch-unsupported', { runId, provider: provider.adapter.name })
         }
@@ -1070,17 +1166,18 @@ export class JobRunner {
       const processQueryForProvider = async (
         registeredProvider: RegisteredProvider,
         q: typeof queries.$inferSelect,
+        queue?: SweepQueue,
       ): Promise<void> => {
         const { adapter, config } = registeredProvider
         const providerName = adapter.name
-        const gate = executionGates.get(providerName)
+        const gate = queue ?? executionGates.get(providerName)
         if (!gate) {
           throw new Error(`Missing execution gate for provider ${providerName}`)
         }
 
         try {
           await gate.run(async () => {
-            this.throwIfRunCancelled(runId)
+            if (!queue) this.throwIfRunCancelled(runId)
             const stoppedBy = failureBreaker.stoppedBy(providerName)
             if (stoppedBy !== undefined) {
               log.warn('query.skipped', { runId, provider: providerName, query: q.query, reason: 'provider-failing', error: stoppedBy })
@@ -1258,8 +1355,19 @@ export class JobRunner {
         callLatencies,
         onInserted: () => { totalSnapshotsInserted++ },
       }
-      const processNodeForProvider = (registeredProvider: RegisteredProvider, unit: PlanExecutionUnit): Promise<void> =>
-        this.executePlanSlot(slotContext, registeredProvider, unit)
+      const runApiSlots = <T>(
+        provider: RegisteredProvider,
+        items: readonly T[],
+        worker: (item: T, queue: SweepQueue) => Promise<void>,
+      ) => {
+        const name = provider.adapter.name
+        const gate = executionGates.get(name)
+        if (!gate) throw new Error(`Missing execution gate for provider ${name}`)
+        return runSweepSlots(items, worker, gate, execution.signal,
+          () => this.throwIfRunCancelled(runId),
+          () => failureBreaker.stoppedBy(name) !== undefined,
+        )
+      }
 
       // A simple run resolves its inputs at dispatch, unlike a plan-aware run
       // whose manifest is already immutable. Persist this exact resolved
@@ -1336,6 +1444,7 @@ export class JobRunner {
           batchRowIds,
         }
         await runWithConcurrency(apiProviders, resolveProviderFanout(), async (registeredProvider) => {
+          execution.signal.throwIfAborted()
           // A batch provider hands its slots to the provider's batch API. Only
           // the slots a batch cannot carry come back to be answered here, and
           // they run concurrently with every sync provider, exactly as today.
@@ -1351,21 +1460,18 @@ export class JobRunner {
               this.executingBatchRegistrations.delete(submitExecution)
             }
           } else units = unitsFor(registeredProvider)
-          await Promise.all(units.map(async (unit) => {
-            await processNodeForProvider(registeredProvider, unit)
-          }))
+          await runApiSlots(registeredProvider, units, (unit, queue) =>
+            this.executePlanSlot(slotContext, registeredProvider, unit, queue))
         })
         for (const registeredProvider of browserProviders) {
           for (const unit of unitsFor(registeredProvider)) {
-            await processNodeForProvider(registeredProvider, unit)
+            await this.executePlanSlot(slotContext, registeredProvider, unit)
           }
         }
       } else {
-        await runWithConcurrency(apiProviders, resolveProviderFanout(), async (registeredProvider) => {
-          await Promise.all(projectQueries.map(async (q) => {
-            await processQueryForProvider(registeredProvider, q)
-          }))
-        })
+        await runWithConcurrency(apiProviders, resolveProviderFanout(), registeredProvider =>
+          runApiSlots(registeredProvider, projectQueries, (q, queue) =>
+            processQueryForProvider(registeredProvider, q, queue)))
 
         // Browser providers still run query-by-query to preserve tab reuse semantics.
         for (const registeredProvider of browserProviders) {
@@ -1390,7 +1496,7 @@ export class JobRunner {
           const providerName = provider as ProviderName
           const dispatched = providerDispatchCounts.get(providerName) ?? 0
           // A skipped provider's slots stay missing on purpose; its skip says why.
-          if (dispatched >= units.length || providerErrors.has(providerName) || providerName in skipped) continue
+          if (dispatched >= units.length || providerErrors.has(providerName) || Object.hasOwn(skipped, providerName)) continue
           providerErrors.set(
             providerName,
             planIneligibleProviders.has(providerName)
@@ -1437,6 +1543,7 @@ export class JobRunner {
       // cancellation it is.
       if (!finalized && this.isRunCancelled(runId)) throw new RunCancelledError(runId)
     } catch (err: unknown) {
+      execution.abort(new RunCancelledError(runId))
       // A cancelled or failed sweep keeps the answers it stored.
       if (recording) this.reconcileRunAnswerFields(recording, projectId)
       const executionContext: RunExecutionContext = {
@@ -1520,6 +1627,7 @@ export class JobRunner {
                 location: executionContext.location,
                 answers: this.runAnswerUsage(runId),
                 callLatencies,
+                allowedModels: this.telemetryModelAllowlist(),
               }),
               ...describeRunFailure(err, runFailureSite(providerCallStart, providerCallEnd)),
               ...sampling.props,
@@ -1628,6 +1736,7 @@ export class JobRunner {
             location: executionContext.location,
             answers: this.runAnswerUsage(runId),
             callLatencies: input.callLatencies,
+            allowedModels: this.telemetryModelAllowlist(),
           }),
           ...buildProviderOutcomeProps(executionContext.providers, providerErrors, Object.keys(skippedProviders)),
           ...sampling.props,
@@ -1816,7 +1925,7 @@ export class JobRunner {
             .where(and(eq(providerBatchRequests.batchId, batch.id), inArray(providerBatchRequests.outcome, [...UNRECORDED_OUTCOMES])))
             .orderBy(asc(providerBatchRequests.executionId))
             .all()
-          const first = unrecorded[0]
+          const first = unrecorded.at(0)
           if (first) {
             add(batch.provider, `Batch answers not recorded: ${unrecorded.length} of ${batch.requestCount}. First: ${first.error ?? first.outcome}`)
           }
@@ -2155,13 +2264,17 @@ export class JobRunner {
    * its own.
    */
   async cancelRunBatches(runId: string, projectId: string): Promise<void> {
-    const sweepReports = this.isExecuting(runId)
+    const active = this.executing.get(runId)
+    // The cancellation hook also reaches sweeps waiting on a minute budget.
+    if (active && this.isRunCancelled(runId)) {
+      for (const execution of active) execution.abort(new RunCancelledError(runId))
+    }
     const ids = this.db.select({ id: providerBatches.id }).from(providerBatches)
       .where(and(eq(providerBatches.runId, runId), eq(providerBatches.projectId, projectId)))
       .all()
       .map(row => row.id)
     const marked = this.markBatchesCancelled(ids, 'Cancelled with its run.')
-    if (!sweepReports) {
+    if (!active) {
       const claimed = this.db.update(runs)
         .set({ pendingProviderErrors: null })
         .where(and(
@@ -2687,7 +2800,8 @@ export class JobRunner {
       const superseded = input.superseded
         || (parent !== undefined && newerFullSweep(txDb, { id: input.runId, projectId: parent.projectId, createdAt: parent.createdAt }) !== undefined)
       const state = measurementRunSlotState(txDb, input.runId)
-      const complete = state.planned && state.readable && state.missing.length === 0 && !state.hasUnboundSnapshot
+      const status = fillFinalStatus(state.planned, state.readable, state.missing.length, state.hasUnboundSnapshot, input.filled)
+      const complete = status === RunFillStatuses.completed
       let justCompleted = false
       if (complete) {
         justCompleted = txDb.update(runs)
@@ -2699,21 +2813,20 @@ export class JobRunner {
         // The run's error names only providers that still have gaps. A
         // provider this fill tried carries its new reason; any other keeps
         // its original entry untouched, raw detail included.
-        const previous = parseRunError(parent?.error)?.providers ?? {}
-        const fresh = buildProviderRunError(input.providerErrors).providers ?? {}
+        const previous = parseRunError(parent?.error)?.providers
+        const fresh = buildProviderRunError(input.providerErrors).providers
         const remaining = new Map<string, number>()
         for (const slot of state.missing) remaining.set(slot.provider, (remaining.get(slot.provider) ?? 0) + 1)
-        const providers: Record<string, RunProviderErrorDto> = {}
-        for (const [provider, count] of remaining) {
-          providers[provider] = fresh[provider] ?? previous[provider] ?? { message: `Expected measurements not run yet: ${count}.` }
-        }
+        const providers = Object.fromEntries<RunProviderErrorDto>([...remaining].map(([provider, count]) => [
+          provider,
+          ownValue(fresh, provider) ?? ownValue(previous, provider) ?? { message: `Expected measurements not run yet: ${count}.` },
+        ]))
         txDb.update(runs)
           .set({ error: serializeRunError({ providers }) })
           .where(and(eq(runs.id, input.runId), eq(runs.status, 'partial')))
           .run()
       }
 
-      const status: RunFillStatus = complete ? 'completed' : input.filled > 0 ? 'partial' : 'failed'
       const reason = input.fatal
         ?? (superseded ? 'Stopped because a newer sweep started; no answers were added behind it.' : null)
         ?? (input.providerErrors.size > 0 ? formatRunErrorOneLine(buildRunErrorFromMessages(input.providerErrors)) : null)
@@ -2742,11 +2855,12 @@ export class JobRunner {
     ctx: PlanSlotContext,
     registeredProvider: RegisteredProvider,
     unit: PlanExecutionUnit,
+    queue?: SweepQueue,
   ): Promise<void> {
     const { adapter, config: providerConfig } = registeredProvider
     const providerName = adapter.name
     const { domains: competitorDomains } = ctx.competitorsFor(unit.executionId)
-    const gate = ctx.executionGates.get(providerName)
+    const gate = queue ?? ctx.executionGates.get(providerName)
     if (!gate) {
       throw new Error(`Missing execution gate for provider ${providerName}`)
     }
@@ -2764,7 +2878,7 @@ export class JobRunner {
     if (ctx.fill?.shouldSkip(providerName, unit.executionId)) return
     try {
       await gate.run(async () => {
-        this.throwIfRunCancelled(ctx.runId)
+        if (!queue) this.throwIfRunCancelled(ctx.runId)
         // A fill checks again once its turn comes, before paying for the call:
         // another writer may have recorded the slot, its breaker may have
         // stopped this provider, or a newer sweep may have started meanwhile.
@@ -3062,11 +3176,37 @@ export class JobRunner {
     providerReservations.clear()
   }
 
+  /** Public model catalogs by telemetry connection, from the registered adapters. */
+  private telemetryModelAllowlist(): Map<string, PublicModelCatalog> {
+    const byConnection = new Map<string, PublicModelCatalog>()
+    for (const { adapter } of this.registry.getAll()) {
+      const connection = telemetryConnectionName(adapter.name)
+      const registry = adapter.modelRegistry
+      if (!registry) continue
+      const known = new Map<string, { id: string }>()
+      for (const id of [registry.defaultModel, ...(registry.knownModels ?? []).map(model => model.id)]) {
+        const parsed = modelIdSchema.safeParse(id)
+        if (parsed.success) known.set(parsed.data, { id: parsed.data })
+      }
+      if (known.size === 0) continue
+      const existing = byConnection.get(connection)
+      const merged = new Map<string, { id: string }>([
+        ...(existing?.knownModels ?? []).map(model => [model.id, { id: model.id }] as const),
+        ...known,
+      ])
+      byConnection.set(connection, {
+        defaultModel: existing?.defaultModel ?? registry.defaultModel,
+        knownModels: [...merged.values()],
+      })
+    }
+    return byConnection
+  }
+
   /** The answers a run stored, for `run.completed`. Telemetry only: a failed read reports none. */
   private runAnswerUsage(runId: string): RunAnswerUsage[] {
     try {
       return this.db
-        .select({ provider: querySnapshots.provider, usage: querySnapshots.usage, dispatchMode: querySnapshots.dispatchMode })
+        .select({ provider: querySnapshots.provider, usage: querySnapshots.usage, dispatchMode: querySnapshots.dispatchMode, model: querySnapshots.model, servedModel: querySnapshots.servedModel })
         .from(querySnapshots)
         .where(eq(querySnapshots.runId, runId))
         .all()
@@ -3210,6 +3350,7 @@ export class JobRunner {
         location: context.location,
         answers: this.runAnswerUsage(runId),
         callLatencies,
+        allowedModels: this.telemetryModelAllowlist(),
       }),
       { errorCode: 'RUN_CANCELLED' },
     )

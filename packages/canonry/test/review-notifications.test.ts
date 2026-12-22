@@ -1,11 +1,9 @@
 import * as reviewDelivery from '../src/review-webhook-delivery.js'
-import { test, expect, onTestFinished, vi } from 'vitest'
+import { test, expect, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, gbpLocations, gbpReviewRatings, gbpReviews, notifications, projects, writeNegativeReviewMaxStars } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { createClient, gbpLocations, gbpReviewRatings, gbpReviews, notifications, projects, writeNegativeReviewMaxStars } from '@canonry/canonry-db'
 import type { GbpReviewAlertState, GbpReviewOrigin, RatingWebhookPayload, ReviewWebhookPayload } from '@canonry/canonry-contracts'
 import { Notifier } from '../src/notifier.js'
 
@@ -18,10 +16,7 @@ const DAY = 24 * HOUR
 const ago = (ms: number) => new Date(Date.now() - ms).toISOString()
 
 function harness(opts: { events?: string[] | null } = {}) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-reviews-'))
-  onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   const projectId = crypto.randomUUID()
   db.insert(projects).values({

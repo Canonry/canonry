@@ -68,28 +68,14 @@ describe('agent ask scope parity', () => {
     expect(JSON.parse(await captureBody({ scope: 'read-only', context, limits }))).toMatchObject({ context, limits, scope: 'read-only' })
   })
 
-  it('omitted scope defaults to "all" so CLI turns keep write capability', async () => {
-    const body = await captureBody({})
-    expect(JSON.parse(body)).toMatchObject({ scope: AeroToolScopes.all })
+  it('defaults to write access without overriding the server profile', async () => {
+    const body = JSON.parse(await captureBody({}))
+    expect(body.scope).toBe(AeroToolScopes.all)
+    expect(body).not.toHaveProperty('profile')
   })
 
-  it('--scope read-only is forwarded to the server', async () => {
-    const body = await captureBody({ scope: AeroToolScopes.readOnly })
-    expect(JSON.parse(body)).toMatchObject({ scope: AeroToolScopes.readOnly })
-  })
-
-  it('--scope all is forwarded to the server', async () => {
-    const body = await captureBody({ scope: AeroToolScopes.all })
-    expect(JSON.parse(body)).toMatchObject({ scope: AeroToolScopes.all })
-  })
-
-  it('--profile ads-operator is forwarded to the server', async () => {
-    const body = await captureBody({ profile: AeroToolProfiles.adsOperator })
+  it('forwards an explicit scope and ads-operator profile together', async () => {
+    const body = await captureBody({ scope: AeroToolScopes.all, profile: AeroToolProfiles.adsOperator })
     expect(JSON.parse(body)).toMatchObject({ scope: AeroToolScopes.all, profile: AeroToolProfiles.adsOperator })
-  })
-
-  it('omitted profile stays omitted so the server default remains authoritative', async () => {
-    const body = await captureBody({})
-    expect(JSON.parse(body)).not.toHaveProperty('profile')
   })
 })

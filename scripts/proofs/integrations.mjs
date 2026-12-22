@@ -1,0 +1,105 @@
+import { parseSignature } from './translate.mjs'
+
+function rule(source, name, ensures, options = {}) {
+  const file = 'packages/' + (source.startsWith('config/') ? '' : 'integration-') + source + '.ts'
+  return { file, ...parseSignature(name), ensures, ...options }
+}
+
+const webflow = 'webflow/src/webflow-client'
+const vercel = 'vercel/src/drain'
+const traffic = 'traffic/src/rollup'
+const amplitude = 'web-analytics/src/providers/amplitude/index'
+const modelMatches = '(provider === "openrouter" ? model === "typesafe/jev-1.13" : model === "jev-1.13.0")'
+
+const verified = '("ip-in-published-list" in reasons)'
+const suspicious = '("scanner-path" in reasons || "scanner-burst" in reasons || "unusual-user-agent" in reasons)'
+const documented = '(("no-ip" in reasons || "no-published-list" in reasons) && "documented-user-agent" in reasons)'
+
+export const integrationsRules = [
+  rule('config/src/sentiment', 'sentimentInstallBlock(invalid, enabled, provider, model, hasKey)', [
+    '(outcome === "invalid-config") === invalid',
+    '(outcome === "install-disabled") === (!invalid && !enabled)',
+    '(outcome === "unsupported-model") === (!invalid && enabled && !' + modelMatches + ')',
+    '(outcome === "missing-credentials") === (!invalid && enabled && !hasKey && ' + modelMatches + ')',
+    '(outcome === null) === (!invalid && enabled && hasKey && ' + modelMatches + ')',
+  ], { output: 'string | null' }),
+  rule('typesafe/src/client', 'jevHttpFailure(status, retryable)', [
+    '(outcome === "provider-authorization") === (status === 401 || status === 403)',
+    '(outcome === "provider-context-limit") === (status === 413)',
+    '(outcome === "provider-rate-limit") === (status === 429)',
+    '(outcome === "provider-unavailable") === (retryable && !(status in [401, 403, 413, 429]))',
+    '(outcome === "provider-rejected") === (!retryable && !(status in [401, 403, 413, 429]))',
+  ]),
+  rule('wordpress-traffic/src/client', 'inWordpressWindow(at, since, until)', [
+    '!outcome === ((since !== undefined && at < since) || (until !== undefined && at >= until))',
+  ]),
+  rule('cloudflare-queue/src/client', 'completeQueueAck(ack, retry, expectedAck, expectedRetry)', [
+    '!outcome === ((ack !== undefined && ack !== expectedAck) || (retry !== undefined && retry !== expectedRetry))',
+  ]),
+  rule(webflow, 'webflowPageError(cursor, offset, previousTotal, total)', [
+    '(outcome === "upstream") === (cursor !== offset)',
+    '(outcome === "conflict") === (cursor === offset && previousTotal !== undefined && total !== previousTotal)',
+    '(outcome === null) === (cursor === offset && (previousTotal === undefined || total === previousTotal))',
+  ], { output: 'string | null' }),
+  rule(webflow, 'webflowNextOffset(cursor, total, advanced)', [
+    '(outcome === null) === (!advanced || total <= cursor)',
+    'outcome === null || outcome === cursor',
+  ], { output: 'number | null' }),
+  rule(webflow, 'webflowWriteUnconfirmed(method, status)', [
+    'outcome === (method !== "GET" && (status === 408 || status >= 500 || (status >= 300 && status <= 399)))',
+  ], { strings: ['Method'] }),
+  rule(webflow, 'retryWebflowThrottle(kind, delayMs)', [
+    '!outcome === (kind !== "rate_limited" || delayMs === undefined || delayMs === null || delayMs > 5000)',
+  ], { strings: ['WebflowErrorKind'] }),
+  rule(vercel, 'vercelDeadlineCursor(cursor, start, end, pulls)', [
+    '(outcome > cursor) === (cursor === start && end > start && pulls > 0)',
+    'outcome >= cursor',
+    'outcome > cursor ? outcome === (end - start > 300000 ? start + 300000 : end) : true',
+  ], ),
+  rule(vercel, 'vercelOverflowAction(span, pages)', [
+    '(outcome === "narrow") === (span > 1000)',
+    '(outcome === "repull") === (span <= 1000 && pages < 1000)',
+    '(outcome === "truncate") === (span <= 1000 && pages >= 1000)',
+  ], ),
+  rule(traffic, 'arrivalCoversStep(arrivedAt, stepAt, lookback)', [
+    'outcome === (arrivedAt >= stepAt - lookback && arrivedAt <= stepAt)',
+  ]),
+  rule(traffic, 'standInCoversLanding(arrival, landingAt, visitMs)', [
+    'outcome === (arrival.standIn && landingAt <= arrival.at && landingAt + visitMs >= arrival.at)',
+  ]),
+  rule(traffic, 'preferReferralCandidate(currentHop, nextHop, currentRank, nextRank)', [
+    'currentHop !== nextHop ? outcome === !nextHop : outcome === (nextRank > currentRank)',
+  ]),
+  rule(traffic, 'referralSessionClass(current, next)', [
+    '(outcome === "paid") === (current === "paid" || next === "paid")',
+    '(outcome === "organic") === (current !== "paid" && next !== "paid")',
+  ], { strings: ['AiReferralTrafficClass'] }),
+  rule(amplitude, 'amplitudeUnattributedCount(source, pages)', [
+    'outcome >= 0',
+    'outcome + pages === (pages >= source ? pages : source)',
+  ]),
+  rule(amplitude, 'amplitudeDayComplete(referrer, utm, capped)', [
+    '!outcome === (capped || !referrer || !utm)',
+  ]),
+  rule('wordpress/src/wordpress-client', 'wordpressAuditFlags(status, seo, words, schemas)', [
+    'outcome.noindex === (status === "publish" && seo.noindex === true)',
+    'outcome.thinContent === (words < 250)',
+    'outcome.missingTitle === (seo.title === null || seo.title === "")',
+    'outcome.missingDescription === (seo.description === null || seo.description === "")',
+    'outcome.missingSchema === (schemas === 0)',
+  ], { output: 'WordpressAuditFlags' }),
+  rule('cloud-run/src/client', 'cloudRunLogOrder(explicit, firstSync)', [
+    'explicit !== undefined ? outcome === explicit : outcome === (firstSync === true ? "timestamp desc" : "timestamp asc")',
+  ]),
+  rule('cloudflare-worker/src/normalize', 'cloudflareRequestUrl(host, path, query)', [
+    '(outcome === null) === (host === null)',
+    'host !== null && query === null ? outcome === "https://" + host + path : true',
+    'host !== null && query !== null ? outcome === "https://" + host + path + "?" + query : true',
+  ], { output: 'string | null' }),
+  rule('traffic/src/agent-trust', 'trustFor(reasons)', [
+    '(outcome === "verified") === ' + verified,
+    '(outcome === "likely_fake") === (!' + verified + ' && ' + suspicious + ')',
+    '(outcome === "likely_real") === (!' + verified + ' && !' + suspicious + ' && ' + documented + ')',
+    '(outcome === "unknown") === (!' + verified + ' && !' + suspicious + ' && !' + documented + ')',
+  ], { strings: ['AgentTrustReason'] }),
+]
