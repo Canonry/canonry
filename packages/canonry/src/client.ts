@@ -70,12 +70,13 @@ import type { ProjectSetupDto, RunCompletenessDto, RunFillRequest, RunFillRespon
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { detectAgentRuntime, normalizeAgentSlug, USAGE_TELEMETRY_HEADERS, type OutcomeSurface } from '@canonry/canonry-contracts'
-import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, parseCliInput } from './cli-error.js'
+import { CliError, EXIT_SYSTEM_ERROR, EXIT_USER_ERROR, httpExitCode, parseCliInput } from './cli-error.js'
 import { loadConfig } from './config.js'
 import { connectionFailureMessage, httpErrorDetails, isConnectionFailure, redactRequestTarget } from './client-reliability.js'
 import type { FailedRunSummary } from './data-refresh.js'
 import { PACKAGE_VERSION } from './package-version.js'
 import { getApiV1ProjectsByNameSchedules, getApiV1NotificationsEvents } from '@canonry/canonry-api-client'
+import { INTEGRATION_SCHEDULES_HEADER } from '@canonry/canonry-contracts'
 import type { LogQuery, OperationalLogListDto, NotificationEvent } from '@canonry/canonry-contracts'
 import { normalizeTelemetryStatus, type FeedbackAcceptedDto, type FeedbackSubmission, type TelemetryStatusInput } from '@canonry/canonry-contracts'
 import { OPERATIONAL_LOG_FIELDS_HEADER, OPERATIONAL_LOG_OPT_IN_CONTEXT_FIELDS, OPERATION_ACCESS_HEADER, STORED_ONLY_HEADER, OperationAccesses, matchOperationTemplate, operationAccess, operationalLogListReadSchema } from '@canonry/canonry-contracts'
@@ -1065,6 +1066,12 @@ export interface DiscoveryRunStartResponse {
  * first API call.
  */
 export interface ApiClientOptions {
+  /**
+   * Send every request this client makes through this fetch: the generated
+   * SDK's calls and its own (the base-path probe, streams, exports and the
+   * update check). For authenticated in-process requests.
+   */
+  fetch?: typeof fetch
   skipProbe?: boolean
   /** Enforce stored evidence only for this client, independently of process flags. */
   storedOnly?: boolean
@@ -1242,6 +1249,8 @@ export class ApiClient {
   private readonly storedOnly: boolean
   private readonly signal?: AbortSignal
   private heyClient: Client
+  /** Every request goes through this: the injected fetch, or the global one at call time. */
+  private readonly transport: typeof fetch
   private readonly requestHeaders: Record<string, string>
   /** Tracks the base URL most recently applied to `heyClient` so probe-driven updates only re-configure when something actually changed. */
   private heyClientBaseUrl: string
@@ -1250,6 +1259,7 @@ export class ApiClient {
     this.originUrl = baseUrl.replace(/\/$/, '')
     this.apiKey = apiKey
     this.probeSkipped = opts?.skipProbe ?? false
+    this.transport = opts?.fetch ?? ((input, init) => fetch(input, init))
     this.storedOnly = opts?.storedOnly === true
     this.signal = opts?.signal
     this.heyClientBaseUrl = this.originUrl
@@ -1266,7 +1276,7 @@ export class ApiClient {
       [USAGE_TELEMETRY_HEADERS.surface]: surface,
       ...(serverHosted ? {} : { [USAGE_TELEMETRY_HEADERS.agent]: detectAgentRuntime(process.env) }),
     }
-    this.heyClient = createHeyClient({ baseUrl: this.originUrl, apiKey: this.apiKey, headers: this.requestHeaders })
+    this.heyClient = createHeyClient({ baseUrl: this.originUrl, apiKey: this.apiKey, headers: this.requestHeaders, fetch: opts?.fetch })
     this.heyClient.interceptors.request.use((request) => {
       for (const [key, value] of Object.entries(storedOnlyRequestHeaders(request.method, request.url.toString(), this.storedOnly))) request.headers.set(key, value)
       const tags = usageTagStore.getStore()
@@ -1303,7 +1313,7 @@ export class ApiClient {
       this.probePromise = (async () => {
         try {
           const origin = new URL(this.originUrl).origin
-          const res = await fetch(`${origin}/health`, {
+          const res = await this.transport(`${origin}/health`, {
             headers: storedOnlyProbeHeaders(this.storedOnly),
             signal: this.requestSignal(AbortSignal.timeout(2000)),
           })
@@ -1411,11 +1421,10 @@ export class ApiClient {
         ? String(errorObj.message)
         : `HTTP ${result.response.status}: ${result.response.statusText}`
       const code = errorObj?.code ? String(errorObj.code) : 'API_ERROR'
-      const exitCode = result.response.status >= 500 ? EXIT_SYSTEM_ERROR : EXIT_USER_ERROR
       throw new CliError({
         code,
         message: msg,
-        exitCode,
+        exitCode: httpExitCode(result.response.status),
         details: httpErrorDetails(errorObj?.details, result.response),
       })
     }
@@ -1530,7 +1539,7 @@ export class ApiClient {
 
     let res: Response
     try {
-      res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body ?? {}),
+      res = await this.transport(url, { method: 'POST', headers, body: JSON.stringify(body ?? {}),
         signal: this.requestSignal(signal) })
     } catch (err) {
       if (err instanceof CliError) throw err
@@ -1558,8 +1567,7 @@ export class ApiClient {
           : null
       const msg = errorObj?.message ? String(errorObj.message) : `HTTP ${res.status}: ${res.statusText}`
       const code = errorObj?.code ? String(errorObj.code) : 'API_ERROR'
-      const exitCode = res.status >= 500 ? EXIT_SYSTEM_ERROR : EXIT_USER_ERROR
-      throw new CliError({ code, message: msg, exitCode, details: httpErrorDetails(errorObj?.details, res) })
+      throw new CliError({ code, message: msg, exitCode: httpExitCode(res.status), details: httpErrorDetails(errorObj?.details, res) })
     }
 
     return res
@@ -1734,7 +1742,7 @@ export class ApiClient {
     try {
       // The shared headers carry the surface label; without them a CLI export
       // is indistinguishable from a raw API caller in usage telemetry.
-      res = await fetch(url, {
+      res = await this.transport(url, {
         headers: { ...this.requestHeaders, ...storedOnlyHeaders },
         signal: this.requestSignal(),
       })
@@ -1763,8 +1771,8 @@ export class ApiClient {
       throw new CliError({
         code: error?.code ?? 'API_ERROR',
         message: error?.message ?? `HTTP ${res.status}: ${res.statusText}`,
-        exitCode: res.status >= 500 ? EXIT_SYSTEM_ERROR : EXIT_USER_ERROR,
-        details: { ...(error?.details ?? {}), httpStatus: res.status },
+        exitCode: httpExitCode(res.status),
+        details: httpErrorDetails(error?.details, res),
       })
     }
 
@@ -3038,7 +3046,7 @@ export class ApiClient {
     if (storedOnlyProbeHeaders(this.storedOnly)[STORED_ONLY_HEADER]) return null
     try {
       await this.probeBasePath()
-      const res = await fetch(`${this.originUrl}/health`, { signal: this.requestSignal(AbortSignal.timeout(2000)) })
+      const res = await this.transport(`${this.originUrl}/health`, { signal: this.requestSignal(AbortSignal.timeout(2000)) })
       if (!res.ok) return null
       const body = (await res.json()) as { updateAvailable?: unknown }
       return parseServerUpdateAvailable(body?.updateAvailable)
@@ -3166,7 +3174,10 @@ export class ApiClient {
 
   async listSchedules(project: string): Promise<ScheduleDto[]> {
     return this.invoke<ScheduleDto[]>(() =>
-      getApiV1ProjectsByNameSchedules({ client: this.heyClient, path: { name: project } }),
+      getApiV1ProjectsByNameSchedules({
+        client: this.heyClient, path: { name: project },
+        headers: { [INTEGRATION_SCHEDULES_HEADER]: 'true' },
+      }),
     )
   }
 
@@ -3179,6 +3190,7 @@ export class ApiClient {
       putApiV1ProjectsByNameSchedule({
         client: this.heyClient,
         path: { name: project },
+        headers: { [INTEGRATION_SCHEDULES_HEADER]: 'true' },
         body: body as never,
       }),
     )
@@ -6326,7 +6338,7 @@ export class ApiClient {
       getApiV1ProjectsByNameVisibilityCompare({
         client: this.heyClient,
         path: { name: project },
-        query: { from, to, ...selection },
+        query: { ...selection, from, to },
       }),
     )
   }
@@ -6389,7 +6401,7 @@ export class ApiClient {
       getApiV1ProjectsByNameBacklinksSources({
         client: this.heyClient,
         path: { name: project },
-        query: { excludeCrawlers: opts.excludeCrawlers ? '1' : undefined } as never,
+        query: { excludeCrawlers: opts.excludeCrawlers ? '1' : undefined },
       }),
     )
   }
@@ -6406,7 +6418,7 @@ export class ApiClient {
           release: opts.release,
           excludeCrawlers: opts.excludeCrawlers ? '1' : undefined,
           source: opts.source,
-        } as never,
+        },
       }),
     )
   }
@@ -6420,12 +6432,12 @@ export class ApiClient {
         client: this.heyClient,
         path: { name: project },
         query: {
-          limit: opts.limit,
-          offset: opts.offset,
+          limit: opts.limit?.toString(),
+          offset: opts.offset?.toString(),
           release: opts.release,
           excludeCrawlers: opts.excludeCrawlers ? '1' : undefined,
           source: opts.source,
-        } as never,
+        },
       }),
     )
   }

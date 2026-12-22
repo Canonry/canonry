@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -47,26 +48,24 @@ function captureStdout(fn: () => Promise<void>): { run: Promise<void>; lines: ()
   }
 }
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    createAdsCampaign: mockCreateAdsCampaign,
-    updateAdsCampaign: mockUpdateAdsCampaign,
-    getAdsAccount: mockGetAdsAccount,
-    searchAdsGeo: mockSearchAdsGeo,
-    getAdsConversionPixels: mockGetAdsConversionPixels,
-    getAdsConversionEventSettings: mockGetAdsConversionEventSettings,
-    getAdsDeliveryDiagnostics: mockGetAdsDeliveryDiagnostics,
-    getAdsLiveDelivery: mockGetAdsLiveDelivery,
-    getAdsOperation: mockGetAdsOperation,
-    getUnresolvedAdsOperations: mockGetUnresolvedAdsOperations,
-    reconcileAdsOperation: mockReconcileAdsOperation,
-    resumeAdsActivation: mockResumeAdsActivation,
-    createAdsActivationGrant: mockCreateAdsActivationGrant,
-    revokeAdsActivationGrant: mockRevokeAdsActivationGrant,
-    activateAdsCampaignTree: mockActivateAdsCampaignTree,
-    getAdsSummary: mockGetAdsSummary,
-    getAdsInsights: mockGetAdsInsights,
-  }),
+mockApiClient(() => ({
+  createAdsCampaign: mockCreateAdsCampaign,
+  updateAdsCampaign: mockUpdateAdsCampaign,
+  getAdsAccount: mockGetAdsAccount,
+  searchAdsGeo: mockSearchAdsGeo,
+  getAdsConversionPixels: mockGetAdsConversionPixels,
+  getAdsConversionEventSettings: mockGetAdsConversionEventSettings,
+  getAdsDeliveryDiagnostics: mockGetAdsDeliveryDiagnostics,
+  getAdsLiveDelivery: mockGetAdsLiveDelivery,
+  getAdsOperation: mockGetAdsOperation,
+  getUnresolvedAdsOperations: mockGetUnresolvedAdsOperations,
+  reconcileAdsOperation: mockReconcileAdsOperation,
+  resumeAdsActivation: mockResumeAdsActivation,
+  createAdsActivationGrant: mockCreateAdsActivationGrant,
+  revokeAdsActivationGrant: mockRevokeAdsActivationGrant,
+  activateAdsCampaignTree: mockActivateAdsCampaignTree,
+  getAdsSummary: mockGetAdsSummary,
+  getAdsInsights: mockGetAdsInsights,
 }))
 
 const {

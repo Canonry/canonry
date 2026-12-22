@@ -1,8 +1,18 @@
-import { and, asc, eq } from 'drizzle-orm'
-import { CheckCategories, CheckScopes, CheckStatuses, SchedulableRunKinds, shellQuote } from '@canonry/canonry-contracts'
-import { schedules } from '@canonry/canonry-db'
+import { asc, eq } from 'drizzle-orm'
+import { CheckCategories, CheckScopes, CheckStatuses, isScheduleEnabled, SchedulableRunKinds, shellQuote } from '@canonry/canonry-contracts'
+import { allSchedules as schedules } from '@canonry/canonry-db'
 import { schedulerCronRefusal } from '../../schedule-utils.js'
 import type { CheckDefinition } from '../types.js'
+
+/**
+ * How to stop schedules the scheduler cannot run. `schedule disable` resends
+ * the stored timezone, which the route refuses when the scheduler does not
+ * know it, so a row in an unknown one is removed instead.
+ */
+function stopOffer(rows: number, unknownZones: number): 'pause' | 'remove' | 'either' {
+  if (unknownZones === 0) return 'pause'
+  return unknownZones === rows ? 'remove' : 'either'
+}
 
 /**
  * Every enabled cron schedule of the project is one the scheduler runs. The
@@ -23,12 +33,12 @@ const scheduleCronCheck: CheckDefinition = {
       return { status: CheckStatuses.skipped, code: 'schedules.cron.no-project', summary: 'Project context required.' }
     }
     const crons = ctx.db
-      .select({ kind: schedules.kind, cronExpr: schedules.cronExpr, timezone: schedules.timezone, recurrence: schedules.recurrence, updatedAt: schedules.updatedAt })
+      .select({ enabled: schedules.enabled, integrationEnabled: schedules.integrationEnabled, kind: schedules.kind, cronExpr: schedules.cronExpr, timezone: schedules.timezone, recurrence: schedules.recurrence, updatedAt: schedules.updatedAt })
       .from(schedules)
-      .where(and(eq(schedules.projectId, project.id), eq(schedules.enabled, true)))
+      .where(eq(schedules.projectId, project.id))
       .orderBy(asc(schedules.kind))
       .all()
-      .filter(row => !row.recurrence && row.kind !== SchedulableRunKinds['seo-sync'])
+      .filter(row => isScheduleEnabled(row) && !row.recurrence && row.kind !== SchedulableRunKinds['seo-sync'])
     if (crons.length === 0) {
       return { status: CheckStatuses.skipped, code: 'schedules.cron.none', summary: 'No enabled cron schedule to check.' }
     }
@@ -49,13 +59,11 @@ const scheduleCronCheck: CheckDefinition = {
     const name = shellQuote(project.name)
     const only = refused.length === 1 ? refused[0]! : null
     const kind = only ? only.kind : '<kind>'
-    // `schedule set` resends the stored timezone unless given one, `disable`
-    // always does, and the route refuses a timezone the scheduler does not
-    // know. So the fix names a zone, and a schedule stored in an unknown one
-    // is removed, since it cannot be paused until it is set again with a zone.
-    const unknownZone = refused.some(row => row.reason === 'timezone-unknown')
-    const allUnknownZone = refused.every(row => row.reason === 'timezone-unknown')
-    const fix = unknownZone
+    const each = only ? 'it' : 'each'
+    const unknownZones = refused.filter(row => row.reason === 'timezone-unknown').length
+    // `schedule set` keeps every setting it is not given, so a stored timezone
+    // the scheduler does not know has to be replaced by name.
+    const fix = unknownZones > 0
       ? `\`canonry schedule set ${name} --kind ${kind} --cron <expr> --timezone <tz>\``
       : `\`canonry schedule set ${name} --kind ${kind} --cron <expr>\``
     const pause = `\`canonry schedule disable ${name} --kind ${kind}\``
@@ -63,13 +71,11 @@ const scheduleCronCheck: CheckDefinition = {
     // an alert or a log, so it names the row's version: the route refuses it
     // once the row has been set again.
     const remove = `\`canonry schedule remove ${name} --kind ${kind} --expected-updated-at ${only ? shellQuote(only.updatedAt) : '<updatedAt>'}\``
-    const stop = only
-      ? (only.reason === 'timezone-unknown' ? `remove it with ${remove}` : `pause it with ${pause}`)
-      : allUnknownZone
-        ? `remove each with ${remove}`
-        : unknownZone
-          ? `pause each with ${pause}; one in an unknown timezone can be paused only once it is set again with a zone, or removed with ${remove}`
-          : `pause each with ${pause}`
+    const stop = {
+      pause: `pause ${each} with ${pause}`,
+      remove: `remove ${each} with ${remove}`,
+      either: `pause each with ${pause}; one in an unknown timezone can be paused only once it is set again with a zone, or removed with ${remove}`,
+    }[stopOffer(refused.length, unknownZones)]
     return {
       status: CheckStatuses.warn,
       code: 'schedules.cron.unrunnable',
@@ -78,7 +84,7 @@ const scheduleCronCheck: CheckDefinition = {
         : `The scheduler cannot run ${refused.length} enabled schedules, so they never start: ${refused.map(row => row.kind).join(', ')}.`,
       remediation: only
         ? `${only.message} Then set it again with ${fix}, or ${stop}.`
-        : `Each schedule's reason${unknownZone ? ' and updatedAt are' : ' is'} in details, which the doctor prints with \`--format json\`. Set each again with ${fix}, or ${stop}.`,
+        : `Each schedule's reason${unknownZones > 0 ? ' and updatedAt are' : ' is'} in details, which the doctor prints with \`--format json\`. Set each again with ${fix}, or ${stop}.`,
       details: { checked: crons.length, schedules: refused },
       alert: {
         label: 'Schedule never runs',

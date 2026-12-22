@@ -1,17 +1,17 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
+import { promisify } from 'node:util'
 import os from 'node:os'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import type { SnapshotRequestDto } from '@canonry/canonry-contracts'
+import type { SnapshotReportDto, SnapshotRequestDto } from '@canonry/canonry-contracts'
 import { invokeCli } from './cli-test-utils.js'
-import { formatSnapshotText, formatSnapshotMarkdown, writeSnapshotMarkdown } from '../src/commands/snapshot.js'
-import { writeSnapshotPdf } from '../src/snapshot-pdf.js'
 
-const SNAPSHOT_FIXTURE = {
+const SNAPSHOT_FIXTURE: SnapshotReportDto = {
   companyName: 'Acme Corp',
   domain: 'acme.example.com',
   homepageUrl: 'https://acme.example.com',
@@ -36,8 +36,6 @@ const SNAPSHOT_FIXTURE = {
         name: 'Schema Completeness',
         weight: 8,
         score: 2,
-        grade: 'F',
-        status: 'fail',
         findings: [{ type: 'missing', message: 'No Organization schema detected.' }],
         recommendations: ['Add Organization and Service schema.'],
       },
@@ -109,9 +107,13 @@ describe('snapshot command', () => {
   let originalConfigDir: string | undefined
   let originalTelemetryDisabled: string | undefined
   let originalCi: string | undefined
-  let snapshotInputs: SnapshotRequestDto[]
+  const snapshotInputs: SnapshotRequestDto[] = []
+  let db: ReturnType<typeof createTestDatabase>
 
-  beforeEach(async () => {
+  // The snapshot route delegates to this read-only fixture. Only the recorded
+  // requests vary between cases, and the output modes use distinct filenames.
+  beforeEach(() => { snapshotInputs.length = 0 })
+  beforeAll(async () => {
     tmpDir = path.join(os.tmpdir(), `canonry-snapshot-${crypto.randomUUID()}`)
     fs.mkdirSync(tmpDir, { recursive: true })
 
@@ -121,17 +123,15 @@ describe('snapshot command', () => {
     process.env.CANONRY_CONFIG_DIR = tmpDir
     process.env.CANONRY_TELEMETRY_DISABLED = '1'
     process.env.CI = '1'
-    snapshotInputs = []
 
     const dbPath = path.join(tmpDir, 'test.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    db = createTestDatabase(dbPath)
 
     app = Fastify()
     app.register(apiRoutes, {
       db,
       skipAuth: true,
-      onSnapshotRequested: async (input) => {
+      onSnapshotRequested: async (input: SnapshotRequestDto) => {
         snapshotInputs.push(input)
         return SNAPSHOT_FIXTURE
       },
@@ -152,8 +152,9 @@ describe('snapshot command', () => {
     )
   })
 
-  afterEach(async () => {
-    await app.close()
+  afterAll(async () => {
+    await app?.close()
+    db?.$client.close()
     if (originalConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
     else process.env.CANONRY_CONFIG_DIR = originalConfigDir
     if (originalTelemetryDisabled === undefined) delete process.env.CANONRY_TELEMETRY_DISABLED
@@ -163,24 +164,7 @@ describe('snapshot command', () => {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  it('prints snapshot JSON via the CLI', async () => {
-    const result = await invokeCli([
-      'snapshot',
-      'Acme Corp',
-      '--domain',
-      'acme.example.com',
-      '--format',
-      'json',
-    ])
-
-    expect(result.exitCode).toBe(undefined)
-    expect(result.stderr).toBe('')
-    const parsed = JSON.parse(result.stdout) as typeof SNAPSHOT_FIXTURE
-    expect(parsed.audit.overallScore).toBe(58)
-    expect(parsed.summary.topCompetitors[0]?.name).toBe('widgetco.com')
-  })
-
-  it('accepts legacy --phrases as snapshot queries', async () => {
+  it('accepts legacy --phrases and returns the snapshot report as JSON', async () => {
     const result = await invokeCli([
       'snapshot',
       'Acme Corp',
@@ -194,6 +178,9 @@ describe('snapshot command', () => {
 
     expect(result.exitCode).toBe(undefined)
     expect(result.stderr).toBe('')
+    const parsed = JSON.parse(result.stdout) as SnapshotReportDto
+    expect(parsed.audit.overallScore).toBe(58)
+    expect(parsed.summary.topCompetitors[0]?.name).toBe('widgetco.com')
     expect(snapshotInputs.at(-1)?.queries).toEqual([
       'best enterprise widget provider',
       'who offers enterprise widget support',
@@ -234,7 +221,6 @@ describe('snapshot command', () => {
       expect(result.exitCode).toBe(undefined)
       expect(result.stdout).toContain('Markdown saved:')
       const files = fs.readdirSync(tmpDir).filter(f => f.endsWith('.md'))
-      expect(files.length).toBeGreaterThanOrEqual(1)
       const mdFile = files.find(f => f.includes('acme-corp-snapshot'))!
       expect(mdFile).toBeDefined()
       const content = fs.readFileSync(path.join(tmpDir, mdFile), 'utf-8')
@@ -256,47 +242,12 @@ describe('snapshot command', () => {
     ])
 
     expect(result.exitCode).toBe(undefined)
-    expect(fs.existsSync(mdPath)).toBe(true)
-    const content = fs.readFileSync(mdPath, 'utf-8')
-    expect(content).toContain('# AI Perception Snapshot: Acme Corp')
-    expect(content).toContain('58/100')
-    expect(result.stdout).toContain('Markdown saved:')
-  })
-
-  it('creates a PDF report when --pdf is provided', async () => {
-    const originalCwd = process.cwd()
-    process.chdir(tmpDir)
-    try {
-      const result = await invokeCli([
-        'snapshot',
-        'Acme Corp',
-        '--domain',
-        'acme.example.com',
-        '--pdf',
-      ])
-
-      expect(result.exitCode).toBe(undefined)
-      const pdfFiles = fs.readdirSync(tmpDir).filter(f => f.endsWith('.pdf'))
-      expect(pdfFiles.length).toBeGreaterThanOrEqual(1)
-      const pdfFile = pdfFiles.find(f => f.includes('acme-corp-snapshot'))!
-      expect(pdfFile).toBeDefined()
-      expect(fs.readFileSync(path.join(tmpDir, pdfFile)).subarray(0, 5).toString('utf-8')).toBe('%PDF-')
-      expect(result.stdout).toContain('PDF saved:')
-    } finally {
-      process.chdir(originalCwd)
-    }
-  })
-
-  it('formats text output with visibility and competitor details', () => {
-    const text = formatSnapshotText(SNAPSHOT_FIXTURE)
+    expect(result.stdout).toContain(`Markdown saved: ${mdPath}`)
+    const text = result.stdout
     expect(text).toContain('AEO audit: 58/100')
     expect(text).toContain('Top competitors AI recommended instead: widgetco.com (1), superwidgets.com (1)')
     expect(text).toContain('OpenAI')
-    expect(text).toContain('recommended instead: widgetco.com')
-  })
-
-  it('formats markdown with all report sections', () => {
-    const md = formatSnapshotMarkdown(SNAPSHOT_FIXTURE)
+    const md = fs.readFileSync(mdPath, 'utf-8')
     expect(md).toContain('# AI Perception Snapshot: Acme Corp')
     expect(md).toContain('**Agent Readiness score:** 58/100')
     expect(md).toContain('## Visibility Gap (Citations + Mentions)')
@@ -312,20 +263,32 @@ describe('snapshot command', () => {
     expect(md).toContain('Generated by [Canonry]')
   })
 
-  it('writes a standalone markdown report to a file', () => {
-    const mdPath = path.join(tmpDir, 'standalone.md')
-    const savedPath = writeSnapshotMarkdown(SNAPSHOT_FIXTURE, mdPath)
-
-    expect(savedPath).toBe(mdPath)
-    const content = fs.readFileSync(savedPath, 'utf-8')
-    expect(content).toContain('# AI Perception Snapshot: Acme Corp')
-  })
-
-  it('writes a standalone PDF report', async () => {
-    const pdfPath = path.join(tmpDir, 'standalone.pdf')
-    const savedPath = await writeSnapshotPdf(SNAPSHOT_FIXTURE, pdfPath)
-
-    expect(savedPath).toBe(pdfPath)
-    expect(fs.readFileSync(savedPath).subarray(0, 5).toString('utf-8')).toBe('%PDF-')
+  it('creates a PDF report when --pdf is provided', async () => {
+    const originalCwd = process.cwd()
+    process.chdir(tmpDir)
+    try {
+      const args = ['snapshot', 'Acme Corp', '--domain', 'acme.example.com', '--pdf', '--format', 'text']
+      const packageRoot = process.env.CANONRY_SMOKE_PACKAGE_ROOT
+      // The packaging job exercises the installed lazy chunk against the same local fixture.
+      const result = packageRoot
+        ? await promisify(execFile)(process.execPath, [path.join(packageRoot, 'bin/canonry.mjs'), ...args], {
+            env: { HOME: tmpDir, CANONRY_CONFIG_DIR: tmpDir, CANONRY_TELEMETRY_DISABLED: '1', CANONRY_DISABLE_UPDATE_CHECK: '1' },
+          })
+        : await invokeCli(args)
+      if ('exitCode' in result) expect(result.exitCode).toBeUndefined()
+      const pdfFiles = fs.readdirSync(tmpDir).filter(f => f.endsWith('.pdf'))
+      expect(pdfFiles).toHaveLength(1)
+      expect(pdfFiles[0]).toContain('acme-corp-snapshot')
+      const { PDFDocument } = await import('pdf-lib')
+      const pdfPath = path.join(tmpDir, pdfFiles[0]!)
+      const contents = fs.readFileSync(pdfPath)
+      expect(contents.subarray(0, 5).toString('utf-8')).toBe('%PDF-')
+      const pdf = await PDFDocument.load(contents)
+      expect(pdf.getTitle()).toBe('Acme Corp AI Perception Snapshot')
+      expect(pdf.getPageCount()).toBeGreaterThan(0)
+      expect(result.stdout).toContain(`PDF saved: ${fs.realpathSync(pdfPath)}`)
+    } finally {
+      process.chdir(originalCwd)
+    }
   })
 })

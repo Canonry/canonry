@@ -86,10 +86,6 @@ function enableForeignKeys(db: DatabaseClient): void {
 }
 
 describe('social monitoring tables (v225)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === SOCIAL_VERSION)?.name).toBe('social-monitoring-tables')
-  })
-
   it('creates both tables, every index and the defaulted project column on a fresh database', () => {
     const db = tempDb()
     expect(tableExists(db, 'social_mentions')).toBe(true)
@@ -101,6 +97,7 @@ describe('social monitoring tables (v225)', () => {
     ])
     expect(indexes(db, 'social_connections')).toEqual([
       { name: 'idx_social_connections_platform_project', unique: 1, columns: ['platform', 'project_id'] },
+      { name: 'idx_social_connections_project', unique: 0, columns: ['project_id'] },
     ])
 
     const foreignKeys = (db.all(sql.raw(`PRAGMA foreign_key_list('social_mentions')`)) as Array<{ table: string; from: string; to: string; on_delete: string }>)

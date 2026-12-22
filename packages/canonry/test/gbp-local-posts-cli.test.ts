@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,14 +8,8 @@ import { invokeCli } from './cli-test-utils.js'
 import { ApiClient } from '../src/client.js'
 import { gbpLocalPosts } from '../src/commands/gbp.js'
 
-vi.mock('../src/client.js', async (original) => {
-  const actual = await original<typeof import('../src/client.js')>()
-  return {
-    ...actual,
-    createApiClient: () =>
-      new actual.ApiClient('http://127.0.0.1:1', 'fixture'),
-  }
-})
+mockApiClient(() =>
+  new ApiClient('http://127.0.0.1:1', 'fixture'))
 afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()

@@ -1,11 +1,10 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, queries as queriesTable } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries as queriesTable } from '@canonry/canonry-db'
 import { RatioUnits, roundRatio, type QueryTopicDto, type VisibilityStatsCounts, type VisibilityStatsDto, type VisibilityStatsTopicRow } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 
@@ -54,16 +53,13 @@ const CLASS: Record<QueryKey, 'branded' | 'non-brand'> = {
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
   queryIds: Record<QueryKey, string>
 }
 let ctx: Ctx
 
 async function buildCtx(): Promise<Ctx> {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-topic-stats-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   // The fixture tracks two spellings of one query on purpose. It writes its
@@ -81,7 +77,7 @@ async function buildCtx(): Promise<Ctx> {
     queryIds[key] = crypto.randomUUID()
     db.insert(queriesTable).values({ id: queryIds[key], projectId, query: Q[key], createdAt: now }).run()
   }
-  return { app, db, tmpDir, projectId, queryIds }
+  return { app, db, projectId, queryIds }
 }
 
 /** A run row as the queue writes it. */
@@ -267,14 +263,11 @@ const plain = ({ total, citationNotMeasured, checked, mentioned, cited, mentionR
   ({ total, citationNotMeasured, checked, mentioned, cited, mentionRate, citedRate })
 
 describe('GET /projects/:name/visibility-stats?groupBy=topic', () => {
-  beforeEach(async () => {
+  beforeAll(async () => {
     ctx = await buildCtx()
     seedHistory()
   })
-  afterEach(async () => {
-    await ctx.app.close()
-    fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-  })
+  useSharedRouteFixture(() => ctx)
 
   const TOPIC_OF: Record<QueryKey, string> = {
     therapist: 'Mental health', anxiety: 'Mental health', brandedTherapy: 'Mental health',

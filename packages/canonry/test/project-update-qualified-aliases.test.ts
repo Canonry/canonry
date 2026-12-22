@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDto } from '@canonry/canonry-contracts'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
@@ -10,12 +11,10 @@ const mockGetProject = vi.fn()
 const mockPutProject = vi.fn()
 const mockPatchProject = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getProject: mockGetProject,
-    putProject: mockPutProject,
-    patchProject: mockPatchProject,
-  }),
+mockApiClient(() => ({
+  getProject: mockGetProject,
+  putProject: mockPutProject,
+  patchProject: mockPatchProject,
 }))
 
 const { PROJECT_CLI_COMMANDS } = await import('../src/cli-commands/project.js')

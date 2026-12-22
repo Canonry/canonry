@@ -36,6 +36,7 @@ import {
   normalizeCompetitorDomain,
   notFound,
   orderLocationsDefaultFirst,
+  parseDecimalInteger,
   resolveLocations,
   validationError,
   type DiscoveryBucket,
@@ -344,8 +345,8 @@ export async function discoveryRoutes(app: FastifyInstance, opts: DiscoveryRoute
     '/projects/:name/discover/sessions',
     async (request, reply) => {
       const project = resolveProject(app.db, request.params.name)
-      const parsedLimit = parseInt(request.query.limit ?? '', 10)
-      const limit = Number.isNaN(parsedLimit) || parsedLimit <= 0 ? 50 : parsedLimit
+      const parsedLimit = parseDecimalInteger(request.query.limit)
+      const limit = parsedLimit === null || parsedLimit <= 0 ? 50 : parsedLimit
 
       const rows = app.db
         .select()
@@ -413,8 +414,8 @@ export async function discoveryRoutes(app: FastifyInstance, opts: DiscoveryRoute
       // minProbeHits: recurrence floor (default 1). anchor: apply the subject
       // anchor (default true; pass anchor=false to disable for new-subject
       // discovery on a well-scoped project).
-      const parsedFloor = parseInt(request.query.minProbeHits ?? '', 10)
-      const minProbeHits = Number.isNaN(parsedFloor) || parsedFloor < 1 ? 1 : parsedFloor
+      const minProbeHits = request.query.minProbeHits === undefined ? 1 : parseDecimalInteger(request.query.minProbeHits)
+      if (minProbeHits === null || minProbeHits < 1) throw validationError('"minProbeHits" must be a positive integer')
       const applyAnchor = request.query.anchor !== 'false'
       const provider = session.seedProvider ?? 'gemini'
 

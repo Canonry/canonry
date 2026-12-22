@@ -1,6 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, queries, runs, querySnapshots, simpleMeasurementDefinitions, measurementPlanVersions, sentimentWorkItems, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, queries, runs, querySnapshots, simpleMeasurementDefinitions, measurementPlanVersions, sentimentWorkItems, type DatabaseClient } from '@canonry/canonry-db'
 import { buildSimpleMeasurementDefinition, canonicalMeasurementPlanV2Json, compileBrandAliases, createSentimentEvaluationDefinition, hostOf, matcherMatchesText, normalizeProjectAliases, sentimentClassifierInputSchema, type MeasurementPlanV2 } from '@canonry/canonry-contracts'
 import { SentimentService } from '../src/sentiment-service.js'
 import { selectSentimentSources } from '../src/sentiment-source.js'
@@ -11,7 +12,7 @@ import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapte
 let db: DatabaseClient
 const now = '2026-09-28T00:00:00.000Z'
 beforeEach(() => {
-  db = createClient(':memory:'); migrate(db)
+  db = createTestDatabase();
   db.insert(projects).values({ id: 'p', name: 'test', displayName: 'Changed live name', canonicalDomain: 'changed.example', country: 'US', language: 'fr', createdAt: now, updatedAt: now }).run()
   db.insert(queries).values({ id: 'q', projectId: 'p', query: 'Original reviews', createdAt: now }).run()
 })

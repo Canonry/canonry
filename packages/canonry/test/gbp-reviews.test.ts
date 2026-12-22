@@ -1,8 +1,8 @@
-import { describe, test, expect, beforeEach, onTestFinished, vi } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { createClient, migrate, gbpReviewRatings, gbpReviews, projects, runs } from '@canonry/canonry-db'
+import * as places from '@canonry/canonry-integration-google-places'
+import * as businessProfile from '@canonry/canonry-integration-google-business-profile'
+import { describe, test, expect, beforeEach, vi } from 'vitest'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { gbpReviewRatings, gbpReviews, projects, runs } from '@canonry/canonry-db'
 import { GbpApiError } from '@canonry/canonry-integration-google-business-profile'
 import {
   fetchLocationReviews,
@@ -15,17 +15,10 @@ import {
 const listReviewsMock = vi.fn()
 const getPlaceReviewSignalsMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google-business-profile', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-business-profile')>(
-    '@canonry/canonry-integration-google-business-profile',
-  )
-  return { ...actual, listReviews: (...a: unknown[]) => listReviewsMock(...a) }
-})
-vi.mock('@canonry/canonry-integration-google-places', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-places')>(
-    '@canonry/canonry-integration-google-places',
-  )
-  return { ...actual, getPlaceReviewSignals: (...a: unknown[]) => getPlaceReviewSignalsMock(...a) }
+beforeEach(() => {
+  vi.spyOn(businessProfile, 'listReviews').mockImplementation(listReviewsMock)
+  vi.spyOn(places, 'getPlaceReviewSignals').mockImplementation(getPlaceReviewSignalsMock)
+  return () => { vi.restoreAllMocks() }
 })
 
 const DAY = 86_400_000
@@ -33,10 +26,7 @@ const NOW = new Date('2026-09-26T12:00:00.000Z')
 const daysBefore = (n: number) => new Date(NOW.getTime() - n * DAY).toISOString()
 
 function tempDb() {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-gbp-reviews-'))
-  onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = NOW.toISOString()
   db.insert(projects).values({
     id: 'proj', name: 'harborline', displayName: 'Harborline', canonicalDomain: 'harborline.example.com',

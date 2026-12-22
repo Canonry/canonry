@@ -70,6 +70,8 @@ Shared execution contexts reuse one provider request across multiple property as
 
 For one project's dashboard figures and **What changed**, run `cnry overview <project> --summary --format json` or call `canonry_project_overview` with `summary: true`. Omit the option for the full report, including history and mention share. The CLI keeps `--all` for full reports.
 
+The project timeline groups answers by provider, model and location. A missing model and a model named `unknown` have separate scores and histories. In `GET /projects/:name/timeline`, read `modelRunIdentities[key]` when present for a `modelRuns` entry. It supplies the exact provider and nullable model when names contain colons or a label would collide. Other entries use the usual `provider:model` label, with `unknown` for a missing model.
+
 1. Open **AI Visibility**.
 2. Select a scope and query type.
 3. Select an answer engine, model, location, date range, or measured run when required.
@@ -81,7 +83,8 @@ Query search changes the list, not the summary denominator.
 The API returns counts, rates, and unavailable states. The browser does not derive rates.
 
 Branded and non-brand queries remain separate populations.
-**All classes** shows separate sections, not a pooled score.
+**All classes** shows separate sections in the operator dashboard.
+For a Simple project with a measured run, `queryClass=all` also returns `allQueryProviders` with per-engine coverage across every query, including unclassified answers. Pagination leaves these totals unchanged.
 Historical simple results without a frozen classification appear under **Unclassified**.
 Unknown or incomplete evidence is not a measured zero.
 
@@ -158,7 +161,7 @@ The CLI accepts `research list --cursor <cursor>`. Its JSON output preserves the
 
 The operator's project-wide **Run AI sweep** remains admin-gated.
 Group and property selection does not start a scoped sweep.
-Embeds expose measured results, not query publication or saved research administration.
+Simple embedded dashboards show one set of results across all queries. The trend and competitor ranking use their selected periods. **By engine** shows the latest check. Open any query to read the saved answers. Query type, location comparisons and sentiment are available in the operator dashboard.
 
 ## CLI and MCP
 
@@ -230,5 +233,7 @@ An answer is unattributable for a rate when it verifies a mention of none of tha
 An answer is unchecked for a citation rate when it was saved but its source-link capture was incomplete. Citation coverage leaves it out of both the numerator and the denominator, even when it captured a link to the Property, and reports the count as `unchecked` beside the denominator (absent means none). Among saved answers, the rate is unavailable with reason `evidence-incomplete` only when every one is unchecked; a missing answer (no saved observation) still withholds the rate, as below. The trend chart notes that Cited counts only checked answers whenever a plotted point left some out. The visibility report (summary, Property, group and query rows, trend points, competitor citation coverage), the Advanced Measurement overview, portfolio summary, rankings and changes, and the revision report apply the same rule. Every surface that shows the rate states the count beside it, including the CLI Property line and engine rows: "2 of 1152 answers had sources that could not be checked". A Property with unchecked answers and no captured citation counts as not measured in Property outcomes, never as mentioned only or neither. Simple projects never report `unchecked`: their citation state comes from stored cited domains, not URL capture, so the rule does not apply.
 
 `GET /projects/:name/visibility-report` exposes frozen coverage with separate query-class populations for Simple and Advanced Measurement. Its history window preserves comparison boundaries, and the latest summary retains its measurement date. The dedicated client and HTML Report surfaces are retired in [Canonry 7](report-retirement.md).
+
+Large visibility reports share one background reader per server. It starts a fresh snapshot when each queued request begins. Up to 16 requests can wait. If the queue fills, the server returns HTTP 429 (`QUOTA_EXCEEDED`). Wait briefly before retrying the same read.
 
 A saved positive citation remains visible in answer details even when source capture was incomplete, but citation coverage does not count it. Aggregate mention and citation coverage require a saved answer for every selected expected answer: a missing answer withholds the rate and never shrinks the denominator. To restore the rate, fill the run: `canonry run fill <run-id>` asks only the missing answers and saves them in the same run, so the rate returns without a new sweep. `canonry run completeness <run-id>` lists what is missing and whether a fill is allowed; a fill is refused once the run is more than 24 hours old, after the plan was republished, or once a newer sweep exists (full rules in the [CLI reference](../skills/canonry/references/canonry-cli.md)). An answer that was saved with no text is not missing, so a fill cannot replace it: it leaves mention coverage blank until the next sweep, while citation coverage still counts it when its source links were captured. A saved answer leaves a denominator in two cases only: unattributable answers leave mention coverage (`unattributed`), and unchecked answers leave citation coverage (`unchecked`). Provider and location filters narrow the expected population before completeness is evaluated. Property reach is existential: one verified occurrence establishes reach even when a different answer is uncertain.

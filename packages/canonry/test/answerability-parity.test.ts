@@ -1,8 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport } from '@modelcontextprotocol/client'
-import { apiKeys, projects, queries, runs, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, projects, queries, runs, createClient } from '@canonry/canonry-db'
 import { ANSWERABILITY_ADVANCED_AI_READS, ANSWERABILITY_NEXT_STEPS, ANSWERABILITY_SIGNAL_CATALOG, apiRoutes, hashApiKey } from '@canonry/canonry-api-routes'
 import { answerabilityDtoSchema, answerabilitySignalSchema } from '@canonry/canonry-contracts'
 import { ApiClient } from '../src/client.js'
@@ -12,7 +14,7 @@ import { OPERATOR_CLI_COMMANDS } from '../src/cli-commands/operator.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 
 let api: ApiClient
-vi.mock('../src/client.js', async importOriginal => ({ ...await importOriginal<typeof import('../src/client.js')>(), createApiClient: () => api }))
+mockApiClient(() => api)
 
 describe('answerability HTTP, CLI and MCP parity', () => {
   let db: ReturnType<typeof createClient>
@@ -24,7 +26,7 @@ describe('answerability HTTP, CLI and MCP parity', () => {
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date('2026-11-29T12:00:00.000Z'))
-    db = createClient(':memory:'); migrate(db)
+    db = createTestDatabase();
     const date = '2026-10-01T00:00:00.000Z'
     for (const name of ['example', 'other']) db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.com`, country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
     db.insert(apiKeys).values({ id: 'reader', name: 'Scoped reader', keyHash: hashApiKey(token), keyPrefix: token.slice(0, 9), scopes: ['read'], projectId: 'example', createdAt: date }).run()

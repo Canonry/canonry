@@ -9,12 +9,12 @@ import { eq } from 'drizzle-orm'
 import { fauxAssistantMessage } from '@earendil-works/pi-ai'
 import type { AgentMessage } from '@earendil-works/pi-agent-core'
 import { registerAeroFaux } from './helpers/aero-faux.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   backlinkDomains,
   ccReleaseSyncs,
   createClient,
-  migrate,
   projects,
   runs,
 } from '@canonry/canonry-db'
@@ -74,8 +74,7 @@ describe('P0 security and scalability regressions (canonry + db)', () => {
     const dir = makeTempDir('canonry-p0-s10-')
     const dbPath = path.join(dir, 'data.db')
     const configPath = path.join(dir, 'config.yaml')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const rootRaw = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
@@ -163,8 +162,7 @@ describe('P0 security and scalability regressions (canonry + db)', () => {
 
   it('S4: Aero drainNow forces read-only scope even after a prior interactive session used scope all', async () => {
     const dir = makeTempDir('canonry-p0-aero-')
-    const db = createClient(path.join(dir, 'data.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(dir, 'data.db'))
     const now = new Date().toISOString()
     const projectId = crypto.randomUUID()
     db.insert(projects).values({
@@ -243,8 +241,7 @@ describe('P0 security and scalability regressions (canonry + db)', () => {
 
   it('P1: executeBacklinkExtract chunks >4,500 linking domains without hitting SQLITE_MAX_VARIABLE_NUMBER', async () => {
     const dir = makeTempDir('canonry-p0-backlinks-')
-    const db = createClient(path.join(dir, 'data.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(dir, 'data.db'))
     const now = new Date().toISOString()
 
     const projectId = crypto.randomUUID()
@@ -308,8 +305,7 @@ describe('P0 security and scalability regressions (canonry + db)', () => {
   it('P7: recoverStaleRuns does not fail active runs when a second server fails to bind with EADDRINUSE', async () => {
     const dir = makeTempDir('canonry-p0-p7-')
     const dbPath = path.join(dir, 'data.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const now = new Date().toISOString()
 
     const projectId = crypto.randomUUID()

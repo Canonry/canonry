@@ -1,29 +1,12 @@
 import { vi, describe, it, expect, afterEach, beforeEach } from 'vitest'
 
-// Dispatch is stubbed so runCli returns immediately without touching the API.
-vi.mock('../src/cli-dispatch.js', async () => ({
-  ...(await vi.importActual<typeof import('../src/cli-dispatch.js')>('../src/cli-dispatch.js')),
-  dispatchRegisteredCommand: vi.fn().mockResolvedValue(true),
-}))
+import * as dispatch from '../src/cli-dispatch.js'
+import * as updates from '../src/update-check.js'
+import { runCli } from '../src/cli.js'
 
-// The cache read and the background refresh are stubbed; the formatter is real.
+// Exercise the real notice formatter without reading the cache or contacting npm.
 const mockCheckLatestVersionForCli = vi.fn().mockResolvedValue(null)
 const mockReadCachedUpdateAvailable = vi.fn()
-vi.mock('../src/update-check.js', async () => {
-  const actual = await vi.importActual<typeof import('../src/update-check.js')>('../src/update-check.js')
-  return {
-    formatUpdateNotice: actual.formatUpdateNotice,
-    checkLatestVersionForCli: mockCheckLatestVersionForCli,
-    readCachedUpdateAvailable: mockReadCachedUpdateAvailable,
-    notePrintedUpdateAvailable: actual.notePrintedUpdateAvailable,
-    getPrintedUpdateAvailable: actual.getPrintedUpdateAvailable,
-    checkLatestVersionForServer: vi.fn().mockReturnValue(null),
-    getServerUpdateStatus: vi.fn(),
-    isUpdateCheckEnabled: vi.fn().mockReturnValue(true),
-  }
-})
-
-const { runCli } = await import('../src/cli.js')
 
 const UPDATE = {
   current: '5.1.2',
@@ -39,6 +22,9 @@ describe('update notice', () => {
   let stdout: string[]
 
   beforeEach(() => {
+    vi.spyOn(dispatch, 'dispatchRegisteredCommand').mockResolvedValue(true)
+    vi.spyOn(updates, 'checkLatestVersionForCli').mockImplementation(mockCheckLatestVersionForCli)
+    vi.spyOn(updates, 'readCachedUpdateAvailable').mockImplementation(mockReadCachedUpdateAvailable)
     origIsTTY = process.stderr.isTTY
     mockCheckLatestVersionForCli.mockClear()
     mockReadCachedUpdateAvailable.mockReset().mockReturnValue(UPDATE)
@@ -55,6 +41,7 @@ describe('update notice', () => {
   })
 
   afterEach(() => {
+    updates.notePrintedUpdateAvailable(null)
     process.stderr.isTTY = origIsTTY as boolean
     vi.restoreAllMocks()
   })
@@ -94,9 +81,8 @@ describe('update notice', () => {
 
   it('prints before the command runs and refreshes the cache in the background', async () => {
     process.stderr.isTTY = false
-    const { dispatchRegisteredCommand } = await import('../src/cli-dispatch.js')
     let noticesAtDispatch = -1
-    vi.mocked(dispatchRegisteredCommand).mockImplementationOnce(async () => {
+    vi.mocked(dispatch.dispatchRegisteredCommand).mockImplementationOnce(async () => {
       noticesAtDispatch = notices().length
       return true
     })

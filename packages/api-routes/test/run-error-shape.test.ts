@@ -1,20 +1,17 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, runs } from '@canonry/canonry-db'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, runs } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-run-error-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 function insertProject(db: ReturnType<typeof createClient>, name: string) {
@@ -57,15 +54,12 @@ function insertRun(
 
 let ctx: ReturnType<typeof buildApp>
 
-beforeEach(async () => {
+beforeAll(async () => {
   ctx = buildApp()
   await ctx.app.ready()
 })
 
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ctx)
 
 describe('GET /api/v1/runs/:id error shape', () => {
   it('returns the new structured shape for runs written by the new writer', async () => {

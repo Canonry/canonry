@@ -4,6 +4,7 @@ import path from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq } from 'drizzle-orm'
 import { UNRECORDED_TRAFFIC_PATH } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   agentJourneyCaptureDays,
   agentJourneyEvents,
@@ -16,7 +17,6 @@ import {
   journeyEvents,
   journeyVisitors,
   journeyVisits,
-  migrate,
   migrationsTable,
   projects,
   rawEventSamples,
@@ -53,8 +53,7 @@ type Db = ReturnType<typeof createClient>
 type Owner = { projectId?: string, sourceId?: string }
 
 function harness(file = ':memory:'): Db {
-  const db = createClient(file)
-  migrate(db)
+  const db = createTestDatabase(file)
   onTestFinished(() => {
     db.$client.close()
   })

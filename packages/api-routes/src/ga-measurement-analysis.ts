@@ -11,6 +11,7 @@ import {
   gscSearchData,
 } from '@canonry/canonry-db'
 import {
+  integerInput,
   aiEngineForReferralSource,
   aiReferralEngineLabel,
   AiReferralTrafficClasses,
@@ -428,8 +429,8 @@ export function buildGaMeasurementAnalysis(
   if (!parsedHostScope.success) {
     throw validationError('"hostScope" must be one of: marketing, all')
   }
-  const limit = Number(options.limit ?? 100)
-  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+  const limit = integerInput(options.limit ?? 100)
+  if (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
     throw validationError('"limit" must be an integer between 1 and 100')
   }
 

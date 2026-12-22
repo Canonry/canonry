@@ -20,23 +20,9 @@ import { parseVisibilitySelection, visibilityReportFirstPageQuery } from '../src
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
-import { preloadAllLazyRoutes } from '../src/router/routes.js'
+import { preloadSetupShell } from './preload-setup-shell.js'
 
-// Routes are lazy-loaded in production (see
-// `apps/web/src/router/routes.tsx → lazyRouteComponent(...)`).
-// `renderToStaticMarkup` cannot suspend, so the lazy components must be
-// preloaded before any test renders them — otherwise the page <main>
-// element comes back empty. `preloadAllLazyRoutes` awaits every
-// `.preload()` promise so the components are synchronously available.
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
-
-type TestWindowConfig = {
-  __CANONRY_CONFIG__?: {
-    basePath?: string
-  }
-}
+beforeAll(preloadSetupShell)
 
 /**
  * These render ONE synchronous pass with renderToStaticMarkup, so no query ever
@@ -195,7 +181,7 @@ async function renderApp(
   )
 }
 
-test('overview route renders the premium portfolio dashboard', async () => {
+test('Overview shows project activity and keeps the title, sidebar and breadcrumb in sync', async () => {
   const html = await renderApp('/')
 
   expect(html).toContain('Open navigation')
@@ -205,12 +191,10 @@ test('overview route renders the premium portfolio dashboard', async () => {
   expect(html).toMatch(/Citypoint Dental NYC/)
   expect(html).toMatch(/Harbor Legal Group/)
   expect(html).toMatch(/src="\.\/favicon\.svg"/)
-})
+  expect(html).toMatch(/Northstar Orthopedics/)
+  expect(html).toMatch(/One follow-up run is queued/)
 
-// DESIGN.md: the sidebar label and the destination's page title match, and
-// one destination has one name wherever it is named.
-test('the root destination is named Overview in the sidebar, breadcrumb, page title and brand link', async () => {
-  const overview = new DOMParser().parseFromString(await renderApp('/'), 'text/html')
+  const overview = new DOMParser().parseFromString(html, 'text/html')
   const sidebar = overview.querySelector('#desktop-sidebar')!
   expect(sidebar.querySelector('a.sidebar-link[href="/"]')?.textContent).toBe('Overview')
   expect(overview.querySelector('h1.page-title')?.textContent).toBe('Overview')
@@ -220,12 +204,10 @@ test('the root destination is named Overview in the sidebar, breadcrumb, page ti
   expect(ownTrail.querySelector('a')).toBeNull()
   expect(sidebar.querySelector('a[aria-label="Canonry overview"]')?.getAttribute('href')).toBe('/')
 
-  const runs = new DOMParser().parseFromString(await renderApp('/runs'), 'text/html')
-  const trail = runs.querySelector('nav[aria-label="Breadcrumb"]')!
-  expect([...trail.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')])).toEqual([['Overview', '/']])
-  expect(trail.querySelector('.breadcrumb-current')?.textContent).toBe('Runs')
-  expect(runs.querySelector('.topbar')?.textContent).not.toMatch(/All projects|Home/)
-  expect(runs.querySelector('#desktop-sidebar a.sidebar-link[href="/"]')?.textContent).toBe('Overview')
+  expect(sidebar.textContent?.match(/vphase-1/g)).toEqual(['vphase-1'])
+  expect(sidebar.querySelector('.brand-version')?.textContent).toBe('vphase-1')
+  expect(sidebar.querySelector('.footer-version')).toBeNull()
+  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['GitHub', 'Discord', 'X', 'YouTube'])
 })
 
 test('the setup breadcrumb names the page as its heading does', async () => {
@@ -235,18 +217,7 @@ test('the setup breadcrumb names the page as its heading does', async () => {
   expect(await crumb('/setup?project=citypoint-dental')).toBe('Project setup')
   // The first setup and the established wizard keep the plain crumb.
   expect(await crumb('/setup?project=citypoint-dental&onboarding=first-run')).toBe('Setup')
-  expect(await crumb('/setup?experience=legacy')).toBe('Setup')
   expect(await crumb('/setup')).toBe('Setup')
-})
-
-test('the sidebar shows the version once, in the brand lockup, and keeps the product links', async () => {
-  const doc = new DOMParser().parseFromString(await renderApp('/'), 'text/html')
-  const sidebar = doc.querySelector('#desktop-sidebar')!
-
-  expect(sidebar.textContent?.match(/vphase-1/g)).toEqual(['vphase-1'])
-  expect(sidebar.querySelector('.brand-version')?.textContent).toBe('vphase-1')
-  expect(sidebar.querySelector('.footer-version')).toBeNull()
-  expect([...sidebar.querySelectorAll('.footer a')].map(link => link.getAttribute('aria-label') ?? link.textContent)).toEqual(['GitHub', 'Discord', 'X', 'YouTube'])
 })
 
 test('project route renders a concise visibility summary with progressive detail', async () => {
@@ -264,7 +235,8 @@ test('project route renders a concise visibility summary with progressive detail
   // Agent Readiness is one name: the tab label, its `agent-readiness` route and embed token.
   expect(html).toMatch(/Agent Readiness/)
   expect(html).not.toMatch(/Site Health/)
-  const subnav = new DOMParser().parseFromString(html, 'text/html').querySelector('.project-subnav')
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  const subnav = doc.querySelector('.project-subnav')
   const visibleTabs = [...(subnav?.querySelectorAll('.project-subnav-link') ?? [])]
     .filter(link => !link.closest('.project-subnav-measure'))
     .map(link => link.textContent?.trim())
@@ -272,7 +244,6 @@ test('project route renders a concise visibility summary with progressive detail
     'AI Visibility', 'Search engines', 'SEO', 'Activity', 'Agent Readiness', 'Journeys', 'Server traffic', 'Queries', 'More',
   ])
   // The trend chart is the first card after the tabs: no Visibility card above it.
-  const doc = new DOMParser().parseFromString(html, 'text/html')
   const sidebar = doc.querySelector('#desktop-sidebar')!
   expect(sidebar.querySelector('a[href$="/settings"]:not([href="/settings"])')).toBeNull()
   expect(sidebar.querySelector('a[href="/settings"]')?.textContent).toBe('Settings')
@@ -318,6 +289,12 @@ test('runs route renders the operational timeline and filters', async () => {
   expect(html).toMatch(/All statuses/)
   expect(html).toMatch(/Queued follow-up after local ranking movement/)
   expect(html).toMatch(/Citation losses on emergency-intent prompts/)
+  const runs = new DOMParser().parseFromString(html, 'text/html')
+  const trail = runs.querySelector('nav[aria-label="Breadcrumb"]')!
+  expect([...trail.querySelectorAll('a')].map(link => [link.textContent, link.getAttribute('href')])).toEqual([['Overview', '/']])
+  expect(trail.querySelector('.breadcrumb-current')?.textContent).toBe('Runs')
+  expect(runs.querySelector('.topbar')?.textContent).not.toMatch(/All projects|Home/)
+  expect(runs.querySelector('#desktop-sidebar a.sidebar-link[href="/"]')?.textContent).toBe('Overview')
 })
 
 test('settings route loads connection details while retaining integration and service health', async () => {
@@ -328,6 +305,9 @@ test('settings route loads connection details while retaining integration and se
   expect(html).toMatch(/Loading connections/)
   expect(html).toMatch(/Service health/)
   expect(html).toMatch(/Google OAuth/)
+  // The config folder is named by how it is chosen, since a server can start with CANONRY_CONFIG_DIR.
+  expect(html).toMatch(/config\.yaml in the config folder: ~\/\.canonry, or the folder CANONRY_CONFIG_DIR names/)
+  expect(html).toMatch(/Configure Google OAuth|Update OAuth app/)
 })
 
 test('traffic route offers a source-agnostic connect entry point', async () => {
@@ -337,15 +317,6 @@ test('traffic route offers a source-agnostic connect entry point', async () => {
   expect(html).toMatch(/Connect a source/)
   expect(html).toMatch(/AI crawler hits and referral sessions from your server logs/)
   expect(html).not.toMatch(/Cloud Run logs or the WordPress Traffic Logger plugin/)
-})
-
-test('settings route renders the shared Google OAuth configuration card', async () => {
-  const html = await renderApp('/settings')
-
-  expect(html).toMatch(/Google OAuth/)
-  // The config folder is named by how it is chosen, since a server can start with CANONRY_CONFIG_DIR.
-  expect(html).toMatch(/config\.yaml in the config folder: ~\/\.canonry, or the folder CANONRY_CONFIG_DIR names/)
-  expect(html).toMatch(/Configure Google OAuth|Update OAuth app/)
 })
 
 test('setup route skips completed health checks and starts at project creation', async () => {
@@ -439,17 +410,11 @@ test('overview route renders first-run onboarding guidance when there are no pro
   expect(html).toMatch(/Launch setup/)
 })
 
-test('default overview covers multiple projects and recent runs', async () => {
-  const html = await renderApp('/')
-
-  expect(html).toMatch(/Northstar Orthopedics/)
-  expect(html).toMatch(/One follow-up run is queued/)
-  expect(html).not.toMatch(/Infrastructure/)
-})
-
 test('setup route renders step indicator with all step labels', async () => {
   const html = await renderApp('/setup?experience=legacy')
 
+  const doc = new DOMParser().parseFromString(html, 'text/html')
+  expect(doc.querySelector('nav[aria-label="Breadcrumb"] .breadcrumb-current')?.textContent).toBe('Setup')
   expect(html).toMatch(/System check/)
   expect(html).toMatch(/Create project/)
   expect(html).toMatch(/Queries/)
@@ -575,7 +540,7 @@ test('fetchServiceStatus reports transport failures', async () => {
 
 test('fetchServiceStatus respects basePath for public health endpoints', async () => {
   const realFetch = globalThis.fetch
-  const originalWindow = (globalThis as typeof globalThis & { window?: TestWindowConfig }).window
+  const originalConfig = window.__CANONRY_CONFIG__
   const fetchMock = vi.fn(async () =>
     new Response(
       JSON.stringify({
@@ -590,11 +555,12 @@ test('fetchServiceStatus respects basePath for public health endpoints', async (
       },
     ))
   globalThis.fetch = fetchMock as unknown as typeof fetch
-  ;(globalThis as typeof globalThis & { window?: TestWindowConfig }).window = { __CANONRY_CONFIG__: { basePath: '/canonry/' } }
+  window.__CANONRY_CONFIG__ = { basePath: '/canonry/' }
 
   onTestFinished(() => {
     globalThis.fetch = realFetch
-    ;(globalThis as typeof globalThis & { window?: TestWindowConfig }).window = originalWindow
+    if (originalConfig) window.__CANONRY_CONFIG__ = originalConfig
+    else delete window.__CANONRY_CONFIG__
   })
 
   await fetchServiceStatus('/health', 'API')
@@ -626,7 +592,7 @@ test('fetchServiceStatus adds troubleshooting hint for 404 health responses', as
 
 test('fetchHealthCheck uses the public health endpoint', async () => {
   const realFetch = globalThis.fetch
-  const originalWindow = (globalThis as typeof globalThis & { window?: TestWindowConfig }).window
+  const originalConfig = window.__CANONRY_CONFIG__
   const fetchMock = vi.fn(async () =>
     new Response(
       JSON.stringify({ status: 'ok' }),
@@ -638,11 +604,12 @@ test('fetchHealthCheck uses the public health endpoint', async () => {
       },
     ))
   globalThis.fetch = fetchMock as unknown as typeof fetch
-  ;(globalThis as typeof globalThis & { window?: TestWindowConfig }).window = { __CANONRY_CONFIG__: { basePath: '/canonry/' } }
+  window.__CANONRY_CONFIG__ = { basePath: '/canonry/' }
 
   onTestFinished(() => {
     globalThis.fetch = realFetch
-    ;(globalThis as typeof globalThis & { window?: TestWindowConfig }).window = originalWindow
+    if (originalConfig) window.__CANONRY_CONFIG__ = originalConfig
+    else delete window.__CANONRY_CONFIG__
   })
 
   await expect(fetchHealthCheck()).resolves.toEqual({ status: 'ok' })

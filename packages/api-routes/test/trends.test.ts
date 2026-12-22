@@ -1,16 +1,14 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   backlinkDomains,
   backlinkSummaries,
   bingCoverageSnapshots,
   createClient,
   gscCoverageSnapshots,
-  migrate,
   projects,
   runs,
   siteAuditSnapshots,
@@ -21,16 +19,13 @@ import { apiRoutes } from '../src/index.js'
 interface Ctx {
   app: ReturnType<typeof Fastify>
   db: ReturnType<typeof createClient>
-  tmpDir: string
   projectId: string
 }
 
 let ctx: Ctx
 
-beforeEach(async () => {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-trends-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   const projectId = crypto.randomUUID()
@@ -40,13 +35,10 @@ beforeEach(async () => {
     country: 'US', language: 'en', providers: [], locations: [], createdAt: at, updatedAt: at,
   }).run()
   await app.ready()
-  ctx = { app, db, tmpDir, projectId }
+  ctx = { app, db, projectId }
 })
 
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+useSharedRouteFixture(() => ctx)
 
 async function trends(query: string): Promise<{ status: number; body: TrendsResponse }> {
   const response = await ctx.app.inject(`/api/v1/projects/trends/trends?${query}`)

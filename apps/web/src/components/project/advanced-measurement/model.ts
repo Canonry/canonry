@@ -1,3 +1,6 @@
+import type { MeasurementReportResponse } from '@canonry/canonry-api-client'
+import type { AdvancedMeasurementEvidence } from './AdvancedMeasurementOverview.js'
+
 export type AdvancedMeasurementSurface =
   | 'simple-overview'
   | 'advanced-overview-v1'
@@ -42,6 +45,25 @@ export function resolveAdvancedMeasurementMode(status: AdvancedMeasurementStatus
     surface: 'advanced-overview',
     setupAction: status.hasDraft ? 'continue' : 'edit',
   }
+}
+
+// Both published plan formats read the same stored source classifications.
+type ReportEvidence = MeasurementReportResponse['evidence'][number]
+
+export function evidenceKind(classification: ReportEvidence['classification']): AdvancedMeasurementEvidence['kind'] {
+  if (classification === 'assigned') return 'this-property'
+  if (classification === 'sibling') return 'another-property'
+  if (classification === 'ownedUnmapped') return 'owned-unassigned'
+  if (classification === 'external') return 'external'
+  if (classification === 'ambiguous') return 'multiple-properties'
+  return 'invalid-url'
+}
+
+export function evidenceTone(classification: ReportEvidence['classification']): AdvancedMeasurementEvidence['tone'] {
+  if (classification === 'assigned') return 'positive'
+  if (classification === 'external') return 'neutral'
+  if (classification === 'invalid') return 'negative'
+  return 'caution'
 }
 
 interface AdvancedProjectTagPlan {

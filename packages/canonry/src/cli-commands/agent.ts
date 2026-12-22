@@ -2,7 +2,7 @@ import type { ConversationAction } from '../commands/agent-conversations.js'
 import { AGENT_PROVIDER_IDS, agentConversationListQuerySchema, agentMemoryListQuerySchema, agentViewContextSchema, agentTurnLimitsSchema, describeError, isRetiredAgentProviderId, type AgentViewContext } from '@canonry/canonry-contracts'
 import type { AgentAskProfile, AgentAskScope } from '../commands/agent-ask.js'
 import type { CliCommandSpec } from '../cli-dispatch.js'
-import { getString, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
+import { getString, parseIntegerOption, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 
 const AGENT_ASK_SCOPES: readonly AgentAskScope[] = ['all', 'read-only']
@@ -112,8 +112,8 @@ export const AGENT_CLI_COMMANDS: readonly CliCommandSpec[] = [
         throw usageError(`Invalid --context: ${describeError(error)}`, { message: 'Invalid Aero view context' })
       }
       const parsedLimits = agentTurnLimitsSchema.safeParse({
-        ...(getString(input.values, 'max-tool-calls') ? { maxToolCalls: Number(getString(input.values, 'max-tool-calls')) } : {}),
-        ...(getString(input.values, 'timeout-ms') ? { timeoutMs: Number(getString(input.values, 'timeout-ms')) } : {}),
+        maxToolCalls: parseIntegerOption(input, 'max-tool-calls', { command: 'agent.ask', usage, message: '--max-tool-calls must be an integer' }),
+        timeoutMs: parseIntegerOption(input, 'timeout-ms', { command: 'agent.ask', usage, message: '--timeout-ms must be an integer' }),
       })
       if (!parsedLimits.success) throw usageError('Invalid Aero turn limits', { message: parsedLimits.error.message })
       await agentAsk({

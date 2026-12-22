@@ -3,11 +3,11 @@ import { eq, desc, and, inArray, sql } from 'drizzle-orm'
 import type { SQL, SQLWrapper } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaWindowMetrics, gaDailyTotals, gaAiReferrals, gaSocialReferrals, gaAcquisitionDaily, gaLeadEventsDaily, gaMeasurementSyncStates, gaSyncCoverage, runs } from '@canonry/canonry-db'
-import { GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
+import { parseDecimalInteger, GA_OVERVIEW_WINDOWS, GA_SEARCH_LANDING_WINDOWS, shiftIsoCalendarDate, asRecord, calendarDateRange, WINDOW_SETS, breakdownShares, classifyAiReferralTrafficClass, classifyOutcomeError, deltaPercent, formatPercent, GaOverviewPeriods, gaOverviewComparisonRanges, gaSyncOnlySchema, percentOf, shareOf, runCancelled, validationError, googleOAuthNotConfigured, internalError, integrationNotConnected, notConnectedRefusal, connectSteps, notFound, forbidden, providerError, providerRateLimited, isRateLimitError, AppError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, resolveDateRange, normalizeUrlPath, describeError, inclusiveDayCount, countsKeyEvents, countedLeadEventNames, linearTrend, type GA4AiReferralDailyTrend, type GA4AiReferralMonth, type GA4AiReferralMonthlyTrend } from '@canonry/canonry-contracts'
 import type { GA4ChannelBreakdownDto, GaAttributionTrendResponse, GaSearchLandingSyncResult, GaSocialReferralTrendResponse, ResolvedDateRange } from '@canonry/canonry-contracts'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
-import { requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
+import { isInstanceAdministrator, requireGooglePropertyDiscovery, requireInstanceAdministrator } from './auth.js'
 import { credentialFailure, startRouteOutcome } from './feature-outcome.js'
 import { buildSessionHistory } from './ga-session-history.js'
 import { buildGaOverview, parseGaOverviewWindow } from './ga-overview.js'
@@ -16,7 +16,7 @@ import { buildAiReferralDailySeries, normalizeAiTrafficClass, pickWinningAttribu
 import { groupAiEngines, groupSocialPlatforms, paidSocialSummary, socialPlatformDailySeries } from './ga-referral-groups.js'
 import { loadSocialPlatformPerformance } from './ga-social-platform-performance.js'
 import { clearGaDataOnPropertyChange, clearGaPropertyData, resolveCurrentGa4PropertyId, projectsSharingGoogleConnection, readGa4Properties } from './ga-property-data.js'
-import { planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges } from './ga-sync-coverage.js'
+import { GA_PAGED_DEFINITION, planGaSyncCoverage, saveGaSyncCoverage, fetchGaSyncRanges, type GaSyncCoveragePlan } from './ga-sync-coverage.js'
 import { keptGaWindows, settleGaWindows } from './ga-sync-windows.js'
 import { persistSearchLandingFailure, persistSearchLandingSnapshot, searchLandingWindowsToFetch } from './ga-search-landing-pages.js'
 import {
@@ -38,8 +38,9 @@ import {
   GA4_MAX_SYNC_DAYS,
   listProperties,
   GA4ApiError,
+  type GA4DateRange,
 } from '@canonry/canonry-integration-google-analytics'
-import type { GoogleConnectionStore } from './google.js'
+import { googleOAuthDisconnectShouldRevoke, type GoogleConnectionStore } from './google.js'
 import { connectionRoute } from './connection-telemetry.js'
 import { createRefusalBackoff, createVerifyCache, isInteractiveCaller, verifyCacheKey } from './connection-verify-cache.js'
 import { GoogleAuthError, refreshAccessToken } from '@canonry/canonry-integration-google'
@@ -505,6 +506,8 @@ export interface GA4RoutesOptions {
   ga4CredentialStore?: Ga4CredentialStore
   googleConnectionStore?: GoogleConnectionStore
   getGoogleAuthConfig?: () => GoogleAuthConfig
+  /** Revokes pending/in-flight Google GA4 OAuth starts when disconnected through `/ga/disconnect`. */
+  onGaOAuthDisconnected?: (domain: string) => void
 }
 
 /**
@@ -895,6 +898,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     if (oauthConn && others.length > 0) requireInstanceAdministrator(request)
     opts.ga4CredentialStore?.deleteConnection(project.name)
     opts.googleConnectionStore?.deleteConnection(project.canonicalDomain, 'ga4')
+    if (googleOAuthDisconnectShouldRevoke(!!oauthConn, isInstanceAdministrator(request), others.length + 1)) {
+      opts.onGaOAuthDisconnected?.(project.canonicalDomain)
+    }
 
     app.db.transaction((tx) => {
       // Every GA row came from the disconnected property, so all of them go,
@@ -1057,12 +1063,22 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       createdAt: startedAt,
     }).run()
 
+    const identity = and(eq(runs.id, runId), eq(runs.projectId, project.id), eq(runs.kind, RunKinds['ga-sync']))
+    const running = and(identity, eq(runs.status, RunStatuses.running))
+    const stopped = () => runCancelled(runId, 'The GA4 sync was cancelled. Data it saved before then stays saved.', { reason: 'cancelled' })
     let credentialsResolved = false
     // The first measurement component that failed outright; the sync still completes.
     let componentFailure: { error: unknown } | undefined
     try {
       const { accessToken, propertyId } = await resolveGa4AccessToken(opts, project.name, project.canonicalDomain)
       credentialsResolved = true
+      const assertCurrent = () => {
+        if (!app.db.select({ id: runs.id }).from(runs).where(running).get()) throw stopped()
+        if (resolveCurrentGa4PropertyId(opts, project.name, project.canonicalDomain) !== propertyId) {
+          throw validationError('GA4 property changed during sync; retry against the current connection')
+        }
+      }
+      assertCurrent()
 
       // Count the configured lead events plus the property's own key events.
       // A failed read keeps the last good list and never fails the sync.
@@ -1072,7 +1088,10 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         } catch (error) {
           keyEventRead = { status: 'error', names: measurementState?.keyEventNames ?? [], error: describeError(error) }
         }
-        persistKeyEventRead(app.db, project.id, keyEventRead, new Date().toISOString())
+        app.db.transaction(() => {
+          assertCurrent()
+          persistKeyEventRead(app.db, project.id, keyEventRead, new Date().toISOString())
+        })
       }
       leadEventNames = countedLeadEventNames(project.measurement.leadEventNames, keyEventRead.names)
       // A changed event set refreshes the whole GA4 window, so every stored
@@ -1094,6 +1113,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         Promise.allSettled(WINDOW_KEYS.map(w => fetchWindowSummary(accessToken, propertyId, w))),
         Promise.allSettled(WINDOW_KEYS.map(w => fetchWindowMetrics(accessToken, propertyId, w))),
       ])
+      assertCurrent()
       // A window GA4 did not answer keeps its earlier totals; see settleGaWindows.
       const { read: windowSummaries, failed: failedSummaryWindows } = settleGaWindows(WINDOW_KEYS, windowSummaryResults)
       const { read: windowMetrics, failed: failedMetricWindows } = settleGaWindows(WINDOW_KEYS, windowMetricResults)
@@ -1119,7 +1139,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       }
       const keptWindows = keptGaWindows(WINDOW_KEYS, failedWindows)
       const requested = { startDate: summary.periodStart, endDate: summary.periodEnd }
-      const definition = JSON.stringify(['v1', reportTimeZone ?? 'UTC'])
+      const definition = JSON.stringify([GA_PAGED_DEFINITION, reportTimeZone ?? 'UTC'])
       const planInput = { projectId: project.id, propertyId, requested, definition }
       const trafficPlan = planGaSyncCoverage(app.db, { ...planInput, component: 'traffic' }, startedAt)
       const aiPlan = planGaSyncCoverage(app.db, { ...planInput, component: 'ai' }, startedAt)
@@ -1130,7 +1150,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const longestWindow = windowMetrics.find(metric => metric.windowKey === longestWindowKey)
         ?? gaOverviewComparisonRanges(longestWindowKey, windowsRequestedAt, reportTimeZone ?? 'UTC')
       const dailyPlan = planGaSyncCoverage(app.db, {
-        ...planInput, component: 'daily',
+        ...planInput, component: 'daily', definition: JSON.stringify(['v1', reportTimeZone ?? 'UTC']),
         requested: { startDate: longestWindow.previous.startDate, endDate: shiftIsoCalendarDate(longestWindow.current.endDate, 1) },
       }, startedAt)
       const acquisitionPlan = planGaSyncCoverage(app.db, {
@@ -1146,10 +1166,17 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const searchWindows = syncSearchLanding
         ? searchLandingWindowsToFetch(app.db, project.id, propertyId, searchTimeZone, searchRequestedAt.toISOString())
         : []
+      // A component can fetch several disjoint ranges across separate awaits.
+      function fetchCurrentRanges<T>(plan: GaSyncCoveragePlan, read: (range: GA4DateRange) => Promise<T>) {
+        return fetchGaSyncRanges(plan, range => {
+          assertCurrent()
+          return read(range)
+        })
+      }
       const measurementFetch = Promise.allSettled([
-        fetchGaSyncRanges(acquisitionPlan, range => fetchAcquisitionByChannel(accessToken, propertyId, acquisitionDays, { dateRange: range })),
+        fetchCurrentRanges(acquisitionPlan, range => fetchAcquisitionByChannel(accessToken, propertyId, acquisitionDays, { dateRange: range })),
         leadEventNames.length > 0
-          ? fetchGaSyncRanges(leadPlan, range => fetchLeadEvents(accessToken, propertyId, leadEventNames, leadDays, range))
+          ? fetchCurrentRanges(leadPlan, range => fetchLeadEvents(accessToken, propertyId, leadEventNames, leadDays, range))
           : Promise.resolve(null),
         syncSearchLanding
           ? searchWindows.length > 0
@@ -1160,10 +1187,10 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
           : Promise.resolve(null),
       ])
       const [dailyReports, trafficReports, aiReports, socialReports] = await Promise.all([
-        fetchGaSyncRanges(dailyPlan, range => fetchDailyTotals(accessToken, propertyId, undefined, { dateRange: range })),
-        fetchGaSyncRanges(trafficPlan, range => fetchTrafficByLandingPage(accessToken, propertyId, days, range)),
-        syncAi ? fetchGaSyncRanges(aiPlan, range => fetchAiReferrals(accessToken, propertyId, days, range)) : Promise.resolve([]),
-        syncSocial ? fetchGaSyncRanges(socialPlan, range => fetchSocialReferrals(accessToken, propertyId, days, range)) : Promise.resolve([]),
+        fetchCurrentRanges(dailyPlan, range => fetchDailyTotals(accessToken, propertyId, undefined, { dateRange: range })),
+        fetchCurrentRanges(trafficPlan, range => fetchTrafficByLandingPage(accessToken, propertyId, days, range)),
+        syncAi ? fetchCurrentRanges(aiPlan, range => fetchAiReferrals(accessToken, propertyId, days, range)) : Promise.resolve([]),
+        syncSocial ? fetchCurrentRanges(socialPlan, range => fetchSocialReferrals(accessToken, propertyId, days, range)) : Promise.resolve([]),
       ])
       rows = trafficReports.flatMap(result => result.report)
       aiReferrals = aiReports.flatMap(result => result.report)
@@ -1172,13 +1199,10 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
 
       const now = new Date().toISOString()
 
-      if (resolveCurrentGa4PropertyId(opts, project.name, project.canonicalDomain) !== propertyId) {
-        throw validationError('GA4 property changed during sync; retry against the current connection')
-      }
-
       // Clear old data for this project in the synced date range, then insert fresh
       // Wrapped in a transaction to ensure atomicity — a crash mid-insert won't lose data
       app.db.transaction((tx) => {
+        assertCurrent()
         if (syncTraffic) {
           for (const { range } of trafficReports) {
             tx.delete(gaTrafficSnapshots)
@@ -1412,9 +1436,6 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
 
       const [acquisitionSettled, leadsSettled, searchLandingSettled] = await measurementFetch
       const measurementNow = new Date().toISOString()
-      if (resolveCurrentGa4PropertyId(opts, project.name, project.canonicalDomain) !== propertyId) {
-        throw validationError('GA4 property changed during sync; retry against the current connection')
-      }
 
       const recordMeasurementFailure = (
         component: 'acquisition' | 'leads',
@@ -1441,7 +1462,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         return { status: 'error' as const, days: component === 'acquisition' ? acquisitionDays : leadDays, rowCount: 0, error: message }
       }
 
-      const acquisitionResult = (() => {
+      const saveAcquisition = () => {
         if (acquisitionSettled.status === 'rejected') {
           return recordMeasurementFailure('acquisition', acquisitionSettled.reason)
         }
@@ -1462,9 +1483,9 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         } catch (error) {
           return recordMeasurementFailure('acquisition', error)
         }
-      })()
+      }
 
-      const leadResult = (() => {
+      const saveLead = () => {
         if (leadsSettled.status === 'rejected') {
           return recordMeasurementFailure('leads', leadsSettled.reason)
         }
@@ -1493,7 +1514,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         } catch (error) {
           return recordMeasurementFailure('leads', error)
         }
-      })()
+      }
 
       // A failed or unavailable attempt records its state and KEEPS the last
       // good snapshot of this property (one stored for another property is
@@ -1523,7 +1544,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         return { status, windows: [], rowCount: 0, error: message }
       }
 
-      const searchLandingResult = ((): GaSearchLandingSyncResult | undefined => {
+      const saveSearchLanding = (): GaSearchLandingSyncResult | undefined => {
         if (searchLandingSettled.status === 'rejected') {
           return recordSearchLandingFailure('error', searchLandingSettled.reason)
         }
@@ -1548,12 +1569,18 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         } catch (error) {
           return recordSearchLandingFailure('error', error)
         }
-      })()
+      }
 
-      app.db.update(runs)
-        .set({ status: RunStatuses.completed, finishedAt: measurementNow })
-        .where(eq(runs.id, runId))
-        .run()
+      const { acquisitionResult, leadResult, searchLandingResult } = app.db.transaction(tx => {
+        assertCurrent()
+        const acquisitionResult = saveAcquisition()
+        const leadResult = saveLead()
+        const searchLandingResult = saveSearchLanding()
+        const completed = tx.update(runs).set({ status: RunStatuses.completed, finishedAt: measurementNow })
+          .where(running).run()
+        if (!completed.changes) throw stopped()
+        return { acquisitionResult, leadResult, searchLandingResult }
+      })
 
       // List every component that was actually written this run. Foundation
       // (traffic + summary) always syncs, so it always appears when `only`
@@ -1610,11 +1637,15 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       }
     } catch (e) {
       const msg = describeError(e)
-      gaLog('error', 'sync.fetch-failed', { projectId: project.id, runId, error: msg })
       const saved = app.db.update(runs)
         .set({ status: RunStatuses.failed, error: msg, finishedAt: new Date().toISOString() })
-        .where(eq(runs.id, runId))
+        .where(running)
         .run().changes === 1
+      if (!saved && app.db.select({ status: runs.status }).from(runs).where(identity).get()?.status === RunStatuses.cancelled) {
+        outcome.report({ status: OutcomeStatuses.cancelled, reasonCode: OutcomeReasonCodes.CANCELLED_BY_USER })
+        throw stopped()
+      }
+      gaLog('error', 'sync.fetch-failed', { projectId: project.id, runId, error: msg })
       outcome.report({ status: OutcomeStatuses.failed, ...ga4SyncFailure(e, credentialsResolved, opts, project) })
       if (!saved) throw e
       if (e instanceof AppError) {
@@ -1638,7 +1669,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const project = resolveProject(app.db, request.params.name)
     requireGa4Connection(opts, project.name, project.canonicalDomain)
 
-    const limit = Math.max(1, Math.min(parseInt(request.query.limit ?? '50', 10) || 50, 500))
+    const limit = Math.max(1, Math.min(parseDecimalInteger(request.query.limit) || 50, 500))
     const range = resolveDateRange(request.query, WINDOW_SETS.gaTraffic)
 
     // When filtering by window, prefer the per-window summary row populated by
@@ -1671,19 +1702,21 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
           .get()
       : null
 
-    const projectSummaryRow = app.db
-      .select({
-        periodStart: gaTrafficSummaries.periodStart,
-        periodEnd: gaTrafficSummaries.periodEnd,
-        totalSessions: gaTrafficSummaries.totalSessions,
-        totalOrganicSessions: gaTrafficSummaries.totalOrganicSessions,
-        totalUsers: gaTrafficSummaries.totalUsers,
-      })
-      .from(gaTrafficSummaries)
-      .where(eq(gaTrafficSummaries.projectId, project.id))
-      .get()
+    const projectSummaryRow = range.window === 'all' && !range.explicitDates
+      ? app.db
+          .select({
+            periodStart: gaTrafficSummaries.periodStart,
+            periodEnd: gaTrafficSummaries.periodEnd,
+            totalSessions: gaTrafficSummaries.totalSessions,
+            totalOrganicSessions: gaTrafficSummaries.totalOrganicSessions,
+            totalUsers: gaTrafficSummaries.totalUsers,
+          })
+          .from(gaTrafficSummaries)
+          .where(eq(gaTrafficSummaries.projectId, project.id))
+          .get()
+      : null
 
-    const retainedBounds = [
+    const retainedBounds = projectSummaryRow ? [
       app.db
         .select({ min: sql<string | null>`MIN(${gaTrafficSnapshots.date})`, max: sql<string | null>`MAX(${gaTrafficSnapshots.date})` })
         .from(gaTrafficSnapshots)
@@ -1699,7 +1732,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         .from(gaSocialReferrals)
         .where(eq(gaSocialReferrals.projectId, project.id))
         .get(),
-    ]
+    ] : []
     const retainedDates = retainedBounds.flatMap(bound => [bound?.min, bound?.max]).filter((date): date is string => Boolean(date))
     const projectSummaryCoversAll = Boolean(
       projectSummaryRow?.periodStart
@@ -1728,8 +1761,7 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     // Only an exact rolling-window aggregate can supply an un-dimensioned
     // denominator. `all` (including an omitted window) means full retained
     // history, so the latest sync summary must not silently narrow that read.
-    const denominatorRow = windowSummaryRow
-      ?? (range.window === 'all' && projectSummaryCoversAll ? projectSummaryRow : null)
+    const denominatorRow = windowSummaryRow ?? (projectSummaryCoversAll ? projectSummaryRow : null)
     const denominatorPeriod = denominatorRow?.periodStart && denominatorRow.periodEnd
       ? { startDate: denominatorRow.periodStart, endDate: denominatorRow.periodEnd }
       : null

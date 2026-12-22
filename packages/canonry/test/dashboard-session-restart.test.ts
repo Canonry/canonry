@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq, sql } from 'drizzle-orm'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { apiKeys, dashboardSessions, createClient, migrate, MIGRATION_VERSIONS, type DatabaseClient } from '@canonry/canonry-db'
 import { hashUserPassword } from '@canonry/canonry-api-routes'
 import { loadConfig, saveConfig, type CanonryConfig } from '../src/config.js'
@@ -27,8 +28,7 @@ beforeEach(async () => {
   vi.stubEnv('CANONRY_API_KEY', undefined)
   vi.stubEnv('CANONRY_API_URL', undefined)
   vi.stubEnv('CANONRY_DATABASE_PATH', path.join(tmpDir, 'test.db'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase(path.join(tmpDir, 'test.db'))
   db.insert(apiKeys).values({
     id: 'root', name: 'default', keyHash: crypto.createHash('sha256').update(key).digest('hex'),
     keyPrefix: key.slice(0, 9), scopes: ['*'], createdAt: new Date().toISOString(),
@@ -62,8 +62,7 @@ async function login(body: { password: string } | { apiKey: string }) {
 async function restart() {
   await app.close()
   db.$client.close()
-  db = createClient(config.database)
-  migrate(db)
+  db = createTestDatabase(config.database)
   app = await createServer({ config, db, logger: false })
 }
 

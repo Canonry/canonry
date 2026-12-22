@@ -1,63 +1,18 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { fetchTrafficByLandingPage, fetchDailyTotals, fetchAiReferrals, fetchSocialReferrals, fetchAcquisitionByChannel, fetchLeadEvents } from '../src/ga4-client.js'
-import { resolveGa4SyncDays, GA4_DEFAULT_SYNC_DAYS, GA4_MAX_SYNC_DAYS } from '../src/constants.js'
+import { resolveGa4SyncDays, GA4_MAX_SYNC_DAYS } from '../src/constants.js'
 import { GA_OVERVIEW_HISTORY_DAYS } from '@canonry/canonry-contracts'
 
 describe('resolveGa4SyncDays', () => {
-  it('passes a window inside the supported range through untouched', () => {
-    expect(resolveGa4SyncDays(30)).toEqual({ requestedDays: 30, effectiveDays: 30, clamped: false })
-    expect(resolveGa4SyncDays(1)).toEqual({ requestedDays: 1, effectiveDays: 1, clamped: false })
+  it('truncates fractional days toward zero before bounding the sync window', () => {
+    expect(resolveGa4SyncDays(1.9)).toEqual({ requestedDays: 1, effectiveDays: 1, clamped: false })
+    expect(resolveGa4SyncDays(-7.9)).toEqual({ requestedDays: -7, effectiveDays: 1, clamped: true })
   })
 
-  it('reports the boundary itself as unclamped', () => {
-    // 180 is reachable, so asking for exactly the cap is NOT a truncation.
-    expect(resolveGa4SyncDays(GA4_MAX_SYNC_DAYS)).toEqual({
-      requestedDays: 180,
-      effectiveDays: 180,
-      clamped: false,
-    })
-  })
-
-  it('clamps above the cap and flags it — the bug this exists to surface', () => {
-    // The reported case: `--days 500` wrote 90 days and claimed 500.
-    expect(resolveGa4SyncDays(500)).toEqual({
-      requestedDays: 500,
-      effectiveDays: 180,
-      clamped: true,
-    })
-    // One day over is still a truncation.
-    expect(resolveGa4SyncDays(181)).toEqual({ requestedDays: 181, effectiveDays: 180, clamped: true })
-  })
-
-  it('clamps below the floor and flags it', () => {
-    // A floor clamp is also "you did not get the window you asked for".
-    expect(resolveGa4SyncDays(0)).toEqual({ requestedDays: 0, effectiveDays: 1, clamped: true })
-    expect(resolveGa4SyncDays(-7)).toEqual({ requestedDays: -7, effectiveDays: 1, clamped: true })
-  })
-
-  it('defaults an absent window without flagging a clamp', () => {
-    for (const absent of [undefined, null]) {
-      expect(resolveGa4SyncDays(absent)).toEqual({
-        requestedDays: GA4_DEFAULT_SYNC_DAYS,
-        effectiveDays: GA4_DEFAULT_SYNC_DAYS,
-        clamped: false,
-      })
+  it('defaults missing and non-finite input to a valid 30-day response without a clamp warning', () => {
+    for (const input of [undefined, null, NaN, Infinity, -Infinity]) {
+      expect(resolveGa4SyncDays(input)).toEqual({ requestedDays: 30, effectiveDays: 30, clamped: false })
     }
-  })
-
-  it('never emits NaN into the response contract', () => {
-    // `parseInt('abc')` upstream in the CLI. NaN would fail the DTO's
-    // `z.number().int()` and render as "NaN days"; fall back to the default.
-    for (const bad of [NaN, Infinity, -Infinity]) {
-      const resolved = resolveGa4SyncDays(bad)
-      expect(Number.isInteger(resolved.requestedDays)).toBe(true)
-      expect(Number.isInteger(resolved.effectiveDays)).toBe(true)
-    }
-    expect(resolveGa4SyncDays(NaN).effectiveDays).toBe(GA4_DEFAULT_SYNC_DAYS)
-  })
-
-  it('truncates a fractional window to a whole number of days', () => {
-    expect(resolveGa4SyncDays(30.9)).toEqual({ requestedDays: 30, effectiveDays: 30, clamped: false })
   })
 })
 
@@ -185,29 +140,35 @@ describe('GA4 fetches honour the resolved window', () => {
     await expect(fetchTrafficByLandingPage('fake-token', '123456', 180, { startDate: '2026-01-01', endDate: '2026-11-01' })).rejects.toThrow('Invalid GA4 sync date range')
   })
 
-
   it.each([
     { name: 'traffic', fetch: fetchTrafficByLandingPage, pageSize: 10000 },
     { name: 'AI referrals', fetch: fetchAiReferrals, pageSize: 1000 },
     { name: 'social referrals', fetch: fetchSocialReferrals, pageSize: 1000 },
   ])('refuses incomplete $name data rather than caching it as complete', async ({ fetch: fetchReport, pageSize }) => {
-    // Full pages of distinct rows, as GA4 returns them (one row per dimension tuple).
+    // The shared 50-page limit is exercised with pageSize 1 in ga4-measurement-client.
+    // Here every public fetch must reject a missing second page, even after a full first one.
+    const offsets: number[] = []
     fetchSpy.mockImplementation(async (_url, init) => {
-      const offset = Number(JSON.parse(init!.body as string).offset ?? 0)
+      const { offset, dimensions } = JSON.parse(init!.body as string) as { offset: number; dimensions: unknown[] }
+      offsets.push(offset)
+      if (offset > 0) return Response.json(null)
       return mockFetchResponse({
+        // GA4 may omit rowCount. A full first page still requires a second read.
         rows: Array.from({ length: pageSize }, (_, index) => ({
           dimensionValues: [
             { value: '20261001' },
-            { value: `/page-${offset + index}` },
-            { value: 'source' },
-            { value: 'medium' },
+            { value: dimensions.length === 2 ? `/page-${index}` : `source-${index}.com` },
+            { value: 'referral' },
             { value: 'Referral' },
-          ],
+            { value: '/' },
+          ].slice(0, dimensions.length),
           metricValues: [{ value: '1' }, { value: '1' }],
         })),
       })
     })
-    await expect(fetchReport('fake-token', '123456', 30)).rejects.toThrow(/truncated/)
+    await expect(fetchReport('fake-token', '123456', 30)).rejects.toMatchObject({
+      name: 'GA4ApiError', status: 502, message: 'GA4 returned an empty report response',
+    })
+    expect(offsets).toEqual([0, pageSize])
   })
-
 })

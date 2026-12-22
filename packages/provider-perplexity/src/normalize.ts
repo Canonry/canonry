@@ -8,6 +8,7 @@ import {
   registrableDomain,
   resolveProviderModel,
   describeError,
+  uncachedInputTokens,
   usageCount,
 } from '@canonry/canonry-contracts'
 import type { AnchoredAnswerSpan, ProviderUsage, TrackedQueryRequest } from '@canonry/canonry-contracts'
@@ -59,7 +60,7 @@ export const PERPLEXITY_RETRIEVAL_CONTRACT: RetrievalContract = 'search-required
  * Output item types that are a retrieval call. `search_results` is the
  * `web_search` tool's output; `fetch_url_results` is a page the agent read.
  */
-const RETRIEVAL_OUTPUT_TYPES: ReadonlySet<string> = new Set(['search_results', 'fetch_url_results'])
+const RETRIEVAL_OUTPUT_TYPES: readonly string[] = ['search_results', 'fetch_url_results']
 
 /**
  * The preset or model slug a configured id runs as. A retired Sonar name
@@ -446,7 +447,7 @@ function extractAgentUsage(response: Record<string, unknown>): ProviderUsage | u
     ? usageCount(webSearch.invocation)
     : agentOutput(response).filter(item => item.type === 'search_results').length
   return {
-    inputTokens: Math.max(0, usageCount(usage.input_tokens) - cachedInputTokens - cacheWriteTokens),
+    inputTokens: uncachedInputTokens(usageCount(usage.input_tokens), cachedInputTokens, cacheWriteTokens),
     cachedInputTokens,
     cacheWriteTokens,
     outputTokens: usageCount(usage.output_tokens),
@@ -467,9 +468,18 @@ function extractAgentStopReason(response: Record<string, unknown>): string | und
  */
 function extractAgentRetrievalStatus(response: Record<string, unknown>): RetrievalStatus {
   const output = agentOutput(response)
-  if (output.some(item => typeof item.type === 'string' && RETRIEVAL_OUTPUT_TYPES.has(item.type))) return 'used'
-  if (output.some(item => item.type === 'message')) return 'not-used'
-  return 'unknown'
+  let state: RetrievalStatus = 'unknown'
+  for (const item of output) {
+    if (typeof item.type !== 'string') continue
+    state = perplexityRetrieval(state, item.type)
+    if (state === 'used') break
+  }
+  return state
+}
+
+function perplexityRetrieval(previous: RetrievalStatus, item: string): RetrievalStatus {
+  if (RETRIEVAL_OUTPUT_TYPES.includes(item)) return 'used'
+  return item === 'message' ? 'not-used' : previous
 }
 
 // --- Sonar Chat Completions (stored history) ---

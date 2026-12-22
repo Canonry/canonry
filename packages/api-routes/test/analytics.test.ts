@@ -1,29 +1,25 @@
-import { describe, it, beforeAll, afterAll, expect } from 'vitest'
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
+import { describe, it, beforeAll, beforeEach, afterAll, expect } from 'vitest'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { createClient, migrate, projects, queries, runs, querySnapshots, competitors, domainClassifications } from '@canonry/canonry-db'
-import { brandMetricsDtoSchema, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, RatioUnits, SOURCE_BREAKDOWN_COUNT_UNITS, roundRatio, sourceBreakdownDtoSchema, type RankedSourceList } from '@canonry/canonry-contracts'
-import { apiRoutes } from '../src/index.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries, runs, querySnapshots, competitors, domainClassifications, measurementPlanVersions, queryTopicMembers, queryTopics } from '@canonry/canonry-db'
+import { brandMetricsDtoSchema, canonicalMeasurementPlanV2Json, MODEL_POINTER_REGISTRY_CHECKED_THROUGH, SOURCE_BREAKDOWN_COUNT_UNITS, sourceBreakdownDtoSchema, type RankedSourceList, type TimeBucket } from '@canonry/canonry-contracts'
+import { apiRoutes, ensureCurrentQueryBasketRevision } from '../src/index.js'
+import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'analytics-test-'))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase()
 
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
 
-  return { app, db, tmpDir }
+  app.addHook('onClose', async () => { db.$client.close() })
+  return { app, db }
 }
 
 describe('analytics routes', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
   let projectId: string
   let runId: string
 
@@ -31,7 +27,6 @@ describe('analytics routes', () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     // Seed: create project
@@ -181,64 +176,38 @@ describe('analytics routes', () => {
     }).run()
   })
 
+  // Gap and source checks append snapshots to this shared project.
+  beforeEach(() => {
+    db.$client.exec('SAVEPOINT analytics')
+    return () => { db.$client.exec('ROLLBACK TO analytics; RELEASE analytics') }
+  })
+
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   describe('GET /projects/:name/analytics/metrics', () => {
-    it('returns citation rate metrics', async () => {
+    it('reports exact citation and mention rates for the sweep and each provider', async () => {
       const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
       expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.window).toBe('all')
-      expect(body.overall.total).toBeGreaterThan(0)
-      expect(body.overall.citationRate).toBeGreaterThanOrEqual(0)
-      expect(body.overall.citationRate).toBeLessThanOrEqual(1)
-      expect(body.trend).toMatch(/^(improving|declining|stable)$/)
-    })
-
-    it('returns answer-mention rate metrics alongside citation rate', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-
-      // Mention rate fields exist
-      expect(body.overall.mentionRate).toBeGreaterThanOrEqual(0)
-      expect(body.overall.mentionRate).toBeLessThanOrEqual(1)
-      expect(body.overall.mentionedCount).toBeGreaterThanOrEqual(0)
-      expect(body.mentionTrend).toMatch(/^(improving|declining|stable)$/)
-
-      // kw1/gemini has answerText 'Example.com is great...' and canonicalDomain 'example.com'
-      // so it should be resolved as mentioned
-      expect(body.overall.mentionedCount).toBeGreaterThan(0)
-
-      // Per-provider mention rate
-      expect(body.byProvider.gemini.mentionRate).toBeGreaterThan(0)
-      expect(body.byProvider.gemini.mentionedCount).toBeGreaterThan(0)
-
-      // Each bucket has mention fields
-      for (const bucket of body.buckets) {
-        expect(bucket.mentionRate).toBeGreaterThanOrEqual(0)
-        expect(typeof bucket.mentionedCount).toBe('number')
+      const body = res.json()
+      const overall = { total: 4, cited: 1, citationRate: 0.25, mentionedCount: 1, mentionRate: 0.25 }
+      const byProvider = {
+        gemini: { total: 3, cited: 1, citationRate: 0.3333, mentionedCount: 1, mentionRate: 0.3333 },
+        openai: { total: 1, cited: 0, citationRate: 0, mentionedCount: 0, mentionRate: 0 },
       }
-    })
-
-    it('returns mention-share metrics for each bucket from answer-text brand mentions', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.buckets.length).toBeGreaterThan(0)
-
-      const latest = body.buckets[body.buckets.length - 1]
-      // The fixture cites competitor.com in sources, but the answer prose only
-      // names Example.com. Mention share must follow answer-text mentions, not
-      // citation overlap.
-      expect(latest.mentionShare).toMatchObject({
-        scope: 'non-brand',
-        rate: 1,
-        projectMentionSnapshots: 1,
-        competitorMentionSnapshots: 0,
+      expect(Object.keys(body.buckets[0].byProvider).sort()).toEqual(['gemini', 'openai'])
+      expect(body).toMatchObject({
+        window: 'all', trend: 'stable', mentionTrend: 'stable', queryChanges: [], overall, byProvider,
+        buckets: [{
+          ...overall,
+          queryCount: 3,
+          byProvider,
+          // The competitor was cited twice but never named in the answer prose.
+          mentionShare: {
+            scope: 'non-brand', rate: 1, projectMentionSnapshots: 1, competitorMentionSnapshots: 0,
+          },
+        }],
       })
     })
 
@@ -312,52 +281,6 @@ describe('analytics routes', () => {
       })
     })
 
-    it('supports window parameter', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics?window=7d' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.window).toBe('7d')
-    })
-
-    it('returns per-provider breakdown', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-      expect(body.byProvider).toBeDefined()
-      expect(body.byProvider.gemini).toBeDefined()
-      expect(body.byProvider.gemini.total).toBeGreaterThan(0)
-    })
-
-    it('carries a per-provider breakdown on every bucket that sums to the bucket totals', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-      expect(body.buckets.length).toBeGreaterThan(0)
-      for (const bucket of body.buckets) {
-        expect(bucket.byProvider).toBeDefined()
-        expect(Object.keys(bucket.byProvider).length).toBeGreaterThan(0)
-
-        let sumTotal = 0
-        let sumCited = 0
-        let sumMentioned = 0
-        for (const metric of Object.values(bucket.byProvider) as Array<{
-          citationRate: number; mentionRate: number; cited: number; total: number; mentionedCount: number
-        }>) {
-          // Wire rounding invariant — same rounding computeProviderMetric applies to `overall`
-          expect(metric.citationRate).toBe(roundRatio(metric.citationRate, RatioUnits.fraction))
-          expect(metric.mentionRate).toBe(roundRatio(metric.mentionRate, RatioUnits.fraction))
-          // a provider can't cite/mention more than its own snapshot total
-          expect(metric.cited).toBeLessThanOrEqual(metric.total)
-          expect(metric.mentionedCount).toBeLessThanOrEqual(metric.total)
-          sumTotal += metric.total
-          sumCited += metric.cited
-          sumMentioned += metric.mentionedCount
-        }
-        // disjoint partition: provider slices sum to the bucket aggregate
-        expect(sumTotal).toBe(bucket.total)
-        expect(sumCited).toBe(bucket.cited)
-        expect(sumMentioned).toBe(bucket.mentionedCount)
-      }
-    })
-
     it('attributes model evidence by logical sweep, including a pre-window anchor', async () => {
       const attributionProjectId = crypto.randomUUID()
       const now = new Date()
@@ -387,23 +310,32 @@ describe('analytics routes', () => {
         updatedAt: anchorAt.toISOString(),
       }).run()
       const queryId = crypto.randomUUID()
-      db.insert(queries).values({
-        id: queryId,
-        projectId: attributionProjectId,
-        query: 'model attribution query',
-        createdAt: anchorAt.toISOString(),
+      const base = { projectId: attributionProjectId, createdAt: anchorAt.toISOString() }
+      const query = 'homes near harbor'
+      db.insert(queries).values([
+        { ...base, id: queryId, query },
+        { ...base, id: 'branded', query: 'Model Attribution reviews' },
+        { ...base, id: 'other', query: 'best mortgage rates' },
+      ]).run()
+      ensureCurrentQueryBasketRevision(db, attributionProjectId)
+      db.insert(queryTopics).values({ ...base, id: 'loans', name: 'Loans', nameKey: 'loans', updatedAt: base.createdAt }).run()
+      db.insert(queryTopicMembers).values({ ...base, queryKey: 'best mortgage rates', topicId: 'loans' }).run()
+      const plan = measurementPlanV2Fixture()
+      db.insert(measurementPlanVersions).values({
+        ...base, id: 'old-plan', revision: 1, schemaVersion: 2, compiledChecksum: plan.compiledChecksum,
+        canonicalJson: canonicalMeasurementPlanV2Json(plan), checksum: 'c'.repeat(64),
       }).run()
 
       const insertRun = (
         createdAt: string,
         location: string | null,
-        kind: 'answer-visibility' | 'traffic-sync' = 'answer-visibility',
+        options: Pick<typeof runs.$inferInsert, 'kind' | 'queries' | 'measurementPlanVersionId'> = {},
       ) => {
         const id = crypto.randomUUID()
         db.insert(runs).values({
           id,
           projectId: attributionProjectId,
-          kind,
+          ...options,
           status: 'completed',
           trigger: 'manual',
           location,
@@ -414,13 +346,15 @@ describe('analytics routes', () => {
         }).run()
         return id
       }
-      const insertSnapshot = (runId: string, model: string | null) => {
+      const insertSnapshot = (runId: string, model: string | null, trackedId: string | null = queryId) => {
         db.insert(querySnapshots).values({
           id: crypto.randomUUID(),
           runId,
-          queryId,
+          queryId: trackedId,
+          queryText: trackedId === null ? query : null,
           provider: 'claude',
           model,
+          servedModel: model,
           citationState: 'not-cited',
           answerText: '',
           citedDomains: [],
@@ -433,22 +367,36 @@ describe('analytics routes', () => {
         }).run()
       }
 
-      insertSnapshot(insertRun(anchorAt.toISOString(), null), 'claude-opus-5')
+      // The re-added query keeps its old history by text. The other class and
+      // topic in that sweep, a later spot check and a lost manifest stay out.
+      const anchor = insertRun(anchorAt.toISOString(), null)
+      insertSnapshot(anchor, 'claude-opus-5', null)
+      insertSnapshot(anchor, 'other-class', 'branded')
+      insertSnapshot(anchor, 'other-topic', 'other')
+      const beforeWindow = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString()
+      insertSnapshot(insertRun(beforeWindow(9), null, { queries: [query] }), 'spot-check')
+      insertSnapshot(insertRun(beforeWindow(8), null, { measurementPlanVersionId: 'old-plan' }), 'lost-manifest')
       const mixedFirstRun = insertRun(mixedAt.toISOString(), 'US')
       const mixedSecondRun = insertRun(mixedAt.toISOString(), 'EU')
       insertSnapshot(mixedFirstRun, 'claude-sonnet-5')
       insertSnapshot(mixedSecondRun, null)
       insertSnapshot(insertRun(knownAt.toISOString(), null), 'claude-sonnet-5')
       // Non-answer runs are operational activity, not answer-engine evidence.
-      insertSnapshot(insertRun(now.toISOString(), null, 'traffic-sync'), 'claude-ignored')
+      insertSnapshot(insertRun(now.toISOString(), null, { kind: 'traffic-sync' }), 'claude-ignored')
 
       const res = await app.inject({
         method: 'GET',
-        url: '/api/v1/projects/model-attribution-project/analytics/metrics?window=7d',
+        url: '/api/v1/projects/model-attribution-project/analytics/metrics?window=7d&queryClass=non-brand&topic=Unassigned',
       })
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
 
+      expect(body.window).toBe('7d')
+      expect.soft(body.servedModelAttribution.claude.events).toMatchObject([{
+        anchorObservedAt: anchorAt.toISOString(),
+        from: { status: 'known', model: 'claude-opus-5' },
+        to: { status: 'known', model: 'claude-sonnet-5' },
+      }])
       expect(body.modelAttribution.claude.latestObservation).toEqual({
         observedAt: knownAt.toISOString(),
         state: { status: 'known', model: 'claude-sonnet-5' },
@@ -491,7 +439,7 @@ describe('analytics routes', () => {
     const seedServedProject = (
       name: string,
       provider: string,
-      sweeps: ReadonlyArray<{ daysAgo: number; model: string | null; servedModel: string | null }>,
+      sweeps: ReadonlyArray<{ daysAgo: number; provider?: string; model: string | null; servedModel: string | null }>,
     ) => {
       const projectId = crypto.randomUUID()
       const now = new Date()
@@ -508,7 +456,7 @@ describe('analytics routes', () => {
         language: 'en',
         tags: '[]',
         labels: '{}',
-        providers: JSON.stringify([provider]),
+        providers: [...new Set(sweeps.map(sweep => sweep.provider ?? provider))],
         locations: '[]',
         defaultLocation: null,
         configSource: 'api',
@@ -538,7 +486,7 @@ describe('analytics routes', () => {
           id: crypto.randomUUID(),
           runId,
           queryId,
-          provider,
+          provider: sweep.provider ?? provider,
           model: sweep.model,
           servedModel: sweep.servedModel,
           citationState: 'not-cited',
@@ -607,10 +555,14 @@ describe('analytics routes', () => {
       expect(body.modelAttribution.openai.events).toEqual([])
     })
 
-    it('reports a real served swap and the substitution, leaving the configured series silent', async () => {
+    it('reports a served substitution only when the latest observations come from the same sweep', async () => {
       const { at } = seedServedProject('served-swap-project', 'openai', [
         { daysAgo: 6, model: 'gpt-5.6', servedModel: 'gpt-5.6' },
+        { daysAgo: 5, provider: 'gemini', model: 'gemini-2.5-flash', servedModel: 'gemini-2.5-flash' },
         { daysAgo: 2, model: 'gpt-5.6', servedModel: 'gpt-5.6-sol' },
+        { daysAgo: 1, provider: 'gemini', model: 'gemini-2.5-pro', servedModel: null },
+        { daysAgo: 3, provider: '__proto__', model: 'custom-a', servedModel: 'custom-b' },
+        { daysAgo: 4, provider: 'constructor', model: 'custom-c', servedModel: 'custom-c' },
       ])
 
       const body = await metricsFor('served-swap-project', '30d')
@@ -628,6 +580,22 @@ describe('analytics routes', () => {
         observedAt: at(2),
         configured: { status: 'known', model: 'gpt-5.6' },
         served: { status: 'known', model: 'gpt-5.6-sol' },
+      })
+      // Gemini last disclosed a served model before the configuration changed.
+      expect(body.modelAttribution.gemini.latestObservation.observedAt).toBe(at(1))
+      expect(body.servedModelAttribution.gemini.latestObservation.observedAt).toBe(at(5))
+      expect(body.modelServiceMismatch.gemini).toBeUndefined()
+      // Custom provider IDs must neither disappear nor inherit a phantom anchor.
+      const custom = '__proto__'
+      expect(Object.hasOwn(body.byProvider, custom)).toBe(true)
+      const bucket = body.buckets.find((point: TimeBucket) => Object.hasOwn(point.byProvider, custom))
+      expect(bucket.modelEvidenceByProvider[custom]).toEqual({ status: 'known', model: 'custom-a' })
+      expect(body.modelAttribution.constructor.events).toEqual([])
+      expect(body.servedModelAttribution[custom].events).toEqual([])
+      expect(body.modelServiceMismatch[custom]).toEqual({
+        observedAt: at(3),
+        configured: { status: 'known', model: 'custom-a' },
+        served: { status: 'known', model: 'custom-b' },
       })
     })
 
@@ -817,7 +785,7 @@ describe('analytics routes', () => {
   })
 
   describe('GET /projects/:name/analytics/gaps', () => {
-    it('classifies queries correctly with consistency', async () => {
+    it('separates citation gaps from mention gaps and counts the sweeps for each', async () => {
       const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps' })
       expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
@@ -843,42 +811,15 @@ describe('analytics routes', () => {
       expect(body.uncited[0].query).toBe('website analytics')
 
       expect(body.runId).toBe(runId)
-    })
-
-    it('classifies queries by answer-mention alongside citation', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-
-      // Answer-mention arrays exist
-      expect(body.mentionedQueries).toBeInstanceOf(Array)
-      expect(body.mentionGap).toBeInstanceOf(Array)
-      expect(body.notMentioned).toBeInstanceOf(Array)
-
-      // q1/gemini answerText='Example.com is great...' with canonicalDomain='example.com'
-      // → resolvedMentioned=true → mentionedQueries
-      expect(body.mentionedQueries.some((k: { query: string }) => k.query === 'best seo tools')).toBe(true)
-
-      // q2 answerText='AEO monitoring is...' — names neither example.com nor
-      // any competitor's brand. competitor.com IS cited, but a citation is not
-      // a mention: a MENTION gap requires a competitor named in the prose, so
-      // this is "not mentioned", not a mention gap.
-      expect(body.mentionGap.some((k: { query: string }) => k.query === 'aeo monitoring')).toBe(false)
-      expect(body.notMentioned.some((k: { query: string }) => k.query === 'aeo monitoring')).toBe(true)
-      // The citation lane is unaffected and still reports it as a citation gap.
-      expect(body.gap.some((k: { query: string }) => k.query === 'aeo monitoring')).toBe(true)
-
-      // The two competitor sets are reported separately and are not equal here.
-      const aeo = body.notMentioned.find((k: { query: string }) => k.query === 'aeo monitoring')
-      expect(aeo.competitorsCiting).toEqual(['competitor.com'])
-      expect(aeo.competitorsMentioned).toEqual([])
-
-      // q3 answerText='Website analytics are...' — no mention, no competitor → notMentioned
-      expect(body.notMentioned.some((k: { query: string }) => k.query === 'website analytics')).toBe(true)
-
-      // Consistency includes mentionedRuns
-      const mentioned = body.mentionedQueries.find((k: { query: string }) => k.query === 'best seo tools')
-      expect(mentioned.consistency.mentionedRuns).toBeGreaterThan(0)
+      expect(body.mentionedQueries).toMatchObject([
+        { query: 'best seo tools', consistency: { mentionedRuns: 1 } },
+      ])
+      expect(body.mentionGap).toEqual([])
+      expect(body.notMentioned).toHaveLength(2)
+      expect(body.notMentioned).toEqual(expect.arrayContaining([
+        expect.objectContaining({ query: 'aeo monitoring', competitorsCiting: ['competitor.com'], competitorsMentioned: [] }),
+        expect.objectContaining({ query: 'website analytics' }),
+      ]))
     })
 
     it('a competitor named in the prose but NOT cited is a mention gap', async () => {
@@ -904,8 +845,10 @@ describe('analytics routes', () => {
         createdAt: new Date().toISOString(),
       }).run()
 
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps' })
+      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps?window=7d' })
+      expect(res.statusCode).toBe(200)
       const body = JSON.parse(res.payload)
+      expect(body.window).toBe('7d')
 
       const row = body.mentionGap.find((k: { query: string }) => k.query === 'who makes the best rank tracker')
       expect(row).toBeDefined()
@@ -947,13 +890,6 @@ describe('analytics routes', () => {
       expect(body.mentionedQueries.some((k: { query: string }) => k.query === 'rank tracker pricing')).toBe(false)
       expect(body.cited.some((k: { query: string }) => k.query === 'rank tracker pricing')).toBe(true)
     })
-
-    it('supports window parameter', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/gaps?window=7d' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.window).toBe('7d')
-    })
   })
 
   describe('GET /projects/:name/analytics/sources', () => {
@@ -963,8 +899,7 @@ describe('analytics routes', () => {
       const body = JSON.parse(res.payload)
 
       expect(body.window).toBe('all')
-      expect(body.overall).toBeInstanceOf(Array)
-      expect(body.overall.length).toBeGreaterThan(0)
+      expect(body.byQuery['best seo tools']).toEqual(expect.arrayContaining([expect.objectContaining({ category: 'forum' })]))
 
       // Check that categories include forum (reddit), social (linkedin), news (forbes), reference (wikipedia), video (youtube)
       const categories = body.overall.map((c: { category: string }) => c.category)
@@ -973,20 +908,6 @@ describe('analytics routes', () => {
       // Each category should have percentage summing to ~1
       const totalPct = body.overall.reduce((s: number, c: { percentage: number }) => s + c.percentage, 0)
       expect(totalPct).toBeCloseTo(1, 1)
-    })
-
-    it('includes per-query breakdown', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/sources' })
-      const body = JSON.parse(res.payload)
-      expect(body.byQuery).toBeDefined()
-      expect(Object.keys(body.byQuery).length).toBeGreaterThan(0)
-    })
-
-    it('supports window parameter', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/sources?window=30d' })
-      expect(res.statusCode).toBe(200)
-      const body = JSON.parse(res.payload)
-      expect(body.window).toBe('30d')
     })
   })
 
@@ -1023,8 +944,10 @@ describe('analytics routes', () => {
       createdAt: new Date().toISOString(),
     }).run()
 
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/sources' })
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/sources?window=30d' })
+    expect(res.statusCode).toBe(200)
     const body = JSON.parse(res.payload)
+    expect(body.window).toBe('30d')
     const allDomains = body.overall.flatMap((c: { topDomains: Array<{ domain: string }> }) => c.topDomains.map(d => d.domain))
     expect(allDomains).not.toContain('vertexaisearch.cloud.google.com')
     expect(allDomains).not.toContain('openai.com')
@@ -1217,30 +1140,7 @@ describe('analytics routes', () => {
         status: 'known',
         model: 'gemini-2.5-flash',
       })
-    })
-
-    it('returns queryChanges annotations', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/norm-project/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-
-      expect(body.queryChanges).toBeInstanceOf(Array)
-      expect(body.queryChanges.length).toBe(1)
-      expect(body.queryChanges[0].delta).toBe(3)
-      expect(body.queryChanges[0].label).toBe('+3 kp')
-    })
-
-    it('returns empty queryChanges when all queries created same day', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-      expect(body.queryChanges).toEqual([])
-    })
-
-    it('includes queryCount on each bucket', async () => {
-      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/test-site/analytics/metrics' })
-      const body = JSON.parse(res.payload)
-      for (const bucket of body.buckets) {
-        expect(bucket.queryCount).toBeGreaterThan(0)
-      }
+      expect(body.queryChanges).toMatchObject([{ delta: 3, label: '+3 kp' }])
     })
   })
 
@@ -1369,12 +1269,10 @@ describe('analytics routes', () => {
 // classification and the source-breakdown's `latestRunId` field.
 describe('analytics fan-out (#480)', () => {
   let app: ReturnType<typeof Fastify>
-  let tmpDir: string
 
   beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
-    tmpDir = ctx.tmpDir
     const db = ctx.db
     await app.ready()
 
@@ -1426,7 +1324,6 @@ describe('analytics fan-out (#480)', () => {
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('/analytics/gaps classification spans both fan-out locations', async () => {
@@ -1439,6 +1336,8 @@ describe('analytics fan-out (#480)', () => {
     // could be classified differently across calls.
     const allCited = body.cited.map((q: { query: string }) => q.query)
     expect(allCited).toContain('polyurea roof coating')
+    // The id-DESC tiebreak picks Michigan while Florida supplies the citation.
+    expect(body.runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
   })
 
   it('excludes the entire older fan-out from a bounded report, including gap classifications', async () => {
@@ -1458,23 +1357,10 @@ describe('analytics fan-out (#480)', () => {
     })
   })
 
-  it('/analytics/gaps returns a deterministic representative runId', async () => {
-    const res1 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/gaps' })
-    const res2 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/gaps' })
-    const body1 = JSON.parse(res1.payload)
-    const body2 = JSON.parse(res2.payload)
-    expect(body1.runId).toBe(body2.runId)
-    // The id-DESC tiebreak picks michigan (its id is lexicographically greater).
-    expect(body1.runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
-  })
-
-  it('/analytics/sources returns a deterministic representative runId', async () => {
-    const res1 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/sources' })
-    const res2 = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/sources' })
-    const body1 = JSON.parse(res1.payload)
-    const body2 = JSON.parse(res2.payload)
-    expect(body1.runId).toBe(body2.runId)
-    expect(body1.runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
+  it('/analytics/sources returns the same representative runId as gaps', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/fanout-analytics/analytics/sources' })
+    expect(res.statusCode).toBe(200)
+    expect(res.json().runId).toBe('ffffffff-ffff-ffff-ffff-fffffffff0a1')
   })
 
   it('/analytics/sources runId=latest reads every location run of the newest sweep', async () => {
@@ -1504,9 +1390,9 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
   const iso = new Date().toISOString()
 
   beforeAll(async () => {
-    const ctx = buildApp()
-    app = ctx.app
-    db = ctx.db
+    db = createTestDatabase()
+    app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -1610,6 +1496,7 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
 
   afterAll(async () => {
     await app.close()
+    db.$client.close()
   })
 
   // Expected overall (gemini 13 + openai 4 = 17 answer credits, 14 distinct domains,
@@ -1620,149 +1507,88 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
   //   editorial-media:   forbes 1,                          domainCount 1
   //   other:             reddit + g1..g6 + oa1 = count 8,   domainCount 8
 
-  it('returns the full ranked list (no per-category top-5 cap) sorted desc with ties broken by domain', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload)
-
-    expect(body.limit).toBeNull()
-    expect(body.ranked.totalCitedSlots).toBe(17)
-    expect(body.ranked.domainTotal).toBe(14)
-    expect(body.ranked.entries).toHaveLength(14)
-    expect(body.ranked.truncatedDomainCount).toBe(0)
-    expect(body.ranked.truncatedCitedSlots).toBe(0)
-
-    // sum of entry counts reconciles to the total cited slots
-    const sum = body.ranked.entries.reduce((s: number, e: { count: number }) => s + e.count, 0)
-    expect(sum).toBe(17)
-
-    // top two by count, then count-1 ties alphabetically (acme.io is first)
-    expect(body.ranked.entries[0]).toMatchObject({ domain: 'acme.com', count: 3, surfaceClass: 'own' })
-    expect(body.ranked.entries[1]).toMatchObject({ domain: 'rival.com', count: 2, surfaceClass: 'direct-competitor' })
-    expect(body.ranked.entries[2]).toMatchObject({ domain: 'acme.io', count: 1, surfaceClass: 'own' })
-
-    // all 6 long-tail 'other' domains surface (old cap was 5/category)
-    const domains = body.ranked.entries.map((e: { domain: string }) => e.domain)
-    for (const d of ['g1.io', 'g2.io', 'g3.io', 'g4.io', 'g5.io', 'g6.io']) expect(domains).toContain(d)
-  })
-
-  it('tags every ranked domain with category + surface class', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    const byDomain: Record<string, { surfaceClass: string; category: string }> = {}
-    for (const e of body.ranked.entries) byDomain[e.domain] = e
-    expect(byDomain['acme.io']!.surfaceClass).toBe('own')
-    expect(byDomain['rival.com']!.surfaceClass).toBe('direct-competitor')
-    expect(byDomain['booking.com']).toMatchObject({ surfaceClass: 'ota-aggregator', category: 'directory' })
-    expect(byDomain['expedia.com']!.surfaceClass).toBe('ota-aggregator')
-    expect(byDomain['forbes.com']).toMatchObject({ surfaceClass: 'editorial-media', category: 'news' })
-    expect(byDomain['reddit.com']).toMatchObject({ surfaceClass: 'other', category: 'forum' })
-  })
-
-  it('computes each ranked entry percentage as count / totalCitedSlots (wire precision)', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    const byDomain: Record<string, { count: number; percentage: number }> = {}
-    for (const e of body.ranked.entries) byDomain[e.domain] = e
-    // denominator is totalCitedSlots (17), NOT domainTotal — pins numerator,
-    // denominator, and the wire rounding in one assertion.
-    expect(byDomain['acme.com']!.percentage).toBe(0.17647059) // 3/17 at eight decimals
-    expect(byDomain['rival.com']!.percentage).toBe(0.11764706) // 2/17
-    expect(byDomain['forbes.com']!.percentage).toBe(0.05882353) // 1/17
-  })
-
-  it('rolls up cited slots by surface class over the FULL scope, summing to the total', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    const roll: Record<string, { count: number; domainCount: number; percentage: number }> = {}
-    for (const r of body.ranked.bySurfaceClass) roll[r.surfaceClass] = r
-
-    expect(roll['own']).toMatchObject({ count: 4, domainCount: 2 })
-    expect(roll['direct-competitor']).toMatchObject({ count: 2, domainCount: 1 })
-    expect(roll['ota-aggregator']).toMatchObject({ count: 2, domainCount: 2 })
-    expect(roll['editorial-media']).toMatchObject({ count: 1, domainCount: 1 })
-    expect(roll['other']).toMatchObject({ count: 8, domainCount: 8 })
-
-    // exact rollup percentages = class count / totalCitedSlots (17), at wire precision
-    expect(roll['own']!.percentage).toBe(0.23529412) // 4/17
-    expect(roll['other']!.percentage).toBe(0.47058824) // 8/17
-
-    const countSum = body.ranked.bySurfaceClass.reduce((s: number, r: { count: number }) => s + r.count, 0)
-    const domainSum = body.ranked.bySurfaceClass.reduce((s: number, r: { domainCount: number }) => s + r.domainCount, 0)
-    const pctSum = body.ranked.bySurfaceClass.reduce((s: number, r: { percentage: number }) => s + r.percentage, 0)
-    expect(countSum).toBe(17)
-    expect(domainSum).toBe(14)
-    // Per-class rounding can leave the sum a hair off 1 (at most half a unit of the last place per class).
-    expect(pctSum).toBeCloseTo(1, 6)
-  })
-
-  it('excludes AI provider infrastructure domains from the ranked list', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    const domains = body.ranked.entries.map((e: { domain: string }) => e.domain)
-    expect(domains).not.toContain('vertexaisearch.cloud.google.com')
-    expect(domains).not.toContain('openai.com')
-  })
-
-  it('honors ?limit=N with an explicit long-tail rollup that preserves totals', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources?limit=3' })
-    const body = JSON.parse(res.payload)
-
-    expect(body.limit).toBe(3)
-    expect(body.ranked.entries).toHaveLength(3)
-    expect(body.ranked.domainTotal).toBe(14)
-    expect(body.ranked.truncatedDomainCount).toBe(11) // 14 - 3
-    // entries: acme.com(3) + rival.com(2) + acme.io(1) = 6; tail = 17 - 6
-    const shown = body.ranked.entries.reduce((s: number, e: { count: number }) => s + e.count, 0)
-    expect(shown).toBe(6)
-    expect(body.ranked.truncatedCitedSlots).toBe(11)
-    expect(shown + body.ranked.truncatedCitedSlots).toBe(body.ranked.totalCitedSlots)
-
-    // the surface-class rollup still spans the full scope, not just the 3 shown
-    const countSum = body.ranked.bySurfaceClass.reduce((s: number, r: { count: number }) => s + r.count, 0)
-    expect(countSum).toBe(17)
-  })
-
-  it('breaks the ranking down by provider; per-provider counts reconcile to overall', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-
-    expect(Object.keys(body.byProvider).sort()).toEqual(['gemini', 'openai'])
-    expect(body.byProvider.gemini.totalCitedSlots).toBe(13)
-    expect(body.byProvider.gemini.domainTotal).toBe(11)
-    expect(body.byProvider.openai.totalCitedSlots).toBe(4)
-    expect(body.byProvider.openai.domainTotal).toBe(4)
-
-    const find = (entries: Array<{ domain: string; count: number }>, d: string) =>
-      entries.find(e => e.domain === d)?.count ?? 0
-
-    // acme.com cited 3x by gemini; openai cites the acme.io alias instead.
-    expect(find(body.byProvider.gemini.entries, 'acme.com')).toBe(3)
-    expect(find(body.byProvider.openai.entries, 'acme.io')).toBe(1)
-    // rival.com cited once by each provider, twice overall
-    expect(find(body.byProvider.gemini.entries, 'rival.com')).toBe(1)
-    expect(find(body.byProvider.openai.entries, 'rival.com')).toBe(1)
-    expect(find(body.ranked.entries, 'rival.com')).toBe(2)
-
-    // disjointness: a gemini-only domain never leaks into the openai cut
-    expect(find(body.byProvider.openai.entries, 'g1.io')).toBe(0)
-    expect(find(body.byProvider.gemini.entries, 'expedia.com')).toBe(0)
-
-    // each provider's slots reconcile to the sum of its entry counts
-    for (const p of ['gemini', 'openai'] as const) {
-      const sum = body.byProvider[p].entries.reduce((s: number, e: { count: number }) => s + e.count, 0)
-      expect(sum).toBe(body.byProvider[p].totalCitedSlots)
+  it('conserves domain credits, answer shares and ranks across providers and limits', async () => {
+    const read = async (query = '') => {
+      const res = await app.inject({ method: 'GET', url: `/api/v1/projects/rank-site/analytics/sources${query}` })
+      expect(res.statusCode, res.body).toBe(200)
+      return sourceBreakdownDtoSchema.parse(res.json())
     }
-    // the two providers' slots sum to the overall total
-    expect(body.byProvider.gemini.totalCitedSlots + body.byProvider.openai.totalCitedSlots).toBe(body.ranked.totalCitedSlots)
-  })
+    const { ranked, byProvider, ...report } = await read()
+    const gemini = byProvider.gemini!
+    const openai = byProvider.openai!
+    expect(report.limit).toBeNull()
+    expect(report.answerTotal).toBe(5)
+    expect(report.providersWithoutSources).toEqual(['claude'])
+    expect(Object.keys(byProvider).sort()).toEqual(['gemini', 'openai'])
+    expect(ranked).toMatchObject({ totalCitedSlots: 17, domainTotal: 14, answerTotal: 5, answersWithSources: 4 })
+    // All Gemini raw links redirect. Its 13 credits come from the stored source list.
+    expect(gemini).toMatchObject({ totalCitedSlots: 13, domainTotal: 11, answerTotal: 3, answersWithSources: 3 })
+    expect(openai).toMatchObject({ totalCitedSlots: 4, domainTotal: 4, answerTotal: 1, answersWithSources: 1 })
+    expect(gemini.totalCitedSlots + openai.totalCitedSlots).toBe(ranked.totalCitedSlots)
 
-  it('applies the limit to each provider cut too', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources?limit=2' })
-    const body = JSON.parse(res.payload)
-    expect(body.byProvider.gemini.entries).toHaveLength(2)
-    expect(body.byProvider.gemini.truncatedDomainCount).toBe(9) // 11 - 2
-    expect(body.byProvider.openai.entries).toHaveLength(2) // openai has exactly 4 distinct
+    // Multiple URLs and the same domain in an answer earn one credit.
+    const domains = new Map(ranked.entries.map(entry => [entry.domain, entry]))
+    expect(ranked.entries.slice(0, 3)).toMatchObject([
+      { domain: 'acme.com', count: 3, surfaceClass: 'own', percentage: 0.17647059, answerShare: 0.6 },
+      { domain: 'rival.com', count: 2, surfaceClass: 'direct-competitor', percentage: 0.11764706 },
+      { domain: 'acme.io', count: 1, surfaceClass: 'own' },
+    ])
+    expect(domains.get('booking.com')).toMatchObject({ count: 1, answerShare: 0.2, surfaceClass: 'ota-aggregator', category: 'directory' })
+    expect(domains.get('expedia.com')?.surfaceClass).toBe('ota-aggregator')
+    expect(domains.get('forbes.com')).toMatchObject({ surfaceClass: 'editorial-media', category: 'news', percentage: 0.05882353 })
+    expect(domains.get('reddit.com')).toMatchObject({ surfaceClass: 'other', category: 'forum' })
+    for (const domain of ['g1.io', 'g2.io', 'g3.io', 'g4.io', 'g5.io', 'g6.io']) expect(domains.has(domain)).toBe(true)
+    expect(domains.has('vertexaisearch.cloud.google.com')).toBe(false)
+    expect(domains.has('openai.com')).toBe(false)
+
+    const classes = new Map(ranked.bySurfaceClass.map(row => [row.surfaceClass, row]))
+    expect(classes.get('own')).toMatchObject({ count: 4, domainCount: 2, percentage: 0.23529412 })
+    expect(classes.get('direct-competitor')).toMatchObject({ count: 2, domainCount: 1 })
+    expect(classes.get('ota-aggregator')).toMatchObject({ count: 2, domainCount: 2 })
+    expect(classes.get('editorial-media')).toMatchObject({ count: 1, domainCount: 1 })
+    expect(classes.get('other')).toMatchObject({ count: 8, domainCount: 8, percentage: 0.47058824 })
+    expect(ranked.bySurfaceClass.reduce((s, row) => s + row.percentage, 0)).toBeCloseTo(1, 6)
+
+    expect(gemini.entries[0]).toMatchObject({ domain: 'acme.com', count: 3, answerShare: 1 })
+    const credits = (list: RankedSourceList, domain: string) => list.entries.find(entry => entry.domain === domain)?.count ?? 0
+    expect(credits(openai, 'acme.io')).toBe(1)
+    expect(credits(gemini, 'booking.com')).toBe(1)
+    expect(credits(openai, 'rival.com')).toBe(1)
+    expect(credits(gemini, 'rival.com')).toBe(1)
+    expect(credits(openai, 'g1.io')).toBe(0)
+    expect(credits(gemini, 'expedia.com')).toBe(0)
+    for (const entry of ranked.entries) {
+      expect(credits(gemini, entry.domain) + credits(openai, entry.domain), entry.domain).toBe(entry.count)
+    }
+
+    const complete = [ranked, gemini, openai]
+    for (const list of complete) {
+      expect(new Set(list.entries.map(entry => entry.domain)).size).toBe(list.domainTotal)
+      expect(list.entries).toHaveLength(list.domainTotal)
+      expect(list.truncatedDomainCount).toBe(0)
+      expect(list.truncatedCitedSlots).toBe(0)
+      expect(list.entries.reduce((sum, entry) => sum + entry.count, 0)).toBe(list.totalCitedSlots)
+      expect(list.bySurfaceClass.reduce((sum, row) => sum + row.count, 0)).toBe(list.totalCitedSlots)
+      expect(list.bySurfaceClass.reduce((sum, row) => sum + row.domainCount, 0)).toBe(list.domainTotal)
+      for (const entry of list.entries) {
+        expect(entry.rank, entry.domain).toBe(1 + list.entries.filter(other => other.count > entry.count).length)
+      }
+    }
+
+    for (const limit of [2, 3, 14, 99]) {
+      const page = await read(`?limit=${limit}`)
+      expect(page.limit).toBe(limit)
+      const lists = [page.ranked, page.byProvider.gemini!, page.byProvider.openai!]
+      for (const [index, full] of complete.entries()) {
+        const cut = lists[index]!
+        expect(cut.entries).toEqual(full.entries.slice(0, limit))
+        expect(cut.bySurfaceClass).toEqual(full.bySurfaceClass)
+        expect(cut.domainTotal).toBe(full.domainTotal)
+        expect(cut.totalCitedSlots).toBe(full.totalCitedSlots)
+        expect(cut.entries.length + cut.truncatedDomainCount).toBe(full.domainTotal)
+        expect(cut.entries.reduce((sum, entry) => sum + entry.count, cut.truncatedCitedSlots)).toBe(full.totalCitedSlots)
+      }
+    }
   })
 
   it('finishes the overall ranking even after every provider page has ended', async () => {
@@ -1785,27 +1611,6 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
     const res = await app.inject({ method: 'GET', url: `/api/v1/projects/rank-site/analytics/sources?${query}` })
     expect(res.statusCode).toBe(400)
     expect(res.json().error.code).toBe('VALIDATION_ERROR')
-  })
-
-  it('omits a provider that produced a snapshot but no grounding sources from byProvider', async () => {
-    // claude answered (a snapshot exists) but grounded on nothing — it must not
-    // appear in byProvider at all (no empty bucket), so the keys stay the two
-    // providers that actually cited sources.
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    expect(Object.keys(body.byProvider).sort()).toEqual(['gemini', 'openai'])
-    expect(body.byProvider.claude).toBeUndefined()
-  })
-
-  it('returns the full list (no truncation, echoed limit) when limit >= domainTotal', async () => {
-    for (const n of [14, 99]) {
-      const res = await app.inject({ method: 'GET', url: `/api/v1/projects/rank-site/analytics/sources?limit=${n}` })
-      const body = JSON.parse(res.payload)
-      expect(body.limit).toBe(n) // echoed, not nulled
-      expect(body.ranked.entries).toHaveLength(14) // all domains, none dropped
-      expect(body.ranked.truncatedDomainCount).toBe(0)
-      expect(body.ranked.truncatedCitedSlots).toBe(0)
-    }
   })
 
   it('returns the real runId and an empty ranked list when a run produced only infra grounding', async () => {
@@ -1913,50 +1718,11 @@ describe('GET /projects/:name/analytics/sources — ranked + byProvider + classi
     expect(body.byProvider).toEqual({})
     expect(body.limit).toBeNull()
   })
-
-  it('counts Gemini answers from the stored source list even though every raw grounding link is a redirect', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    // Every gemini rawResponse link is a vertexaisearch redirect. Reading the raw
-    // links dropped gemini entirely; the stored list keeps all 13 credits.
-    expect(body.byProvider.gemini).toMatchObject({ totalCitedSlots: 13, domainTotal: 11, answerTotal: 3, answersWithSources: 3 })
-    expect(body.byProvider.gemini.entries[0]).toMatchObject({ domain: 'acme.com', count: 3, answerShare: 1 })
-    expect(body.byProvider.gemini.entries.map((e: { domain: string }) => e.domain)).toContain('booking.com')
-  })
-
-  it('ranks every entry by count over the whole scope, with equal counts sharing a rank', async () => {
-    const body = JSON.parse((await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })).payload)
-    type Entry = { domain: string; count: number; rank: number }
-    for (const list of [body.ranked, ...Object.values(body.byProvider)] as Array<{ entries: Entry[] }>) {
-      // Competition rank: one more than the domains cited strictly more often.
-      for (const entry of list.entries) expect(entry.rank).toBe(1 + list.entries.filter(other => other.count > entry.count).length)
-    }
-    const tied = (body.byProvider.gemini.entries as Entry[]).filter(entry => entry.count === 1)
-    expect(tied.length).toBeGreaterThan(1)
-    expect(new Set(tied.map(entry => entry.rank)).size).toBe(1)
-    // A limit trims the list, never the ranks.
-    const limited = JSON.parse((await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources?limit=2' })).payload)
-    expect((limited.ranked.entries as Entry[]).map(entry => entry.rank)).toEqual((body.ranked.entries as Entry[]).slice(0, 2).map(entry => entry.rank))
-  })
-
-  it('credits a domain once per answer and reports answer shares over every answer in scope', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/rank-site/analytics/sources' })
-    const body = JSON.parse(res.payload)
-    // 5 answers: 3 gemini, 1 openai, 1 claude (no sources).
-    expect(body.answerTotal).toBe(5)
-    expect(body.ranked).toMatchObject({ answerTotal: 5, answersWithSources: 4 })
-    // acme.com: 2 URLs + the domain in answer 1, one each in answers 2 and 3.
-    expect(body.ranked.entries[0]).toMatchObject({ domain: 'acme.com', count: 3, answerShare: 0.6 })
-    expect(body.ranked.entries.find((e: { domain: string }) => e.domain === 'booking.com')).toMatchObject({ count: 1, answerShare: 0.2 })
-    expect(body.providersWithoutSources).toEqual(['claude'])
-    expect(body.byProvider.openai).toMatchObject({ answerTotal: 1, answersWithSources: 1 })
-  })
 })
 
 describe('GET /projects/:name/analytics/sources: run, query class and byQuery filters', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString()
   const RUN_OLD = 'aaaaaaaa-0000-4000-8000-000000000001'
@@ -1974,7 +1740,6 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -1995,7 +1760,7 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
     const nonBrandQ = crypto.randomUUID()
     db.insert(queries).values([
       { id: brandedQ, projectId, query: 'harbor homes reviews', createdAt: iso(20) },
-      { id: nonBrandQ, projectId, query: 'apartments near the waterfront', createdAt: iso(20) },
+      { id: nonBrandQ, projectId, query: '__proto__', createdAt: iso(20) },
     ]).run()
     db.insert(runs).values([
       { id: RUN_OLD, projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: null, createdAt: iso(10) },
@@ -2020,7 +1785,6 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('leads with the ranked list, echoes the filters, and keeps byQuery by default', async () => {
@@ -2068,7 +1832,9 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
 
   it('sums the per-query breakdown over every answer to the query', async () => {
     const { body } = await get()
-    const rows = body.byQuery['apartments near the waterfront'] as Array<{ topDomains: Array<{ domain: string; count: number }> }>
+    const query = '__proto__'
+    expect(Object.hasOwn(body.byQuery, query)).toBe(true)
+    const rows = body.byQuery[query] as Array<{ topDomains: Array<{ domain: string; count: number }> }>
     const listings = rows.flatMap(row => row.topDomains).find(d => d.domain === 'listings.example')
     // gemini and openai both cite it; the last-read answer no longer wins.
     expect(listings?.count).toBe(2)
@@ -2140,7 +1906,6 @@ describe('GET /projects/:name/analytics/sources: run, query class and byQuery fi
 describe('GET /projects/:name/analytics/sources: category mix in answers and lastSweeps', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   const iso = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString()
   const RUN_OLDEST = 'bbbbbbbb-0000-4000-8000-000000000001'
@@ -2164,7 +1929,6 @@ describe('GET /projects/:name/analytics/sources: category mix in answers and las
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -2222,7 +1986,6 @@ describe('GET /projects/:name/analytics/sources: category mix in answers and las
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('counts an answer once per category it cites, with the share of all checked answers', async () => {
@@ -2348,7 +2111,6 @@ describe('GET /projects/:name/analytics/sources: category mix in answers and las
 describe('analytics ignores non-sweep run kinds', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
   let sweepOlderId: string
   let sweepLatestId: string
 
@@ -2359,7 +2121,6 @@ describe('analytics ignores non-sweep run kinds', () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -2404,7 +2165,6 @@ describe('analytics ignores non-sweep run kinds', () => {
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('gaps classifies the latest sweep, not the newer traffic-sync run', async () => {
@@ -2445,7 +2205,6 @@ describe('analytics ignores non-sweep run kinds', () => {
  */
 describe('analytics metrics — bucket dates vs real observation dates', () => {
   let app: ReturnType<typeof Fastify>
-  let tmpDir: string
   // Reproduces the reported case exactly: a sweep at 2026-07-20T01:52:51Z that
   // rendered as an early-July date.
   const FIRST_SWEEP = '2026-05-15T19:38:00.000Z'
@@ -2456,7 +2215,6 @@ describe('analytics metrics — bucket dates vs real observation dates', () => {
   beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
-    tmpDir = ctx.tmpDir
     await app.ready()
 
     const projectId = crypto.randomUUID()
@@ -2489,60 +2247,20 @@ describe('analytics metrics — bucket dates vs real observation dates', () => {
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
-  async function fetchBuckets() {
+  it('reports true UTC sweep dates inside sparse buckets with synthetic boundaries', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/v1/projects/sparse-history/analytics/metrics?window=all' })
-    return JSON.parse(res.payload).buckets as Array<{
-      startDate: string; endDate: string
-      dataStartDate: string; dataEndDate: string; sweepCount: number
-    }>
-  }
-
-  it('the synthetic bucket boundary really does drift days away from the sweep', async () => {
-    // 66-day span → 14-day buckets anchored at UTC midnight of the EARLIEST run
-    // (2026-05-15), so the last boundary is 2026-07-10 while its only sweeps ran
-    // on 07-14 and 07-20. This asserts the drift exists, which is why the
-    // boundary must never be shown to a reader.
-    const buckets = await fetchBuckets()
-    expect(buckets).toHaveLength(2)
-    expect(buckets[0]!.startDate).toBe('2026-05-15T00:00:00.000Z')
-    expect(buckets[1]!.startDate).toBe('2026-07-10T00:00:00.000Z')
-  })
-
-  it('reports the real first and last sweep times inside each bucket', async () => {
-    const buckets = await fetchBuckets()
-    expect(buckets[0]!.dataStartDate).toBe(FIRST_SWEEP)
-    expect(buckets[0]!.dataEndDate).toBe(FIRST_SWEEP)
-    expect(buckets[0]!.sweepCount).toBe(1)
-
-    // The bucket labelled 2026-07-10 by its boundary actually covers 07-14..07-20.
-    expect(buckets[1]!.dataStartDate).toBe(POOLED_SWEEP)
-    expect(buckets[1]!.dataEndDate).toBe(LATEST_SWEEP)
-    expect(buckets[1]!.sweepCount).toBe(2)
-  })
-
-  it('no emitted bucket claims a date on which no snapshot exists', async () => {
-    const buckets = await fetchBuckets()
-    expect(buckets.length).toBeGreaterThan(0)
-    for (const bucket of buckets) {
-      // The reported dates are real observations, not derived instants.
-      expect(SWEEP_TIMES).toContain(bucket.dataStartDate)
-      expect(SWEEP_TIMES).toContain(bucket.dataEndDate)
-      // And they are genuinely inside the bucket they are reported for.
-      expect(bucket.dataStartDate >= bucket.startDate).toBe(true)
-      expect(bucket.dataEndDate < bucket.endDate).toBe(true)
-      expect(bucket.dataStartDate <= bucket.dataEndDate).toBe(true)
-    }
-  })
-
-  it('leaves every emitted timestamp in UTC — the backend never localizes', async () => {
-    const buckets = await fetchBuckets()
-    for (const bucket of buckets) {
-      expect(bucket.dataStartDate.endsWith('Z')).toBe(true)
-      expect(bucket.dataEndDate.endsWith('Z')).toBe(true)
-    }
+    expect(res.json().buckets).toMatchObject([
+      {
+        startDate: '2026-05-15T00:00:00.000Z', endDate: '2026-05-29T00:00:00.000Z',
+        dataStartDate: FIRST_SWEEP, dataEndDate: FIRST_SWEEP, sweepCount: 1,
+      },
+      {
+        startDate: '2026-07-10T00:00:00.000Z', endDate: '2026-07-24T00:00:00.000Z',
+        dataStartDate: POOLED_SWEEP, dataEndDate: LATEST_SWEEP, sweepCount: 2,
+      },
+    ])
   })
 })
 
@@ -2554,7 +2272,6 @@ describe('analytics metrics — bucket dates vs real observation dates', () => {
 describe('analytics metrics — model changes we cannot see in the response', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   // 2026-06-24 is a known re-point of `chat-latest` in the seeded registry.
   const BEFORE_CHANGE = '2026-06-10T09:00:00.000Z'
@@ -2614,13 +2331,11 @@ describe('analytics metrics — model changes we cannot see in the response', ()
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
   })
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('discloses a change that landed between two sweeps', async () => {
@@ -2628,7 +2343,10 @@ describe('analytics metrics — model changes we cannot see in the response', ()
       { at: BEFORE_CHANGE, provider: 'openai', model: 'chat-latest', servedModel: 'chat-latest' },
       { at: AFTER_CHANGE, provider: 'openai', model: 'chat-latest', servedModel: 'chat-latest' },
     ])
-    const changes = await pointerChangesFor('pointer-spans-one')
+    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/pointer-spans-one/analytics/metrics?window=all' })
+    expect(res.statusCode).toBe(200)
+    const body = JSON.parse(res.payload)
+    const changes = body.modelPointerChanges
     expect(Object.keys(changes)).toEqual(['openai'])
     expect(changes.openai!.changeCount).toBe(1)
     expect(changes.openai!.modelIds).toEqual(['chat-latest'])
@@ -2637,14 +2355,8 @@ describe('analytics metrics — model changes we cannot see in the response', ()
     // The wire carries no prose. The sentence a reader sees is built from these
     // fields by `buildModelChangeNotice`, and is pinned in the contracts suite.
     expect(changes.openai!).not.toHaveProperty('summary')
-  })
-
-  it('the served id is identical on both sides, which is why the date has to come from elsewhere', async () => {
-    // Guards the premise: #818 capture cannot detect this. If served capture
-    // ever DID differ across a re-point, this test tells the next maintainer
-    // the disclosure lane may be redundant.
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/pointer-spans-one/analytics/metrics?window=all' })
-    const body = JSON.parse(res.payload)
+    // The provider re-pointed the same ID. The registry is the only source
+    // of a change here, as the sweep evidence in this response attests.
     expect(body.servedModelAttribution.openai.events).toEqual([])
     expect(body.servedModelAttribution.openai.latestObservation.state).toEqual({ status: 'known', model: 'chat-latest' })
     expect(body.modelServiceMismatch).toEqual({})
@@ -2794,19 +2506,16 @@ describe('analytics metrics — model changes we cannot see in the response', ()
 describe('analytics metrics excludes incomplete plan runs', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmpDir: string
 
   beforeAll(async () => {
     const ctx = buildApp()
     app = ctx.app
     db = ctx.db
-    tmpDir = ctx.tmpDir
     await app.ready()
   })
 
   afterAll(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('keeps a half-measured sweep out of the citation-rate denominator', async () => {

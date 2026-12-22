@@ -27,6 +27,7 @@ import {
   type VisibilityReportResponse,
   type VisibilityReportScopeErrorDetails,
   type VisibilityReportScopeKind,
+  type VisibilityReportTrendPoint,
   type VisibilityReportScopeOption,
   compareText,
   normalizeIdentityText as normalizeText,
@@ -311,8 +312,8 @@ function scopeResolution(
 function scopeTargetKeys(
   definition: VisibilityReportDefinitionInput,
   selection: VisibilityReportReaderSelection,
+  resolution: ScopeResolution,
 ): string[] {
-  const resolution = scopeResolution(definition, selection)
   if (resolution.market !== undefined) return sortedUnique(definition.edges
     .filter(edge => resolution.edgeIds.has(edge.id))
     .map(edge => edge.targetKey))
@@ -340,49 +341,50 @@ function observationIndex(run: VisibilityReportRunInput): Map<string, Visibility
 function candidatesFor(
   run: VisibilityReportRunInput,
   selection: VisibilityReportReaderSelection,
-  queryClass: VisibilityReportPopulationClass,
-): { resolution: ScopeResolution; candidates: Candidate[] } {
-  const resolution = scopeResolution(run.definition, selection)
+  classes: readonly VisibilityReportPopulationClass[],
+  resolution = scopeResolution(run.definition, selection),
+) {
   const slotsByExecution = new Map<string, VisibilityReportSlotInput[]>()
-  const slotsById = new Map<string, VisibilityReportSlotInput>()
+  const slotIds = new Set<string>()
   for (const slot of run.definition.slots) {
-    if (slotsById.has(slot.id)) throw new Error(`Duplicate visibility slot ${slot.id}`)
-    slotsById.set(slot.id, slot)
+    if (slotIds.has(slot.id)) throw new Error(`Duplicate visibility slot ${slot.id}`)
+    slotIds.add(slot.id)
     const slots = slotsByExecution.get(slot.executionId) ?? []
     slots.push(slot)
     slotsByExecution.set(slot.executionId, slots)
   }
   const observations = observationIndex(run)
-  const bySlot = new Map<string, VisibilityReportEdgeInput[]>()
-  for (const edge of run.definition.edges) {
-    if (!resolution.edgeIds.has(edge.id) || edge.queryClass !== queryClass) continue
-    const slots = slotsByExecution.get(edge.executionId)
-    if (!slots || slots.length === 0) throw new Error(`Frozen usage edge ${edge.id} has no execution slot`)
-    for (const slot of slots) {
-      if (edge.queryId !== null && slot.queryId !== null && edge.queryId !== slot.queryId) {
-        throw new Error(`Frozen usage edge ${edge.id} has a mismatched query id`)
-      }
-      const list = bySlot.get(slot.id) ?? []
-      list.push(edge)
-      bySlot.set(slot.id, list)
-    }
-  }
-
   const provider = selection.provider === undefined ? undefined : normalizeText(selection.provider)
   const model = selection.model === undefined ? undefined : normalizeText(selection.model)
-  const candidates: Candidate[] = []
-  for (const [slotId, edges] of bySlot) {
-    const slot = slotsById.get(slotId)
-    if (!slot) throw new Error(`Frozen slot ${slotId} disappeared during reconstruction`)
-    const observation = observations.get(slot.id) ?? null
-    if (provider !== undefined && normalizeText(slot.provider) !== provider) continue
-    if (!locationMatches(slot.location, selection.location)) continue
-    // A model filter is evidence-only. An absent served model cannot be treated
-    // as a match for the requested adapter model.
-    if (model !== undefined && (observation === null || observation.model === null || normalizeText(observation.model) !== model)) continue
-    candidates.push({ run, slot, edges, observation })
+  // Share the execution and observation indexes, never a class's eligible edges.
+  const byClass = new Map<VisibilityReportPopulationClass, Candidate[]>()
+  for (const queryClass of classes) {
+    const bySlot = new Map<VisibilityReportSlotInput, VisibilityReportEdgeInput[]>()
+    for (const edge of run.definition.edges) {
+      if (edge.queryClass !== queryClass || !resolution.edgeIds.has(edge.id)) continue
+      const slots = slotsByExecution.get(edge.executionId)
+      if (!slots) throw new Error(`Frozen usage edge ${edge.id} has no execution slot`)
+      for (const slot of slots) {
+        if (edge.queryId !== null && slot.queryId !== null && edge.queryId !== slot.queryId) {
+          throw new Error(`Frozen usage edge ${edge.id} has a mismatched query id`)
+        }
+        const list = bySlot.get(slot)
+        if (list) list.push(edge)
+        else bySlot.set(slot, [edge])
+      }
+    }
+    const candidates: Candidate[] = []
+    for (const [slot, edges] of bySlot) {
+      const observation = observations.get(slot.id) ?? null
+      if (provider !== undefined && normalizeText(slot.provider) !== provider) continue
+      if (!locationMatches(slot.location, selection.location)) continue
+      // Only the observed model can match a model filter.
+      if (model !== undefined && (observation?.model == null || normalizeText(observation.model) !== model)) continue
+      candidates.push({ run, slot, edges, observation })
+    }
+    byClass.set(queryClass, candidates)
   }
-  return { resolution, candidates }
+  return byClass
 }
 
 function targetMap(definition: VisibilityReportDefinitionInput): ReadonlyMap<string, VisibilityReportTargetInput> {
@@ -398,28 +400,28 @@ function targetValues(
   citation: boolean | null
   mentionUnavailableReason?: 'identity-ambiguous'
 } {
-  const targetKeys = targetKey === undefined
-    ? [...new Set(candidate.edges.map(edge => edge.targetKey))]
-    : [targetKey]
-  const eligible = targetKeys.filter(key => targets.get(key)?.mentionEligible === true)
   const observation = candidate.observation
-  // An engine with no sources measured no citation, whatever the capture flag says.
-  const citation = observation?.citationMeasured === false
-    ? null
-    : observation && targetKeys.some(key => observation.citedTargetKeys.includes(key))
-      ? true
-      : observation?.citationComplete && targetKeys.length > 0 ? false : null
-  const mentionComplete = observation !== null && (observation.mentionComplete ?? observation.answerText !== null)
-  if (!observation || !mentionComplete || eligible.length === 0) {
-    return {
-      mention: null,
-      citation,
-    }
+  if (!observation) return { mention: null, citation: null }
+  // Several edges may refer to the same Property. These are existence
+  // checks, so a duplicate cannot alter the result or the denominator.
+  let cited = false
+  let eligible = false
+  let mentioned = false
+  let ambiguous = false
+  const count = targetKey === undefined ? candidate.edges.length : 1
+  for (let i = 0; i < count; i++) {
+    const key = targetKey ?? candidate.edges[i]!.targetKey
+    cited ||= observation.citedTargetKeys.includes(key)
+    if (!targets.get(key)?.mentionEligible) continue
+    eligible = true
+    mentioned ||= observation.mentionedTargetKeys.includes(key)
+    ambiguous ||= observation.unknownMentionTargetKeys?.includes(key) === true
   }
-  if (eligible.some(key => observation.mentionedTargetKeys.includes(key))) return { mention: true, citation }
-  if (eligible.some(key => observation.unknownMentionTargetKeys?.includes(key))) {
-    return { mention: null, citation, mentionUnavailableReason: 'identity-ambiguous' }
-  }
+  const citation = observation.citationMeasured === false ? null
+    : cited ? true : observation.citationComplete && count > 0 ? false : null
+  if (!eligible || !(observation.mentionComplete ?? observation.answerText !== null)) return { mention: null, citation }
+  if (mentioned) return { mention: true, citation }
+  if (ambiguous) return { mention: null, citation, mentionUnavailableReason: 'identity-ambiguous' }
   return { mention: false, citation }
 }
 
@@ -489,18 +491,18 @@ function targetCitationRate(
  * answer at all stays unavailable as `identity-ambiguous`.
  */
 function mentionRate(candidates: readonly Candidate[], targets: ReadonlyMap<string, VisibilityReportTargetInput>, targetKey?: string): VisibilityReportRate {
-  const values = candidates.map(candidate => targetValues(candidate, targets, targetKey))
-  if (values.length === 0) return unavailable('no-population')
+  if (candidates.length === 0) return unavailable('no-population')
   let numerator = 0
   let unattributed = 0
-  for (const value of values) {
+  for (const candidate of candidates) {
+    const value = targetValues(candidate, targets, targetKey)
     if (value.mention === true) numerator++
     else if (value.mention === null) {
       if (value.mentionUnavailableReason !== 'identity-ambiguous') return unavailable('evidence-incomplete')
       unattributed++
     }
   }
-  return rateOverChecked(numerator, values.length, unattributed, 'unattributed') ?? unavailable('identity-ambiguous')
+  return rateOverChecked(numerator, candidates.length, unattributed, 'unattributed') ?? unavailable('identity-ambiguous')
 }
 
 function answered(candidate: Candidate): boolean {
@@ -515,24 +517,27 @@ function selectedTargetKeys(candidates: readonly Candidate[]): string[] {
   return sortedUnique(candidates.flatMap(candidate => candidate.edges.map(edge => edge.targetKey)))
 }
 
-function targetMetrics(
-  candidates: readonly Candidate[],
-  targets: ReadonlyMap<string, VisibilityReportTargetInput>,
-  targetKey: string,
-): { mentionCoverage: VisibilityReportRate; citationCoverage: VisibilityReportRate } {
-  const own = candidates.filter(candidate => candidate.edges.some(edge => edge.targetKey === targetKey))
-  return {
-    mentionCoverage: mentionRate(own, targets, targetKey),
-    citationCoverage: targetCitationRate(own, targets, targetKey),
+// candidatesFor produces one candidate per slot in a class. Its edges can
+// repeat a Property or domain, but the slot contributes to each bucket once.
+function addMembership(index: Map<string, Candidate[]>, key: string, candidate: Candidate) {
+  const bucket = index.get(key)
+  if (!bucket) index.set(key, [candidate])
+  else if (bucket.at(-1) !== candidate) bucket.push(candidate)
+}
+
+function candidatesByTarget(candidates: readonly Candidate[]) {
+  const index = new Map<string, Candidate[]>()
+  for (const candidate of candidates) {
+    for (const edge of candidate.edges) addMembership(index, edge.targetKey, candidate)
   }
+  return index
 }
 
 function targetPresence(
-  candidates: readonly Candidate[],
+  scoped: readonly Candidate[],
   targets: ReadonlyMap<string, VisibilityReportTargetInput>,
   targetKey: string,
 ) {
-  const scoped = candidates.filter(candidate => candidate.edges.some(edge => edge.targetKey === targetKey))
   const values = scoped.map(candidate => targetValues(candidate, targets, targetKey))
   // Reach asks whether any answer establishes the signal. An uncertain second
   // answer changes coverage, but cannot erase an already verified occurrence.
@@ -614,27 +619,32 @@ function coverageSummary(
   definition: VisibilityReportDefinitionInput,
   targets = targetMap(definition),
 ) {
-  const unique = new Map(candidates.map(candidate => [candidateKey(candidate), candidate]))
-  const rows = [...unique.values()]
+  // candidatesFor groups all edges for a slot before filtering. Every
+  // caller here passes a subset of one run and one query class.
+  const queries = new Set<string>()
+  let answerCount = 0
+  for (const candidate of candidates) {
+    queries.add(candidate.slot.queryKey)
+    if (answered(candidate)) answerCount++
+  }
   return {
-    rows,
-    queryCount: new Set(rows.map(candidate => candidate.slot.queryKey)).size,
-    answerCount: rows.filter(answered).length,
-    mentionCoverage: mentionRate(rows, targets),
-    citationCoverage: targetCitationRate(rows, targets),
+    queryCount: queries.size,
+    answerCount,
+    mentionCoverage: mentionRate(candidates, targets),
+    citationCoverage: targetCitationRate(candidates, targets),
   }
 }
 
 function summary(
   candidates: readonly Candidate[],
   definition: VisibilityReportDefinitionInput,
-  populationTargetKeys = selectedTargetKeys(candidates),
+  populationTargetKeys: readonly string[],
+  byTarget = candidatesByTarget(candidates),
 ) {
   const targets = targetMap(definition)
   const base = coverageSummary(candidates, definition, targets)
-  const { rows } = base
   const targetRows = populationTargetKeys
-    .map(targetKey => targetPresence(rows, targets, targetKey))
+    .map(targetKey => targetPresence(byTarget.get(targetKey) ?? [], targets, targetKey))
   const eligibleTargets = targetRows.filter(row => targets.get(row.targetKey)?.mentionEligible === true)
   const propertyReach = rate(
     eligibleTargets.map(row => row.mention),
@@ -655,25 +665,49 @@ function summary(
   }
 }
 
-function queryRows(candidates: readonly Candidate[], definition: VisibilityReportDefinitionInput, selection: VisibilityReportReaderSelection) {
+function queryPage(
+  candidates: readonly Candidate[],
+  input: VisibilityReportReaderInput,
+  run: VisibilityReportRunInput,
+  queryClass: VisibilityReportPopulationClass,
+) {
+  const { selection } = input
+  const { definition } = run
   const targets = targetMap(definition)
-  const narrowed = candidates.filter(candidate => (
-    (selection.queryKey === undefined || candidate.slot.queryKey === selection.queryKey)
-    && (selection.queryId === undefined || candidate.slot.queryId === selection.queryId)
-    && (selection.search === undefined || normalizeText(candidate.slot.query).includes(normalizeText(selection.search)))
-  ))
+  const search = selection.search === undefined ? undefined : normalizeText(selection.search)
   const groups = new Map<string, Candidate[]>()
-  for (const candidate of narrowed) {
-    const model = candidate.observation?.model ?? null
-    const key = [candidate.slot.queryKey, candidate.slot.provider, model ?? '', candidate.slot.location ?? ''].join('\u0000')
-    const rows = groups.get(key) ?? []
-    rows.push(candidate)
-    groups.set(key, rows)
+  for (const candidate of candidates) {
+    const { slot } = candidate
+    if (selection.queryKey !== undefined && slot.queryKey !== selection.queryKey) continue
+    if (selection.queryId !== undefined && slot.queryId !== selection.queryId) continue
+    if (search !== undefined && !normalizeText(slot.query).includes(search)) continue
+    const key = [slot.queryKey, slot.provider, candidate.observation?.model ?? '', slot.location ?? ''].join('\u0000')
+    const rows = groups.get(key)
+    if (rows) rows.push(candidate)
+    else groups.set(key, [candidate])
   }
-  return [...groups.values()].map(rows => {
-    const first = rows[0]!
+
+  // Bind the cursor to the entire ordered selection. Only compute evidence and
+  // coverage for the page being read. Property lists also sort by market.
+  const orderByMarket = selection.scope === 'property' && selection.marketKey === undefined
+  const markets = (rows: Candidate[]) => sortedUnique(rows.flatMap(row => row.edges.flatMap(edge => edge.marketKeys)))
+  const ordered = [...groups].map(([key, rows]) => ({
+    key, rows, first: rows[0]!,
+    query: normalizeText(rows[0]!.slot.query),
+    market: orderByMarket ? markets(rows).join('\u0000') : '',
+  })).sort((left, right) => (
+    compareText(left.market, right.market)
+    || compareText(left.query, right.query)
+    || compareText(left.first.slot.provider, right.first.slot.provider)
+    || compareText(left.first.observation?.model ?? '', right.first.observation?.model ?? '')
+    || compareText(left.first.slot.location ?? '', right.first.slot.location ?? '')
+    || compareText(left.first.slot.queryKey, right.first.slot.queryKey)
+  ))
+  const result = page(ordered, group => group.key, 'queries', queryClass, input, run)
+  const items = result.items.map(({ first, rows }) => {
+    const marketKeys = markets(rows)
     const value = coverageSummary(rows, definition, targets)
-    const uncheckedSources = uncheckedSourceEvidence(value.rows)
+    const uncheckedSources = uncheckedSourceEvidence(rows)
     return {
       sourceSnapshotIds: sortedUnique(rows.flatMap(row => row.observation ? [row.observation.answerId] : [])),
       queryKey: first.slot.queryKey,
@@ -683,25 +717,14 @@ function queryRows(candidates: readonly Candidate[], definition: VisibilityRepor
       model: first.observation?.model ?? null,
       location: first.slot.location,
       targetKeys: selectedTargetKeys(rows),
-      ...(() => {
-        const marketKeys = sortedUnique(rows.flatMap(row => row.edges.flatMap(edge => edge.marketKeys)))
-        return marketKeys.length === 0 ? {} : { marketKeys }
-      })(),
+      ...(marketKeys.length === 0 ? {} : { marketKeys }),
       answerCount: value.answerCount,
       mentionCoverage: value.mentionCoverage,
       citationCoverage: value.citationCoverage,
       ...(uncheckedSources === undefined ? {} : { uncheckedSources }),
     }
-  }).sort((left, right) => (
-    (selection.scope === 'property' && selection.marketKey === undefined
-      ? compareText((left.marketKeys ?? []).join('\u0000'), (right.marketKeys ?? []).join('\u0000'))
-      : 0)
-    || compareText(normalizeText(left.query), normalizeText(right.query))
-    || compareText(left.provider, right.provider)
-    || compareText(left.model ?? '', right.model ?? '')
-    || compareText(left.location ?? '', right.location ?? '')
-    || compareText(left.queryKey, right.queryKey)
-  ))
+  })
+  return { ...result, items }
 }
 
 function evidenceRows(candidates: readonly Candidate[], definition: VisibilityReportDefinitionInput, selection: VisibilityReportReaderSelection) {
@@ -742,18 +765,16 @@ function evidenceRows(candidates: readonly Candidate[], definition: VisibilityRe
 }
 
 function competitorRows(candidates: readonly Candidate[]) {
-  const domains = sortedUnique(candidates.flatMap(candidate => candidate.edges.flatMap(edge => edge.competitorDomains)))
-  return domains.map(domain => {
-    // A competitor is eligible only on the frozen edges that explicitly
-    // carried its identity. A union of domains across a scope must not make a
-    // group-local competitor borrow another group's answers as its denominator.
-    const eligible = candidates
-      .map(candidate => {
-        const edges = candidate.edges.filter(edge => edge.competitorDomains.includes(domain))
-        return edges.length === 0 ? null : { ...candidate, edges }
-      })
-      .filter((candidate): candidate is Candidate => candidate !== null)
-    const unique = [...new Map(eligible.map(candidate => [candidateKey(candidate), candidate])).values()]
+  // Only an edge carrying the frozen competitor identity admits a slot.
+  // Count answers once even when several Properties share that slot.
+  const byDomain = new Map<string, Candidate[]>()
+  for (const candidate of candidates) {
+    for (const edge of candidate.edges) {
+      for (const domain of edge.competitorDomains) addMembership(byDomain, domain, candidate)
+    }
+  }
+  return [...byDomain.keys()].sort(compareText).map(domain => {
+    const unique = byDomain.get(domain)!
     const mentionValues = unique.map(candidate => {
       const observation = candidate.observation
       return observation === null || observation.answerText === null
@@ -793,19 +814,20 @@ function narrowedToTargetKeys(candidate: Candidate, targetKeys: ReadonlySet<stri
 function breakdown(
   candidates: readonly Candidate[],
   definition: VisibilityReportDefinitionInput,
-  populationTargetKeys = selectedTargetKeys(candidates),
+  populationTargetKeys: readonly string[],
+  byTarget = candidatesByTarget(candidates),
 ) {
   const targets = targetMap(definition)
   const properties = populationTargetKeys.map(id => {
     const target = targets.get(id)
     if (!target) throw new Error(`Frozen report edge references unknown target ${id}`)
-    const metrics = targetMetrics(candidates, targets, id)
-    const own = candidates.filter(candidate => candidate.edges.some(edge => edge.targetKey === id))
+    const own = byTarget.get(id) ?? []
     return {
       id,
       label: target.label,
       queryCount: new Set(own.map(candidate => candidate.slot.queryKey)).size,
-      ...metrics,
+      mentionCoverage: mentionRate(own, targets, id),
+      citationCoverage: targetCitationRate(own, targets, id),
     }
   }).sort((left, right) => compareText(left.label, right.label) || compareText(left.id, right.id))
   const populationTargetSet = new Set(populationTargetKeys)
@@ -816,7 +838,11 @@ function breakdown(
       const groupTargetKeys = new Set(targetKeys)
       // Candidates already carry the selected market and other report filters.
       // A navigation link must not change this group's measured population.
-      const own = candidates
+      const members = new Set<Candidate>()
+      for (const key of groupTargetKeys) {
+        for (const candidate of byTarget.get(key) ?? []) members.add(candidate)
+      }
+      const own = [...members]
         .map(candidate => narrowedToTargetKeys(candidate, groupTargetKeys))
         .filter((candidate): candidate is Candidate => candidate !== null)
       const metrics = mentionRate(own, targets)
@@ -829,7 +855,15 @@ function breakdown(
         citationCoverage: citations,
       }
     }).sort((left, right) => compareText(left.label, right.label) || compareText(left.id, right.id))
-  const providers = [...new Set(candidates.map(candidate => candidate.slot.provider))].sort(compareText).map(provider => {
+  return { properties, groups, providers: providerBreakdown(candidates, definition, targets) }
+}
+
+function providerBreakdown(
+  candidates: readonly Candidate[],
+  definition: VisibilityReportDefinitionInput,
+  targets = targetMap(definition),
+) {
+  return [...new Set(candidates.map(candidate => candidate.slot.provider))].sort(compareText).map(provider => {
     const metrics = coverageSummary(candidates.filter(candidate => candidate.slot.provider === provider), definition, targets)
     return {
       provider,
@@ -839,7 +873,6 @@ function breakdown(
       citationCoverage: metrics.citationCoverage,
     }
   })
-  return { properties, groups, providers }
 }
 
 function fingerprint(value: unknown): string {
@@ -930,28 +963,35 @@ function page<Row>(
   }
 }
 
-function filterOptions(definition: VisibilityReportDefinitionInput, selection: VisibilityReportReaderSelection, run?: VisibilityReportRunInput) {
-  const resolution = scopeResolution(definition, selection)
-  const slots = definition.slots.filter(slot => definition.edges.some(edge => edge.executionId === slot.executionId && resolution.edgeIds.has(edge.id)))
-  const observations = run ? observationIndex(run) : new Map<string, VisibilityReportObservationInput>()
-  const providers = sortedUnique(slots.map(slot => slot.provider))
-  const models = [...new Map(slots.flatMap(slot => {
-    const observation = observations.get(slot.id)
-    return observation?.model === null || observation === undefined
-      ? []
-      : [[`${slot.provider}\u0000${observation.model}`, { provider: slot.provider, model: observation.model }] as const]
-  })).values()].sort((left, right) => compareText(left.provider, right.provider) || compareText(left.model, right.model))
-  const locations: VisibilityReportLocationSelection[] = [{ kind: 'all' }]
-  const seen = new Set<string>(['all'])
-  for (const slot of slots) {
-    const value: VisibilityReportLocationSelection = slot.location === null ? { kind: 'none' } : { kind: 'exact', value: slot.location }
-    const key = value.kind === 'exact' ? `exact:${normalizeText(value.value)}` : value.kind
-    if (!seen.has(key)) {
-      seen.add(key)
-      locations.push(value)
-    }
+function filterOptions(definition: VisibilityReportDefinitionInput, resolution: ScopeResolution, run?: VisibilityReportRunInput) {
+  const executions = new Set<string>()
+  for (const edge of definition.edges) {
+    if (resolution.edgeIds.has(edge.id)) executions.add(edge.executionId)
   }
-  return { providers, models, locations }
+  const observations = run ? observationIndex(run) : new Map<string, VisibilityReportObservationInput>()
+  const providers = new Set<string>()
+  const models = new Map<string, { provider: string; model: string }>()
+  const locations: VisibilityReportLocationSelection[] = [{ kind: 'all' }]
+  const seen = new Set<string | null>()
+  for (const slot of definition.slots) {
+    if (!executions.has(slot.executionId)) continue
+    const { provider, location } = slot
+    providers.add(provider)
+    const model = observations.get(slot.id)?.model
+    if (model != null) {
+      const key = `${provider}\u0000${model}`
+      if (!models.has(key)) models.set(key, { provider, model })
+    }
+    const key = location === null ? null : normalizeText(location)
+    if (seen.has(key)) continue
+    seen.add(key)
+    locations.push(location === null ? { kind: 'none' } : { kind: 'exact', value: location })
+  }
+  return {
+    providers: [...providers].sort(compareText),
+    models: [...models.values()].sort((left, right) => compareText(left.provider, right.provider) || compareText(left.model, right.model)),
+    locations,
+  }
 }
 
 /** One continuity rule for trend boundaries, the change since the previous sweep, and Overview's What changed. */
@@ -1004,14 +1044,15 @@ function previousSummaries(
   classes: readonly VisibilityReportPopulationClass[],
 ): ReadonlyMap<VisibilityReportPopulationClass, ReturnType<typeof summary> | null> | undefined {
   const summaries = new Map<VisibilityReportPopulationClass, ReturnType<typeof summary> | null>()
-  for (const queryClass of classes) {
-    try {
-      const { candidates } = candidatesFor(run, selection, queryClass)
-      summaries.set(queryClass, summary(candidates, run.definition, scopeTargetKeys(run.definition, selection)))
-    } catch (error) {
-      if (!(error instanceof VisibilityReportScopeError)) return undefined
-      summaries.set(queryClass, null)
+  try {
+    const resolution = scopeResolution(run.definition, selection)
+    const keys = scopeTargetKeys(run.definition, selection, resolution)
+    for (const [queryClass, candidates] of candidatesFor(run, selection, classes, resolution)) {
+      summaries.set(queryClass, summary(candidates, run.definition, keys))
     }
+  } catch (error) {
+    if (!(error instanceof VisibilityReportScopeError)) return undefined
+    for (const queryClass of classes) summaries.set(queryClass, null)
   }
   return summaries
 }
@@ -1079,9 +1120,9 @@ function emptyPopulation(
   queryClass: VisibilityReportPopulationClass,
   definition: VisibilityReportDefinitionInput,
   input: VisibilityReportReaderInput,
+  populationTargetKeys: readonly string[],
 ) {
-  const { candidates } = { candidates: [] as Candidate[] }
-  const populationTargetKeys = scopeTargetKeys(definition, input.selection)
+  const candidates: Candidate[] = []
   return {
     queryClass,
     summary: summary(candidates, definition, populationTargetKeys),
@@ -1112,42 +1153,26 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
   const definition = selectedRun?.definition ?? input.activeDefinition
   const selectedResolution = scopeResolution(definition, input.selection)
   const selectedScope = selectedResolution.option
-  const populationTargetKeys = scopeTargetKeys(definition, input.selection)
+  const populationTargetKeys = scopeTargetKeys(definition, input.selection, selectedResolution)
   const classes = selectedClasses(input.selection.queryClass)
-  const runCandidates = new Map<string, Map<VisibilityReportPopulationClass, Candidate[]>>()
-  for (const run of runs) {
-    const byClass = new Map<VisibilityReportPopulationClass, Candidate[]>()
+  // Keep full candidates for the selected sweep only. History contributes
+  // compact trend points, each evaluated against its own frozen definition.
+  const trends = new Map(classes.map(key => [key, [] as VisibilityReportTrendPoint[]]))
+  let selectedByClass = new Map<VisibilityReportPopulationClass, Candidate[]>()
+  for (const [index, run] of runs.entries()) {
+    let byClass: Map<VisibilityReportPopulationClass, Candidate[]>
+    try {
+      byClass = candidatesFor(run, input.selection, classes, run === selectedRun ? selectedResolution : undefined)
+    } catch (error) {
+      // A scope introduced later leaves a gap in the earlier sweep.
+      if (!(error instanceof VisibilityReportScopeError) || selectedRun?.id === run.id) throw error
+      byClass = new Map()
+    }
+    if (run === selectedRun) selectedByClass = byClass
+    const targets = targetMap(run.definition)
     for (const queryClass of classes) {
-      try {
-        byClass.set(queryClass, candidatesFor(run, input.selection, queryClass).candidates)
-      } catch (error) {
-        // A scope added after this run's material definition is not a reason to
-        // fail the whole trend. Its point is a gap. The selected definition,
-        // however, must contain the requested scope or the request is invalid.
-        if (!(error instanceof VisibilityReportScopeError) || selectedRun?.id === run.id) throw error
-        byClass.set(queryClass, [])
-      }
-    }
-    runCandidates.set(run.id, byClass)
-  }
-
-  // Every class population gets its own comparison; nothing is pooled.
-  const basis = input.previous === undefined ? undefined : comparisonBasis(selectedRun, input.previous, input.selection, classes)
-  const populations = classes.map(queryClass => {
-    if (!selectedRun) {
-      const empty = emptyPopulation(queryClass, definition, input)
-      return basis === undefined
-        ? empty
-        : { ...empty, comparison: populationComparison(basis, empty.summary, input.selection, queryClass) }
-    }
-    const selected = runCandidates.get(selectedRun.id)?.get(queryClass) ?? []
-    const trend = runs.map((run, index) => {
-      const candidates = runCandidates.get(run.id)?.get(queryClass) ?? []
-      // Trend points expose only answer/query coverage. Do not rebuild the
-      // selected-population Property reach and outcome partition for every
-      // historical run in a large portfolio.
-      const point = coverageSummary(candidates, run.definition)
-      return {
+      const point = coverageSummary(byClass.get(queryClass) ?? [], run.definition, targets)
+      trends.get(queryClass)!.push({
         runId: run.id,
         createdAt: run.createdAt,
         revision: run.definition.revision,
@@ -1157,22 +1182,36 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
         mentionCoverage: point.mentionCoverage,
         citationCoverage: point.citationCoverage,
         continuity: continuity(runs[index - 1], run),
-      }
-    })
-    const rows = queryRows(selected, definition, input.selection)
+      })
+    }
+  }
+
+  // Every class population gets its own comparison.
+  const basis = input.previous === undefined ? undefined : comparisonBasis(selectedRun, input.previous, input.selection, classes)
+  const populations = classes.map(queryClass => {
+    if (!selectedRun) {
+      const empty = emptyPopulation(queryClass, definition, input, populationTargetKeys)
+      return basis === undefined
+        ? empty
+        : { ...empty, comparison: populationComparison(basis, empty.summary, input.selection, queryClass) }
+    }
+    const selected = selectedByClass.get(queryClass) ?? []
+    const trend = trends.get(queryClass)!
+    const queries = queryPage(selected, input, selectedRun, queryClass)
+    const byTarget = candidatesByTarget(selected)
     const evidence = evidenceRows(selected, definition, input.selection)
-    const selectedSummary = summary(selected, definition, populationTargetKeys)
+    const selectedSummary = summary(selected, definition, populationTargetKeys, byTarget)
     return {
       queryClass,
       summary: selectedSummary,
       trend,
       ...(basis === undefined ? {} : { comparison: populationComparison(basis, selectedSummary, input.selection, queryClass) }),
-      queries: page(rows, row => [row.queryKey, row.provider, row.model ?? '', row.location ?? ''].join('\u0000'), 'queries', queryClass, input, selectedRun),
+      queries,
       evidence: page(evidence, row => [row.answerId, row.runId].join('\u0000'), 'evidence', queryClass, input, selectedRun),
       competitorAvailability: definition.competitorAvailability,
       competitors: competitorRows(selected),
       observedCompetitors: observedCompetitorRows(selected),
-      breakdown: breakdown(selected, definition, populationTargetKeys),
+      breakdown: breakdown(selected, definition, populationTargetKeys, byTarget),
     }
   })
 
@@ -1202,17 +1241,22 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
       availability: { state: 'available' },
     },
     scopeOptions: definition.scopeOptions,
-    filterOptions: filterOptions(definition, input.selection, selectedRun),
+    filterOptions: filterOptions(definition, selectedResolution, selectedRun),
     populations,
+    // Simple slots belong to one class. Advanced assignments can share an
+    // answer across classes and give it different target identities.
+    ...(input.mode === 'simple' && input.selection.queryClass === 'all' && selectedRun
+      ? { allQueryProviders: providerBreakdown([...selectedByClass.values()].flat(), definition) }
+      : {}),
   })
 }
 
 /** Monthly comparison uses the same frozen scopes and independent signal attribution as reports. */
 export function visibilityComparisonPopulation(run: VisibilityReportRunInput, selection: VisibilityReportReaderSelection) {
   const targets = targetMap(run.definition)
-  const byClass = ALL_CLASSES.map(queryClass => ({ queryClass, candidates: candidatesFor(run, selection, queryClass).candidates }))
+  const byClass = candidatesFor(run, selection, ALL_CLASSES)
   const pooled = new Map<string, Candidate>()
-  for (const { candidates } of byClass) {
+  for (const candidates of byClass.values()) {
     for (const candidate of candidates) {
       const existing = pooled.get(candidate.slot.id)
       if (existing) existing.edges.push(...candidate.edges)
@@ -1228,6 +1272,7 @@ export function visibilityComparisonPopulation(run: VisibilityReportRunInput, se
   })]))
   const row = (candidate: Candidate, queryClass: VisibilityReportPopulationClass | null) => {
     const signals = targetValues(candidate, targets)
+    const competitorDomains = new Set(candidate.edges.flatMap(edge => edge.competitorDomains))
     return {
       queryId: candidate.slot.queryId ?? candidate.slot.queryKey,
       queryText: candidate.slot.query,
@@ -1240,9 +1285,9 @@ export function visibilityComparisonPopulation(run: VisibilityReportRunInput, se
       citationNotMeasured: candidate.observation!.citationMeasured === false,
       retrievalStatus: candidate.observation!.retrievalStatus ?? null,
       answerText: candidate.observation!.answerText,
-      competitorDomains: [...new Set(candidate.edges.flatMap(edge => edge.competitorDomains))],
-      competitorMentions: candidate.observation!.competitorMentionDomains.filter(domain => candidate.edges.some(edge => edge.competitorDomains.includes(domain))),
-      competitorCitations: candidate.observation!.competitorCitationDomains.filter(domain => candidate.edges.some(edge => edge.competitorDomains.includes(domain))),
+      competitorDomains: [...competitorDomains],
+      competitorMentions: candidate.observation!.competitorMentionDomains.filter(domain => competitorDomains.has(domain)),
+      competitorCitations: candidate.observation!.competitorCitationDomains.filter(domain => competitorDomains.has(domain)),
       cohortKey: cohortKeys.get(candidate.slot.id)!,
       queryClass: queryClass === 'unknown' ? null : queryClass,
     }
@@ -1252,6 +1297,6 @@ export function visibilityComparisonPopulation(run: VisibilityReportRunInput, se
       const classes = new Set(candidate.edges.map(edge => edge.queryClass))
       return row(candidate, classes.size === 1 ? candidate.edges[0]!.queryClass : null)
     }),
-    classSnapshots: byClass.flatMap(({ queryClass, candidates }) => candidates.filter(candidate => candidate.observation !== null).map(candidate => row(candidate, queryClass))),
+    classSnapshots: [...byClass].flatMap(([queryClass, candidates]) => candidates.filter(candidate => candidate.observation !== null).map(candidate => row(candidate, queryClass))),
   }
 }

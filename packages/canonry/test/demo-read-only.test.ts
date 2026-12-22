@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Fastify from 'fastify'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { bingUrlInspections, createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { bingUrlInspections, projects, type DatabaseClient } from '@canonry/canonry-db'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createDemoHttpServer } from '../src/demo/http.js'
 
@@ -81,8 +82,7 @@ function assetsDir(): string {
 
 describe('public demo read isolation', () => {
   it('serves Bing coverage without the production GET snapshot upsert', async () => {
-    const ordinaryDb = createClient(':memory:')
-    migrate(ordinaryDb)
+    const ordinaryDb = createTestDatabase()
     insertStoredCoverage(ordinaryDb)
     const ordinary = Fastify()
     await ordinary.register(apiRoutes, { db: ordinaryDb, skipAuth: true, bingConnectionStore })
@@ -95,8 +95,7 @@ describe('public demo read isolation', () => {
       ordinaryDb.$client.close()
     }
 
-    const db = createClient(':memory:')
-    migrate(db)
+    const db = createTestDatabase()
     insertStoredCoverage(db)
     const dir = assetsDir()
     const app = await createDemoHttpServer({ db, assetsDir: dir, now: new Date(NOW), readOptions: { bingConnectionStore } })

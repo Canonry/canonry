@@ -43,7 +43,10 @@ test.each(['auto-fetched', 'historical'])('%s snapshots preserve captured source
   const url = 'https://hotel.example/rooms/captured-source?arrival=2026-09-28'
   const unsafeUrl = 'data:text/html,untrusted'
   const restoreFetch = mockFetch(() => jsonResponse({ snapshots: [{
-    query: seed.query,
+    id: 'other', query: seed.query, provider: seed.provider, answerMentioned: false, citationState: 'cited',
+    citedUrls: ['https://hotel.example/sibling'], citedDomains: ['hotel.example'], groundingSources: [],
+  }, {
+    id: 'selected', query: seed.query,
     provider: seed.provider,
     citationState: 'cited',
     answerMentioned: true,
@@ -68,6 +71,8 @@ test.each(['auto-fetched', 'historical'])('%s snapshots preserve captured source
   if (mode === 'historical') fireEvent.click(screen.getAllByRole('button', { name: /^Check / })[0]!)
   await screen.findByText('An answer with captured source URLs.')
   fireEvent.click(screen.getByRole('button', { name: 'Sources', exact: true }))
+  expect(screen.getByText(/another answer to this merged query/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'https://hotel.example/sibling' })).toBeTruthy()
   expect(screen.getByRole('link', { name: url }).getAttribute('href')).toBe(url)
   expect(screen.getByText(unsafeUrl)).toBeTruthy()
   expect(screen.queryByRole('link', { name: unsafeUrl })).toBeNull()

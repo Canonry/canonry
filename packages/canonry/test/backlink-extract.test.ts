@@ -1,23 +1,22 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   backlinkDomains,
   backlinkSummaries,
   ccReleaseSyncs,
-  createClient,
-  migrate,
   projects,
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import { createBacklinkExtractQueue, executeBacklinkExtract, type BacklinkExtractDeps } from '../src/backlink-extract.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
+const trackEvent = captureTelemetryEvents()
 
 let tmpDir: string
 let db: DatabaseClient
@@ -65,13 +64,12 @@ async function insertReadyReleaseSync(id: string, release: string, { createFiles
 }
 
 beforeEach(async () => {
-  trackEvent.mockReset()
   tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-extract-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
 })
 
 afterEach(async () => {
+  db.$client.close()
   await fs.rm(tmpDir, { recursive: true, force: true })
 })
 

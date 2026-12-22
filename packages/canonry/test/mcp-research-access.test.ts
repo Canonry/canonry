@@ -8,7 +8,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Client } from '@modelcontextprotocol/client'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { apiRoutes, createUserSession, hashApiKey, USER_SESSION_COOKIE_NAME, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, measurementPlans, measurementPlanVersions, measurementQueryTemplates, migrate, oauthClients, oauthTokens, projects, researchRuns, users } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, measurementPlans, measurementPlanVersions, measurementQueryTemplates, oauthClients, oauthTokens, projects, researchRuns, users } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
 import { openaiAdapter } from '@canonry/canonry-provider-openai'
 import { ApiClient } from '../src/client.js'
@@ -22,8 +23,7 @@ afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) awai
 
 async function harness(allowViewers = true, catalogOptions: Pick<ApiRoutesOptions, 'getProviderModels' | 'getCachedProviderModels'> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-mcp-research-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
   const now = new Date().toISOString()
   db.insert(projects).values([
     { id: 'demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', providers: ['openai'], locations: [{ label: 'New York', city: 'New York', region: 'NY', country: 'US' }], defaultLocation: 'New York', createdAt: now, updatedAt: now },
@@ -83,7 +83,8 @@ async function harness(allowViewers = true, catalogOptions: Pick<ApiRoutesOption
       headers: { authorization: `Bearer ${token}`, 'mcp-session-id': sessionId, accept: 'application/json, text/event-stream', ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) },
       ...(method === 'POST' ? { body: JSON.stringify({ jsonrpc: '2.0', id: 99, method: 'tools/call', params: { name: 'canonry_research_run_start', arguments: { project: 'demo', request: request('reused-session') } } }) } : {}),
     })
-    await response.text()
+    const body = await response.json()
+    if (response.status === 404) expect(body).toMatchObject({ error: { code: 'NOT_FOUND' } })
     return response.status
   }
   return { app, db, origin, connect, connectWithSession, reuseSession, dispatch, templateVersion: now }
@@ -134,14 +135,16 @@ describe('research capability across the real MCP and REST boundary', () => {
     expect(listModels).toHaveBeenCalledTimes(1)
   })
 
-  it.each(['POST', 'GET', 'DELETE'])('binds OAuth sessions to the bearer, not the person, for %s', async method => {
+  it('binds all HTTP methods on one OAuth session to its original bearer', async () => {
     const { db, connect, connectWithSession, reuseSession, dispatch } = await harness()
     const { client: research, sessionId } = await connectWithSession('oauth-research')
     const reader = await connect('oauth-read')
     await expect(reader.callTool({ name: 'canonry_research_run_start', arguments: { project: 'demo', request: request('read-only') } })).rejects.toMatchObject({ code: -32602, message: 'Tool canonry_research_run_start not found' })
-    expect(await reuseSession('oauth-read', sessionId, method)).toBe(404)
-    expect(dispatch).not.toHaveBeenCalled()
-    expect(db.select().from(researchRuns).all()).toHaveLength(0)
+    for (const method of ['POST', 'GET', 'DELETE']) {
+      expect(await reuseSession('oauth-read', sessionId, method), method).toBe(404)
+      expect(dispatch).not.toHaveBeenCalled()
+      expect(db.select().from(researchRuns).all()).toHaveLength(0)
+    }
     // A foreign token must not close or alter the legitimate session.
     expect((await research.callTool({ name: 'canonry_research_run_start', arguments: { project: 'demo', request: request('authorized') } })).isError).not.toBe(true)
     expect(dispatch).toHaveBeenCalledTimes(1)

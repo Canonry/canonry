@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
 import { agentJourneyCaptureDays, agentJourneyEvents, aiUserFetchEventsHourly, aiUserFetchLikelyFakeHourly, createClient, migrate, MIGRATION_VERSIONS, projects, rawEventSamples, trafficSources } from '@canonry/canonry-db'
 import { AGENT_JOURNEY_DAILY_EVENT_LIMIT, TrafficEventConfidences, TrafficEvidenceKinds, TrafficSourceTypes, type NormalizedTrafficRequest } from '@canonry/canonry-contracts'
@@ -28,7 +28,7 @@ describe('durable agent request capture', () => {
     projectId: 'project', sourceId: 'source', events, secret: SECRET, now: NOW, ...overrides,
   }, { onError: error => { throw error }, outerActive: () => db.$client.inTransaction }))
 
-  beforeEach(() => {
+  beforeAll(() => {
     db = createClient(':memory:')
     // Exercise an installed database upgrade, not only a fresh table bootstrap.
     migrate(db, MIGRATION_VERSIONS.filter(migration => migration.version < 200))
@@ -41,7 +41,9 @@ describe('durable agent request capture', () => {
     }
     migrate(db)
   })
-  afterEach(() => db.$client.close())
+  beforeEach(() => { db.$client.exec('SAVEPOINT capture_case') })
+  afterEach(() => { db.$client.exec('ROLLBACK TO capture_case; RELEASE capture_case') })
+  afterAll(() => { db.$client.close() })
 
   it('deduplicates replayed and overlapping events while retaining exact observation and verification evidence', () => {
     const first = event('a', { path: '/rooms?email=secret', status: 404 })
@@ -167,14 +169,19 @@ describe('durable agent request capture', () => {
   })
 
   it('caps each source UTC day without letting replayed ids consume capacity or falsely mark truncation', () => {
-    const batch = Array.from({ length: AGENT_JOURNEY_DAILY_EVENT_LIMIT }, (_, i) => event(`event-${i}`))
-    expect(capture(batch)).toEqual({ eventsStored: 10_000 })
-    expect(capture([batch[0]!])).toEqual({ eventsStored: 0 })
+    // Retention keeps the cutoff day's counter even after its older events expire.
+    const now = '2026-11-26T12:00:00Z'
+    db.insert(agentJourneyCaptureDays).values({
+      projectId: 'project', sourceId: 'source', day: '2026-10-27', storedEvents: AGENT_JOURNEY_DAILY_EVENT_LIMIT - 2,
+    }).run()
+    const last = event('last')
+    expect(capture([event('penultimate'), last], { now })).toEqual({ eventsStored: 2 })
+    expect(capture([last], { now })).toEqual({ eventsStored: 0 })
     expect(db.select().from(agentJourneyCaptureDays).get()).toMatchObject({ storedEvents: 10_000, capped: false })
-    expect(capture([event('overflow')])).toEqual({ eventsStored: 0 })
+    expect(capture([event('overflow')], { now })).toEqual({ eventsStored: 0 })
     expect(db.select().from(agentJourneyCaptureDays).get()).toMatchObject({ storedEvents: 10_000, capped: true })
-    expect(capture([event('next-day', { observedAt: '2026-10-28T00:00:00Z' })], { now: '2026-10-28T00:00:00Z' })).toEqual({ eventsStored: 1 })
-    expect(capture([event('other-source')], { sourceId: 'second' })).toEqual({ eventsStored: 1 })
+    expect(capture([event('next-day', { observedAt: '2026-10-28T00:00:00Z' })], { now })).toEqual({ eventsStored: 1 })
+    expect(capture([event('other-source')], { sourceId: 'second', now })).toEqual({ eventsStored: 1 })
   }, 20_000)
 
   it('enforces the 30-day boundary and source deletion cascades for observations and daily capture state', () => {

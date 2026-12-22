@@ -7,13 +7,13 @@ import {
   classifyOutcomeError,
   featureCompletedPropertiesSchema,
   installStatePropertiesSchema,
+  isPublicCatalogModel,
   integrationConnectionPropertiesSchema,
   integrationNotConnected,
   normalizeInstallRef,
   providerError,
   providerRateLimited,
   quotaExceeded,
-  statusClassOf,
   validationError,
 } from '../src/index.js'
 
@@ -90,6 +90,28 @@ describe('integration.connection', () => {
     expect(integrationConnectionPropertiesSchema.safeParse({ ...base, errorName: 'user denied access to https://x' }).success).toBe(false)
     expect(integrationConnectionPropertiesSchema.safeParse({ ...base, property: 'sc-domain:example.com' }).success).toBe(false)
     expect(integrationConnectionPropertiesSchema.safeParse({ ...base, agent: null }).success).toBe(false)
+  })
+})
+
+describe('isPublicCatalogModel', () => {
+  const catalog = { defaultModel: 'gpt-5', knownModels: [{ id: 'claude-sonnet-4-6' }] }
+
+  it('accepts exact catalog ids, dated snapshots and fixed public variants', () => {
+    expect(isPublicCatalogModel('gpt-5', catalog)).toBe(true)
+    expect(isPublicCatalogModel('gpt-5-2026-03-05', catalog)).toBe(true)
+    expect(isPublicCatalogModel('gpt-5-20260305', catalog)).toBe(true)
+    expect(isPublicCatalogModel('gpt-5-mini', catalog)).toBe(true)
+    expect(isPublicCatalogModel('gpt-5-mini-2025-08-07', catalog)).toBe(true)
+    expect(isPublicCatalogModel('claude-sonnet-4-6-preview', catalog)).toBe(true)
+  })
+
+  it('rejects private aliases, fine-tune ids, URLs and unknown bases', () => {
+    expect(isPublicCatalogModel('gpt-5-acme-merger-internal', catalog)).toBe(false)
+    expect(isPublicCatalogModel('ft:gpt-5:acme-corp:merger:abc', catalog)).toBe(false)
+    expect(isPublicCatalogModel('gpt-5-2026-03-05-acme', catalog)).toBe(false)
+    expect(isPublicCatalogModel('https://models.example/gpt-5', catalog)).toBe(false)
+    expect(isPublicCatalogModel('other-model', catalog)).toBe(false)
+    expect(isPublicCatalogModel('gpt-5', undefined)).toBe(false)
   })
 })
 
@@ -188,6 +210,7 @@ describe('install.state', () => {
       usage24h: { sweeps: 1e9, audits: 1e9, providerCalls: 1e9, inputTokens: 1e9, outputTokens: 1e9, costMicros: 1e9,
         aeroTurns: 1e9, aeroModelCalls: 1e9, aeroInputTokens: 1e9, aeroOutputTokens: 1e9, aeroCostMicros: 1e9, webhookDeliveries: 1e9 },
       providerCalls24h: { gemini: 1e6, openai: 1e6, claude: 1e6, perplexity: 1e6, muse: 1e6, local: 1e6, 'cdp:chatgpt': 1e6 },
+      seoProfiles: 1e6,
       agentProvider: 'p'.repeat(32),
       agentModel: 'm'.repeat(100),
       uptimeBucket: '30m_or_more',
@@ -205,20 +228,14 @@ describe('install.state', () => {
 })
 
 describe('helpers', () => {
-  it('buckets durations like cli.command.finished', () => {
-    expect(bucketDuration(0)).toBe('under_1s')
-    expect(bucketDuration(9_999)).toBe('1s_to_10s')
-    expect(bucketDuration(60_000)).toBe('1m_to_5m')
-    expect(bucketDuration(Number.NaN)).toBe('under_1s')
-    expect(bucketDuration(10 * 3_600_000)).toBe('30m_or_more')
-  })
-
-  it('classes HTTP statuses, treating no status as a network failure', () => {
-    expect(statusClassOf(204)).toBe('2xx')
-    expect(statusClassOf(429)).toBe('4xx')
-    expect(statusClassOf(503)).toBe('5xx')
-    expect(statusClassOf(0)).toBe('network')
-    expect(statusClassOf(undefined)).toBe('network')
+  it('coarsens elapsed time on both sides of every CLI reporting boundary', () => {
+    const edges = [1_000, 10_000, 60_000, 300_000, 1_800_000]
+    const durations = [NaN, Infinity, -1, 0, ...edges.flatMap(ms => [ms - 1, ms]), 10 * 3_600_000]
+    expect(durations.map(bucketDuration)).toEqual([
+      'under_1s', 'under_1s', 'under_1s', 'under_1s',
+      'under_1s', '1s_to_10s', '1s_to_10s', '10s_to_1m', '10s_to_1m', '1m_to_5m',
+      '1m_to_5m', '5m_to_30m', '5m_to_30m', '30m_or_more', '30m_or_more',
+    ])
   })
 
   // A provider's rate limit answers 502, which the status alone would file as

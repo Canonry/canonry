@@ -1,14 +1,16 @@
-import { eq, desc, asc, and, ne, or, inArray, gte, lte, isNull, sql, exists } from 'drizzle-orm'
+import { eq, desc, asc, and, ne, or, inArray, gte, lt, lte, isNull, sql, exists } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
-import { competitors, groupRunsByCreatedAt, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
-import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
+import { competitors, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
+import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, queryProviderKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
 import type { RunData, Snapshot, AnalysisResult, Insight, GbpLocationSignals, GbpKeywordPoint } from '@canonry/canonry-intelligence'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import {
   buildGbpSummary,
   competitorIdentityColumns,
+  incompleteMeasurementRuns,
   mergeGscQueryTotalsWithFallback,
   notScopedRun,
+  plannedMeasurementRun,
   readGbpDailyMetrics,
   readGscQueryDailyRows,
   readStoredGroundingSources,
@@ -32,6 +34,31 @@ const log = createLogger('IntelligenceService')
  * instead of silently dropping it (`NULL <= x` is NULL, not true).
  */
 const runChronologyKey = sql`coalesce(${runs.finishedAt}, ${runs.createdAt})`
+
+type Sweep = Pick<typeof runs.$inferSelect, 'id' | 'projectId' | 'finishedAt' | 'createdAt'> & { location?: string | null }
+const sweepColumns = {
+  id: runs.id, projectId: runs.projectId, location: runs.location,
+  finishedAt: runs.finishedAt, createdAt: runs.createdAt, planned: plannedMeasurementRun,
+}
+
+// One synchronous analysis or backfill only. A later fill must be visible on
+// the next call. Reuse slot checks when the same run turns up in a location's
+// baseline and in several project-wide recurrence windows.
+function completeSweepSelector(db: DatabaseClient) {
+  const checked = new Map<string, boolean>()
+  return <T extends { id: string; planned?: number }>(rows: readonly T[]): T[] => {
+    const pending = new Set<string>()
+    for (const row of rows) {
+      if (row.planned !== 0 && !checked.has(row.id)) pending.add(row.id)
+    }
+    if (pending.size > 0) {
+      const incomplete = incompleteMeasurementRuns(db, [...pending])
+      for (const id of pending) checked.set(id, !incomplete.has(id))
+    }
+    return rows.filter(row => checked.get(row.id) !== false)
+  }
+}
+type SelectComplete = ReturnType<typeof completeSweepSelector>
 
 /**
  * What makes a run analyzable by the intelligence engine. Shared by the
@@ -101,6 +128,20 @@ function severityGscWindow(endDate: string): { startDate: string, endDate: strin
   return { startDate: end.toISOString().slice(0, 10), endDate }
 }
 
+// Multiple rivals can gain or lose the same query in one sweep. A
+// regression belongs to the project even if reanalysis changes its cause.
+function dismissalKey(insight: {
+  query: string
+  provider: string
+  type: string
+  cause?: { competitorDomain?: string } | null
+}): string {
+  const rival = insight.type === 'competitor-gained' || insight.type === 'competitor-lost'
+    ? insight.cause?.competitorDomain
+    : null
+  return JSON.stringify([insight.query, insight.provider, insight.type, rival])
+}
+
 export class IntelligenceService {
   constructor(private db: DatabaseClient) {}
 
@@ -110,151 +151,48 @@ export class IntelligenceService {
    * Returns the analysis result for the coordinator to inspect (e.g. for webhook dispatch).
    */
   analyzeAndPersist(runId: string, projectId: string): AnalysisResult | null {
-    // 1. Resolve the run being analyzed, BY ID, under the same eligibility
-    //    predicates the history window uses. It used to be found inside that
-    //    window instead, which silently made "is this run analyzable?" depend
-    //    on "is it one of the 5 most recent rows?" — two different questions.
-    //    A sweep fans out to one run per configured location, so a project
-    //    with 6+ locations puts more than HISTORY_WINDOW_RUNS sibling rows
-    //    ahead of the arms that finished first, and those arms were refused
-    //    outright: no insights AND no health snapshot, so they disappeared
-    //    from the dashboard rather than reading as flat.
-    const currentRunRecord = this.db
-      .select()
-      .from(runs)
-      .where(and(eq(runs.id, runId), ...analyzableRunPredicates(projectId)))
-      .get()
-
-    if (!currentRunRecord) {
+    // A run's eligibility cannot depend on whether its fan-out siblings
+    // happened to complete more recently. Resolve it independently by ID.
+    const current = this.db.select(sweepColumns).from(runs)
+      .where(and(eq(runs.id, runId), ...analyzableRunPredicates(projectId))).get()
+    if (!current) {
       log.info('intelligence.skip', { runId, reason: 'run not eligible for analysis' })
       return null
     }
 
-    const currentLocation = currentRunRecord.location ?? null
-
-    // 2. The run's own history window: the most recent MEASURED sweeps AT ITS
-    //    LOCATION, ending at this run.
-    //
-    //    All three scoping predicates are in the WHERE, not applied to a
-    //    LIMITed page, and that placement is the whole point. `HISTORY_WINDOW_RUNS`
-    //    rows of any kind, at any location, that measured nothing is not the
-    //    same window as `HISTORY_WINDOW_RUNS` real sweeps here:
-    //
-    //    - KIND. Only answer-visibility runs write query_snapshots. Every
-    //      other kind (ga-sync, traffic-sync, site-audit, …) writes none, so
-    //      one winning the "previous run" slot hands every detector an empty
-    //      baseline — each cited query reads as a brand-new first citation,
-    //      each cited pair as a gain, and each real regression silently
-    //      disappears because there is no prior citation to lose. It got
-    //      WORSE the better an instance was configured: with daily syncs and
-    //      weekly sweeps the row before a sweep is almost always a sync.
-    //    - LOCATION. This used to be a filter applied to the LIMITed page,
-    //      so a fan-out sweep's siblings ate the budget, and the arithmetic
-    //      is brutal: at 3 locations a 5-row page holds under 2 sweeps per
-    //      location, so the baseline vanished and ALL transition detection
-    //      went dead. A post-LIMIT filter reads as though the scoping is
-    //      handled, which is exactly why nobody saw it.
-    //    - MEASUREMENT. A run with no query_snapshots is not a comparison
-    //      point: as a baseline it manufactures false first-citations and
-    //      gains (nothing was ever cited), and as a history entry it truncates
-    //      every persistent-gap streak, since `detectPersistentGaps` breaks on
-    //      any run missing the query. The kind filter already drops sync/audit
-    //      runs, but an answer-visibility sweep can still land here having
-    //      measured nothing (a completed run with no tracked queries at sweep
-    //      time). Dropping those AFTER the LIMIT is the same trap as LOCATION —
-    //      enough empty rows push the last real sweep out of the window — so
-    //      the `exists(...)` keeps the page to runs that actually wrote rows.
-    //
-    //    Ordering stays finishedAt-then-createdAt so chronology is defined
-    //    even when fan-out siblings share a wall-clock createdAt.
-    const recentRuns = this.db
-      .select()
-      .from(runs)
-      .where(
-        and(
+    // Scope before LIMIT. Page past unfinished plans until the window has
+    // enough measured sweeps, even if an entire page missed manifest slots.
+    const selectComplete = completeSweepSelector(this.db)
+    const recent: Sweep[] = []
+    let cursor = current
+    while (recent.length < HISTORY_WINDOW_RUNS) {
+      const page = this.db.select(sweepColumns).from(runs)
+        .where(and(
           ...analyzableRunPredicates(projectId),
-          currentLocation === null ? isNull(runs.location) : eq(runs.location, currentLocation),
-          // Never look forward. The window is this run's own past, so
-          // re-analyzing a historical run compares it against its true
-          // predecessor rather than against sweeps that came after it.
-          lte(runChronologyKey, currentRunRecord.finishedAt ?? currentRunRecord.createdAt),
-          // MEASUREMENT: only runs that actually wrote snapshots — see above.
-          // Index seek on idx_snapshots_run, short-circuited on the first row.
-          exists(
-            this.db
-              .select({ one: sql`1` })
-              .from(querySnapshots)
-              .where(eq(querySnapshots.runId, runs.id)),
-          ),
-        ),
-      )
-      .orderBy(desc(runs.finishedAt), desc(runs.createdAt))
-      .limit(HISTORY_WINDOW_RUNS)
-      .all()
+          current.location === null ? isNull(runs.location) : eq(runs.location, current.location),
+          sql`(${runChronologyKey}, ${runs.createdAt}, ${runs.id}) <
+            (${cursor.finishedAt ?? cursor.createdAt}, ${cursor.createdAt}, ${cursor.id})`,
+          exists(this.db.select({ one: sql`1` }).from(querySnapshots).where(eq(querySnapshots.runId, runs.id))),
+        ))
+        .orderBy(desc(runChronologyKey), desc(runs.createdAt), desc(runs.id))
+        .limit(HISTORY_WINDOW_RUNS)
+        .all()
+      const complete = selectComplete(recent.length === 0 ? [current, ...page] : page)
+      if (!recent.length && complete[0]?.id !== current.id) {
+        log.info('intelligence.skip', { runId, reason: 'incomplete measurement plan' })
+        return null
+      }
+      recent.push(...complete.slice(0, HISTORY_WINDOW_RUNS - recent.length))
+      if (page.length < HISTORY_WINDOW_RUNS) break
+      cursor = page[page.length - 1]!
+    }
 
-    const trackedCompetitors = this.loadTrackedCompetitors(projectId)
-    const trackedCompetitorDomains = trackedCompetitors.map(competitor => competitor.domain)
-
-    // 3. Build RunData for the current run
-    const currentRun = this.buildRunData(
-      runId,
-      projectId,
-      currentRunRecord.finishedAt ?? currentRunRecord.createdAt,
-      currentRunRecord.location ?? null,
-      trackedCompetitors,
-    )
-
-    if (currentRun.snapshots.length === 0) {
+    const history = recent.reverse()
+    const result = this.analyzeSelected(current, history.at(-2) ?? null, history, false, selectComplete)
+    if (!result) {
       log.info('intelligence.skip', { runId, reason: 'no snapshots' })
       return null
     }
-
-    // 4. Build RunData for previous run + history window (oldest → newest,
-    //    ending at current). Kind, location, and measurement scoping all
-    //    happened in SQL above, so the LIMITed page already IS the window: the
-    //    N most recent measured sweeps at this location, current run included.
-    const orderedRecent = [...recentRuns].reverse()
-    const currentIdx = orderedRecent.findIndex(r => r.id === runId)
-    const previousRunRecord = currentIdx > 0 ? orderedRecent[currentIdx - 1]! : null
-    const previousRun = previousRunRecord
-      ? this.buildRunData(
-        previousRunRecord.id,
-        projectId,
-        previousRunRecord.finishedAt ?? previousRunRecord.createdAt,
-        previousRunRecord.location ?? null,
-        trackedCompetitors,
-      )
-      : null
-
-    const history = orderedRecent
-      .slice(0, currentIdx + 1)
-      .map(r => r.id === runId
-        ? currentRun
-        : this.buildRunData(
-          r.id,
-          projectId,
-          r.finishedAt ?? r.createdAt,
-          r.location ?? null,
-          trackedCompetitors,
-        ))
-
-    // 5. Run analysis — skip transition detection on first run (no baseline to compare)
-    if (!previousRun) {
-      const result = analyzeRuns(currentRun, currentRun, { trackedCompetitors: trackedCompetitorDomains, history })
-      log.info('intelligence.analyzed', {
-        runId,
-        regressions: 0,
-        gains: 0,
-        citedRate: result.health.overallCitedRate,
-        insights: 0,
-      })
-      // Persist only the health snapshot, no transition insights
-      this.persistResult(this.emptyAnalysisResult(result), runId, projectId)
-      return result
-    }
-
-    const result = analyzeRuns(currentRun, previousRun, { trackedCompetitors: trackedCompetitorDomains, history })
-
     log.info('intelligence.analyzed', {
       runId,
       regressions: result.regressions.length,
@@ -267,13 +205,7 @@ export class IntelligenceService {
       citedRate: result.health.overallCitedRate,
       insights: result.insights.length,
     })
-
-    // 6. Tier severities once, pass tiered insights to persist + return so
-    // RunCoordinator / webhook dispatch see the same severities the DB holds.
-    const tieredResult = this.tierResult(result, runId, projectId)
-    this.persistResult(tieredResult, runId, projectId)
-
-    return tieredResult
+    return result
   }
 
   /**
@@ -521,18 +453,34 @@ export class IntelligenceService {
 
   /**
    * Analyze a single run given an explicit previous run (or null for first run).
-   * Used by backfill where we control the run ordering.
-   *
-   * `dryRun: true` skips the DB write — `persistResult` is not called and
-   * dismissed flags / health rows are untouched. Callers receive the same
-   * AnalysisResult they would have, suitable for previewing what a write
-   * would have produced.
+   * Explicit histories still need the same manifest check as a live read.
+   * `dryRun` leaves persisted insights, dismissals and health rows untouched.
    */
   analyzeRunWithPrevious(
-    runRecord: { id: string; projectId: string; finishedAt: string | null; createdAt: string; location?: string | null },
-    previousRunRecord: { id: string; projectId: string; finishedAt: string | null; createdAt: string; location?: string | null } | null,
-    historyRecords?: readonly { id: string; projectId: string; finishedAt: string | null; createdAt: string; location?: string | null }[],
+    runRecord: Sweep,
+    previousRunRecord: Sweep | null,
+    historyRecords: readonly Sweep[] = [],
     opts?: { dryRun?: boolean },
+  ): AnalysisResult | null {
+    const selectComplete = completeSweepSelector(this.db)
+    const candidates = [runRecord, ...historyRecords]
+    if (previousRunRecord) candidates.push(previousRunRecord)
+    const accepted = new Set(selectComplete(candidates).map(row => row.id))
+    if (!accepted.has(runRecord.id)) return null
+    const history = historyRecords.filter(row => accepted.has(row.id))
+    const previous = previousRunRecord && !accepted.has(previousRunRecord.id)
+      ? history.filter(row => row.id !== runRecord.id && row.projectId === runRecord.projectId
+          && (row.location ?? null) === (runRecord.location ?? null)).at(-1) ?? null
+      : previousRunRecord
+    return this.analyzeSelected(runRecord, previous, history, opts?.dryRun === true, selectComplete)
+  }
+
+  private analyzeSelected(
+    runRecord: Sweep,
+    previousRunRecord: Sweep | null,
+    historyRecords: readonly Sweep[],
+    dryRun: boolean,
+    selectComplete: SelectComplete,
   ): AnalysisResult | null {
     const trackedCompetitors = this.loadTrackedCompetitors(runRecord.projectId)
     const trackedCompetitorDomains = trackedCompetitors.map(competitor => competitor.domain)
@@ -558,29 +506,24 @@ export class IntelligenceService {
       )
       : null
 
-    const history = (historyRecords ?? [])
-      .map(r => r.id === runRecord.id
-        ? currentRun
-        : this.buildRunData(
-          r.id,
-          r.projectId,
-          r.finishedAt ?? r.createdAt,
-          r.location ?? null,
-          trackedCompetitors,
-        ))
+    const history = historyRecords.map(r => {
+      if (r.id === runRecord.id) return currentRun
+      if (r.id === previousRunRecord?.id && previousRun) return previousRun
+      return this.buildRunData(r.id, r.projectId, r.finishedAt ?? r.createdAt, r.location ?? null, trackedCompetitors)
+    })
 
     // Skip transition detection on first run (no baseline to compare)
     if (!previousRun) {
       const result = analyzeRuns(currentRun, currentRun, { trackedCompetitors: trackedCompetitorDomains, history })
       const emptyResult = this.emptyAnalysisResult(result)
-      if (!opts?.dryRun) this.persistResult(emptyResult, runRecord.id, runRecord.projectId)
+      if (!dryRun) this.persistResult(emptyResult, runRecord.id, runRecord.projectId)
       return result
     }
 
     const result = analyzeRuns(currentRun, previousRun, { trackedCompetitors: trackedCompetitorDomains, history })
 
-    const tieredResult = this.tierResult(result, runRecord.id, runRecord.projectId)
-    if (!opts?.dryRun) this.persistResult(tieredResult, runRecord.id, runRecord.projectId)
+    const tieredResult = this.tierResult(result, runRecord.createdAt, runRecord.projectId, selectComplete)
+    if (!dryRun) this.persistResult(tieredResult, runRecord.id, runRecord.projectId)
 
     return tieredResult
   }
@@ -635,23 +578,24 @@ export class IntelligenceService {
       sinceTimestamp = parsed
     }
 
-    // Same window contract as `analyzeAndPersist`: answer-visibility runs
-    // only, and only those that actually wrote snapshots. A sync or audit run
-    // in this chronology becomes some sweep's baseline and replays the exact
-    // false first-citations this backfill exists to clear. See step 1 there.
-    const allRuns = this.db
-      .select()
-      .from(runs)
+    // Keep unfinished and snapshotless targets addressable by the range
+    // options and report them as skipped, without using them as history.
+    const allRuns = this.db.select(sweepColumns).from(runs)
       .where(and(...analyzableRunPredicates(project.id)))
-      .orderBy(asc(runs.finishedAt))
+      .orderBy(asc(runChronologyKey), asc(runs.createdAt), asc(runs.id))
       .all()
-
-    // Baselines and history entries are drawn from this narrower list: runs
-    // that wrote no snapshots measured nothing and must not anchor a
-    // comparison. `allRuns` stays the TARGET chronology so a snapshotless run
-    // is still visited and still counted as skipped.
-    const measuredRunIds = this.runIdsWithSnapshots(allRuns.map(r => r.id))
-    const measuredRuns = allRuns.filter(r => measuredRunIds.has(r.id))
+    const selectComplete = completeSweepSelector(this.db)
+    const measuredRunIds = this.runIdsWithSnapshots(selectComplete(allRuns).map(r => r.id))
+    const measuredByLocation = new Map<string | null, typeof allRuns>()
+    const positionByRun = new Map<string, number>()
+    for (const run of allRuns) {
+      if (!measuredRunIds.has(run.id)) continue
+      const location = run.location ?? null
+      const history = measuredByLocation.get(location) ?? []
+      positionByRun.set(run.id, history.length)
+      history.push(run)
+      measuredByLocation.set(location, history)
+    }
 
     // Apply --from-run / --to-run range
     let startIdx = 0
@@ -711,15 +655,15 @@ export class IntelligenceService {
       // they were a temporal sequence (Michigan→Florida is not a transition).
       // Locationless runs share a chronology (treated as one bucket).
       const runLocation = run.location ?? null
-      const sameLocationRuns = measuredRuns.filter(r => (r.location ?? null) === runLocation)
-      const sameLocIdx = sameLocationRuns.indexOf(run)
+      const sameLocationRuns = measuredByLocation.get(runLocation) ?? []
+      const sameLocIdx = positionByRun.get(run.id) ?? -1
       const previousRun = sameLocIdx > 0 ? sameLocationRuns[sameLocIdx - 1]! : null
       // History window for persistent-gap: last HISTORY_WINDOW_RUNS entries
       // at the same location up to and including this run.
       const historyStart = Math.max(0, sameLocIdx - (HISTORY_WINDOW_RUNS - 1))
       const historyRecords = sameLocationRuns.slice(historyStart, sameLocIdx + 1)
 
-      const result = this.analyzeRunWithPrevious(run, previousRun, historyRecords, { dryRun: isDryRun })
+      const result = sameLocIdx < 0 ? null : this.analyzeSelected(run, previousRun, historyRecords, isDryRun, selectComplete)
 
       if (result) {
         processed++
@@ -802,26 +746,20 @@ export class IntelligenceService {
   }
 
   private persistResult(result: AnalysisResult, runId: string, projectId: string): void {
-    const previouslyDismissed = new Set<string>()
-    const existingInsights = this.db
-      .select({ query: insights.query, provider: insights.provider, type: insights.type, dismissed: insights.dismissed })
-      .from(insights)
-      .where(eq(insights.runId, runId))
-      .all()
-    for (const row of existingInsights) {
-      if (row.dismissed) {
-        previouslyDismissed.add(`${row.query}:${row.provider}:${row.type}`)
-      }
-    }
-
     this.db.transaction((tx) => {
+      const previouslyDismissed = new Set(tx
+        .select({ query: insights.query, provider: insights.provider, type: insights.type, cause: insights.cause })
+        .from(insights)
+        .where(and(eq(insights.runId, runId), eq(insights.dismissed, true)))
+        .all()
+        .map(dismissalKey))
       tx.delete(insights).where(eq(insights.runId, runId)).run()
       tx.delete(healthSnapshots).where(eq(healthSnapshots.runId, runId)).run()
 
       const now = new Date().toISOString()
 
       for (const insight of result.insights) {
-        const wasDismissed = previouslyDismissed.has(`${insight.query}:${insight.provider}:${insight.type}`)
+        const wasDismissed = previouslyDismissed.has(dismissalKey(insight))
         tx.insert(insights).values({
           id: insight.id,
           projectId,
@@ -907,9 +845,9 @@ export class IntelligenceService {
    * analyzeRunWithPrevious) can pass the same tiered shape both into the DB
    * write and back to the RunCoordinator / webhook dispatcher.
    */
-  private tierResult(result: AnalysisResult, runId: string, projectId: string): AnalysisResult {
+  private tierResult(result: AnalysisResult, sweepCreatedAt: string, projectId: string, selectComplete: SelectComplete): AnalysisResult {
     if (result.insights.length === 0) return result
-    return { ...result, insights: this.applySeverityTiering(result.insights, runId, projectId) }
+    return { ...result, insights: this.applySeverityTiering(result.insights, sweepCreatedAt, projectId, selectComplete) }
   }
 
   /**
@@ -920,8 +858,9 @@ export class IntelligenceService {
    */
   private applySeverityTiering(
     rawInsights: Insight[],
-    excludeRunId: string,
+    sweepCreatedAt: string,
     projectId: string,
+    selectComplete: SelectComplete,
   ): Insight[] {
     const regressions = rawInsights.filter((i) => i.type === 'regression')
     if (regressions.length === 0) return rawInsights
@@ -964,92 +903,44 @@ export class IntelligenceService {
       gscImpressionsByQuery.set(key, (gscImpressionsByQuery.get(key) ?? 0) + row.impressions)
     }
 
-    // Recurrence count: prior regression rows for the same (query, provider)
-    // in the last RECURRENCE_LOOKBACK_RUNS runs, excluding this run's own.
-    // Distinguish "no prior runs to compare against" (undefined) from "prior
-    // runs exist but never regressed this pair" (0).
-    // Walk fan-out groups (one group per distinct `createdAt`) so the
-    // recurrence lookback covers N time-points, not N rows — a 2-location
-    // `--all-locations` sweep would otherwise consume two slots for the same
-    // time-point and halve the effective look-back. Insights still aggregate
-    // across all run ids in each kept group. See #480.
-    //
-    // SQL fetch limit must accommodate up to (LOOKBACK + 1) groups worth of
-    // rows. Each group's row count caps at the project's configured location
-    // count. Scaling the limit by `max(2, locationCount)` keeps the query
-    // bounded while letting 5+ location projects span the full lookback
-    // window without short-circuiting.
-    const projectRow = this.db
-      .select({ locations: projects.locations })
-      .from(projects)
-      .where(eq(projects.id, projectId))
-      .get()
-    const locationCount = Math.max(
-      1,
-      (projectRow?.locations ?? []).length,
-    )
-    const ROWS_PER_GROUP_BUDGET = Math.max(2, locationCount)
-    const recentRunRows = this.db
-      .select({ id: runs.id, createdAt: runs.createdAt })
-      .from(runs)
-      .where(
-        and(
-          eq(runs.projectId, projectId),
-          eq(runs.kind, RunKinds['answer-visibility']),
-          or(eq(runs.status, 'completed'), eq(runs.status, 'partial')),
-          // Defensive — see top of file. A spot check is not a sweep either.
-          ne(runs.trigger, RunTriggers.probe),
-          notScopedRun(),
-        ),
-      )
-      .orderBy(desc(runs.createdAt), desc(runs.id))
-      .limit((RECURRENCE_LOOKBACK_RUNS + 1) * ROWS_PER_GROUP_BUDGET)
-      .all()
-    const recentGroups = groupRunsByCreatedAt(recentRunRows)
-    const recentRunIds: string[] = []
-    // Track which createdAt each runId belongs to so the regression count
-    // below can be deduped to "groups that had this regression" rather
-    // than "rows that had this regression." Without this, under fan-out,
-    // a single time-point with the same regression at both florida and
-    // michigan inflates the recurrence count by 2× per group.
-    const recentRunIdToCreatedAt = new Map<string, string>()
-    let consumedGroups = 0
-    for (const group of recentGroups) {
-      // Skip the group containing the current run so we count *prior* sweeps.
-      const groupIds = group.map((r) => r.id)
-      if (groupIds.includes(excludeRunId)) continue
-      for (const r of group) recentRunIdToCreatedAt.set(r.id, r.createdAt)
-      recentRunIds.push(...groupIds)
-      consumedGroups++
-      if (consumedGroups >= RECURRENCE_LOOKBACK_RUNS) break
-    }
+    // Each eligible fan-out counts once, even when several locations lost
+    // the same pair. Fetch whole groups and continue past groups where no
+    // manifest was fulfilled. An older receipt can outlive snapshot retention.
+    const eligible = [
+      ...analyzableRunPredicates(projectId),
+      or(
+        exists(this.db.select({ one: sql`1` }).from(querySnapshots).where(eq(querySnapshots.runId, runs.id))),
+        exists(this.db.select({ one: sql`1` }).from(insights).where(eq(insights.runId, runs.id))),
+      ),
+    ]
+    const priorGroups = new Set<string>()
+    const losses = new Map<string, Set<string>>()
+    let before = sweepCreatedAt
+    while (priorGroups.size < RECURRENCE_LOOKBACK_RUNS) {
+      const times = this.db.selectDistinct({ createdAt: runs.createdAt }).from(runs)
+        .where(and(...eligible, lt(runs.createdAt, before)))
+        .orderBy(desc(runs.createdAt))
+        .limit(RECURRENCE_LOOKBACK_RUNS)
 
-    const haveHistory = recentRunIds.length > 0
-    const priorRegressionsByPair = new Map<string, number>()
-    if (haveHistory) {
-      const priorRows = this.db
-        .select({ query: insights.query, provider: insights.provider, runId: insights.runId })
-        .from(insights)
-        .where(and(eq(insights.type, 'regression'), inArray(insights.runId, recentRunIds)))
+      const page = this.db.select({
+        id: runs.id, createdAt: runs.createdAt, planned: plannedMeasurementRun,
+        query: insights.query, provider: insights.provider,
+      }).from(runs)
+        .leftJoin(insights, and(eq(insights.runId, runs.id), eq(insights.type, 'regression')))
+        .where(and(...eligible, inArray(runs.createdAt, times)))
+        .orderBy(desc(runs.createdAt))
         .all()
-      // Dedupe by (query, provider, groupCreatedAt): one regression at florida
-      // + one regression at michigan in the same fan-out group counts as a
-      // single time-point of regression, not two.
-      const regressionGroups = new Map<string, Set<string>>()
-      for (const row of priorRows) {
-        if (!row.runId) continue
-        const key = `${row.query}:${row.provider}`
-        const groupKey = recentRunIdToCreatedAt.get(row.runId) ?? row.runId
-        let groups = regressionGroups.get(key)
-        if (!groups) {
-          groups = new Set()
-          regressionGroups.set(key, groups)
-        }
-        groups.add(groupKey)
+      for (const row of selectComplete(page)) {
+        if (priorGroups.size === RECURRENCE_LOOKBACK_RUNS && !priorGroups.has(row.createdAt)) break
+        priorGroups.add(row.createdAt)
+        if (row.query === null || row.provider === null) continue
+        const key = queryProviderKey({ query: row.query, provider: row.provider })
+        const groups = losses.get(key) ?? new Set<string>()
+        groups.add(row.createdAt)
+        losses.set(key, groups)
       }
-      for (const [key, groups] of regressionGroups) {
-        priorRegressionsByPair.set(key, groups.size)
-      }
+      if (new Set(page.map(row => row.createdAt)).size < RECURRENCE_LOOKBACK_RUNS) break
+      before = page[page.length - 1]!.createdAt
     }
 
     return rawInsights.map((insight) => {
@@ -1057,8 +948,8 @@ export class IntelligenceService {
       const gscImpressions = gscConnected
         ? gscImpressionsByQuery.get(insight.query.toLowerCase()) ?? 0
         : undefined
-      const recurrenceCount = haveHistory
-        ? priorRegressionsByPair.get(`${insight.query}:${insight.provider}`) ?? 0
+      const recurrenceCount = priorGroups.size > 0
+        ? losses.get(queryProviderKey(insight))?.size ?? 0
         : undefined
       const severity = classifyRegressionSeverity({
         gscImpressions,
@@ -1136,7 +1027,7 @@ export class IntelligenceService {
       const ownership = r.rescoredOwnership ?? projectDomainRow?.pinned
       const prefixes = ownership?.ownedUrlPrefixes ?? projectDomainRow?.ownedUrlPrefixes ?? []
       const citationUrl = citationState === CitationStates.cited
-        ? pickProjectCitedDomain(domains, ownership?.domains ?? projectDomains, prefixes, r.citedUrls, groundingSources)
+        ? pickProjectCitedDomain(r.provider, domains, ownership?.domains ?? projectDomains, prefixes, r.citedUrls, groundingSources)
         : undefined
       const citedCompetitorDomains = competitiveSignalResolver.resolve(
         externalCitationEvidence(r, groundingSources, prefixes),

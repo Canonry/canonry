@@ -1,5 +1,6 @@
 import {
   answerProseForMentions,
+  compareText,
   compileBrandAliases,
   formatPercent,
   matcherMatchesText,
@@ -153,7 +154,7 @@ function toBreakdown(tally: ClassTally, competitors: readonly MentionShareCompet
       shareOfCompetitiveTotal: percentOf(tally.competitorCounts.get(c.domain) ?? 0, competitorMentionSnapshots) ?? 0,
     }))
     .filter(row => row.mentionSnapshots > 0)
-    .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || (a.domain < b.domain ? -1 : 1))
+    .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || compareText(a.domain, b.domain))
 
   return {
     projectMentionSnapshots: tally.projectMentionSnapshots,
@@ -188,7 +189,7 @@ function rankMentionShare(
   }
   const rivals = competitors
     .map(c => ({ domain: c.domain, mentionSnapshots: tally.competitorCounts.get(c.domain) ?? 0 }))
-    .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || (a.domain < b.domain ? -1 : 1))
+    .sort((a, b) => b.mentionSnapshots - a.mentionSnapshots || compareText(a.domain, b.domain))
     .map((c): MentionShareRankingRow => ({
       kind: 'competitor',
       domain: c.domain,
@@ -199,6 +200,12 @@ function rankMentionShare(
   const firstNotAbove = rivals.findIndex(row => row.mentionSnapshots <= project.mentionSnapshots)
   const at = firstNotAbove === -1 ? rivals.length : firstNotAbove
   return [...rivals.slice(0, at), project, ...rivals.slice(at)]
+}
+
+// A populated class proves a classifier exists, even when the caller omits
+// the hint. An explicit hint also protects empty windows against pooling.
+function mentionShareScope(available: boolean | undefined, branded: number, nonBrand: number): MentionShareScope {
+  return available === true || branded > 0 || nonBrand > 0 ? 'non-brand' : 'pooled'
 }
 
 /**
@@ -268,11 +275,7 @@ export function buildMentionShare(
     }
   }
 
-  const classified = nonBrand.snapshotsTotal + branded.snapshotsTotal
-  // A populated classified basket proves a classifier exists. The explicit
-  // hint covers the empty-window case, where the rows alone cannot prove it.
-  const classificationAvailable = options.classificationAvailable === true || classified > 0
-  const scope: MentionShareScope = classificationAvailable ? 'non-brand' : 'pooled'
+  const scope = mentionShareScope(options.classificationAvailable, branded.snapshotsTotal, nonBrand.snapshotsTotal)
   let headline = toBreakdown(scope === 'non-brand' ? nonBrand : unclassified, options.competitors)
   let brandedBreakdown = toBreakdown(branded, options.competitors)
   const tooltip = scope === 'non-brand'
@@ -429,7 +432,7 @@ function describe(parts: {
   if (competitorMentionSnapshots === 0) {
     return `${projectMentionSnapshots} brand mentions of you and zero competitor mentions ${where} — you own the conversation.${brandedNote}`
   }
-  const top = perCompetitor[0]
+  const top = perCompetitor.at(0)
   const total = projectMentionSnapshots + competitorMentionSnapshots
   // The unrounded share, so the sentence and the gauge's `value` read alike.
   const share = formatPercent(projectMentionSnapshots / total)

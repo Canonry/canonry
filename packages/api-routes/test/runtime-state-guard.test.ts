@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { apiKeys, createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -31,8 +32,7 @@ describe('runtime-state guard hook', () => {
   })
 
   async function buildApp() {
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),
       name: 'test',
@@ -115,8 +115,7 @@ describe('runtime-state guard hook', () => {
   it('does not engage when runtimeStatePaths is not wired (cloud deployments)', async () => {
     // Cloud `apps/api` registers apiRoutes without runtimeStatePaths,
     // so the guard must be a no-op there even if other paths don't exist.
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     db.insert(apiKeys).values({
       id: crypto.randomUUID(),
       name: 'test',

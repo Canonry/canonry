@@ -2,7 +2,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import Fastify from 'fastify'
-import { apiKeys, createClient, migrate, projects, runs, seoJobs, seoTasks } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, projects, runs, seoJobs, seoTasks } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers, SeoCapabilities, SeoProviders, SeoRunStatuses, type RunTrigger, type SeoAdapter, type SeoAdapterRequest, type SeoProfileInput, type SeoResults } from '@canonry/canonry-contracts'
 import { apiRoutes, hashApiKey, type ApiRoutesOptions } from '../src/index.js'
 
@@ -17,7 +18,7 @@ export function seedSeoKey(db: ReturnType<typeof createClient>, id: string, scop
 }
 export function createSeoHarness(options: Partial<ApiRoutesOptions> = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-seo-'))
-  const db = createClient(path.join(dir, 'test.db')); migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'));
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) db.insert(projects).values({ id: name, name, displayName: name, canonicalDomain: `${name}.com`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   const state = { policy: { maxRunCostMicros: 1000, accountDailyLimitMicros: 1000, accountMonthlyLimitMicros: 1000, projectMonthlyLimitMicros: 1000 }, accountKey: 'account-a', catalogRevision: 'prices-1', costMicros: 100, executions: 0 }

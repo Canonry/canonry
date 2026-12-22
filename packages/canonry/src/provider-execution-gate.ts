@@ -69,20 +69,24 @@ export class ProviderExecutionGate {
     }
     this.dispatching = true
     try {
-      while (this.waiters.length > 0 && this.inFlight < Math.max(1, this.maxConcurrency)) {
+      while (hasProviderCapacity(this.waiters.length, this.inFlight, this.maxConcurrency)) {
         const now = Date.now(); const windowStart = now - 60_000
         while (this.window.length > 0 && this.window[0]! < windowStart) this.window.shift()
         if (this.window.length >= this.maxPerMinute) break
         this.waiters.shift()!(now)
       }
     } finally { this.dispatching = false }
-    if (this.waiters.length > 0 && this.inFlight < Math.max(1, this.maxConcurrency)) {
+    if (hasProviderCapacity(this.waiters.length, this.inFlight, this.maxConcurrency)) {
       this.rateTimer = setTimeout(() => {
         this.rateTimer = undefined
         this.dispatchQueued()
       }, this.window[0]! + 60_000 - Date.now() + 50)
     }
   }
+}
+
+function hasProviderCapacity(queued: number, running: number, limit: number): boolean {
+  return queued > 0 && running < Math.max(1, limit)
 }
 
 /**

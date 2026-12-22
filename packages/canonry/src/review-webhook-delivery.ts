@@ -17,6 +17,7 @@ import {
   businessProfileReviewsCover,
   isNegativeReviewRating,
   resolveNegativeReviewMaxStars,
+  type ReviewDeliveryState,
   type ReviewWebhookPayload,
 } from '@canonry/canonry-contracts'
 import {
@@ -59,6 +60,19 @@ function retryDelayMs(attempts: number, retryAfterSeconds?: number): number {
 function permanentlyRefused(status: number): boolean {
   return status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429
 }
+
+/**
+ * A chat receiver cannot deduplicate a request that may have landed but got
+ * no answer. A signed receiver can, by event id. Known pre-send failures can
+ * always retry within the attempt limit.
+ */
+function reviewDeliveryState(status: number, requestSent: boolean | undefined, signed: boolean, refused: boolean, attempts: number): ReviewDeliveryState {
+  if (status >= 200 && status < 300) return State.Sent
+  if (status === 0 && requestSent !== false && !signed) return State.Uncertain
+  if (refused || attempts >= REVIEW_DELIVERY_MAX_ATTEMPTS) return State.Failed
+  return State.Pending
+}
+
 export function reviewEventId(
   projectId: string,
   review: {
@@ -382,16 +396,9 @@ export async function deliverReviewEvent(options: ReviewDeliveryOptions): Promis
     result = { status: 0, error: describeError(err), requestSent: true }
   }
   const attempts = saved.attempts + 1
-  const sent = result.status >= 200 && result.status < 300
-  // Only a request that may have reached the receiver and got no answer is
-  // ambiguous. A chat webhook cannot deduplicate, so that one is never resent;
-  // a signed receiver deduplicates by event id, so it is retried like any
-  // failure. A request known never to have left (DNS, connect, TLS) cannot
-  // have landed anywhere; a transport that does not say counts as ambiguous.
-  const uncertain = !sent && result.status === 0 && result.requestSent !== false && !destination.signed
-  const refused = !sent && permanentlyRefused(result.status)
-  const exhausted = !sent && !uncertain && !refused && attempts >= REVIEW_DELIVERY_MAX_ATTEMPTS
-  const state = sent ? State.Sent : uncertain ? State.Uncertain : refused || exhausted ? State.Failed : State.Pending
+  const refused = permanentlyRefused(result.status)
+  const state = reviewDeliveryState(result.status, result.requestSent, destination.signed, refused, attempts)
+  const sent = state === State.Sent
   db.update(reviewWebhookDeliveries)
     .set({
       state,
@@ -407,7 +414,7 @@ export async function deliverReviewEvent(options: ReviewDeliveryOptions): Promis
     )
     .run()
   if (state === State.Uncertain || state === State.Failed) {
-    const reason = uncertain ? 'no_response' : refused ? 'refused' : 'retries_exhausted'
+    const reason = state === State.Uncertain ? 'no_response' : refused ? 'refused' : 'retries_exhausted'
     auditUndelivered(db, saved, { state, reason, status: result.status, attempts })
   }
   if (sent) options.onDelivered?.()
