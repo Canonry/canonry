@@ -321,7 +321,7 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry, details }: 
           detail: `${projectMentions} of ${totalMentions} brand mentions`,
         }}
       />
-      <MentionShareTable rows={rows} brands />
+      <MentionShareTable rows={rows} />
       {competitorCount > data.mostMentioned.length && (
         <p className="mention-share-note">Showing the top {data.mostMentioned.length} of {competitorCount} competitors. All count toward share.</p>
       )}

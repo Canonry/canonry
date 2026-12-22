@@ -20,7 +20,6 @@ import {
   noteTimestampEastern,
   ProjectTrendPlot,
   teamNotesToWhyItems,
-  truncateNoteText,
   v8TooltipClassName,
   WhyList,
   type ChartTeamNote,
@@ -387,7 +386,7 @@ export function CompetitorCrowdChart({
   }, 12)
   const isCompact = width < 560
   const rightGutter = isCompact
-    ? Math.min(168, Math.max(120, maxLabelChars * 7.2 + 22))
+    ? Math.min(200, Math.max(120, maxLabelChars * 8 + 28))
     : Math.min(248, Math.max(150, maxLabelChars * 7.8 + 28))
   const plotRight = Math.max(160, width - rightGutter)
 
@@ -608,7 +607,7 @@ export function CompetitorCrowdChart({
         >
           <line x1={0} x2={plotRight} y1={baselineY} y2={baselineY} stroke="var(--line-control)" />
 
-          {!isCompact && noteMarkers.map(({ note, x }) => (
+          {noteMarkers.map(({ note, x }) => (
             <g key={note.id} className="cursor-help">
               <title>{formatNoteHoverTitle(note)}</title>
               <line
@@ -621,15 +620,6 @@ export function CompetitorCrowdChart({
                 strokeDasharray="2 4"
                 strokeOpacity={0.8}
               />
-              <text
-                x={Math.min(plotRight - 4, x + 6)}
-                y={topPad + 10}
-                fill="var(--ds-gray-900)"
-                fontSize={12}
-                fontWeight={500}
-              >
-                {truncateNoteText(note.body, 26)}
-              </text>
             </g>
           ))}
 
@@ -826,7 +816,7 @@ export function CompetitorCrowdChart({
         )}
       </div>
 
-      {isCompact && noteWhyItems.length > 0 ? (
+      {noteWhyItems.length > 0 ? (
         <WhyList items={noteWhyItems} className="mt-3" ariaLabel="Team notes in this period" />
       ) : null}
 

@@ -40,8 +40,11 @@ export const dashboardRules = [
   rule(project, 'awaitingMeasurementMode(hasSetup, hasPlan, loadingSetup, loadingPlan)', [
     '!outcome === (hasSetup || hasPlan || (!loadingSetup && !loadingPlan))',
   ]),
-  rule(project, 'citationGapBase(queryCounts)', [
-    'outcome + queryCounts.citationNotMeasured === queryCounts.total',
+  rule('pages/CompetitorsPage.tsx', 'competitorAddTarget(canManage, planKnown, advanced, marketPicked)', [
+    // A shared-list write is only ever for a site known to have no Advanced plan.
+    '(outcome === "project") === (canManage && planKnown && !advanced)',
+    '(outcome === "market") === (canManage && planKnown && advanced && marketPicked)',
+    'outcome === "project" || outcome === "market" || outcome === "none"',
   ]),
   rule('lib/ai-visibility-provider-readiness.ts', 'selectedProviderReadiness(api, cdp)', [
     '(outcome === false) === (api === false && cdp === false)',
