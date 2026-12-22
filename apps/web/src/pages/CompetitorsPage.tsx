@@ -46,7 +46,9 @@ import {
 import { ConnectionMark } from '../components/settings/ConnectionMark.js'
 import { ActionMenu, type ActionMenuItem } from '../components/shared/ActionMenu.js'
 import { DataTableSearch, ShowMoreRows } from '../components/shared/DataTableControls.js'
+import { FailedReads } from '../components/shared/FailedReads.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
+import { PageHead } from '../components/project/page-head.js'
 import { PeriodMenu, type PeriodRange } from '../components/shared/PeriodMenu.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../components/shared/SegmentedRadioGroup.js'
 import { Field, Fields, Saves } from '../components/shared/SettingRows.js'
@@ -59,7 +61,7 @@ import { asyncHandler } from '../lib/async-handler.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { addToast } from '../lib/toast-store.js'
 import { cn } from '../lib/utils.js'
-import { providerDisplayName } from '../lib/visibility-trend-helpers.js'
+import { citedRateBase, providerDisplayName } from '../lib/visibility-trend-helpers.js'
 import { invalidateCompetitorLandscapes } from '../queries/competitor-landscape-refresh.js'
 
 type CompetitorQueryClass = typeof QueryClasses['non-brand'] | typeof QueryClasses.branded
@@ -192,6 +194,8 @@ interface AddCompetitorSheetProps {
   market: CompetitorMarket | null
   onOpenChange: (open: boolean) => void
   onAdded: () => void
+  /** The market changed after the page read it, so read it again. */
+  onMarketChanged: () => Promise<unknown>
 }
 
 function AddCompetitorSheet({
@@ -201,6 +205,7 @@ function AddCompetitorSheet({
   market,
   onOpenChange,
   onAdded,
+  onMarketChanged,
 }: AddCompetitorSheetProps) {
   const [website, setWebsite] = useState('')
   const [namesText, setNamesText] = useState(initialNames)
@@ -240,7 +245,14 @@ function AddCompetitorSheet({
           client: heyClient,
           path: { name: projectName },
           headers: { 'Idempotency-Key': newIdempotencyKey() },
-          body: { expectedActiveRevision: market.revision, groupKey: market.groupKey, domain: normalized },
+          body: {
+            expectedActiveRevision: market.revision,
+            groupKey: market.groupKey,
+            domain: normalized,
+            // A lone name is sent as the label only, which keeps the names already saved for this site.
+            ...(aliases.length > 0 ? { label: aliases[0] } : {}),
+            ...(aliases.length > 1 ? { aliases } : {}),
+          },
           throwOnError: true,
         })
         addToast({
@@ -266,6 +278,11 @@ function AddCompetitorSheet({
       onAdded()
     } catch (err) {
       const info = extractApiErrorInfo(err, describeError(err))
+      if (info.code === 'MEASUREMENT_PLAN_REVISION_CONFLICT') {
+        await onMarketChanged()
+        setError('This market changed after the page loaded. Save again to add the competitor.')
+        return
+      }
       if (!acknowledgeBulkAdd && info.details?.reason === COMPETITOR_BULK_ADD_REFUSAL_REASON) {
         const before = typeof info.details.trackedBefore === 'number' ? info.details.trackedBefore : '?'
         const after = typeof info.details.trackedAfter === 'number' ? info.details.trackedAfter : '?'
@@ -320,25 +337,23 @@ function AddCompetitorSheet({
               />
             </Field>
 
-            {market ? null : (
-              <Field
-                label="Names"
-                htmlFor={namesId}
-                size="wide"
-                help="An answer that says one of these counts as naming them"
-              >
-                <textarea
-                  id={namesId}
-                  rows={3}
-                  value={namesText}
-                  placeholder="One on each line"
-                  onChange={(event) => {
-                    setNamesText(event.target.value)
-                    if (error) setError(null)
-                  }}
-                />
-              </Field>
-            )}
+            <Field
+              label="Names"
+              htmlFor={namesId}
+              size="wide"
+              help="An answer that says one of these counts as naming them"
+            >
+              <textarea
+                id={namesId}
+                rows={3}
+                value={namesText}
+                placeholder="One on each line"
+                onChange={(event) => {
+                  setNamesText(event.target.value)
+                  if (error) setError(null)
+                }}
+              />
+            </Field>
           </Fields>
 
           {bulkConfirmDetail ? (
@@ -626,6 +641,8 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
     })),
   })
 
+  const failedAnswers = runDetailQueries.filter(query => query.isError && !query.data)
+
   const notesQuery = useProjectNotes(projectName, {
     since: notesSince,
     until: notesUntil,
@@ -726,7 +743,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const latestLandscape = latestLandscapeQuery.data
   const latestEvidence = latestLandscape?.evidence
   const latestAnswered = latestEvidence?.answeredResults ?? 0
-  const latestSourceResults = latestEvidence?.sourceResults ?? 0
+  const latestCitedBase = latestEvidence ? citedRateBase(latestEvidence) : 0
   const latestMentionCredits = latestEvidence?.mentionCredits ?? 0
 
   const trend = periodLandscape?.trend
@@ -747,7 +764,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const latestCitationCount = latestProjectRow?.citationCount ?? 0
 
   const latestMentionRate = latestAnswered > 0 ? (latestMentionCount / latestAnswered) * 100 : null
-  const latestCitationRate = latestSourceResults > 0 ? (latestCitationCount / latestSourceResults) * 100 : null
+  const latestCitationRate = latestCitedBase > 0 ? (latestCitationCount / latestCitedBase) * 100 : null
 
   const trackedRows: TrackedBrandRow[] = useMemo(() => {
     const latestPinnedMap = new Map<string, CompetitorLandscapeRow>()
@@ -765,7 +782,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
     for (const row of latestLandscape?.pinned ?? []) allDomains.add(row.domain)
 
     const youMentionRate = latestAnswered > 0 ? (latestMentionCount / latestAnswered) * 100 : null
-    const youCitationRate = latestSourceResults > 0 ? (latestCitationCount / latestSourceResults) * 100 : null
+    const youCitationRate = latestCitedBase > 0 ? (latestCitationCount / latestCitedBase) * 100 : null
 
     const youRow: TrackedBrandRow = {
       domain: latestProjectRow?.domain ?? projectDomain,
@@ -782,7 +799,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
       const comp = competitorByDomain.get(lower)
       const latest = latestPinnedMap.get(lower)
       const mentionRate = latest && latestAnswered > 0 ? (latest.mentionCount / latestAnswered) * 100 : null
-      const citationRate = latest && latestSourceResults > 0 ? (latest.citationCount / latestSourceResults) * 100 : null
+      const citationRate = latest && latestCitedBase > 0 ? (latest.citationCount / latestCitedBase) * 100 : null
       return {
         domain: comp?.domain ?? latest?.domain ?? domain,
         label: displayBrandName(domain, latest?.label),
@@ -862,9 +879,9 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const citationChange: TrendCardChange | undefined = comparable && prevPoint && latestPoint && prevTrendProject && currTrendProject
     ? buildRateDelta(
         prevTrendProject.citationCount,
-        prevPoint.sourceResults,
+        citedRateBase(prevPoint),
         currTrendProject.citationCount,
-        latestPoint.sourceResults,
+        citedRateBase(latestPoint),
         `since ${formatEasternDay(prevPoint.createdAt)}`,
       )
     : undefined
@@ -917,7 +934,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
       label: 'Cited',
       value: latestCitationRate !== null ? formatPercent(latestCitationRate, RatioUnits.percent) : 'Not measured',
       soft: latestCitationRate === null,
-      detail: latestSourceResults > 0 ? `${latestCitationCount.toLocaleString('en-US')} of ${latestSourceResults.toLocaleString('en-US')} answers` : undefined,
+      detail: latestCitedBase > 0 ? `${latestCitationCount.toLocaleString('en-US')} of ${latestCitedBase.toLocaleString('en-US')} answers` : undefined,
       interactive: hasTrendChart,
       color: 'var(--you)',
       change: citationChange,
@@ -925,8 +942,8 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
         ? {
             changeMeta: {
               kind: 'rate' as const,
-              previous: { numerator: prevTrendProject.citationCount, denominator: prevPoint.sourceResults },
-              current: { numerator: currTrendProject.citationCount, denominator: latestPoint.sourceResults },
+              previous: { numerator: prevTrendProject.citationCount, denominator: citedRateBase(prevPoint) },
+              current: { numerator: currTrendProject.citationCount, denominator: citedRateBase(latestPoint) },
               sameModels: true,
             },
           }
@@ -1182,6 +1199,8 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   }
 
   const isInitialLoading = projectQuery.isPending || competitorsQuery.isPending || measurementPlanQuery.isPending
+  // Without the list and the plan, nothing here can say what is tracked.
+  const failedLists = [competitorsQuery, measurementPlanQuery].filter(query => query.isError && !query.data)
   // An Advanced site can keep every competitor on its markets and none on the shared list.
   const hasCompetitors = trackedCompetitors.length > 0 || marketGroups.some(group => (group.competitors?.length ?? 0) > 0)
   // The trend comes from every check in the period and the numbers from the latest one, so
@@ -1193,13 +1212,13 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const isPeriodLatest = periodPreset === '90d'
   const checkVerb = isPeriodLatest ? 'Checked' : 'Latest check'
 
-  const headerSubtitle = !hasCompetitors
-    ? projectDomain
+  const headerDates = !hasCompetitors
+    ? null
     : hasResults && !hasChecksInPeriod
-      ? `${projectDomain ? `${projectDomain} · ` : ''}No AI checks in the ${periodPreset === '30d' ? 'last 30 days' : customRange ? 'selected dates' : 'last 90 days'}`
+      ? `No AI checks in the ${periodPreset === '30d' ? 'last 30 days' : customRange ? 'selected dates' : 'last 90 days'}`
       : latestCheckCreatedAt
-        ? `${projectDomain ? `${projectDomain} · ` : ''}${checkVerb} ${formatEasternInstantLabel(latestCheckCreatedAt)}`
-        : projectDomain
+        ? `${checkVerb} ${formatEasternInstantLabel(latestCheckCreatedAt)}`
+        : null
 
   const showHeaderAddButton = canAdd && hasCompetitors
 
@@ -1220,14 +1239,11 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
 
   return (
     <div className="page-room">
-      <header className="mb-10 flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          {hasPageTitle ? <h2 className="sr-only">Competitors</h2> : <h1 className="text-heading-30 text-primary">Competitors</h1>}
-          {headerSubtitle ? (
-            <p className="mt-1.5 text-copy-15 text-secondary wrap-anywhere">{headerSubtitle}</p>
-          ) : null}
-        </div>
-        {showHeaderAddButton ? (
+      <PageHead
+        className="mb-10"
+        heading={hasPageTitle ? <h2 className="sr-only">Competitors</h2> : <h1 className="mb-1.5 text-heading-30 text-primary">Competitors</h1>}
+        line={[projectDomain, headerDates]}
+        actions={showHeaderAddButton ? (
           <button
             type="button"
             onClick={() => openAddCompetitorSheet('')}
@@ -1237,10 +1253,12 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
             <span>Add competitor</span>
           </button>
         ) : null}
-      </header>
+      />
 
       {isInitialLoading ? (
         <CompetitorsSkeleton />
+      ) : failedLists.length > 0 ? (
+        <FailedReads reads={failedLists}>Could not load the tracked competitors.</FailedReads>
       ) : !hasCompetitors ? (
         <div className="grid min-h-[360px] place-content-center justify-items-center gap-3 rounded-2xl bg-(--card) p-12 text-center">
           <h2 className="text-heading-18 text-primary">No competitors are tracked</h2>
@@ -1333,16 +1351,9 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
           ) : null}
 
           {failedResults.length > 0 ? (
-            <div role="alert" className="mb-8 flex flex-wrap items-center gap-3 border-y border-(--line-row) py-4 text-copy-15 text-primary">
-              <span>{hasResults ? 'Could not refresh competitor results. These are the last ones read.' : 'Could not load competitor results.'}</span>
-              <button
-                type="button"
-                onClick={() => { for (const query of failedResults) void query.refetch() }}
-                className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked)"
-              >
-                Try again
-              </button>
-            </div>
+            <FailedReads reads={failedResults}>
+              {hasResults ? 'Could not refresh competitor results. These are the last ones read.' : 'Could not load competitor results.'}
+            </FailedReads>
           ) : null}
 
           {!hasResults ? (failedResults.length > 0 ? null : <CompetitorsSkeleton />) : !hasChecksInPeriod ? (
@@ -1449,7 +1460,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                       setExpandedCompetitor(null)
                       setExpandedSite(null)
                     }}
-                    className="counts flex flex-none flex-wrap gap-0.5 whitespace-nowrap"
+                    className="counts flex min-w-0 flex-wrap gap-0.5 whitespace-nowrap"
                     tabClassName="h-9 rounded-lg px-3 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
                     activeTabClassName="bg-(--picked) text-primary"
                     inactiveTabClassName="text-secondary hover:text-primary"
@@ -1562,7 +1573,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                                   )}
                                 </td>
                                 <td data-label="Cited" className="h-15 pr-4 tabular-nums">
-                                  {latestSourceResults === 0 ? (
+                                  {latestCitedBase === 0 ? (
                                     <span className="text-copy-14 text-secondary">Not measured</span>
                                   ) : !hasLatest ? (
                                     <span className="text-copy-14 text-secondary">Not in the latest check</span>
@@ -1574,7 +1585,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                                         {formatPercent(row.citationRate, RatioUnits.percent)}
                                       </span>
                                       <span className="text-copy-14 font-normal text-secondary">
-                                        {(row.latest?.citationCount ?? latestCitationCount).toLocaleString('en-US')} of {latestSourceResults.toLocaleString('en-US')}
+                                        {(row.latest?.citationCount ?? latestCitationCount).toLocaleString('en-US')} of {latestCitedBase.toLocaleString('en-US')}
                                       </span>
                                     </span>
                                   )}
@@ -1607,6 +1618,18 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                                 <tr data-opened="" className="border-b border-(--line-row)">
                                   <td colSpan={5} className="pb-6 pt-1 pl-4">
                                     <div className="grid gap-4">
+                                      {failedAnswers.length > 0 ? (
+                                        <p role="alert" className="flex flex-wrap items-center gap-3 text-copy-14 text-negative">
+                                          <span>Could not load {namedInsteadQueries.length > 0 ? 'every answer' : 'the answers'}.</span>
+                                          <button
+                                            type="button"
+                                            onClick={() => { for (const query of failedAnswers) void query.refetch() }}
+                                            className="link text-copy-14"
+                                          >
+                                            Try again
+                                          </button>
+                                        </p>
+                                      ) : null}
                                       {runDetailQueries.some(q => q.isPending) ? (
                                         <p className="text-copy-14 text-secondary">Loading answers…</p>
                                       ) : namedInsteadQueries.length > 0 ? (
@@ -1643,7 +1666,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                                             </div>
                                           ) : null}
                                         </>
-                                      ) : (
+                                      ) : failedAnswers.length > 0 ? null : (
                                         <p className="text-copy-15 text-secondary">
                                           {addedAfterLatest
                                             ? 'The next check looks for it'
@@ -1735,7 +1758,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                           const isOpen = expandedSite === site.domain
                           const own = isOwnDomain(site.domain, projectDomain, project?.ownedDomains ?? [])
                           const knownBrand = domainToBrandName.get(site.domain.toLowerCase())
-                          const answerTotal = sourcesQuery.data?.answerTotal ?? latestSourceResults
+                          const answerTotal = sourcesQuery.data?.answerTotal ?? latestCitedBase
                           const siteRate = answerTotal > 0 ? (site.count / answerTotal) * 100 : null
 
                           const toggleSite = () => {
@@ -1898,6 +1921,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
           market={addMarket}
           onOpenChange={setAddSheetOpen}
           onAdded={() => void refreshAfterCompetitorMutation()}
+          onMarketChanged={() => measurementPlanQuery.refetch()}
         />
       ) : null}
 
