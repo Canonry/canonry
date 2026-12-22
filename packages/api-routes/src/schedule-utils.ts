@@ -9,6 +9,15 @@ import { createTask, parse as parseCron, validate as nodeCronReads, validateDeta
 import { describeError, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
 import { cronFields } from './cron-fields.js'
 
+/**
+ * Cadence for the traffic-sync schedule auto-created on connect, and the one
+ * the doctor offers when none syncs the source. Every 30
+ * minutes keeps each sync's window tight (well inside upstream log retention)
+ * so the watermark never drifts far enough to wedge a pull. Operators can
+ * retune via `canonry schedule set <project> --kind traffic-sync --cron ...`.
+ */
+export const TRAFFIC_SYNC_CRON = '*/30 * * * *'
+
 const DAY_MAP: Record<string, string> = {
   sun: '0', mon: '1', tue: '2', wed: '3', thu: '4', fri: '5', sat: '6',
 }

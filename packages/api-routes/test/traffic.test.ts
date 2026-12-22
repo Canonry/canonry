@@ -890,6 +890,62 @@ describe('traffic source cutover staging', () => {
     }
   })
 
+  it('asks for a sync schedule only while a pulled source records the project, from connect to push takeover', async () => {
+    const check = async () => {
+      const res = await h.app.inject({ method: 'GET', url: '/api/v1/projects/test-project/doctor?check=traffic.source.sync-schedule' })
+      expect(res.statusCode, res.payload).toBe(200)
+      return res.json<{ checks: Array<{ status: string; code: string; summary: string }> }>().checks[0]!
+    }
+    const connect = async (adapter: string, payload: Record<string, unknown>) => {
+      const res = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/connect/${adapter}`, payload })
+      expect(res.statusCode, res.payload).toBe(200)
+      return res.json<{ id: string; sourceId?: string; status: string }>()
+    }
+    const setSchedule = async (sourceId: string, enabled: boolean) => {
+      const res = await h.app.inject({ method: 'PUT', url: '/api/v1/projects/test-project/schedule', payload: { kind: 'traffic-sync', cron: '*/30 * * * *', sourceId, enabled } })
+      expect(res.statusCode, res.payload).toBeLessThan(300)
+    }
+    const setSource = (id: string, patch: Partial<typeof trafficSources.$inferInsert>) => {
+      h.db.update(trafficSources).set(patch).where(eq(trafficSources.id, id)).run()
+    }
+    expect(await check()).toMatchObject({ status: 'skipped', code: 'traffic.sync-schedule.no-source' })
+
+    // A Cloud Run connect creates no schedule, so nothing would ever sync it.
+    const cloudRun = await connect('cloud-run', { gcpProjectId: 'gcp-unscheduled', keyJson: SA_KEY })
+    expect(await check()).toMatchObject({
+      status: 'fail', code: 'traffic.sync-schedule.missing', summary: expect.stringContaining('it will not sync on its own (it has never synced)'),
+      alert: { line: expect.stringContaining('it will not sync on its own.') },
+    })
+    await setSchedule(cloudRun.id, true)
+    expect(await check()).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok' })
+
+    // A second source staged beside it asks for nothing. The cutover moves the schedule to it.
+    const vercel = await connect('vercel', { projectId: 'prj_staged', teamId: 'team_staged', token: 'vercel-secret' })
+    expect(vercel.status).toBe(TrafficSourceStatuses.paused)
+    expect(await check()).toMatchObject({ status: 'ok', code: 'traffic.sync-schedule.ok' })
+    const activated = await h.app.inject({ method: 'POST', url: `/api/v1/projects/test-project/traffic/sources/${vercel.id}/activate` })
+    expect(activated.statusCode, activated.payload).toBe(200)
+    expect(await check()).toMatchObject({ status: 'ok', summary: expect.stringContaining('"Vercel') })
+    await setSchedule(vercel.id, false)
+    expect(await check()).toMatchObject({ status: 'skipped', code: 'traffic.sync-schedule.disabled' })
+
+    // Vercel fails and a direct push takes over, which removes the schedule. A failed source asks for one only while no other records.
+    setSource(vercel.id, { status: TrafficSourceStatuses.error })
+    const direct = await connect('cloudflare', {})
+    expect(h.db.select().from(schedules).where(eq(schedules.kind, SchedulableRunKinds['traffic-sync'])).all()).toEqual([])
+    expect(await check()).toMatchObject({ status: 'skipped', code: 'traffic.sync-schedule.push-only' })
+    setSource(direct.sourceId!, { status: TrafficSourceStatuses.archived })
+    // Of two failed sources, the fix names the one connected last.
+    setSource(cloudRun.id, { status: TrafficSourceStatuses.error, createdAt: '2026-01-01T00:00:00.000Z' })
+    expect(await check()).toMatchObject({ status: 'fail', code: 'traffic.sync-schedule.missing', summary: expect.stringContaining('"Vercel') })
+
+    // Imported access logs take over: nothing pulls those either. Paused sources record nothing.
+    setSource(direct.sourceId!, { sourceType: TrafficSourceTypes['generic-log'], status: TrafficSourceStatuses.connected, configJson: {} })
+    expect(await check()).toMatchObject({ status: 'skipped', code: 'traffic.sync-schedule.push-only' })
+    h.db.update(trafficSources).set({ status: TrafficSourceStatuses.paused }).run()
+    expect(await check()).toMatchObject({ status: 'skipped', code: 'traffic.sync-schedule.no-active-source' })
+  })
+
   it('discards an in-flight pull when cutover pauses its source before commit', async () => {
     let sourceId = ''
     const liveHarness: { current?: Awaited<ReturnType<typeof buildHarness>> } = {}

@@ -1,11 +1,12 @@
 import { captureCommandDatabases } from './helpers/command-databases.js'
 import { describe, it, beforeAll, afterAll, expect, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
 import { RunKinds, RunStatuses, RunTriggers, SchedulableRunKinds, refreshKinds } from '@canonry/canonry-contracts'
-import { type DatabaseClient, auditLog, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { type DatabaseClient, auditLog, queries, querySnapshots, runs, schedules, trafficSources } from '@canonry/canonry-db'
 import { startServer } from './helpers/cli-server.js'
 import type { ApiClient } from '../src/client.js'
 import { loadConfig } from '../src/config.js'
@@ -570,13 +571,19 @@ describe('operator CLI contract', () => {
 // These cases write configuration, reschedule work or trigger background jobs.
 describe('operator CLI installation changes', () => {
   let client: ApiClient
+  let db: DatabaseClient
   let tmpDir: string
+  const at = '2026-11-22T15:00:00.000Z'
 
   startServer(async context => {
     client = context.client
+    db = context.db
     tmpDir = context.dir
     await seedProject(client)
-  }, { providers: {}, isolated: true })
+  }, {
+    providers: {}, isolated: true,
+    ga4: { connections: [{ projectName: 'acme site', propertyId: '123456789', clientEmail: 'canonry@acme.example', privateKey: 'test-key', createdAt: at, updatedAt: at }] },
+  })
 
   it('supports JSON output for query replace and competitor remove', async () => {
     const replaceResult = await invokeCli([
@@ -765,6 +772,54 @@ describe('operator CLI installation changes', () => {
     const saved = await invokeCli(args)
     expect(saved.exitCode).toBeUndefined()
     expect(parseJsonOutput(saved.stdout)).toMatchObject({ kind, preset: 'weekly', enabled: false })
+  })
+
+  it('clears each sync schedule finding with the command the doctor prints, run through a shell', async () => {
+    // A name a shell splits. Its GA4 connection is in the server's config.
+    const { id: projectId } = await client.putProject('acme site', { displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en' })
+    db.insert(trafficSources).values({
+      id: 'cloud-run', projectId, sourceType: 'cloud-run', displayName: 'Cloud Run', status: 'connected', lastSyncedAt: at,
+      configJson: { gcpProjectId: 'acme-gcp', serviceName: null, location: null, authMode: 'service-account' }, createdAt: at, updatedAt: at,
+    }).run()
+    const recurrence = { everyDays: 2, startDate: '2026-11-01', time: '09:00' }
+    type Row = Partial<typeof schedules.$inferSelect>
+    const traffic = 'traffic.source.sync-schedule'
+    const refresh = 'data-refresh.schedule'
+    // The CLI resends each stored setting a command leaves out, so an unknown zone survives a fix that does not name one.
+    const cases: Array<{ check: string; stored: Row | null; finding: string; after: Row }> = [
+      { check: traffic, stored: null, finding: 'missing', after: { cronExpr: '*/30 * * * *', sourceId: 'cloud-run' } },
+      { check: traffic, stored: { cronExpr: '*/30 * * * *', timezone: 'Not/AZone' }, finding: 'invalid', after: { timezone: 'UTC' } },
+      { check: traffic, stored: { cronExpr: '*/15 * * * *', timezone: '-03:00', sourceId: 'archived' }, finding: 'other-source', after: { cronExpr: '*/15 * * * *', timezone: '-03:00', sourceId: 'cloud-run' } },
+      { check: traffic, stored: { cronExpr: '', timezone: 'America/New_York', recurrence, sourceId: 'archived' }, finding: 'other-source', after: { timezone: 'America/New_York', recurrence, sourceId: 'cloud-run' } },
+      { check: traffic, stored: { cronExpr: '', recurrence, enabled: false }, finding: 'disabled', after: { recurrence, enabled: true } },
+      // The scheduler runs a day name, but the route refuses to save it again.
+      { check: traffic, stored: { cronExpr: '0 0 * * MON', enabled: false }, finding: 'disabled', after: { cronExpr: '*/30 * * * *', enabled: true } },
+      { check: refresh, stored: { cronExpr: '30 12 * * *', enabled: false }, finding: 'disabled', after: { cronExpr: '30 12 * * *', enabled: true } },
+      { check: refresh, stored: { cronExpr: '30 12 * * *', timezone: 'Not/AZone', enabled: false }, finding: 'disabled', after: { preset: 'daily', timezone: 'UTC', enabled: true } },
+    ]
+    for (const { check, stored, finding, after } of cases) {
+      const kind = check === traffic ? 'traffic-sync' : 'data-refresh'
+      const grade = async () => (await client.runDoctor({ project: 'acme site', checkIds: [check] })).checks[0]!
+      db.delete(schedules).run()
+      if (stored) {
+        db.insert(schedules).values({
+          id: kind, projectId, kind, cronExpr: '', timezone: 'UTC', enabled: true, providers: [],
+          sourceId: check === traffic ? 'cloud-run' : null, createdAt: at, updatedAt: at, ...stored,
+        }).run()
+      }
+      const broken = await grade()
+      expect(broken.code).toMatch(new RegExp(`schedule\\.${finding}$`))
+      const fix = broken.remediation ?? ''
+      const commands = [...fix.matchAll(/`canonry ([^`]+)`/g)].map(match => match[1]!)
+      expect(commands.length, fix).toBeGreaterThan(0)
+      for (const command of commands) {
+        const words = execFileSync('sh', ['-c', `printf '%s\\n' ${command}`], { encoding: 'utf8' }).trimEnd().split('\n')
+        const result = await invokeCli(words)
+        expect(result.exitCode, `${command}\n${result.stderr}`).toBeUndefined()
+      }
+      expect((await grade()).status, fix).toBe('ok')
+      expect(db.select().from(schedules).all(), fix).toEqual([expect.objectContaining({ kind, ...after })])
+    }
   })
 
   it('supports JSON output for project create/update/list/delete', async () => {

@@ -157,6 +157,14 @@ export const httpRules = [
     '(outcome === 60) === (window === "60d")',
     'outcome === 30 || outcome === 60 || outcome === 90',
   ], { id: 'gaMeasurementWindowDays', strings: ['GaMeasurementAnalysisWindow'], output: 'number' }),
+  route('doctor/checks/sync-schedules.ts', 'scheduleState(stored, syncsThis, enabled, runs)', [
+    // Only a schedule that exists, syncs this data, is on and can run passes. The first thing wrong names the fix.
+    '(outcome === "ok") === (stored && syncsThis && enabled && runs)',
+    '(outcome === "missing") === !stored',
+    '(outcome === "other-source") === (stored && !syncsThis)',
+    '(outcome === "disabled") === (stored && syncsThis && !enabled)',
+    '(outcome === "invalid") === (stored && syncsThis && enabled && !runs)',
+  ]),
   route('answerability.ts', 'staleByAge(runs, enabled, ageDays, limitDays)', [
     // Only a schedule that runs stops the age from counting: one that is on but cannot run is reported, never trusted.
     '(outcome === "current") === (runs || limitDays === null || ageDays <= limitDays)',
