@@ -210,7 +210,7 @@ A sync reads one Common Crawl release for every project.
 
 | Table | Purpose |
 |-------|---------|
-| **cc_release_syncs** | One row per release: status, phase, the downloaded files with their sizes and checksums, and what the sync found. Unique `release`. |
+| **cc_release_syncs** | One row per release: status, phase, the two link files with their sizes and checksums, and what the sync found. It does not record the ranks file, so a sync can be `ready` without ranks. Unique `release`. |
 | **backlink_domains** | Sites that link to a project in one release. Unique `(project_id, source, release, linking_domain)`. |
 | **backlink_summaries** | A project's totals for one release. Unique `(project_id, source, release)`. |
 | **backlink_domain_ranks** | A domain's place in the release's ranking, and the Domain authority score worked out from it (migration 245). A null `rank` means the release does not list the domain. No row means its place was not read. Holds project and competitor domains. Primary key `(domain, release_id)`. |
