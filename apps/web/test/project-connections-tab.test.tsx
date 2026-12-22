@@ -2,7 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, onTestFinished, test } from 'vitest'
 
+import type { ApiProject } from '../src/api.js'
 import { ProjectConnectionsTab } from '../src/components/project/ProjectConnectionsTab.js'
+import { ProjectSettingsTabs } from '../src/components/project/ProjectSettingsTabs.js'
 import { AccountProvider, type SignedInAccount } from '../src/contexts/account-context.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
@@ -32,7 +34,10 @@ const EMPTY: Record<string, unknown> = {
   '/runs': [],
 }
 
-function open(answers: Record<string, unknown>, account: SignedInAccount | null = null) {
+const project = { id: 'p1', name: 'harborline', country: 'US', language: 'en', configRevision: 1 }
+
+/** With a `link`, Project settings opens from an address such as `#analytics`. */
+function open(answers: Record<string, unknown>, account: SignedInAccount | null = null, link?: string) {
   const sent: string[] = []
   const restore = mockFetch((url, init) => {
     const { pathname, search } = new URL(url, 'http://localhost')
@@ -48,10 +53,16 @@ function open(answers: Record<string, unknown>, account: SignedInAccount | null 
   onTestFinished(restore)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => queryClient.clear())
+  if (link) {
+    window.location.hash = link
+    onTestFinished(() => window.history.replaceState(null, '', window.location.pathname))
+  }
   render(
     <QueryClientProvider client={queryClient}>
       <AccountProvider account={account}>
-        <ProjectConnectionsTab project={{ id: 'p1', name: 'harborline', country: 'US', language: 'en', configRevision: 1 }} />
+        {link
+          ? <ProjectSettingsTabs project={{ ...project, canonicalDomain: 'harborline.example' } as ApiProject} onUpdateProject={async () => {}} />
+          : <ProjectConnectionsTab project={project} />}
       </AccountProvider>
     </QueryClientProvider>,
   )
@@ -64,10 +75,14 @@ const button = (name: string | RegExp) => screen.getByRole('button', { name })
 
 test('a source whose status cannot be read is named and retried, never offered as Connect', async () => {
   let down = true
-  open({ '/google/connections': () => down ? refusal('The database is busy.', undefined, 500) : [google('gsc', 'sc-domain:harborline.example')] })
+  open({
+    '/google/connections': () => down ? refusal('The database is busy.', undefined, 500) : [google('gsc', 'sc-domain:harborline.example')],
+    // Without this list no web analytics service could be offered, and nothing would say why.
+    '/web-analytics/providers': () => down ? refusal('The database is busy.', undefined, 500) : { providers: [] },
+  })
 
   const alert = await screen.findByRole('alert')
-  expect(alert.textContent).toContain('Could not load Google Search Console, Google Business Profile: The database is busy.')
+  await waitFor(() => expect(alert.textContent).toContain('Could not load Google Search Console, Google Business Profile, Web analytics providers: The database is busy.'))
   // Bing answered, so it is still offered.
   expect(await notConnected().findByRole('button', { name: /Bing Webmaster Tools/ })).toBeTruthy()
   expect(notConnected().queryByRole('button', { name: /Google Search Console|Google Business Profile/ })).toBeNull()
@@ -75,7 +90,7 @@ test('a source whose status cannot be read is named and retried, never offered a
   down = false
   fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
   expect((await screen.findByRole('button', { name: /Google Search Console/ })).textContent).toContain('sc-domain:harborline.example')
-  expect(screen.queryByRole('alert')).toBeNull()
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
   expect(notConnected().getByRole('button', { name: /Google Business Profile/ })).toBeTruthy()
 })
 
@@ -103,8 +118,9 @@ test('disconnecting Google Analytics asks first and names the connection it show
   const { writes } = open({
     '/ga/status': { connected: true, propertyId: '123456789', revision: 'rev-7' },
     'DELETE /ga/disconnect': () => new Response(null, { status: 204 }),
-  })
-  fireEvent.click(await screen.findByRole('button', { name: /Google Analytics/ }))
+  }, null, '#analytics')
+  // The link on Activity opens this row, not just the list of connections.
+  expect((await screen.findByRole('button', { name: /Google Analytics/ })).getAttribute('aria-expanded')).toBe('true')
   fireEvent.click(button('Disconnect'))
   expect(screen.getByText(/deletes the saved GA4 reports for harborline/)).toBeTruthy()
   fireEvent.click(button('Keep it'))

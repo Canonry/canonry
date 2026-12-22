@@ -315,6 +315,7 @@ export function ProjectConnectionsTab({
     { names: ['Google Ads'], query: googleAdsStatusQuery },
     { names: ['Google Tag Manager'], query: gtmStatusQuery },
     { names: ['Web analytics'], query: webAnalyticsStatusQuery },
+    { names: ['Web analytics providers'], query: webAnalyticsCatalogQuery },
     { names: ['Server logs'], query: trafficSourcesQuery },
     { names: ['Search data'], query: seoProfilesQuery },
   ]

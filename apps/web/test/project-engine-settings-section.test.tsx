@@ -202,6 +202,75 @@ test('a failed save shows the error and no confirmation', async () => {
   expect(getToasts()).toEqual([])
 })
 
+test('Sentiment says where answers go before it is turned on, and rates a past check only once its cost is confirmed', async () => {
+  const disclosure = 'Enabling sends the text of each stored answer to TypeSafe.'
+  const writes: Array<{ path: string; body: unknown }> = []
+  let enabled = false
+  let administrator = false
+  let refused = true
+  onTestFinished(mockFetch((url, init) => {
+    const { pathname, searchParams } = new URL(url)
+    const path = pathname.replace(/^\/api\/v1(\/projects\/demo)?/, '')
+    if (init?.method !== 'GET') writes.push({ path, body: JSON.parse(String(init?.body)) })
+    switch (path) {
+      case '/settings': return jsonResponse(settings)
+      case '/measurement-setup': case '/measurement-plan': return jsonResponse({ active: null, draft: null })
+      case '/sentiment/settings':
+        if (init?.method === 'PUT') enabled = true
+        return jsonResponse({ enabled, installEnabled: true, ready: true, readinessReasons: [], disclosure, actions: { configure: administrator, backfill: administrator && enabled } })
+      case '/runs': return jsonResponse([
+        { id: 'check-9', status: 'completed', finishedAt: '2026-12-09T15:00:00.000Z' },
+        { id: 'check-8', status: 'failed', finishedAt: '2026-12-08T15:00:00.000Z' },
+      ])
+      case '/sentiment/backfill-preview':
+        expect(Object.fromEntries(searchParams)).toEqual({ mode: 'auto', scope: 'project', queryClass: 'branded', runId: 'check-9' })
+        return jsonResponse({ previewToken: 'token-1', eligibleAssessments: 24, alreadyClassified: 6, estimatedCostUsd: 0.18 })
+      case '/sentiment/backfills':
+        if (refused) return jsonResponse({ error: { code: 'CONFLICT', message: 'The check changed. Review it again.' } }, 409)
+        return jsonResponse({ id: 'job-1' })
+      default: throw new Error(`Unexpected request: ${path}`)
+    }
+  }))
+  const open = () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    onTestFinished(() => client.clear())
+    render(<QueryClientProvider client={client}><ProjectEngineSettingsSection showMeasuring project={{ name: 'demo', providers: [], providerModels: {}, configRevision: 4 }} onSave={vi.fn()} /></QueryClientProvider>)
+  }
+
+  // Someone who cannot turn it on reads what it does, with no button and no notice.
+  open()
+  await waitFor(() => expect(rowTrigger('m-tone').textContent).toContain('Off'))
+  expect(within(openRow('m-tone')).queryByText(disclosure)).toBeNull()
+  expect(within(rowPanel('m-tone')).queryByRole('button', { name: 'Turn on' })).toBeNull()
+  cleanup()
+
+  administrator = true
+  open()
+  await waitFor(() => expect(rowTrigger('m-tone').textContent).toContain('Off'))
+  const row = within(openRow('m-tone'))
+  expect(row.getByText(disclosure)).toBeTruthy()
+  fireEvent.click(row.getByRole('button', { name: 'Turn on' }))
+  fireEvent.click(await row.findByRole('button', { name: 'Rate past checks' }))
+  const checks = row.getByRole<HTMLSelectElement>('combobox', { name: 'Saved check' })
+  await waitFor(() => expect([...checks.options].map(option => option.value)).toEqual(['', 'check-9']))
+  fireEvent.change(checks, { target: { value: 'check-9' } })
+  fireEvent.click(row.getByRole('button', { name: 'Review past check' }))
+  expect((await row.findByText(/24 answers to rate/)).textContent).toBe('24 answers to rate (6 already rated) · estimated cost $0.18.')
+  expect(writes).toEqual([{ path: '/sentiment/settings', body: { enabled: true } }])
+
+  // A refusal keeps the review and its request key, so a second Confirm is the same request.
+  fireEvent.click(row.getByRole('button', { name: 'Confirm' }))
+  expect(await row.findByText('The check changed. Review it again.')).toBeTruthy()
+  expect(getToasts()).toEqual([])
+  refused = false
+  fireEvent.click(row.getByRole('button', { name: 'Confirm' }))
+  await waitFor(() => expect(getToasts()).toEqual([expect.objectContaining({ title: 'Rating past checks started', detail: 'Each rating is saved when it is done.' })]))
+  const [first, second] = writes.slice(1)
+  expect(first).toEqual({ path: '/sentiment/backfills', body: { previewToken: 'token-1', idempotencyKey: expect.any(String) } })
+  expect(second).toEqual(first)
+  expect(writes).toHaveLength(3)
+})
+
 test('manual OpenRouter models remain selectable after saving and classifier-only routes are refused', async () => {
   const onSave = renderSection(undefined, { name: 'demo', providers: ['openrouter:vendor/saved-model'], providerModels: {} }, {
     ...settings, providers: [...settings.providers, { name: 'openrouter', displayName: 'OpenRouter', configured: true }],

@@ -667,7 +667,7 @@ function MeasuringSettingsSection({
       await queryClient.invalidateQueries({ queryKey: ['sentiment', projectName] })
       addToast({
         title: 'Rating past checks started',
-        detail: 'Progress is available in Runs.',
+        detail: 'Each rating is saved when it is done.',
         tone: 'positive',
       })
     },
@@ -736,6 +736,9 @@ function MeasuringSettingsSection({
           buttonRef={el => { buttonRefs.current['m-tone'] = el }}
         >
           <p>Rates each branded answer as favorable, mixed or unfavorable.</p>
+          {sentimentData?.actions.configure ? (
+            <p className="text-copy-14 text-secondary">{sentimentData.disclosure}</p>
+          ) : null}
           {sentimentData && !sentimentData.ready ? (
             <p className="text-copy-14 text-secondary">
               {sentimentData.readinessReasons.join('; ') || 'An administrator must configure sentiment on this installation.'}
