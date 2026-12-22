@@ -1,8 +1,8 @@
-import { and, eq, lt } from 'drizzle-orm'
+import { and, eq, lt, max } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { calendarDateRange, groupIsoDateRanges, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import { gaSyncCoverage } from '@canonry/canonry-db'
-import type { GA4DateRange } from '@canonry/canonry-integration-google-analytics'
+import { GA4_MAX_SYNC_DAYS, type GA4DateRange } from '@canonry/canonry-integration-google-analytics'
 
 type Database = FastifyInstance['db']
 type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
@@ -21,6 +21,26 @@ export interface GaSyncCoveragePlan {
   refreshStart: string
 }
 
+/**
+ * The first day to ask for: the requested one, or earlier when no sync covered
+ * the days just before it, after time disconnected or a long outage. The last
+ * two weeks before such a gap were still filling, so they are read again. GA4
+ * detail goes back `GA4_MAX_SYNC_DAYS`.
+ */
+function firstDayToCover(db: Database, input: Pick<GaSyncCoveragePlan, 'projectId' | 'propertyId' | 'component' | 'requested'>): string {
+  const { startDate, endDate } = input.requested
+  const covered = db.select({ through: max(gaSyncCoverage.date) }).from(gaSyncCoverage).where(and(
+    eq(gaSyncCoverage.projectId, input.projectId),
+    eq(gaSyncCoverage.propertyId, input.propertyId),
+    eq(gaSyncCoverage.component, input.component),
+  )).get()?.through
+  if (!covered || covered >= shiftIsoCalendarDate(startDate, -1)) return startDate
+  const stillFilling = shiftIsoCalendarDate(covered, -13)
+  const oldest = shiftIsoCalendarDate(endDate, -GA4_MAX_SYNC_DAYS)
+  const first = stillFilling > oldest ? stillFilling : oldest
+  return first < startDate ? first : startDate
+}
+
 /** Reuse mature successful days; always revisit two weeks and reconcile older data monthly. */
 export function planGaSyncCoverage(
   db: Database,
@@ -36,10 +56,11 @@ export function planGaSyncCoverage(
     eq(gaSyncCoverage.component, input.component),
     eq(gaSyncCoverage.definition, definition),
   )).all().filter(row => row.settled && row.syncedAt > reconcileAfter).map(row => row.date))
-  const missing = calendarDateRange(input.requested.startDate, input.requested.endDate)
+  const requested = { startDate: firstDayToCover(db, input), endDate: input.requested.endDate }
+  const missing = calendarDateRange(requested.startDate, requested.endDate)
     .filter(date => date >= refreshStart || !covered.has(date))
   return {
-    ...input, definition, refreshStart,
+    ...input, requested, definition, refreshStart,
     ranges: groupIsoDateRanges(missing).map(range => ({ startDate: range.start, endDate: range.end })),
   }
 }

@@ -226,4 +226,4 @@ them from the property it uses now. GA4 can threshold or fold
 long tails into `(other)`; these are reported sessions, not a reconciliation
 with other GA totals.
 
-GA4 syncs reuse previously fetched daily data when you widen the range. They fetch missing dates, refresh the latest two weeks for late updates, and reconcile older dates monthly. Unique-user totals and rates still come from GA4 reports for each complete window. The first sync after upgrading establishes coverage; existing rows alone do not prove that a day was fully fetched.
+GA4 syncs reuse previously fetched daily data when you widen the range. They fetch missing dates, refresh the latest two weeks for late updates, and reconcile older dates monthly. After time away, the first sync also fetches the days it missed, up to 180. Unique-user totals and rates still come from GA4 reports for each complete window. The first sync after upgrading establishes coverage; existing rows alone do not prove that a day was fully fetched.

@@ -779,7 +779,7 @@ The dimensioned search-data table is valid for RANKING and invalid for TOTALS. R
 
 ### GA4 incremental sync
 
-`ga-sync-coverage.ts` records successful queried days per project, GA4 property, reporting time zone, component and definition, including empty days. A sync fetches missing ranges and the latest two weeks; a day fetched while still recent is fetched again before it becomes reusable. Older receipts expire after 30 days for reconciliation. Save receipts in the same transaction as their rows, never after a failed/truncated fetch. Keep native whole-window summaries for distinct users and rates. Definition changes (including counted lead events) invalidate reuse. Coverage leaves and returns with the property's data. Existing rows without receipts get one full fetch.
+`ga-sync-coverage.ts` records successful queried days per project, GA4 property, reporting time zone, component and definition, including empty days. A sync fetches missing ranges and the latest two weeks; a day fetched while still recent is fetched again before it becomes reusable. Older receipts expire after 30 days for reconciliation. Save receipts in the same transaction as their rows, never after a failed/truncated fetch. Keep native whole-window summaries for distinct users and rates. Definition changes (including counted lead events) invalidate reuse. Coverage leaves and returns with the property's data. A component whose last covered day is before the requested range starts two weeks before that day, up to 180 days back, so time disconnected or a long outage leaves no gap. Existing rows without receipts get one full fetch.
 
 ### GA4 property-bound data
 

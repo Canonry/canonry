@@ -1,5 +1,5 @@
 import Fastify from 'fastify'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useSharedRouteFixture } from './route-fixture.js'
 import { and, eq } from 'drizzle-orm'
 import {
@@ -465,6 +465,49 @@ describe('GA4 data belongs to one property', () => {
     const kept = gaRows(ctx, ctx.projectId).ga_sync_coverage!.filter(row => coverage.includes(row))
     expect(kept).not.toEqual([])
     expect(ctx.db.select().from(archivedConnectionHistory).all()).toEqual([])
+  })
+
+  it('fetches the days it missed in the first sync after time away, and only then', async () => {
+    const DAY = 86_400_000
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-06-01T12:00:00Z') })
+    onTestFinished(() => { vi.useRealTimers() })
+    const ga = await import('@canonry/canonry-integration-google-analytics')
+    /** Syncs `days` later, and answers the first day each kind of daily report asked for. */
+    const syncAfter = async (days: number) => {
+      vi.setSystemTime(Date.now() + days * DAY)
+      vi.restoreAllMocks()
+      await mockGa4()
+      const asked: Record<string, string> = {}
+      const note = (component: string, range: { startDate: string; endDate: string } | undefined) => {
+        const { startDate } = range!
+        if (!asked[component] || startDate < asked[component]) asked[component] = startDate
+        return range!
+      }
+      vi.mocked(ga.fetchTrafficByLandingPage).mockImplementation(async (_token, _property, _days, range) => { note('traffic', range); return [] })
+      vi.mocked(ga.fetchAiReferrals).mockImplementation(async (_token, _property, _days, range) => { note('ai', range); return [] })
+      vi.mocked(ga.fetchSocialReferrals).mockImplementation(async (_token, _property, _days, range) => { note('social', range); return [] })
+      vi.mocked(ga.fetchAcquisitionByChannel).mockImplementation(async (_token, _property, _days, options) => ({ ...note('acquisition', options?.dateRange), rows: [] }))
+      vi.mocked(ga.fetchLeadEvents).mockImplementation(async (_token, _property, _names, _days, range) => ({ ...note('leads', range), attributionScope: 'landing-page', rows: [] }))
+      await sync(ctx, PROJECT)
+      return asked
+    }
+    const all = (day: string) => ({ traffic: day, ai: day, social: day, acquisition: day, leads: day })
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await syncAfter(0)
+    // Day to day: the last two weeks, and the day that just left them.
+    expect(await syncAfter(1)).toEqual(all(daysAgo(15)))
+
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    // Covered through the day before the last sync, 81 days ago. Its last two weeks were still filling.
+    expect(await syncAfter(80)).toEqual(all(daysAgo(94)))
+    expect(await syncAfter(1)).toEqual(all(daysAgo(15)))
+    expect(ctx.db.$client.prepare(`
+      SELECT component, julianday(max(date)) - julianday(min(date)) + 1 - count(*) AS missed
+      FROM ga_sync_coverage WHERE project_id = ? AND component <> 'daily' GROUP BY component ORDER BY component`).all(ctx.projectId))
+      .toEqual(['acquisition', 'ai', 'leads', 'social', 'traffic'].map(component => ({ component, missed: 0 })))
+    // GA4 detail goes back 180 days.
+    expect(await syncAfter(300)).toEqual(all(daysAgo(181)))
   })
 
   it.each([
