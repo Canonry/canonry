@@ -41,7 +41,7 @@ it.skipIf(process.platform === 'win32')('installs only the pinned archive, in th
   // A zip of dafny/dafny, which has mode 755 and holds the word Dafny.
   writeFileSync(join(dir, 'zip'), 'UEsDBBQAAAAIAAAAIQDRoTZ2BwAAAAUAAAALAAAAZGFmbnkvZGFmbnlzSUzLqwQAUEsBAhQDFAAAAAgAAAAhANGhNnYHAAAABQAAAAsAAAAAAAAAAAAAAO0BAAAAAGRhZm55L2RhZm55UEsFBgAAAAABAAEAOQAAADAAAAAAAA==', 'base64')
   const digest = '5fbc2055e59e5c2f00be5da7cee309866f08e15c54eaeabb6b2398f2451b55d0'
-  writeFileSync(join(dir, 'curl'), `#!${process.execPath}\nrequire('fs').copyFileSync('${dir}/zip', process.argv.at(-2))`, { mode: 0o755 })
+  writeFileSync(join(dir, 'curl'), `#!/bin/sh\n/bin/cp '${dir}/zip' "$9"`, { mode: 0o755 }) // The ninth argument is the -o file.
   vi.stubEnv('PATH', dir)
   onTestFinished(() => { vi.unstubAllEnvs() })
   const [cache, next] = [join(dir, 'cache'), join(dir, 'next')]
@@ -52,6 +52,8 @@ it.skipIf(process.platform === 'win32')('installs only the pinned archive, in th
   expect([readFileSync(binary, 'utf8'), statSync(binary).mode & 0o700]).toEqual(['Dafny', 0o700])
   writeFileSync(join(dir, 'curl'), '#!/bin/sh\nexit 6') // Offline.
   expect(provide('release', digest, [next, cache])).toBe(binary)
+  writeFileSync(join(dir, 'curl'), '#!/bin/sh\nexit 23') // No room for the download.
+  expect(() => provide('another', digest, [cache, next])).toThrow(next)
 })
 
 const entry = (signature: string, ensures: string[], options = {}) => ({ file, ...parseSignature(signature), ensures, ...options })

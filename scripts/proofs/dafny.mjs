@@ -67,7 +67,7 @@ export function provide(name, digest, folders) {
   } catch (error) {
     // Another folder helps only when this one is at fault. curl's exit code 23 is a failed write.
     if (!others.length || !(error.syscall || error.status === 23)) throw error
-    console.log('[prove] ' + cache + ' cannot take it: ' + error.message)
+    console.log('[prove] Not installed in ' + cache + ': ' + error.message)
     return provide(name, digest, others)
   }
 }
