@@ -308,20 +308,27 @@ describe('stored evidence after selecting a search property', () => {
     expect((await app.inject({ method: 'GET', url: base + '/connections' })).json()).toMatchObject([{ propertyId: oldSite, sitemapUrl: sitemap }])
   })
 
-  it('discards a single URL inspection returned after the Google property changed', async () => {
+  it('discards a single URL inspection returned after the project\'s Google property or domain changed', async () => {
     const { app, db } = context
-    const started = Promise.withResolvers<void>()
-    const result = Promise.withResolvers<Response>()
-    vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
-      started.resolve()
-      return result.promise
-    })
-    const inspection = app.inject({ method: 'POST', url: '/api/v1/projects/owner/google/gsc/inspect', payload: { url: oldSite } }).then(response => response)
-    await started.promise
-    expect((await app.inject({ method: 'PUT', url: '/api/v1/projects/owner/google/connections/gsc/property', payload: { propertyId: newSite } })).statusCode).toBe(200)
-    result.resolve(Response.json({ inspectionResult: { indexStatusResult: { verdict: 'PASS' } } }))
-    expect((await inspection).statusCode).toBe(409)
-    expect(db.select().from(gscUrlInspections).all()).toEqual([])
+    for (const [method, url, payload] of [
+      ['PUT', '/api/v1/projects/owner/google/connections/gsc/property', { propertyId: newSite }],
+      ['PATCH', '/api/v1/projects/owner', { canonicalDomain: 'away.test' }],
+    ] as const) {
+      const started = Promise.withResolvers<void>()
+      const result = Promise.withResolvers<Response>()
+      vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+        started.resolve()
+        return result.promise
+      })
+      const inspection = app.inject({ method: 'POST', url: '/api/v1/projects/owner/google/gsc/inspect', payload: { url: oldSite } }).then(response => response)
+      await started.promise
+      expect((await app.inject({ method, url, payload })).statusCode).toBe(200)
+      result.resolve(Response.json({ inspectionResult: { indexStatusResult: { verdict: 'PASS' } } }))
+      const late = await inspection
+      expect(late.statusCode, late.body).toBe(409)
+      expect(late.json().error.code).toBe('OPERATION_IN_PROGRESS')
+      expect(db.select().from(gscUrlInspections).all()).toEqual([])
+    }
   })
 
   it('never queues a sitemap discovered for a previous property', async () => {

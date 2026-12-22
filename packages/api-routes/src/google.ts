@@ -2011,7 +2011,9 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
         throw outcome.refuse(OutcomeReasonCodes.PROPERTY_NOT_FOUND, gscPropertyNotSet(project.name))
       }
       result = await gscInspectUrl(accessToken, url, propertyId)
-      if (!isSameSearchSite(store.getConnection(project.canonicalDomain, 'gsc')?.propertyId, propertyId)) {
+      // The project may have changed domain meanwhile, and with it the property.
+      const current = app.db.select({ domain: projects.canonicalDomain }).from(projects).where(eq(projects.id, project.id)).get()
+      if (!current || !isSameSearchSite(store.getConnection(current.domain, 'gsc')?.propertyId, propertyId)) {
         throw operationInProgress('The Search Console property changed during inspection. Retry with the current property.')
       }
     } catch (err) {
