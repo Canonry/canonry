@@ -18,14 +18,14 @@ const oldSite = 'https://example.com/'
 const newSite = 'https://example.com/new/'
 const sitemap = 'https://example.com/custom-map.xml'
 
-/** A server whose config holds both connections, or neither. */
-function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, connected = true) {
+/** A server whose config names `site` for both connections, or holds neither. */
+function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, site: string | null = oldSite) {
   const app = Fastify()
-  let google: GoogleConnectionRecord | undefined = connected ? {
-    domain, connectionType: 'gsc', propertyId: oldSite, sitemapUrl: sitemap, accessToken: 'test', refreshToken: 'test',
+  let google: GoogleConnectionRecord | undefined = site ? {
+    domain, connectionType: 'gsc', propertyId: site, sitemapUrl: sitemap, accessToken: 'test', refreshToken: 'test',
     tokenExpiresAt: '2099-01-01T00:00:00Z', createdAt: now, updatedAt: now,
   } : undefined
-  let bing: BingConnectionRecord | undefined = connected ? { domain, apiKey: 'test', siteUrl: oldSite, createdAt: now, updatedAt: now } : undefined
+  let bing: BingConnectionRecord | undefined = site ? { domain, apiKey: 'test', siteUrl: site, createdAt: now, updatedAt: now } : undefined
   app.register(apiRoutes, {
     db, skipAuth, googleStateSecret: 'test-google-state-secret',
     getGoogleAuthConfig: () => ({ clientId: 'test', clientSecret: 'test' }),
@@ -315,9 +315,10 @@ describe('stored evidence after selecting a search property', () => {
   })
 
   it('keeps every row with its own site when the config file changes outside the product', async () => {
-    const { app, db } = context
-    const restart = async (connected: boolean) => {
-      const next = host(db, true, connected)
+    const { db } = context
+    const byHand = 'HTTPS://Example.com'
+    const restart = async (site: string | null) => {
+      const next = host(db, true, site)
       onTestFinished(() => next.close())
       await next.ready()
       return operator(next)
@@ -327,14 +328,14 @@ describe('stored evidence after selecting a search property', () => {
         .map(table => db.select().from(table).where(eq(table.projectId, 'owner')).all())
       // The rows an earlier version stored are taken for the selected site's, and stay where they are.
       const moves = db.select().from(auditLog).where(like(auditLog.action, '%.history-moved')).all()
-      await operator(app)[engine].inspect()
+      await (await restart(byHand))[engine].inspect()
       expect(db.select().from(auditLog).where(like(auditLog.action, '%.history-moved')).all(), engine).toEqual(moves)
       const old = stored()
       expect(old.map(rows => rows.length), engine).toEqual([1, 1])
       expect(db.select().from(sitemapListSyncs).where(eq(sitemapListSyncs.engine, engine)).all(), engine).toHaveLength(3)
 
       // The file loses the connection. The same site selected again still has its rows.
-      const lost = (await restart(false))[engine]
+      const lost = (await restart(null))[engine]
       await lost.connect(oldSite)
       expect(stored(), engine).toEqual(old)
 
@@ -343,7 +344,12 @@ describe('stored evidence after selecting a search property', () => {
       await lost.inspect()
       const replaced = stored()
       expect(replaced.map(rows => rows.length), engine).toEqual([0, 1])
-      const older = (await restart(true))[engine]
+      const older = (await restart(byHand))[engine]
+      expect(stored(), engine).toEqual(replaced)
+      // A move that fails half way leaves everything as it was.
+      db.$client.exec("CREATE TEMP TRIGGER full BEFORE INSERT ON stored_search_sites BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END")
+      await expect(older.inspect(), engine).rejects.toThrow(/expected 50[02]/)
+      db.$client.exec('DROP TRIGGER full')
       expect(stored(), engine).toEqual(replaced)
       await older.inspect()
       expect(stored(), engine).toEqual([old[0], [...old[1]!, expect.objectContaining({ url: oldSite })]])
@@ -357,7 +363,7 @@ describe('stored evidence after selecting a search property', () => {
       const again = { id: 'again', projectId: 'owner', date: '2026-04-02', clicks: 1, impressions: 1 }
       if (engine === 'google') db.insert(gscDailyTotals).values({ ...again, position: '1', createdAt: now }).run()
       else db.insert(bingQueryStats).values({ ...again, query: 'again', syncedAt: now }).run()
-      await (await restart(true))[engine].inspect()
+      await (await restart(byHand))[engine].inspect()
       expect(stored(), engine).toEqual([[expect.objectContaining(again)], [...back[1]!, expect.objectContaining({ url: oldSite })]])
     }
   })
@@ -398,6 +404,28 @@ describe('stored evidence after selecting a search property', () => {
       expect(late.statusCode, late.body).toBe(409)
       expect(late.json().error.code).toBe('OPERATION_IN_PROGRESS')
       expect(db.select().from(gscUrlInspections).all()).toEqual([])
+    }
+  })
+
+  it('stores no Bing URL check that was cancelled before Bing answered', async () => {
+    const { app, db } = context
+    for (const cancelled of [true, false]) {
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+        const { id } = db.select().from(runs).where(eq(runs.status, RunStatuses.running)).get()!
+        if (cancelled) expect((await app.inject({ method: 'POST', url: `/api/v1/runs/${id}/cancel` })).statusCode).toBe(200)
+        const change = await app.inject({ method: 'POST', url: '/api/v1/projects/owner/bing/set-site', payload: { siteUrl: newSite } })
+        expect(change.statusCode, change.body).toBe(cancelled ? 200 : 409)
+        return Response.json({ d: { HttpStatus: 200 } })
+      })
+      const late = await app.inject({ method: 'POST', url: '/api/v1/projects/owner/bing/inspect-url', payload: { url: oldSite } })
+      expect(late.statusCode, late.body).toBe(cancelled ? 409 : 200)
+      if (cancelled) expect(late.json().error.code).toBe('RUN_CANCELLED')
+      expect(db.select().from(bingUrlInspections).all()).toHaveLength(cancelled ? 0 : 1)
+      expect(db.select({ status: runs.status }).from(runs).all()).toEqual([{ status: cancelled ? RunStatuses.cancelled : RunStatuses.completed }])
+      if (cancelled) {
+        db.delete(runs).run()
+        expect((await app.inject({ method: 'POST', url: '/api/v1/projects/owner/bing/set-site', payload: { siteUrl: oldSite } })).statusCode).toBe(200)
+      }
     }
   })
 

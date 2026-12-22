@@ -2,7 +2,7 @@ import crypto from 'node:crypto'
 import { eq, and, desc, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
-import { validationError, integrationNotConnected, notConnectedRefusal, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, parseDecimalInteger, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
+import { validationError, integrationNotConnected, notConnectedRefusal, runCancelled, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, parseDecimalInteger, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
 import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, batchItemSent, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
 import { isInstanceAdministrator, requireInstanceAdministrator } from './auth.js'
 import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
@@ -577,6 +577,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       startedAt,
       createdAt: startedAt,
     }).run()
+    const running = and(eq(runs.id, runId), eq(runs.status, RunStatuses.running))
 
     let phase: OutcomePhase = OutcomePhases['provider-request']
     try {
@@ -634,26 +635,26 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       }
 
       phase = OutcomePhases.persistence
-      app.db.insert(bingUrlInspections).values({
-        id,
-        projectId: project.id,
-        url,
-        httpCode,
-        inIndex: derivedInIndex,
-        lastCrawledDate,
-        inIndexDate,
-        inspectedAt: now,
-        syncRunId: runId,
-        createdAt: now,
-        documentSize: result.DocumentSize ?? null,
-        anchorCount: result.AnchorCount ?? null,
-        discoveryDate,
-      }).run()
-
-      app.db.update(runs)
-        .set({ status: RunStatuses.completed, finishedAt: now })
-        .where(eq(runs.id, runId))
-        .run()
+      app.db.transaction((tx) => {
+        // A running check holds its site. After a cancel, another site can be selected before Bing answers.
+        const finished = tx.update(runs).set({ status: RunStatuses.completed, finishedAt: now }).where(running).run()
+        if (!finished.changes) throw runCancelled(runId, 'The Bing URL check was cancelled, so it stored nothing.', { reason: 'cancelled' })
+        tx.insert(bingUrlInspections).values({
+          id,
+          projectId: project.id,
+          url,
+          httpCode,
+          inIndex: derivedInIndex,
+          lastCrawledDate,
+          inIndexDate,
+          inspectedAt: now,
+          syncRunId: runId,
+          createdAt: now,
+          documentSize: result.DocumentSize ?? null,
+          anchorCount: result.AnchorCount ?? null,
+          discoveryDate,
+        }).run()
+      })
       outcome.report({ status: OutcomeStatuses.succeeded, counts: { urls: 1 }, diagnostics: { phase, remainingWork: 0 } })
 
       return {
@@ -673,12 +674,12 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       bingLog('error', 'inspect-url.failed', { domain: project.canonicalDomain, url, error: msg })
       app.db.update(runs)
         .set({ status: RunStatuses.failed, error: msg, finishedAt: new Date().toISOString() })
-        .where(eq(runs.id, runId))
+        .where(running)
         .run()
       // Bing reports throttling as a 400 with its own error code.
       const failure = classifyOutcomeError(e)
       outcome.report({
-        status: OutcomeStatuses.failed,
+        status: failure.reasonCode === OutcomeReasonCodes.CANCELLED_BY_USER ? OutcomeStatuses.cancelled : OutcomeStatuses.failed,
         ...failure,
         diagnostics: buildOutcomeDiagnostics(e, { phase, remainingWork: 1 }),
         ...(e instanceof BingApiError && e.isThrottle ? { reasonCode: OutcomeReasonCodes.RATE_LIMITED } : {}),
