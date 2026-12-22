@@ -591,10 +591,10 @@ export type OverviewWhatChangedComparisonDto = z.output<typeof overviewWhatChang
  * Overview's "What changed": the latest check's lost and gained mentions and
  * citations, one per query, and the AI Visibility runs in progress. A query can
  * lose a signal on one answer and gain it on another, so it can count in both
- * directions. Simple
- * compares each engine's answer with that engine's previous check of the same
- * query and location. Advanced compares each Property's answer with the
- * comparable previous sweep, as the visibility report's change does.
+ * directions. Simple compares each engine's answer with that engine's previous
+ * check of the same query, asked from the same location. Advanced compares
+ * each Property's answer with the comparable previous sweep, as the visibility
+ * report's change does.
  */
 export const projectOverviewWhatChangedSchema = z.object({
   mode: z.enum(['simple', 'advanced']),

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, isNull, sql } from 'drizzle-orm'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { useSharedRouteFixture } from './route-fixture.js'
 import {
@@ -426,6 +426,9 @@ describe('What changed: Simple projects', () => {
       }
     }
     addHistory(21, 30)
+    // Asked before from a place only its answer names. The latest check asks
+    // from none, which is another slot.
+    addAnswer('run_july_30', 'q_new', { mentioned: false, cited: false, location: 'florida' })
     addRun('run_latest', SECOND)
     addAnswer('run_latest', 'q_kept', { mentioned: false, cited: true })
     addAnswer('run_latest', 'q_new', { mentioned: true, cited: true })
@@ -441,6 +444,7 @@ describe('What changed: Simple projects', () => {
     expect(tenSweeps.lostMentions).toEqual(expected)
     expect(thirtySweeps.lostMentions).toEqual(expected)
     expect(thirtySweeps.lostCitations).toEqual(NO_QUERIES)
+    expect([thirtySweeps.gainedMentions, thirtySweeps.gainedCitations]).toEqual([NO_QUERIES, NO_QUERIES])
     expect(reads.take()).toBe(tenSweepReads)
   })
 
@@ -475,6 +479,8 @@ describe('What changed: Simple projects', () => {
       ],
     })
     addQuery('q_best', 'best polyurea roof coating')
+    addQuery('q_seal', 'how to seal a flat roof')
+    addQuery('q_spray', 'spray foam roofing')
     addRun('run_fl_1', FIRST, { location: 'florida' })
     addRun('run_mi_1', FIRST, { location: 'michigan' })
     addRun('run_fl_2', SECOND, { location: 'florida' })
@@ -485,14 +491,46 @@ describe('What changed: Simple projects', () => {
     addAnswer('run_mi_1', 'q_best', { mentioned: false, cited: false, location: 'michigan' })
     addAnswer('run_fl_2', 'q_best', { mentioned: false, cited: false, location: 'florida' })
     addAnswer('run_mi_2', 'q_best', { mentioned: true, cited: false, location: 'michigan' })
+    const last = (check: string) => new Date(Date.parse(check) + 20_000).toISOString()
+    for (const [check, at] of [[1, last(FIRST)], [2, last(SECOND)]] as const) {
+      // This engine ignores its location, so its answers are saved without
+      // one. Nothing moved on q_best; on q_spray Florida lost its mention and
+      // Michigan its citation.
+      const provider = 'openrouter:acme/scout-1'
+      addAnswer(`run_fl_${check}`, 'q_best', { provider, mentioned: true, cited: true, at })
+      addAnswer(`run_mi_${check}`, 'q_best', { provider, mentioned: false, cited: false })
+      addAnswer(`run_fl_${check}`, 'q_spray', { provider, mentioned: check === 1, cited: true, at })
+      addAnswer(`run_mi_${check}`, 'q_spray', { provider, mentioned: true, cited: check === 1 })
+      // Two merged spellings leave a slot two answers. The one that used the
+      // location stands for it, and it never moved; the newer one ignored it.
+      for (const [run, location] of [['fl', 'florida'], ['mi', 'michigan']] as const) {
+        addAnswer(`run_${run}_${check}`, 'q_seal', { mentioned: true, cited: true, location })
+        addAnswer(`run_${run}_${check}`, 'q_seal', { mentioned: check === 2, cited: check === 1, at })
+        // OpenAI ignored the location in both of these checks.
+        addAnswer(`run_${run}_${check}`, 'q_spray', { mentioned: false, cited: false })
+      }
+    }
+    // It used the location in an older check, which never outranks the last one.
+    for (const [run, location] of [['run_fl_0', 'florida'], ['run_mi_0', 'michigan']] as const) {
+      addRun(run, '2026-08-15T00:00:00.000Z', { location })
+      addAnswer(run, 'q_spray', { mentioned: true, cited: true, location })
+    }
+    // A spelling deleted by hand and still tracked in another case leaves its text alone.
+    db.update(querySnapshots).set({ queryId: null, queryText: 'How to seal a flat roof' })
+      .where(and(eq(querySnapshots.runId, 'run_mi_1'), eq(querySnapshots.queryId, 'q_seal'), isNull(querySnapshots.location))).run()
+    db.update(querySnapshots).set({ queryId: null, queryText: 'Spray foam roofing' }).where(eq(querySnapshots.runId, 'run_mi_0')).run()
 
     const whatChanged = await readWhatChanged('acme')
     expect([...whatChanged.latestCheck?.runIds ?? []].sort()).toEqual(['run_fl_2', 'run_mi_2'])
     expect(whatChanged.comparison.state).toBe('available')
     expect(whatChanged.comparison.state === 'available' ? [...whatChanged.comparison.previousRunIds].sort() : []).toEqual(['run_fl_1', 'run_mi_1'])
-    expect(whatChanged.lostMentions).toEqual({ queryCount: 1, queries: [simpleLost('best polyurea roof coating', 'q_best', 'non-brand', ['openai'], ['florida'])], truncated: false })
+    expect(whatChanged.lostMentions).toEqual({ queryCount: 2, queries: [
+      simpleLost('best polyurea roof coating', 'q_best', 'non-brand', ['openai'], ['florida']),
+      simpleLost('spray foam roofing', 'q_spray', 'non-brand', ['openrouter:acme/scout-1'], [null]),
+    ], truncated: false })
     expect(whatChanged.gainedMentions).toEqual({ queryCount: 1, queries: [simpleLost('best polyurea roof coating', 'q_best', 'non-brand', ['openai'], ['michigan'])], truncated: false })
-    expect(whatChanged.lostCitations).toEqual(NO_QUERIES)
+    expect(whatChanged.lostCitations).toEqual({ queryCount: 1, queries: [simpleLost('spray foam roofing', 'q_spray', 'non-brand', ['openrouter:acme/scout-1'], [null])], truncated: false })
+    expect(whatChanged.gainedCitations).toEqual(NO_QUERIES)
 
     // The overview's location filter keeps only that location's answers.
     const michigan = await readWhatChanged('acme', '?location=michigan')
@@ -500,7 +538,10 @@ describe('What changed: Simple projects', () => {
     expect((await readSummary('acme', '?location=michigan')).whatChanged).toEqual(michigan)
     expect(michigan.latestCheck).toEqual({ runIds: ['run_mi_2'], createdAt: SECOND })
     expect(michigan.lostMentions).toEqual(NO_QUERIES)
-    expect(michigan.items).toEqual([gainedMentionsRow(PROJECT_ID, 'acme', 'Acme Coatings', '1 query gained a mention in the latest check.')])
+    expect(michigan.items).toEqual([
+      gainedMentionsRow(PROJECT_ID, 'acme', 'Acme Coatings', '1 query gained a mention in the latest check.'),
+      lostCitationsRow(PROJECT_ID, 'acme', 'Acme Coatings', '1 query lost a citation in the latest check.'),
+    ])
   })
 
   it('reads a mention as the evidence rows do: the answer text with the project\'s current names, and a wrong-subject verdict', async () => {
