@@ -113,9 +113,9 @@ async function buildHost(basePath: string) {
       database, apiKey: rootKey, providers: {} },
   })
   const started = await listenOnUnusedPort(async port => {
-    // Another listener takes this row's first port, so its whole flow runs on the second.
+    // Another listener takes this row's first port and hangs up, so the whole flow must use the second.
     if (basePath !== '/' && !blocker) {
-      blocker = net.createServer().listen(port, '127.0.0.1')
+      blocker = net.createServer(socket => socket.destroy()).listen(port, '127.0.0.1')
       await once(blocker, 'listening').catch(() => {}) // Taken already: the same clash.
     }
     return build(`http://127.0.0.1:${port}`)
