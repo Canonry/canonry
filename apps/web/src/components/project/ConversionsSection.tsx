@@ -75,6 +75,7 @@ import {
 } from '../shared/ChartPrimitives.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
@@ -757,7 +758,7 @@ function KeyEventsView({
   return (
     <>
       <div data-numbers="" className="tabs flex flex-col border-b border-(--line-row) min-[960px]:flex-row min-[960px]:items-end">
-        <div role="tablist" aria-label="Key events metrics" className="flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10">
+        <div role="tablist" aria-label="Key events metrics" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 min-[1400px]:gap-x-10">
           <button
             type="button"
             role="tab"
@@ -2090,19 +2091,17 @@ export function ConversionsSection({
     staleTime: CONVERSIONS_STALE_MS,
   })
 
-  const headerSub = (() => {
+  const headerSource = (() => {
     if (report === '') {
       const ov = gaOverviewQuery.data
-      if (gaStatusQuery.data?.connected && ov?.current.startDate && ov.current.endDate) {
-        return `${domain} · Google Analytics, ${formatDateSpan(ov.current.startDate, ov.current.endDate)}`
-      }
-      return domain
+      return gaStatusQuery.data?.connected && ov?.current.startDate && ov.current.endDate
+        ? `Google Analytics, ${formatDateSpan(ov.current.startDate, ov.current.endDate)}`
+        : null
     }
     const perf = adsPerformanceQuery.data
-    if (googleAdsStatusQuery.data?.connected && perf?.source) {
-      return `${domain} · Google Ads, ${formatDateSpan(perf.startDate, perf.endDate)}`
-    }
-    return domain
+    return googleAdsStatusQuery.data?.connected && perf?.source
+      ? `Google Ads, ${formatDateSpan(perf.startDate, perf.endDate)}`
+      : null
   })()
 
   function handleReportChange(next: ConversionsReport) {
@@ -2159,15 +2158,11 @@ export function ConversionsSection({
 
   return (
     <section className="min-w-0" aria-labelledby="conversions-page-title">
-      <header className="mb-10 flex items-start gap-4">
-        <div className="min-w-0 flex-1">
-          <h2 id="conversions-page-title" className={hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Conversions</h2>
-          <p className="sub text-copy-15 text-secondary">
-            <span data-quote="">{domain}</span>
-            {headerSub.length > domain.length ? headerSub.slice(domain.length) : null}
-          </p>
-        </div>
-        {report === 'ads' && canManage && googleAdsStatusQuery.data?.connected ? (
+      <PageHead
+        className="mb-10"
+        heading={<h2 id="conversions-page-title" className={hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Conversions</h2>}
+        line={[<span key="site" data-quote="">{domain}</span>, headerSource]}
+        actions={report === 'ads' && canManage && googleAdsStatusQuery.data?.connected ? (
           <button
             type="button"
             onClick={(event) => openLinkSheet(null, event.currentTarget)}
@@ -2177,7 +2172,7 @@ export function ConversionsSection({
             <span>Link a conversion</span>
           </button>
         ) : null}
-      </header>
+      />
 
       <div className="controls mb-10 flex flex-wrap items-center gap-3">
         <SegmentedRadioGroup

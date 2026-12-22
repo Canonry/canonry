@@ -76,6 +76,7 @@ import {
 } from '../shared/ChartPrimitives.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PageHead } from './page-head.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { Field, Fields, Saves } from '../shared/SettingRows.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
@@ -751,34 +752,28 @@ export function GbpSection({
   const staleDays = dataThroughDate ? (inclusiveDayCount(dataThroughDate, todayEastern) ?? 1) - 1 : 0
   const isStopped = Boolean(dataThroughDate && staleDays > STALE_DATA_DAYS_THRESHOLD)
 
-  const headerSub = (
-    <p className="sub text-copy-15 text-secondary">
-      <span data-quote="">{placeLabelForHeader}</span>
-      {connected && hasTracked && window28Start && window28End ? (
-        <span> · Google Business Profile, {formatDateSpan(window28Start, window28End)}</span>
-      ) : null}
-      {connected && hasTracked && isStopped && dataThroughDate ? (
-        <InfoTooltip
-          tone="caution"
-          label={`Stopped ${formatChartDateLabel(dataThroughDate)}`}
-          text={`Stopped ${formatChartDateLabel(dataThroughDate)}. Google Business Profile has no newer data here.`}
-        >
-          <span className="inline-flex items-center gap-1.5 text-caution">
-            <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
-            <span>Stopped {formatChartDateLabel(dataThroughDate)}</span>
-          </span>
-        </InfoTooltip>
-      ) : null}
-    </p>
-  )
-
   const pageHeader = (
-    <header className="mb-10 flex items-start gap-4">
-      <div className="min-w-0 flex-1">
-        <h2 id="local-presence-title" className={hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Local presence</h2>
-        {headerSub}
-      </div>
-    </header>
+    <PageHead
+      className="mb-10"
+      heading={<h2 id="local-presence-title" className={hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Local presence</h2>}
+      line={[
+        <span key="place" data-quote="">{placeLabelForHeader}</span>,
+        connected && hasTracked && window28Start && window28End && `Google Business Profile, ${formatDateSpan(window28Start, window28End)}`,
+        connected && hasTracked && isStopped && dataThroughDate ? (
+          <InfoTooltip
+            key="stopped"
+            tone="caution"
+            label={`Stopped ${formatChartDateLabel(dataThroughDate)}`}
+            text={`Stopped ${formatChartDateLabel(dataThroughDate)}. Google Business Profile has no newer data here.`}
+          >
+            <span className="inline-flex items-center gap-1.5 text-caution">
+              <AlertTriangle aria-hidden="true" className="size-3.5 shrink-0" />
+              <span>Stopped {formatChartDateLabel(dataThroughDate)}</span>
+            </span>
+          </InfoTooltip>
+        ) : null,
+      ]}
+    />
   )
 
   if (connectionsQuery.isLoading) {
@@ -1152,7 +1147,7 @@ export function GbpSection({
       ) : null}
 
       <div data-numbers="" className="tabs flex flex-col border-b border-(--line-row) min-[960px]:flex-row min-[960px]:items-end">
-        <div role="tablist" aria-label="Local presence figures" className="flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10">
+        <div role="tablist" aria-label="Local presence figures" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 min-[1400px]:gap-x-10">
           {(['shown', 'site', 'calls', 'way'] as const).map((key) => {
             const active = selectedMetric === key
             const currentVal = metricValueFor(activeTotals, key)
