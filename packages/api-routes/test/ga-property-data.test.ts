@@ -522,6 +522,28 @@ describe('GA4 data belongs to one property', () => {
     ])
   })
 
+  it('puts away the rows of a removed service account when the project reads on through a shared sign-in', async () => {
+    connectOAuth(ctx, OLD_PROPERTY)
+    ctx.googleConnections.get(`${DOMAIN}:ga4`)!.createdByProjectId = await createProject(ctx.app, 'sibling')
+    await sync(ctx, PROJECT)
+    const signInRows = gaRows(ctx, ctx.projectId)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    await sync(ctx, PROJECT)
+    const ownRows = gaRows(ctx, ctx.projectId)
+    const disconnect = async () => expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
+
+    await disconnect()
+    expect(gaRows(ctx, ctx.projectId)).toEqual(signInRows)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(ownRows)
+
+    // Both read the same property: the rows stay.
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    await disconnect()
+    expect(gaRows(ctx, ctx.projectId)).toEqual(signInRows)
+    expect(historyMovedAudits(ctx, ctx.projectId)).toHaveLength(4)
+  })
+
   it('keeps rows stored before syncs recorded their property, and takes it from the connection', async () => {
     const forgetProperty = () => { for (const table of [gaSyncCoverage, gaSearchLandingPages, gaSearchLandingWindows]) ctx.db.delete(table).run() }
     connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
@@ -893,8 +915,8 @@ describe('GA4 data belongs to one property', () => {
     signIn.createdByProjectId = ctx.projectId
     connectServiceAccount(ctx, 'unsynced', NEW_PROPERTY)
     const disconnect = () => ctx.app.inject({ method: 'DELETE', url: '/api/v1/projects/unsynced/ga/disconnect' })
-    // The sibling's pages come from an older property. A write to the sign-in clears them, this one does not touch it.
-    const storedFrom = (propertyId: string) => ctx.db.update(gaSearchLandingWindows).set({ propertyId }).where(eq(gaSearchLandingWindows.projectId, siblingId)).run()
+    // The sibling's rows come from an older property. A write to the sign-in puts them away, this one does not touch it.
+    const storedFrom = (propertyId: string) => ctx.db.update(gaSyncCoverage).set({ propertyId }).where(eq(gaSyncCoverage.projectId, siblingId)).run()
     storedFrom('older-property')
     expect((await disconnect()).statusCode).toBe(204)
     expect(syncedRowCounts(ctx, siblingId)).toEqual(sibling)
