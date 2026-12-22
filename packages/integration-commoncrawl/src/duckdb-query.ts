@@ -109,8 +109,9 @@ export async function queryDomainRanks(opts: DomainRanksQueryOptions): Promise<D
   for (const row of rows) {
     const rank = Number(row['place'])
     sitesInRelease = Math.max(sitesInRelease, rank)
-    if (row['rev_domain'] === null) continue
-    ranked.push({ domain: forwardDomain(String(row['rev_domain'])), rank, harmonicCentrality: Number(row['centrality']) })
+    const domain = row['rev_domain']
+    if (typeof domain !== 'string') continue
+    ranked.push({ domain: forwardDomain(domain), rank, harmonicCentrality: Number(row['centrality']) })
   }
   return { sitesInRelease, rows: ranked }
 }
