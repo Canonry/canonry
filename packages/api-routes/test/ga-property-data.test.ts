@@ -14,7 +14,7 @@ import {
 } from '@canonry/canonry-contracts'
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { archivedConnectionHistory, auditLog, runs } from '@canonry/canonry-db'
+import { archivedConnectionHistory, auditLog, gaSyncCoverage, gaTrafficSnapshots, runs } from '@canonry/canonry-db'
 import type { GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
 import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
@@ -126,7 +126,7 @@ function connectOAuth(ctx: Context, propertyId: string): void {
 
 /** GA4's totals for a window and the period before it, both ending inside the synced days. */
 function windowMetrics(windowKey: GaOverviewWindow): GA4WindowMetrics {
-  const days = windowKey === '7d' ? 7 : windowKey === '30d' ? 30 : 90
+  const days = Number.parseInt(windowKey, 10)
   const period = (start: number, end: number): GA4WindowMetricsPeriod => ({
     startDate: daysAgo(start),
     endDate: daysAgo(end),
@@ -198,8 +198,8 @@ async function mockGa4() {
   vi.spyOn(ga, 'verifyConnectionWithToken').mockResolvedValue(true)
 }
 
-async function sync(ctx: Context, project: string): Promise<void> {
-  const response = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${project}/ga/sync`, payload: { days: 30 } })
+async function sync(ctx: Context, project: string, payload: { days: number; only?: string } = { days: 30 }): Promise<void> {
+  const response = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${project}/ga/sync`, payload })
   expect(response.statusCode).toBe(200)
 }
 
@@ -433,6 +433,28 @@ describe('GA4 data belongs to one property', () => {
     expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
     expect(await gaReads(ctx, PROJECT)).toEqual(SYNCED)
     expect(gaRowCounts(ctx, ctx.bystanderId)).toEqual(bystander)
+    expect(historyMovedAudits(ctx, ctx.projectId).map(entry => entry.diff)).toEqual([
+      { previousPropertyId: OLD_PROPERTY, propertyId: null, archived: total(before), restored: 0 },
+      { previousPropertyId: NEW_PROPERTY, propertyId: OLD_PROPERTY, archived: 0, restored: total(before) },
+    ])
+  })
+
+  it('keeps rows stored before syncs recorded their property, and takes it from the connection', async () => {
+    connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    ctx.db.update(gaTrafficSnapshots).set({ date: '2026-01-01' }).where(eq(gaTrafficSnapshots.projectId, ctx.projectId)).run()
+    const old = gaRows(ctx, ctx.projectId).ga_traffic_snapshots!
+    ctx.db.delete(gaSyncCoverage).run()
+    await sync(ctx, PROJECT)
+    expect(gaRows(ctx, ctx.projectId).ga_traffic_snapshots).toEqual(expect.arrayContaining(old))
+
+    const before = syncedRowCounts(ctx, ctx.projectId)
+    ctx.db.delete(gaSyncCoverage).run()
+    const rows = gaRows(ctx, ctx.projectId)
+    expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
+    expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
   })
 
   it('puts away rows of another property before a sync stores its own, when no request moved them', async () => {
@@ -472,11 +494,14 @@ describe('GA4 data belongs to one property', () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2026-06-01T12:00:00Z') })
     onTestFinished(() => { vi.useRealTimers() })
     const ga = await import('@canonry/canonry-integration-google-analytics')
-    /** Syncs `days` later, and answers the first day each kind of daily report asked for. */
-    const syncAfter = async (days: number) => {
-      vi.setSystemTime(Date.now() + days * DAY)
+    /** Syncs `later` days later, and answers the first day each kind of daily report asked for. */
+    const syncAfter = async (later: number, payload?: { days: number; only?: string }) => {
+      vi.setSystemTime(Date.now() + later * DAY)
       vi.restoreAllMocks()
       await mockGa4()
+      vi.mocked(ga.fetchAggregateSummary).mockImplementation(async (_token, _property, days) => ({
+        periodStart: daysAgo(days!), periodEnd: daysAgo(1), totalSessions: 12, totalOrganicSessions: 5, totalUsers: 9,
+      }))
       const asked: Record<string, string> = {}
       const note = (component: string, range: { startDate: string; endDate: string } | undefined) => {
         const { startDate } = range!
@@ -488,26 +513,31 @@ describe('GA4 data belongs to one property', () => {
       vi.mocked(ga.fetchSocialReferrals).mockImplementation(async (_token, _property, _days, range) => { note('social', range); return [] })
       vi.mocked(ga.fetchAcquisitionByChannel).mockImplementation(async (_token, _property, _days, options) => ({ ...note('acquisition', options?.dateRange), rows: [] }))
       vi.mocked(ga.fetchLeadEvents).mockImplementation(async (_token, _property, _names, _days, range) => ({ ...note('leads', range), attributionScope: 'landing-page', rows: [] }))
-      await sync(ctx, PROJECT)
+      await sync(ctx, PROJECT, payload)
       return asked
     }
     const all = (day: string) => ({ traffic: day, ai: day, social: day, acquisition: day, leads: day })
     connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
     await syncAfter(0)
-    // Day to day: the last two weeks, and the day that just left them.
+    // Day to day: the last two weeks, and the day that just left them. A shorter sync stays short.
     expect(await syncAfter(1)).toEqual(all(daysAgo(15)))
+    expect(await syncAfter(1, { days: 7 })).toEqual({ ...all(daysAgo(7)), acquisition: daysAgo(8), leads: daysAgo(8) })
 
     expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
     expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
     // Covered through the day before the last sync, 81 days ago. Its last two weeks were still filling.
     expect(await syncAfter(80)).toEqual(all(daysAgo(94)))
     expect(await syncAfter(1)).toEqual(all(daysAgo(15)))
+    // Each report catches up from its own last day.
+    await syncAfter(40, { days: 30, only: 'traffic' })
+    expect(await syncAfter(1)).toEqual({ ...all(daysAgo(15)), ai: daysAgo(55), social: daysAgo(55) })
     expect(ctx.db.$client.prepare(`
       SELECT component, julianday(max(date)) - julianday(min(date)) + 1 - count(*) AS missed
       FROM ga_sync_coverage WHERE project_id = ? AND component <> 'daily' GROUP BY component ORDER BY component`).all(ctx.projectId))
       .toEqual(['acquisition', 'ai', 'leads', 'social', 'traffic'].map(component => ({ component, missed: 0 })))
-    // GA4 detail goes back 180 days.
-    expect(await syncAfter(300)).toEqual(all(daysAgo(181)))
+    // GA4 detail goes back 180 days. Daily totals go back 360, and stay whole.
+    expect(await syncAfter(400)).toEqual(all(daysAgo(181)))
+    expect(vi.mocked(ga.fetchDailyTotals).mock.calls.map(([, , , options]) => options?.dateRange?.startDate)).toEqual([daysAgo(360)])
   })
 
   it.each([

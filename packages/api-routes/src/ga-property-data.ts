@@ -106,11 +106,9 @@ export function readGa4Properties(
 
 /** The property the project's stored rows came from: the one its last sync read, or else the one it had `selected`. */
 function storedProperty(tx: Transaction, projectId: string, selected: string | null): string | null {
-  const read = tx.select({ propertyId: gaSyncCoverage.propertyId }).from(gaSyncCoverage)
+  const lastRead = tx.select({ propertyId: gaSyncCoverage.propertyId }).from(gaSyncCoverage)
     .where(eq(gaSyncCoverage.projectId, projectId)).orderBy(desc(gaSyncCoverage.syncedAt)).limit(1).get()
-    ?? tx.select({ propertyId: gaSearchLandingWindows.propertyId }).from(gaSearchLandingWindows)
-      .where(eq(gaSearchLandingWindows.projectId, projectId)).orderBy(desc(gaSearchLandingWindows.syncedAt)).limit(1).get()
-  return read?.propertyId ?? selected
+  return lastRead?.propertyId ?? selected
 }
 
 /**
