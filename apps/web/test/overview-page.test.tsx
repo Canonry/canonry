@@ -127,6 +127,8 @@ async function renderOverviewOf(read: {
   trendFailureProjects?: Set<string>
   holdProject?: string
   statusResponse?: () => unknown
+  /** Google Analytics' own read, for each project whose status lists it. */
+  visits?: (project: ProjectDto) => Response
   responseProject?: (project: ProjectDto) => ProjectDto
   runs: () => unknown[]
   whatChanged: (project: ProjectDto) => ProjectOverviewWhatChangedDto | null
@@ -152,6 +154,8 @@ async function renderOverviewOf(read: {
       scheduleWrites.push({ projectName, body })
       return jsonResponse({ id: 'sched-refresh', ...body })
     }
+    const visited = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/ga/overview`)
+    if (visited && read.visits) return read.visits(visited)
     const project = projects.find(candidate => path === `/api/v1/projects/${candidate.name}/overview-summary`)
     if (project) {
       overviewReads += 1
@@ -185,7 +189,8 @@ async function renderOverviewOf(read: {
             comparison: {
               state: 'available',
               previousRun: { id: 'run_prev', createdAt: '2026-12-05T12:00:00Z' },
-              mentionCoverage: { state: 'available', previous: { numerator: 2, denominator: 4, rate: 0.5 }, delta: -0.25 },
+              // 1.49 points: rounded once it is 1, by way of 1.5 it would read as 2.
+              mentionCoverage: { state: 'available', previous: { numerator: 71, denominator: 268, rate: 0.2649 }, delta: -0.0149 },
               citationCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0 },
             },
             trend: pts,
@@ -269,6 +274,7 @@ test('Overview Charts and Table views switch signals and query classes independe
   failing.delete('acme')
   fireEvent.click(retryTrend)
   await waitFor(() => expect(card().querySelector('svg path')).toBeTruthy())
+  expect(within(card()).getByText('1 pt')).toBeTruthy()
 
   // Cited keeps excluded-answers details on hover title without mixing Mentioned counts.
   fireEvent.click(screen.getByRole('radio', { name: 'Cited' }))
@@ -407,9 +413,20 @@ test('runs in progress come from the run list, and only a finished sweep reads t
 })
 
 // A project whose summary failed may still have AI checks, so no part of the page says it has none.
-test.each(['failed', 'wrong-project'])('a project with a %s summary says it could not load, never that it has no AI checks', async failure => {
+// Visits have their own read, and only a refusal for a missing connection reads as not connected.
+test.each([
+  { failure: 'failed', status: 500, body: { error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, visits: 'Could not load', card: 'Visits could not load' },
+  { failure: 'wrong-project', status: 200, body: { totals: { sessions: null }, previousTotals: { sessions: null }, changePct: { sessions: null }, days: [], syncedAt: null }, visits: 'Not synced yet', card: 'Visits are not synced yet' },
+])('a project with a $failure summary says it could not load, never that it has no AI checks', async ({ failure, status, body, visits, card }) => {
   const { cards } = await renderOverviewOf({
     projects: [ACME, BETA],
+    statusResponse: () => ({ projects: [ACME, BETA].map(project => ({ project: project.name, displayName: project.displayName, integrations: [{
+      integration: 'ga', label: 'Google Analytics', runKind: 'ga-sync', sourceId: null, state: IntegrationStates.ok, schedule: IntegrationScheduleStates.on,
+      lastSuccessAt: null, dataThrough: null, dataAgeDays: null, consecutiveFailures: 0, latestError: null,
+    }] })) }),
+    visits: project => project.id === ACME.id
+      ? jsonResponse(body, status)
+      : jsonResponse({ error: { code: 'VALIDATION_ERROR', message: 'Google Analytics is not connected.', details: { reason: 'integration-not-connected' } } }, 400),
     runs: () => [],
     whatChanged: project => project.id === ACME.id && failure === 'failed' ? null : whatChanged(project),
     responseProject: project => project.id === ACME.id && failure === 'wrong-project' ? BETA : project,
@@ -427,9 +444,18 @@ test.each(['failed', 'wrong-project'])('a project with a %s summary says it coul
   expect(screen.getByText('2 projects, 1 with AI checks, 1 could not load')).toBeTruthy()
   expect(screen.queryByRole('heading', { name: 'Visits only' })).toBeNull()
 
+  const cardOf = (project: ProjectDto) => cards().find(c => c.textContent?.includes(project.displayName!))!
+  fireEvent.click(screen.getByRole('radio', { name: 'Visits' }))
+  await waitFor(() => expect(cardOf(ACME).textContent).toContain(card))
+  await waitFor(() => expect(cardOf(BETA).textContent).toContain('Visits are not connected'))
+
   fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
   const row = screen.getByRole('link', { name: /Acme Coatings/ }).closest('tr')!
-  expect(within(row).getAllByText('Could not load')).toHaveLength(2)
+  // Mentioned, Cited and Latest check all come from the summary.
+  expect(within(row).getAllByText('Could not load')).toHaveLength(failure === 'failed' ? 4 : 3)
+  expect(within(row).getAllByText(visits).length).toBeGreaterThan(0)
+  expect(within(row).queryByText(/^(Not checked yet|Not connected)$/)).toBeNull()
+  expect(within(screen.getByRole('link', { name: /Beta Roofing/ }).closest('tr')!).getByText('Not connected')).toBeTruthy()
 })
 
 test('an initial pending summary cannot turn missing evidence into unmeasured metrics', async () => {
@@ -445,10 +471,14 @@ test('an initial pending summary cannot turn missing evidence into unmeasured me
   expect(acmeCard.textContent).toContain('25.0%')
   expect(betaCard.querySelector('[aria-busy="true"]')).toBeTruthy()
   expect(screen.queryByText('Not measured')).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  const betaRow = screen.getByRole('link', { name: /Beta Roofing/ }).closest('tr')!
+  expect(betaRow.querySelectorAll('[aria-busy="true"]')).toHaveLength(3)
+  expect(within(betaRow).queryByText('Not checked yet')).toBeNull()
 
   await act(async () => { releaseOverviewReads() })
-  await waitFor(() => expect(betaCard.textContent).toContain('Could not load'))
-  expect(betaCard.textContent).not.toContain('Not measured')
+  await waitFor(() => expect(within(betaRow).getAllByText('Could not load')).toHaveLength(3))
+  expect(betaRow.textContent).not.toMatch(/Not measured|Not checked yet/)
 })
 
 // The run list covers only the last 30 days, and Overview reads each project's

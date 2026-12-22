@@ -39,7 +39,7 @@ import { ActionMenu } from '../components/shared/ActionMenu.js'
 import { DataTableSearch } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
 import { StoppedUpdates } from '../components/shared/StoppedUpdates.js'
-import { heyClient, isEmbed, isPublicDemo } from '../api.js'
+import { apiErrorDetails, heyClient, isEmbed, isPublicDemo } from '../api.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
@@ -273,7 +273,6 @@ interface ResolvedRate {
 interface SignalDelta {
   direction: 'up' | 'down' | 'none'
   deltaFraction: number
-  magnitude: string
   real: boolean
   title: string
   previousDate?: string
@@ -285,13 +284,15 @@ interface OtherRealMove {
   queryClass: QueryClass
   signal: 'mentioned' | 'cited'
   deltaFraction: number
-  magnitude: string
   title: string
 }
 
 interface VisitsVm {
+  /** The read answered, so Google Analytics is connected. */
   connected: boolean
   isPending: boolean
+  /** The read failed for another reason than a missing connection. */
+  failed: boolean
   sessions: number | null
   previousSessions: number | null
   changePct: number | null
@@ -339,8 +340,8 @@ const CLASS_TITLE_WORD: Record<QueryClass, string> = {
 }
 
 /** Cards and cells round a move to whole points. The exact counts are in its title. */
-function formatPointsLabel(magnitude: string): string {
-  const points = Math.round(Number(magnitude))
+function formatPointsLabel(deltaFraction: number): string {
+  const points = Math.round(Math.abs(deltaFraction) * 100)
   return points === 0 ? '<1 pt' : points === 1 ? '1 pt' : `${points} pts`
 }
 
@@ -380,7 +381,7 @@ function buildComparisonDelta(
         sameModels,
       ) : false
 
-      const { direction, magnitude } = formatPointDelta(change.delta, RatioUnits.fraction)
+      const { direction } = formatPointDelta(change.delta, RatioUnits.fraction)
       const prevDay = formatSweepDay(comparison.previousRun.createdAt)
       const currDay = currentDate ? formatSweepDay(currentDate) : 'latest check'
       const countsText = (
@@ -395,7 +396,6 @@ function buildComparisonDelta(
       return {
         direction,
         deltaFraction: change.delta,
-        magnitude,
         real,
         title,
         previousDate: prevDay,
@@ -411,7 +411,6 @@ function buildComparisonDelta(
     return {
       direction: 'none',
       deltaFraction: 0,
-      magnitude: '0',
       real: false,
       title: 'Nothing to compare it with yet',
       unavailableText: 'First check',
@@ -428,7 +427,6 @@ function buildComparisonDelta(
     return {
       direction: 'none',
       deltaFraction: 0,
-      magnitude: '0',
       real: false,
       title,
       unavailableText: 'New queries',
@@ -441,7 +439,6 @@ function buildComparisonDelta(
     return {
       direction: 'none',
       deltaFraction: 0,
-      magnitude: '0',
       real: false,
       title,
       unavailableText: 'New AI models',
@@ -635,6 +632,7 @@ export function OverviewPage() {
     retry: false,
   })
 
+  const statusLoaded = Boolean(statusQuery.data)
   const statusByProject = useMemo(() => {
     const map = new Map<string, IntegrationStatusRow | undefined>()
     for (const entry of statusQuery.data?.projects ?? []) {
@@ -682,7 +680,7 @@ export function OverviewPage() {
       const measured = hasProjectChecks(item)
       const wantsGa = needAllGa || !measured
       const gaRow = statusByProject.get(item.project.name)
-      const statusKnownDisconnected = Boolean(statusQuery.data) && !gaRow
+      const statusKnownDisconnected = statusLoaded && !gaRow
       const options = getApiV1ProjectsByNameGaOverviewOptions({
         client: heyClient,
         path: { name: item.project.name },
@@ -777,14 +775,12 @@ export function OverviewPage() {
           const isCurrentlyShown = cls === prefs.queryClass && (prefs.view === 'table' || prefs.metric === sig)
           if (!isCurrentlyShown && change.delta < 0) {
             if (!otherRealDrop || change.delta < otherRealDrop.deltaFraction) {
-              const { magnitude } = formatPointDelta(change.delta, RatioUnits.fraction)
               const prevDay = formatSweepDay(comparison.previousRun.createdAt)
               const currDay = latestCheckAt ? formatSweepDay(latestCheckAt) : 'latest check'
               otherRealDrop = {
                 queryClass: cls,
                 signal: sig,
                 deltaFraction: change.delta,
-                magnitude,
                 title: `${prev.numerator} of ${prev.denominator} on ${prevDay}, ${curr.numerator} of ${curr.denominator} on ${currDay}`,
               }
             }
@@ -796,13 +792,16 @@ export function OverviewPage() {
       const gaRead = gaQueries[index]!
       const gaData: GaOverviewResponse | undefined = gaRead.data
       const gaSessions = gaData?.totals?.sessions ?? null
-      const gaConnected = Boolean(gaData && gaSessions !== null)
+      const gaFailed = !gaData
+        && gaRead.isError
+        && !(statusLoaded && !gaRow)
+        && apiErrorDetails(gaRead.error)?.reason !== 'integration-not-connected'
       const dataAgeDays = gaRow?.dataAgeDays ?? (
         gaData?.current?.endDate
           ? Math.floor((Date.now() - Date.parse(`${gaData.current.endDate}T00:00:00Z`)) / 86_400_000)
           : null
       )
-      const isStale = Boolean(gaConnected && dataAgeDays !== null && dataAgeDays > 7)
+      const isStale = Boolean(gaData && dataAgeDays !== null && dataAgeDays > 7)
       const isPaused = gaRow?.schedule === IntegrationScheduleStates.off
       const staleDateStr = gaData?.current?.endDate ?? gaRow?.dataThrough ?? null
       const staleDay = staleDateStr ? formatCalendarDay(staleDateStr) : null
@@ -840,8 +839,9 @@ export function OverviewPage() {
           cited: buildTrendPoints(selectedPop.reportPop?.trend, 'citationCoverage'),
         },
         visits: {
-          connected: gaConnected,
+          connected: Boolean(gaData),
           isPending: Boolean(gaRead.isPending && gaRead.isEnabled),
+          failed: gaFailed,
           sessions: gaSessions,
           previousSessions: gaData?.previousTotals?.sessions ?? null,
           changePct: gaData?.changePct?.sessions ?? null,
@@ -853,7 +853,7 @@ export function OverviewPage() {
         },
       }
     })
-  }, [projects, reportQueries, gaQueries, prefs.queryClass, prefs.view, prefs.metric, statusByProject])
+  }, [projects, reportQueries, gaQueries, prefs.queryClass, prefs.view, prefs.metric, statusByProject, statusLoaded])
 
   const filteredRows = useMemo(() => {
     const tokens = searchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
@@ -1240,6 +1240,7 @@ function OverviewProjectCard({
   pendingSummary: boolean
 }) {
   // Visits come from their own read, so they can still show when the summary did not load.
+  const waiting = metric !== 'visits' && pendingSummary
   const unavailable = metric !== 'visits' && !pendingSummary && row.item.missingOverview
   const isVisits = metric === 'visits' || !row.isMeasured
   const showOtherDrop = !isVisits
@@ -1260,7 +1261,7 @@ function OverviewProjectCard({
     ? (row.visits.sessions !== null ? `${row.visits.sessions.toLocaleString('en-US')} visits` : undefined)
     : buildRateTitle(rate, metric === 'cited' ? 'cited' : 'mentioned')
 
-  const sparkPoints = unavailable
+  const sparkPoints = waiting || unavailable
     ? []
     : isVisits
     ? row.visits.dailyPoints
@@ -1289,8 +1290,8 @@ function OverviewProjectCard({
         </span>
 
         <span className="justify-self-end whitespace-nowrap text-copy-14 text-secondary">
-          {unavailable ? null : isVisits ? (
-            !row.visits.connected ? null
+          {waiting || unavailable ? null : isVisits ? (
+            row.visits.sessions === null ? null
               : row.visits.isStale && row.visits.staleDay ? (
                 row.visits.isPaused ? (
                   <span title={syncTitle ? `Updates are switched off. ${syncTitle}` : 'Updates are switched off.'}>
@@ -1312,15 +1313,17 @@ function OverviewProjectCard({
           )}
         </span>
 
-        {pendingSummary ? (
+        {waiting ? (
           <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
         ) : unavailable ? (
           <span className="col-span-2 text-copy-15 text-caution">Could not load</span>
         ) : isVisits ? (
           row.visits.isPending ? (
             <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-          ) : !row.visits.connected || row.visits.sessions === null ? (
-            <span className="col-span-2 py-2 text-copy-15 text-secondary">Visits are not connected</span>
+          ) : row.visits.failed ? (
+            <span className="col-span-2 py-2 text-copy-15 text-caution">Visits could not load</span>
+          ) : row.visits.sessions === null ? (
+            <span className="col-span-2 py-2 text-copy-15 text-secondary">{row.visits.connected ? 'Visits are not synced yet' : 'Visits are not connected'}</span>
           ) : (
             <div className="col-span-2 flex flex-wrap items-end gap-x-3">
               <span
@@ -1360,7 +1363,7 @@ function OverviewProjectCard({
               {showOtherDrop && row.otherRealDrop ? (
                 <DeltaBadge
                   direction="down"
-                  text={`${formatPointsLabel(row.otherRealDrop.magnitude)} ${CLASS_WORD[row.otherRealDrop.queryClass]}${row.otherRealDrop.signal === 'cited' ? ' cited' : ''}`}
+                  text={`${formatPointsLabel(row.otherRealDrop.deltaFraction)} ${CLASS_WORD[row.otherRealDrop.queryClass]}${row.otherRealDrop.signal === 'cited' ? ' cited' : ''}`}
                   real
                   title={row.otherRealDrop.title}
                 />
@@ -1374,7 +1377,7 @@ function OverviewProjectCard({
                 ) : (
                   <DeltaBadge
                     direction={delta.direction}
-                    text={formatPointsLabel(delta.magnitude)}
+                    text={formatPointsLabel(delta.deltaFraction)}
                     real={delta.real}
                     title={delta.title}
                   />
@@ -1389,7 +1392,7 @@ function OverviewProjectCard({
         <OverviewSparkline
           points={sparkPoints}
           height={sparkHeight}
-          isPending={!unavailable && (isVisits ? row.visits.isPending : row.reportPending)}
+          isPending={waiting || (!unavailable && (isVisits ? row.visits.isPending : row.reportPending))}
           isError={!isVisits && row.reportError}
           retryLabel={`Retry trend for ${row.displayName}`}
           onRetry={row.retryReport}
@@ -1467,11 +1470,11 @@ function OverviewTableRow({
       </td>
 
       <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
-        {unavailable ? (
-          <span className="text-copy-14 text-caution">Could not load</span>
-        ) : !row.isMeasured ? null : pendingSummary ? (
+        {pendingSummary ? (
           <div className="h-4 w-12 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-        ) : (
+        ) : unavailable ? (
+          <span className="text-copy-14 text-caution">Could not load</span>
+        ) : !row.isMeasured ? null : (
           <div className="flex flex-col gap-0.5 tabular-nums" title={buildRateTitle(row.selectedMention, 'mentioned')}>
             <span className="text-copy-15 font-medium text-primary">
               {row.selectedMention.rate === null ? (
@@ -1484,7 +1487,7 @@ function OverviewTableRow({
             {row.selectedMentionDelta && row.selectedMentionDelta.direction !== 'none' && (
               <DeltaBadge
                 direction={row.selectedMentionDelta.direction}
-                text={formatPointsLabel(row.selectedMentionDelta.magnitude)}
+                text={formatPointsLabel(row.selectedMentionDelta.deltaFraction)}
                 real={row.selectedMentionDelta.real}
                 title={row.selectedMentionDelta.title}
               />
@@ -1494,11 +1497,11 @@ function OverviewTableRow({
       </td>
 
       <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
-        {unavailable ? (
-          <span className="text-copy-14 text-caution">Could not load</span>
-        ) : !row.isMeasured ? null : pendingSummary ? (
+        {pendingSummary ? (
           <div className="h-4 w-12 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-        ) : (
+        ) : unavailable ? (
+          <span className="text-copy-14 text-caution">Could not load</span>
+        ) : !row.isMeasured ? null : (
           <div className="flex flex-col gap-0.5 tabular-nums" title={buildRateTitle(row.selectedCitation, 'cited')}>
             <span className="text-copy-15 font-medium text-primary">
               {row.selectedCitation.rate === null ? (
@@ -1511,7 +1514,7 @@ function OverviewTableRow({
             {row.selectedCitationDelta && row.selectedCitationDelta.direction !== 'none' && (
               <DeltaBadge
                 direction={row.selectedCitationDelta.direction}
-                text={formatPointsLabel(row.selectedCitationDelta.magnitude)}
+                text={formatPointsLabel(row.selectedCitationDelta.deltaFraction)}
                 real={row.selectedCitationDelta.real}
                 title={row.selectedCitationDelta.title}
               />
@@ -1523,8 +1526,10 @@ function OverviewTableRow({
       <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
         {row.visits.isPending ? (
           <div className="h-4 w-16 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-        ) : !row.visits.connected || row.visits.sessions === null ? (
-          <span className="text-copy-14 text-secondary">Not connected</span>
+        ) : row.visits.failed ? (
+          <span className="text-copy-14 text-caution">Could not load</span>
+        ) : row.visits.sessions === null ? (
+          <span className="text-copy-14 text-secondary">{row.visits.connected ? 'Not synced yet' : 'Not connected'}</span>
         ) : (
           <div className="flex flex-col gap-0.5 tabular-nums">
             <span className="text-copy-15 font-medium text-primary" title={`${row.visits.sessions.toLocaleString('en-US')} visits`}>
@@ -1557,9 +1562,11 @@ function OverviewTableRow({
       </td>
 
       <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
-        {!row.isMeasured ? (
-          <span className="text-copy-14 text-secondary">Not checked yet</span>
-        ) : !row.latestCheckAt ? (
+        {pendingSummary ? (
+          <div className="h-4 w-20 animate-pulse rounded bg-(--picked)" aria-busy="true" />
+        ) : unavailable ? (
+          <span className="text-copy-14 text-caution">Could not load</span>
+        ) : !row.isMeasured || !row.latestCheckAt ? (
           <span className="text-copy-14 text-secondary">Not checked yet</span>
         ) : (
           <div className="flex flex-col gap-0.5">
@@ -1573,7 +1580,7 @@ function OverviewTableRow({
             {useOtherDropClass && row.otherRealDrop ? (
               <DeltaBadge
                 direction="down"
-                text={`${CLASS_TITLE_WORD[row.otherRealDrop.queryClass]} ${formatPointsLabel(row.otherRealDrop.magnitude)}${row.otherRealDrop.signal === 'cited' ? ' cited' : ''}`}
+                text={`${CLASS_TITLE_WORD[row.otherRealDrop.queryClass]} ${formatPointsLabel(row.otherRealDrop.deltaFraction)}${row.otherRealDrop.signal === 'cited' ? ' cited' : ''}`}
                 real
                 title={row.otherRealDrop.title}
               />
