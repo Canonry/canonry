@@ -157,6 +157,12 @@ export const httpRules = [
     '(outcome === 60) === (window === "60d")',
     'outcome === 30 || outcome === 60 || outcome === 90',
   ], { id: 'gaMeasurementWindowDays', strings: ['GaMeasurementAnalysisWindow'], output: 'number' }),
+  route('answerability.ts', 'staleByAge(runs, enabled, ageDays, limitDays)', [
+    // Only a schedule that runs stops the age from counting: one that is on but cannot run is reported, never trusted.
+    '(outcome === "current") === (runs || limitDays === null || ageDays <= limitDays)',
+    '(outcome === "cannot-run") === (!runs && enabled && limitDays !== null && ageDays > limitDays)',
+    '(outcome === "unscheduled") === (!runs && !enabled && limitDays !== null && ageDays > limitDays)',
+  ]),
   route('doctor/checks/schedules.ts', 'stopOffer(rows, unknownZones)', [
     // A row in an unknown timezone cannot be paused, so a pause is offered only while some other row can be.
     '(outcome === "pause") === (unknownZones === 0)',
