@@ -126,6 +126,9 @@ export const dashboardRules = [
   rule('components/shared/NextSteps.tsx', 'inlineLocalAgentAllowed(inlineAgent, showLocalAgentSetup, isLoopback, embed, demo)', [
     'outcome === (inlineAgent && showLocalAgentSetup && isLoopback && !embed && !demo)',
   ]),
+  rule('components/shared/NextSteps.tsx', 'showSeoVendorInSetup(showLocalAgentSetup, managedDashboard, embed, demo)', [
+    'outcome === (showLocalAgentSetup && !managedDashboard && !embed && !demo)',
+  ]),
   rule('components/project/ScheduleSection.tsx', 'isManagedScheduleReadOnly(managed, isSiteAudit, isAdmin)', [
     'outcome === (managed && !(isSiteAudit && isAdmin))',
   ]),

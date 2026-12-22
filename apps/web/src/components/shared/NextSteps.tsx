@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Bell, CalendarClock, Check, Copy, LineChart, MapPin, Radar, Search, Terminal } from 'lucide-react'
+import { Bell, CalendarClock, Check, Copy, Database, LineChart, MapPin, Radar, Search, Terminal } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import {
   ONBOARDING_FLOW_VERSION,
@@ -9,7 +9,7 @@ import {
   type OnboardingSurface,
 } from '@canonry/canonry-contracts'
 
-import { isEmbed, isLoopbackHostname, isPublicDemo, shouldShowDashboardLocalAgentSetup } from '../../api.js'
+import { isEmbed, isLoopbackHostname, isManagedDashboard, isPublicDemo, shouldShowDashboardLocalAgentSetup } from '../../api.js'
 import { useOnboardingTelemetry } from '../../hooks/use-onboarding-telemetry.js'
 import { LOCAL_MCP_COMMAND, LOCAL_PLUGIN_COMMANDS } from '../../lib/agent-setup-request.js'
 import { asyncHandler } from '../../lib/async-handler.js'
@@ -58,6 +58,8 @@ export interface NextStepsOptions {
   canSchedule?: boolean
   /** Whether local CLI and plugin setup copy is allowed on this deployment. */
   showLocalAgentSetup?: boolean
+  /** Whether self-hosted vendor names (DataForSEO) may appear in SEO data copy. */
+  showSeoVendor?: boolean
   /** Whether the inline local agent panel is shown on the Your agent row. */
   inlineLocalAgent?: boolean
 }
@@ -91,6 +93,19 @@ export function inlineLocalAgentAllowed(
   demo: boolean,
 ): boolean {
   return inlineAgent && showLocalAgentSetup && isLoopback && !embed && !demo
+}
+
+/**
+ * Self-hosted deployments can name DataForSEO in setup guidance; hosted,
+ * managed, embedded, and demo dashboards keep SEO data copy vendor-neutral.
+ */
+export function showSeoVendorInSetup(
+  showLocalAgentSetup: boolean,
+  managedDashboard: boolean,
+  embed: boolean,
+  demo: boolean,
+): boolean {
+  return showLocalAgentSetup && !managedDashboard && !embed && !demo
 }
 
 /**
@@ -139,6 +154,7 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
     canWrite = true,
     canSchedule = true,
     showLocalAgentSetup = true,
+    showSeoVendor = showLocalAgentSetup,
     inlineLocalAgent = false,
   } = options
   const agentDetail = !showLocalAgentSetup
@@ -146,6 +162,9 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
     : inlineLocalAgent
       ? 'Use local agent workflows on this project, or add Claude Code, Codex, and MCP plugins.'
       : 'Read this project from Claude Code, Codex, or any MCP client.'
+  const seoDetail = showSeoVendor
+    ? 'Add third-party SEO data like DataForSEO for search demand and market rankings.'
+    : 'Add third-party SEO data for search demand, ranked searches, and market rankings.'
   const allSteps: NextStep[] = [
     {
       id: 'agent',
@@ -164,6 +183,15 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
       action: canWrite ? 'Connect' : 'Open',
       to: '/projects/$projectName/traffic',
       nextAction: 'connect_server_traffic',
+    },
+    {
+      id: 'seo-data',
+      icon: Database,
+      label: 'SEO data',
+      detail: seoDetail,
+      action: canWrite ? 'Set up' : 'Open',
+      to: '/projects/$projectName/seo-data',
+      nextAction: 'connect_seo_data',
     },
     {
       id: 'search-console',
@@ -243,16 +271,19 @@ export function NextSteps({
   aiHasResult?: boolean
 }) {
   const showLocalAgentSetup = shouldShowDashboardLocalAgentSetup()
+  const managedDashboard = isManagedDashboard()
   const embed = isEmbed()
   const demo = isPublicDemo()
   const isLoopback = typeof window !== 'undefined' && isLoopbackHostname(window.location.hostname)
   const effectiveCanWrite = canWrite && !embed && !demo
   const showInlineAgent = inlineLocalAgentAllowed(inlineAgent, showLocalAgentSetup, isLoopback, embed, demo)
+  const showSeoVendor = showSeoVendorInSetup(showLocalAgentSetup, managedDashboard, embed, demo)
   const steps = buildNextSteps({
     scheduleKind,
     canWrite: effectiveCanWrite,
     canSchedule,
     showLocalAgentSetup,
+    showSeoVendor,
     inlineLocalAgent: showInlineAgent,
   })
   const { onboardingSessionId, emit } = useOnboardingTelemetry(onboardingSurface ?? 'platform')

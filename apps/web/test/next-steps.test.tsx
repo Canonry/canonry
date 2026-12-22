@@ -77,6 +77,7 @@ async function renderNextSteps(
     routeTree: rootRoute.addChildren([
       createRoute({ getParentRoute: () => rootRoute, path: '/', component: () => null }),
       createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/traffic', component: () => null }),
+      createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/seo-data', component: () => null }),
       createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/search-console', component: () => null }),
       createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/activity', component: () => null }),
       createRoute({ getParentRoute: () => rootRoute, path: 'projects/$projectName/settings', component: () => null }),
@@ -108,6 +109,7 @@ test('each named action links to the encoded project or the shared agent setup p
   expect(links.map(link => link.getAttribute('href'))).toEqual([
     '/agent-setup',
     '/projects/my%20project%2Fv2/traffic',
+    '/projects/my%20project%2Fv2/seo-data',
     '/projects/my%20project%2Fv2/search-console',
     '/projects/my%20project%2Fv2/activity',
     '/projects/my%20project%2Fv2/settings#scheduled-runs',
@@ -116,18 +118,21 @@ test('each named action links to the encoded project or the shared agent setup p
   ])
   expect(links.every(link => !link.hasAttribute('target'))).toBe(true)
   const rows = [...container.querySelectorAll('li')]
-  expect(rows).toHaveLength(7)
+  expect(rows).toHaveLength(8)
   expect(rows[0]?.textContent).toContain('Your agent')
   expect(rows[1]?.textContent).toContain('Server traffic')
   expect(rows[1]?.textContent).toContain('See AI crawlers and fetches from Cloudflare, Vercel, Cloud Run, WordPress, or logs.')
-  expect(rows[4]?.textContent).toContain('Scheduled checks')
-  expect(rows[4]?.textContent).toContain('Re-run Agent Readiness and AI Visibility on a schedule instead of by hand.')
+  expect(rows[2]?.textContent).toContain('SEO data')
+  expect(rows[2]?.textContent).toContain('Add third-party SEO data like DataForSEO for search demand and market rankings.')
+  expect(rows[5]?.textContent).toContain('Scheduled checks')
+  expect(rows[5]?.textContent).toContain('Re-run Agent Readiness and AI Visibility on a schedule instead of by hand.')
 
   // Each action link carries its row name in sr-only text, so "Set up" and "Connect"
   // stay unambiguous when read out of context.
   expect(linkNames(container)).toEqual([
     'Set up Your agent',
     'Connect Server traffic',
+    'Set up SEO data',
     'Connect Search Console',
     'Connect Google Analytics',
     'Set up Scheduled checks',
@@ -147,22 +152,28 @@ test('each named action links to the encoded project or the shared agent setup p
   expect(linkNames(viewer.container)).toEqual([
     'Set up Your agent',
     'Open Server traffic',
+    'Open SEO data',
     'Open Search Console',
     'Open Google Analytics',
     'Open Local presence',
   ])
 
-  // Managed read-only scheduling hides Scheduled checks independently of Notifications.
+  // Managed read-only scheduling hides Scheduled checks independently of Notifications,
+  // and managed dashboards keep SEO data copy vendor-neutral (no DataForSEO).
   cleanup()
+  window.__CANONRY_CONFIG__ = { dashboard: { managedInstance: true } }
   const managedWriter = await renderNextSteps('my project/v2', { canWrite: true, canSchedule: false })
   expect(linkNames(managedWriter.container)).toEqual([
     'Set up Your agent',
     'Connect Server traffic',
+    'Set up SEO data',
     'Connect Search Console',
     'Connect Google Analytics',
     'Set up Notifications',
     'Open Local presence',
   ])
+  expect(screen.getByText('Add third-party SEO data for search demand, ranked searches, and market rankings.')).toBeTruthy()
+  expect(screen.queryByText(/DataForSEO/i)).toBeNull()
 })
 
 test('rendering reports the finish step once per session on the platform surface', async () => {
@@ -189,6 +200,7 @@ test('each action reports the finish step once with its next action', async () =
   const expectedActions: Array<[name: RegExp, nextAction: string]> = [
     [/Your agent/, 'copy_agent_command'],
     [/Server traffic/, 'connect_server_traffic'],
+    [/SEO data/, 'connect_seo_data'],
     [/Search Console/, 'connect_search_console'],
     [/Google Analytics/, 'connect_analytics'],
     [/Scheduled checks/, 'set_schedule'],
@@ -304,11 +316,11 @@ test('inline local agent panel leads with workflows, switches to plugins and MCP
 })
 
 test.each([
-  { mode: 'local-disabled', config: { dashboard: { showLocalAgentSetup: false } }, remote: false, expectedDetail: 'Connect ChatGPT or Claude Desktop to this instance.' },
-  { mode: 'remote-host', config: undefined, remote: true, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.' },
-  { mode: 'embed', config: { embed: { enabled: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.' },
-  { mode: 'demo', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.' },
-] as const)('keeps inline local agent commands hidden in $mode mode', async ({ config, remote, expectedDetail }) => {
+  { mode: 'local-disabled', config: { dashboard: { showLocalAgentSetup: false } }, remote: false, expectedDetail: 'Connect ChatGPT or Claude Desktop to this instance.', expectsVendorHidden: true },
+  { mode: 'remote-host', config: undefined, remote: true, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: false },
+  { mode: 'embed', config: { embed: { enabled: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: true },
+  { mode: 'demo', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: true },
+] as const)('keeps inline local agent commands hidden in $mode mode', async ({ config, remote, expectedDetail, expectsVendorHidden }) => {
   if (config) window.__CANONRY_CONFIG__ = config
   dashboardHost.remote = remote
   await renderNextSteps('acme', { inlineAgent: true })
@@ -317,4 +329,6 @@ test.each([
   expect(screen.queryByText(/cnry agent-readiness|claude plugin|codex plugin|canonry-mcp/)).toBeNull()
   expect(screen.getByText(expectedDetail)).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Set up Your agent' }).getAttribute('href')).toBe('/agent-setup')
+  if (expectsVendorHidden) expect(screen.queryByText(/DataForSEO/i)).toBeNull()
+  else expect(screen.getByText(/DataForSEO/)).toBeTruthy()
 })

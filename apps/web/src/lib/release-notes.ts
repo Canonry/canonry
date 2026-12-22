@@ -44,8 +44,8 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         bullets: [
           whatsNewOnly ? 'Set up your agent' : 'Start with local agent workflows, plugins, or MCP',
           canWrite
-            ? 'Connect Server traffic, Search Console, or Google Analytics'
-            : 'Open Server traffic, Search Console, or Google Analytics',
+            ? 'Connect Server traffic, SEO data, Search Console, or Google Analytics'
+            : 'Open Server traffic, SEO data, Search Console, or Google Analytics',
           ...(canWrite ? ['Schedule recurring checks'] : []),
         ],
       },

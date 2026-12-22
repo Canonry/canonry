@@ -51,7 +51,7 @@ it('keeps commands off hosted dashboards and restricts write-only notes to autho
   ])
   expect(hosted.find(note => note.version === '7.202.0')?.highlights[0]?.bullets).toEqual([
     'Set up your agent',
-    'Connect Server traffic, Search Console, or Google Analytics',
+    'Connect Server traffic, SEO data, Search Console, or Google Analytics',
     'Schedule recurring checks',
   ])
   expect(hostedViewer.find(note => note.version === '7.202.0')?.highlights.map(h => h.title)).toEqual([
@@ -59,7 +59,7 @@ it('keeps commands off hosted dashboards and restricts write-only notes to autho
   ])
   expect(hostedViewer.find(note => note.version === '7.202.0')?.highlights[0]?.bullets).toEqual([
     'Set up your agent',
-    'Open Server traffic, Search Console, or Google Analytics',
+    'Open Server traffic, SEO data, Search Console, or Google Analytics',
   ])
   // A read-only account can compare snapshots but must not get the publishing instruction.
   const webflow = (notes: typeof hosted) => notes.find(note => note.version === '7.140.0')?.highlights[0]?.bullets

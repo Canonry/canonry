@@ -81,6 +81,7 @@ export type OnboardingStep = z.infer<typeof onboardingStepSchema>
 export const onboardingNextActionSchema = z.enum([
   'copy_agent_command',
   'connect_server_traffic',
+  'connect_seo_data',
   'connect_search_console',
   'connect_analytics',
   'connect_business_profile',

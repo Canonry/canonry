@@ -380,6 +380,7 @@ test.each([
   expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
   expect(screen.getByText(expectedVisibilityPrompt)).toBeTruthy()
   expect(screen.getByRole('link', { name: /Server traffic/ }).getAttribute('href')).toBe('/projects/$projectName/traffic')
+  expect(screen.getByRole('link', { name: /SEO data/ }).getAttribute('href')).toBe('/projects/$projectName/seo-data')
   expect(screen.getByRole('link', { name: /Scheduled checks/ }).getAttribute('href')).toBe(expectedScheduleHref)
 })
 
