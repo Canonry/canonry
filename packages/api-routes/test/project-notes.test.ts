@@ -27,10 +27,14 @@ function makeContext(opts: { embedProjectTabs?: string[] } = {}) {
   const adminToken = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const readOnlyToken = `cnry_${crypto.randomBytes(16).toString('hex')}`
   const narrowToken = `cnry_${crypto.randomBytes(16).toString('hex')}`
+  const embedToken = `cnry_${crypto.randomBytes(16).toString('hex')}`
+  const editorToken = `cnry_${crypto.randomBytes(16).toString('hex')}`
   db.insert(apiKeys).values([
     { id: 'key-admin', name: 'admin', keyHash: hashApiKey(adminToken), keyPrefix: adminToken.slice(0, 10), scopes: ['*'], createdAt: NOW },
     { id: 'key-ro', name: 'ro', keyHash: hashApiKey(readOnlyToken), keyPrefix: readOnlyToken.slice(0, 10), scopes: ['read'], createdAt: NOW },
     { id: 'key-narrow', name: 'narrow', keyHash: hashApiKey(narrowToken), keyPrefix: narrowToken.slice(0, 10), scopes: ['runs.write'], createdAt: NOW },
+    { id: 'key-embed', name: 'embed', keyHash: hashApiKey(embedToken), keyPrefix: embedToken.slice(0, 10), scopes: ['read', 'embed'], projectId: projectAId, createdAt: NOW },
+    { id: 'key-editor', name: 'editor', keyHash: hashApiKey(editorToken), keyPrefix: editorToken.slice(0, 10), scopes: ['projects.write'], createdAt: NOW },
   ]).run()
 
   const viewerId = 'user-viewer'
@@ -45,7 +49,7 @@ function makeContext(opts: { embedProjectTabs?: string[] } = {}) {
   }).run()
   const viewerSession = createUserSession(db, viewerId)
 
-  return { db, app, projectAId, projectBId, adminToken, readOnlyToken, narrowToken, viewerSession }
+  return { db, app, projectAId, projectBId, adminToken, readOnlyToken, narrowToken, embedToken, editorToken, viewerSession }
 }
 
 describe('project notes routes', () => {
@@ -230,7 +234,7 @@ describe('project notes routes', () => {
     expect(adminDelete.statusCode).toBe(204)
   })
 
-  it('keeps internal notes visible to headerless admins when embedProjectTabs is configured', async () => {
+  it('hides internal notes from every caller who cannot write them on an embed install, with or without the tab header', async () => {
     const ctx = makeContext({ embedProjectTabs: ['overview'] })
     closers.push(() => ctx.app.close())
     await ctx.app.ready()
@@ -268,6 +272,20 @@ describe('project notes routes', () => {
     const embedFalse = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/notes?clientVisible=false', headers: embedHeaders })
     expect(embedFalse.statusCode).toBe(200)
     expect((JSON.parse(embedFalse.body) as { notes: Array<{ id: string }> }).notes.map(n => n.id)).toEqual([publicId])
+
+    // The proxy sends no tab header for a dashboard on its default sections, so a
+    // caller who cannot write notes reads as the client. One who can write them does not.
+    for (const [headers, visible] of [
+      [{ authorization: `Bearer ${ctx.embedToken}` }, [publicId]],
+      [{ authorization: `Bearer ${ctx.readOnlyToken}` }, [publicId]],
+      [{ authorization: `Bearer ${ctx.narrowToken}` }, [publicId]],
+      [{ cookie: `${USER_SESSION_COOKIE_NAME}=${ctx.viewerSession}` }, [publicId]],
+      [{ authorization: `Bearer ${ctx.editorToken}` }, [publicId, internalId]],
+    ] as const) {
+      const list = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/notes', headers })
+      expect(list.statusCode).toBe(200)
+      expect((JSON.parse(list.body) as { notes: Array<{ id: string }> }).notes.map(n => n.id)).toEqual(visible)
+    }
 
     // Embed proxy cannot access history/summary
     const embedSummary = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/history/summary?days=365', headers: embedHeaders })

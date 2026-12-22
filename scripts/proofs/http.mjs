@@ -29,6 +29,10 @@ export const httpRules = [
   route('auth.ts', 'isOverviewRead(rest)', [
     'outcome === (rest !== null && rest in ["overview", "overview-summary", "visibility-report", "queries", "timeline", "competitors", "competitor-suggestions", "analytics/competitors", "analytics/metrics", "insights", "citations/visibility", "google/gsc/coverage", "bing/coverage", "notes"])',
   ]),
+  route('auth.ts', 'readsAsClient(fromEmbedSurface, scopes)', [
+    // Internal notes are only for callers who can write them, and never for the iframe itself.
+    '!outcome === (!fromEmbedSurface && ("*" in scopes || "projects.write" in scopes))',
+  ]),
   route('auth.ts', 'instanceAccess(role, projectBound, scopes)', [
     '(outcome === "viewer") === (role !== undefined && role !== "admin")',
     '(outcome === "admin") === ((role === undefined || role === "admin") && !projectBound && "*" in scopes)',
