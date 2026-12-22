@@ -509,9 +509,9 @@ test('leads with the score view, truthful numbers row, and an explicit disabled 
   expect(within(strip).getByText('out of 100, first scan')).not.toBeNull()
   expect(within(strip).getByText('37')).not.toBeNull()
   expect(within(strip).getByText('of 42 found')).not.toBeNull()
-  // Nobody looked, so this never reads as none.
+  // Nobody looked, so this never reads as none, or as none of 0 checked.
   expect(within(strip).getByText('Not checked')).not.toBeNull()
-  expect(within(strip).queryByText('None')).toBeNull()
+  expect(within(strip).queryByText(/^None$|checked$/, { exact: false })).toBe(within(strip).getByText('Not checked'))
   expect(screen.getByText('Score view for run_1')).not.toBeNull()
 
   const pagesScannedTab = within(strip).getByRole('tab', { name: /of 42 found/ })

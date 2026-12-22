@@ -878,13 +878,19 @@ test('Tracked queries leads with server outcome counts, header caveat, and filte
   expect(screen.getByRole('tab', { name: /^Not found\s*4$/ })).toBeTruthy()
   expect(screen.getByRole('tab', { name: /^Competitor ahead\s*5$/ })).toBeTruthy()
 
-  // Only the first 10 results were read, so nobody knows whether it is any lower.
-  cleanup()
-  stubMarkets(() => summary({ depth: 10, totals: counts({ queries: 18, notRanked: 18 }) }))
-  await mount('markets')
-  const shallow = (await screen.findByRole('heading', { name: 'Tracked query outcomes' })).closest('section')!
-  expect(within(shallow).getByText('in the first 10')).toBeTruthy()
-  expect(within(shallow).getAllByRole('term').map(term => term.textContent)).toEqual(['On the first page', 'Not found', 'Competitor ahead'])
+  // When only the first 10 results were read, nobody knows whether it is any lower. A deeper check looked, and says 0.
+  for (const [depth, ranks11To20, labels] of [
+    [10, 0, ['On the first page', 'Not found', 'Competitor ahead']],
+    [10, 1, ['On the first page', 'Lower', 'Not found', 'Competitor ahead']],
+    [30, 0, ['On the first page', 'Lower', 'Not found', 'Competitor ahead']],
+  ] as const) {
+    cleanup()
+    stubMarkets(() => summary({ depth, totals: counts({ queries: 18, ranks11To20, notRanked: 18 - ranks11To20 }) }))
+    await mount('markets')
+    const other = (await screen.findByRole('heading', { name: 'Tracked query outcomes' })).closest('section')!
+    expect(within(other).getByText(`in the first ${depth}`)).toBeTruthy()
+    expect(within(other).getAllByRole('term').map(term => term.textContent)).toEqual(labels)
+  }
 })
 
 test('Tracked queries tabs and search box issue exact API reads', async () => {
