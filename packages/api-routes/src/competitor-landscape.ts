@@ -27,6 +27,7 @@ import {
   hostOf,
   isCitationStateMeasured,
   LATEST_RUN_ID,
+  notFound,
   parseRunIdFilter,
   parseInclusiveEndMs,
   parseStoredMeasurementPlanAnyVersion,
@@ -70,6 +71,7 @@ import { marketPinsFromGroups, storedPlanPinGroups } from './plan-competitors.js
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
 import { frozenSimpleDefinitions } from './simple-measurement-definitions.js'
 import { simpleSweeps } from './visibility-report.js'
+import { locationMatches } from './visibility-report-reader.js'
 
 type RawQuery = {
   window?: string
@@ -148,11 +150,20 @@ export function selectLandscapePopulation(
   const latestRunIds = filters.runId === LATEST_RUN_ID
     ? latestSweepRuns(app.db, project.id).map(run => run.id)
     : null
+  const namedRunIds = filters.runId === undefined || latestRunIds ? [] : parseRunIdFilter(filters.runId)
+  if (namedRunIds.length) {
+    // A check with one of its runs missing would read as a smaller check. Name the run instead, as the source list does.
+    const stored = new Set(app.db.select({ id: runs.id }).from(runs).where(and(
+      eq(runs.projectId, project.id), eq(runs.kind, RunKinds['answer-visibility']), inArray(runs.id, namedRunIds),
+    )).all().map(run => run.id))
+    const missing = namedRunIds.find(id => !stored.has(id))
+    if (missing !== undefined) throw notFound('Answer-visibility run', missing)
+  }
   const candidateRuns = app.db.select().from(runs).where(and(
     eq(runs.projectId, project.id),
     eq(runs.kind, RunKinds['answer-visibility']),
     selection?.runIds ? inArray(runs.id, [...selection.runIds]) : undefined,
-    latestRunIds ? inArray(runs.id, latestRunIds) : filters.runId ? inArray(runs.id, parseRunIdFilter(filters.runId)) : undefined,
+    latestRunIds ? inArray(runs.id, latestRunIds) : namedRunIds.length ? inArray(runs.id, namedRunIds) : undefined,
     lowerBound ? gte(runs.createdAt, lowerBound) : undefined,
     upperBound ? lte(runs.createdAt, upperBound) : undefined,
   )).all()
@@ -193,6 +204,7 @@ export function selectLandscapePopulation(
         ? sql<string | null>`case when ${querySnapshots.citedUrls} is null then ${querySnapshots.rawResponse} else null end`
         : sql<string | null>`null`,
       location: querySnapshots.location,
+      requestedContext: querySnapshots.requestedContext,
       measurementExecutionId: querySnapshots.measurementExecutionId,
       createdAt: querySnapshots.createdAt,
     }).from(querySnapshots).where(inArray(querySnapshots.runId, candidateRuns.map(run => run.id))).all()
@@ -1188,6 +1200,7 @@ export function snapshotMatchesFilters(input: {
     provider: string
     model: string | null
     location: string | null
+    requestedContext: { label: string } | null
     measurementExecutionId: string | null
   }
   filters: { provider?: string; model?: string; location?: string; queryClass?: CompetitorLandscapeQueryClass }
@@ -1198,7 +1211,9 @@ export function snapshotMatchesFilters(input: {
   const { snapshot, filters, advanced, queryTextById, queryClassifier } = input
   if (filters.provider && snapshot.provider !== filters.provider) return false
   if (filters.model !== undefined && requestedModel(snapshot.model) !== filters.model) return false
-  if (filters.location && snapshot.location !== filters.location) return false
+  // An engine that ignores the place it was asked for keeps no place of its own. Its answer still
+  // belongs to the place asked for, as in the visibility report.
+  if (filters.location && !locationMatches(snapshot.location ?? snapshot.requestedContext?.label ?? null, { kind: 'exact', value: filters.location })) return false
   if (advanced) {
     const frozen = advanced.runScopes.get((snapshot as { runId?: string }).runId ?? '')
     if (!frozen || !snapshot.measurementExecutionId || !frozen.executionNodeKeys.has(snapshot.measurementExecutionId)) return false

@@ -638,6 +638,10 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect((await read('&runId=run_older')).runIds).toEqual(['run_older'])
     // A check of several locations is one run each, so a read can name them all.
     expect(await read('&runId=run_older,%20run_normal,run_older')).toMatchObject({ runCount: 2, runIds: ['run_normal', 'run_older'], evidence: { answeredResults: 2 } })
+    // One of them gone would read as a smaller check, so the read names it instead.
+    const gone = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&runId=run_older,run_gone' })
+    expect(gone.statusCode, gone.body).toBe(404)
+    expect(gone.json().error).toMatchObject({ code: 'NOT_FOUND', message: expect.stringContaining('run_gone') })
     const nobody = await app.inject({ method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?window=all&runId=,' })
     expect(nobody.statusCode, nobody.body).toBe(400)
     expect(nobody.json().error).toMatchObject({ code: 'VALIDATION_ERROR' })
@@ -1831,9 +1835,13 @@ describe('share of voice comparison policy', () => {
     db.insert(querySnapshots).values(rows.map(run => ({
       ...marketSnapshot(`answer-${run.id}`, run.id, null, run.location === 'Portland' ? 'Northwind.' : 'Rival and Northwind.',
         'rival.example', run.createdAt, 'market-query', 'best homes'),
-      location: run.location,
+      // The engine ignored Seattle, so the answer kept only what it was asked for.
+      ...(run.location === 'Seattle' ? { location: null, requestedContext: { label: 'Seattle', city: 'Seattle', region: 'Washington', country: 'US' } } : { location: run.location }),
     }))).run()
     const body = competitorLandscapeResponseSchema.parse(await read())
+    expect(await read('&location=seattle')).toMatchObject({ runIds: ['daily-50-west'], evidence: { answeredResults: 1 } })
+    expect(await read('&location=Portland')).toMatchObject({ runCount: 52 })
+    expect(await read('&location=Boise')).toMatchObject({ runCount: 0, evidence: { answeredResults: 0 } })
     expect(body.runCount).toBe(53)
     expect(body.evidence.mentionCredits).toBe(54)
     expect(body.trend?.truncated).toBe(true)
