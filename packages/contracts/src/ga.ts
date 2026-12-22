@@ -719,10 +719,11 @@ export const ga4SyncResponseDtoSchema = z.object({
     error: z.string(),
   })).optional(),
   /**
-   * Days before the synced window that are still missing: no sync read them
-   * while the property was away, and reading them failed now, with this error.
-   * The window itself synced, and the next sync asks for these days again.
-   * Absent when none is missing.
+   * The range before the synced window that this sync did not finish. It reads
+   * the days missed while the property was away week by week, and GA4 failed on
+   * the week from `startDate` with this error. Some days up to `endDate` can be
+   * stored already. The window itself synced, and the next sync goes on from
+   * `startDate`. Absent when nothing failed there.
    */
   missedDays: z.object({ startDate: z.string(), endDate: z.string(), error: z.string() }).optional(),
 })
