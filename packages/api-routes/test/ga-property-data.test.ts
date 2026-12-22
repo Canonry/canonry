@@ -700,6 +700,31 @@ describe('GA4 data belongs to one property', () => {
   })
 
   it.each([
+    { name: 'a service account', connect: connectServiceAccount, key: { keyJson: serviceAccountKey() } },
+    { name: 'a Google sign-in', connect: (c: Context, _project: string, propertyId: string) => connectOAuth(c, propertyId), key: {} },
+  ])('finishes a move that failed when $name connects the same property again', async ({ connect, key }) => {
+    connect(ctx, PROJECT, OLD_PROPERTY)
+    await sync(ctx, PROJECT)
+    const before = syncedRowCounts(ctx, ctx.projectId)
+    const rows = gaRows(ctx, ctx.projectId)
+    ctx.db.$client.exec("CREATE TRIGGER full_disk BEFORE INSERT ON archived_connection_history BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, ...key })).toBe(500)
+    // The connection names the new property, and the rows are still the old one's: no sync stores beside them.
+    const refused = await ctx.app.inject({ method: 'POST', url: `/api/v1/projects/${PROJECT}/ga/sync`, payload: { days: 30 } })
+    expect(refused.statusCode).toBe(500)
+    expect(ctx.db.select({ status: runs.status, error: runs.error }).from(runs)
+      .where(eq(runs.id, refused.json<{ error: { details: { runId: string } } }>().error.details.runId)).get())
+      .toEqual({ status: RunStatuses.failed, error: expect.stringContaining('archived_connection_history') })
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+    ctx.db.$client.exec('DROP TRIGGER full_disk')
+
+    expect(await gaConnect(ctx, PROJECT, { propertyId: NEW_PROPERTY, ...key })).toBe(200)
+    expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, ...key })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
+  })
+
+  it.each([
     {
       name: 'a service-account connect to another property',
       connect: (c: Context) => connectServiceAccount(c, PROJECT, OLD_PROPERTY),

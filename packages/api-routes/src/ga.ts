@@ -889,8 +889,10 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       const now = new Date().toISOString()
       const existing = opts.ga4CredentialStore.getConnection(project.name)
       if (existing) attempt.update({ action: 'reauth' })
-      // A repeat of the stored connection changes nothing: no rewrite, no audit entry.
+      // A repeat of the stored connection changes nothing: no rewrite, no audit
+      // entry. Only rows that did not follow it, because that failed, move now.
       if (existing?.clientEmail === clientEmail && existing.privateKey === privateKey && existing.propertyId === propertyId) {
+        app.db.transaction(tx => { moveGaHistory(tx, opts, readGa4Properties(opts, [project])) })
         return { connected: true, propertyId, authMethod: 'service-account', clientEmail }
       }
       // GA rows belong to the property they were read from, so a connect that
@@ -956,16 +958,17 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
       throw check.error
     }
     gaLog('info', 'connect.verified.oauth', { projectId: project.id, propertyId })
+    // Same rule as the service-account path, for every project on this domain:
+    // they all resolve through this record, and a service-account connection
+    // still wins over it, so a project's rows move only when its property changed.
+    const before = readGa4Properties(opts, projectsSharingGoogleConnection(app.db, project.canonicalDomain))
     // Selecting the property already selected changes nothing: no rewrite, no audit entry.
     if (oauthConn.propertyId === propertyId) {
+      app.db.transaction(tx => { moveGaHistory(tx, opts, before) })
       return { connected: true, propertyId, authMethod: 'oauth' }
     }
 
-    // Store the property ID on the OAuth connection record. Same rule as the
-    // service-account path, for every project on this domain: they all
-    // resolve through this record, and a service-account connection still
-    // wins over it, so a project's rows move only when its property changed.
-    const before = readGa4Properties(opts, projectsSharingGoogleConnection(app.db, project.canonicalDomain))
+    // Store the property ID on the OAuth connection record.
     googleStore.updateConnection(project.canonicalDomain, 'ga4', {
       propertyId,
       updatedAt: new Date().toISOString(),
@@ -1143,18 +1146,6 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
     const syncSocial = !only || only === 'social'
     const syncSearchLanding = !only || only === 'search-landing'
 
-    // A connection changed outside these routes, or by a request that then
-    // failed, moved nothing. Another property's rows go before this one's
-    // arrive, and what was kept for this one comes back.
-    if (resolveCurrentGa4PropertyId(opts, project.name, project.canonicalDomain)) {
-      app.db.transaction(tx => { moveGaHistory(tx, opts, [{ project, propertyId: null }]) })
-    }
-
-    const measurementState = app.db.select().from(gaMeasurementSyncStates)
-      .where(eq(gaMeasurementSyncStates.projectId, project.id)).get()
-    // `days` is already bounded, so an incremental refresh reuses it directly;
-    // a first-ever measurement sync backfills the full supported window.
-    const acquisitionDays = measurementState?.acquisitionSyncedAt != null ? days : GA4_MAX_SYNC_DAYS
     // Set once the property's key events are read, after the token resolves.
     let leadDays: number = GA4_MAX_SYNC_DAYS
     let leadEventNames: string[] = []
@@ -1188,6 +1179,17 @@ export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
         }
       }
       assertCurrent()
+
+      // A connection changed outside these routes, or by a request that then
+      // failed, moved nothing. Another property's rows go before this one's
+      // arrive, and what was kept for this one comes back.
+      app.db.transaction(tx => { moveGaHistory(tx, opts, [{ project, propertyId: null }]) })
+
+      const measurementState = app.db.select().from(gaMeasurementSyncStates)
+        .where(eq(gaMeasurementSyncStates.projectId, project.id)).get()
+      // `days` is already bounded, so an incremental refresh reuses it directly;
+      // a first-ever measurement sync backfills the full supported window.
+      const acquisitionDays = measurementState?.acquisitionSyncedAt != null ? days : GA4_MAX_SYNC_DAYS
 
       // Count the configured lead events plus the property's own key events.
       // A failed read keeps the last good list and never fails the sync.
