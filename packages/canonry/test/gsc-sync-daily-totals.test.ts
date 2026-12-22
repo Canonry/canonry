@@ -230,6 +230,21 @@ describe('executeGscSync — days since the last sync', () => {
         vi.setSystemTime(now)
       }
     }
+    // A first sync that stops before its third report records no day to go on from.
+    for (const answered of [1, 2]) {
+      db = createTestDatabase()
+      seedProject(db)
+      const now = Date.now()
+      vi.setSystemTime(now - 45 * 86_400_000)
+      googleAnswers(500, report => (report.dimensions?.length ?? 0) >= answered)
+      await expect(sync('run_first')).rejects.toThrow('refused')
+      vi.setSystemTime(now)
+      googleAnswers(500)
+      await sync('run_next')
+      for (const stored of storedDays()) expect(stored, `first sync stopped after ${answered} reports`).toEqual(calendarDateRange(dayBefore(82), today))
+      vi.setSystemTime(now)
+      if (answered === 1) db.$client.close()
+    }
   })
 
   test('keeps daily syncs going when a first long sync meets an old month it cannot read', async () => {
