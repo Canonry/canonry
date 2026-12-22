@@ -3996,24 +3996,18 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/settings/bing',
     summary: 'Update Bing settings',
+    description: 'Save an API key, the OAuth client that people sign in through, or both. What the request leaves out stays.',
     tags: ['settings'],
     requestBody: {
       required: true,
       content: {
         'application/json': {
-          schema: {
-            type: 'object',
-            required: ['apiKey'],
-            properties: {
-              apiKey: stringSchema,
-            },
-          },
+          schema: { $ref: '#/components/schemas/BingSettingsUpdateRequest' },
         },
       },
     },
     responses: {
-      // TODO: Add `BingSettingsDto` Zod schema in contracts.
-      200: rawJsonResponse('Bing settings updated.', looseObjectSchema),
+      200: jsonResponse('Bing settings updated.', 'BingSettingsSummaryDto'),
       400: errorResponse('Invalid Bing settings.'),
       501: errorResponse('Bing settings updates are not supported.'),
     },
@@ -4452,6 +4446,27 @@ const routeCatalog: OpenApiOperation[] = [
       200: rawJsonResponse('OAuth callback handled.', { type: 'object', properties: { status: { type: 'string' } } }),
       400: errorResponse('Invalid callback request.'),
       500: errorResponse('OAuth configuration is incomplete.'),
+    },
+  },
+  {
+    method: 'get',
+    path: '/api/v1/bing/callback',
+    summary: 'Handle the Bing OAuth callback',
+    description: 'Bing sends the browser here after a sign-in. The page says what happened.',
+    tags: ['bing'],
+    auth: false,
+    parameters: [
+      { name: 'code', in: 'query', description: 'OAuth authorization code.', schema: stringSchema },
+      { name: 'state', in: 'query', description: 'Signed OAuth state payload.', schema: stringSchema },
+      { name: 'error', in: 'query', description: 'OAuth error code.', schema: stringSchema },
+    ],
+    responses: {
+      200: { description: 'The sign-in was saved, or the person cancelled it.', content: { 'text/html': { schema: stringSchema } } },
+      400: { description: 'The sign-in is invalid, expired, replaced or refused, its account does not have the selected site, or no Bing OAuth client is saved.', content: { 'text/html': { schema: stringSchema } } },
+      403: { description: 'The sign-in may not change this connection.', content: { 'text/html': { schema: stringSchema } } },
+      409: { description: 'A Bing sync or page inspection of the domain is in progress.', content: { 'text/html': { schema: stringSchema } } },
+      500: { description: 'Canonry could not save the sign-in.', content: { 'text/html': { schema: stringSchema } } },
+      502: { description: 'Bing could not be reached or was too busy.', content: { 'text/html': { schema: stringSchema } } },
     },
   },
   // Google Ads + Tag Manager are a separate, read-only product surface from
@@ -6334,6 +6349,21 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
   {
+    method: 'post',
+    path: '/api/v1/projects/{name}/bing/oauth/connect',
+    summary: 'Start a sign-in to Bing Webmaster Tools',
+    description: 'Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection.',
+    tags: ['bing'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Bing sign-in address returned.', 'BingOAuthStartResponse'),
+      400: errorResponse('Signing in to Bing is not set up, or another project owns this connection.'),
+      403: errorResponse('Authorizing a shared Bing connection requires an install administrator.'),
+      404: errorResponse('Project not found.'),
+      429: errorResponse('Too many pending OAuth starts.'),
+    },
+  },
+  {
     method: 'delete',
     path: '/api/v1/projects/{name}/bing/disconnect',
     summary: 'Disconnect Bing Webmaster Tools',
@@ -6640,7 +6670,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing accepted the sitemap.', 'BingSubmitSitemapResponseDto'),
       400: errorResponse('Invalid sitemap URL, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused the sitemap, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6749,7 +6779,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Pages for the query returned.', 'BingQueryPagesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6762,7 +6792,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Queries for the page returned.', 'BingPageQueriesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6775,7 +6805,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Query history returned.', 'BingQueryHistoryResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6788,7 +6818,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('URL traffic returned.', 'BingUrlTrafficResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6801,7 +6831,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Child URL details returned.', 'BingUrlChildrenResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6814,7 +6844,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Inbound links returned.', 'BingLinksResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6827,7 +6857,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Fetch as Bingbot results returned.', 'BingFetchedUrlsResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6840,7 +6870,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Keyword research returned.', 'BingKeywordResearchResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {

@@ -2,8 +2,10 @@ import { eq } from 'drizzle-orm'
 import { randomUUID } from 'node:crypto'
 import { credentialFailure } from '@canonry/canonry-api-routes'
 import { runs, type DatabaseClient } from '@canonry/canonry-db'
+import { BingApiError } from '@canonry/canonry-integration-bing'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import {
+  bingSignInOutcome,
   OutcomeReasonCodes,
   OutcomeStatuses,
   OutcomeSurfaces,
@@ -170,6 +172,12 @@ export function withOutcomeReason<E extends object>(err: E, reasonCode: OutcomeR
 export function runFailure(err: unknown, fallback?: OutcomeReasonCode): { reasonCode: OutcomeReasonCode; errorName?: string } {
   const known = typeof err === 'object' && err !== null ? knownReasons.get(err) : undefined
   return outcomeFailure(err, known ?? fallback)
+}
+
+/** A Bing run failure: a sign-in that cannot be used names its own reason, and a throttle can arrive as a 400. */
+export function bingRunFailure(err: unknown): { reasonCode: OutcomeReasonCode; errorName?: string } {
+  const throttled = err instanceof BingApiError && err.isThrottle
+  return runFailure(err, bingSignInOutcome(err) ?? (throttled ? OutcomeReasonCodes.RATE_LIMITED : undefined))
 }
 
 /** A Google run failure: a failed token refresh is a revoked grant, and a 404 from Search Console a property that is gone. */

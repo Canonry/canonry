@@ -4544,6 +4544,11 @@ export type BingLinksResponseDto = {
     }>;
 };
 
+export type BingOAuthStartResponse = {
+    authUrl: string;
+    redirectUri: string;
+};
+
 export type BingPageQueriesResponseDto = {
     page: string;
     rows: Array<{
@@ -4982,6 +4987,26 @@ export type BingSetSiteResponseDto = {
     siteUrl: string;
 };
 
+export type BingSettingsSummaryDto = {
+    configured: boolean;
+    oauth?: {
+        /**
+         * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
+         */
+        configured: boolean;
+        /**
+         * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
+         */
+        redirectUri: string | null;
+    };
+};
+
+export type BingSettingsUpdateRequest = {
+    apiKey?: string;
+    clientId?: string;
+    clientSecret?: string;
+};
+
 export type BingSitesResponseDto = {
     sites: Array<{
         url: string;
@@ -4993,6 +5018,10 @@ export type BingStatusDto = {
     connected: boolean;
     domain: string;
     siteUrl: string | null;
+    /**
+     * How the connection reaches Bing. Null without a connection; older servers omit it.
+     */
+    authMethod?: 'api-key' | 'oauth' | null;
     createdAt: string | null;
     updatedAt: string | null;
 };
@@ -20789,6 +20818,16 @@ export type SettingsDto = {
     };
     bing: {
         configured: boolean;
+        oauth?: {
+            /**
+             * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
+             */
+            configured: boolean;
+            /**
+             * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
+             */
+            redirectUri: string | null;
+        };
     };
 };
 
@@ -35794,9 +35833,7 @@ export type PostApiV1SnapshotResponses = {
 export type PostApiV1SnapshotResponse = PostApiV1SnapshotResponses[keyof PostApiV1SnapshotResponses];
 
 export type PutApiV1SettingsBingData = {
-    body: {
-        apiKey: string;
-    };
+    body: BingSettingsUpdateRequest;
     path?: never;
     query?: never;
     url: '/api/v1/settings/bing';
@@ -35819,9 +35856,7 @@ export type PutApiV1SettingsBingResponses = {
     /**
      * Bing settings updated.
      */
-    200: {
-        [key: string]: unknown;
-    };
+    200: BingSettingsSummaryDto;
 };
 
 export type PutApiV1SettingsBingResponse = PutApiV1SettingsBingResponses[keyof PutApiV1SettingsBingResponses];
@@ -36710,6 +36745,60 @@ export type GetApiV1ProjectsByNameGoogleCallbackResponses = {
 };
 
 export type GetApiV1ProjectsByNameGoogleCallbackResponse = GetApiV1ProjectsByNameGoogleCallbackResponses[keyof GetApiV1ProjectsByNameGoogleCallbackResponses];
+
+export type GetApiV1BingCallbackData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * OAuth authorization code.
+         */
+        code?: string;
+        /**
+         * Signed OAuth state payload.
+         */
+        state?: string;
+        /**
+         * OAuth error code.
+         */
+        error?: string;
+    };
+    url: '/api/v1/bing/callback';
+};
+
+export type GetApiV1BingCallbackErrors = {
+    /**
+     * The sign-in is invalid, expired, replaced or refused, its account does not have the selected site, or no Bing OAuth client is saved.
+     */
+    400: string;
+    /**
+     * The sign-in may not change this connection.
+     */
+    403: string;
+    /**
+     * A Bing sync or page inspection of the domain is in progress.
+     */
+    409: string;
+    /**
+     * Canonry could not save the sign-in.
+     */
+    500: string;
+    /**
+     * Bing could not be reached or was too busy.
+     */
+    502: string;
+};
+
+export type GetApiV1BingCallbackError = GetApiV1BingCallbackErrors[keyof GetApiV1BingCallbackErrors];
+
+export type GetApiV1BingCallbackResponses = {
+    /**
+     * The sign-in was saved, or the person cancelled it.
+     */
+    200: string;
+};
+
+export type GetApiV1BingCallbackResponse = GetApiV1BingCallbackResponses[keyof GetApiV1BingCallbackResponses];
 
 export type GetApiV1GoogleMarketingCallbackData = {
     body?: never;
@@ -41242,6 +41331,48 @@ export type PostApiV1ProjectsByNameBingConnectResponses = {
 
 export type PostApiV1ProjectsByNameBingConnectResponse = PostApiV1ProjectsByNameBingConnectResponses[keyof PostApiV1ProjectsByNameBingConnectResponses];
 
+export type PostApiV1ProjectsByNameBingOauthConnectData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/bing/oauth/connect';
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectErrors = {
+    /**
+     * Signing in to Bing is not set up, or another project owns this connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Authorizing a shared Bing connection requires an install administrator.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * Too many pending OAuth starts.
+     */
+    429: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectError = PostApiV1ProjectsByNameBingOauthConnectErrors[keyof PostApiV1ProjectsByNameBingOauthConnectErrors];
+
+export type PostApiV1ProjectsByNameBingOauthConnectResponses = {
+    /**
+     * Bing sign-in address returned.
+     */
+    200: BingOAuthStartResponse;
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectResponse = PostApiV1ProjectsByNameBingOauthConnectResponses[keyof PostApiV1ProjectsByNameBingOauthConnectResponses];
+
 export type DeleteApiV1ProjectsByNameBingDisconnectData = {
     body?: never;
     path: {
@@ -41931,7 +42062,7 @@ export type PostApiV1ProjectsByNameBingSitemapsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused the sitemap, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42322,7 +42453,7 @@ export type GetApiV1ProjectsByNameBingQueryPagesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42365,7 +42496,7 @@ export type GetApiV1ProjectsByNameBingPageQueriesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42412,7 +42543,7 @@ export type GetApiV1ProjectsByNameBingQueryHistoryErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42463,7 +42594,7 @@ export type GetApiV1ProjectsByNameBingUrlTrafficErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42510,7 +42641,7 @@ export type GetApiV1ProjectsByNameBingUrlChildrenErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42557,7 +42688,7 @@ export type GetApiV1ProjectsByNameBingLinksErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42600,7 +42731,7 @@ export type GetApiV1ProjectsByNameBingFetchedUrlsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42659,7 +42790,7 @@ export type GetApiV1ProjectsByNameBingKeywordsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
