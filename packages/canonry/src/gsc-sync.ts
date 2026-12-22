@@ -181,22 +181,23 @@ export async function executeGscSync(
     // day out for a third of the clock.
     const lagOffset = GSC_DATA_LAG_DAYS
     const endDate = formatIsoDateInTimeZone(new Date().toISOString(), GSC_REPORTING_TIME_ZONE)
-    // Reach back at least to the last stored day. Days skipped while disconnected
-    // or failing would stay empty for good, and read as days without traffic.
-    const stored = db.select({ through: gscDataWatermarks.dataThroughDate }).from(gscDataWatermarks)
-      .where(eq(gscDataWatermarks.projectId, projectId)).get()
-    const daysSinceStored = stored ? inclusiveDayCount(stored.through, endDate) ?? 0 : 0
+    // Reach back at least to the last day collected. Days skipped while disconnected
+    // or failing would stay empty for good, and read as days without traffic. A quiet
+    // site has no rows for days it was asked about once Google had published them.
+    const last = db.select().from(gscDataWatermarks).where(eq(gscDataWatermarks.projectId, projectId)).get()
+    const collectedThrough = last && [last.dataThroughDate, shiftIsoCalendarDate(last.syncedThroughDate ?? last.dataThroughDate, -lagOffset)].sort()[1]!
+    const daysSinceCollected = collectedThrough ? inclusiveDayCount(collectedThrough, endDate) ?? 0 : 0
     const requestedDays = opts.days && opts.days > 0 ? Math.trunc(opts.days) : DEFAULT_SYNC_DAYS
-    const days = opts.full ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceStored))
+    const days = opts.full ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceCollected))
     const startDate = shiftIsoCalendarDate(endDate, -(days + lagOffset))
     // A report over the row limit fails whole. Collect a longer range in slices no
     // longer than a usual sync, or than the shorter one asked for, so a site that
     // syncs day to day can always catch up.
     const sliceDays = Math.min(requestedDays, DEFAULT_SYNC_DAYS) + lagOffset + 1
     const sliceEnds = Array.from({ length: Math.ceil((days + lagOffset + 1) / sliceDays) }, (_, index) => shiftIsoCalendarDate(endDate, -index * sliceDays))
-    // Go on from the last stored day to today, then back from it. Wherever a sync
+    // Go on from the last day collected to today, then back from it. Wherever a sync
     // stops, the stored days have no hole, which would read as days without traffic.
-    const forward = sliceEnds.filter(to => to >= (stored?.through ?? endDate)).reverse()
+    const forward = sliceEnds.filter(to => to >= (collectedThrough ?? endDate)).reverse()
     // One timestamp for every slice's daily totals and the watermark: readers tell
     // by it which days a single sync covered.
     const syncedAt = new Date().toISOString()

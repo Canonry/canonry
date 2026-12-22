@@ -154,11 +154,13 @@ describe('executeGscSync — days since the last sync', () => {
     }
   })
 
-  /** A project whose stored data ends `days` before today. */
-  function away(days: number) {
+  /** A project whose stored data ends `days` before today. Its last sync ran `asked` days before today. */
+  function away(days: number, asked?: number) {
     db = createTestDatabase()
     seedProject(db)
-    db.insert(gscDataWatermarks).values({ projectId: 'proj_gsc', dataThroughDate: dayBefore(days), updatedAt: '2026-01-01T00:00:00Z' }).run()
+    db.insert(gscDataWatermarks).values({
+      projectId: 'proj_gsc', dataThroughDate: dayBefore(days), syncedThroughDate: asked === undefined ? null : dayBefore(asked), updatedAt: '2026-01-01T00:00:00Z',
+    }).run()
   }
 
   /** One row a day in every report. A report longer than `maxDays` is over the row limit, so it fails whole. */
@@ -183,9 +185,13 @@ describe('executeGscSync — days since the last sync', () => {
   const storedDays = () => tables.map(table => db.select({ date: table.date }).from(table).orderBy(table.date).all().map(row => row.date))
 
   test('collects every day since the last stored one, in reports no longer than a usual sync', async () => {
-    // Days since the last stored one, days asked for, days to collect, and the longest report that fits the row limit.
-    for (const [since, days, collected, longest] of [[3, undefined, 30, 34], [3, -5, 30, 34], [80, undefined, 81, 34], [80, 7, 81, 11], [600, undefined, 480, 34]] as const) {
-      away(since)
+    // Days since the last stored one, days asked for, days to collect, the longest report that fits the row limit, and
+    // days since the last sync. A quiet site has no rows for days it was asked about, and does not start over for them.
+    for (const [since, days, collected, longest, asked] of [
+      [3, undefined, 30, 34], [3, -5, 30, 34], [80, undefined, 81, 34], [80, 7, 81, 11], [600, undefined, 480, 34],
+      [400, undefined, 30, 34, 1], [120, undefined, 84, 34, 80],
+    ] as const) {
+      away(since, asked)
       googleAnswers(longest)
       await sync('run_away', days)
 
