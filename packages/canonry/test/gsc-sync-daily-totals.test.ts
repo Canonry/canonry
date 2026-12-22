@@ -162,7 +162,7 @@ describe('executeGscSync — days since the last sync', () => {
   }
 
   /** One row a day in every report. A report longer than `maxDays` is over the row limit, so it fails whole. */
-  function googleAnswers(maxDays: number, fails: (report: { dimensions?: string[]; endDate: string }) => boolean = () => false) {
+  function googleAnswers(maxDays: number, fails: (report: { dimensions?: string[]; startDate: string; endDate: string }) => boolean = () => false) {
     fetchSearchAnalyticsMock.mockReset().mockImplementation(async (_token: string, _property: string, report: { startDate: string; endDate: string; dimensions?: string[] }) => {
       vi.setSystemTime(Date.now() + 1000)
       const dates = calendarDateRange(report.startDate, report.endDate)
@@ -197,10 +197,49 @@ describe('executeGscSync — days since the last sync', () => {
     }
   })
 
+  test('leaves no hole in the stored days wherever a long sync stops', async () => {
+    // A usual sync, and this many days later one that is longer because of the time away, the days asked for, or both.
+    for (const [later, days] of [[1, 90], [80, undefined], [80, 200]] as const) {
+      for (let answered = 0, complete = false; !complete; answered++) {
+        db = createTestDatabase()
+        seedProject(db)
+        const now = Date.now()
+        vi.setSystemTime(now - later * 86_400_000)
+        googleAnswers(500)
+        await sync('run_usual')
+        const usual = db.select().from(gscDataWatermarks).get()!
+        vi.setSystemTime(now)
+        googleAnswers(500, () => fetchSearchAnalyticsMock.mock.calls.length > answered)
+        complete = await sync('run_long', days).then(() => true, () => false)
+
+        const label = `${later} days later, stopped after ${answered} reports`
+        const watermark = db.select().from(gscDataWatermarks).get()!
+        expect(watermark.dataThroughDate >= usual.dataThroughDate, label).toBe(true)
+        for (const stored of storedDays()) {
+          expect(stored, label).toEqual(calendarDateRange(stored[0]!, stored.at(-1)!))
+          expect(stored.at(-1)! >= watermark.dataThroughDate, label).toBe(true)
+        }
+        if (complete) expect(watermark).toMatchObject({ dataThroughDate: today, syncedThroughDate: today })
+        db.$client.close()
+        vi.setSystemTime(now)
+      }
+    }
+  })
+
+  test('keeps daily syncs going when a first long sync meets an old month it cannot read', async () => {
+    db = createTestDatabase()
+    seedProject(db)
+    const unreadable = dayBefore(50)
+    googleAnswers(500, report => report.startDate <= unreadable && report.endDate >= unreadable)
+    await expect(sync('run_first', 90)).rejects.toThrow('refused')
+    await sync('run_daily')
+    expect(storedDays()).toEqual(tables.map(() => calendarDateRange(dayBefore(33), today)))
+  })
+
   test('goes on from the last day every report has after one of them fails', async () => {
     away(80)
     const start = dayBefore(84)
-    const firstReportEnds = shiftIsoCalendarDate(start, 33)
+    const firstReportEnds = dayBefore(2 * 34)
     googleAnswers(500, report => report.dimensions?.length === 2 && report.endDate > firstReportEnds)
     await expect(sync('run_failed')).rejects.toThrow('refused')
     expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: firstReportEnds, syncedThroughDate: firstReportEnds })

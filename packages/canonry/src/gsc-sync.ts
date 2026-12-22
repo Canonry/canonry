@@ -191,9 +191,12 @@ export async function executeGscSync(
     const startDate = shiftIsoCalendarDate(endDate, -(days + lagOffset))
     // A report over the row limit fails whole. Collect a longer range in slices no
     // longer than a usual sync, or than the shorter one asked for, so a site that
-    // syncs day to day can always catch up. Oldest first: a sync that stops part
-    // way has every day up to one date, and the next one goes on from there.
+    // syncs day to day can always catch up.
     const sliceDays = Math.min(requestedDays, DEFAULT_SYNC_DAYS) + lagOffset + 1
+    const sliceEnds = Array.from({ length: Math.ceil((days + lagOffset + 1) / sliceDays) }, (_, index) => shiftIsoCalendarDate(endDate, -index * sliceDays))
+    // Go on from the last stored day to today, then back from it. Wherever a sync
+    // stops, the stored days have no hole, which would read as days without traffic.
+    const forward = sliceEnds.filter(to => to >= (stored?.through ?? endDate)).reverse()
     // One timestamp for every slice's daily totals and the watermark: readers tell
     // by it which days a single sync covered.
     const syncedAt = new Date().toISOString()
@@ -203,11 +206,13 @@ export async function executeGscSync(
     let dailyTotals = 0
     let queryTotals = 0
     let dataThroughDate: string | null = null
+    let askedThrough = ''
 
     log.info('fetch.start', { runId, projectId, propertyId, startDate, endDate, sliceDays })
-    for (let from = startDate; from <= endDate; from = shiftIsoCalendarDate(from, sliceDays)) {
-      const sliceEnd = shiftIsoCalendarDate(from, sliceDays - 1)
-      const to = sliceEnd < endDate ? sliceEnd : endDate
+    for (const to of [...forward, ...sliceEnds.slice(forward.length)]) {
+      const sliceStart = shiftIsoCalendarDate(to, 1 - sliceDays)
+      const from = sliceStart > startDate ? sliceStart : startDate
+      if (to > askedThrough) askedThrough = to
       /** One report for this slice, by query, page, country, device and date unless told otherwise. */
       const fetchReport = (dimensions?: string[]) => {
         assertRunning()
@@ -361,7 +366,7 @@ export async function executeGscSync(
         // would slide every window into the past and move its totals. Monotonic is
         // the property that makes this usable as a frontier at all.
         //
-        // `syncedThroughDate` records how far we ASKED, so the gap between the two
+        // `syncedThroughDate` records how far this sync ASKED, so the gap between the two
         // is attributable rather than mysterious.
         const existing = tx.select().from(gscDataWatermarks)
           .where(eq(gscDataWatermarks.projectId, projectId)).get()
@@ -369,7 +374,7 @@ export async function executeGscSync(
           .filter((d): d is string => d !== null)
           .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
         if (nextThrough !== null) {
-          const watermark = { dataThroughDate: nextThrough, syncedThroughDate: to, updatedAt: syncedAt }
+          const watermark = { dataThroughDate: nextThrough, syncedThroughDate: askedThrough, updatedAt: syncedAt }
           tx.insert(gscDataWatermarks).values({ projectId, ...watermark })
             .onConflictDoUpdate({ target: gscDataWatermarks.projectId, set: watermark }).run()
         }
