@@ -266,21 +266,11 @@ export async function executeGscSync(
       // totals + daily trend match the GSC UI.
       const totalRows = await fetchReport(['date'])
 
-      // Advance the monotonic data watermark.
-      //
-      // The furthest date this sync SAW, never lower than what a previous sync
-      // already recorded. Search Analytics omits zero-data days, so the observed
-      // max walks backward across a quiet stretch; letting the anchor follow it
-      // would slide every window into the past and move its totals. Monotonic is
-      // the property that makes this usable as a frontier at all.
-      //
-      // `syncedThroughDate` records how far we ASKED, so the gap between the two
-      // is attributable rather than mysterious.
       const observedThrough = totalRows
         .map((row) => row.keys[0] ?? '')
         .filter((date) => date !== '')
         .reduce<string | null>((max, date) => (max === null || date > max ? date : max), null)
-      dataThroughDate = db.transaction((tx) => {
+      db.transaction((tx) => {
         requireRunningSync(tx, running)
         tx.delete(gscDailyTotals)
           .where(
@@ -309,18 +299,6 @@ export async function executeGscSync(
             tx.insert(gscDailyTotals).values(batch).run()
           }
         }
-
-        const existing = tx.select().from(gscDataWatermarks)
-          .where(eq(gscDataWatermarks.projectId, projectId)).get()
-        const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
-          .filter((d): d is string => d !== null)
-          .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
-        if (nextThrough !== null) {
-          const watermark = { dataThroughDate: nextThrough, syncedThroughDate: to, updatedAt: syncedAt }
-          tx.insert(gscDataWatermarks).values({ projectId, ...watermark })
-            .onConflictDoUpdate({ target: gscDataWatermarks.projectId, set: watermark }).run()
-        }
-        return nextThrough
       }, { behavior: 'immediate' })
 
       log.info('daily-totals.complete', {
@@ -357,7 +335,7 @@ export async function executeGscSync(
         })
         .filter((row): row is NonNullable<typeof row> => row !== null)
 
-      db.transaction((tx) => {
+      dataThroughDate = db.transaction((tx) => {
         requireRunningSync(tx, running)
         tx.delete(gscQueryDailyTotals)
           .where(
@@ -372,6 +350,30 @@ export async function executeGscSync(
         for (let i = 0; i < validQueryTotals.length; i += batchSize) {
           tx.insert(gscQueryDailyTotals).values(validQueryTotals.slice(i, i + batchSize)).run()
         }
+
+        // Advance the monotonic data watermark, now that all three reports have
+        // this slice. The next sync starts from it, so advancing any earlier would
+        // leave a hole in the report that failed.
+        //
+        // The furthest date this sync SAW, never lower than what a previous sync
+        // already recorded. Search Analytics omits zero-data days, so the observed
+        // max walks backward across a quiet stretch; letting the anchor follow it
+        // would slide every window into the past and move its totals. Monotonic is
+        // the property that makes this usable as a frontier at all.
+        //
+        // `syncedThroughDate` records how far we ASKED, so the gap between the two
+        // is attributable rather than mysterious.
+        const existing = tx.select().from(gscDataWatermarks)
+          .where(eq(gscDataWatermarks.projectId, projectId)).get()
+        const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
+          .filter((d): d is string => d !== null)
+          .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
+        if (nextThrough !== null) {
+          const watermark = { dataThroughDate: nextThrough, syncedThroughDate: to, updatedAt: syncedAt }
+          tx.insert(gscDataWatermarks).values({ projectId, ...watermark })
+            .onConflictDoUpdate({ target: gscDataWatermarks.projectId, set: watermark }).run()
+        }
+        return nextThrough
       }, { behavior: 'immediate' })
 
       log.info('query-totals.complete', { runId, projectId, rowCount: queryTotalRows.length })

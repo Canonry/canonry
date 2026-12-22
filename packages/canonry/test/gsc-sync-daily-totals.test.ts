@@ -162,12 +162,12 @@ describe('executeGscSync — days since the last sync', () => {
   }
 
   /** One row a day in every report. A report longer than `maxDays` is over the row limit, so it fails whole. */
-  function googleAnswers(maxDays: number) {
+  function googleAnswers(maxDays: number, fails: (report: { dimensions?: string[]; endDate: string }) => boolean = () => false) {
     fetchSearchAnalyticsMock.mockReset().mockImplementation(async (_token: string, _property: string, report: { startDate: string; endDate: string; dimensions?: string[] }) => {
       vi.setSystemTime(Date.now() + 1000)
       const dates = calendarDateRange(report.startDate, report.endDate)
       const endless = fetchSearchAnalyticsMock.mock.calls.length > 100
-      if (dates.length > maxDays || endless) throw new Error('Search Console refused the report')
+      if (dates.length > maxDays || fails(report) || endless) throw new Error('Search Console refused the report')
       const row: Record<string, string> = { query: 'harborline', page: `https://${DOMAIN}/`, country: 'usa', device: 'DESKTOP' }
       const keys = report.dimensions ?? ['query', 'page', 'country', 'device', 'date']
       return dates.map(date => ({ keys: keys.map(key => row[key] ?? date), clicks: 1, impressions: 10, ctr: 0.1, position: 5 }))
@@ -195,6 +195,22 @@ describe('executeGscSync — days since the last sync', () => {
       const { updatedAt } = db.select().from(gscDataWatermarks).get()!
       expect(db.selectDistinct({ createdAt: gscDailyTotals.createdAt }).from(gscDailyTotals).all()).toEqual([{ createdAt: updatedAt }])
     }
+  })
+
+  test('goes on from the last day every report has after one of them fails', async () => {
+    away(80)
+    const start = dayBefore(84)
+    const firstReportEnds = shiftIsoCalendarDate(start, 33)
+    googleAnswers(500, report => report.dimensions?.length === 2 && report.endDate > firstReportEnds)
+    await expect(sync('run_failed')).rejects.toThrow('refused')
+    expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: firstReportEnds, syncedThroughDate: firstReportEnds })
+
+    vi.setSystemTime(new Date('2026-12-01T05:00:00Z'))
+    googleAnswers(500)
+    await sync('run_next')
+    const every = calendarDateRange(start, '2026-11-30')
+    expect(storedDays()).toEqual(tables.map(() => every))
+    expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: '2026-11-30', syncedThroughDate: '2026-11-30' })
   })
 })
 
