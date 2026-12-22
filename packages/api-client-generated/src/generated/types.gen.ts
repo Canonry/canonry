@@ -13696,6 +13696,7 @@ export type MeasurementDraftPinCompetitorRequest = {
     domain: string;
     label?: string;
     aliases?: Array<string>;
+    addAliases?: Array<string>;
 };
 
 export type MeasurementDraftPinCompetitorResponse = {

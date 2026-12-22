@@ -91,12 +91,13 @@ async function addSite(domain: string, save: string) {
 }
 
 test('on an Advanced site a competitor is drafted for the picked market and never added to the list every market shares', async () => {
-  let revision = 7
-  const { writes } = await mount(() => ({ active: { ...ADVANCED.active, revision } }), () => [], undefined, () => {
-    if (revision === 8) return null
-    // Someone published the plan after this page read it.
-    revision = 8
-    return failure('The plan has a newer revision.', 'MEASUREMENT_PLAN_REVISION_CONFLICT', 409)
+  let plan: () => unknown = () => ADVANCED
+  const newer = failure('The plan has a newer revision.', 'MEASUREMENT_PLAN_REVISION_CONFLICT', 409)
+  const { writes } = await mount(() => plan(), () => [], undefined, () => {
+    // Someone published the plan after this page read it, and the first try to read it again fails.
+    if (writes.length === 1) plan = () => failure('Database is busy')
+    if (writes.length === 2) plan = () => ({ active: { ...ADVANCED.active, revision: 8 } })
+    return writes.length < 3 ? newer.clone() : null
   })
   // Competitors kept only on markets still count as tracked, and all markets is read-only.
   expect(await screen.findByText('2 tracked competitors')).toBeTruthy()
@@ -111,12 +112,17 @@ test('on an Advanced site a competitor is drafted for the picked market and neve
 
   const sheet = await addSite('https://www.new-rival.example/rooms', 'Save to draft')
   await sheet.findByText('This market changed after the page loaded. Save again to add the competitor.')
-  fireEvent.change(sheet.getByRole('textbox', { name: 'Names' }), { target: { value: 'New Rival' } })
-  fireEvent.click(sheet.getByRole('button', { name: 'Save to draft' }))
+  // What was typed is still there. The names join the ones already saved for the site.
+  fireEvent.change(sheet.getByRole('textbox', { name: 'Names' }), { target: { value: 'New Rival\nNR Stays' } })
+  await sheet.findByRole('button', { name: 'Save to draft' }).then(button => fireEvent.click(button))
+  await sheet.findByText('This market changed after the page loaded. Save again to add the competitor.')
+  await sheet.findByRole('button', { name: 'Save to draft' }).then(button => fireEvent.click(button))
   const path = '/projects/stays/measurement-plan/draft/actions/pin-competitor'
+  const body = { groupKey: 'lake', domain: 'new-rival.example' }
   await waitFor(() => expect(writes).toEqual([
-    { path, body: { expectedActiveRevision: 7, groupKey: 'lake', domain: 'new-rival.example' } },
-    { path, body: { expectedActiveRevision: 8, groupKey: 'lake', domain: 'new-rival.example', label: 'New Rival' } },
+    { path, body: { ...body, expectedActiveRevision: 7 } },
+    { path, body: { ...body, expectedActiveRevision: 7, addAliases: ['New Rival', 'NR Stays'] } },
+    { path, body: { ...body, expectedActiveRevision: 8, addAliases: ['New Rival', 'NR Stays'] } },
   ]))
 })
 

@@ -1251,14 +1251,24 @@ describe('measurement draft publish', () => {
     expect(explicit.statusCode, explicit.body).toBe(200)
     expect(explicit.json().competitor.aliases).toEqual(['Other Rival'])
 
-    const published = await publish(new DraftSession(explicit.json().etag as string), 1)
+    // Names added to a pin join the ones it has, and its label stays. A new pin takes the first as its label.
+    const add = (domain: string, body: object) => action('pin-competitor', { payload: { expectedActiveRevision: 1, groupKey: 'catalog', domain, ...body } })
+    expect((await add('rival.example', { addAliases: ['Rival Goods', 'Rivalo'] })).json().competitor).toMatchObject({ label: 'rival', aliases: ['RVL Widgets', 'Rivalo', 'Rival Goods'] })
+    const added = await add('bayside.example', { addAliases: ['Bayside Goods', 'Bayside'] })
+    expect(added.json().competitor).toMatchObject({ label: 'Bayside Goods', aliases: ['Bayside Goods', 'Bayside'] })
+    const both = await add('bayside.example', { aliases: ['Bayside'], addAliases: ['Bay'] })
+    expect(both.statusCode, both.body).toBe(400)
+    expect(both.json().error).toMatchObject({ code: 'VALIDATION_ERROR' })
+
+    const published = await publish(new DraftSession(added.json().etag as string), 1)
     expect(published.statusCode, published.body).toBe(200)
     const revision = db.select().from(measurementPlanVersions).all().find(version => version.revision === 2)!
     const frozen = JSON.parse(revision.canonicalJson) as { groups: Array<{ competitors: Array<{ domain: string; aliases: string[] }> }> }
-    // The canonical revision orders competitors by domain.
+    // The canonical revision orders competitors by domain, and each one's names A to Z.
     expect(frozen.groups[0]!.competitors.map(competitor => [competitor.domain, competitor.aliases])).toEqual([
+      ['bayside.example', ['Bayside', 'Bayside Goods']],
       ['other-rival.example', ['Other Rival']],
-      ['rival.example', ['RVL Widgets', 'Rivalo']],
+      ['rival.example', ['RVL Widgets', 'Rival Goods', 'Rivalo']],
       ['vexlo.example', ['Vexlo Widgets']],
     ])
   })

@@ -420,14 +420,16 @@ function pinCompetitorInAuthoring(
   // answers, as for any tracked competitor. Preserve previously curated
   // identities and aliases.
   const generatedLabel = brandKeyFromText(domainLabel).length >= MIN_DOMAIN_BRAND_KEY_LENGTH ? domainLabel : domain
-  const label = input.label ?? existing?.label ?? generatedLabel
+  const label = input.label ?? existing?.label ?? input.addAliases?.[0] ?? generatedLabel
   // A new pin with no stated aliases takes the tracked competitor's curated
   // names (plus an explicit label). Its auto-detected names are layered onto
   // the pin at read time, never frozen into it (`trackedCompetitorAliases`).
-  const aliases = input.aliases ?? existing?.aliases ?? normalizeCompetitorAliases([
+  const savedAliases = existing?.aliases ?? normalizeCompetitorAliases([
     ...(input.label ? [input.label] : []),
     ...trackedAliases(),
   ])
+  const aliases = input.aliases
+    ?? (input.addAliases ? normalizeCompetitorAliases([...savedAliases, ...input.addAliases]) : savedAliases)
   const stableKey = existing?.stableKey ?? nextCompetitorStableKey(sourceGroup, domain)
   const competitor: MeasurementV2Competitor = measurementDraftCompetitorSchema.parse({ stableKey, label, domain, aliases })
   const competitors = existingIndex === -1

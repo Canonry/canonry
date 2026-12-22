@@ -505,8 +505,14 @@ export const measurementDraftPinCompetitorRequestSchema = z.object({
   groupKey: measurementV2StableKeySchema,
   domain: z.string().trim().min(1).refine(value => hostOf(value) !== null, 'A competitor domain must be a valid hostname'),
   label: z.string().trim().min(1).optional(),
+  /** The competitor's whole list of names. It replaces the names already saved. */
   aliases: z.array(z.string().trim().min(1)).optional(),
-}).strict()
+  /** Names to add to the ones already saved. A new competitor without a `label` takes the first one as its label. */
+  addAliases: z.array(z.string().trim().min(1)).optional(),
+}).strict().refine(value => value.aliases === undefined || value.addAliases === undefined, {
+  path: ['addAliases'],
+  message: '"addAliases" cannot be combined with "aliases": add to the saved names or replace them, not both',
+})
 export type MeasurementDraftPinCompetitorRequest = z.output<typeof measurementDraftPinCompetitorRequestSchema>
 
 /** The action always leaves the published revision untouched; publish is separate and explicit. */

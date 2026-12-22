@@ -1751,7 +1751,7 @@ const routeCatalog: OpenApiOperation[] = [
   measurementDraftAction({
     action: 'pin-competitor',
     summary: 'Pin an observed Advanced Measurement competitor',
-    description: 'Atomically upserts one competitor into a pending market draft and returns the recomputed draft state. It is guarded by the active published revision, leaves that frozen revision unchanged, and is safe to retry with the same idempotency key. A pin is counted next to the tracked competitors, so one that answers to a tracked competitor\'s curated alias (reason `claimed-by-alias`), or whose label or alias overlaps a tracked competitor\'s own domain label or host (reason `other-competitor`), is rejected (400, `rejectedAliases`); upsert-competitor, upsert-group and publish refuse the same new pins and new pin names.',
+    description: 'Atomically upserts one competitor into a pending market draft and returns the recomputed draft state. It is guarded by the active published revision, leaves that frozen revision unchanged, and is safe to retry with the same idempotency key. `aliases` replaces the names saved for the competitor; `addAliases` adds to them. A pin is counted next to the tracked competitors, so one that answers to a tracked competitor\'s curated alias (reason `claimed-by-alias`), or whose label or alias overlaps a tracked competitor\'s own domain label or host (reason `other-competitor`), is rejected (400, `rejectedAliases`); upsert-competitor, upsert-group and publish refuse the same new pins and new pin names.',
     request: 'MeasurementDraftPinCompetitorRequest',
     response: 'MeasurementDraftPinCompetitorResponse',
     responseDescription: 'Pending draft competitor pinned; the active published revision is unchanged.',

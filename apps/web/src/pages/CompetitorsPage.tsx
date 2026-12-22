@@ -251,9 +251,8 @@ function AddCompetitorSheet({
             expectedActiveRevision: market.revision,
             groupKey: market.groupKey,
             domain: normalized,
-            // A lone name is sent as the label only, which keeps the names already saved for this site.
-            ...(aliases.length > 0 ? { label: aliases[0] } : {}),
-            ...(aliases.length > 1 ? { aliases } : {}),
+            // Added, as on the shared list, so the names already saved for this site stay.
+            ...(aliases.length > 0 ? { addAliases: aliases } : {}),
           },
           throwOnError: true,
         })
@@ -515,7 +514,8 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const activeGroupKey = isAdvancedV2 && selectedGroupKey && marketGroups.some(g => g.stableKey === selectedGroupKey)
     ? selectedGroupKey
     : null
-  const addTarget = competitorAddTarget(canManage, measurementPlanQuery.isSuccess, isAdvancedV2, activeGroupKey !== null)
+  // A plan that could not be read again is still known, so an open sheet keeps what was typed.
+  const addTarget = competitorAddTarget(canManage, measurementPlanQuery.data !== undefined, isAdvancedV2, activeGroupKey !== null)
   const canAdd = addTarget !== 'none'
   // A market's own list changes in its plan, so only a project-wide list has Stop tracking.
   const canStop = addTarget === 'project'
