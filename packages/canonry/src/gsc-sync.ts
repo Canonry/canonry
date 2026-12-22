@@ -187,10 +187,13 @@ export async function executeGscSync(
     // or failing would stay empty for good, and read as days without traffic. A quiet
     // site has no rows for days it was asked about once Google had published them.
     const last = db.select().from(gscDataWatermarks).where(eq(gscDataWatermarks.projectId, projectId)).get()
-    // Without a watermark no sync has stored all three reports, so start over from the first stored day.
+    // Without a watermark no sync has stored all three reports, so start over from the first stored
+    // day. A site whose queries Google withholds has it in the daily totals only.
+    const firstStoredDay = (table: typeof gscSearchData | typeof gscDailyTotals) =>
+      db.select({ date: min(table.date) }).from(table).where(eq(table.projectId, projectId)).get()?.date ?? endDate
     const collectedThrough = last
       ? [last.dataThroughDate, shiftIsoCalendarDate(last.syncedThroughDate ?? last.dataThroughDate, -lagOffset)].sort()[1]!
-      : db.select({ date: min(gscSearchData.date) }).from(gscSearchData).where(eq(gscSearchData.projectId, projectId)).get()?.date ?? endDate
+      : [firstStoredDay(gscSearchData), firstStoredDay(gscDailyTotals)].sort()[0]!
     const daysSinceCollected = inclusiveDayCount(collectedThrough, endDate) ?? 0
     const requestedDays = opts.days && opts.days > 0 ? Math.trunc(opts.days) : DEFAULT_SYNC_DAYS
     const days = opts.full ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceCollected))

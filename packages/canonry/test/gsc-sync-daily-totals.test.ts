@@ -163,8 +163,11 @@ describe('executeGscSync — days since the last sync', () => {
     }).run()
   }
 
-  /** One row a day in every report. A report longer than `maxDays` is over the row limit, so it fails whole. */
-  function googleAnswers(maxDays: number, fails: (report: { dimensions?: string[]; startDate: string; endDate: string }) => boolean = () => false) {
+  /**
+   * One row a day in every report, or in the daily totals alone when Google withholds every query.
+   * A report longer than `maxDays` is over the row limit, so it fails whole.
+   */
+  function googleAnswers(maxDays: number, fails: (report: { dimensions?: string[]; startDate: string; endDate: string }) => boolean = () => false, withheld = false) {
     fetchSearchAnalyticsMock.mockReset().mockImplementation(async (_token: string, _property: string, report: { startDate: string; endDate: string; dimensions?: string[] }) => {
       vi.setSystemTime(Date.now() + 1000)
       const dates = calendarDateRange(report.startDate, report.endDate)
@@ -172,6 +175,7 @@ describe('executeGscSync — days since the last sync', () => {
       if (dates.length > maxDays || fails(report) || endless) throw new Error('Search Console refused the report')
       const row: Record<string, string> = { query: 'harborline', page: `https://${DOMAIN}/`, country: 'usa', device: 'DESKTOP' }
       const keys = report.dimensions ?? ['query', 'page', 'country', 'device', 'date']
+      if (withheld && keys.includes('query')) return []
       return dates.map(date => ({ keys: keys.map(key => row[key] ?? date), clicks: 1, impressions: 10, ctr: 0.1, position: 5 }))
     })
   }
@@ -231,19 +235,20 @@ describe('executeGscSync — days since the last sync', () => {
       }
     }
     // A first sync that stops before its third report records no day to go on from.
-    for (const answered of [1, 2]) {
+    for (const [answered, withheld] of [[1, false], [2, false], [2, true]] as const) {
       db = createTestDatabase()
       seedProject(db)
       const now = Date.now()
       vi.setSystemTime(now - 45 * 86_400_000)
-      googleAnswers(500, report => (report.dimensions?.length ?? 0) >= answered)
+      googleAnswers(500, report => (report.dimensions?.length ?? 0) >= answered, withheld)
       await expect(sync('run_first')).rejects.toThrow('refused')
       vi.setSystemTime(now)
-      googleAnswers(500)
+      googleAnswers(500, undefined, withheld)
       await sync('run_next')
-      for (const stored of storedDays()) expect(stored, `first sync stopped after ${answered} reports`).toEqual(calendarDateRange(dayBefore(82), today))
+      const every = calendarDateRange(dayBefore(82), today)
+      expect(storedDays(), `first sync stopped after ${answered} reports${withheld ? ', queries withheld' : ''}`).toEqual(withheld ? [[], every, []] : [every, every, every])
       vi.setSystemTime(now)
-      if (answered === 1) db.$client.close()
+      if (!withheld) db.$client.close()
     }
   })
 
