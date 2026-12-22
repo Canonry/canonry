@@ -80,3 +80,49 @@ test('anchors the notifications section for the NextSteps link and stays safe wi
   render(<NotificationsSection projectName="acme" />)
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
 })
+
+test('a linked Settings section anchors once more as the page settles, unless the reader moves first', () => {
+  const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  const scrollIntoView = vi.fn()
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+  vi.useFakeTimers()
+  onTestFinished(() => {
+    vi.useRealTimers()
+    if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    window.history.replaceState(null, '', originalUrl)
+  })
+  serve()
+  const arrive = (hash: string) => {
+    cleanup()
+    scrollIntoView.mockClear()
+    window.history.replaceState(null, '', `/settings${hash}`)
+    render(<NotificationsSection projectName="acme" />)
+  }
+
+  // Only the section the link names moves the page.
+  for (const hash of ['', '#scheduled-runs']) {
+    arrive(hash)
+    vi.advanceTimersByTime(1_000)
+    expect(scrollIntoView, hash).not.toHaveBeenCalled()
+  }
+  // The sections above it load after the first jump and push it down.
+  arrive('#notifications')
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  vi.advanceTimersByTime(1_000)
+  expect(scrollIntoView).toHaveBeenCalledTimes(2)
+  // Pulling a reader back would lose their place.
+  for (const input of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+    arrive('#notifications')
+    fireEvent(window, new Event(input))
+    vi.advanceTimersByTime(1_000)
+    expect(scrollIntoView, input).toHaveBeenCalledTimes(1)
+  }
+
+  // A link followed on the same page changes only the hash.
+  arrive('')
+  window.history.replaceState(null, '', '/settings#notifications')
+  fireEvent(window, new Event('hashchange'))
+  expect(scrollIntoView).toHaveBeenCalledTimes(1)
+})

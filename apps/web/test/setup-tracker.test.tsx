@@ -21,13 +21,12 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
   return {
     ...actual,
     useNavigate: () => navigate,
-    Link: ({ children, to, search, hash, className, onClick, 'aria-label': ariaLabel }: {
+    Link: ({ children, to, search, hash, className, onClick }: {
       children: ReactNode
       to: string
       search?: { siteHealthRunId?: string; scheduleKind?: string }
       hash?: string
       className?: string
-      'aria-label'?: string
       onClick?: MouseEventHandler<HTMLAnchorElement>
     }) => {
       const params = new URLSearchParams()
@@ -40,7 +39,7 @@ vi.mock('@tanstack/react-router', async (importOriginal) => {
         event.preventDefault()
         onClick?.(event)
       }
-      return <a href={`${to}${query}${fragment}`} aria-label={ariaLabel} className={className} onClick={handleClick}>{children}</a>
+      return <a href={`${to}${query}${fragment}`} className={className} onClick={handleClick}>{children}</a>
     },
   }
 })
@@ -321,6 +320,13 @@ test('with both results, setup reads complete, the exit is primary, and the firs
   expect(statusLines()).toEqual(['Agent Readiness audit scan complete. Score 84 of 100.', 'AI Visibility check complete. 5 answers from 1 engine.'])
 })
 
+const INSPECT_AUDIT = `cnry agent-readiness issues ${PROJECT} --format json`
+const RUN_AUDIT = `cnry agent-readiness run ${PROJECT} --max-pages 100 --wait`
+const DIAGNOSE_AUDIT = `cnry project setup ${PROJECT} --format json`
+const SUGGEST_QUERIES = `Use cnry to suggest queries for ${PROJECT}, then run an AI Visibility check once I approve, or say what blocks it.`
+/** A finished scan that scored no page, as when the homepage redirects to another host. */
+const UNSCORED_SCAN = { state: 'completed' as const, runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: null, pagesScored: 0 } }
+
 test('before any track has a result, the next steps stay hidden', async () => {
   renderTracker({ setup: setupRead() })
 
@@ -342,14 +348,37 @@ test.each([
   {
     name: 'only Agent Readiness completed',
     expectedScheduleHref: '/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs',
-    expectedVisibilityPrompt: `Use cnry to suggest queries for ${PROJECT} and run my first AI Visibility check.`,
+    expectedAuditCommand: INSPECT_AUDIT,
+    expectedVisibilityPrompt: SUGGEST_QUERIES,
     overrides: {
       agentReadiness: { state: 'completed' as const, runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
     },
   },
   {
+    // There are no issues to read and the same scan would score nothing again, so the agent reads why.
+    name: 'the only Agent Readiness scan scored no page',
+    expectedScheduleHref: '/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs',
+    expectedAuditCommand: DIAGNOSE_AUDIT,
+    expectedVisibilityPrompt: SUGGEST_QUERIES,
+    overrides: { agentReadiness: UNSCORED_SCAN },
+  },
+  {
+    // The read lists only the rescan; the result it does not list is still the earlier scan's.
+    name: 'an Agent Readiness rescan is running before any check',
+    expectedScheduleHref: '/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs',
+    expectedAuditCommand: INSPECT_AUDIT,
+    expectedVisibilityPrompt: `Use cnry to run my first AI Visibility check for ${PROJECT}, or say what blocks it.`,
+    overrides: {
+      firstResultAt: '2026-11-10T04:03:00.000Z',
+      agentReadiness: { state: 'running' as const, runId: 'run-scan-2' },
+      // An Advanced project takes its queries from the measurement plan, not this list.
+      aiVisibility: { mode: 'advanced' as const, blockedBy: 'plan_unpublished' as const },
+    },
+  },
+  {
     name: 'only AI Visibility completed',
     expectedScheduleHref: '/projects/$projectName/settings#scheduled-runs',
+    expectedAuditCommand: RUN_AUDIT,
     expectedVisibilityPrompt: `Use cnry to review ${PROJECT} AI Visibility gaps and propose what to improve next.`,
     overrides: {
       aiVisibility: {
@@ -361,6 +390,7 @@ test.each([
   {
     name: 'baseline AI Visibility exists while a later check is running',
     expectedScheduleHref: '/projects/$projectName/settings#scheduled-runs',
+    expectedAuditCommand: INSPECT_AUDIT,
     expectedVisibilityPrompt: `Use cnry to review ${PROJECT} AI Visibility gaps and propose what to improve next.`,
     overrides: {
       firstResultAt: '2026-11-10T04:03:00.000Z',
@@ -370,7 +400,7 @@ test.each([
       },
     },
   },
-])('the next steps appear as soon as one track has a result ($name)', async ({ overrides, expectedScheduleHref, expectedVisibilityPrompt }) => {
+])('the next steps appear as soon as one track has a result ($name)', async ({ overrides, expectedScheduleHref, expectedAuditCommand, expectedVisibilityPrompt }) => {
   renderTracker({ setup: setupRead(overrides) })
 
   await findRow('AI Visibility')
@@ -378,6 +408,7 @@ test.each([
   expect(screen.getByText('Canonry · canonry.ai')).toBeTruthy()
   expect(screen.queryByText(/Setup complete/)).toBeNull()
   expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
+  expect(screen.getByText(expectedAuditCommand)).toBeTruthy()
   expect(screen.getByText(expectedVisibilityPrompt)).toBeTruthy()
   expect(screen.getByRole('link', { name: /Server traffic/ }).getAttribute('href')).toBe('/projects/$projectName/traffic')
   expect(screen.getByRole('link', { name: /SEO data/ }).getAttribute('href')).toBe('/projects/$projectName/seo-data')
@@ -390,13 +421,33 @@ test('next steps respect viewer access and managed schedule policies in the setu
   })
   const projectScopedWriter: ApiKeyAccess = { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false }
 
-  // Viewers omit Settings write rows, read Open labels, and receive read-only agent prompts.
+  // Viewers omit Settings write rows, read Open labels, and get no prompt that starts a check.
   renderTracker({ setup: scanOnly, account: { name: 'Viewer', role: 'viewer' } })
   await findRow('AI Visibility')
   expect(screen.queryByRole('link', { name: /Scheduled checks/ })).toBeNull()
   expect(screen.queryByRole('link', { name: /Notifications/ })).toBeNull()
   expect(screen.getByRole('link', { name: 'Open Server traffic' })).toBeTruthy()
+  expect(screen.getByText(INSPECT_AUDIT)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Copy AI Visibility prompt' })).toBeNull()
+  cleanup()
+  renderTracker({
+    account: { name: 'Viewer', role: 'viewer' },
+    setup: setupRead({
+      aiVisibility: {
+        state: 'completed', runId: 'run-ai', finishedAt: '2026-11-10T04:03:00.000Z', baselineRunId: 'run-ai', blockedBy: null,
+        result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null },
+      },
+    }),
+  })
+  await findRow('AI Visibility')
   expect(screen.getByText(`Use cnry to summarize ${PROJECT} AI Visibility stats and recent runs.`)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Copy Run audit prompt' })).toBeNull()
+  // Reading why a scan scored nothing starts no work, so a viewer gets that prompt too.
+  cleanup()
+  renderTracker({ setup: setupRead({ agentReadiness: UNSCORED_SCAN }), account: { name: 'Viewer', role: 'viewer' } })
+  await findRow('AI Visibility')
+  expect(screen.getByText(DIAGNOSE_AUDIT)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Copy AI Visibility prompt' })).toBeNull()
 
   // Fully managed primary tracks hide Scheduled checks for a non-admin writer,
   // while an administrator keeps it preselected to site-audit.
@@ -421,45 +472,43 @@ test('next steps respect viewer access and managed schedule policies in the setu
   expect(screen.getByRole('link', { name: /Scheduled checks/ }).getAttribute('href')).toBe('/projects/$projectName/settings#scheduled-runs')
 })
 
-test('a complete setup still shows the next steps when an older server reports no first result time', async () => {
-  renderTracker({ setup: setupRead({ complete: true, firstResultAt: null }) })
-
-  await findRow('AI Visibility')
-  expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
-})
-
-test('a legacy setup read without firstResultAt still shows the next steps once complete', async () => {
-  // JSON drops the undefined key, the way an older server omits the field.
-  const legacy = { ...setupRead({ complete: true }), firstResultAt: undefined }
-  renderTracker({ setup: () => jsonResponse(legacy) })
-
-  await findRow('AI Visibility')
-  expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
-})
-
-test('clicking Open project or row result links after a first result records finish actions once', async () => {
-  const { requests } = renderTracker({
+test('a complete setup keeps its next steps when its runs carry no finish time and a later scan failed', async () => {
+  renderTracker({
     setup: setupRead({
-      complete: true,
-      agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
-      aiVisibility: {
-        state: 'completed', runId: 'run-ai', finishedAt: '2026-11-10T04:04:00.000Z', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'],
-        result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null },
-      },
+      complete: true, firstResultAt: null,
+      agentReadiness: { state: 'failed', runId: 'run-scan-2', error: 'Sitemap fetch failed: HTTP 503' },
     }),
   })
 
   await findRow('AI Visibility')
+  expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
+  // Setup completes only once a scan has finished, so the earlier scan's issues are still there to read.
+  expect(screen.getByText(INSPECT_AUDIT)).toBeTruthy()
+})
+
+test('clicking Open project or row result links after a first result records finish actions once', async () => {
+  const setup = setupRead({
+    complete: true,
+    agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } },
+    aiVisibility: {
+      state: 'completed', runId: 'run-ai', finishedAt: '2026-11-10T04:04:00.000Z', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'],
+      result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null },
+    },
+  })
+  const { requests } = renderTracker({ setup })
+
+  await findRow('AI Visibility')
+  // Reaching the next steps starts the finish step these actions complete.
+  await waitFor(() => expect(telemetry(requests)).toMatchObject([{ event: 'onboarding.started', step: 'finish', surface: 'platform' }]))
+  const completed = () => telemetry(requests).flatMap(event => event.event === 'onboarding.step_completed' ? [event] : [])
   fireEvent.click(screen.getByRole('link', { name: 'Open Agent Readiness' }))
   fireEvent.click(screen.getByRole('link', { name: 'Open AI Visibility' }))
-  // Header Open project shares the open_project nextAction and dedupes with Open AI Visibility.
+  await waitFor(() => expect(completed().map(event => event.nextAction)).toEqual(['review_page_health', 'open_project']))
+  // Header Open project shares the open_project nextAction, so it does not count a second time.
   fireEvent.click(screen.getByRole('link', { name: 'Open project' }))
-  await waitFor(() => expect(telemetry(requests).filter(event => event.event === 'onboarding.step_completed')).toHaveLength(2))
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-  const completed = telemetry(requests).filter(event => event.event === 'onboarding.step_completed')
-  expect(completed).toHaveLength(2)
-  expect(completed.map(event => event.nextAction)).toEqual(['review_page_health', 'open_project'])
-  for (const event of completed) {
+  expect(completed()).toHaveLength(2)
+  for (const event of completed()) {
     expect(event).toMatchObject({
       event: 'onboarding.step_completed',
       step: 'finish',
@@ -467,6 +516,13 @@ test('clicking Open project or row result links after a first result records fin
       surface: 'platform',
     })
   }
+
+  // On a later visit the header alone completes the step it did not start again.
+  cleanup()
+  const later = renderTracker({ setup })
+  await findRow('AI Visibility')
+  fireEvent.click(screen.getByRole('link', { name: 'Open project' }))
+  await waitFor(() => expect(telemetry(later.requests)).toMatchObject([{ event: 'onboarding.step_completed', nextAction: 'open_project' }]))
 })
 
 test('clicking Open project before any result records no finish telemetry', async () => {
@@ -560,7 +616,7 @@ test('a failed check with an unclassified engine error shows guidance and keeps 
   })
 
   const ai = await findRow('AI Visibility')
-  const remedy = within(ai).getByText('Gemini returned an unexpected error. Check the engine message for details, or try another engine.')
+  const remedy = within(ai).getByText('The Gemini check failed. Read the engine message for the cause, or try another engine.')
   const details = remedy.parentElement!.querySelector('details')!
   expect(details.open).toBe(true)
   expect(within(details).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
@@ -674,14 +730,18 @@ test.each([
 })
 
 test('a check started elsewhere after one launched here shows its own progress and result, never stuck at Queued', async () => {
+  const agentReadiness = { state: 'completed' as const, runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 70, pagesScored: 12 } }
+  const queries = { total: 5, nonBrand: 5, branded: 0, unclassified: 0 }
   const reads = [
-    setupRead({ aiVisibility: { blockedBy: null, engines: ['openrouter'] } }),
+    setupRead({ agentReadiness, aiVisibility: { queries, blockedBy: null, engines: ['openrouter'] } }),
     // The launch from the panel, before the read lists it.
-    setupRead({ aiVisibility: { blockedBy: null, engines: ['openrouter'] } }),
+    setupRead({ agentReadiness, aiVisibility: { queries, blockedBy: null, engines: ['openrouter'] } }),
     // A newer check, started from the CLI or an agent.
-    setupRead({ aiVisibility: { state: 'running', runId: 'cli-run', blockedBy: null, engines: ['openrouter'], progress: { answersSaved: 2, answersPlanned: 5 } } }),
+    setupRead({ agentReadiness, aiVisibility: { queries, state: 'running', runId: 'cli-run', blockedBy: null, engines: ['openrouter'], progress: { answersSaved: 2, answersPlanned: 5 } } }),
     setupRead({
+      agentReadiness,
       aiVisibility: {
+        queries,
         state: 'completed', runId: 'cli-run', baselineRunId: 'cli-run', blockedBy: null, engines: ['openrouter'],
         result: { answers: 5, engines: 1, queryCounts: { totalQueries: 5, citedQueries: 1, mentionedQueries: 2 }, queryCountsByClass: null },
       },
@@ -691,37 +751,49 @@ test('a check started elsewhere after one launched here shows its own progress a
   const { queryClient } = renderTracker({ setup: () => jsonResponse(reads[Math.min(read++, reads.length - 1)]!) })
   const setupKey = getApiV1ProjectsByNameSetupQueryKey({ client: heyClient, path: { name: PROJECT } })
 
+  const agentPrompt = () => screen.queryByRole('button', { name: 'Copy AI Visibility prompt' })?.previousElementSibling?.textContent ?? null
   fireEvent.click(await within(await findRow('AI Visibility')).findByRole('button', { name: 'Review first check' }))
+  expect(agentPrompt()).toContain(`run my first AI Visibility check for ${PROJECT}`)
   fireEvent.click(await within(row('AI Visibility')).findByRole('button', { name: 'Run first check' }))
   await waitFor(() => expect(within(row('AI Visibility')).getByText('Queued')).toBeTruthy())
+  // Nobody is asked to start the check that is already starting, then running.
+  expect(agentPrompt()).toBeNull()
 
   await queryClient.invalidateQueries({ queryKey: setupKey })
   await waitFor(() => expect(within(row('AI Visibility')).getByText('2 of 5 answers saved')).toBeTruthy())
+  expect(agentPrompt()).toBeNull()
   expect(within(row('AI Visibility')).getByText('Running')).toBeTruthy()
   expect(within(row('AI Visibility')).getByRole('button', { name: 'Cancel check' })).toBeTruthy()
 
   await queryClient.invalidateQueries({ queryKey: setupKey })
   await waitFor(() => expect(within(row('AI Visibility')).getByText('Complete')).toBeTruthy())
   expect(statusLines()[1]).toBe('AI Visibility check complete. 5 answers from 1 engine.')
+  expect(agentPrompt()).toContain(`review ${PROJECT} AI Visibility gaps`)
 })
 
 test('a scan or check that finishes here reads the runs list again, so the top bar never lags the row', async () => {
+  const aiVisibility = {
+    state: 'completed' as const, runId: 'run-ai', finishedAt: '2026-11-10T04:03:00.000Z', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'],
+    result: { answers: 1, engines: 1, queryCounts: null, queryCountsByClass: null },
+  }
   let reads = 0
   const { queryClient } = renderTracker({
     setup: () => {
       reads += 1
       return jsonResponse(reads === 1
-        ? setupRead({ agentReadiness: { state: 'running', runId: 'run-scan', progress: null } })
-        : setupRead({ agentReadiness: { state: 'failed', runId: 'run-scan', error: 'Site audit root URL rejected.' } }))
+        ? setupRead({ aiVisibility, agentReadiness: { state: 'running', runId: 'run-scan', progress: null } })
+        : setupRead({ aiVisibility, agentReadiness: { state: 'failed', runId: 'run-scan', error: 'Site audit root URL rejected.' } }))
     },
   })
   const runsKey = getApiV1RunsQueryKey({ client: heyClient })
   queryClient.setQueryData(runsKey, [])
 
   await within(await findRow('Agent Readiness')).findByText('Running')
+  expect(screen.queryByRole('button', { name: 'Copy Run audit prompt' })).toBeNull()
   expect(queryClient.getQueryState(runsKey)?.isInvalidated).toBe(false)
   await queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameSetupQueryKey({ client: heyClient, path: { name: PROJECT } }) })
   await within(row('Agent Readiness')).findByText('Failed')
+  expect(screen.getByRole('button', { name: 'Copy Run audit prompt' })).toBeTruthy()
   await waitFor(() => expect(queryClient.getQueryState(runsKey)?.isInvalidated).toBe(true))
 })
 

@@ -4,12 +4,14 @@ import { Bell, CalendarClock, Check, Copy, Database, LineChart, MapPin, Radar, S
 import type { LucideIcon } from 'lucide-react'
 import {
   ONBOARDING_FLOW_VERSION,
+  SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   shellQuote,
   type OnboardingNextAction,
   type OnboardingSurface,
 } from '@canonry/canonry-contracts'
 
 import { isEmbed, isLoopbackHostname, isManagedDashboard, isPublicDemo, shouldShowDashboardLocalAgentSetup } from '../../api.js'
+import { useAccount } from '../../contexts/account-context.js'
 import { useOnboardingTelemetry } from '../../hooks/use-onboarding-telemetry.js'
 import { LOCAL_MCP_COMMAND, LOCAL_PLUGIN_COMMANDS } from '../../lib/agent-setup-request.js'
 import { asyncHandler } from '../../lib/async-handler.js'
@@ -58,14 +60,24 @@ export interface NextStepsOptions {
   canSchedule?: boolean
   /** Whether local CLI and plugin setup copy is allowed on this deployment. */
   showLocalAgentSetup?: boolean
-  /** Whether self-hosted vendor names (DataForSEO) may appear in SEO data copy. */
-  showSeoVendor?: boolean
+  /** Whether this account administers the install; only an administrator can connect Search Console. */
+  isAdmin?: boolean
+  /** Whether this account can add the SEO data provider itself; the row then offers Set up and names one. */
+  canSetUpSeo?: boolean
   /** Whether the inline local agent panel is shown on the Your agent row. */
   inlineLocalAgent?: boolean
 }
 
+/** What a local agent can do now for each setup track; null leaves that track's rows out. */
+export interface LocalAgentWorkflows {
+  /** Read a finished Agent Readiness audit scan, find out why it scored no page, or run the first one. */
+  audit: 'inspect' | 'diagnose' | 'run' | null
+  /** Read a finished AI Visibility check, or get the first one done. */
+  visibility: 'summarize' | 'review-gaps' | 'suggest-queries' | 'first-check' | null
+}
+
 export interface LocalAgentWorkflow {
-  id: 'fix-audit' | 'cli' | 'visibility'
+  id: 'audit' | 'cli' | 'visibility'
   tag: string
   label: string
   value: string
@@ -81,70 +93,92 @@ const AGENT_PANEL_TABS: readonly SegmentedRadioOption<AgentPanelTab>[] = [
 ]
 
 /**
- * Inline local workflows and plugin commands render only when the caller opted
- * in, the deployment permits local agent setup, the dashboard is on a loopback
+ * Inline local workflows and plugin commands render only when there is a workflow
+ * to offer, the deployment permits local agent setup, the dashboard is on a loopback
  * host, and the page is neither embedded nor a public demo.
  */
 export function inlineLocalAgentAllowed(
-  inlineAgent: boolean,
+  hasWorkflow: boolean,
   showLocalAgentSetup: boolean,
   isLoopback: boolean,
   embed: boolean,
   demo: boolean,
 ): boolean {
-  return inlineAgent && showLocalAgentSetup && isLoopback && !embed && !demo
+  return hasWorkflow && showLocalAgentSetup && isLoopback && !embed && !demo
+}
+
+/** Write actions need an account that can write, on a page that is neither embedded nor a public demo. */
+export function canWriteFromNextSteps(canWrite: boolean, embed: boolean, demo: boolean): boolean {
+  return canWrite && !embed && !demo
 }
 
 /**
- * Self-hosted deployments can name DataForSEO in setup guidance; hosted,
- * managed, embedded, and demo dashboards keep SEO data copy vendor-neutral.
+ * SEO data sources live in the server's own config, so only an administrator of
+ * a self-hosted install can add one. Everyone else gets Open and
+ * vendor-neutral copy: their page shows the data, or who to ask for it.
  */
-export function showSeoVendorInSetup(
+export function canSetUpSeoInSetup(
+  canWrite: boolean,
+  isAdmin: boolean,
   showLocalAgentSetup: boolean,
   managedDashboard: boolean,
-  embed: boolean,
-  demo: boolean,
 ): boolean {
-  return showLocalAgentSetup && !managedDashboard && !embed && !demo
+  return canWrite && isAdmin && showLocalAgentSetup && !managedDashboard
+}
+
+function auditRows(kind: LocalAgentWorkflows['audit'], project: string): LocalAgentWorkflow[] {
+  switch (kind) {
+    case 'inspect':
+      return [
+        { id: 'audit', tag: 'Fix audit', label: 'Fix audit prompt', mono: false, value: `Use cnry to inspect ${project} Agent Readiness issues and propose the top fixes.` },
+        { id: 'cli', tag: 'CLI', label: 'Agent Readiness CLI command', mono: true, value: `cnry agent-readiness issues ${project} --format json` },
+      ]
+    // The setup read carries the scan's own reason, such as a blocked server or a redirect to another host.
+    case 'diagnose':
+      return [
+        { id: 'audit', tag: 'Fix scan', label: 'Fix scan prompt', mono: false, value: `Use cnry to find out why the last Agent Readiness audit scan of ${project} scored no pages and propose a fix.` },
+        { id: 'cli', tag: 'CLI', label: 'Project setup CLI command', mono: true, value: `cnry project setup ${project} --format json` },
+      ]
+    // The page cap is the one the tracker's own first scan uses.
+    case 'run':
+      return [
+        { id: 'audit', tag: 'Run audit', label: 'Run audit prompt', mono: false, value: `Use cnry to run a ${SITE_AUDIT_ONBOARDING_PAGE_LIMIT}-page Agent Readiness audit scan of ${project} and propose the top fixes.` },
+        { id: 'cli', tag: 'CLI', label: 'Agent Readiness CLI command', mono: true, value: `cnry agent-readiness run ${project} --max-pages ${SITE_AUDIT_ONBOARDING_PAGE_LIMIT} --wait` },
+      ]
+    case null:
+      return []
+  }
+}
+
+function visibilityPrompt(kind: NonNullable<LocalAgentWorkflows['visibility']>, project: string): string {
+  switch (kind) {
+    case 'summarize':
+      return `Use cnry to summarize ${project} AI Visibility stats and recent runs.`
+    case 'review-gaps':
+      return `Use cnry to review ${project} AI Visibility gaps and propose what to improve next.`
+    // The agent picks these queries and the check spends the operator's engine accounts, so both wait for a yes.
+    case 'suggest-queries':
+      return `Use cnry to suggest queries for ${project}, then run an AI Visibility check once I approve, or say what blocks it.`
+    case 'first-check':
+      return `Use cnry to run my first AI Visibility check for ${project}, or say what blocks it.`
+  }
 }
 
 /**
- * Concise single-line local workflows scoped to one project. Project names are
- * shell-quoted so commands and prompts stay copy-ready for names with spaces.
+ * Concise local workflows scoped to one project. Project names are shell-quoted
+ * so commands and prompts stay copy-ready for names with spaces.
  */
-export function buildLocalAgentWorkflows(
-  projectName: string,
-  options: { aiHasResult?: boolean; canWrite?: boolean } = {},
-): LocalAgentWorkflow[] {
-  const { aiHasResult = false, canWrite = true } = options
-  const quoted = shellQuote(projectName)
-  const visibilityPrompt = !canWrite
-    ? `Use cnry to summarize ${quoted} AI Visibility stats and recent runs.`
-    : aiHasResult
-      ? `Use cnry to review ${quoted} AI Visibility gaps and propose what to improve next.`
-      : `Use cnry to suggest queries for ${quoted} and run my first AI Visibility check.`
+export function buildLocalAgentWorkflows(projectName: string, { audit, visibility }: LocalAgentWorkflows): LocalAgentWorkflow[] {
+  const project = shellQuote(projectName)
   return [
-    {
-      id: 'fix-audit',
-      tag: 'Fix audit',
-      label: 'Fix audit prompt',
-      value: `Use cnry to inspect ${quoted} Agent Readiness issues and propose the top fixes.`,
-      mono: false,
-    },
-    {
-      id: 'cli',
-      tag: 'CLI',
-      label: 'Agent Readiness CLI command',
-      value: `cnry agent-readiness issues ${quoted} --format json`,
-      mono: true,
-    },
-    {
-      id: 'visibility',
+    ...auditRows(audit, project),
+    ...(visibility === null ? [] : [{
+      id: 'visibility' as const,
       tag: 'Visibility',
       label: 'AI Visibility prompt',
-      value: visibilityPrompt,
+      value: visibilityPrompt(visibility, project),
       mono: false,
-    },
+    }]),
   ]
 }
 
@@ -153,8 +187,9 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
     scheduleKind,
     canWrite = true,
     canSchedule = true,
+    isAdmin = true,
     showLocalAgentSetup = true,
-    showSeoVendor = showLocalAgentSetup,
+    canSetUpSeo = false,
     inlineLocalAgent = false,
   } = options
   const agentDetail = !showLocalAgentSetup
@@ -162,9 +197,6 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
     : inlineLocalAgent
       ? 'Use local agent workflows on this project, or add Claude Code, Codex, and MCP plugins.'
       : 'Read this project from Claude Code, Codex, or any MCP client.'
-  const seoDetail = showSeoVendor
-    ? 'Add third-party SEO data like DataForSEO for search demand and market rankings.'
-    : 'Add third-party SEO data for search demand, ranked searches, and market rankings.'
   const allSteps: NextStep[] = [
     {
       id: 'agent',
@@ -188,8 +220,10 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
       id: 'seo-data',
       icon: Database,
       label: 'SEO data',
-      detail: seoDetail,
-      action: canWrite ? 'Set up' : 'Open',
+      detail: canSetUpSeo
+        ? 'Add an SEO data provider like DataForSEO for search demand and rankings.'
+        : 'See search demand, ranked searches, and market rankings.',
+      action: canSetUpSeo ? 'Set up' : 'Open',
       to: '/projects/$projectName/seo-data',
       nextAction: 'connect_seo_data',
     },
@@ -198,7 +232,7 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
       icon: Search,
       label: 'Search Console',
       detail: 'Compare answer engines with the queries you already rank for.',
-      action: canWrite ? 'Connect' : 'Open',
+      action: canWrite && isAdmin ? 'Connect' : 'Open',
       to: '/projects/$projectName/search-console',
       nextAction: 'connect_search_console',
     },
@@ -215,7 +249,7 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
       id: 'schedule',
       icon: CalendarClock,
       label: 'Scheduled checks',
-      detail: 'Re-run Agent Readiness and AI Visibility on a schedule instead of by hand.',
+      detail: 'Re-measure on a schedule instead of by hand.',
       action: 'Set up',
       to: '/projects/$projectName/settings',
       ...(scheduleKind === undefined ? {} : { search: { scheduleKind } }),
@@ -227,7 +261,7 @@ export function buildNextSteps(options: NextStepsOptions = {}): NextStep[] {
       id: 'notifications',
       icon: Bell,
       label: 'Notifications',
-      detail: 'Send a webhook when a check finishes or a score moves.',
+      detail: 'Send a webhook when a check finishes or mentions and citations change.',
       action: 'Set up',
       to: '/projects/$projectName/settings',
       hash: 'notifications',
@@ -257,33 +291,36 @@ export function NextSteps({
   scheduleKind,
   canWrite = true,
   canSchedule = true,
-  inlineAgent = false,
-  aiHasResult = false,
+  inlineAgent,
 }: {
   projectName: string
   onboardingSurface?: OnboardingSurface
   scheduleKind?: 'answer-visibility' | 'site-audit'
   canWrite?: boolean
   canSchedule?: boolean
-  /** Expand Your agent inline with local workflows, plugins, and MCP on local installs. */
-  inlineAgent?: boolean
-  /** Tailors the local AI Visibility prompt once a visibility result already exists. */
-  aiHasResult?: boolean
+  /**
+   * What a local agent can do on this project now. It expands Your agent inline
+   * on local installs; with nothing to offer, the row links to Agent setup.
+   */
+  inlineAgent?: LocalAgentWorkflows
 }) {
+  const { isAdmin } = useAccount()
   const showLocalAgentSetup = shouldShowDashboardLocalAgentSetup()
   const managedDashboard = isManagedDashboard()
   const embed = isEmbed()
   const demo = isPublicDemo()
   const isLoopback = typeof window !== 'undefined' && isLoopbackHostname(window.location.hostname)
-  const effectiveCanWrite = canWrite && !embed && !demo
-  const showInlineAgent = inlineLocalAgentAllowed(inlineAgent, showLocalAgentSetup, isLoopback, embed, demo)
-  const showSeoVendor = showSeoVendorInSetup(showLocalAgentSetup, managedDashboard, embed, demo)
+  const effectiveCanWrite = canWriteFromNextSteps(canWrite, embed, demo)
+  const workflows = inlineAgent ? buildLocalAgentWorkflows(projectName, inlineAgent) : []
+  const showInlineAgent = inlineLocalAgentAllowed(workflows.length > 0, showLocalAgentSetup, isLoopback, embed, demo)
+  const canSetUpSeo = canSetUpSeoInSetup(effectiveCanWrite, isAdmin, showLocalAgentSetup, managedDashboard)
   const steps = buildNextSteps({
     scheduleKind,
     canWrite: effectiveCanWrite,
     canSchedule,
+    isAdmin,
     showLocalAgentSetup,
-    showSeoVendor,
+    canSetUpSeo,
     inlineLocalAgent: showInlineAgent,
   })
   const { onboardingSessionId, emit } = useOnboardingTelemetry(onboardingSurface ?? 'platform')
@@ -322,9 +359,7 @@ export function NextSteps({
               <InlineLocalAgentRow
                 key={`${step.id}:${projectName}`}
                 step={step}
-                projectName={projectName}
-                aiHasResult={aiHasResult}
-                canWrite={effectiveCanWrite}
+                workflows={workflows}
                 onAgentAction={() => reportAction(step.id, step.nextAction)}
               />
             )
@@ -341,24 +376,22 @@ export function NextSteps({
                   params={{ projectName }}
                   {...(search === undefined ? {} : { search })}
                   {...(hash === undefined ? {} : { hash })}
-                  aria-label={`${action} ${label}`}
                   onClick={() => reportAction(id, nextAction)}
                   className="col-start-3 row-start-1 justify-self-end text-label-14-strong text-link underline-offset-4 hover:underline sm:col-start-4"
                 >
-                  {action}
-                  <span className="sr-only"> {label}</span>
+                  {action}{' '}
+                  <span className="sr-only">{label}</span>
                 </Link>
               ) : (
                 <a
                   href={href}
                   target="_blank"
                   rel="noreferrer"
-                  aria-label={`${action} ${label}`}
                   onClick={() => reportAction(id, nextAction)}
                   className="col-start-3 row-start-1 justify-self-end text-label-14-strong text-link underline-offset-4 hover:underline sm:col-start-4"
                 >
-                  {action}
-                  <span className="sr-only"> {label}</span>
+                  {action}{' '}
+                  <span className="sr-only">{label}</span>
                 </a>
               )}
             </li>
@@ -371,15 +404,11 @@ export function NextSteps({
 
 function InlineLocalAgentRow({
   step,
-  projectName,
-  aiHasResult,
-  canWrite,
+  workflows,
   onAgentAction,
 }: {
   step: NextStep
-  projectName: string
-  aiHasResult: boolean
-  canWrite: boolean
+  workflows: LocalAgentWorkflow[]
   onAgentAction: () => void
 }) {
   const Icon = step.icon
@@ -387,25 +416,26 @@ function InlineLocalAgentRow({
   const fallbackId = useId()
   const [expanded, setExpanded] = useState(true)
   const [tab, setTab] = useState<AgentPanelTab>('workflow')
-  const [copiedState, setCopiedState] = useState<{ key: string; label: string } | null>(null)
-  const [failedCopy, setFailedCopy] = useState<{ label: string; value: string } | null>(null)
-  const workflows = buildLocalAgentWorkflows(projectName, { aiHasResult, canWrite })
+  const [lastCopy, setLastCopy] = useState<{ label: string; value: string; failed: boolean } | null>(null)
+  // A track that finishes swaps its prompt while the page is open. A copy belongs to the text, never
+  // to the row, so its Copied mark or its text to select by hand goes when that text does.
+  if (lastCopy && tab === 'workflow' && !workflows.some(workflow => workflow.value === lastCopy.value)) setLastCopy(null)
+  const copied = lastCopy && !lastCopy.failed ? lastCopy : null
+  const fallback = lastCopy?.failed ? lastCopy : null
 
   const handleTabChange = (next: AgentPanelTab) => {
     setTab(next)
-    setFailedCopy(null)
+    setLastCopy(null)
   }
 
-  const copyValue = async (key: string, label: string, value: string) => {
+  const copyValue = async (label: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value)
       trackUiAction('agent_setup.copy')
       onAgentAction()
-      setCopiedState({ key, label })
-      setFailedCopy(null)
+      setLastCopy({ label, value, failed: false })
     } catch {
-      setCopiedState(null)
-      setFailedCopy({ label, value })
+      setLastCopy({ label, value, failed: true })
     }
   }
 
@@ -448,22 +478,16 @@ function InlineLocalAgentRow({
           {tab === 'workflow' ? (
             <div className="space-y-2">
               <p className="text-copy-13 text-secondary">
-                Paste into Claude Code, Codex, or Cursor. Works now with <code className="font-mono text-heading">cnry</code>.
+                Paste into Claude Code, Codex, or Cursor where <code className="font-mono text-heading">cnry</code> is set up for this dashboard.
               </p>
               <div className="material-base divide-y divide-default overflow-hidden">
                 {workflows.map(workflow => {
-                  const key = `workflow:${workflow.id}`
-                  const isCopied = copiedState?.key === key
+                  const isCopied = copied?.value === workflow.value
                   return (
                     <div key={workflow.id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                      <div className="flex min-w-0 items-baseline gap-2.5">
+                      <div className="flex min-w-0 flex-col gap-x-2.5 gap-y-0.5 sm:flex-row sm:items-baseline">
                         <span className="w-16 shrink-0 text-label-12-strong text-secondary">{workflow.tag}</span>
-                        <span
-                          className={`truncate ${workflow.mono ? 'text-copy-13-mono' : 'text-copy-13'} text-heading`}
-                          title={workflow.value}
-                        >
-                          {workflow.value}
-                        </span>
+                        <span className={`min-w-0 break-words ${workflow.mono ? 'text-copy-13-mono' : 'text-copy-13'} text-heading`}>{workflow.value}</span>
                       </div>
                       <Button
                         type="button"
@@ -471,7 +495,7 @@ function InlineLocalAgentRow({
                         size="sm"
                         aria-label={`${isCopied ? 'Copied' : 'Copy'} ${workflow.label}`}
                         className="shrink-0 pointer-coarse:min-h-11"
-                        onClick={asyncHandler(() => copyValue(key, workflow.label, workflow.value))}
+                        onClick={asyncHandler(() => copyValue(workflow.label, workflow.value))}
                       >
                         {isCopied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
                         {isCopied ? 'Copied' : 'Copy'}
@@ -485,8 +509,7 @@ function InlineLocalAgentRow({
             <div className="space-y-2">
               <p className="text-copy-13 text-secondary">Adds typed MCP tools and Canonry skills. Reload your client after installing.</p>
               {LOCAL_PLUGIN_COMMANDS.map(({ client, command }) => {
-                const key = `plugin:${client}`
-                const isCopied = copiedState?.key === key
+                const isCopied = copied?.value === command
                 return (
                   <div key={client} className="material-base flex items-start justify-between gap-3 px-3 py-2.5">
                     <div className="min-w-0">
@@ -499,7 +522,7 @@ function InlineLocalAgentRow({
                       size="sm"
                       aria-label={`${isCopied ? 'Copied' : 'Copy'} ${client} commands`}
                       className="shrink-0 pointer-coarse:min-h-11"
-                      onClick={asyncHandler(() => copyValue(key, `${client} commands`, command))}
+                      onClick={asyncHandler(() => copyValue(`${client} commands`, command))}
                     >
                       {isCopied ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
                       {isCopied ? 'Copied' : 'Copy'}
@@ -519,12 +542,12 @@ function InlineLocalAgentRow({
                   type="button"
                   variant="outline"
                   size="sm"
-                  aria-label={`${copiedState?.key === 'mcp:stdio' ? 'Copied' : 'Copy'} MCP command`}
+                  aria-label={`${copied?.value === LOCAL_MCP_COMMAND ? 'Copied' : 'Copy'} MCP command`}
                   className="shrink-0 pointer-coarse:min-h-11"
-                  onClick={asyncHandler(() => copyValue('mcp:stdio', 'MCP command', LOCAL_MCP_COMMAND))}
+                  onClick={asyncHandler(() => copyValue('MCP command', LOCAL_MCP_COMMAND))}
                 >
-                  {copiedState?.key === 'mcp:stdio' ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
-                  {copiedState?.key === 'mcp:stdio' ? 'Copied' : 'Copy'}
+                  {copied?.value === LOCAL_MCP_COMMAND ? <Check className="size-3.5" aria-hidden="true" /> : <Copy className="size-3.5" aria-hidden="true" />}
+                  {copied?.value === LOCAL_MCP_COMMAND ? 'Copied' : 'Copy'}
                 </Button>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-2 text-label-13">
@@ -540,17 +563,18 @@ function InlineLocalAgentRow({
             </div>
           )}
 
-          {copiedState ? <p role="status" className="sr-only">Copied {copiedState.label}.</p> : null}
+          {/* Stays in the page: screen readers announce a change to a status, not a status that arrives with its text. */}
+          <p role="status" className="sr-only">{copied ? `Copied ${copied.label}.` : null}</p>
 
-          {failedCopy ? (
+          {fallback ? (
             <div className="space-y-1.5">
-              <p className="text-label-13 text-secondary">Copy unavailable. Select the text below.</p>
-              <label htmlFor={fallbackId} className="sr-only">{failedCopy.label} text</label>
+              <p role="alert" className="text-label-13 text-secondary">Copy unavailable. Select the text below.</p>
+              <label htmlFor={fallbackId} className="sr-only">{fallback.label} text</label>
               <textarea
                 id={fallbackId}
                 readOnly
-                rows={failedCopy.value.includes('\n') ? 2 : 1}
-                value={failedCopy.value}
+                rows={fallback.value.includes('\n') ? 2 : 1}
+                value={fallback.value}
                 className="w-full rounded-md border border-default bg-bg p-2.5 text-copy-13-mono text-heading"
               />
             </div>

@@ -174,7 +174,7 @@ describe('project setup transports', () => {
       // The credit belongs to the OpenRouter connection, not the model routed through it.
       '                               Your OpenRouter account is out of credit. Add credit at OpenRouter, then run the check again.',
       '                               claude: Upstream error',
-      '                               Claude returned an unexpected error. Check the engine message for details, or try another engine.',
+      '                               The Claude check failed. Read the engine message for the cause, or try another engine.',
       'Next: see why the check failed, then fix the engine: cnry run show check-1',
     ].join('\n'))
   })

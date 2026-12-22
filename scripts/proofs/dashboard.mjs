@@ -123,12 +123,33 @@ export const dashboardRules = [
     '(outcome === "site-audit") === (!(scanManaged && !isAdmin) && ((scanHasResult && !aiHasResult) || visibilityManaged))',
     'outcome === "site-audit" || outcome === undefined',
   ], { output: 'string | undefined' }),
-  rule('components/shared/NextSteps.tsx', 'inlineLocalAgentAllowed(inlineAgent, showLocalAgentSetup, isLoopback, embed, demo)', [
-    'outcome === (inlineAgent && showLocalAgentSetup && isLoopback && !embed && !demo)',
+  rule('components/shared/NextSteps.tsx', 'inlineLocalAgentAllowed(hasWorkflow, showLocalAgentSetup, isLoopback, embed, demo)', [
+    'outcome === (hasWorkflow && showLocalAgentSetup && isLoopback && !embed && !demo)',
   ]),
-  rule('components/shared/NextSteps.tsx', 'showSeoVendorInSetup(showLocalAgentSetup, managedDashboard, embed, demo)', [
-    'outcome === (showLocalAgentSetup && !managedDashboard && !embed && !demo)',
+  rule('components/shared/NextSteps.tsx', 'canWriteFromNextSteps(canWrite, embed, demo)', [
+    'outcome === (canWrite && !embed && !demo)',
   ]),
+  rule('components/shared/NextSteps.tsx', 'canSetUpSeoInSetup(canWrite, isAdmin, showLocalAgentSetup, managedDashboard)', [
+    'outcome === (canWrite && isAdmin && showLocalAgentSetup && !managedDashboard)',
+  ]),
+  rule('pages/ProjectSetupTracker.tsx', 'anyScanFinished(setupComplete, latestScanFinished, hasFirstResult, aiHasResult)', [
+    'outcome === (setupComplete || latestScanFinished || (hasFirstResult && !aiHasResult))',
+  ]),
+  // A prompt never reads a result that does not exist, starts work already under
+  // way, or asks a viewer to start any.
+  rule('pages/ProjectSetupTracker.tsx', 'auditWorkflow(canWrite, scanActive, scanHasResult, scanScoredNothing)', [
+    '(outcome === "diagnose") === scanScoredNothing',
+    '(outcome === "inspect") === (scanHasResult && !scanScoredNothing)',
+    '(outcome === "run") === (canWrite && !scanActive && !scanHasResult && !scanScoredNothing)',
+    '(outcome === null) === (!scanHasResult && !scanScoredNothing && (!canWrite || scanActive))',
+  ], { output: 'string | null' }),
+  rule('pages/ProjectSetupTracker.tsx', 'visibilityWorkflow(canWrite, checkActive, aiHasResult, needsQueries)', [
+    '(outcome === "review-gaps") === (canWrite && aiHasResult)',
+    '(outcome === "summarize") === (!canWrite && aiHasResult)',
+    '(outcome === "suggest-queries") === (canWrite && !checkActive && !aiHasResult && needsQueries)',
+    '(outcome === "first-check") === (canWrite && !checkActive && !aiHasResult && !needsQueries)',
+    '(outcome === null) === (!aiHasResult && (!canWrite || checkActive))',
+  ], { output: 'string | null' }),
   rule('components/project/ScheduleSection.tsx', 'isManagedScheduleReadOnly(managed, isSiteAudit, isAdmin)', [
     'outcome === (managed && !(isSiteAudit && isAdmin))',
   ]),

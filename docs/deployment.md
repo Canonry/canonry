@@ -212,17 +212,18 @@ For containers, set `CANONRY_DASHBOARD_SHOW_LOCAL_AGENT_SETUP=0` and restart.
 The environment value overrides YAML; `1` restores local instructions. Blank or
 unrecognized environment values fall back to YAML, then the default `true`.
 
-This setting changes only Agent Setup presentation. CLI, API, MCP, permissions,
-and hosted connector readiness stay the same. Whether local instructions appear
-depends only on this setting, not on public URL, readiness, or user role. With
-them on, a dashboard opened on the computer running Canonry (localhost) leads
+This setting changes only what Agent Setup and project setup show. CLI, API,
+MCP, permissions, and hosted connector readiness stay the same. On Agent Setup,
+whether local instructions appear depends only on this setting, not on public
+URL, readiness, or user role. With them on, a dashboard opened on localhost leads
 with the agent setup request and plugin commands until hosted setup is ready;
 any other dashboard leads with hosted setup and keeps local instructions
 collapsed. Both views include hosted
 connection steps when configured; the client view never falls back to local
 commands if hosted setup needs attention. `showResourceLinks: false` hides
 repository documentation links while retaining the ChatGPT and Claude help
-links.
+links. Project setup shows prompts for a local agent only on localhost, and only
+with this setting on.
 
 ### Brand mark
 
@@ -285,6 +286,8 @@ Simple and Advanced Measurement dashboards use the same presentation policy:
 - `site-audit` hides scan launch and retry controls, plus next-scan settings, for
   **viewers only**. Admins retain scan controls so they can investigate failures
   from Agent Readiness. Both scan dispatchers also suppress managed viewer launches.
+  In **Settings → Scheduled runs**, admins can change the scan schedule and other
+  accounts with write access can only read it. Viewers cannot open project Settings.
   This role-aware scan policy deliberately differs from the legacy sweep policy.
 
 Managed status reads the corresponding schedule's actual `nextRunAt`.

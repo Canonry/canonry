@@ -37,6 +37,8 @@ For a site you control, you can run a bounded [Agent Readiness scan](/site-healt
 cnry agent-readiness run my-site --max-pages 50 --wait --format json
 ```
 
+Once this scan or your first AI check has a result, [project setup](http://127.0.0.1:4100/setup?project=my-site) lists what to do next. On your own machine it starts with prompts to paste into your coding agent.
+
 ## Check an AI answer
 
 Connect a [provider](/providers) in Settings. Choose a query a customer might ask without naming your brand. Add any [competitors](/cli/competitor) you want to track before the run.

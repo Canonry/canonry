@@ -41,7 +41,7 @@ import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { JobProgress } from '../components/shared/JobProgress.js'
-import { NextSteps } from '../components/shared/NextSteps.js'
+import { NextSteps, type LocalAgentWorkflows } from '../components/shared/NextSteps.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow, setupRowMark } from '../components/setup/SetupTracker.js'
 import { AiVisibilitySetupPanel, type SetupPanelStep } from '../components/setup/AiVisibilitySetupPanel.js'
 import { FeaturedAnswer, FirstResultTable, featuredSetupAnswer } from '../components/setup/FirstResult.js'
@@ -63,9 +63,55 @@ function isActive(state: SetupTrackState): boolean {
   return state === SetupTrackStates.queued || state === SetupTrackStates.running
 }
 
+function hasResult(state: SetupTrackState): boolean {
+  return state === SetupTrackStates.completed || state === SetupTrackStates.partial
+}
+
 /** A row whose next step starts something: never run, cancelled, or failed. */
 function needsStart(state: SetupTrackState): boolean {
   return state === SetupTrackStates.not_started || state === SetupTrackStates.cancelled || state === SetupTrackStates.failed
+}
+
+/**
+ * Whether any Agent Readiness audit scan has finished. The read names only the
+ * latest one: while a newer scan runs or after it fails, a first result that
+ * AI Visibility does not own is still the earlier scan's.
+ */
+export function anyScanFinished(
+  setupComplete: boolean,
+  latestScanFinished: boolean,
+  hasFirstResult: boolean,
+  aiHasResult: boolean,
+): boolean {
+  return setupComplete || latestScanFinished || (hasFirstResult && !aiHasResult)
+}
+
+/**
+ * What a local agent can do about Agent Readiness now. A first scan already
+ * under way, or a viewer with no result to read, leaves nothing to offer. A
+ * scan that scored no page has no issues to inspect, only a reason to find.
+ */
+export function auditWorkflow(
+  canWrite: boolean,
+  scanActive: boolean,
+  scanHasResult: boolean,
+  scanScoredNothing: boolean,
+): LocalAgentWorkflows['audit'] {
+  if (scanScoredNothing) return 'diagnose'
+  if (scanHasResult) return 'inspect'
+  return canWrite && !scanActive ? 'run' : null
+}
+
+/** What a local agent can do about AI Visibility now, by the same rule. */
+export function visibilityWorkflow(
+  canWrite: boolean,
+  checkActive: boolean,
+  aiHasResult: boolean,
+  needsQueries: boolean,
+): LocalAgentWorkflows['visibility'] {
+  if (aiHasResult) return canWrite ? 'review-gaps' : 'summarize'
+  if (!canWrite || checkActive) return null
+  return needsQueries ? 'suggest-queries' : 'first-check'
 }
 
 /** True when this account can schedule at least one primary setup track in Settings. */
@@ -212,12 +258,10 @@ export function ProjectSetupTracker({
   const ai = setup.tracks.aiVisibility
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
-  // Older servers omit firstResultAt; complete alone still means a result exists.
-  const hasFirstResult = setup.complete || (setup.firstResultAt ?? null) !== null
-  const scanHasResult = scan.state === SetupTrackStates.completed || scan.state === SetupTrackStates.partial
-  const aiHasResult = ai.baselineRunId !== null
-    || ai.state === SetupTrackStates.completed
-    || ai.state === SetupTrackStates.partial
+  // A run stored without a finish time cannot date the first result; complete still means there is one.
+  const hasFirstResult = setup.complete || setup.firstResultAt !== null
+  const aiHasResult = setup.complete || ai.baselineRunId !== null || hasResult(ai.state)
+  const scanHasResult = anyScanFinished(setup.complete, hasResult(scan.state), hasFirstResult, aiHasResult)
   const visibilityManaged = isDashboardManagedRunKind(SchedulableRunKinds['answer-visibility'])
   const scanManaged = isDashboardManagedRunKind(SchedulableRunKinds['site-audit'])
   const canSchedule = canScheduleInSetup(canWrite, visibilityManaged, scanManaged, isAdmin)
@@ -325,8 +369,17 @@ export function ProjectSetupTracker({
           scheduleKind={scheduleKind}
           canWrite={canWrite}
           canSchedule={canSchedule}
-          inlineAgent
-          aiHasResult={aiHasResult}
+          inlineAgent={{
+            // Only a finished scan carries a result, so a rescan under way never reads as one that scored nothing.
+            audit: auditWorkflow(canWrite, isActive(scan.state), scanHasResult, scan.result?.pagesScored === 0),
+            visibility: visibilityWorkflow(
+              canWrite,
+              isActive(ai.state) || checkStarting,
+              aiHasResult,
+              // An Advanced project takes its queries from the measurement plan, not this list.
+              ai.mode !== 'advanced' && ai.queries.total === 0,
+            ),
+          }}
         />
       ) : null}
     </div>

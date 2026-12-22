@@ -112,7 +112,7 @@ describe('providerFailureRemedy', () => {
   })
 
   it('names a next step for an unclassified failure, and none for a parse error or an error stored without a kind', () => {
-    expect(providerFailureRemedy('UNKNOWN', 'Gemini')).toBe('Gemini returned an unexpected error. Check the engine message for details, or try another engine.')
+    expect(providerFailureRemedy('UNKNOWN', 'Gemini')).toBe('The Gemini check failed. Read the engine message for the cause, or try another engine.')
     expect(providerFailureRemedy('PARSE_ERROR', 'Gemini')).toBeNull()
     expect(providerFailureRemedy(null, 'Gemini')).toBeNull()
     expect(providerFailureRemedy(undefined, 'Gemini')).toBeNull()

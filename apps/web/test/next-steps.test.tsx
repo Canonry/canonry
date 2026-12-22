@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import {
   createMemoryHistory,
@@ -12,11 +13,13 @@ import {
   ONBOARDING_FLOW_VERSION,
   onboardingTelemetryEventSchema,
   uiTelemetryEventSchema,
+  WILDCARD_SCOPE,
   type OnboardingSurface,
   type UiTelemetryEvent,
 } from '@canonry/canonry-contracts'
 
-import { NextSteps } from '../src/components/shared/NextSteps.js'
+import { NextSteps, type LocalAgentWorkflows } from '../src/components/shared/NextSteps.js'
+import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-context.js'
 import { LOCAL_MCP_COMMAND, LOCAL_PLUGIN_COMMANDS } from '../src/lib/agent-setup-request.js'
 import { configureUiTelemetry, resetUiTelemetryForTests, setUiPageFromRoute } from '../src/lib/ui-telemetry.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
@@ -51,11 +54,12 @@ async function renderNextSteps(
     scheduleKind?: 'answer-visibility' | 'site-audit'
     canWrite?: boolean
     canSchedule?: boolean
-    inlineAgent?: boolean
-    aiHasResult?: boolean
+    inlineAgent?: LocalAgentWorkflows
+    /** Signs the page in with this key; without one, an install with no accounts has full access. */
+    apiKey?: ApiKeyAccess
   },
 ) {
-  const props = typeof options === 'string' ? { onboardingSurface: options } : (options ?? {})
+  const { apiKey, ...props } = typeof options === 'string' ? { onboardingSurface: options } : (options ?? {})
   const requests: Array<{ path: string; method?: string; body?: RequestInit['body'] }> = []
   const restore = mockFetch(async (url, init) => {
     const path = pathOf(url)
@@ -65,14 +69,18 @@ async function renderNextSteps(
   })
   onTestFinished(restore)
 
-  const rootRoute = createRootRoute({
-    component: () => (
-      <>
-        <NextSteps projectName={projectName} {...props} />
+  let setOffered: (next: LocalAgentWorkflows) => void = () => {}
+  function Page() {
+    const [inlineAgent, setInlineAgent] = useState(props.inlineAgent)
+    setOffered = setInlineAgent
+    return (
+      <AccountProvider account={null} apiKey={apiKey}>
+        <NextSteps projectName={projectName} {...props} inlineAgent={inlineAgent} />
         <Outlet />
-      </>
-    ),
-  })
+      </AccountProvider>
+    )
+  }
+  const rootRoute = createRootRoute({ component: Page })
   const router = createRouter({
     routeTree: rootRoute.addChildren([
       createRoute({ getParentRoute: () => rootRoute, path: '/', component: () => null }),
@@ -88,7 +96,17 @@ async function renderNextSteps(
   })
   await router.load()
   const { container, unmount } = render(<RouterProvider router={router} />)
-  return { container, requests, unmount }
+  /** What the setup page does when a poll finds a track changed: same panel, new prompts. */
+  const offer = (next: LocalAgentWorkflows) => act(() => setOffered(next))
+  return { container, requests, unmount, offer }
+}
+
+/** The state most new installs reach first: the audit scan finished, and no check or queries exist. */
+const SCAN_ONLY: LocalAgentWorkflows = { audit: 'inspect', visibility: 'suggest-queries' }
+
+/** What the open agent panel offers to copy, in order. */
+function copyNames(): string[] {
+  return screen.getAllByRole('button', { name: /^Copy / }).map(button => button.getAttribute('aria-label') ?? '')
 }
 
 /** The action link's accessible name: its visible verb plus its sr-only row. */
@@ -123,9 +141,9 @@ test('each named action links to the encoded project or the shared agent setup p
   expect(rows[1]?.textContent).toContain('Server traffic')
   expect(rows[1]?.textContent).toContain('See AI crawlers and fetches from Cloudflare, Vercel, Cloud Run, WordPress, or logs.')
   expect(rows[2]?.textContent).toContain('SEO data')
-  expect(rows[2]?.textContent).toContain('Add third-party SEO data like DataForSEO for search demand and market rankings.')
+  expect(rows[2]?.textContent).toContain('Add an SEO data provider like DataForSEO for search demand and rankings.')
   expect(rows[5]?.textContent).toContain('Scheduled checks')
-  expect(rows[5]?.textContent).toContain('Re-run Agent Readiness and AI Visibility on a schedule instead of by hand.')
+  expect(rows[5]?.textContent).toContain('Re-measure on a schedule instead of by hand.')
 
   // Each action link carries its row name in sr-only text, so "Set up" and "Connect"
   // stay unambiguous when read out of context.
@@ -158,21 +176,34 @@ test('each named action links to the encoded project or the shared agent setup p
     'Open Local presence',
   ])
 
+  // Only an administrator can add an SEO source or connect Search Console, so another
+  // writer opens those pages and never reads an instruction they cannot follow.
+  cleanup()
+  const writer = await renderNextSteps('my project/v2', {
+    apiKey: { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false },
+  })
+  expect(linkNames(writer.container).slice(1, 5)).toEqual([
+    'Connect Server traffic',
+    'Open SEO data',
+    'Open Search Console',
+    'Connect Google Analytics',
+  ])
+  expect(screen.getByText('See search demand, ranked searches, and market rankings.')).toBeTruthy()
+
   // Managed read-only scheduling hides Scheduled checks independently of Notifications,
-  // and managed dashboards keep SEO data copy vendor-neutral (no DataForSEO).
+  // and a hosted operator owns the SEO source, so even an administrator only opens it.
   cleanup()
   window.__CANONRY_CONFIG__ = { dashboard: { managedInstance: true } }
   const managedWriter = await renderNextSteps('my project/v2', { canWrite: true, canSchedule: false })
   expect(linkNames(managedWriter.container)).toEqual([
     'Set up Your agent',
     'Connect Server traffic',
-    'Set up SEO data',
+    'Open SEO data',
     'Connect Search Console',
     'Connect Google Analytics',
     'Set up Notifications',
     'Open Local presence',
   ])
-  expect(screen.getByText('Add third-party SEO data for search demand, ranked searches, and market rankings.')).toBeTruthy()
   expect(screen.queryByText(/DataForSEO/i)).toBeNull()
 })
 
@@ -191,6 +222,10 @@ test('rendering reports the finish step once per session on the platform surface
   const second = await renderNextSteps('my project/v2', 'platform')
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(onboardingEvents(second.requests)).toEqual([])
+  // Each project finishes its own setup.
+  second.unmount()
+  const other = await renderNextSteps('acme', 'platform')
+  await waitFor(() => expect(onboardingEvents(other.requests).map(event => event.event)).toEqual(['onboarding.started']))
 })
 
 test('each action reports the finish step once with its next action', async () => {
@@ -255,20 +290,22 @@ test('inline local agent panel leads with workflows, switches to plugins and MCP
 
   const { container, requests } = await renderNextSteps('my project/v2', {
     onboardingSurface: 'platform',
-    inlineAgent: true,
+    inlineAgent: SCAN_ONLY,
   })
   await waitFor(() => expect(onboardingEvents(requests)).toHaveLength(1))
 
   // Single h2 hierarchy stays intact even with the expanded inline panel.
   expect([...container.querySelectorAll('h1, h2, h3, h4')]).toHaveLength(1)
   expect(screen.getByRole('radio', { name: 'Local workflow' }).getAttribute('aria-checked')).toBe('true')
+  expect(copyNames()).toEqual(['Copy Fix audit prompt', 'Copy Agent Readiness CLI command', 'Copy AI Visibility prompt'])
   expect(screen.getByText("cnry agent-readiness issues 'my project/v2' --format json")).toBeTruthy()
-  expect(screen.getByText("Use cnry to suggest queries for 'my project/v2' and run my first AI Visibility check.")).toBeTruthy()
+  expect(screen.getByText("Use cnry to suggest queries for 'my project/v2', then run an AI Visibility check once I approve, or say what blocks it.")).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Full Agent setup' }).getAttribute('href')).toBe('/agent-setup')
 
   // Clipboard denial shows selectable fallback text and records no copy or finish telemetry.
   fireEvent.click(screen.getByRole('button', { name: /Copy Agent Readiness CLI command/ }))
   const fallback = await screen.findByRole('textbox', { name: 'Agent Readiness CLI command text' }) as HTMLTextAreaElement
+  expect(screen.getByRole('alert').textContent).toBe('Copy unavailable. Select the text below.')
   expect(fallback.readOnly).toBe(true)
   expect(fallback.value).toBe("cnry agent-readiness issues 'my project/v2' --format json")
   expect(sentUi.filter(event => event.event === 'ui.action')).toEqual([])
@@ -303,27 +340,78 @@ test('inline local agent panel leads with workflows, switches to plugins and MCP
   expect(toggle.getAttribute('aria-expanded')).toBe('true')
   fireEvent.click(toggle)
   expect(screen.queryByRole('radiogroup', { name: 'Agent connection path' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: /Set up Your agent/ }))
+  const reopen = screen.getByRole('button', { name: /Set up Your agent/ })
+  expect(reopen.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(reopen)
   expect(screen.getByRole('radiogroup', { name: 'Agent connection path' })).toBeTruthy()
 
-  // Completed AI Visibility and viewer access tailor the Visibility workflow prompt.
-  cleanup()
-  await renderNextSteps('acme', { inlineAgent: true, aiHasResult: true })
+  // Opening the full guide finishes the step too, for someone who copies nothing here.
+  for (const [tab, link] of [['Local workflow', 'Full Agent setup'], ['MCP & hosted', 'Open Agent setup']] as const) {
+    cleanup()
+    const visit = await renderNextSteps('acme', { onboardingSurface: 'platform', inlineAgent: SCAN_ONLY })
+    fireEvent.click(screen.getByRole('radio', { name: tab }))
+    fireEvent.click(screen.getByRole('link', { name: link }))
+    await waitFor(() => expect(onboardingEvents(visit.requests).filter(event => event.event === 'onboarding.step_completed'), link)
+      .toMatchObject([{ nextAction: 'copy_agent_command' }]))
+  }
+})
+
+test('the prompts follow the project while the page is open, and a copy never carries over to a changed prompt', async () => {
+  const writeText = vi.fn<(text: string) => Promise<void>>()
+    .mockRejectedValueOnce(new Error('Permission denied'))
+    .mockResolvedValue(undefined)
+  setClipboard({ writeText })
+  const { offer } = await renderNextSteps('acme', { inlineAgent: { audit: 'run', visibility: 'review-gaps' } })
+
+  // Without a finished scan there are no issues to inspect, so the audit rows run the first one.
+  expect(copyNames()).toEqual(['Copy Run audit prompt', 'Copy Agent Readiness CLI command', 'Copy AI Visibility prompt'])
+  expect(screen.getByText('Use cnry to run a 100-page Agent Readiness audit scan of acme and propose the top fixes.')).toBeTruthy()
+  expect(screen.getByText('cnry agent-readiness run acme --max-pages 100 --wait')).toBeTruthy()
   expect(screen.getByText('Use cnry to review acme AI Visibility gaps and propose what to improve next.')).toBeTruthy()
-  cleanup()
-  await renderNextSteps('acme', { inlineAgent: true, canWrite: false })
+  fireEvent.click(screen.getByRole('button', { name: 'Copy Run audit prompt' }))
+  expect(await screen.findByRole('textbox', { name: 'Run audit prompt text' })).toBeTruthy()
+
+  // While that scan runs, the text left to select by hand would start another one. If it is stopped,
+  // the prompt returns, but not a warning about a copy nobody has just tried.
+  offer({ audit: null, visibility: 'review-gaps' })
+  expect(screen.queryByRole('textbox')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  offer({ audit: 'run', visibility: 'review-gaps' })
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Copy Agent Readiness CLI command' }))
+  expect((await screen.findByRole('button', { name: 'Copied Agent Readiness CLI command' })).textContent).toBe('Copied')
+  expect(screen.getByRole('status').textContent).toBe('Copied Agent Readiness CLI command.')
+
+  // The finished scan puts another command in the same row under the same name. Nobody has copied it,
+  // and copying it has to be announced again.
+  offer({ audit: 'inspect', visibility: 'review-gaps' })
+  expect(copyNames()).toEqual(['Copy Fix audit prompt', 'Copy Agent Readiness CLI command', 'Copy AI Visibility prompt'])
+  expect(screen.getByRole('status').textContent).toBe('')
+
+  // A rescan that scores no page has no issues to read, only a reason to find.
+  offer({ audit: 'diagnose', visibility: 'review-gaps' })
+  expect(copyNames()).toEqual(['Copy Fix scan prompt', 'Copy Project setup CLI command', 'Copy AI Visibility prompt'])
+  expect(screen.getByText('Use cnry to find out why the last Agent Readiness audit scan of acme scored no pages and propose a fix.')).toBeTruthy()
+  expect(screen.getByText('cnry project setup acme --format json')).toBeTruthy()
+
+  // A track with nothing to offer leaves its rows out, and with no row left the panel is the plain link.
+  offer({ audit: null, visibility: 'summarize' })
+  expect(copyNames()).toEqual(['Copy AI Visibility prompt'])
   expect(screen.getByText('Use cnry to summarize acme AI Visibility stats and recent runs.')).toBeTruthy()
+  offer({ audit: null, visibility: null })
+  expect(screen.queryByRole('radiogroup', { name: 'Agent connection path' })).toBeNull()
+  expect(screen.getByRole('link', { name: 'Set up Your agent' }).getAttribute('href')).toBe('/agent-setup')
 })
 
 test.each([
-  { mode: 'local-disabled', config: { dashboard: { showLocalAgentSetup: false } }, remote: false, expectedDetail: 'Connect ChatGPT or Claude Desktop to this instance.', expectsVendorHidden: true },
-  { mode: 'remote-host', config: undefined, remote: true, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: false },
-  { mode: 'embed', config: { embed: { enabled: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: true },
-  { mode: 'demo', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: true },
-] as const)('keeps inline local agent commands hidden in $mode mode', async ({ config, remote, expectedDetail, expectsVendorHidden }) => {
+  { mode: 'local-disabled', config: { dashboard: { showLocalAgentSetup: false } }, remote: false, expectedDetail: 'Connect ChatGPT or Claude Desktop to this instance.', expectsVendorHidden: true, expectsWrite: true },
+  { mode: 'remote-host', config: undefined, remote: true, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: false, expectsWrite: true },
+  { mode: 'embed', config: { embed: { enabled: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: true, expectsWrite: false },
+  { mode: 'demo', config: { demo: { enabled: true, readOnly: true, sampleData: true } }, remote: false, expectedDetail: 'Read this project from Claude Code, Codex, or any MCP client.', expectsVendorHidden: true, expectsWrite: false },
+] as const)('keeps inline local agent commands hidden in $mode mode', async ({ config, remote, expectedDetail, expectsVendorHidden, expectsWrite }) => {
   if (config) window.__CANONRY_CONFIG__ = config
   dashboardHost.remote = remote
-  await renderNextSteps('acme', { inlineAgent: true })
+  await renderNextSteps('acme', { inlineAgent: SCAN_ONLY })
 
   expect(screen.queryByRole('radiogroup', { name: 'Agent connection path' })).toBeNull()
   expect(screen.queryByText(/cnry agent-readiness|claude plugin|codex plugin|canonry-mcp/)).toBeNull()
@@ -331,4 +419,7 @@ test.each([
   expect(screen.getByRole('link', { name: 'Set up Your agent' }).getAttribute('href')).toBe('/agent-setup')
   if (expectsVendorHidden) expect(screen.queryByText(/DataForSEO/i)).toBeNull()
   else expect(screen.getByText(/DataForSEO/)).toBeTruthy()
+  // Nobody can connect or schedule anything from an embed or a public demo, whatever account it runs as.
+  expect(screen.getByRole('link', { name: /Server traffic/ }).textContent).toBe(expectsWrite ? 'Connect Server traffic' : 'Open Server traffic')
+  expect(screen.queryAllByRole('link', { name: /Scheduled checks|Notifications/ })).toHaveLength(expectsWrite ? 2 : 0)
 })

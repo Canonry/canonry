@@ -37,23 +37,21 @@ export interface ReleaseNotes {
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
     version: '7.202.0',
-    highlights: ({ canWrite, whatsNewOnly }) => [
+    // Read-only accounts have no link to a project's setup page and cannot open its settings.
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [
       {
         title: 'Next steps after your first result',
         text: 'Your setup page now suggests what to do once either the Agent Readiness audit scan or the first AI Visibility check has a result.',
         bullets: [
-          whatsNewOnly ? 'Set up your agent' : 'Start with local agent workflows, plugins, or MCP',
-          canWrite
-            ? 'Connect Server traffic, SEO data, Search Console, or Google Analytics'
-            : 'Open Server traffic, SEO data, Search Console, or Google Analytics',
-          ...(canWrite ? ['Schedule recurring checks'] : []),
+          whatsNewOnly ? 'Set up your agent' : 'Set up your agent, with prompts to copy on a local install',
+          'Find Server traffic, SEO data, Search Console, and Google Analytics in one list',
         ],
       },
-      ...(canWrite ? [{
-        title: 'Schedule Agent Readiness audit scans',
-        text: 'Project settings now let you schedule the Agent Readiness audit scan alongside AI Visibility checks.',
-      }] : []),
-    ],
+      {
+        title: 'A schedule for Agent Readiness audit scans',
+        text: 'Project settings now include a schedule for the Agent Readiness audit scan.',
+      },
+    ] : [],
   },
   {
     version: '7.201.0',

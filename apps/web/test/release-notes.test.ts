@@ -44,23 +44,18 @@ it('keeps commands off hosted dashboards and restricts write-only notes to autho
     expect(hostedViewer.some(note => note.version === version), version).toBe(false)
     expect(viewer).not.toContain(version)
   }
-  // 7.202.0 adapts its next-steps bullets to hosted (no local plugins/MCP) and viewer (Open vs Connect, no scheduling).
+  // 7.202.0 names local prompts only where a local install can show them. A read-only
+  // account has no link to setup and cannot open project settings, so it gets no note.
   expect(local.find(note => note.version === '7.202.0')?.highlights.map(h => h.title)).toEqual([
     'Next steps after your first result',
-    'Schedule Agent Readiness audit scans',
+    'A schedule for Agent Readiness audit scans',
   ])
   expect(hosted.find(note => note.version === '7.202.0')?.highlights[0]?.bullets).toEqual([
     'Set up your agent',
-    'Connect Server traffic, SEO data, Search Console, or Google Analytics',
-    'Schedule recurring checks',
+    'Find Server traffic, SEO data, Search Console, and Google Analytics in one list',
   ])
-  expect(hostedViewer.find(note => note.version === '7.202.0')?.highlights.map(h => h.title)).toEqual([
-    'Next steps after your first result',
-  ])
-  expect(hostedViewer.find(note => note.version === '7.202.0')?.highlights[0]?.bullets).toEqual([
-    'Set up your agent',
-    'Open Server traffic, SEO data, Search Console, or Google Analytics',
-  ])
+  expect(viewer).not.toContain('7.202.0')
+  expect(hostedViewer.some(note => note.version === '7.202.0')).toBe(false)
   // A read-only account can compare snapshots but must not get the publishing instruction.
   const webflow = (notes: typeof hosted) => notes.find(note => note.version === '7.140.0')?.highlights[0]?.bullets
   expect(webflow(hosted)).toEqual([expect.stringMatching(/compare|check/i), expect.stringMatching(/publish/i)])

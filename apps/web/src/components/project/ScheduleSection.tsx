@@ -63,27 +63,18 @@ function calendarRecurrenceLabel(recurrence: CalendarRecurrence, timezone: strin
   return `Every ${recurrence.everyDays} days starting ${startDate} at ${time} · ${tzShort}`
 }
 
-function initialScheduleKind(requestedKind?: 'answer-visibility' | 'site-audit'): EditableScheduleKind {
-  if (requestedKind === SchedulableRunKinds['site-audit']) return SchedulableRunKinds['site-audit']
-  if (requestedKind === SchedulableRunKinds['answer-visibility']) return SchedulableRunKinds['answer-visibility']
-  if (typeof window === 'undefined') return SchedulableRunKinds['answer-visibility']
-  const requested = new URLSearchParams(window.location.search).get('scheduleKind')
-  if (requested === SchedulableRunKinds['site-audit']) return SchedulableRunKinds['site-audit']
-  return SchedulableRunKinds['answer-visibility']
-}
-
 export function ScheduleSection({
   projectName,
   initialKind,
 }: {
   projectName: string
+  /** The job a link asked for (`?scheduleKind=`); it applies again when the link changes in place. */
   initialKind?: 'answer-visibility' | 'site-audit'
 }) {
-  const [kind, setKind] = useState<EditableScheduleKind>(() => initialScheduleKind(initialKind))
+  const [kind, setKind] = useState<EditableScheduleKind>(initialKind ?? SchedulableRunKinds['answer-visibility'])
   const id = useId()
   useEffect(() => {
-    if (initialKind === undefined) return
-    setKind(initialScheduleKind(initialKind))
+    if (initialKind !== undefined) setKind(initialKind)
   }, [initialKind])
   useHashAnchorScroll('scheduled-runs')
   return (
@@ -130,9 +121,7 @@ function ScheduleEditor({ projectName, kind }: {
   const canManageSchedule = canWrite && !isEmbed() && !isPublicDemo() && !managedReadOnly
   const emptyMessage = kind === SchedulableRunKinds['answer-visibility']
     ? managedReadOnly ? MANAGED_SWEEPS_COPY : 'No schedule configured. Set one to automatically trigger AI Visibility checks.'
-    : kind === SchedulableRunKinds['site-audit']
-      ? managedReadOnly ? MANAGED_SCANS_COPY : 'No schedule configured. Set one to automatically re-run the Agent Readiness audit scan.'
-      : 'No schedule configured.'
+    : kind === SchedulableRunKinds['site-audit'] && managedReadOnly ? MANAGED_SCANS_COPY : 'No schedule configured.'
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [enableOnSave, setEnableOnSave] = useState(false)
@@ -383,7 +372,7 @@ function ScheduleEditor({ projectName, kind }: {
   const details = (
     <div className="min-w-0 basis-full">
       {kind !== SchedulableRunKinds['answer-visibility'] && !(kind === SchedulableRunKinds['site-audit'] && managedReadOnly) && <p className="supporting-copy mb-3">{kind === SchedulableRunKinds['site-audit']
-        ? 'An active schedule re-runs the Agent Readiness audit scan for this project.'
+        ? 'An active schedule scans the full site, or up to the page budget saved under Agent Readiness audit scans.'
         : kind === SchedulableRunKinds['data-refresh']
           ? 'Refreshes connected integrations. New individual schedules take over their jobs while active.'
           : kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync']

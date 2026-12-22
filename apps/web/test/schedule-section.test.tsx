@@ -751,19 +751,19 @@ test('anchors the scheduled runs section for the NextSteps link', async () => {
     else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
     window.history.replaceState(null, '', originalUrl)
   })
-  window.history.replaceState(null, '', '/settings?scheduleKind=site-audit#scheduled-runs')
+  window.history.replaceState(null, '', '/settings#scheduled-runs')
   const restore = mockFetch(() => jsonResponse([]))
   onTestFinished(restore)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
-  const { rerender } = render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
+  const { rerender } = render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" initialKind="site-audit" /></QueryClientProvider>)
 
   const section = document.getElementById('scheduled-runs')
   expect(section?.tagName).toBe('SECTION')
   expect(section?.classList.contains('scroll-mt-24')).toBe(true)
   expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
   expect((screen.getByLabelText('Scheduled job') as HTMLSelectElement).value).toBe('site-audit')
-  expect(await screen.findByText(/automatically re-run the Agent Readiness audit scan/)).toBeTruthy()
+  expect(screen.getByText('An active schedule scans the full site, or up to the page budget saved under Agent Readiness audit scans.')).toBeTruthy()
 
   // Router-driven initialKind updates sync the selector in place.
   rerender(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" initialKind="answer-visibility" /></QueryClientProvider>)
@@ -793,8 +793,9 @@ test('schedules the Agent Readiness audit scan with its own copy', async () => {
   expect([...job.options].find(option => option.value === 'site-audit')?.textContent).toBe('Agent Readiness audit scan')
   fireEvent.change(job, { target: { value: 'site-audit' } })
   expect((screen.getByLabelText('Scheduled job') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('Agent Readiness audit scan')
-  expect(await screen.findByText('An active schedule re-runs the Agent Readiness audit scan for this project.')).toBeTruthy()
-  expect(await screen.findByText('No schedule configured. Set one to automatically re-run the Agent Readiness audit scan.')).toBeTruthy()
+  // Setup's first look stops at 100 pages; a scheduled scan does not, so the page says what it covers.
+  expect(await screen.findByText('An active schedule scans the full site, or up to the page budget saved under Agent Readiness audit scans.')).toBeTruthy()
+  expect(await screen.findByText('No schedule configured.')).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: '+ Set schedule' }))
   await waitFor(() => expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(false))
@@ -825,7 +826,7 @@ test('a managed Agent Readiness schedule stays read-only for non-admins and says
   )
   fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: 'site-audit' } })
   expect(await screen.findByText(MANAGED_SCANS_COPY)).toBeTruthy()
-  expect(screen.queryByText('An active schedule re-runs the Agent Readiness audit scan for this project.')).toBeNull()
+  expect(screen.queryByText('An active schedule scans the full site, or up to the page budget saved under Agent Readiness audit scans.')).toBeNull()
   expect(screen.queryByRole('button', { name: /Set schedule|Edit schedule|Pause|Resume|Remove|Save schedule/ })).toBeNull()
 })
 
@@ -836,7 +837,7 @@ test('a managed Agent Readiness schedule keeps next-scan settings for administra
   onTestFinished(() => client.clear())
   render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
   fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: 'site-audit' } })
-  expect(await screen.findByText('No schedule configured. Set one to automatically re-run the Agent Readiness audit scan.')).toBeTruthy()
+  expect(await screen.findByText('No schedule configured.')).toBeTruthy()
   expect(screen.queryByText(MANAGED_SCANS_COPY)).toBeNull()
   expect(screen.getByRole('button', { name: '+ Set schedule' })).toBeTruthy()
 })
