@@ -97,6 +97,7 @@ describe('social monitoring tables (v225)', () => {
     ])
     expect(indexes(db, 'social_connections')).toEqual([
       { name: 'idx_social_connections_platform_project', unique: 1, columns: ['platform', 'project_id'] },
+      { name: 'idx_social_connections_project', unique: 0, columns: ['project_id'] },
     ])
 
     const foreignKeys = (db.all(sql.raw(`PRAGMA foreign_key_list('social_mentions')`)) as Array<{ table: string; from: string; to: string; on_delete: string }>)

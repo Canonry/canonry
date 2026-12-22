@@ -6260,8 +6260,8 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     version: 242,
     name: 'index-project-delete-foreign-keys',
     // SQLite looks up the rows pointing at every row it deletes. Without an
-    // index it reads the whole table each time, so deleting a project with
-    // thousands of runs blocked the server for hours.
+    // index it reads the whole child table once per deleted parent, so deleting
+    // a project with thousands of runs blocked the server.
     statements: [
       ...[
         'ads_ad_groups', 'ads_ads', 'ads_campaigns', 'ads_insights_daily', 'bing_crawl_stats', 'bing_keyword_demand',
@@ -6270,11 +6270,15 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
         'gbp_keyword_impressions', 'gbp_keyword_monthly', 'gbp_lodging_snapshots', 'gbp_place_actions', 'gbp_place_details',
         'gbp_review_ratings', 'gbp_reviews', 'gsc_sitemaps', 'sitemap_list_syncs',
       ].map(table => `CREATE INDEX IF NOT EXISTS idx_${table}_run ON ${table}(sync_run_id)`),
+      ...['agent_journey_capture_days', 'agent_journey_events', 'journey_events']
+        .map(table => `CREATE INDEX IF NOT EXISTS idx_${table}_source ON ${table}(source_id)`),
+      // Traffic status reads one source since an hour. An index on the source
+      // alone wins that plan and reads the source's whole history.
       ...[
-        'agent_journey_capture_days', 'agent_journey_events', 'ai_referral_events_hourly', 'ai_user_fetch_events_hourly',
-        'crawler_events_hourly', 'journey_events', 'journey_visits', 'social_referral_events_hourly',
+        'ai_referral_events_hourly', 'ai_user_fetch_events_hourly', 'crawler_events_hourly', 'social_referral_events_hourly',
         'unrecognized_agent_events_hourly',
-      ].map(table => `CREATE INDEX IF NOT EXISTS idx_${table}_source ON ${table}(source_id)`),
+      ].map(table => `CREATE INDEX IF NOT EXISTS idx_${table}_source_ts ON ${table}(source_id, ts_hour)`),
+      `CREATE INDEX IF NOT EXISTS idx_journey_visits_source_started ON journey_visits(source_id, started_at)`,
       `CREATE INDEX IF NOT EXISTS idx_provider_batches_project_run ON provider_batches(project_id, run_id)`,
       `CREATE INDEX IF NOT EXISTS idx_social_connections_project ON social_connections(project_id)`,
       `CREATE INDEX IF NOT EXISTS idx_ads_activation_grants_approver_key ON ads_activation_grants(approver_api_key_id)`,

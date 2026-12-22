@@ -115,8 +115,8 @@ test('a fresh migration records each version, checkpoints the WAL and creates th
     expect(missing).toEqual([])
 
     // A project delete cascades one row at a time, and SQLite looks up the rows
-    // pointing at each one. With no index it reads that whole table every time:
-    // a project with 16,000 runs would block the server for about two hours.
+    // pointing at each one. With no index it reads that whole table every time,
+    // which blocked the server for minutes on a project with 668 runs.
     const keys = sqlite.prepare<[], { child: string; parent: string; action: string; columns: string }>(`
       SELECT t.name AS child, f."table" AS parent, f.on_delete AS action, json_group_array(f."from" ORDER BY f.seq) AS columns
       FROM sqlite_schema AS t, pragma_foreign_key_list(t.name) AS f
