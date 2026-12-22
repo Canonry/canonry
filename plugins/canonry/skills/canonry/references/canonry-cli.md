@@ -156,6 +156,11 @@ pm2 restart canonry
 cnry project list                              # list all projects
 cnry project create <name> --domain <url> --country US --language en   # brand name from the domain unless --display-name
 cnry project create <name> --domain example.com --owned-url github.com/owner/repo
+# A name cannot start with "-": the CLI reads it as an option. A project stored with
+# such a name before is named after `--`, options first, or as `--project=<name>`
+# where the command has that option (doctor, key and most backfills):
+#   cnry schedule disable --kind gbp-sync -- -acme
+#   cnry doctor --project=-acme
 cnry project update <name> --add-owned-url npmjs.com/package/@owner/repo
 cnry project update <name> --remove-owned-url github.com/owner/repo
 cnry project show <name>                       # project detail
