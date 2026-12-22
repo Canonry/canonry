@@ -536,8 +536,10 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   let release!: () => void
   const slow = new Promise<void>(resolve => { release = resolve })
   let failing = true
-  let nobodyNamed = false
+  let noShare: 'no-mentions' | 'no-competitors' | null = null
+  let places: 'one' | 'two' | 'two, with a brand left out of the trend' = 'one'
   let periodReads = 0
+  const runReads: string[] = []
   const restore = mockFetch(async (url) => {
     const path = url.split('?')[0]!
     if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
@@ -545,8 +547,26 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
     if (path.endsWith('/projects/test-project/analytics/competitors')) {
       await slow
       if (failing) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
-      if (nobodyNamed) return jsonResponse(emptyLandscape('non-brand'))
-      if (url.includes('window=')) periodReads += 1
+      if (noShare) return jsonResponse({ ...emptyLandscape('non-brand'), reason: noShare })
+      const runId = new URL(url, 'http://localhost').searchParams.get('runId')
+      if (runId) runReads.push(runId)
+      else periodReads += 1
+      if (places !== 'one') {
+        // Asked in York and Leeds together, which is two runs. York alone would give 66.7%.
+        const share = (you: number, total: number) => ({
+          evidence: { mentionCredits: total, answeredResults: total, sourceResults: total, citationMeasuredResults: total },
+          brands: [['test.example', you] as const, ['competitor.com', total - you] as const].map(([domain, mentionCount]) => ({ domain, label: domain, mentionCount, citationCount: 0, shareOfVoice: 100 * mentionCount / total })),
+        })
+        const { evidence, brands } = runId === 'york' ? share(4, 6) : share(6, 12)
+        const createdAt = '2026-04-11T08:05:00.000Z'
+        const points = [{ runId: 'york', runIds: ['york', 'leeds'], createdAt, comparableToPrevious: true, ...evidence, brands: places === 'two' ? brands : brands.slice(0, 1) }]
+        const before = share(3, 12)
+        points.unshift({ ...points[0]!, runId: 'york-1', runIds: ['york-1', 'leeds-1'], createdAt: '2026-04-03T14:20:00.000Z', ...before.evidence, brands: before.brands })
+        return jsonResponse({
+          ...emptyLandscape('non-brand'), project: brands[0], pinned: [brands[1]], evidence: { ...emptyLandscape().evidence, ...evidence },
+          latestCheck: { createdAt, runIds: ['york', 'leeds'] }, ...(runId ? {} : { trend: { truncated: places !== 'two', points } }),
+        })
+      }
       return jsonResponse({
         ...emptyLandscape('non-brand'),
         project: { domain: 'test.example', label: 'test', surfaceClass: 'own', pinned: false, mentionCount: 3, shareOfVoice: 75, citationCount: 2, answeredResults: 4, firstSeenAt: '2026-04-03T14:20:00.000Z', lastSeenAt: '2026-04-11T08:05:00.000Z', sampleUrls: [] },
@@ -607,6 +627,17 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   expect(await screen.findAllByText('25.0%', { selector: 'td' })).toHaveLength(3)
   expect(screen.queryByText('33.3%')).toBeNull()
 
+  // A check of two places is one share over both. Its point on the trend has it, unless brands were left out there.
+  for (const next of ['two', 'two, with a brand left out of the trend'] as const) {
+    places = next
+    rerender(section(next))
+    expect(await within(shareTab).findByText('50.0%')).toBeTruthy()
+    expect(within(shareTab).getByText('6 of 12 brand mentions')).toBeTruthy()
+    expect(within(shareTab).getByText('25.0 pts')).toBeTruthy()
+    expect(runReads).toEqual(next === 'two' ? [] : ['york,leeds'])
+  }
+  places = 'one'
+
   // Another period's results do not load: the chart says so, never that the period had no checks.
   fireEvent.click(screen.getByRole('button', { name: /^Share of voice/ }))
   failing = true
@@ -617,10 +648,17 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
 
   // That period had checks, and no answer in them named a brand.
   failing = false
-  nobodyNamed = true
+  noShare = 'no-mentions'
   fireEvent.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('No brand was named in this period')).toBeTruthy()
+  expect(await within(shareTab).findByText('No brand was named')).toBeTruthy()
   expect(screen.queryByText('No checks in this period')).toBeNull()
+  // Without a competitor there is nothing to have a share of, whoever was named.
+  noShare = 'no-competitors'
+  rerender(section('no competitors'))
+  expect(await within(shareTab).findByText('No competitors are tracked')).toBeTruthy()
+  expect(screen.getAllByText('No competitors are tracked')).toHaveLength(2)
+  expect(screen.queryByText(/^No brand was named/)).toBeNull()
 })
 
 type Engine = 'gemini' | 'openai'

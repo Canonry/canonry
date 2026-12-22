@@ -56,7 +56,7 @@ const failure = (message: string, code = 'INTERNAL_ERROR', status = 500) => json
 /** Mounts the page over stored reads, with any others in `reads`. `writes` is every write it sends; `failReads` makes the next results read fail. */
 async function mount(plan: () => unknown, competitors: () => unknown, results: (query: URLSearchParams) => Response | Promise<Response> = () => jsonResponse(NO_CHECKS), refuse: () => Response | null = () => null, reads: Record<string, unknown> = {}) {
   const writes: { path: string; body: unknown }[] = []
-  const answer = (body: unknown) => body instanceof Response ? body : jsonResponse(body)
+  const answer = (body: unknown) => body instanceof Response ? body.clone() : jsonResponse(body)
   let failing = false
   onTestFinished(mockFetch((url, init) => {
     const path = pathOf(url).split('?')[0]!.replace(/^\/api\/v1/, '')
@@ -69,7 +69,7 @@ async function mount(plan: () => unknown, competitors: () => unknown, results: (
     if (path === '/projects/stays/competitors') return answer(competitors())
     if (path === '/projects/stays/analytics/competitors') return failing ? failure('temporary failure') : results(new URL(url, 'http://localhost').searchParams)
     if (path === '/projects/stays/notes') return jsonResponse({ notes: [] })
-    if (path in reads) return jsonResponse(reads[path])
+    if (path in reads) return answer(reads[path])
     return jsonResponse({ error: { code: 'NOT_FOUND', message: 'outside the fixture' } }, 404)
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -127,22 +127,25 @@ test('on an Advanced site a competitor is drafted for the picked market and neve
 })
 
 test('a picked market shows its own cited sites and queries, not every market\'s', async () => {
-  const lake = competitorLandscapeResponseSchema.parse({
-    ...NO_CHECKS, scope: { kind: 'group', groupKey: 'lake' }, runCount: 1, runIds: ['r1'],
+  const lake = {
+    ...NO_CHECKS, scope: { kind: 'group', groupKey: 'lake' }, runCount: 1, runIds: ['r1'], latestCheck: { createdAt, runIds: ['r1'] },
     pinned: [{ ...cited('lake-rival.example', 1), pinned: true, mentionCount: 2 }], otherSources: [cited('lake-guide.example', 3)],
     evidence: { ...NO_CHECKS.evidence, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, mentionCredits: 2 },
-  })
-  const named = (query: string) => ({ query, provider: 'openai', model: 'search-model', answerMentioned: false, mentionedCompetitorDomains: ['lake-rival.example'] })
-  await mount(() => ADVANCED, () => [], query => jsonResponse(query.get('groupKey') === 'lake' ? lake : NO_CHECKS), undefined, {
-    '/runs/r1': { id: 'r1', snapshots: [named('nearby stays'), named('rooms by the sea')] },
+  }
+  // Only a market's own read knows its competitors: the run's answers name those every market shares.
+  const namedInstead = { domain: 'lake-rival.example', queries: [{ query: 'nearby stays', providers: ['openai', 'gemini'] }] }
+  await mount(() => ADVANCED, () => [], (query) => {
+    const opened = query.get('namedInstead')
+    if (opened && (opened !== 'lake-rival.example' || query.get('groupKey') !== 'lake' || query.get('runId') !== 'r1')) return failure('not the row that was opened')
+    return jsonResponse(query.get('groupKey') === 'lake' ? competitorLandscapeResponseSchema.parse({ ...lake, ...(opened ? { namedInstead } : {}) }) : NO_CHECKS)
+  }, undefined, {
     '/projects/stays/analytics/sources': { answerTotal: 9, byProvider: {}, ranked: { answerTotal: 9, domainTotal: 1, truncatedDomainCount: 0, entries: [{ domain: 'coast-guide.example', count: 9 }] } },
   })
   fireEvent.click(await screen.findByRole('button', { name: /All markets/ }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Lake' }))
 
   fireEvent.click(await screen.findByRole('button', { name: /^Expand lake.rival/i }))
-  expect(await screen.findByText('nearby stays')).toBeTruthy()
-  expect(screen.queryByText('rooms by the sea')).toBeNull()
+  expect((await screen.findByText('nearby stays')).closest('li')!.textContent).toBe('nearby staysOpenAI, Gemini')
 
   fireEvent.click(screen.getByRole('tab', { name: 'Cited sites 2' }))
   const rows = within(screen.getByRole('table', { name: 'Cited sites' })).getAllByRole('row').slice(1).map(row => row.textContent)
@@ -170,20 +173,27 @@ test('a site without an Advanced plan adds to its one list, and keeps it on scre
 test('the numbers wait for the latest check in every location, and a failed read is an error rather than Not measured', async () => {
   const project = { ...NO_CHECKS.project, mentionCount: 3, citationCount: 1, shareOfVoice: 75, answeredResults: 4 }
   const results = competitorLandscapeResponseSchema.parse({
-    ...NO_CHECKS, runCount: 2, runIds: ['south', 'north'], project,
+    ...NO_CHECKS, runCount: 2, runIds: ['south', 'north'], latestCheck: { createdAt, runIds: ['south', 'north'] }, project,
     // One answer listed no source. It still counts as an answer that did not cite the site.
     evidence: { ...NO_CHECKS.evidence, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, mentionCredits: 4 },
-    trend: { truncated: false, points: [{
-      runId: 'south', runIds: ['south', 'north'], createdAt, comparableToPrevious: false,
+    // The setup changed at the first of the day's two checks, so the day has no change from July.
+    trend: { truncated: false, points: [['july', '2026-07-04T12:00:00.000Z', false], ['early', '2026-08-01T04:00:00.000Z', false], ['south', createdAt, true]].map(([runId, at, comparableToPrevious]) => ({
+      runId, runIds: runId === 'south' ? ['south', 'north'] : undefined, createdAt: at, comparableToPrevious,
       mentionCredits: 4, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, brands: [project].map(({ domain, mentionCount, citationCount, shareOfVoice }) => ({ domain, mentionCount, citationCount, shareOfVoice })),
-    }] },
+    })) },
   })
   const list = (answerTotal: number) => ({ answerTotal, domainTotal: 1, truncatedDomainCount: 0, entries: [{ domain: 'guide.example', count: 2 }] })
+  const tracked = () => [{ id: 'c1', domain: 'rival.example', aliases: [], autoAliases: [], createdAt }]
   let settle!: (response: Response) => void
   let latest = new Promise<Response>(resolve => { settle = resolve })
-  await mount(() => ({ active: null }), () => [{ id: 'c1', domain: 'rival.example', aliases: [], autoAliases: [], createdAt }],
-    query => query.get('runId') === 'south,north' ? latest.then(response => response.clone()) : query.has('runId') ? failure('one location is not the whole check') : jsonResponse(results),
-    undefined, { '/projects/stays/analytics/sources': { answerTotal: 4, ranked: list(4), byProvider: { openai: list(2) } } })
+  let answersFail = true
+  await mount(() => ({ active: null }), tracked, (query) => {
+    if (query.get('queryClass') !== 'non-brand') return failure('one query type at a time')
+    if (!query.has('runId')) return jsonResponse(results)
+    if (query.get('runId') !== 'south,north') return failure('one location is not the whole check')
+    if (query.has('namedInstead')) return answersFail ? failure('Database is busy') : jsonResponse({ ...results, namedInstead: { domain: 'rival.example', queries: [] } })
+    return latest.then(response => response.clone())
+  }, undefined, { '/projects/stays/analytics/sources': { answerTotal: 4, ranked: list(4), byProvider: { openai: list(2) } } })
   expect(await screen.findByText('Loading competitors')).toBeTruthy()
   expect(screen.queryByText('Not measured')).toBeNull()
 
@@ -196,12 +206,17 @@ test('the numbers wait for the latest check in every location, and a failed read
   fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
   expect(await screen.findByText('3 of 4 answers')).toBeTruthy()
   expect(screen.getByText('1 of 4 answers')).toBeTruthy()
+  expect(screen.getByText('New setup, so no change is shown')).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
 
   // The check's own answers did not load, so nobody can say where the competitor was named.
   fireEvent.click(screen.getByRole('button', { name: /^Expand rival/i }))
-  expect((await screen.findByRole('alert')).textContent).toContain('Could not load the answers.')
+  const unread = await screen.findByRole('alert')
+  expect(unread.textContent).toContain('Could not load the answers.')
   expect(screen.queryByText('Never named where you were missing')).toBeNull()
+  answersFail = false
+  fireEvent.click(within(unread).getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('Never named where you were missing')).toBeTruthy()
 
   // A site's share is of the answers in view: every engine's, then the picked engine's.
   fireEvent.click(screen.getByRole('tab', { name: 'Cited sites 1' }))
@@ -210,4 +225,18 @@ test('the numbers wait for the latest check in every location, and a failed read
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'OpenAI' }))
   fireEvent.click(await screen.findByRole('tab', { name: 'Cited sites 1' }))
   expect(await screen.findByText('2 of 2')).toBeTruthy()
+
+  // Three checks that named nobody. The last asked chosen queries only, which the sources read refuses.
+  cleanup()
+  const silent = competitorLandscapeResponseSchema.parse({
+    ...NO_CHECKS, reason: 'no-mentions', runCount: 3, runIds: ['c', 'b', 'a'], latestCheck: { createdAt, runIds: ['c'] }, otherSources: [cited('guide.example', 3)],
+    evidence: { ...NO_CHECKS.evidence, answeredResults: 4, sourceResults: 4, citationMeasuredResults: 4 },
+  })
+  await mount(() => ({ active: null }), tracked, () => jsonResponse(silent), undefined, {
+    '/projects/stays/analytics/sources': failure('Run "c" asked chosen queries only.', 'VALIDATION_ERROR', 400),
+  })
+  expect(await screen.findAllByText('No brand was named in this period')).toHaveLength(2)
+  expect(screen.queryByText(/^(First check|The trend starts with the next check)$/)).toBeNull()
+  fireEvent.click(await screen.findByRole('tab', { name: 'Cited sites 1' }))
+  expect(await screen.findByText('3 of 4')).toBeTruthy()
 })

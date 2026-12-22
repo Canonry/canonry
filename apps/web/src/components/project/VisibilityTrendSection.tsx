@@ -1975,7 +1975,6 @@ interface V8AiVisibilitySectionProps {
   onQueryClassChange?: (value: VisibilitySelectionState['queryClass']) => void
   availableQueryClasses?: readonly VisibilitySelectionState['queryClass'][]
   queryClassSplit?: boolean
-  mentionShareSummary?: ProjectCommandCenterVm['mentionShareSummary']
   competitorDomains?: readonly string[]
   competitorAliases?: Readonly<Record<string, readonly string[]>>
   analyticsRevision?: string
@@ -2007,7 +2006,6 @@ function V8AiVisibilitySection({
   onQueryClassChange,
   availableQueryClasses,
   queryClassSplit,
-  mentionShareSummary,
   competitorDomains = [],
   analyticsRevision,
   selection,
@@ -2199,21 +2197,6 @@ function V8AiVisibilitySection({
   const periodCompetitorsQuery = useQuery({
     ...periodCompetitorsOptions,
     queryKey: atRevision(periodCompetitorsOptions.queryKey),
-    enabled: Boolean(projectName) && canQueryCompetitors,
-    staleTime: DEFAULT_QUERY_STALE_MS,
-  })
-
-  const latestCompetitorsOptions = getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
-    client: heyClient,
-    path: { name: projectName },
-    query: {
-      ...landscapeBaseQuery,
-      runId: servedSelection?.run.id ?? 'latest',
-    },
-  })
-  const latestCompetitorsQuery = useQuery({
-    ...latestCompetitorsOptions,
-    queryKey: atRevision(latestCompetitorsOptions.queryKey),
     enabled: Boolean(projectName) && canQueryCompetitors,
     staleTime: DEFAULT_QUERY_STALE_MS,
   })
@@ -2437,34 +2420,48 @@ function V8AiVisibilitySection({
 
   // Landscape data & competitor lookup by Eastern day / runId
   const periodCompetitors = periodCompetitorsQuery.data
-  const latestCompetitors = latestCompetitorsQuery.data
   const competitorTrendPoints = useMemo(() => resultsPerDay(periodCompetitors?.trend?.points ?? []), [periodCompetitors])
-  const failedCompetitorReads = canQueryCompetitors ? [periodCompetitorsQuery, latestCompetitorsQuery].filter(read => read.isError) : []
+
+  // Share of voice and the brands belong to the check on show, in every place it ran. Its point on
+  // the trend has them. Where it has none (nobody was named in the period) or leaves brands out
+  // (more than 100), that check's runs are read.
+  const shareIndex = competitorTrendPoints.findIndex(point => point.createdAt === latestCheckPoint?.createdAt)
+  const sharePoint = competitorTrendPoints[shareIndex]
+  const prevSharePoint = competitorTrendPoints[shareIndex - 1]
+  const sharePointIsWhole = sharePoint !== undefined && sharePoint.brands.length > (periodCompetitors?.pinned.length ?? 0)
+  const checkRunIds = !periodCompetitors || !latestCheckPoint?.answerCount || sharePointIsWhole ? null
+    : periodCompetitors.latestCheck?.createdAt === latestCheckPoint.createdAt ? periodCompetitors.latestCheck.runIds : [latestCheckPoint.runId]
+  const checkCompetitorsOptions = getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
+    client: heyClient,
+    path: { name: projectName },
+    query: { ...landscapeBaseQuery, runId: checkRunIds?.join(',') },
+  })
+  const checkCompetitorsQuery = useQuery({
+    ...checkCompetitorsOptions,
+    queryKey: atRevision(checkCompetitorsOptions.queryKey),
+    enabled: Boolean(projectName) && canQueryCompetitors && checkRunIds !== null,
+    staleTime: DEFAULT_QUERY_STALE_MS,
+  })
+  const checkRead = checkRunIds === null ? undefined : checkCompetitorsQuery.data
+  const checkCompetitors = useMemo(() => sharePointIsWhole
+    ? { evidence: sharePoint, you: sharePoint.brands[0], rivals: sharePoint.brands.slice(1) }
+    : checkRead && { evidence: checkRead.evidence, you: checkRead.project, rivals: checkRead.pinned }, [checkRead, sharePoint, sharePointIsWhole])
+  const failedCompetitorReads = canQueryCompetitors ? [periodCompetitorsQuery, checkCompetitorsQuery].filter(read => read.isError) : []
 
   // Newest check metrics
   const newestMentionCoverage = latestCheckPoint?.mentionCoverage ?? population?.summary.mentionCoverage
   const newestCitationCoverage = latestCheckPoint?.citationCoverage ?? population?.summary.citationCoverage
 
-  // Newest check Share of voice (prefers matching landscape trend point for period's newest check, falls back to latest landscape read)
-  const newestLandscapePoint = competitorTrendPoints.at(-1)
-  const prevLandscapePoint = competitorTrendPoints.at(-2)
-  const newestShareBrand = newestLandscapePoint?.brands[0]
-  const prevShareBrand = prevLandscapePoint?.brands[0]
-
-  const latestSovRate = newestShareBrand?.shareOfVoice
-    ?? latestCompetitors?.project?.shareOfVoice
-    ?? (mode === 'simple' && !activeProvider && !activeLocation && mentionShareSummary
-      ? (activeClass === 'branded' ? mentionShareSummary.branded.score : mentionShareSummary.breakdown.score)
-      : null)
+  const latestSovRate = checkCompetitors?.you?.shareOfVoice ?? null
+  const latestSovCount = checkCompetitors?.you?.mentionCount ?? 0
+  const latestSovCredits = checkCompetitors?.evidence.mentionCredits ?? 0
   // Only a read that answered can say that nobody was named.
   const unread = (read: { isPending: boolean }) => read.isPending ? 'Loading…' : 'Could not load'
-  const rivalsUnread = latestCompetitors || !canQueryCompetitors ? null : unread(latestCompetitorsQuery)
   const shareTrendUnread = periodCompetitors || !canQueryCompetitors ? null : unread(periodCompetitorsQuery)
-  const shareUnread = newestLandscapePoint || latestCompetitors
-    ? null
-    : unread({ isPending: periodCompetitorsQuery.isPending || latestCompetitorsQuery.isPending })
-  const latestSovCount = newestShareBrand?.mentionCount ?? latestCompetitors?.project?.mentionCount ?? 0
-  const latestSovCredits = newestLandscapePoint?.mentionCredits ?? latestCompetitors?.evidence?.mentionCredits ?? 0
+  const shareUnread = checkCompetitors || !canQueryCompetitors ? null
+    : shareTrendUnread ?? (checkRunIds === null ? 'Not measured' : unread(checkCompetitorsQuery))
+  // Without rivals there is nothing to have a share of.
+  const noRivals = periodCompetitors?.reason === 'no-competitors' || periodCompetitors?.reason === 'insufficient-observed'
 
   // Resolve active chart metric (fallback to mentioned if current metric is hidden)
   const chartMetric: V8ChartMetricKey = selectedMetric === 'mentionShare' && activeClass === 'unknown'
@@ -2547,37 +2544,36 @@ function V8AiVisibilitySection({
   }, [collapsedChecks.length, evidenceTally, latestCheckPoint, prevCheckPoint, sameModelsForChange])
 
   const sovChangeInfo = useMemo(() => {
-    if (!newestLandscapePoint || !prevLandscapePoint || !newestLandscapePoint.comparableToPrevious) {
+    const current = sharePoint?.brands[0]
+    const previous = prevSharePoint?.brands[0]
+    if (!current || !previous || !sharePoint.comparableToPrevious || sharePoint.mentionCredits <= 0 || prevSharePoint.mentionCredits <= 0) {
       return { change: undefined, meta: undefined }
     }
-    if (!newestShareBrand || !prevShareBrand || newestLandscapePoint.mentionCredits <= 0 || prevLandscapePoint.mentionCredits <= 0) {
-      return { change: undefined, meta: undefined }
-    }
-    const basis = `since ${v8FormatEasternDay(prevLandscapePoint.createdAt)}`
     return {
       change: v8BuildFractionDelta(
-        prevShareBrand.mentionCount,
-        prevLandscapePoint.mentionCredits,
-        newestShareBrand.mentionCount,
-        newestLandscapePoint.mentionCredits,
-        basis,
+        previous.mentionCount,
+        prevSharePoint.mentionCredits,
+        current.mentionCount,
+        sharePoint.mentionCredits,
+        `since ${v8FormatEasternDay(prevSharePoint.createdAt)}`,
       ),
       meta: {
         kind: 'rate' as const,
-        previous: { numerator: prevShareBrand.mentionCount, denominator: prevLandscapePoint.mentionCredits },
-        current: { numerator: newestShareBrand.mentionCount, denominator: newestLandscapePoint.mentionCredits },
+        previous: { numerator: previous.mentionCount, denominator: prevSharePoint.mentionCredits },
+        current: { numerator: current.mentionCount, denominator: sharePoint.mentionCredits },
         sameModels: sameModelsForChange,
       },
     }
-  }, [newestLandscapePoint, newestShareBrand, prevLandscapePoint, prevShareBrand, sameModelsForChange])
+  }, [prevSharePoint, sameModelsForChange, sharePoint])
 
   const plottedChecks = chartMetric === 'mentionShare' ? competitorTrendPoints.length : collapsedChecks.length
   const hasChartData = plottedChecks >= 2
   // The server looks for an earlier check before the period too, so a short period never calls its one check the first.
   const isFirstCheck = population?.comparison?.state === 'unavailable' && population.comparison.reason === 'no-previous-run'
   const trendStartsNext = plottedChecks === 0 ? periodPreset === '90d' && isTrailingAtLatest : isFirstCheck
-  // Checks that named nobody have no share to plot, which is not a period without checks.
-  const nobodyNamed = chartMetric === 'mentionShare' && plottedChecks === 0 && collapsedChecks.length > 0
+  // Checks without a share to plot are not a period without checks.
+  const noShareText = chartMetric !== 'mentionShare' || plottedChecks > 0 || collapsedChecks.length === 0 ? null
+    : noRivals ? 'No competitors are tracked' : 'No brand was named in this period'
 
   const figures: TrendCardFigure[] = useMemo(() => {
     const list: TrendCardFigure[] = []
@@ -2614,13 +2610,11 @@ function V8AiVisibilitySection({
       list.push({
         key: 'mentionShare',
         label: 'Share of voice',
-        value: latestSovRate !== null && latestSovCredits > 0
-          ? formatPercent(latestSovRate, newestShareBrand || latestCompetitors ? RatioUnits.percent : RatioUnits.fraction)
-          : shareUnread ?? 'None',
-        soft: latestSovRate === null || latestSovCredits === 0,
-        detail: latestSovCredits > 0
+        value: latestSovRate !== null ? formatPercent(latestSovRate, RatioUnits.percent) : shareUnread ?? 'None',
+        soft: latestSovRate === null,
+        detail: latestSovRate !== null
           ? `${latestSovCount.toLocaleString('en-US')} of ${latestSovCredits.toLocaleString('en-US')} brand mentions`
-          : shareUnread ? undefined : 'No brand was named',
+          : shareUnread ? undefined : noRivals ? 'No competitors are tracked' : 'No brand was named',
         interactive: competitorTrendPoints.length >= 2,
         change: sovChangeInfo.change,
         changeMeta: sovChangeInfo.meta,
@@ -2662,7 +2656,6 @@ function V8AiVisibilitySection({
     citationChangeInfo.meta,
     collapsedChecks.length,
     competitorTrendPoints.length,
-    latestCompetitors,
     latestSovCount,
     latestSovCredits,
     latestSovRate,
@@ -2670,7 +2663,7 @@ function V8AiVisibilitySection({
     mentionChangeInfo.meta,
     newestCitationCoverage,
     newestMentionCoverage,
-    newestShareBrand,
+    noRivals,
     population,
     shareUnread,
     showPropertyReach,
@@ -2762,15 +2755,14 @@ function V8AiVisibilitySection({
   // Brands ranked items (newest check) + optional rival trend series lookup
   const rivalDomainList = useMemo(() => {
     const pinnedDomains = new Set<string>()
-    for (const row of latestCompetitors?.pinned ?? []) pinnedDomains.add(row.domain)
+    for (const row of periodCompetitors?.pinned ?? []) pinnedDomains.add(row.domain)
     for (const comp of competitorDomains) pinnedDomains.add(comp)
     for (const row of population?.competitors ?? []) pinnedDomains.add(row.domain)
     return [...pinnedDomains]
-  }, [competitorDomains, latestCompetitors?.pinned, population?.competitors])
+  }, [competitorDomains, periodCompetitors?.pinned, population?.competitors])
 
   const brandRowsData = useMemo(() => {
     const youLabelText = project?.displayName || projectLabel || projectName
-    const sovDenominator = latestSovCredits > 0 ? latestSovCredits : 0
 
     type BrandRow = {
       key: string
@@ -2785,14 +2777,15 @@ function V8AiVisibilitySection({
     }
 
     const reportCompMap = new Map((population?.competitors ?? []).map(c => [c.domain.toLowerCase(), c]))
-    const landscapeCompMap = new Map((latestCompetitors?.pinned ?? []).map(c => [c.domain.toLowerCase(), c]))
-    const latestAnswered = latestCompetitors?.evidence?.answeredResults ?? (newestCheckAt ? (latestCompetitors?.evidence?.answeredResults ?? 0) : 0)
-    const latestCitedBase = latestCompetitors?.evidence ? citedRateBase(latestCompetitors.evidence) : 0
+    const landscapeCompMap = new Map((checkCompetitors?.rivals ?? []).map(c => [c.domain.toLowerCase(), c]))
+    const labels = new Map((periodCompetitors?.pinned ?? []).map(c => [c.domain.toLowerCase(), c.label]))
+    const latestAnswered = checkCompetitors?.evidence.answeredResults ?? 0
+    const latestCitedBase = checkCompetitors ? citedRateBase(checkCompetitors.evidence) : 0
 
     const makeYouRow = (): BrandRow => {
       const mentionedRate = newestMentionCoverage?.rate ?? null
       const citedRate = newestCitationCoverage?.rate ?? null
-      const sovRate = latestSovRate !== null && sovDenominator > 0 ? latestSovRate : null
+      const sovRate = latestSovRate
       let metricValueText = '—'
       let metricRatio = 0
       if (chartMetric === 'mentioned') {
@@ -2802,11 +2795,8 @@ function V8AiVisibilitySection({
         metricValueText = citedRate !== null ? formatPercent(citedRate, RatioUnits.fraction) : 'Not measured'
         metricRatio = citedRate ?? 0
       } else {
-        const useFraction = !newestShareBrand && !latestCompetitors && mentionShareSummary
-        metricValueText = sovRate !== null
-          ? formatPercent(sovRate, useFraction ? RatioUnits.fraction : RatioUnits.percent)
-          : shareUnread ?? 'None'
-        metricRatio = sovRate !== null ? (useFraction ? sovRate : sovRate / 100) : 0
+        metricValueText = sovRate !== null ? formatPercent(sovRate, RatioUnits.percent) : shareUnread ?? 'None'
+        metricRatio = sovRate !== null ? sovRate / 100 : 0
       }
       return {
         key: '__you__',
@@ -2825,7 +2815,7 @@ function V8AiVisibilitySection({
       const lower = dom.toLowerCase()
       const rep = reportCompMap.get(lower)
       const land = landscapeCompMap.get(lower)
-      const label = v8DisplayBrand(dom, land?.label)
+      const label = v8DisplayBrand(dom, labels.get(lower))
       const mentionedRate = rep?.mentionCoverage.rate
         ?? (land && latestAnswered > 0 ? land.mentionCount / latestAnswered : null)
       const citedRate = rep?.citationCoverage.rate
@@ -2835,13 +2825,13 @@ function V8AiVisibilitySection({
       let metricValueText = '—'
       let metricRatio = 0
       if (chartMetric === 'mentioned') {
-        metricValueText = mentionedRate !== null ? formatPercent(mentionedRate, RatioUnits.fraction) : rivalsUnread ?? 'Not measured'
+        metricValueText = mentionedRate !== null ? formatPercent(mentionedRate, RatioUnits.fraction) : shareUnread ?? 'Not measured'
         metricRatio = mentionedRate ?? 0
       } else if (chartMetric === 'cited') {
-        metricValueText = citedRate !== null ? formatPercent(citedRate, RatioUnits.fraction) : rivalsUnread ?? 'Not measured'
+        metricValueText = citedRate !== null ? formatPercent(citedRate, RatioUnits.fraction) : shareUnread ?? 'Not measured'
         metricRatio = citedRate ?? 0
       } else {
-        metricValueText = sovRate !== null ? formatPercent(sovRate, RatioUnits.percent) : rivalsUnread ?? 'None'
+        metricValueText = sovRate !== null ? formatPercent(sovRate, RatioUnits.percent) : shareUnread ?? 'None'
         metricRatio = sovRate !== null ? sovRate / 100 : 0
       }
 
@@ -2866,21 +2856,17 @@ function V8AiVisibilitySection({
     return combined
   }, [
     chartMetric,
+    checkCompetitors,
     domainDisplay,
-    latestCompetitors,
-    latestSovCredits,
     latestSovRate,
-    mentionShareSummary,
     newestCitationCoverage?.rate,
-    newestCheckAt,
     newestMentionCoverage?.rate,
-    newestShareBrand,
+    periodCompetitors?.pinned,
     population?.competitors,
     project?.displayName,
     projectLabel,
     projectName,
     rivalDomainList,
-    rivalsUnread,
     shareUnread,
   ])
 
@@ -3082,7 +3068,7 @@ function V8AiVisibilitySection({
   )
 
   const youDisplayLabel = project?.displayName || projectLabel || projectName
-  const rivalDisplayLabel = pickedRival ? v8DisplayBrand(pickedRival, latestCompetitors?.pinned.find(c => c.domain.toLowerCase() === pickedRival.toLowerCase())?.label) : null
+  const rivalDisplayLabel = pickedRival ? v8DisplayBrand(pickedRival, periodCompetitors?.pinned.find(c => c.domain.toLowerCase() === pickedRival.toLowerCase())?.label) : null
 
   const chartHeadingText = chartMetric === 'cited'
     ? 'Cited at each check'
@@ -3496,9 +3482,9 @@ function V8AiVisibilitySection({
           ) : (
             <div className="space-y-8">
               <p className="solo py-4 text-copy-15 text-secondary">
-                {(chartMetric === 'mentionShare' && shareTrendUnread) || (nobodyNamed ? 'No brand was named in this period' : trendStartsNext
+                {(chartMetric === 'mentionShare' && shareTrendUnread) || (noShareText ?? (trendStartsNext
                   ? 'The trend starts with the next check'
-                  : plottedChecks === 0 ? 'No checks in this period' : 'One check in this period')}
+                  : plottedChecks === 0 ? 'No checks in this period' : 'One check in this period'))}
               </p>
               <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-2 min-[960px]:gap-16">
                 <section aria-label="Brands">
@@ -4295,7 +4281,6 @@ export function VisibilityTrendSection(props: VisibilityTrendSectionProps) {
         onQueryClassChange={props.onQueryClassChange}
         availableQueryClasses={props.availableQueryClasses}
         queryClassSplit={props.queryClassSplit}
-        mentionShareSummary={props.mentionShareSummary}
         competitorDomains={props.competitorDomains}
         competitorAliases={props.competitorAliases}
         analyticsRevision={props.analyticsRevision}

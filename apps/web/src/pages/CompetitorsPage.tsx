@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import {
   postApiV1ProjectsByNameCompetitors,
@@ -15,7 +15,6 @@ import {
   getApiV1ProjectsByNameMeasurementPlanOptions,
   getApiV1ProjectsByNameMeasurementSetupQueryKey,
   getApiV1ProjectsByNameOptions,
-  getApiV1RunsByIdOptions,
 } from '@canonry/canonry-api-client/react-query'
 import {
   COMPETITOR_BULK_ADD_REFUSAL_REASON,
@@ -27,10 +26,8 @@ import {
   formatPercent,
   formatPointDelta,
   formatZonedInstant,
-  LATEST_RUN_ID,
   normalizeCompetitorDomain,
   normalizeProjectDomain,
-  normalizeQueryText,
   ownValue,
   ProviderNames,
   QueryClasses,
@@ -576,32 +573,27 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   })
 
   const periodLandscape = periodLandscapeQuery.data
-  const latestTrendPoint = periodLandscape?.trend?.points.at(-1)
-  // The newest check in the period, with every location's run. Where nobody was named there is
-  // no trend to say which runs that is.
-  const latestCheck = latestTrendPoint
-    ? (latestTrendPoint.runIds ?? [latestTrendPoint.runId]).join(',')
-    : (customRange ? periodLandscape?.runIds?.[0] : periodLandscape?.runCount ? LATEST_RUN_ID : undefined) ?? null
+  // The newest check in the period, as every location's run.
+  const latestCheck = periodLandscape?.latestCheck?.runIds.join(',')
 
   const latestLandscapeQuery = useQuery({
     ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
       client: heyClient,
       path: { name: projectName },
-      query: {
-        ...(effectiveWindow ? { window: effectiveWindow } : {}),
-        ...(customRange ? { from: customRange.from, to: customRange.to } : {}),
-        queryClass,
-        runId: latestCheck ?? undefined,
-        ...(selectedProvider ? { provider: selectedProvider } : {}),
-        ...(selectedProvider && selectedModel ? { model: selectedModel } : {}),
-        ...(isAdvancedV2
-          ? activeGroupKey
-            ? { groupKey: activeGroupKey }
-            : { scope: 'all-markets' as const }
-          : {}),
-      },
+      query: { ...landscapeFilters, groupBy: undefined, runId: latestCheck },
     }),
     enabled: Boolean(projectName) && !embedded && Boolean(latestCheck),
+    staleTime: 0,
+  })
+
+  // The opened competitor's queries, counted from the same answers as its row.
+  const namedInsteadQuery = useQuery({
+    ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions({
+      client: heyClient,
+      path: { name: projectName },
+      query: { ...landscapeFilters, groupBy: undefined, runId: latestCheck, namedInstead: expandedCompetitor ?? undefined },
+    }),
+    enabled: Boolean(projectName) && !embedded && Boolean(latestCheck) && Boolean(expandedCompetitor) && activeTab === 'rows',
     staleTime: 0,
   })
 
@@ -611,7 +603,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
       path: { name: projectName },
       query: {
         window: effectiveWindow ?? 'all',
-        runId: latestCheck ?? undefined,
+        runId: latestCheck,
         queryClass,
         includeByQuery: 'false',
       },
@@ -636,16 +628,6 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
     }),
     enabled: Boolean(projectName) && !embedded && Boolean(expandedSite) && activeTab === 'sites',
   })
-
-  const runDetailQueries = useQueries({
-    queries: (latestLandscapeQuery.data?.runIds ?? []).map(id => ({
-      ...getApiV1RunsByIdOptions({ client: heyClient, path: { id } }),
-      enabled: Boolean(expandedCompetitor) && activeTab === 'rows' && !embedded,
-      staleTime: 60_000,
-    })),
-  })
-
-  const failedAnswers = runDetailQueries.filter(query => query.isError && !query.data)
 
   const notesQuery = useProjectNotes(projectName, {
     since: notesSince,
@@ -963,7 +945,12 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
     },
   ]
 
+  // Checks that named nobody have no trend, which is not the same as one check.
+  const nobodyNamed = periodLandscape?.reason === 'no-mentions'
+    && (periodLandscape.runCount ?? 0) > (periodLandscape.latestCheck?.runIds.length ?? 0)
+
   const asideNode = useMemo(() => {
+    if (nobodyNamed) return 'No brand was named in this period'
     if (trendPoints.length < 2) {
       return periodPreset === '90d' ? 'First check' : 'One check in this period'
     }
@@ -975,7 +962,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
       return `Change since ${formatEasternDay(prevPoint.createdAt)}`
     }
     return undefined
-  }, [comparable, latestPoint, periodPreset, prevPoint, trendPoints.length])
+  }, [comparable, latestPoint, nobodyNamed, periodPreset, prevPoint, trendPoints.length])
 
   // Also named list (observedNames minus already-tracked names/domains)
   const observedNamesData = useMemo(() => {
@@ -1000,12 +987,14 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
     }
   }, [latestLandscape?.observedNames, latestLandscape?.observedNamesTotal, periodLandscape?.observedNames, periodLandscape?.observedNamesTotal, project?.aliases, projectDomain, projectLabel, trackedCompetitors])
 
-  // Cited sites come from analytics/sources, or from the picked market's own results.
+  // Cited sites come from analytics/sources. It covers every market and refuses a check of chosen
+  // queries, so for those they come from the check's own results.
+  const sitesFromCheck = activeGroupKey !== null || (sourcesQuery.isError && !sourcesQuery.data)
   const citedSitesData = useMemo(() => {
     let sites: { domain: string; count: number }[] = []
     let truncated = false
     let answerTotal = latestCitedBase
-    if (activeGroupKey !== null) {
+    if (sitesFromCheck) {
       if (latestLandscape) {
         sites = [latestLandscape.project, ...latestLandscape.pinned, ...latestLandscape.observed, ...latestLandscape.otherSources]
           .filter(row => row.citationCount > 0)
@@ -1029,7 +1018,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
       return b.count - a.count || a.domain.localeCompare(b.domain)
     })
     return { rows: sites, truncated, answerTotal }
-  }, [activeGroupKey, latestCitedBase, latestLandscape, project?.ownedDomains, projectDomain, selectedProvider, sourcesQuery.data])
+  }, [latestCitedBase, latestLandscape, project?.ownedDomains, projectDomain, selectedProvider, sitesFromCheck, sourcesQuery.data])
 
   const tabOptions = useMemo(() => {
     const tabs: [CompetitorListTab, string][] = [
@@ -1071,48 +1060,8 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
     })
   }, [citedSitesData.rows, needle, trackedRows])
 
-  // On an Advanced site the plan says which queries a market and a query class ask.
-  const planQueries = useMemo(() => {
-    if (activePlan?.plan.schemaVersion !== 2) return null
-    const { assignments, groups, querySnapshots } = activePlan.plan
-    const market = groups.find(group => group.stableKey === activeGroupKey)
-    const targets = market && new Set(market.targetKeys)
-    const asked = new Set(assignments
-      .filter(assignment => assignment.queryClass === queryClass && (!targets || targets.has(assignment.targetKey)))
-      .map(assignment => assignment.queryId))
-    return new Set(querySnapshots.filter(query => asked.has(query.queryId)).map(query => normalizeQueryText(query.queryText)))
-  }, [activeGroupKey, activePlan, queryClass])
-
-  // "Named here and you were not" queries for the currently expanded competitor row
-  const namedInsteadQueries = useMemo(() => {
-    if (!expandedCompetitor) return []
-    const targetLower = expandedCompetitor.toLowerCase()
-    const byQuery = new Map<string, Set<string>>()
-
-    for (const q of runDetailQueries) {
-      const detail = q.data
-      if (!detail) continue
-      for (const snap of detail.snapshots ?? []) {
-        if (selectedProvider && snap.provider !== selectedProvider) continue
-        if (selectedModel && (snap.model ?? null) !== selectedModel) continue
-        const queryText = snap.query?.trim()
-        if (!queryText) continue
-        if (planQueries ? !planQueries.has(normalizeQueryText(queryText)) : brandClassifier && brandClassifier.classify(queryText) !== queryClass) continue
-        if (snap.answerMentioned !== false) continue
-        const mentionedCompetitors = snap.mentionedCompetitorDomains
-        if (!mentionedCompetitors.some(d => d.toLowerCase() === targetLower)) continue
-
-        const providersSet = byQuery.get(queryText) ?? new Set<string>()
-        providersSet.add(providerDisplayName(snap.provider))
-        byQuery.set(queryText, providersSet)
-      }
-    }
-
-    return [...byQuery.entries()].map(([query, engines]) => ({
-      query,
-      engines: [...engines].join(', '),
-    }))
-  }, [brandClassifier, expandedCompetitor, planQueries, queryClass, runDetailQueries, selectedModel, selectedProvider])
+  // "Named here and you were not", for the opened row.
+  const namedInstead = namedInsteadQuery.data?.namedInstead?.queries ?? []
 
   const brandMetaList: CompetitorTrendBrandMeta[] = useMemo(() => {
     const labelByDomain = new Map((latestLandscape?.pinned ?? []).map(row => [row.domain.toLowerCase(), row.label]))
@@ -1229,10 +1178,10 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
   const hasCompetitors = trackedCompetitors.length > 0 || marketGroups.some(group => (group.competitors?.length ?? 0) > 0)
   // The trend comes from every check in the period and the numbers from the latest one, so
   // nothing here is a result until both reads are in.
-  const hasResults = periodLandscape !== undefined && (latestCheck === null || latestLandscape !== undefined)
+  const hasResults = periodLandscape !== undefined && (latestCheck === undefined || latestLandscape !== undefined)
   const failedResults = [periodLandscapeQuery, latestLandscapeQuery].filter(query => query.isError)
   const hasChecksInPeriod = hasResults && (periodLandscape?.runCount ?? 0) > 0
-  const latestCheckCreatedAt = latestPoint?.createdAt ?? null
+  const latestCheckCreatedAt = periodLandscape?.latestCheck?.createdAt ?? null
   const isPeriodLatest = periodPreset === '90d'
   const checkVerb = isPeriodLatest ? 'Checked' : 'Latest check'
 
@@ -1463,7 +1412,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                     />
                   ) : (
                     <p className="solo grid min-h-[280px] place-items-center text-center text-copy-15 text-secondary">
-                      {periodPreset === '90d' ? 'The trend starts with the next check' : 'One check in this period'}
+                      {nobodyNamed ? 'No brand was named in this period' : periodPreset === '90d' ? 'The trend starts with the next check' : 'One check in this period'}
                     </p>
                   )
                 }
@@ -1502,7 +1451,7 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                     </span>
                   ) : null}
 
-                  {effectiveTab === 'sites' && selectedProvider && selectedModel && activeGroupKey === null ? (
+                  {effectiveTab === 'sites' && selectedProvider && selectedModel && !sitesFromCheck ? (
                     <span className="text-copy-14 text-secondary">Every model on {providerDisplayName(selectedProvider)}</span>
                   ) : null}
 
@@ -1642,55 +1591,50 @@ export function CompetitorsPage(props: { projectName?: string; hasPageTitle?: bo
                                 <tr data-opened="" className="border-b border-(--line-row)">
                                   <td colSpan={5} className="pb-6 pt-1 pl-4">
                                     <div className="grid gap-4">
-                                      {failedAnswers.length > 0 ? (
+                                      {namedInsteadQuery.isPending ? (
+                                        <p className="text-copy-14 text-secondary">Loading answers…</p>
+                                      ) : !namedInsteadQuery.data ? (
                                         <p role="alert" className="flex flex-wrap items-center gap-3 text-copy-14 text-negative">
-                                          <span>Could not load {namedInsteadQueries.length > 0 ? 'every answer' : 'the answers'}.</span>
-                                          <button
-                                            type="button"
-                                            onClick={() => { for (const query of failedAnswers) void query.refetch() }}
-                                            className="link text-copy-14"
-                                          >
+                                          <span>Could not load the answers.</span>
+                                          <button type="button" onClick={() => void namedInsteadQuery.refetch()} className="link text-copy-14">
                                             Try again
                                           </button>
                                         </p>
-                                      ) : null}
-                                      {runDetailQueries.some(q => q.isPending) ? (
-                                        <p className="text-copy-14 text-secondary">Loading answers…</p>
-                                      ) : namedInsteadQueries.length > 0 ? (
+                                      ) : namedInstead.length > 0 ? (
                                         <>
                                           <h3 className="text-copy-15-strong text-primary">Named here and you were not</h3>
                                           <ul className="divide-y divide-(--line-row)">
-                                            {namedInsteadQueries.slice(0, expandedGapLimit).map(item => (
+                                            {namedInstead.slice(0, expandedGapLimit).map(item => (
                                               <li key={item.query} className="flex min-h-12 items-center justify-between gap-6 py-2">
                                                 <span data-quote="" className="min-w-0 flex-1 text-copy-15 text-primary">
                                                   {item.query}
                                                 </span>
                                                 <span className="shrink-0 text-copy-14 text-secondary">
-                                                  {item.engines}
+                                                  {item.providers.map(provider => providerDisplayName(provider)).join(', ')}
                                                 </span>
                                               </li>
                                             ))}
                                           </ul>
-                                          {namedInsteadQueries.length > expandedGapLimit ? (
+                                          {namedInstead.length > expandedGapLimit ? (
                                             <div className="flex items-center gap-4">
                                               <button
                                                 type="button"
                                                 onClick={() => setExpandedGapLimit(n => n + INITIAL_GAP_QUERIES)}
                                                 className="link text-copy-15-strong"
                                               >
-                                                Show {Math.min(INITIAL_GAP_QUERIES, namedInsteadQueries.length - expandedGapLimit)} more
+                                                Show {Math.min(INITIAL_GAP_QUERIES, namedInstead.length - expandedGapLimit)} more
                                               </button>
                                               <button
                                                 type="button"
-                                                onClick={() => setExpandedGapLimit(namedInsteadQueries.length)}
+                                                onClick={() => setExpandedGapLimit(namedInstead.length)}
                                                 className="link text-copy-15-strong"
                                               >
-                                                Show all {namedInsteadQueries.length}
+                                                Show all {namedInstead.length}
                                               </button>
                                             </div>
                                           ) : null}
                                         </>
-                                      ) : failedAnswers.length > 0 ? null : (
+                                      ) : (
                                         <p className="text-copy-15 text-secondary">
                                           {addedAfterLatest
                                             ? 'The next check looks for it'
