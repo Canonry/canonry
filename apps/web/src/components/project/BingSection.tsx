@@ -1397,6 +1397,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
   const tabsId = useId()
   const [submitting, setSubmitting] = useState(false)
   const [inspectionUrl, setInspectionUrl] = useState('')
+  // Bing can make a page check wait up to a minute for the next one to start.
+  const [inspecting, setInspecting] = useState(false)
   const [inspectionResult, setInspectionResult] = useState<ApiBingInspection | null>(null)
   const [error, setError] = useState<string | null>(null)
   const quota = quotaPayload(snapshotOf(snapshots, 'url-submission-quota'))
@@ -1437,7 +1439,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
   }
 
   async function inspect() {
-    if (!inspectionUrl.trim()) return
+    if (inspecting || !inspectionUrl.trim()) return
+    setInspecting(true)
     setError(null)
     try {
       const result = await inspectBingUrl(projectName, inspectionUrl.trim())
@@ -1445,6 +1448,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
       await invalidateProjectQueryDomain(queryClient, 'bing')
     } catch (e) {
       setError(extractErrorMessage(e))
+    } finally {
+      setInspecting(false)
     }
   }
 
@@ -1599,8 +1604,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                     if (e.key === 'Enter') void inspect()
                   }}
                 />
-                <WriteButton size="sm" disabled={!inspectionUrl.trim()} onClick={asyncHandler(inspect)}>
-                  Inspect
+                <WriteButton size="sm" disabled={inspecting || !inspectionUrl.trim()} onClick={asyncHandler(inspect)}>
+                  {inspecting ? 'Inspecting…' : 'Inspect'}
                 </WriteButton>
               </div>
             )}

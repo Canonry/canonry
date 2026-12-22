@@ -743,14 +743,22 @@ describe('executeBingInspectSitemap', () => {
     })
 
     it('checks one batch per run, completes it, and rotates the rest in on later runs', async () => {
-      // Bing throttles the shared key long before a sitemap is done, so a run
-      // that kept going until refused ended partial every day. A run plans a
-      // batch under the limit instead, and finishing that batch is complete.
+      // This Bing answers ten page checks per clock minute and refuses the rest,
+      // as the real one does. A run that outpaces it ends partial every day.
       const s = await startSitemapServer({ '/sitemap.xml': sitemapOf(45) })
       server = s.server
       const bingModule = await import('@canonry/canonry-integration-bing')
-      const read = vi.spyOn(bingModule, 'getUrlInfo').mockImplementation(async (_apiKey, _site, url) => ({ Url: url, HttpStatus: 200, DocumentSize: 1000 }))
-      const opts = { sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com', s.baseUrl), pacedDeps: instant }
+      let now = Date.parse('2026-12-22T13:01:34Z')
+      const perMinute = new Map<number, number>()
+      const read = vi.spyOn(bingModule, 'getUrlInfo').mockImplementation(async (_apiKey, _site, url) => {
+        const minute = Math.floor(now / 60_000)
+        const used = (perMinute.get(minute) ?? 0) + 1
+        perMinute.set(minute, used)
+        if (used > 10) throw throttled()
+        return { Url: url, HttpStatus: 200, DocumentSize: 1000 }
+      })
+      const pacedDeps = { sleep: async (ms: number) => { now += ms }, jitter: () => 0 }
+      const opts = { sitemapUrl: `${s.baseUrl}/sitemap.xml`, config: buildConfig('harborline-coatings.example.com', s.baseUrl), pacedDeps }
       const page = (i: number) => `https://harborline-coatings.example.com/p${i}`
       const pages = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => page(from + i))
 
@@ -778,6 +786,8 @@ describe('executeBingInspectSitemap', () => {
       await executeBingInspectSitemap(db, third, projectId, opts)
       expect(read.mock.calls.map((call) => call[2])).toEqual([...pages(40, 44), ...pages(0, 14)])
       expect(db.select().from(runs).where(eq(runs.id, third)).get()).toMatchObject({ status: RunStatuses.completed, error: null })
+      // One of the ten stays free for a page someone checks by hand.
+      expect(Math.max(...perMinute.values())).toBe(9)
     })
 
     it('does not start URL requests when crawl enrichment has already exhausted the account throttle', async () => {
