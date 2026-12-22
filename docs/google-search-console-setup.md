@@ -119,7 +119,7 @@ canonry bootstrap
    months Search Console keeps, `days` (1 to 180) a shorter window. It waits
    for the sync and returns what it stored (`syncSummary`).
 
-Projects with the same connection domain share their selected property. Selecting a different property or disconnecting puts the previous property's stored Search Console data away for all of them, and selecting that property again brings it back. The next sync fills the data for the selected property, including days missed while it was away (Google keeps 16 months). Moving a very large property's data can pause the server for up to half a minute. Wait for active syncs and sitemap inspections to finish before switching.
+Projects with the same connection domain share their selected property. Selecting a different property or disconnecting puts the previous property's stored Search Console data away for all of them, and selecting that property again brings it back. The next sync fills the data for the selected property, including days missed while it was away (Google keeps 16 months). Moving a very large property's data (over a million rows) can pause the server for up to a minute. Wait for active syncs and sitemap inspections to finish before switching.
 
 ### Web UI
 

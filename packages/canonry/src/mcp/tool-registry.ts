@@ -649,7 +649,7 @@ const gscSyncInputSchema = z.object({
   wait: z.boolean().optional().describe('False returns the queued run immediately. Default true waits for its summary.'),
   project: projectNameSchema,
   days: z.number().int().positive().max(180).optional()
-    .describe('Days of history to refresh, 1 to 180. Defaults to 30. For more, use full.'),
+    .describe('Days of history to refresh, 1 to 180. Defaults to 30, and reaches back to the last stored day when that is older. For more, use full.'),
   full: z.boolean().optional()
     .describe('Re-read the 16 months Search Console keeps (480 days), the backfill after connecting a site. Do not combine with days.'),
 })
