@@ -56,7 +56,7 @@ import { activeRevisionProviders, assertMeasurementRunStampable, assertPublished
 import { queueRunFill, readRunCompleteness } from './run-fill.js'
 import { readRunProviderBatches } from './provider-batches.js'
 import { createRemovedQueryResolver, summarizeRunQueryCounts } from './run-query-counts.js'
-import { cancelSeoRefresh } from './seo.js'
+import { cancelSeoRefresh, emitSeoJobOutcome } from './seo.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies } from './provider-models.js'
 import type { ProviderAdapterInfo } from './settings.js'
@@ -786,6 +786,7 @@ export async function runRoutes(app: FastifyInstance, opts: RunRoutesOptions) {
       requireScope(request, SEO_RUN_SCOPE)
       requireAdminSession(request)
       cancelSeoRefresh(app.db, run.projectId, run.id)
+      emitSeoJobOutcome(app, run.id)
       return reply.send(formatRun(app.db.select().from(runs).where(eq(runs.id, run.id)).get()!))
     }
 

@@ -17,6 +17,7 @@ import {
   querySnapshots,
   researchRuns,
   runs,
+  seoProfiles,
   allSchedules as schedules,
   trafficSources,
   type DatabaseClient,
@@ -108,6 +109,7 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
   const backlinkSources = total(db.select({ value: count() }).from(
     db.selectDistinct({ projectId: backlinkSummaries.projectId, source: backlinkSummaries.source }).from(backlinkSummaries).as('backlink_sources'),
   ))
+  const seoProfilesCount = total(db.select({ value: count() }).from(seoProfiles))
 
   const counts: InstallStateProperties['counts'] = {
     projects: total(db.select({ value: count() }).from(projects)),
@@ -238,6 +240,7 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
     counts,
     usage24h,
     ...(Object.keys(providerCalls24h).length > 0 ? { providerCalls24h } : {}),
+    seoProfiles: seoProfilesCount,
     ...(sources.agentEnabled ? aeroSettings(config) : {}),
     uptimeBucket: bucketDuration(now - startedAt),
     ...installAttribution(),

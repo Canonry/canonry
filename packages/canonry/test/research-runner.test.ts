@@ -56,6 +56,7 @@ function setup(opts: {
       ...(opts.retrievedSources !== undefined ? { retrievedSources: opts.retrievedSources } : {}),
     }),
     healthcheck: async () => ({ ok: true, provider: 'test', message: 'ok' }),
+    modelRegistry: { defaultModel: 'exact-model', knownModels: [], validationPattern: /.+/, validationHint: 'fixture' },
   } as never, {
     provider: connectionProvider, model: 'wrong',
     quotaPolicy: { maxConcurrency: 2, maxRequestsPerMinute: 100, maxRequestsPerDay: 10 },
@@ -355,10 +356,10 @@ describe('research run outcome telemetry', () => {
     await executeResearchRun(partial.db, partial.registry, 'r', 'p')
 
     expect(trackEvent.mock.calls).toEqual([
-      ['feature.completed', { ...researched, trigger: 'manual', provider: 'gemini', status: 'succeeded', counts: { queries: 2, snapshots: 2, failures: 0 } }, undefined],
-      ['feature.completed', { ...researched, trigger: 'manual', provider: 'openrouter', status: 'succeeded', counts: { queries: 2, snapshots: 2, failures: 0 } }, undefined],
+      ['feature.completed', { ...researched, trigger: 'manual', provider: 'gemini', model: 'exact-model', status: 'succeeded', counts: { queries: 2, snapshots: 2, failures: 0 } }, undefined],
+      ['feature.completed', { ...researched, trigger: 'manual', provider: 'openrouter', model: 'exact-model', status: 'succeeded', counts: { queries: 2, snapshots: 2, failures: 0 } }, undefined],
       ['feature.completed', {
-        ...researched, trigger: 'manual', status: 'partial', reasonCode: 'INVALID_CREDENTIALS', errorName: 'Error',
+        ...researched, trigger: 'manual', model: 'exact-model', status: 'partial', reasonCode: 'INVALID_CREDENTIALS', errorName: 'Error',
         counts: { queries: 2, snapshots: 1, failures: 1 },
       }, { errorCode: 'INVALID_CREDENTIALS' }],
     ])
@@ -375,7 +376,7 @@ describe('research run outcome telemetry', () => {
     await executeResearchRun(unregistered.db, new ProviderRegistry(), 'r', 'p', { trigger: 'startup' })
 
     expect(trackEvent.mock.calls).toEqual([
-      ['feature.completed', { ...researched, trigger: 'manual', status: 'failed', reasonCode: 'QUOTA_EXCEEDED', counts: { queries: 2, snapshots: 0, failures: 2 } }, { errorCode: 'QUOTA_EXCEEDED' }],
+      ['feature.completed', { ...researched, trigger: 'manual', model: 'exact-model', status: 'failed', reasonCode: 'QUOTA_EXCEEDED', counts: { queries: 2, snapshots: 0, failures: 2 } }, { errorCode: 'QUOTA_EXCEEDED' }],
       ['feature.completed', {
         ...researched, trigger: 'startup', surface: 'system', status: 'failed', reasonCode: 'NOT_CONNECTED',
         counts: { queries: 2, snapshots: 0, failures: 2 },
@@ -399,7 +400,7 @@ describe('research run outcome telemetry', () => {
 
     expect(trackEvent.mock.calls).toEqual([
       ['feature.completed', {
-        ...researched, trigger: 'agent', surface: 'mcp-stdio', agent: 'claude', provider: 'gemini', status: 'succeeded',
+        ...researched, trigger: 'agent', surface: 'mcp-stdio', agent: 'claude', provider: 'gemini', model: 'exact-model', status: 'succeeded',
         counts: { queries: 2, snapshots: 2, failures: 0 },
       }, undefined],
     ])
