@@ -432,6 +432,7 @@ const runsListInputSchema = z.object({
   excludeKind: runListFilterQuerySchema.shape.excludeKind.describe('Exclude one run kind before applying the limit (e.g. "bing-inspect" omits single-URL inspections). Combines with kind and status.'),
   excludeKinds: runListFilterQuerySchema.shape.excludeKinds.describe('Exclude multiple run kinds before applying the limit (e.g. ["bing-inspect", "traffic-sync"] keeps meaningful Activity jobs). Combines with excludeKind, kind, and status.'),
   status: runListFilterQuerySchema.shape.status.describe('Restrict to a single run status (e.g. "running" for in-flight work, "failed" to triage). Unknown values are rejected.'),
+  includeProbe: z.boolean().optional().describe('Include probe runs (trigger="probe") in the returned list.'),
 })
 
 const runGetInputSchema = z.object({
@@ -1177,6 +1178,8 @@ const backlinksDomainsInputSchema = z.object({
   excludeCrawlers: z.boolean().optional(),
   release: z.string().optional().describe('Common Crawl release id, e.g. cc-main-2026-jan-feb-mar. Omit for the most recent release with data.'),
   source: backlinkSourceSchema.optional().describe('Stored source. Common Crawl is active; bing-webmaster is historical-only.'),
+  q: z.string().optional().describe('Case-insensitive substring filter on linkingDomain.'),
+  change: z.enum(['all', 'new', 'gone']).optional().describe('Diff against the previous release of the same source (returns empty when no previous release exists).'),
 })
 
 const backlinksSourcesInputSchema = backlinksDomainsInputSchema.pick({ project: true, excludeCrawlers: true })
@@ -1267,6 +1270,8 @@ const trafficEventsInputSchema = z.object({
   granularity: trafficSeriesGranularitySchema.optional().describe('Full-window chart series bucket size: hour (default), day, or month (UTC calendar months).'),
   path: z.string().min(1).optional().describe('A page and the pages under it: "/faq" matches "/faq" and "/faq/x", never "/faqs"; "/products/" matches everything under /products. Case counts. Matches the landing path on AI-referral and social-referral rows. Totals, series, rows and groups all honor it.'),
   agent: z.string().min(1).optional().describe('Exact bot ID such as "openai-searchbot" or "openai-chatgpt-user", the AI product on AI-referral rows, or the social platform ID (e.g. "facebook", "linkedin", "instagram") on social-referral rows. Totals, series, rows and groups all honor it.'),
+  pathClass: z.string().min(1).optional().describe('`all` or a comma-separated list of path classes: content, sitemap, robots, asset, other. Totals, series, rows and groups all honor it.'),
+  status: z.string().min(1).optional().describe('Comma-separated HTTP status codes (integers 0-599, where 0 is unobserved), for example `404,410`. Totals, series, rows and groups all honor it.'),
   cursor: z.string().min(1).optional().describe('eventRows.nextCursor from the previous page. Repeat the same kind, sourceId, path and agent; the cursor keeps the first page\'s window.'),
   groupBy: z.string()
     .refine((value) => parseTrafficEventGroupBy(value) !== null, { message: `groupBy must be ${TRAFFIC_EVENT_GROUP_BY_HINT}` })
@@ -2243,6 +2248,7 @@ const rawCanonryMcpTools = [
       entityId: input.entityId,
       action: input.action,
       actor: input.actor,
+      actorClass: input.actorClass,
       entityType: input.entityType,
     }),
   }),
@@ -2281,7 +2287,7 @@ const rawCanonryMcpTools = [
     inputSchema: runsListInputSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/runs'],
-    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since, input.until),
+    handler: (client, input) => client.listRuns(input.project, input.limit, input.kind, input.status, input.excludeKind, input.excludeKinds, input.since, input.until, input.includeProbe),
   }),
   defineTool({
     name: 'canonry_activity',
@@ -2968,6 +2974,8 @@ const rawCanonryMcpTools = [
       excludeCrawlers: input.excludeCrawlers,
       release: input.release,
       source: input.source,
+      q: input.q,
+      change: input.change,
     }),
   }),
   defineTool({
@@ -4475,6 +4483,8 @@ const rawCanonryMcpTools = [
       if (input.granularity) params.granularity = input.granularity
       if (input.path) params.path = input.path
       if (input.agent) params.agent = input.agent
+      if (input.pathClass) params.pathClass = input.pathClass
+      if (input.status) params.status = input.status
       if (input.cursor) params.cursor = input.cursor
       if (input.groupBy) params.groupBy = input.groupBy
       return client.trafficListEvents(input.project, params)

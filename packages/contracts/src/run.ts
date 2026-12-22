@@ -873,6 +873,7 @@ export const auditHistoryQuerySchema = z.object({
   action: z.string().trim().min(1).optional().describe('Exact audit action filter.'),
   actionPrefix: z.string().trim().min(1).optional().describe('Literal audit action prefix; percent and underscore are not wildcards.'),
   actor: z.string().trim().min(1).optional().describe('Exact actor, or api for legacy API, API-key, and user actors.'),
+  actorClass: z.enum(['person', 'automatic', 'all']).optional().describe('Filter audit entries by origin class: person, automatic, or all (default).'),
   entityType: z.string().trim().min(1).optional().describe('Exact entity type filter.'),
   entityId: z.string().trim().min(1).optional().describe('Exact entity identity filter.'),
   excludeEntityTypes: z.preprocess(value => {
