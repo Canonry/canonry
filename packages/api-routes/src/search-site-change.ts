@@ -2,12 +2,12 @@ import { and, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { operationInProgress, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import {
-  archivedConnectionHistory, bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
+  bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
   gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
-  gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
+  gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs, storedSearchSites,
 } from '@canonry/canonry-db'
-import { moveConnectionHistory, restoreConnectionHistory } from './connection-history.js'
+import { moveConnectionHistory } from './connection-history.js'
 import { writeAuditLog } from './helpers.js'
 
 type Database = FastifyInstance['db']
@@ -64,17 +64,38 @@ function recordMove(
   })
 }
 
-/** Puts away the history of the site the project leaves, and brings back what was kept for the one it selects. */
+/**
+ * Puts away the history of the site the project leaves, and brings back what was kept
+ * for the one it selects. The rows came from the site recorded with them. Only rows
+ * stored before sites were recorded are taken for those of `selected`.
+ */
 function moveHistory(
   tx: Transaction, engine: Engine, projectId: string, domain: string,
-  previousSite: string | null | undefined, nextSite: string | null | undefined, actor: string,
+  selected: string | null | undefined, nextSite: string | null | undefined, actor: string,
 ): void {
+  const record = and(eq(storedSearchSites.projectId, projectId), eq(storedSearchSites.engine, engine))
+  const stored = tx.select().from(storedSearchSites).where(record).get()?.site
+  const next = siteIdentity(nextSite)
+  if (stored === next) return
+  const previous = stored ?? siteIdentity(selected)
   // Which sitemaps an engine holds is a current fact, read again by the next sync.
-  tx.delete(sitemapListSyncs).where(and(
-    eq(sitemapListSyncs.projectId, projectId), eq(sitemapListSyncs.engine, engine),
-  )).run()
-  const moved = moveConnectionHistory(tx, searchSites[engine], projectId, siteIdentity(previousSite), siteIdentity(nextSite))
-  recordMove(tx, engine, projectId, domain, actor, { previousSite: previousSite ?? null, nextSite: nextSite ?? null, ...moved })
+  if (previous !== next) {
+    tx.delete(sitemapListSyncs).where(and(eq(sitemapListSyncs.projectId, projectId), eq(sitemapListSyncs.engine, engine))).run()
+  }
+  const moved = moveConnectionHistory(tx, searchSites[engine], projectId, previous, next)
+  tx.delete(storedSearchSites).where(record).run()
+  if (next) tx.insert(storedSearchSites).values({ projectId, engine, site: next }).run()
+  recordMove(tx, engine, projectId, domain, actor, { previousSite: previous, nextSite: nextSite ?? null, ...moved })
+}
+
+/**
+ * Every job and route calls this before it stores rows of the selected `site`. The
+ * config file can change outside the product, with an older copy put back or a
+ * connection taken out. Another site's rows are then put away here, and what was
+ * kept for this one returns, before new rows join it.
+ */
+export function claimSearchSite(db: Database, engine: Engine, project: { id: string; canonicalDomain: string }, site: string): void {
+  db.transaction(tx => moveHistory(tx, engine, project.id, project.canonicalDomain, site, site, 'system'), { behavior: 'immediate' })
 }
 
 function projectsOnDomain(tx: Transaction, canonicalDomain: string): string[] {
@@ -90,30 +111,6 @@ export function assertSearchSiteCanChange(
 
 /** The site each engine's connection on a domain has selected, if any. */
 export type SearchSiteLookup = (engine: Engine, canonicalDomain: string) => string | null | undefined
-
-/**
- * A connection can come back without `changeSearchSite`, with an older copy of the
- * config file. That file is read at start, so this runs then: each selected site gets
- * back what was kept for it, before a job collects new rows.
- */
-export function restoreSearchHistory(db: Database, siteOf: SearchSiteLookup, onError: (projectId: string, error: unknown) => void): void {
-  const kept = db.selectDistinct({ projectId: projects.id, domain: projects.canonicalDomain, connection: archivedConnectionHistory.connection })
-    .from(archivedConnectionHistory).innerJoin(projects, eq(projects.id, archivedConnectionHistory.projectId)).all()
-  for (const { projectId, domain, connection } of kept) {
-    const engine = (['google', 'bing'] as const).find(name => searchSites[name].connection === connection)
-    const site = engine && siteOf(engine, domain)
-    const propertyId = siteIdentity(site)
-    if (!engine || !site || !propertyId) continue
-    try {
-      db.transaction((tx) => {
-        const restored = restoreConnectionHistory(tx, searchSites[engine], projectId, propertyId)
-        recordMove(tx, engine, projectId, domain, 'system', { previousSite: null, nextSite: site, archived: 0, restored })
-      })
-    } catch (error) {
-      onError(projectId, error)
-    }
-  }
-}
 
 /** A project that changes domain takes on that domain's connections, so the site its rows belong to changes too. */
 export function moveSearchHistoryToDomain(
@@ -131,9 +128,10 @@ export function moveSearchHistoryToDomain(
 
 /**
  * Site-specific evidence has no property ID, so the live tables hold one site at
- * a time. Leaving a site archives its rows, and selecting a site brings back
- * what was archived for it. Rows of an unknown site, which earlier versions left
- * on a domain change, are archived without one before a site is selected.
+ * a time, recorded in `stored_search_sites`. Leaving a site archives its rows, and
+ * selecting a site brings back what was archived for it. Rows of an unknown site,
+ * which earlier versions left on a domain change, are archived without one before
+ * a site is selected.
  *
  * `write` saves the connection. If it throws, no history moves.
  */

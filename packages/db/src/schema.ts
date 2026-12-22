@@ -2344,6 +2344,19 @@ export const archivedConnectionHistory = sqliteTable('archived_connection_histor
 ])
 
 /**
+ * The site a project's live Search Console (`google`) or Bing (`bing`) rows came from.
+ * The config names the selected site, but that file can change outside the product
+ * while the rows stay.
+ */
+export const storedSearchSites = sqliteTable('stored_search_sites', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  engine: text('engine').notNull(),
+  site: text('site').notNull(),
+}, (table) => [
+  uniqueIndex('idx_stored_search_sites_project_engine').on(table.projectId, table.engine),
+])
+
+/**
  * The latest read of each Bing site setting (crawl settings, submission
  * quotas, blocked URLs, URL parameters, geo-targeting, sitelink and preview
  * blocks, Fetch as Bingbot history, crawl issues, connected pages, roles), one

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { eq, desc } from 'drizzle-orm'
+import { claimSearchSite } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, bingUrlInspections, bingCoverageSnapshots } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomePhases, OutcomeOperationKinds, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
@@ -90,6 +91,7 @@ export async function executeBingInspectSitemap(
         OutcomeReasonCodes.PROPERTY_NOT_FOUND,
       )
     }
+    claimSearchSite(db, 'bing', project, conn.siteUrl)
 
     const sitemapUrl = opts.sitemapUrl ?? defaultSearchSitemapUrl(conn.siteUrl, project.canonicalDomain)
     if (!sitemapUrl) throw withOutcomeReason(new Error('Cannot determine a sitemap URL for this Bing site'), OutcomeReasonCodes.VALIDATION)

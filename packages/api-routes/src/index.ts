@@ -31,7 +31,7 @@ import { createOutcomeEmitter, type OutcomeTelemetryEvent, type OutcomeTelemetry
 import { createCredentialChecker, type CredentialChecker } from './user-session.js'
 import { resolveOAuthAccessToken } from './oauth.js'
 import { projectRoutes } from './projects.js'
-import { restoreSearchHistory, type SearchSiteLookup } from './search-site-change.js'
+import type { SearchSiteLookup } from './search-site-change.js'
 import type { ProjectRoutesOptions } from './projects.js'
 import { queryRoutes } from './queries.js'
 import { queryTopicRoutes } from './query-topics.js'
@@ -188,6 +188,7 @@ export type { OutcomeAttribution, OutcomeTelemetryEvent, OutcomeTelemetryInput }
 export type { FeedbackRequestContext, FeedbackRoutesOptions } from './feedback.js'
 export type { ProviderTestRun } from './settings.js'
 export { credentialFailure } from './feature-outcome.js'
+export { claimSearchSite } from './search-site-change.js'
 export { SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS } from './doctor/checks/site-reachability.js'
 export { runChecks } from './doctor/runner.js'
 export type { IndexNowKeyRecord, IndexNowKeyStore } from './indexnow.js'
@@ -730,11 +731,6 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
     const selectedSearchSite: SearchSiteLookup = (engine, domain) => engine === 'google'
       ? opts.googleConnectionStore?.getConnection(domain, 'gsc')?.propertyId
       : opts.bingConnectionStore?.getConnection(domain)?.siteUrl
-    api.addHook('onReady', async () => {
-      restoreSearchHistory(api.db, selectedSearchSite, (projectId, error) => {
-        api.log.error({ projectId, error: describeError(error) }, 'Kept search history could not be brought back')
-      })
-    })
     await api.register(projectRoutes, {
       selectedSearchSite,
       onProjectDeleting: opts.onProjectDeleting,

@@ -6302,6 +6302,12 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
         archived_at TEXT NOT NULL
       )`,
       `CREATE INDEX IF NOT EXISTS idx_archived_connection_history_property ON archived_connection_history(project_id, connection, property_id)`,
+      `CREATE TABLE IF NOT EXISTS stored_search_sites (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        engine     TEXT NOT NULL,
+        site       TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_stored_search_sites_project_engine ON stored_search_sites(project_id, engine)`,
     ],
   },
 ]
