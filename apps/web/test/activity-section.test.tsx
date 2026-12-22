@@ -2014,14 +2014,17 @@ test('picking a figure charts it', async () => {
 
 test('a project synced before the overview existed is told the figures come with the next sync', async () => {
   let traffic = gaTrafficResponse()
+  let syncedAt: string | null = null
+  let state = 'healthy'
   onTestFinished(mockConnectedGa({
+    '/api/v1/status': () => jsonResponse({ projects: [{ project: 'test-project', integrations: [{ integration: 'ga', state, lastSuccessAt: '2026-01-14T12:00:00.000Z' }] }] }),
     '/ga/traffic': () => jsonResponse(traffic),
     '/ga/overview': () => jsonResponse(gaOverviewResponse({
       totals: overviewValues(),
       previousTotals: overviewValues(),
       changePct: overviewValues(),
       days: [],
-      syncedAt: null,
+      syncedAt,
     })),
   }))
 
@@ -2048,8 +2051,29 @@ test('a project synced before the overview existed is told the figures come with
     'Engaged visits Not read yet, no earlier data', 'Key events Not read yet, no earlier data',
   ])
   expect(screen.getByText('No daily readings in these days.')).toBeTruthy()
+  fireEvent.click(unread.getByRole('tab', { name: /^From AI assistants/ }))
+  expect(screen.getByText('No daily readings in these days.')).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'Social' }))
   expect(await screen.findByText('Social visits not read yet')).toBeTruthy()
+
+  // A sync that found nothing in these days did read them.
+  cleanup()
+  syncedAt = '2026-03-31T04:00:00.000Z'
+  renderActivitySection()
+  const read = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
+  fireEvent.click(read.getByRole('tab', { name: /^From AI assistants 0 / }))
+  expect(screen.getByText('No daily AI assistant visits in these days.')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Social' }))
+  expect(await screen.findByText('No visits from social platforms')).toBeTruthy()
+
+  // The mark beside the source says when it stopped, and that its last figures are not these.
+  state = 'stale'
+  for (const [readAt, days] of [[null, 'these days are not read yet'], [syncedAt, 'these are its last 30 days']] as const) {
+    cleanup()
+    syncedAt = readAt
+    renderActivitySection()
+    expect(await screen.findByRole('button', { name: `Google Analytics last synced Jan 14, so ${days}` })).toBeTruthy()
+  }
 })
 
 // The totals come from another read, so they still show; only the daily line is missing.

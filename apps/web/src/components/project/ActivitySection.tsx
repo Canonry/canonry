@@ -687,7 +687,7 @@ export function ClickThroughActivity({
             label={stoppedDate ? `Stopped ${stoppedDate}` : 'Stopped updating'}
             text={
               stoppedDate
-                ? `Google Analytics last synced ${stoppedDate}, so these are its last ${GA_OVERVIEW_WINDOW_DAYS[activeWindow]} days`
+                ? `Google Analytics last synced ${stoppedDate}, so ${unread ? 'these days are not read yet' : `these are its last ${GA_OVERVIEW_WINDOW_DAYS[activeWindow]} days`}`
                 : 'Google Analytics stopped updating'
             }
           />
@@ -1216,7 +1216,7 @@ function ActivityVisitorsReport({
         emptyChartMessage={
           dailyError
             ? 'The daily readings did not load.'
-            : effectiveMetric === 'ai'
+            : effectiveMetric === 'ai' && !unread
               ? 'No daily AI assistant visits in these days.'
               : 'No daily readings in these days.'
         }
