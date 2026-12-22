@@ -8,7 +8,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { HistoryAnswer, savedComparisonScope, savedObservations } from './DiscoverySection.js'
 import { SENTIMENT_MIN_RATED, SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured, useSentimentResolvedSource, useSentimentScope } from './SentimentSection.js'
 import { VisibilityExportSheet, type ExportPeriod } from './VisibilityExportSheet.js'
-import { VisibilityHeadTarget } from './visibility-head.js'
+import { PageHeadTarget } from './page-head.js'
 import {
   windowCutoff,
   CITATION_NOT_MEASURED_REASON,
@@ -47,6 +47,7 @@ import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
 import { PeriodMenu, type PeriodRange } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
+import { FailedReads } from '../shared/FailedReads.js'
 import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { ArrowDownRight, ArrowUpRight, Bot, CalendarDays, ChevronDown, Download, Layers, MapPin, ChevronRight, Folder, History, SlidersHorizontal, X } from 'lucide-react'
 import { AnswerSignal } from '../shared/AnswerSignal.js'
@@ -102,6 +103,7 @@ import {
   basketChangesInBucket,
   buildSelectedTrendRows,
   citationMeasuredInWindow,
+  citedRateBase,
   competitorFrameKey,
   CITED_KEY,
   formatBucketDateLabel,
@@ -1773,10 +1775,7 @@ function v8FormatEasternDay(iso: string, now: Date = new Date()): string {
 }
 
 function v8FormatEasternInstant(iso: string, now: Date = new Date()): string {
-  const formatted = formatZonedInstant(iso, V8_EASTERN_ZONE, now)
-  if (!formatted) return v8FormatEasternDay(iso, now)
-  // Strip trailing zone abbreviation (` EST` / ` EDT`) so the head matches `Checked Mon D, H:MM AM`.
-  return formatted.replace(/\s+[A-Z]{2,5}$/, '')
+  return formatZonedInstant(iso, V8_EASTERN_ZONE, now) ?? v8FormatEasternDay(iso, now)
 }
 
 function v8CalendarDaysAgo(days: number): string {
@@ -2043,7 +2042,7 @@ function V8AiVisibilitySection({
   fallback,
   showUnmeasuredFallback = false,
 }: V8AiVisibilitySectionProps) {
-  const head = useContext(VisibilityHeadTarget)
+  const head = useContext(PageHeadTarget)
   const sentimentScope = useSentimentScope()
   const railHeadingId = useId()
   const chartHeadingId = useId()
@@ -2453,6 +2452,7 @@ function V8AiVisibilitySection({
   const periodCompetitors = periodCompetitorsQuery.data
   const latestCompetitors = latestCompetitorsQuery.data
   const competitorTrendPoints = periodCompetitors?.trend?.points ?? []
+  const failedCompetitorReads = canQueryCompetitors ? [periodCompetitorsQuery, latestCompetitorsQuery].filter(read => read.isError) : []
 
   // Newest check metrics
   const latestCheckPoint = collapsedChecks.at(-1)
@@ -2472,6 +2472,13 @@ function V8AiVisibilitySection({
     ?? (mode === 'simple' && !activeProvider && !activeLocation && mentionShareSummary
       ? (activeClass === 'branded' ? mentionShareSummary.branded.score : mentionShareSummary.breakdown.score)
       : null)
+  // Only a read that answered can say that nobody was named.
+  const unread = (read: { isPending: boolean }) => read.isPending ? 'Loading…' : 'Could not load'
+  const rivalsUnread = latestCompetitors || !canQueryCompetitors ? null : unread(latestCompetitorsQuery)
+  const shareTrendUnread = periodCompetitors || !canQueryCompetitors ? null : unread(periodCompetitorsQuery)
+  const shareUnread = newestLandscapePoint || latestCompetitors
+    ? null
+    : unread({ isPending: periodCompetitorsQuery.isPending || latestCompetitorsQuery.isPending })
   const latestSovCount = newestShareBrand?.mentionCount ?? latestCompetitors?.project?.mentionCount ?? 0
   const latestSovCredits = newestLandscapePoint?.mentionCredits ?? latestCompetitors?.evidence?.mentionCredits ?? 0
 
@@ -2580,9 +2587,11 @@ function V8AiVisibilitySection({
     }
   }, [newestLandscapePoint, newestShareBrand, prevLandscapePoint, prevShareBrand, sameModelsForChange])
 
-  const hasChartData = chartMetric === 'mentionShare'
-    ? competitorTrendPoints.length >= 2
-    : collapsedChecks.length >= 2
+  const plottedChecks = chartMetric === 'mentionShare' ? competitorTrendPoints.length : collapsedChecks.length
+  const hasChartData = plottedChecks >= 2
+  // The server looks for an earlier check before the period too, so a short period never calls its one check the first.
+  const isFirstCheck = population?.comparison?.state === 'unavailable' && population.comparison.reason === 'no-previous-run'
+  const trendStartsNext = plottedChecks === 0 ? periodPreset === '90d' && isTrailingAtLatest : isFirstCheck
 
   const figures: TrendCardFigure[] = useMemo(() => {
     const list: TrendCardFigure[] = []
@@ -2621,11 +2630,11 @@ function V8AiVisibilitySection({
         label: 'Share of voice',
         value: latestSovRate !== null && latestSovCredits > 0
           ? formatPercent(latestSovRate, newestShareBrand || latestCompetitors ? RatioUnits.percent : RatioUnits.fraction)
-          : 'None',
+          : shareUnread ?? 'None',
         soft: latestSovRate === null || latestSovCredits === 0,
         detail: latestSovCredits > 0
           ? `${latestSovCount.toLocaleString('en-US')} of ${latestSovCredits.toLocaleString('en-US')} brand mentions`
-          : 'No brand was named',
+          : shareUnread ? undefined : 'No brand was named',
         interactive: competitorTrendPoints.length >= 2,
         change: sovChangeInfo.change,
         changeMeta: sovChangeInfo.meta,
@@ -2677,15 +2686,17 @@ function V8AiVisibilitySection({
     newestMentionCoverage,
     newestShareBrand,
     population,
+    shareUnread,
     showPropertyReach,
     sovChangeInfo.change,
     sovChangeInfo.meta,
   ])
 
   const asideNode = useMemo(() => {
+    if (!latestCheckPoint) return null
     let primary: ReactNode
-    if (collapsedChecks.length < 2 || !prevCheckPoint || !latestCheckPoint) {
-      primary = periodPreset === '30d' ? 'One check in this period' : 'First check'
+    if (!prevCheckPoint) {
+      primary = isFirstCheck ? 'First check' : 'One check in this period'
     } else if (evidenceTally && evidenceTally.matchedAnswers === 0) {
       const d1 = v8FormatEasternDay(prevCheckPoint.createdAt)
       const d2 = v8FormatEasternDay(latestCheckPoint.createdAt)
@@ -2750,7 +2761,7 @@ function V8AiVisibilitySection({
         ) : null}
       </>
     )
-  }, [collapsedChecks.length, evidenceTally, latestCheckPoint, mode, periodPreset, prevCheckPoint])
+  }, [evidenceTally, isFirstCheck, latestCheckPoint, mode, prevCheckPoint])
 
   // Brands ranked items (newest check) + optional rival trend series lookup
   const rivalDomainList = useMemo(() => {
@@ -2780,7 +2791,7 @@ function V8AiVisibilitySection({
     const reportCompMap = new Map((population?.competitors ?? []).map(c => [c.domain.toLowerCase(), c]))
     const landscapeCompMap = new Map((latestCompetitors?.pinned ?? []).map(c => [c.domain.toLowerCase(), c]))
     const latestAnswered = latestCompetitors?.evidence?.answeredResults ?? (newestCheckAt ? (latestCompetitors?.evidence?.answeredResults ?? 0) : 0)
-    const latestSources = latestCompetitors?.evidence?.sourceResults ?? 0
+    const latestCitedBase = latestCompetitors?.evidence ? citedRateBase(latestCompetitors.evidence) : 0
 
     const makeYouRow = (): BrandRow => {
       const mentionedRate = newestMentionCoverage?.rate ?? null
@@ -2798,7 +2809,7 @@ function V8AiVisibilitySection({
         const useFraction = !newestShareBrand && !latestCompetitors && mentionShareSummary
         metricValueText = sovRate !== null
           ? formatPercent(sovRate, useFraction ? RatioUnits.fraction : RatioUnits.percent)
-          : 'None'
+          : shareUnread ?? 'None'
         metricRatio = sovRate !== null ? (useFraction ? sovRate : sovRate / 100) : 0
       }
       return {
@@ -2822,19 +2833,19 @@ function V8AiVisibilitySection({
       const mentionedRate = rep?.mentionCoverage.rate
         ?? (land && latestAnswered > 0 ? land.mentionCount / latestAnswered : null)
       const citedRate = rep?.citationCoverage.rate
-        ?? (land && latestSources > 0 ? land.citationCount / latestSources : null)
+        ?? (land && latestCitedBase > 0 ? land.citationCount / latestCitedBase : null)
       const sovRate = land?.shareOfVoice ?? null
 
       let metricValueText = '—'
       let metricRatio = 0
       if (chartMetric === 'mentioned') {
-        metricValueText = mentionedRate !== null ? formatPercent(mentionedRate, RatioUnits.fraction) : 'Not measured'
+        metricValueText = mentionedRate !== null ? formatPercent(mentionedRate, RatioUnits.fraction) : rivalsUnread ?? 'Not measured'
         metricRatio = mentionedRate ?? 0
       } else if (chartMetric === 'cited') {
-        metricValueText = citedRate !== null ? formatPercent(citedRate, RatioUnits.fraction) : 'Not measured'
+        metricValueText = citedRate !== null ? formatPercent(citedRate, RatioUnits.fraction) : rivalsUnread ?? 'Not measured'
         metricRatio = citedRate ?? 0
       } else {
-        metricValueText = sovRate !== null ? formatPercent(sovRate, RatioUnits.percent) : 'None'
+        metricValueText = sovRate !== null ? formatPercent(sovRate, RatioUnits.percent) : rivalsUnread ?? 'None'
         metricRatio = sovRate !== null ? sovRate / 100 : 0
       }
 
@@ -2873,6 +2884,8 @@ function V8AiVisibilitySection({
     projectLabel,
     projectName,
     rivalDomainList,
+    rivalsUnread,
+    shareUnread,
   ])
 
   const canPickRivalOnChart = competitorTrendPoints.length >= 2
@@ -2982,7 +2995,7 @@ function V8AiVisibilitySection({
           ? landPt.brands.find(b => b.domain.toLowerCase() === rivalLower)
           : undefined
         const rivalDenom = landPt
-          ? (chartMetric === 'cited' ? landPt.sourceResults : landPt.answeredResults)
+          ? (chartMetric === 'cited' ? citedRateBase(landPt) : landPt.answeredResults)
           : 0
         const rivalNum = rivalBrand
           ? (chartMetric === 'cited' ? rivalBrand.citationCount : rivalBrand.mentionCount)
@@ -3025,6 +3038,8 @@ function V8AiVisibilitySection({
 
     return baseRows.map((row, index) => ({
       ...row,
+      // Nothing on the chart comes before its first check, so there is no change to explain.
+      setupReason: index === 0 ? null : row.setupReason,
       notesForCheck: notesPerRow.get(index) ?? [],
     }))
   }, [chartMetric, chartNotes, collapsedChecks, competitorTrendPoints, pickedRival])
@@ -3066,7 +3081,13 @@ function V8AiVisibilitySection({
         important.add(chartData[i]!.time)
       }
     }
-    return [...important].sort((a, b) => a - b)
+    // A date that says why the line moved keeps its place. A plain one beside it gives way.
+    const first = chartData[0]!.time
+    const last = chartData.at(-1)!.time
+    const explained = chartData.filter(row => row.setupReason).map(row => row.time)
+    return [...important]
+      .filter(time => time === last || explained.includes(time) || explained.every(other => Math.abs(other - time) > (last - first) * 0.12))
+      .sort((a, b) => a - b)
   }, [chartData])
 
   const tickReasonMap = useMemo(
@@ -3145,8 +3166,8 @@ function V8AiVisibilitySection({
   return (
     <section className="space-y-8" aria-label="AI Visibility report">
       {hasPageTitle ? null : <h2 className="text-heading-30 text-primary">AI Visibility</h2>}
-      {head.subtitle && headSubtitle ? createPortal(<> · {headSubtitle}</>, head.subtitle) : null}
-      {head.actions ? createPortal(
+      {head?.line && headSubtitle ? createPortal(<> · {headSubtitle}</>, head.line) : null}
+      {head?.actions ? createPortal(
         <>
           {propertyLink}
           <button
@@ -3227,6 +3248,14 @@ function V8AiVisibilitySection({
           align="right"
         />
       </div>
+
+      {failedCompetitorReads.length > 0 ? (
+        <FailedReads reads={failedCompetitorReads}>
+          {failedCompetitorReads.every(read => read.data)
+            ? 'Could not refresh competitor results. These are the last ones read.'
+            : 'Could not load competitor results.'}
+        </FailedReads>
+      ) : null}
 
       {/* Numbers row (TrendCard v8) + Chart + 344px Rail */}
       {reportQuery.isPending && !report ? (
@@ -3315,8 +3344,13 @@ function V8AiVisibilitySection({
                         tickSize={0}
                         tickMargin={12}
                         axisLine={{ stroke: 'var(--line-row)' }}
-                        minTickGap={36}
-                        padding={{ left: 16, right: 16 }}
+                        minTickGap={16}
+                        padding={{ left: 24, right: 16 }}
+                        // Only measures the label, so it fits labels by their words, not by a 13-digit time.
+                        tickFormatter={(time: number) => {
+                          const { date = '', reason } = tickReasonMap.get(time) ?? {}
+                          return reason && reason.length > date.length ? reason : date
+                        }}
                         tick={(tickProps: { x?: string | number; y?: string | number; payload?: { value?: number | string } }) => {
                           const x = Number(tickProps.x ?? 0)
                           const y = Number(tickProps.y ?? 0)
@@ -3476,7 +3510,9 @@ function V8AiVisibilitySection({
           ) : (
             <div className="space-y-8">
               <p className="solo py-4 text-copy-15 text-secondary">
-                {periodPreset === '30d' ? 'One check in this period' : 'The trend starts with the next check'}
+                {(chartMetric === 'mentionShare' && shareTrendUnread) || (trendStartsNext
+                  ? 'The trend starts with the next check'
+                  : plottedChecks === 0 ? 'No checks in this period' : 'One check in this period')}
               </p>
               <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-2 min-[960px]:gap-16">
                 <section aria-label="Brands">

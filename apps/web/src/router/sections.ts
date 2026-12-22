@@ -12,7 +12,6 @@ export const CompetitorLandscape = lazyRouteComponent(() => import('../component
 export const CompetitorsPage = lazyRouteComponent(() => import('../pages/CompetitorsPage.js'), 'CompetitorsPage')
 export const SentimentScopeProvider = lazyRouteComponent(() => import('../components/project/SentimentSection.js'), 'SentimentScopeProvider')
 export const EvidenceTable = lazyRouteComponent(() => import('../components/project/EvidenceTable.js'), 'EvidenceTable')
-export const QueryEvidenceSummary = lazyRouteComponent(() => import('../components/project/EvidenceTable.js'), 'QueryEvidenceSummary')
 export const CitationVisibilitySection = lazyRouteComponent(() => import('../components/project/CitationVisibilitySection.js'), 'CitationVisibilitySection')
 export const TopicVisibilitySection = lazyRouteComponent(() => import('../components/project/TopicVisibilitySection.js'), 'TopicVisibilitySection')
 export const AdvancedMeasurementSection = lazyRouteComponent(() => import('../components/project/advanced-measurement/AdvancedMeasurementSection.js'), 'AdvancedMeasurementSection')
@@ -45,8 +44,7 @@ export const projectSections = {
   overview: [
     VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding,
     CompetitorLandscape, SentimentScopeProvider,
-    EvidenceTable, QueryEvidenceSummary, CitationVisibilitySection,
-    TopicVisibilitySection,
+    EvidenceTable, CitationVisibilitySection, TopicVisibilitySection,
   ],
   portfolio: [AdvancedMeasurementSection],
   'search-console': [GscSection, BingSection],

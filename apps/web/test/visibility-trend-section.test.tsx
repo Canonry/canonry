@@ -39,7 +39,7 @@ vi.mock('recharts', async () => {
 })
 
 import { CITATION_NOT_MEASURED_TREND_COPY, VisibilityTrendSection } from '../src/components/project/VisibilityTrendSection.js'
-import { VisibilityHeadTarget } from '../src/components/project/visibility-head.js'
+import { PageHeadTarget } from '../src/components/project/page-head.js'
 import { mockFetch, jsonResponse } from './mock-fetch.js'
 import { cancelledSweepBetweenMetrics, removedAndReAddedMetrics, roundTripInsidePointMetrics } from './basket-scenarios-fixture.js'
 
@@ -193,6 +193,8 @@ function makeV8Report(overrides: {
   providers?: string[]
   latestRunId?: string | null
   completedAt?: string | null
+  /** The check before the newest one, wherever it falls. Without it a lone check is the project's first. */
+  previousCheckAt?: string
 } = {}) {
   const queryClass = overrides.queryClass ?? 'non-brand'
   const trendPoints = overrides.trend ?? [
@@ -234,6 +236,9 @@ function makeV8Report(overrides: {
         propertyReach: { numerator: null, denominator: null, rate: null, reason: 'no-population' },
         outcomes: { bothSignals: 0, mentionedOnly: 0, citedOnly: 0, neither: 0, notMeasured: 0, total: 0 },
       },
+      comparison: trendPoints.length === 1
+        ? { state: 'unavailable', reason: overrides.previousCheckAt ? 'definition-changed' : 'no-previous-run', previousRun: overrides.previousCheckAt ? { id: 'run-0', createdAt: overrides.previousCheckAt } : null }
+        : undefined,
       trend: trendPoints.map((pt, idx) => ({
         runId: pt.runId,
         createdAt: pt.createdAt,
@@ -257,9 +262,9 @@ function makeV8Report(overrides: {
 
 /** The page's one header, where the section writes the date of the check it shows. */
 function WithPageHead({ children }: { children: React.ReactNode }) {
-  const [subtitle, setSubtitle] = React.useState<HTMLElement | null>(null)
-  const head = React.useMemo(() => ({ subtitle, actions: null }), [subtitle])
-  return <VisibilityHeadTarget.Provider value={head}><p ref={setSubtitle} data-testid="page-subtitle" />{children}</VisibilityHeadTarget.Provider>
+  const [line, setLine] = React.useState<HTMLElement | null>(null)
+  const head = React.useMemo(() => ({ line, actions: null }), [line])
+  return <PageHeadTarget.Provider value={head}><p ref={setLine} data-testid="page-subtitle" />{children}</PageHeadTarget.Provider>
 }
 
 function emptyLandscape(queryClass = 'non-brand') {
@@ -496,7 +501,7 @@ test('shows an empty state when there are no checks yet', async () => {
   expect(screen.queryByText('The trend starts with the next check')).toBeNull()
   failing = false
   fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }))
-  await waitFor(() => expect(screen.getByTestId('page-subtitle').textContent).toContain('Checked Apr 11'))
+  await waitFor(() => expect(screen.getByTestId('page-subtitle').textContent).toMatch(/Checked Apr 11.*, 4:05 AM EDT/))
 })
 
 test('carries pooled classification-unavailable scope without labeling an unsplit basket non-brand', async () => {
@@ -524,21 +529,28 @@ test('carries pooled classification-unavailable scope without labeling an unspli
 })
 
 test('renders share of voice as a metric view in v8 AI Visibility and switches the chart view', async () => {
-  const restore = mockFetch((url) => {
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
+  let failing = true
+  let periodReads = 0
+  const restore = mockFetch(async (url) => {
     const path = url.split('?')[0]!
     if (path.endsWith('/projects/test-project')) return jsonResponse({ id: 'p1', name: 'test-project', canonicalDomain: 'test.example', providers: ['gemini'], locations: [] })
     if (path.endsWith('/projects/test-project/visibility-report')) return jsonResponse(makeV8Report())
     if (path.endsWith('/projects/test-project/analytics/competitors')) {
+      await slow
+      if (failing) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+      if (url.includes('window=')) periodReads += 1
       return jsonResponse({
         ...emptyLandscape('non-brand'),
         project: { domain: 'test.example', label: 'test', surfaceClass: 'own', pinned: false, mentionCount: 3, shareOfVoice: 75, citationCount: 2, answeredResults: 4, firstSeenAt: '2026-04-03T14:20:00.000Z', lastSeenAt: '2026-04-11T08:05:00.000Z', sampleUrls: [] },
         pinned: [{ domain: 'competitor.com', label: 'competitor', surfaceClass: 'direct-competitor', pinned: true, mentionCount: 1, shareOfVoice: 25, citationCount: 1, answeredResults: 4, firstSeenAt: '2026-04-03T14:20:00.000Z', lastSeenAt: '2026-04-11T08:05:00.000Z', sampleUrls: [] }],
-        evidence: { answeredResults: 4, sourceResults: 4, missingAnswerTextResults: 0, mentionCredits: 4, incompleteSourceResults: 0, excludedProbeResults: 0, excludedNonCompletedResults: 0 },
+        evidence: { answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, missingAnswerTextResults: 0, mentionCredits: 4, incompleteSourceResults: 0, excludedProbeResults: 0, excludedNonCompletedResults: 0 },
         trend: {
           truncated: false,
           points: [
-            { runId: 'run-1', createdAt: '2026-04-03T14:20:00.000Z', comparableToPrevious: true, mentionCredits: 4, answeredResults: 4, sourceResults: 4, brands: [{ domain: 'test.example', label: 'test', mentionCount: 1, citationCount: 1, shareOfVoice: 25 }, { domain: 'competitor.com', label: 'competitor', mentionCount: 3, citationCount: 1, shareOfVoice: 75 }] },
-            { runId: 'run-2', createdAt: '2026-04-11T08:05:00.000Z', comparableToPrevious: true, mentionCredits: 4, answeredResults: 4, sourceResults: 4, brands: [{ domain: 'test.example', label: 'test', mentionCount: 3, citationCount: 2, shareOfVoice: 75 }, { domain: 'competitor.com', label: 'competitor', mentionCount: 1, citationCount: 1, shareOfVoice: 25 }] },
+            { runId: 'run-1', createdAt: '2026-04-03T14:20:00.000Z', comparableToPrevious: false, mentionCredits: 4, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, brands: [{ domain: 'test.example', label: 'test', mentionCount: 1, citationCount: 1, shareOfVoice: 25 }, { domain: 'competitor.com', label: 'competitor', mentionCount: 3, citationCount: 1, shareOfVoice: 75 }] },
+            { runId: 'run-2', createdAt: '2026-04-11T08:05:00.000Z', comparableToPrevious: true, mentionCredits: 4, answeredResults: 4, sourceResults: 3, citationMeasuredResults: 4, brands: [{ domain: 'test.example', label: 'test', mentionCount: 3, citationCount: 2, shareOfVoice: 75 }, { domain: 'competitor.com', label: 'competitor', mentionCount: 1, citationCount: 1, shareOfVoice: 25 }] },
           ],
         },
       })
@@ -549,19 +561,53 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   onTestFinished(restore)
 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  render(
+  const section = (analyticsRevision: string) => (
     <QueryClientProvider client={client}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com']} evidence={[]} />
-    </QueryClientProvider>,
+      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com']} evidence={[]} analyticsRevision={analyticsRevision} />
+    </QueryClientProvider>
   )
+  const { rerender } = render(section('run-1'))
 
+  // Until the competitor results are read, nobody can say that no brand was named.
   const shareTab = await screen.findByRole('button', { name: /Share of voice/ })
-  expect(within(shareTab).getByText('75.0%')).toBeTruthy()
+  expect(within(shareTab).getByText('Loading…')).toBeTruthy()
+  expect(screen.queryByText(/^(None|No brand was named)$/)).toBeNull()
+  release()
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Could not load competitor results.')
+  expect(within(shareTab).getByText('Could not load')).toBeTruthy()
+  expect(screen.queryByText(/^(None|No brand was named)$/)).toBeNull()
+  failing = false
+  fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+  expect(await within(shareTab).findByText('75.0%')).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+
+  // A check that finishes while the page is open is read into the chart too.
+  expect(periodReads).toBe(1)
+  rerender(section('run-2'))
+  await waitFor(() => expect(periodReads).toBe(2))
+  expect(await within(shareTab).findByText('75.0%')).toBeTruthy()
   expect(within(shareTab).getByText('3 of 4 brand mentions')).toBeTruthy()
   expect(within(shareTab).getByText('50.0 pts')).toBeTruthy()
   fireEvent.click(shareTab)
   expect(await screen.findByRole('heading', { name: 'Share of voice at each check' })).toBeTruthy()
   expect(screen.getByText('75.0%', { selector: 'td' })).toBeTruthy()
+  // No check on the chart comes before the first one, so it carries no reason.
+  expect(screen.queryByText('New setup')).toBeNull()
+
+  // One answer listed no source. A competitor's cited rate still counts it, as yours does.
+  fireEvent.click(screen.getByRole('button', { name: /^Cited/ }))
+  fireEvent.click(within(screen.getByRole('list', { name: 'Brands' })).getByRole('button', { name: /competitor/i }))
+  expect(await screen.findAllByText('25.0%', { selector: 'td' })).toHaveLength(3)
+  expect(screen.queryByText('33.3%')).toBeNull()
+
+  // Another period's results do not load: the chart says so, never that the period had no checks.
+  fireEvent.click(screen.getByRole('button', { name: /^Share of voice/ }))
+  failing = true
+  fireEvent.click(screen.getByRole('button', { name: 'Last 90 days' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Last 30 days' }))
+  expect(await screen.findByText('Could not load', { selector: 'p' })).toBeTruthy()
+  expect(screen.queryByText(/^(No checks in this period|The trend starts with the next check)$/)).toBeNull()
 })
 
 test('reads the head and legend from the API rates, so a rate near either end never prints as 0% or 100%', async () => {
@@ -1131,7 +1177,8 @@ test('names a query removed and added back inside a point of more than two sweep
 test('opens on non-brand answers with a class toggle, and reads each class from its own server response', async () => {
   const byClass: Record<string, ReturnType<typeof makeV8Report>> = {
     'non-brand': makeV8Report({ queryClass: 'non-brand', trend: [{ runId: 'run-1', createdAt: '2026-04-11T08:05:00.000Z', mentionNum: 21, mentionDenom: 132, citedNum: 33, citedDenom: 132 }] }),
-    branded: makeV8Report({ queryClass: 'branded', trend: [{ runId: 'run-1', createdAt: '2026-04-11T08:05:00.000Z', mentionNum: 22, mentionDenom: 24, citedNum: 12, citedDenom: 24 }] }),
+    // Branded queries were also checked before this period starts.
+    branded: makeV8Report({ queryClass: 'branded', previousCheckAt: '2025-12-01T08:05:00.000Z', trend: [{ runId: 'run-1', createdAt: '2026-04-11T08:05:00.000Z', mentionNum: 22, mentionDenom: 24, citedNum: 12, citedDenom: 24 }] }),
   }
   const requested: string[] = []
   onTestFinished(mockFetch((url) => {
@@ -1165,6 +1212,7 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   expect(numbers.getByText('21 of 132 answers')).toBeTruthy()
   expect(numbers.getByText('25.0%')).toBeTruthy()
   expect(numbers.getByText('33 of 132 answers')).toBeTruthy()
+  expect(screen.getByText('First check')).toBeTruthy()
   expect(screen.getByText('The trend starts with the next check')).toBeTruthy()
 
   fireEvent.click(within(classes).getByRole('radio', { name: 'Branded' }))
@@ -1174,6 +1222,8 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   expect(brandedNumbers.getByText('22 of 24 answers')).toBeTruthy()
   expect(brandedNumbers.getByText('50.0%')).toBeTruthy()
   expect(brandedNumbers.getByText('12 of 24 answers')).toBeTruthy()
+  expect(screen.getAllByText('One check in this period')).toHaveLength(2)
+  expect(screen.queryByText(/^(First check|The trend starts with the next check)$/)).toBeNull()
   expect(requested).toEqual(['non-brand', 'branded'])
 })
 

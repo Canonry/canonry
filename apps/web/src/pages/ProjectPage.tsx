@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
 import { createPortal } from 'react-dom'
-import { VisibilityHeadTarget } from '../components/project/visibility-head.js'
-import { ChartNoAxesColumn, Check, ChevronDown, RefreshCw, Settings } from 'lucide-react'
+import { PageHeadTarget } from '../components/project/page-head.js'
+import { ChartNoAxesColumn, Check, ChevronDown, RefreshCw } from 'lucide-react'
 import { ProjectSidebarLinks, projectNavigation, sectionSearch, type ProjectTabItem } from '../components/layout/ProjectSidebarLinks.js'
 import { ProjectNavigationSlot } from '../contexts/dashboard-context.js'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
@@ -31,7 +31,7 @@ import { WriteButton } from '../components/shared/AccessControls.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
 import {
-  VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding, CompetitorLandscape, SentimentScopeProvider, EvidenceTable, QueryEvidenceSummary, CitationVisibilitySection, TopicVisibilitySection,
+  VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding, CompetitorLandscape, SentimentScopeProvider, EvidenceTable, CitationVisibilitySection, TopicVisibilitySection,
   AdvancedMeasurementSection,
   GscSection, BingSection,
   SeoDataSection,
@@ -1109,9 +1109,9 @@ function ProjectPageContent({
   const measurementScoped = isMeasurementScoped(visibilitySelection)
   const projectNavSlot = useContext(ProjectNavigationSlot)
   const tab = useMemo(() => resolveProjectPageTab(requestedTab, getEmbedConfig()), [requestedTab])
-  const [headSubtitle, setHeadSubtitle] = useState<HTMLElement | null>(null)
+  const [headLine, setHeadLine] = useState<HTMLElement | null>(null)
   const [headActions, setHeadActions] = useState<HTMLElement | null>(null)
-  const visibilityHead = useMemo(() => ({ subtitle: headSubtitle, actions: headActions }), [headSubtitle, headActions])
+  const pageHead = useMemo(() => ({ line: headLine, actions: headActions }), [headLine, headActions])
   const showVisibilityChecks = tab === 'overview' && !isEmbed()
   const managedSweeps = isDashboardManagedSweeps()
   const measurementSetupQuery = useQuery({
@@ -1905,14 +1905,13 @@ function ProjectPageContent({
         fallback={overview}
       />
     )
-    const headed = <VisibilityHeadTarget.Provider value={visibilityHead}>{content}</VisibilityHeadTarget.Provider>
-    if (isEmbed() || isPublicDemo()) return headed
+    if (isEmbed() || isPublicDemo()) return content
     let sentimentSelection = sentimentSelectionFromVisibility(isSimpleOverview ? { ...visibilitySelection, queryClass: simpleQueryClass } : visibilitySelection, isSimpleOverview ? 'simple' : 'advanced', typeof projectSearchParams.sentimentEvaluationDefinitionId === 'string' ? projectSearchParams.sentimentEvaluationDefinitionId : undefined)
     if (isSimpleOverview) {
       sentimentSelection.location = locationFilter === '' ? 'none' : locationFilter
       sentimentSelection = sentimentSelectionForSimpleEvidence(sentimentSelection, filteredEvidence, evidenceProvider)
     }
-    return <SentimentScopeProvider hasSourceEvidence={!isSimpleOverview || Boolean(sentimentSelection.runId || sentimentSelection.runIds?.length)} evidenceReady={!isSimpleOverview || !(evidenceDashboard.isLoading || evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError)} waitForResolvedRun={!isSimpleOverview} projectName={projectName} runOptions={model.visibilitySweeps.slice(0, SENTIMENT_BACKFILL_SWEEP_OPTIONS).map(run => ({ id: run.id, label: formatTimestamp(run.finishedAt ?? run.createdAt) }))} selection={sentimentSelection}>{headed}</SentimentScopeProvider>
+    return <SentimentScopeProvider hasSourceEvidence={!isSimpleOverview || Boolean(sentimentSelection.runId || sentimentSelection.runIds?.length)} evidenceReady={!isSimpleOverview || !(evidenceDashboard.isLoading || evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError)} waitForResolvedRun={!isSimpleOverview} projectName={projectName} runOptions={model.visibilitySweeps.slice(0, SENTIMENT_BACKFILL_SWEEP_OPTIONS).map(run => ({ id: run.id, label: formatTimestamp(run.finishedAt ?? run.createdAt) }))} selection={sentimentSelection}>{content}</SentimentScopeProvider>
   }
 
   // The context row's measurement scope slot. Each tab owns recovery for a
@@ -2055,7 +2054,7 @@ function ProjectPageContent({
 
   const queryEvidence = evidenceDashboard.evidenceLoading || evidenceDashboard.evidenceError ? (
     <>
-      {evidenceActions && <QueryEvidenceSummary actions={evidenceActions} />}
+      {evidenceActions && <div className="mb-3 flex justify-end">{evidenceActions}</div>}
       {evidenceQueryEditor}
       {evidenceDashboard.evidenceLoading ? (
         <p role="status" className="text-copy-14 text-secondary">Loading query evidence…</p>
@@ -2123,6 +2122,7 @@ function ProjectPageContent({
   ) : null
 
   return (
+    <PageHeadTarget.Provider value={isEmbed() || (tab !== 'overview' && !sectionTitle) ? null : pageHead}>
     <div className="page-container">
       {isEmbed() ? (
         // Embeds have no topbar, so they keep the in-page header: identity and
@@ -2142,15 +2142,21 @@ function ProjectPageContent({
               <h1 className="page-title">{sectionTitle}</h1>
               {tab === 'overview' ? (
                 <p className="page-subtitle wrap-anywhere">
-                  {model.project.canonicalDomain}<span ref={setHeadSubtitle} />
+                  {model.project.canonicalDomain}<span ref={setHeadLine} />
                 </p>
-              ) : <p className="page-subtitle wrap-anywhere">
-                {model.project.displayName || model.project.name}
-                {activeMeasurementPlan?.plan.schemaVersion === 2
-                  ? <> · Advanced Measurement · {advancedProjectTagDetail(activeMeasurementPlan.plan)}</>
-                  : model.project.canonicalDomain && model.project.canonicalDomain !== (model.project.displayName || model.project.name)
-                    ? <> · {model.project.canonicalDomain}</> : null}
-              </p>}
+              ) : (
+                <div className="page-subtitle wrap-anywhere">
+                  <span ref={setHeadLine} className="peer" />
+                  {/* A report with a line of its own (site, source, dates) shows that instead. */}
+                  <span className="peer-[:not(:empty)]:hidden">
+                    {model.project.displayName || model.project.name}
+                    {activeMeasurementPlan?.plan.schemaVersion === 2
+                      ? <> · Advanced Measurement · {advancedProjectTagDetail(activeMeasurementPlan.plan)}</>
+                      : model.project.canonicalDomain && model.project.canonicalDomain !== (model.project.displayName || model.project.name)
+                        ? <> · {model.project.canonicalDomain}</> : null}
+                  </span>
+                </div>
+              )}
             </div>
           ) : (
             <h1 className="project-context-title md:sr-only">{model.project.displayName || model.project.name}</h1>
@@ -2158,7 +2164,7 @@ function ProjectPageContent({
           {!scopeInToolbar && scopeControl}
           {!sectionTitle && model.project.canonicalDomain ? (
             <span className="project-context-domain">
-              {model.project.canonicalDomain}{tab === 'overview' ? <span ref={setHeadSubtitle} /> : null}
+              {model.project.canonicalDomain}{tab === 'overview' ? <span ref={setHeadLine} /> : null}
             </span>
           ) : null}
           {!sectionTitle && advancedProjectTag !== null ? (
@@ -2167,7 +2173,7 @@ function ProjectPageContent({
               <span className="project-mode-tag-detail">{advancedProjectTag}</span>
             </span>
           ) : null}
-          {sectionTitle && visibilityActions}
+          {sectionTitle ? visibilityActions ?? <div ref={setHeadActions} className="flex flex-wrap items-center gap-3 empty:hidden" /> : null}
           {showMapSite || showViewPageHealth ? (
             <div className="project-context-actions" data-project-actions>
               <WriteButton type="button" onClick={openSiteHealth}>
@@ -2459,14 +2465,6 @@ function ProjectPageContent({
           key={projectName}
           projectName={model.project.name}
           projectDomain={model.project.canonicalDomain}
-          managementLink={canWrite && !isEmbed() && !isPublicDemo() && (
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/projects/$projectName/settings" params={{ projectName }} hash="analytics" search={carryVisibilitySearch}>
-                <Settings className="mr-1.5 size-3.5" aria-hidden="true" />Manage analytics
-              </Link>
-            </Button>
-          )}
-          socialSource={projectSearchParams.activitySocialSource}
           source={projectSearchParams.activitySource}
           targetKey={projectSearchParams.activityTargetKey}
           report={projectSearchParams.activityReport}
@@ -2482,7 +2480,7 @@ function ProjectPageContent({
           initialCloudRunTarget={projectSearchParams.connectCloudRun}
         />
       ) : tab === 'backlinks' ? (
-        <BacklinksSection projectName={model.project.name} />
+        <BacklinksSection key={model.project.id} projectName={model.project.name} />
       ) : tab === 'seo-data' ? (
         <SeoDataSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} hasPageTitle={Boolean(sectionTitle)} />
       ) : tab === 'journeys' ? (
@@ -2495,5 +2493,6 @@ function ProjectPageContent({
         <SearchConsoleSection projectName={model.project.name} />
       ) : null}
     </div>
+    </PageHeadTarget.Provider>
   )
 }

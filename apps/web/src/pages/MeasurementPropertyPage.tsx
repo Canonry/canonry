@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
-import { CITATION_NOT_MEASURED_REASON, formatModelName, formatPercent, MeasurementEvidenceShapes, UNATTRIBUTED_MENTION_REASON } from '@canonry/canonry-contracts'
+import { CITATION_NOT_MEASURED_REASON, formatModelName, formatPercent, formatZonedInstant, MeasurementEvidenceShapes, UNATTRIBUTED_MENTION_REASON } from '@canonry/canonry-contracts'
 import { ShowMoreRows } from '../components/shared/DataTableControls.js'
 import type {
   MeasurementOverviewResponse,
@@ -403,21 +403,6 @@ function MarketLink({
 }
 
 const EASTERN_TIME_ZONE = 'America/New_York'
-
-function formatEasternCheckTime(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso)
-  if (!Number.isFinite(date.getTime())) return iso
-  const yearFmt = new Intl.DateTimeFormat('en-US', { timeZone: EASTERN_TIME_ZONE, year: 'numeric' })
-  const sameYear = yearFmt.format(date) === yearFmt.format(now)
-  return date.toLocaleString('en-US', {
-    timeZone: EASTERN_TIME_ZONE,
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  })
-}
 
 /**
  * The comparison the product is an argument about: the same Property, measured
@@ -1083,7 +1068,7 @@ export function MeasurementPropertyPage() {
     ? null
     : measuredAt === null
       ? 'No completed check yet'
-      : `Checked ${formatEasternCheckTime(measuredAt)}`
+      : `Checked ${formatZonedInstant(measuredAt, EASTERN_TIME_ZONE) ?? measuredAt}`
 
   const backLink = (
     <Link
