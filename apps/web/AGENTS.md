@@ -383,13 +383,22 @@ revision: the report restates an older sweep onto the current plan, which
 matches no stored assessment. Coverage and confidence belong in closed Details
 disclosures; data-processing disclosure belongs in Enable/Manage sentiment.
 
-Simple projects render `VisibilityTrendSection` ("AI answers over time"), the
-`EvidenceTable`, Competitors, Latest check, all-query gaps and any configured topics in that order,
-including in embeds (which omit By topic) and when an unpublished Advanced draft exists. The trend chart is the
-first section after the tabs; do not put a summary card or table above it. Do
-not replace that layout with `VisibilityWorkspace` when a unified report
-becomes available. Published Advanced plans retain their own report workspace
-and scope controls.
+AI Visibility has one page header. `ProjectPage` owns the title, the site and the
+check controls. The report adds its check date and Export through
+`VisibilityHeadTarget`. Do not put a second heading or a summary card above it.
+
+In the app, `V8AiVisibilitySection` shows the filters, the numbers, the chart for
+the picked number and the Brands or AI engines list beside it. Queries follow
+(`EvidenceTable`), then any configured topics. A project with a published
+Advanced plan shows one Breakdown instead, with Groups, Properties, Markets and
+Queries tabs. Competitors has its own page (`CompetitorsPage`) and past checks
+live on Runs.
+
+An embed keeps `EmbeddedVisibilityTrendSection` ("AI answers over time"), then
+Query evidence, Competitors and Latest check in that order, also while an
+unpublished Advanced draft exists. Do not replace either layout with
+`VisibilityWorkspace` when a unified report becomes available. Published Advanced
+plans retain their own report workspace and scope controls.
 
 The query table's evidence rows read the latest completed sweep's own
 `GET /runs/:id` snapshots, never the capped timeline alone: newer failed sweeps
@@ -402,7 +411,7 @@ trend's sweep dates and the sentiment backfill's sweeps read `visibilitySweeps`
 `recentRuns`.
 By engine shows the server's rates as they come, untoned in every query class.
 
-`VisibilityTrendSection` ("AI answers over time") opens with both signals on
+The embed's trend ("AI answers over time") opens with both signals on
 one chart. Show Mentioned and Cited side by side for the same latest check,
 including their independent bases and missing observations. Put the latest
 tracked share beside the plot when its breakdown is available. For a classified
@@ -446,8 +455,9 @@ model rides on its row instead. Model notes name engines as the page does
 the adjacent one (`sweepBefore`); a pooled point hides the sweeps inside it. On
 a phone the table wraps to the card rather than scrolling.
 
-Inside AI Visibility, keep Competitors expanded immediately below query evidence.
-The top share-of-voice link moves focus to the same section. Simple history
+In an embed, keep Competitors expanded immediately below query evidence.
+The top share-of-voice link moves focus to the same section. In the app the same
+link opens the Competitors page. Simple history
 stays non-brand, labelled beside its window. The check below follows the
 selected class. Label a different class beside its date. Advanced history
 requires a compatible project or group. For a property, market, pinned check,
@@ -458,20 +468,10 @@ Use `LatestCheckBreakdown` for the paired By engine and By brand tables.
 Bars and Counts change presentation only. Keep Mentioned and Cited independent
 and give each its eligible base, class and any exclusion. Keep the property
 name on a property result. If the Advanced header already shows engines, omit
-that duplicate table below. Simple keeps the full ranking in Latest mention
-breakdown (`MentionShare`). All separates branded and non-brand tables.
-A pooled share reads "All queries" with the "Set a brand name" note.
-Under a rule, "Mention gaps" and "Citation gaps" read GET /overview's
-`mentionGaps` and `gapQueries` over all queries. Show "All queries" above them
-and include that scope in each value's accessible text. Show the denominator
-once, beside the count, rather than repeating the server's caption. They have
-no class split, so the class control never touches them. The section needs no
-read beyond /overview. A gap counts only tracked competitors, so with none
-tracked the region reads "Compare competitors" and the expanded section
-shows an empty state below query evidence
-(`COMPETITOR_COMPARISON_COPY`: "No competitors set", why, and an Add
-competitors action for writers outside embeds), while Mention share reads
-"No comparison" with its named-in count. The Add action focuses competitor history.
+that duplicate table below. A pooled share reads "All queries" with the "Set a
+brand name" note. The app has no gap counts of its own: the Not mentioned and Not
+cited tabs of the query list show the queries behind them, and GET /overview still
+returns `mentionGaps` and `gapQueries`.
 The Simple report reads GET /visibility-report once for all classes, including
 legacy unclassified answers. Keep a row per stored engine or selected OpenRouter
 route with its model name and secondary route label.
@@ -500,22 +500,22 @@ under the topic each query is in today. Hide this optional section only after a 
 confirms no assigned topics exist. Writers reach topic setup from Manage queries
 or Queries. Keep empty periods, unavailable data and Retry distinct. On a phone each topic or engine takes its own line with its two figures
 under the headers, rate first, in CSS only.
-Below query evidence, "Past sweeps"
-(`PastSweeps`, operator only) starts collapsed and retains one line per sweep:
-time, trigger ("Spot check" for a probe) and duration in words, with a partial or failed sweep's error detail kept; the time
-opens the run, and RunsPage keeps `RunRow`. "Competitors" is the
-`CompetitorLandscape` section described under Competitor landscapes.
-Keep it expanded after query evidence in both Simple and Advanced.
+Runs lists past checks (`RunsPage`): a project's row opens to its last checks.
 Read saved competitors on arrival for eligible scopes. Reset editing state
-when changing the project or group, retaining it on a period change. The Simple trend uses
-`SegmentedRadioGroup` for class and series, a native time selector above
-the card, and a native metric selector beside the chart title. On a phone the historical grids fit the card with no inner
-scroller, in CSS only: Past sweeps puts the trigger and duration under
-the time (`.av-grid-sweeps`), and Competitors gives each brand's name
-its own line above its three figures (`.av-grid-brands`). Use the same
-Manage competitors disclosure at every size. The Simple context
-row and the embed header name no date range ("All time" read over latest-sweep
-figures); each card states its own sweep, point or window.
+when changing the project or group, retaining it on a period change. On a phone
+the historical grids fit the card with no inner scroller, in CSS only:
+Competitors gives each brand's name its own line above its three figures
+(`.av-grid-brands`). The Simple context row and the embed header name no date
+range ("All time" read over latest-sweep figures); each card states its own
+sweep, point or window.
+
+**A read that failed is not an empty answer.** While a read is loading, show its
+skeleton. When it fails, name what could not load and offer Try again
+(`extractErrorMessage` for the reason). Never print Never, None, Not connected,
+Not scheduled, Not measured or an empty-list line for a value nobody has read.
+
+**Tables on a phone.** Give a wide table `stack-table` and put each column's name
+in `data-label` on its cells. Below 640 px each row becomes a labelled block.
 
 Keep the Latest signals block and suggested queries out of the Simple overview.
 The underlying insights and suggestions remain available through the API.
@@ -1245,8 +1245,7 @@ read, not two. Only a part moving between two known values refreshes.
   Never claim no competitors while names were observed.
 - Advanced Measurement reads must pass the selected `groupKey`, or explicit
   `scope=all-markets`.
-- Use `MentionShareBar` for the server’s latest ranked share (fraction) and
-  historical share (percent). Keep historical rows in server order with the
+- Use `MentionShareBar` for the server’s historical share (percent). Keep historical rows in server order with the
   project first. A zero has an empty track. Unavailable shares have no track.
   Advanced report competitor rates use separate `ReportRateBar` tracks with
   each signal’s own answer base and exclusions, never a share of the rows.
