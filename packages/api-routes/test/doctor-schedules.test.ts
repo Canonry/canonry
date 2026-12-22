@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import type { CalendarRecurrence } from '@canonry/canonry-contracts'
@@ -256,7 +256,7 @@ it('keeps a stored traffic timing in the fix only when the schedule route saves 
     expect((await read('example', [TRAFFIC]))[TRAFFIC], label).toMatchObject({
       status: 'fail',
       code: 'traffic.sync-schedule.other-source',
-      summary: `No schedule syncs the traffic source "Example Queue", so its traffic stops at its last sync (${STORED_AT}). The traffic-sync schedule syncs source archived instead.`,
+      summary: `No schedule syncs the traffic source "Example Queue", so its traffic stops at its last sync (${STORED_AT}). The traffic-sync schedule is set to source archived instead.`,
       remediation: `Point it at this source: \`${set}\`.`,
     })
 
@@ -300,7 +300,7 @@ it('warns about each connected integration only the combined refresh keeps curre
   for (const kind of ['ga-sync', 'bing-sync']) await putSchedule({ kind, preset: 'daily' })
   expect(await refresh()).toMatchObject({
     code: 'data-refresh.schedule.missing',
-    alert: { line: 'No schedule refreshes Search Console and Bing, so their data stops at the last sync.' },
+    alert: { line: 'No schedule refreshes Search Console and Bing index coverage, so their data stops at the last sync.' },
     details: { connected: ['gsc', 'ga4', 'bing'], jobs: ['gsc-sync', 'bing-inspect-sitemap'] },
   })
   for (const kind of ['gsc-sync', 'bing-inspect-sitemap']) await putSchedule({ kind, preset: 'daily' })
@@ -316,7 +316,17 @@ it('warns about each connected integration only the combined refresh keeps curre
     status: 'skipped',
     code: 'data-refresh.schedule.own-schedules',
     summary: 'Search Console, GA4 and Bing have their own schedules, so they need no data-refresh schedule. Turned off: ga-sync.',
+    remediation: 'To turn it back on: `canonry schedule enable example --kind ga-sync`.',
   })
+  // A combined refresh would restart that job, so the fix gives each job that has no schedule its own.
+  db.delete(integrationSchedules).where(inArray(integrationSchedules.kind, ['gsc-sync', 'bing-sync'])).run()
+  expect(await refresh()).toMatchObject({
+    status: 'warn',
+    code: 'data-refresh.schedule.missing',
+    summary: 'No data-refresh schedule exists, so Search Console and Bing search data stops at its last sync.',
+    remediation: 'Add one each: `canonry schedule set example --kind gsc-sync --preset daily` and `canonry schedule set example --kind bing-sync --preset daily`.',
+  })
+  for (const kind of ['gsc-sync', 'bing-sync']) await putSchedule({ kind, preset: 'daily' })
   await putSchedule({ kind: 'data-refresh', preset: 'daily' })
   expect(await refresh()).toMatchObject({ status: 'ok', code: 'data-refresh.schedule.ok', summary: 'The data-refresh schedule refreshes GA4 (0 6 * * *, UTC).' })
   await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
