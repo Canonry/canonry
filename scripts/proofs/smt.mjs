@@ -80,8 +80,10 @@ export async function proveEquivalences(dafny, claims, cwd) {
       return `Failed to prove ${name}: ${model.join(' ')}`
     }
     if (answer === 'unknown') {
-      const { answers: [, reason] } = await run(file, text + '\n(get-info :reason-unknown)')
-      return `Z3 could not decide ${name} ${reason}. ${UNDECIDED}`
+      // Z3 words its limit in several ways, such as "canceled". Its count of the work is exact.
+      const { answers: [, reason, work] } = await run(file, text + '\n(get-info :reason-unknown)\n(get-info :rlimit)')
+      const limited = Number(/\d+/.exec(work)?.[0]) >= WORK_LIMIT
+      return `Z3 could not decide ${name} (${limited ? 'resource limit reached' : /"(.*)"/.exec(reason)?.[1]}). ${UNDECIDED}`
     }
     return `Z3 stopped at ${name}: ${[answer, stopped].filter(Boolean).join(' ') || `${answers.length} answers for ${part.length} claims`}`
   }

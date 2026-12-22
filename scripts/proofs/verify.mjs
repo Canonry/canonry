@@ -108,7 +108,8 @@ export async function verify(rules, { program, models, alongside } = {}) {
       const refuted = rule
         ? `${subject}: ${owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
         : `${subject} does not verify. Read its lemma and the production code that file binds it to.`
-      const message = /out of resource|timed out/.test(error) ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
+      // Every outcome without an answer starts this way: a limit, a solver exception or "inconclusive".
+      const message = error.startsWith('Verification ') ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
       const key = rule ? (rule.id ?? rule.name) : declared ?? line
       failures.set(key, { ...failures.get(key), [found]: message })
     }
