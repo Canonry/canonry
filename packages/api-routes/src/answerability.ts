@@ -72,7 +72,7 @@ import type { DoctorContext, ProjectInfo } from './doctor/types.js'
 import { countGbpDailyDays, readGbpDailySpan } from './gbp-daily-metrics.js'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { hasActiveMeasurementPlan } from './run-queue.js'
-import { nextRunFromSchedule } from './schedule-utils.js'
+import { nextRunFromSchedule, schedulerRefusal } from './schedule-utils.js'
 import { projectIntegrationRows, type StatusRoutesOptions } from './status.js'
 
 /**
@@ -371,8 +371,9 @@ function staleByAge(runs: boolean, enabled: boolean, ageDays: number, limitDays:
  * enabled schedule, a check is behind once a scheduled one is a day past due
  * with nothing newer saved. Without one, after `unscheduledStaleDays`, or
  * never when that is null. An enabled schedule the scheduler cannot run (a
- * stored cron it cannot read or no time matches, an unknown zone) has no next
- * run. `broken` marks one: the doctor grades it, and repairing it comes first.
+ * stored cron or calendar it cannot read, a cron no time matches, an unknown
+ * zone) has no next run. `broken` marks one: the doctor grades it, and
+ * repairing it comes first.
  */
 function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): { reason: string; broken: boolean } | null {
   const enabled = db.select().from(schedules)
@@ -381,7 +382,7 @@ function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, la
   let runs = false
   for (const schedule of enabled) {
     const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
-    const due = nextRunFromSchedule(schedule, new Date(since))
+    const due = schedulerRefusal(schedule) ? null : nextRunFromSchedule(schedule, new Date(since))
     if (!due) continue
     runs = true
     if (now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
