@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import React from 'react'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
 
@@ -317,7 +317,11 @@ test('toast CTA opens the existing run drawer via router state', async () => {
     expect(router.state.location.search.runId).toBe(runId)
   })
   // The run did most of its work, so its log must not say it failed.
-  expect((await screen.findByText('2 of 20 pages in this run were not inspected.')).previousElementSibling?.textContent).toBe('Partly finished')
+  expect((await screen.findByText('Partly finished')).parentElement!.className).toContain('text-caution')
+  act(() => {
+    queryClient.setQueryData(runDetailKey(runId), { ...makeRun('failed'), error: { message: 'Provider timeout' }, id: runId, snapshots: [] })
+  })
+  expect((await screen.findByText('Run failed')).parentElement!.className).toContain('text-negative')
 })
 
 test('renders tracked work in the global task center across the app shell', async () => {

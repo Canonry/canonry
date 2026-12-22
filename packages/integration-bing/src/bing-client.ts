@@ -25,7 +25,7 @@ import type {
   BingKeywordHistory,
   BingUrlFilterProperties,
 } from './types.js'
-import { BingApiError, BingErrorCodes } from './types.js'
+import { BingApiError } from './types.js'
 
 function validateApiKey(apiKey: string): void {
   if (!apiKey || typeof apiKey !== 'string' || apiKey.trim().length === 0) {
@@ -230,19 +230,16 @@ export function __resetBingThrottleCooldownForTest(now?: () => number): void {
 }
 
 /**
- * How long to wait before retrying a refused call.
+ * How long to wait before retrying a refused page check.
  *
- * `ThrottleHost` means this minute's calls are used up, so only the next minute
- * helps. The backoff's four waits can all end inside the same minute, and the
- * call then gave up seconds early and paused the whole key. A `Retry-After`
- * still wins, and every other failure keeps the backoff.
+ * Bing refuses one because its minute's checks are used up, so only the next
+ * minute helps. The backoff's four waits can all end inside the same minute,
+ * and the call then gave up seconds early and paused the whole key. Count from
+ * when the check was sent: a slow refusal can arrive after the minute turned.
  */
-function bingRetryDelayMs(err: unknown, backoffMs: number): number {
-  const now = Date.now()
-  const requested = retryAfterDelayMs(err, now)
-  if (requested !== null) return requested
-  if (!(err instanceof BingApiError) || err.bingErrorCode !== BingErrorCodes.ThrottleHost) return backoffMs
-  return 60_000 - (now % 60_000) + BING_MINUTE_TURN_MARGIN_MS
+function nextMinuteDelayMs(sentAt: number): number {
+  const minuteTurns = sentAt - (sentAt % 60_000) + 60_000
+  return Math.max(0, minuteTurns + BING_MINUTE_TURN_MARGIN_MS - Date.now())
 }
 
 /**
@@ -271,7 +268,7 @@ function bingRetryDelayMs(err: unknown, backoffMs: number): number {
  *     replaying a POST could submit the same URLs twice and burn quota that
  *     cannot be reclaimed. A read costs nothing to repeat.
  */
-async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: string; body?: unknown; idempotent?: boolean }): Promise<T> {
+async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: string; body?: unknown; idempotent?: boolean; perMinute?: boolean }): Promise<T> {
   // A few Bing reads only accept POST (`GetChildrenUrlInfo`); they pass
   // `idempotent: true` so a 5xx is retried like any other read.
   const isIdempotent = opts?.idempotent ?? (opts?.method ?? 'GET') === 'GET'
@@ -290,8 +287,12 @@ async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: 
 
   let retryCount = 0
   let retryWaitMs = 0
+  let sentAt = 0
   try {
-    const result = await withRetry(() => bingFetchOnce<T>(apiKey, endpoint, opts), {
+    const result = await withRetry(() => {
+      sentAt = Date.now()
+      return bingFetchOnce<T>(apiKey, endpoint, opts)
+    }, {
       maxRetries: BING_MAX_RETRIES,
       baseDelayMs: BING_RETRY_BASE_DELAY_MS,
       maxDelayMs: BING_RETRY_MAX_DELAY_MS,
@@ -299,7 +300,8 @@ async function bingFetch<T>(apiKey: string, endpoint: string, opts?: { method?: 
         if (err instanceof BingApiError && err.isThrottle) return true
         return isIdempotent && isRetryableHttpError(err)
       },
-      computeDelayMs: (_attempt, err, defaultMs) => bingRetryDelayMs(err, defaultMs),
+      computeDelayMs: (_attempt, err, defaultMs) => retryAfterDelayMs(err)
+        ?? (opts?.perMinute && err instanceof BingApiError && err.bingErrorCode !== null && err.isThrottle ? nextMinuteDelayMs(sentAt) : defaultMs),
       onRetry: ({ attempt, err, delayMs }) => {
         retryCount += 1
         retryWaitMs += delayMs
@@ -346,7 +348,7 @@ export async function getUrlInfo(apiKey: string, siteUrl: string, url: string): 
   validateUrl(url)
   const encodedSite = encodeURIComponent(siteUrl)
   const encodedUrl = encodeURIComponent(url)
-  return bingFetch<BingUrlInfo>(apiKey, `GetUrlInfo?siteUrl=${encodedSite}&url=${encodedUrl}`)
+  return bingFetch<BingUrlInfo>(apiKey, `GetUrlInfo?siteUrl=${encodedSite}&url=${encodedUrl}`, { perMinute: true })
 }
 
 export async function submitUrl(apiKey: string, siteUrl: string, url: string): Promise<void> {

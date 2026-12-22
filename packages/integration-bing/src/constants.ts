@@ -8,16 +8,18 @@ export const BING_SUBMIT_URL_DAILY_LIMIT = 10000
 // on a slow or unresponsive Bing Webmaster Tools endpoint.
 export const BING_REQUEST_TIMEOUT_MS = 30_000
 
-// Page checks (`GetUrlInfo`) Bing answers per clock minute, across every
-// project on the key. The next one gets `ThrottleHost` until the minute turns.
+// Page checks (`GetUrlInfo`) Bing answers per clock minute, for one account and
+// for one site. The next is refused until the minute turns: `ThrottleHost` when
+// one site used them, `ThrottleUser` when several sites on the key did.
 //
 // Bing does not document this. Measured on 15,774 saved page checks: up to 92 a
-// minute worked through 2026-08-03, and from 2026-08-06 no minute passed 11,
-// with one, two or three sites sharing it. Other methods were not refused.
+// minute worked through 2026-08-03, and from 2026-08-06 no minute passed 11.
+// Another public project met a larger limit too, about 350 checks into a run
+// paced under this one.
 export const BING_PAGE_CHECKS_PER_MINUTE = 10
 
-// Retry policy for refused Bing calls. `ThrottleHost` waits for the next clock
-// minute plus this margin; anything else backs off from 2s, doubling to 30s.
+// Retry policy for refused Bing calls. A page check waits for the next clock
+// minute plus this margin; any other call backs off from 2s, doubling to 30s.
 // Over four days, all 12 checks retried after the minute turned went through,
 // and the 9 that gave up did so 10 to 24 seconds before it.
 export const BING_MAX_RETRIES = 4

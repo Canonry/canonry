@@ -45,8 +45,8 @@ interface BingInspectSitemapOptions {
   sitemapUrl?: string
   config: CanonryConfig
   /**
-   * Pacing/backoff seam for tests. Production leaves it unset and gets the real
-   * ~1 req/sec spacing; a test injects an instant `sleep` so a sweep with
+   * Pacing/backoff seam for tests. Production leaves it unset and gets
+   * `BING_INSPECT_SPACING_MS`; a test injects an instant `sleep` so a sweep with
    * retries does not spend real seconds. Without this a 3-URL fixture with one
    * failing URL takes longer than a default test timeout.
    */
