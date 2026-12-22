@@ -3,7 +3,7 @@ import React from 'react'
 import { render, screen, waitFor, act, cleanup, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { RouterProvider, createMemoryHistory, createRouter } from '@tanstack/react-router'
-import { RunKinds, RunStatuses, projectDtoSchema, runDetailDtoSchema } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, projectDtoSchema, runDetailDtoSchema, type SchedulableRunKind } from '@canonry/canonry-contracts'
 
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
@@ -466,7 +466,10 @@ test('run detail replaces stale queued status, says why an engine failed and sho
   const run = runDetailDtoSchema.parse({
     id: 'run_citypoint_001', projectId: 'project_citypoint', kind: RunKinds['answer-visibility'], status: RunStatuses.partial,
     trigger: 'manual', createdAt: '2026-11-06T12:00:00Z', startedAt: '2026-11-06T12:00:00Z', finishedAt: '2026-11-06T12:01:00Z',
+    // Its missing answers may still be added to it, so the advice asks for no new check.
+    measurementPlanVersionId: 'plan-1',
     error: { providers: {
+      gemini: { message: '403 Your input was flagged.', code: 'PROVIDER_AUTH' },
       'openrouter:vendor/model-a': MISSING_MODEL,
       'openrouter:vendor/model-b': MISSING_MODEL,
       openai: { message: 'Not called: openai failed on its account.', code: 'PROVIDER_BILLING', skipped: true },
@@ -488,9 +491,12 @@ test('run detail replaces stale queued status, says why an engine failed and sho
   await act(async () => { finishDetail(jsonResponse(run)); await pendingDetail })
   await waitFor(() => expect(dialog.getByText('Partial', { exact: true })).toBeTruthy())
   expect(dialog.queryByText('Queued', { exact: true })).toBeNull()
-  // What to do about the engines that failed, once when two failed the same way. A skipped engine's own message already says it.
+  // What to do about the engines that failed, once when two failed the same way. A skipped engine's own message already says it,
+  // and an engine whose answers are below has a working key.
   expect(dialog.getByText('Partial results').parentElement!.textContent)
-    .toBe(`Partial results${MISSING_MODEL_REMEDY}${MISSING_MODEL_LOG}\n\n[openrouter:vendor/model-b] ${MISSING_MODEL.message}\n\n[openai] Not called: openai failed on its account.`)
+    .toBe('Partial resultsGemini refused some requests but answered others. Read the engine message for the cause.OpenRouter cannot run the chosen model. Choose another model.'
+      + 'Missing answers: cnry run completeness run_citypoint_001 says whether they can still be filled in.'
+      + `[gemini] 403 Your input was flagged.\n\n${MISSING_MODEL_LOG}\n\n[openrouter:vendor/model-b] ${MISSING_MODEL.message}\n\n[openai] Not called: openai failed on its account.`)
   const cited = within(dialog.getByText('Cited-only result').closest<HTMLElement>('.material-base')!)
   expect(cited.getByText('Cited', { exact: true })).toBeTruthy()
   expect(cited.getByText('Not mentioned', { exact: true })).toBeTruthy()
@@ -506,13 +512,19 @@ test.each([
   [RunKinds['answer-visibility'], RunStatuses.running, 'Waiting for first query result…'],
   [RunKinds['answer-visibility'], RunStatuses.completed, 'No snapshot data available.'],
   [RunKinds['answer-visibility'], RunStatuses.failed, `Run failed${MISSING_MODEL_REMEDY}${MISSING_MODEL_LOG}`],
-])('run drawer describes %s %s without query snapshots', async (kind, status, expected) => {
+  // Where the deployment starts the checks, nobody is told to run one, or to fill one in.
+  [RunKinds['answer-visibility'], RunStatuses.failed, `Run failedOpenRouter cannot run the chosen model. Choose another model.${MISSING_MODEL_LOG}`, [RunKinds['answer-visibility']]],
+  [RunKinds['answer-visibility'], RunStatuses.partial, `Partial resultsOpenRouter cannot run the chosen model. Choose another model.${MISSING_MODEL_LOG}`, [RunKinds['answer-visibility']]],
+])('run drawer describes %s %s without query snapshots', async (kind, status, expected, managedRunKinds: SchedulableRunKind[] = []) => {
+  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds } }
+  onTestFinished(() => { delete window.__CANONRY_CONFIG__ })
   const run = runDetailDtoSchema.parse({
     id: 'drawer_run', projectId: 'project_citypoint', kind, status,
     trigger: 'manual', createdAt: '2026-10-07T12:00:00Z',
     startedAt: '2026-10-07T12:00:00Z',
     finishedAt: status === RunStatuses.running ? null : '2026-10-07T12:01:00Z',
-    error: status === RunStatuses.failed ? { providers: { 'openrouter:vendor/model-a': MISSING_MODEL } } : null,
+    measurementPlanVersionId: 'plan-1',
+    error: status === RunStatuses.failed || status === RunStatuses.partial ? { providers: { 'openrouter:vendor/model-a': MISSING_MODEL } } : null,
     snapshots: [],
   })
   const restore = mockFetch(url => pathOf(url) === '/api/v1/runs/drawer_run'

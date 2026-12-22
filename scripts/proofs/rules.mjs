@@ -143,6 +143,20 @@ export const rules = [
   rule(contracts + 'provider-errors.ts', 'isProviderAccountFailure(code)', [
     'outcome === (code === "PROVIDER_BILLING" || code === "PROVIDER_AUTH")',
   ], { strings: ['ProviderErrorCode'] }),
+  // An engine that also answered needs no repair, unless its key, credit, model or daily limit ended that.
+  rule(contracts + 'provider-errors.ts', 'answersAgain(code, skipped, answers, stopped)', [
+    'outcome === (!skipped && !stopped && answers !== 0 && code !== "PROVIDER_BILLING" && code !== "MODEL_UNAVAILABLE")',
+  ], { strings: ['ProviderErrorCode'] }),
+  // A failed check is always worth running again, a partial one only for answers a new check would bring.
+  rule(contracts + 'project-setup.ts', 'checkHelps(state, filling, asksMissing)', [
+    'outcome === (state === "failed" || (state === "partial" && !filling && asksMissing))',
+  ], { strings: ['SetupTrackState'] }),
+  // A model is replaced where the check reads it: a published plan pins its own.
+  rule(routes + 'run-queue.ts', 'modelChosenIn(frozen, routed, named)', [
+    '(outcome === "connection") === (!routed && !named)',
+    '(outcome === "plan") === (frozen && (routed || named))',
+    '(outcome === "project") === (!frozen && (routed || named))',
+  ], { output: 'string' }),
   rule(contracts + 'outcome-telemetry.ts', 'statusClassOf(status)', [
     '(outcome === "network") === (status === undefined || status === null || status === 0)',
     'status === undefined || status === null || status === 0 ? true : (outcome === "2xx") === (status < 300)',

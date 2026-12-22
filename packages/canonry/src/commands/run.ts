@@ -8,9 +8,11 @@ import {
   describeError,
   formatMicros,
   formatRunErrorOneLine,
+  mayStillBeFilled,
   providerConnectionName,
   providerFailureRemedy,
   resolveProviderInput,
+  runEngineFailures,
   shellQuote,
   type ProviderAccountStreak,
   type ProviderBatchSummaryDto,
@@ -680,15 +682,15 @@ export function printRunDetail(run: RunDetailDto): void {
   }
   if (run.error) {
     if (run.error.message) console.log(`  Error:    ${run.error.message}`)
-    if (run.error.providers) {
-      for (const [provider, detail] of Object.entries(run.error.providers)) {
-        // Its Skipped line above already says why it has no answers.
-        if (detail.skipped && run.skippedProviders?.[provider]) continue
-        console.log(`  Error (${provider}): ${detail.message}`)
-        const remedy = providerFailureRemedy(detail, defaultProviderDisplayName(providerConnectionName(provider)))
-        if (remedy) console.log(`    ${remedy}`)
-      }
+    const mayBeFilled = mayStillBeFilled(run)
+    for (const engine of runEngineFailures(run)) {
+      // Its Skipped line above already says why it has no answers.
+      if (engine.skipped && run.skippedProviders?.[engine.provider]) continue
+      console.log(`  Error (${engine.provider}): ${engine.message}`)
+      const remedy = providerFailureRemedy(engine, defaultProviderDisplayName(providerConnectionName(engine.provider)), mayBeFilled ? 'none' : 'check')
+      if (remedy) console.log(`    ${remedy}`)
     }
+    if (mayBeFilled) console.log(`  Missing answers: \`canonry run completeness ${run.id}\` says whether they can still be filled in.`)
   }
   const batched = Object.keys(run.dispatchModes ?? {}).sort()
   if (batched.length > 0) console.log(`  Dispatch: ${batched.map(provider => `${provider}=batch`).join(', ')} (other providers sync)`)
@@ -803,6 +805,7 @@ function printCompleteness(completeness: RunCompletenessDto): void {
     console.log(`  Missing:  ${completeness.missing} (${missingSummary(completeness)})`)
   }
   if (completeness.refusal) console.log(`  Fillable: no. ${completeness.refusal.message}`)
+  else if (completeness.missing === 0) console.log('  Fillable: no. Nothing is missing.')
   else console.log(`  Fillable: ${completeness.fillable ? 'yes' : 'not right now (a sweep or another fill is running)'}`)
   const fill = completeness.latestFill
   if (fill) {

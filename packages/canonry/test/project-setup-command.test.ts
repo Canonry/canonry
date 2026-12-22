@@ -178,9 +178,80 @@ describe('project setup transports', () => {
       '                               openrouter:vendor/model-b: OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-b.',
       '                               OpenRouter cannot run the chosen model. Choose another model, then run the check again.',
       '                               claude: Upstream error',
-      '                               The Claude check failed. Read the engine message for the cause, or try another engine.',
-      'Next: see why the check failed, then fix the engine: cnry run show check-1',
+      '                               Answers from Claude are missing. Read the engine message for the cause, or try another engine.',
+      '                               Run the check again: cnry run canonry-ai',
+      'Next: see why the check failed and fix it: cnry run show check-1',
     ].join('\n'))
+
+    // What the other engines answered comes first, and never hides the one that failed.
+    const { aiVisibility } = failedCheck.tracks
+    const partly: ProjectSetupDto = { ...failedCheck, complete: true, nextAction: 'open_project', tracks: { ...failedCheck.tracks, aiVisibility: {
+      ...aiVisibility, state: 'partial', error: null, baselineRunId: 'check-1', result: finished.tracks.aiVisibility.result,
+      failedEngines: aiVisibility.failedEngines!.filter(engine => engine.code === 'MODEL_UNAVAILABLE'),
+    } } }
+    const partlyCli = await invokeCliRead(['project', 'setup', 'canonry-ai'], partly, { pathname: SETUP_PATH })
+    expect(partlyCli.stdout.split('\n').slice(2).map(line => line.trim())).toEqual([
+      'AI Visibility     Partial results   Baseline · 6 answers from 2 engines',
+      'Non-brand queries: mentioned in 2 of 2, cited in 1 of 2',
+      'Branded queries: mentioned in 1 of 1, cited in 1 of 1',
+      'openrouter:vendor/model-b: OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-b.',
+      'OpenRouter cannot run the chosen model. Choose another model, then run the check again.',
+      'Run the check again: cnry run canonry-ai',
+      'Next: read the results: cnry overview canonry-ai',
+    ])
+
+    // A partial check: what is missing, why, and the command that adds it, unless only a new check can.
+    const limit = "Daily quota exceeded for gemini: 480 queries used today, limit is 500. This run needs 30 more. Allow more requests per day in the engine's settings, or run again after midnight UTC."
+    const until = '2026-11-11T09:06:00.000Z'
+    const skipped = { provider: 'openai', code: 'PROVIDER_BILLING' as const, message: `Not called: openai is out of credit. It is called again after ${until}.`, skipped: true, answers: 0, heldUntil: null }
+    const noCredit = { provider: 'openai', code: 'PROVIDER_BILLING' as const, message: 'You exceeded your current quota.', skipped: false, answers: 0, heldUntil: until }
+    const late = { provider: 'gemini', code: 'TIMEOUT' as const, message: 'Request timed out.', skipped: false, answers: 5 }
+    const missing = { provider: 'openrouter:vendor/model-b', code: 'MODEL_UNAVAILABLE' as const, message: 'No endpoints found.', skipped: false, answers: 0 }
+    const lateLine = (then: string) => `Gemini did not answer in time. ${then}If it keeps failing, check the engine's endpoint.`
+    const fill = 'Fill in the missing answers: cnry run fill check-1'
+    const again = 'Run the check again: cnry run canonry-ai'
+    const force = 'Run the check without waiting: cnry run canonry-ai --force'
+    const leftOut = `Checks leave it out until ${until}, or until a new key, model or endpoint is saved in its settings.`
+    for (const [track, expected] of [
+      [{ failedEngines: [skipped, late], fillable: true }, [`openai: ${skipped.message}`, 'gemini: Request timed out.', lateLine('Fill in the missing answers. '), fill, 'Or run the whole check again: cnry run canonry-ai']],
+      // A fill asks an engine on hold too, where the next check would leave it out.
+      [{ failedEngines: [noCredit], fillable: true, blockedBy: 'engines_failing' }, ['openai: You exceeded your current quota.', 'Your OpenAI account is out of credit. Add credit at OpenAI, then fill in the missing answers.', fill]],
+      [{ failedEngines: [late, missing], fillable: true }, ['gemini: Request timed out.', lateLine('Run the check again. '), 'openrouter:vendor/model-b: No endpoints found.', 'OpenRouter cannot run the chosen model. Choose another model, then run the check again.', again]],
+      [{ failedEngines: [late], error: limit }, ['gemini: Request timed out.', lateLine('Run the check again. '), limit, again]],
+      // One location of three was stopped, so the next check asks all three.
+      [{ failedEngines: null, error: '1 of 3 locations was cancelled.', runIds: ['check-1', 'check-2', 'check-3'] }, ['1 of 3 locations was cancelled.', `${again} --all-locations`]],
+      // The next check would leave an engine on hold out, until its time comes.
+      [{ failedEngines: [noCredit] }, ['openai: You exceeded your current quota.', 'Your OpenAI account is out of credit. Add credit at OpenAI.', leftOut, force]],
+      [{ failedEngines: [{ ...skipped, heldUntil: until }], runIds: ['check-1', 'check-2'] }, [`openai: ${skipped.message}`, force.replace(' --force', ' --all-locations --force')]],
+      [{ failedEngines: [{ ...skipped, heldUntil: until }, late] }, [`openai: ${skipped.message}`, 'gemini: Request timed out.', lateLine('Run the check again. '), again]],
+      [{ failedEngines: [skipped] }, [`openai: ${skipped.message}`, again]],
+      // What each engine needs is only known once the answers being added are in.
+      [{ failedEngines: [noCredit], filling: true }, ['openai: You exceeded your current quota.', 'The missing answers are being added now. See how far it is: cnry run completeness check-1']],
+      // What stops any check comes before the hold, which a forced check gets past.
+      [{ failedEngines: [noCredit], blockedBy: 'no_queries' }, ['openai: You exceeded your current quota.', 'Your OpenAI account is out of credit. Add credit at OpenAI.', leftOut, 'Add queries to check.']],
+      [{ failedEngines: [late], blockedBy: 'plan_unpublished' }, ['gemini: Request timed out.', lateLine('Run the check again. '), 'Publish the Advanced Measurement plan before running a check.']],
+      // An older server does not say why answers are missing, so nothing says a hold is what keeps them away.
+      [{ failedEngines: undefined }, []],
+      // A completed check misses nothing, whatever stops the next one.
+      [{ state: 'completed', failedEngines: null, blockedBy: 'plan_unpublished' }, []],
+      [{ state: 'completed', failedEngines: null, blockedBy: 'engines_failing' }, []],
+    ] as const) {
+      const read = { ...partly, tracks: { ...partly.tracks, aiVisibility: { ...partly.tracks.aiVisibility, ...track, failedEngines: track.failedEngines && [...track.failedEngines] } } }
+      const { stdout } = await invokeCliRead(['project', 'setup', 'canonry-ai'], read, { pathname: SETUP_PATH })
+      expect(stdout.split('\n').slice(5, -1).map(line => line.trim())).toEqual(expected)
+    }
+
+    // A failed check no engine is named for tells its own reason, and a cancelled one leaves only the account that blocks the next.
+    // With every engine on hold, only a forced check asks them.
+    for (const [track, expected] of [
+      [{ error: 'Server restarted while run was in progress' }, ['AI Visibility     Failed     The check did not finish. Server restarted while run was in progress', again, 'Next: see why the check failed and fix it: cnry run show check-1']],
+      [{ error: 'openai: You exceeded your current quota.', failedEngines: [noCredit], blockedBy: 'engines_failing' }, ['AI Visibility     Failed     The check did not finish.', 'openai: You exceeded your current quota.', 'Your OpenAI account is out of credit. Add credit at OpenAI.', leftOut, 'Every AI engine it would ask keeps failing on its account.', force, 'Next: see why the check failed and fix it: cnry run show check-1']],
+      [{ state: 'cancelled', error: null, blockedBy: 'engines_failing' }, ['AI Visibility     Cancelled   The check was cancelled.', 'Every AI engine it would ask keeps failing on its account.', "Next: fix the failing engine's key, access or billing, then save it: cnry settings provider <name> --api-key <key>"]],
+    ] as const) {
+      const read = { ...failedCheck, tracks: { ...failedCheck.tracks, aiVisibility: { ...aiVisibility, ...track, failedEngines: 'failedEngines' in track ? [...track.failedEngines] : null } } }
+      const { stdout } = await invokeCliRead(['project', 'setup', 'canonry-ai'], read, { pathname: SETUP_PATH })
+      expect(stdout.split('\n').slice(2).map(line => line.trim())).toEqual(expected)
+    }
   })
 
   it('prints non-brand and branded results on their own lines, never pooled when they split', async () => {
@@ -216,10 +287,11 @@ describe('project setup transports', () => {
     const weekly = '--create-only --every-days 7 --start-date 2026-12-28 --at 15:40 --timezone America/New_York'
     const scan = `cnry schedule set canonry-ai --kind site-audit ${weekly} --check-dead-links`
     const check = `cnry schedule set canonry-ai ${weekly}`
-    expect(await lines({ schedule: null }, { schedule: null })).toEqual([
-      `Repeat weekly, scanning the full site or up to its saved page limit: ${scan}`,
+    expect(await lines({ schedule: null, schedulePageLimit: null }, { schedule: null })).toEqual([
+      `Repeat weekly, scanning the full site (up to 50,000 pages): ${scan}`,
       `Repeat weekly, asking gemini, openai your 3 queries, using your provider account: ${check}`,
     ])
+    expect((await lines({ schedule: null, schedulePageLimit: 2500 }, {}))).toEqual([`Repeat weekly, scanning up to 2,500 pages: ${scan}`])
 
     // The printed commands run as they are, and save what the dashboard's button saves.
     vi.stubEnv('CANONRY_STORED_ONLY', '')
@@ -250,14 +322,14 @@ describe('project setup transports', () => {
     // What repeats is there whatever the latest run came to. Only a finished one is worth offering to repeat.
     for (const state of ['failed', 'cancelled', 'not_started'] as const) {
       expect(await lines({ state, result: null, schedule: paused }, { state, result: null, schedule: on }), state).toEqual(onAndPaused)
-      expect(await lines({ state, result: null, schedule: null }, { state, result: null, schedule: null }), state).toEqual([])
+      expect(await lines({ state, result: null, schedule: null, schedulePageLimit: null }, { state, result: null, schedule: null }), state).toEqual([])
     }
     // A run under way says so itself.
     for (const state of ['queued', 'running'] as const) {
       expect(await lines({ state, result: null, schedule: paused }, { state, result: null, schedule: on }), state).toEqual([])
     }
     // Nothing to compare with, or a check that would fail every week: no offer. A Local model server spends no account.
-    expect(await lines({ schedule: null, result: { score: null, pagesScored: 0 } }, { schedule: null, blockedBy: 'no_engine' })).toEqual([])
+    expect(await lines({ schedule: null, schedulePageLimit: null, result: { score: null, pagesScored: 0 } }, { schedule: null, blockedBy: 'no_engine' })).toEqual([])
     expect(await lines({}, { schedule: null, mode: 'advanced', engines: ['local'] })).toEqual([
       `Repeat weekly, running your measurement plan on local (6 answers last time): ${check}`,
     ])

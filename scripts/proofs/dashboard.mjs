@@ -160,12 +160,10 @@ export const dashboardRules = [
     '(outcome === "offer") === (reported && !managed && !scheduled && canWrite && worthRepeating)',
     '(outcome === null) === (!reported || managed || (!scheduled && !(canWrite && worthRepeating)))',
   ], { output: 'string | null' }),
-  // A model is replaced where the check reads it: a published plan pins its own.
-  rule('pages/ProjectSetupTracker.tsx', 'modelChosenBy(advanced, routed, projectModel)', [
-    '(outcome === "connection") === (!routed && !projectModel)',
-    '(outcome === "plan") === (advanced && (routed || projectModel))',
-    '(outcome === "project") === (!advanced && (routed || projectModel))',
-  ], { output: 'string' }),
+  // A repair is offered only to an account that can make it.
+  rule('pages/ProjectSetupTracker.tsx', 'repairOffer(canWrite, isAdmin, place)', [
+    'outcome === (canWrite && (isAdmin || place === "plan") ? place : null)',
+  ], { strings: ['EngineModelSource'], output: 'string | null' }),
   rule('components/project/ScheduleSection.tsx', 'isManagedScheduleReadOnly(managed, isSiteAudit, isAdmin)', [
     'outcome === (managed && !(isSiteAudit && isAdmin))',
   ]),

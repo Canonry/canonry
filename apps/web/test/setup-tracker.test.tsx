@@ -73,6 +73,10 @@ afterEach(() => {
 })
 
 const PROJECT = 'canonry-ai'
+/** May run checks and save schedules, but not change engines. */
+const WRITER = { apiKey: { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false } }
+const VIEWER = { account: { name: 'Viewer', role: 'viewer' as const } }
+const ADMIN = { account: { name: 'Admin', role: 'admin' as const } }
 
 type SetupOverrides = {
   complete?: boolean
@@ -104,7 +108,12 @@ function setupRead(overrides: SetupOverrides = {}): ProjectSetupDto {
     firstResultAt: derivedFirstResultAt(overrides),
     nextAction: 'run_agent_readiness',
     tracks: {
-      agentReadiness: { state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null, ...overrides.agentReadiness },
+      agentReadiness: {
+        state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null,
+        // A server that says what repeats the scan also says how much it reads.
+        ...(overrides.agentReadiness?.schedule === undefined ? {} : { schedulePageLimit: null }),
+        ...overrides.agentReadiness,
+      },
       aiVisibility: {
         state: 'not_started', runId: null, startedAt: null, finishedAt: null, baselineRunId: null, blockedBy: 'no_engine', engines: [],
         queries: { total: 0, nonBrand: 0, branded: 0, unclassified: 0 },
@@ -124,8 +133,6 @@ function renderTracker(options: {
   track?: 'agent-readiness' | 'ai-visibility'
   account?: SignedInAccount | null
   apiKey?: ApiKeyAccess | null
-  /** What the project's own read says beyond its name and domain. */
-  project?: { providerModels?: Record<string, string>; siteAuditMaxPages?: number | null }
   queryClient?: QueryClient
   onRequest?: (path: string, init?: RequestInit) => Response | undefined
 }) {
@@ -139,7 +146,7 @@ function renderTracker(options: {
       return typeof options.setup === 'function' ? options.setup() : jsonResponse(options.setup)
     }
     if (path === `/api/v1/projects/${PROJECT}`) {
-      return jsonResponse({ id: 'project-1', name: PROJECT, displayName: 'Canonry', canonicalDomain: 'canonry.ai', country: 'US', language: 'en', providerModels: {}, siteAuditMaxPages: null, ...options.project })
+      return jsonResponse({ id: 'project-1', name: PROJECT, displayName: 'Canonry', canonicalDomain: 'canonry.ai', country: 'US', language: 'en' })
     }
     return jsonResponse({})
   })
@@ -333,7 +340,8 @@ test('with both results, setup reads complete, the exit is primary, and the firs
   expect(cells('Non-brand')).toEqual(['1 of 4 queries', '0 of 4 queries'])
   expect(cells('Branded')).toEqual(['1 of 1 query', '1 of 1 query'])
   expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
-  // This server does not say what repeats, so the page offers nothing it cannot confirm.
+  // This server does not say what repeats, so the page offers nothing it cannot confirm, and no engine needs a repair.
+  expect(within(ai).queryAllByRole('button')).toEqual([])
   expect(screen.queryByRole('button', { name: /every week/ })).toBeNull()
   // What a screen reader hears when each track finishes: the score, and the answers and engines.
   expect(statusLines()).toEqual(['Agent Readiness audit scan complete. Score 84 of 100.', 'AI Visibility check complete. 5 answers from 1 engine.'])
@@ -384,24 +392,33 @@ test('one click beside a result repeats it weekly: its size first, saved once, a
   expect(primaryActions().map(action => action.textContent)).toEqual(['Open project'])
   expect(screen.getByRole('link', { name: 'Set up Scheduled checks' })).toBeTruthy()
 
-  // Another tab scheduled the scan first: the row shows that schedule and keeps it as it is.
+  // Another tab scheduled the scan first, then removed it: there is nothing to show, so the button says why it is still there.
   const listed = getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: PROJECT } })
   queryClient.setQueryData(listed, [])
   const weekly = { recurrence: WEEKLY.recurrence, timezone: 'America/New_York', enabled: true, providers: [], expectedUpdatedAt: null }
+  const conflict = () => jsonResponse({ error: { code: 'SCHEDULE_VERSION_CONFLICT', message: 'Schedule changed since it was read.' } }, 409)
+  reply = conflict
+  const scanEveryWeek = scan.getByRole('button', { name: 'Scan every week' })
+  scanEveryWeek.focus()
+  fireEvent.click(scanEveryWeek)
+  expect((await scan.findByRole('alert')).textContent).toBe('Another schedule was saved first and has since been removed. Try again.')
+  expect(document.activeElement).toBe(scanEveryWeek)
+  // Another tab schedules it again: the row shows that schedule and keeps it as it is.
   reply = () => {
     setup = finished(PAUSED_DAILY, null)
-    return jsonResponse({ error: { code: 'SCHEDULE_VERSION_CONFLICT', message: 'Schedule changed since it was read.' } }, 409)
+    return conflict()
   }
-  fireEvent.click(scan.getByRole('button', { name: 'Scan every week' }))
-  expect(await scan.findByText('Paused · Every day at 6:00 AM · UTC')).toBeTruthy()
+  fireEvent.click(scanEveryWeek)
+  const paused = await scan.findByText('Paused · Every day at 6:00 AM · UTC')
   expect(scan.queryByRole('button', { name: 'Scan every week' })).toBeNull()
   expect(scan.queryByRole('alert')).toBeNull()
   expect(queryClient.getQueryState(listed)?.isInvalidated).toBe(true)
-  // Focus was never on the button, so it stays where the reader put it.
-  expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }))
+  // The pressed button is gone, so focus goes to what took its place.
+  expect(document.activeElement?.contains(paused)).toBe(true)
   expect(scan.getByRole('link', { name: /^Change ?scan schedule$/ }).getAttribute('href')).toBe('/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs')
   // The weekly scan checks links, as the first scan here did.
-  expect(saves).toEqual([{ ...weekly, kind: 'site-audit', siteAudit: { checkDeadLinks: true } }])
+  const weeklyScan = { ...weekly, kind: 'site-audit', siteAudit: { checkDeadLinks: true } }
+  expect(saves.splice(0)).toEqual([weeklyScan, weeklyScan])
 
   reply = () => jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'The database is locked.' } }, 500)
   timeZone = 'Etc/Unknown'
@@ -410,25 +427,24 @@ test('one click beside a result repeats it weekly: its size first, saved once, a
   expect((await check.findByRole('alert')).textContent).toBe('The weekly check could not be turned on. The database is locked.')
   expect(counted()).toEqual([])
   // This computer names no zone a calendar knows, so the week is counted in UTC.
-  expect(saves[1]).toEqual({ ...weekly, kind: 'answer-visibility', timezone: 'UTC', recurrence: { everyDays: 7, startDate: '2026-12-28', time: '20:40' } })
+  expect(saves.splice(0)).toEqual([{ ...weekly, kind: 'answer-visibility', timezone: 'UTC', recurrence: { everyDays: 7, startDate: '2026-12-28', time: '20:40' } }])
   timeZone = 'America/New_York'
 
   reply = () => {
     setup = finished({ ...PAUSED_DAILY, enabled: true, nextRunAt: '2026-12-22T06:00:00.000Z' }, WEEKLY)
     return jsonResponse({ ...WEEKLY, id: 'schedule-1', projectId: 'project-1', kind: 'answer-visibility', providers: [], createdAt: WEEKLY.nextRunAt, updatedAt: WEEKLY.nextRunAt }, 201)
   }
-  button.focus()
   fireEvent.click(button)
   fireEvent.click(button)
-  const repeats = await check.findByText('Repeats · Every Monday at 3:40 PM · New York')
+  expect(await check.findByText('Repeats · Every Monday at 3:40 PM · New York')).toBeTruthy()
   expect(check.getByText('Next check: Mon, Dec 28, 2026, 3:40 PM EST. If Canonry is stopped, the check waits for it.')).toBeTruthy()
   // Someone turned the scan's own schedule on meanwhile. Canonry starts a missed run when it is back, however the repeat is written.
   expect(scan.getByText('Next scan: Tue, Dec 22, 2026, 6:00 AM UTC. If Canonry is stopped, the scan waits for it.')).toBeTruthy()
   expect(check.queryByRole('alert')).toBeNull()
   // One save for two presses.
-  expect(saves.slice(2)).toEqual([{ ...weekly, kind: 'answer-visibility' }])
-  // The pressed button is gone, so focus goes to what took its place.
-  expect(document.activeElement?.contains(repeats)).toBe(true)
+  expect(saves).toEqual([{ ...weekly, kind: 'answer-visibility' }])
+  // Focus was never on this button, so it stays where the reader left it.
+  expect(document.activeElement?.contains(paused)).toBe(true)
   expect(check.getByRole('link', { name: /^Change ?check schedule$/ }).getAttribute('href')).toBe('/projects/$projectName/settings?scheduleKind=answer-visibility#scheduled-runs')
   expect(screen.getByRole('link', { name: 'Change Scheduled checks' })).toBeTruthy()
   await waitFor(() => expect(counted()).toMatchObject([{ step: 'finish', nextAction: 'set_schedule' }]))
@@ -437,7 +453,6 @@ test('one click beside a result repeats it weekly: its size first, saved once, a
 test('Change opens a job that repeats and this account may edit, else the row sets one up', async () => {
   const SCANS = '/projects/$projectName/settings?scheduleKind=site-audit#scheduled-runs'
   const CHECKS = '/projects/$projectName/settings#scheduled-runs'
-  const writer = { apiKey: { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false } }
   for (const { scans, checks, checked = true, managed = [], access = {}, row: expected } of [
     { scans: true, checks: false, row: ['Change', SCANS] },
     { scans: false, checks: true, row: ['Change', CHECKS] },
@@ -447,7 +462,7 @@ test('Change opens a job that repeats and this account may edit, else the row se
     // A job on the deployment's own timing is not this account's to change.
     { scans: true, checks: true, managed: ['answer-visibility'], row: ['Change', SCANS] },
     { scans: false, checks: true, managed: ['answer-visibility'], row: ['Set up', SCANS] },
-    { scans: true, checks: false, managed: ['site-audit'], access: writer, row: ['Set up', CHECKS] },
+    { scans: true, checks: false, managed: ['site-audit'], access: WRITER, row: ['Set up', CHECKS] },
   ]) {
     window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: managed } }
     renderTracker({ ...access, setup: setupRead({
@@ -480,15 +495,52 @@ test.each(['failed', 'cancelled', 'not_started'] as const)('what repeats a track
   expect(screen.queryByRole('button', { name: /every week/ })).toBeNull()
 })
 
-test('a finished setup is read again when its tab regains focus, though the app leaves other reads alone', async () => {
+test('a finished setup is read again when its tab regains focus, and a read that fails leaves the page and any open step in place', async () => {
   const queryClient = createQueryClient()
   onTestFinished(() => { focusManager.setFocused(undefined); queryClient.clear() })
-  const { requests } = renderTracker({ queryClient, setup: setupRead({ complete: true, agentReadiness: UNSCORED_SCAN, aiVisibility: { state: 'completed', runId: 'run-ai', baselineRunId: 'run-ai', blockedBy: null } }) })
-  await findRow('AI Visibility')
+  const finished = jsonResponse(setupRead({ complete: true, agentReadiness: UNSCORED_SCAN, aiVisibility: {
+    state: 'failed', runId: 'run-ai-2', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'], error: 'It failed',
+  } }))
+  const down = jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Restarting' } }, 500)
+  let answer = finished
+  const { requests } = renderTracker({ queryClient, setup: () => answer.clone() })
+  fireEvent.click(within(await findRow('AI Visibility')).getByRole('button', { name: 'Run check again' }))
+  expect(screen.getByTestId('setup-panel')).toBeTruthy()
   const reads = () => requests.filter(request => request.path === `/api/v1/projects/${PROJECT}/setup`).length
+  const refocus = () => act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
   expect(reads()).toBe(1)
-  act(() => { focusManager.setFocused(false); focusManager.setFocused(true) })
-  await waitFor(() => expect(reads()).toBe(2))
+  answer = down
+  refocus()
+  const notice = await screen.findByText('Setup status could not be refreshed, so this page may be out of date.')
+  expect(reads()).toBe(2)
+  expect(screen.getByTestId('setup-panel')).toBeTruthy()
+  expect(screen.getByText('Setup complete · Canonry · canonry.ai')).toBeTruthy()
+
+  // Reading it again clears the notice, and focus never drops to the page with the button.
+  answer = finished
+  const retry = within(notice.closest<HTMLElement>('[role=alert]')!).getByRole('button', { name: 'Retry' })
+  retry.focus()
+  fireEvent.click(retry)
+  await waitFor(() => expect(screen.queryByText(/could not be refreshed/)).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 })))
+  expect(screen.getByTestId('setup-panel')).toBeTruthy()
+
+  // Focus stays with the reader when a later read recovers on its own.
+  answer = down
+  refocus()
+  await screen.findByText(/could not be refreshed/)
+  const back = screen.getByRole('button', { name: 'Back' })
+  back.focus()
+  answer = finished
+  refocus()
+  await waitFor(() => expect(screen.queryByText(/could not be refreshed/)).toBeNull())
+  expect(document.activeElement).toBe(back)
+
+  // A project deleted meanwhile has no setup left to show.
+  answer = jsonResponse({ error: { code: 'NOT_FOUND', message: `Project '${PROJECT}' not found` } }, 404)
+  refocus()
+  expect(await screen.findByText(`No project named ${PROJECT}.`)).toBeTruthy()
+  expect(screen.queryByTestId('setup-panel')).toBeNull()
 })
 
 const INSPECT_AUDIT = `cnry agent-readiness issues ${PROJECT} --format json`
@@ -671,17 +723,23 @@ test('next steps respect viewer access and managed schedule policies in the setu
   // A check that could not start now is not offered; the scan still is, up to the project's saved page limit.
   cleanup()
   delete window.__CANONRY_CONFIG__
-  renderTracker({ setup: bothDone('no_engine'), apiKey: projectScopedWriter, project: { siteAuditMaxPages: 2500 } })
+  const limited = bothDone('no_engine')
+  limited.tracks.agentReadiness.schedulePageLimit = 2500
+  renderTracker({ setup: limited, apiKey: projectScopedWriter })
   expect(await screen.findByText('Scans up to 2,500 pages each week. No AI engine needed.')).toBeTruthy()
   expect(weeklyScan()).toBeTruthy()
   expect(weeklyCheck()).toBeNull()
 
-  // How much a weekly scan reads is the project's to say, so without its read there is nothing to agree to.
-  cleanup()
-  renderTracker({ setup: bothDone(), onRequest: path => path === `/api/v1/projects/${PROJECT}` ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is locked' } }, 500) : undefined })
-  await findRow('AI Visibility')
-  expect(weeklyCheck()).toBeTruthy()
-  expect(weeklyScan()).toBeNull()
+  // Setup itself says how much a weekly scan reads, so a failed read of the project changes nothing here. Unsaid, there is nothing to agree to.
+  for (const [pageLimit, offered] of [[null, true], [undefined, false]] as const) {
+    cleanup()
+    const read = bothDone()
+    read.tracks.agentReadiness.schedulePageLimit = pageLimit
+    renderTracker({ setup: read, onRequest: path => path === `/api/v1/projects/${PROJECT}` ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is locked' } }, 500) : undefined })
+    await findRow('AI Visibility')
+    expect(weeklyCheck()).toBeTruthy()
+    expect(weeklyScan() !== null).toBe(offered)
+  }
 
   // An embed and a public demo save nothing, whatever account they run as.
   for (const config of [{ embed: { enabled: true } }, { demo: { enabled: true, readOnly: true, sampleData: true } }]) {
@@ -779,20 +837,23 @@ test('a later check reads as the latest check, never as the baseline', async () 
 })
 
 test.each([
-  { baselineRunId: null, summary: 'The check did not finish. No baseline was saved.', blockedBy: null, step: 'first-check' },
+  // No engine is to blame, so there is none to change.
+  { baselineRunId: null, summary: 'The check did not finish. No baseline was saved.', blockedBy: null, step: 'first-check', error: 'Server restarted while run was in progress', buttons: ['Run check again'] },
   // A later check that fails leaves the project's results as they were. What now blocks the next one comes first.
-  { baselineRunId: 'run-ai-1', summary: 'The check did not finish. Earlier results are unchanged.', blockedBy: 'no_queries', step: 'queries' },
-] as const)('a check that failed says so and offers to run it again (baseline $baselineRunId, blocker $blockedBy)', async ({ baselineRunId, summary, blockedBy, step }) => {
+  // An old check's one line names no engine, though its words are about a key.
+  { baselineRunId: 'run-ai-1', summary: 'The check did not finish. Earlier results are unchanged.', blockedBy: 'no_queries', step: 'queries', error: '401 Incorrect API key provided', buttons: ['Change AI engines', 'Run check again'] },
+] as const)('a check that failed says so and offers to run it again (baseline $baselineRunId, blocker $blockedBy)', async ({ baselineRunId, summary, blockedBy, step, error, buttons }) => {
   renderTracker({
     setup: setupRead({
       agentReadiness: { state: 'completed', runId: 'run-scan', result: { score: 70, pagesScored: 12 } },
-      aiVisibility: { state: 'failed', runId: 'run-ai', baselineRunId, blockedBy, engines: ['openrouter'], error: 'OpenRouter request failed (HTTP 402): Insufficient credits' },
+      aiVisibility: { state: 'failed', runId: 'run-ai', baselineRunId, blockedBy, engines: ['openrouter'], error },
     }),
   })
 
   const ai = await findRow('AI Visibility')
   expect(within(ai).getByText(summary)).toBeTruthy()
-  expect(within(ai).getByText(/Insufficient credits/)).toBeTruthy()
+  expect(within(ai).getByText(error)).toBeTruthy()
+  expect(within(ai).getAllByRole('button').map(button => button.textContent)).toEqual(buttons)
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run check again'])
   // The panel it reopens words its review by the same baseline.
   fireEvent.click(within(ai).getByRole('button', { name: 'Run check again' }))
@@ -831,14 +892,18 @@ test('a failed check says what to do engine by engine, with each engine\'s own m
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run check again'])
 })
 
-test('a failed check whose cause only the engine\'s message gives shows guidance and keeps that message open', async () => {
+test.each([
+  { state: 'failed', result: null, says: /^The check did not finish\. No baseline was saved\.$/, buttons: ['Change AI engines', 'Run check again'] },
+  // What one engine answered never hides that others failed.
+  { state: 'partial', result: { answers: 2, engines: 1, queryCounts: null, queryCountsByClass: null }, says: /^Partial results · 2 answers from 1 engine$/, buttons: ['Change AI engines', 'Run check again'] },
+] as const)('a $state check whose cause only the engine\'s message gives shows guidance and keeps that message open', async ({ state, result, says, buttons }) => {
   const message = 'Something odd happened upstream'
   const missingModel = 'OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.'
   renderTracker({
     setup: setupRead({
       aiVisibility: {
-        state: 'failed', runId: 'run-ai', blockedBy: null, engines: ['gemini', 'openrouter:vendor/model-a'],
-        error: `gemini: ${message} • openrouter:vendor/model-a: ${missingModel}`,
+        state, result, runId: 'run-ai', blockedBy: null, engines: ['gemini', 'openrouter:vendor/model-a'],
+        error: state === 'failed' ? `gemini: ${message} • openrouter:vendor/model-a: ${missingModel}` : null,
         failedEngines: [
           { provider: 'gemini', code: 'UNKNOWN', message, skipped: false },
           { provider: 'openrouter:vendor/model-a', code: 'MODEL_UNAVAILABLE', message: missingModel, skipped: false },
@@ -848,8 +913,9 @@ test('a failed check whose cause only the engine\'s message gives shows guidance
   })
 
   const ai = await findRow('AI Visibility')
+  expect(within(ai).getByText(says)).toBeTruthy()
   for (const [guidance, raw] of [
-    ['The Gemini check failed. Read the engine message for the cause, or try another engine.', `Gemini: ${message}`],
+    ['Answers from Gemini are missing. Read the engine message for the cause, or try another engine.', `Gemini: ${message}`],
     ['OpenRouter cannot run the chosen model. Choose another model, then run the check again.', `Vendor: Model A via OpenRouter: ${missingModel}`],
   ] as const) {
     const details = within(ai).getByText(guidance).parentElement!.querySelector('details')!
@@ -857,32 +923,37 @@ test('a failed check whose cause only the engine\'s message gives shows guidance
     expect(within(details).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
     expect(within(details).getByText(raw).closest('details')).toBe(details)
   }
+  expect(within(ai).getAllByRole('button').map(button => button.textContent)).toEqual(buttons)
+  expect(within(ai).queryByRole('link', { name: 'Open AI Visibility' }) !== null).toBe(state === 'partial')
   // More than a model needs fixing, so this starts at the connections, though nothing blocks the check.
   fireEvent.click(within(ai).getByRole('button', { name: 'Change AI engines' }))
   expect((await screen.findByTestId('setup-panel')).getAttribute('data-initial-step')).toBe('engine')
 })
 
 test.each([
-  // The project's OpenRouter models are chosen beside the check, a direct engine's model in its connection settings,
-  { provider: 'openrouter:vendor/model-a', opens: 'first-check' },
-  { provider: 'gemini', opens: 'engine' },
-  // unless the project chose that engine's model itself.
-  { provider: 'gemini', models: { gemini: 'gemini-x' }, opens: 'first-check' },
-  // A measurement plan keeps the models it was published with, so the project's list would change nothing.
-  { provider: 'openrouter:vendor/model-a', mode: 'advanced', opens: 'plan' },
-  { provider: 'gemini', mode: 'advanced', models: { gemini: 'gemini-x' }, opens: 'plan' },
-  { provider: 'gemini', mode: 'advanced', opens: 'engine' },
-  // Another model does not bring back an account that is out of credit.
-  { provider: 'openrouter:vendor/model-a', alsoFailed: [{ provider: 'openrouter:vendor/model-b', code: 'PROVIDER_BILLING', message: 'Insufficient credits', skipped: false }], opens: 'engine' },
-] as const)('replacing a model starts where it was chosen ($provider, $models, $mode: $opens)', async ({ provider, mode, models, alsoFailed, opens }) => {
+  // The project's own engines and models are listed beside the check, a direct engine's model in its connection settings,
+  { modelChosenIn: 'project', opens: 'first-check' },
+  { modelChosenIn: 'connection', opens: 'engine' },
+  // and a measurement plan keeps the models it was published with.
+  { modelChosenIn: 'plan', opens: 'plan' },
+  // An older server does not say.
+  { modelChosenIn: undefined, opens: 'engine' },
+  // Another model does not bring back an account that is out of credit, wherever its own model is chosen,
+  { modelChosenIn: 'project', alsoFailed: { code: 'PROVIDER_BILLING', answers: 3 }, opens: 'engine' },
+  // models chosen in two places start where both connections are,
+  { modelChosenIn: 'project', alsoFailed: { code: 'MODEL_UNAVAILABLE', answers: 0, modelChosenIn: 'connection' }, opens: 'engine' },
+  // but an engine that only missed some answers needs no repair.
+  { modelChosenIn: 'project', alsoFailed: { code: 'TIMEOUT', answers: 3 }, opens: 'first-check' },
+] as const)('replacing a model starts where it was chosen ($modelChosenIn, beside $alsoFailed: $opens)', async ({ modelChosenIn, alsoFailed, opens }) => {
   const message = 'The model does not exist'
-  renderTracker({ project: { providerModels: { ...models } }, setup: setupRead({ aiVisibility: {
-    state: 'failed', runId: 'run-ai', blockedBy: null, engines: [provider], error: message, mode,
-    failedEngines: [{ provider, code: 'MODEL_UNAVAILABLE', message, skipped: false }, ...(alsoFailed ?? [])],
+  renderTracker({ setup: setupRead({ aiVisibility: {
+    state: 'failed', runId: 'run-ai', blockedBy: null, engines: ['gemini', 'openai'], error: message,
+    failedEngines: [
+      { provider: 'gemini', code: 'MODEL_UNAVAILABLE', message, skipped: false, answers: 0, modelChosenIn },
+      ...(alsoFailed ? [{ provider: 'openai', message: 'It failed', skipped: false, modelChosenIn, ...alsoFailed }] : []),
+    ],
   } }) })
-  // The project's own choices come with its own read.
-  await within(await findRow('Website')).findByText(/United States/)
-  const ai = within(row('AI Visibility'))
+  const ai = within(await findRow('AI Visibility'))
   const change = ai.queryByRole('button', { name: 'Change AI engines' })
   const plan = ai.queryByRole('link', { name: 'Open measurement plan' })
   expect([change !== null, plan?.getAttribute('href')]).toEqual(opens === 'plan' ? [false, '/projects/$projectName/portfolio'] : [true, undefined])
@@ -895,24 +966,112 @@ test.each([
 })
 
 test('an account that cannot repair the engines reads whom to ask, and for what', async () => {
-  const CONNECTION = 'Ask an administrator to check the AI engine connection.'
+  const SETTINGS = 'Ask an administrator to check the AI engine settings.'
   const MODEL = 'Ask an administrator to choose another model.'
-  const writer = { apiKey: { id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false } }
-  const viewer = { account: { name: 'Viewer', role: 'viewer' as const } }
-  for (const { access, mode, code, asks } of [
-    { access: writer, mode: 'simple', code: 'PROVIDER_BILLING', asks: CONNECTION },
-    { access: writer, mode: 'simple', code: 'MODEL_UNAVAILABLE', asks: MODEL },
+  for (const { access, modelChosenIn, code, asks, result, ...rest } of [
+    { access: WRITER, modelChosenIn: 'project', code: 'PROVIDER_BILLING', asks: SETTINGS, result: null },
+    { access: WRITER, modelChosenIn: 'project', code: 'MODEL_UNAVAILABLE', asks: MODEL, result: null },
+    // The other engine only missed some answers, so another model is still all it takes.
+    { access: WRITER, modelChosenIn: 'project', code: 'MODEL_UNAVAILABLE', also: { code: 'TIMEOUT', answers: 3 }, asks: MODEL, result: null },
+    { access: WRITER, modelChosenIn: 'project', code: 'MODEL_UNAVAILABLE', also: { code: 'TIMEOUT', answers: 0 }, asks: SETTINGS, result: null },
     // Whoever may run checks may also edit the plan that chose the model.
-    { access: writer, mode: 'advanced', code: 'MODEL_UNAVAILABLE', asks: null },
-    { access: viewer, mode: 'advanced', code: 'MODEL_UNAVAILABLE', asks: MODEL },
+    { access: WRITER, modelChosenIn: 'plan', code: 'MODEL_UNAVAILABLE', asks: null, result: null },
+    { access: VIEWER, modelChosenIn: 'plan', code: 'MODEL_UNAVAILABLE', asks: MODEL, result: null },
+    // An engine on hold that still answers comes after it: its own repair is offered once the model is replaced.
+    { access: WRITER, modelChosenIn: 'plan', code: 'MODEL_UNAVAILABLE', also: { code: 'PROVIDER_AUTH', answers: 19, heldUntil: '2026-11-11T09:06:00.000Z' }, asks: null, result: { answers: 19, engines: 1, queryCounts: null, queryCountsByClass: null } },
+    // The same when other engines answered.
+    { access: VIEWER, modelChosenIn: 'project', code: 'MODEL_UNAVAILABLE', asks: MODEL, result: { answers: 2, engines: 1, queryCounts: null, queryCountsByClass: null } },
   ] as const) {
-    const engine = { provider: 'openrouter:vendor/model-a', code, message: 'It failed', skipped: false }
-    renderTracker({ ...access, setup: setupRead({ aiVisibility: { state: 'failed', runId: 'run-ai', blockedBy: null, engines: [engine.provider], error: 'It failed', mode, failedEngines: [engine] } }) })
+    const engine = { provider: 'openrouter:vendor/model-a', code, message: 'It failed', skipped: false, answers: 0, modelChosenIn }
+    const also = 'also' in rest ? [{ ...engine, provider: 'gemini', ...rest.also }] : []
+    const outcome = result ? { state: 'partial' as const, result } : { state: 'failed' as const, error: 'It failed' }
+    renderTracker({ ...access, setup: setupRead({ aiVisibility: { ...outcome, runId: 'run-ai', blockedBy: null, engines: [engine.provider], failedEngines: [engine, ...also] } }) })
     const ai = within(await findRow('AI Visibility'))
-    expect(ai.queryByText(/^Ask an administrator/)?.textContent ?? null, `${mode} ${code}`).toBe(asks)
+    expect(ai.queryByText(/^Ask an administrator/)?.textContent ?? null, `${modelChosenIn} ${code} ${JSON.stringify(rest)}`).toBe(asks)
+    expect(ai.queryByRole('button', { name: 'Run check again' }) !== null).toBe(access === WRITER)
     expect(ai.queryByRole('button', { name: 'Change AI engines' })).toBeNull()
     expect(ai.queryByRole('link', { name: 'Open measurement plan' }) !== null).toBe(asks === null)
     cleanup()
+  }
+})
+
+test('a partial check asks only for what its missing answers need, and only of an account that can do it', async () => {
+  const OFFER = ['Change AI engines', 'Run check again']
+  const LIMIT = 'Daily quota exceeded for gemini: 480 queries used today, limit is 500. This run needs 30 more.'
+  const HELD = '2026-11-11T09:06:00.000Z'
+  const SKIPPED = `Not called: openai failed on its account. It is called again after ${HELD}.`
+  const REFUSED = 'OpenAI refused some requests but answered others. Read the engine message for the cause.'
+  const SETTINGS = 'Ask an administrator to check the AI engine settings.'
+  const NO_CREDIT = 'Your OpenAI account is out of credit. Add credit at OpenAI'
+  type Partial = Pick<NonNullable<SetupOverrides['aiVisibility']>, 'error' | 'fillable' | 'filling'>
+  const cases: Array<Partial & {
+    name: string
+    engine?: { code: 'TIMEOUT' | 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE'; answers: number; message?: string; skipped?: boolean; heldUntil?: string; modelChosenIn?: 'plan' }
+    access?: typeof WRITER | typeof VIEWER | typeof ADMIN
+    managed?: boolean
+    says: string | null
+    /** The engine's own message is open beside the advice. */
+    open?: boolean
+    actions: string[]
+    asks?: string
+    fills?: boolean
+    /** Says until when checks leave the engine out. */
+    held?: boolean
+  }> = [
+    // One answer missing out of twenty: its key and connection work, so there is nothing to repair.
+    { name: 'one answer late', engine: { code: 'TIMEOUT', answers: 19 }, says: "OpenAI did not answer in time. Run the check again. If it keeps failing, check the engine's endpoint.", actions: ['Run check again'] },
+    { name: 'one query refused', engine: { code: 'PROVIDER_AUTH', answers: 19 }, says: REFUSED, open: true, actions: ['Run check again'] },
+    { name: 'a key that stopped working', engine: { code: 'PROVIDER_AUTH', answers: 19, message: '401 Incorrect API key provided' }, says: 'OpenAI rejected its key or denied access. Save a working key for OpenAI, then run the check again.', actions: OFFER },
+    { name: 'a viewer with one answer late', engine: { code: 'TIMEOUT', answers: 19 }, access: VIEWER, says: "OpenAI did not answer in time. If it keeps failing, check the engine's endpoint.", actions: [] },
+    { name: 'no answer at all', engine: { code: 'TIMEOUT', answers: 0 }, says: "OpenAI did not answer in time. Run the check again. If it keeps failing, check the engine's endpoint.", actions: OFFER },
+    // Another check would leave an engine on hold out. The stored text of one this check skipped says until when.
+    { name: 'an engine whose hold began with this check', engine: { code: 'PROVIDER_BILLING', answers: 0, heldUntil: HELD }, says: `${NO_CREDIT}.`, actions: ['Change AI engines'], held: true },
+    { name: 'the same, to a viewer', engine: { code: 'PROVIDER_BILLING', answers: 0, heldUntil: HELD }, access: VIEWER, says: `${NO_CREDIT}.`, actions: [], asks: SETTINGS, held: true },
+    { name: 'the same in a plan run, which can still ask it', engine: { code: 'PROVIDER_BILLING', answers: 0, heldUntil: HELD }, fillable: true, says: `${NO_CREDIT}, then fill in the missing answers.`, actions: ['Change AI engines'], fills: true },
+    { name: 'the same in a plan run, to a viewer', engine: { code: 'PROVIDER_BILLING', answers: 0, heldUntil: HELD }, fillable: true, access: VIEWER, says: `${NO_CREDIT}.`, actions: [], asks: SETTINGS, held: true },
+    { name: 'an engine on hold that still answers', engine: { code: 'PROVIDER_AUTH', answers: 19, heldUntil: HELD }, says: REFUSED, open: true, actions: ['Change AI engines'], held: true },
+    { name: 'a skipped engine', engine: { code: 'PROVIDER_BILLING', answers: 0, skipped: true, heldUntil: HELD }, says: null, actions: ['Change AI engines'] },
+    { name: 'a skipped engine whose hold was moved since', engine: { code: 'PROVIDER_BILLING', answers: 0, skipped: true, heldUntil: '2026-11-12T09:06:00.000Z' }, says: null, actions: ['Change AI engines'], held: true },
+    { name: 'a skipped engine whose hold has ended', engine: { code: 'PROVIDER_BILLING', answers: 0, skipped: true }, access: WRITER, says: null, actions: ['Run check again'], asks: SETTINGS },
+    { name: 'a skipped engine beside a refused location', engine: { code: 'PROVIDER_BILLING', answers: 0, skipped: true, heldUntil: HELD }, error: LIMIT, says: null, actions: OFFER },
+    // Work Canonry itself refused: the engine's own settings hold the limit.
+    { name: 'a refused location', error: LIMIT, says: null, actions: OFFER },
+    { name: 'a refused location beside a late answer', engine: { code: 'TIMEOUT', answers: 19 }, error: LIMIT, says: "OpenAI did not answer in time. Run the check again. If it keeps failing, check the engine's endpoint.", actions: OFFER },
+    { name: 'a refused location, to a writer', error: LIMIT, access: WRITER, says: null, actions: ['Run check again'], asks: SETTINGS },
+    { name: 'a refused location, to a viewer', error: LIMIT, access: VIEWER, says: null, actions: [], asks: SETTINGS },
+    // Work nobody has to repair anything for.
+    { name: 'a cancelled location', error: '1 of 3 locations was cancelled.', access: WRITER, says: null, actions: ['Run check again'] },
+    // A plan run can be completed in place, except for a model it can no longer ask. That takes a terminal, so a new check stays on offer.
+    { name: 'a plan run', engine: { code: 'TIMEOUT', answers: 3 }, fillable: true, says: "OpenAI did not answer in time. Fill in the missing answers. If it keeps failing, check the engine's endpoint.", actions: ['Run check again'], fills: true },
+    // What it still needs is only known once those answers are in.
+    { name: 'a plan run being completed', engine: { code: 'PROVIDER_BILLING', answers: 3, heldUntil: HELD }, filling: true, says: null, actions: [] },
+    { name: 'a plan run, to a viewer', engine: { code: 'TIMEOUT', answers: 3 }, fillable: true, access: VIEWER, says: "OpenAI did not answer in time. If it keeps failing, check the engine's endpoint.", actions: [] },
+    { name: 'a plan run without its model', engine: { code: 'MODEL_UNAVAILABLE', answers: 0, modelChosenIn: 'plan' }, fillable: true, access: WRITER, says: 'OpenAI cannot run the chosen model. Choose another model, then run the check again.', open: true, actions: ['Open measurement plan', 'Run check again'] },
+    // Where the deployment starts the checks, nobody is told to start one; an administrator still repairs the engines.
+    { name: 'a managed deployment', engine: { code: 'PROVIDER_BILLING', answers: 2 }, access: ADMIN, managed: true, fillable: true, says: 'Your OpenAI account is out of credit. Add credit at OpenAI.', actions: ['Change AI engines'] },
+    { name: 'a managed deployment, to a writer', engine: { code: 'PROVIDER_BILLING', answers: 2 }, access: WRITER, managed: true, says: 'Your OpenAI account is out of credit. Add credit at OpenAI.', actions: [], asks: SETTINGS },
+  ]
+  for (const { name, engine, access, managed, says, open, actions, asks, fills, held, ...track } of cases) {
+    if (managed) window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['answer-visibility'] } }
+    renderTracker({ ...access, setup: setupRead({ aiVisibility: {
+      engines: ['gemini', 'openai'], ...track, state: 'partial', runId: 'run-ai', baselineRunId: 'run-ai', blockedBy: null,
+      result: { answers: 20, engines: 2, queryCounts: null, queryCountsByClass: null },
+      failedEngines: engine ? [{ provider: 'openai', message: engine.skipped ? SKIPPED : 'the engine message', skipped: false, modelChosenIn: 'connection', ...engine }] : null,
+    } }) })
+    const ai = within(await findRow('AI Visibility'))
+    const message = says === null ? null : ai.getByText(says).parentElement!.querySelector('details')!
+    expect(message?.open ?? false, name).toBe(open ?? false)
+    // Its words stay one step away from the advice. What names its own next step, needs none yet, or names no engine at all, is shown as it is.
+    expect(ai.queryAllByText('Engine message'), name).toHaveLength(says === null ? 0 : 1)
+    if (engine && says === null) expect(ai.getByText(`OpenAI: ${engine.skipped ? SKIPPED : 'the engine message'}`), name).toBeTruthy()
+    expect(ai.queryByText(/^Checks leave it out until Nov 1\d, .*:06 [AP]M, or until a new key, model or endpoint is saved in its settings\.$/) !== null, name).toBe(held ?? false)
+    if (track.error) expect(ai.getByText(track.error), name).toBeTruthy()
+    expect([...ai.queryAllByRole('link', { name: 'Open measurement plan' }), ...ai.queryAllByRole('button')].map(action => action.textContent), name).toEqual(actions)
+    expect(ai.queryByText(/^Ask an administrator/)?.textContent, name).toBe(asks)
+    expect(ai.queryByText('cnry run fill run-ai') !== null, name).toBe(fills ?? false)
+    expect(ai.queryByText('The missing answers are being added now.') !== null, name).toBe(track.filling ?? false)
+    cleanup()
+    delete window.__CANONRY_CONFIG__
   }
 })
 
@@ -1012,22 +1171,33 @@ test.each([
   { complete: false, polls: true },
   // A finished setup stops polling; it reads again when the window regains focus.
   { complete: true, polls: false },
-])('an idle tracker polls for work started elsewhere only while setup is unfinished (complete: $complete)', async ({ complete, polls }) => {
+  // Until a read that failed succeeds, so the page recovers without its reader.
+  { complete: true, failed: true, polls: true },
+  // A partial check waits for a command its reader runs elsewhere, then follows it.
+  { complete: true, track: { fillable: true }, polls: true },
+  { complete: true, track: { filling: true }, within: 4_000, polls: true },
+])('an idle tracker polls for work started elsewhere only while setup is unfinished (complete: $complete, last read failed: $failed, partial check: $track)', async ({ complete, failed, track, within: wait = 16_000, polls }) => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   onTestFinished(() => { vi.useRealTimers() })
-  const { requests } = renderTracker({
-    setup: setupRead(complete
+  let down = false
+  const { requests, queryClient } = renderTracker({
+    setup: () => down ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Restarting' } }, 500) : jsonResponse(setupRead(complete
       ? {
         complete: true,
         agentReadiness: { state: 'completed', runId: 'run-scan', result: { score: 80, pagesScored: 40 } },
-        aiVisibility: { state: 'completed', runId: 'run-ai', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'], result: { answers: 5, engines: 1, queryCounts: null, queryCountsByClass: null } },
+        aiVisibility: { state: track ? 'partial' : 'completed', runId: 'run-ai', baselineRunId: 'run-ai', blockedBy: null, engines: ['gemini'], result: { answers: 5, engines: 1, queryCounts: null, queryCountsByClass: null }, ...track },
       }
-      : {}),
+      : {})),
   })
   await findRow('AI Visibility')
+  if (failed) {
+    down = true
+    await act(() => queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameSetupQueryKey({ client: heyClient, path: { name: PROJECT } }) }))
+    await screen.findByText(/could not be refreshed/)
+  }
   const setupReads = () => requests.filter(request => request.path === `/api/v1/projects/${PROJECT}/setup`).length
   const before = setupReads()
-  await vi.advanceTimersByTimeAsync(16_000)
+  await vi.advanceTimersByTimeAsync(wait)
   expect(setupReads() > before).toBe(polls)
 })
 

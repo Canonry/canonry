@@ -1,6 +1,6 @@
 import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { skippedProviderRunError, type ProviderAccountStreak, type RunAdmissionDto, type RunDetailDto } from '@canonry/canonry-contracts'
+import { querySnapshotDtoSchema, skippedProviderRunError, type ProviderAccountStreak, type RunAdmissionDto, type RunDetailDto } from '@canonry/canonry-contracts'
 
 // What the CLI prints about providers held back because they keep failing on
 // their accounts: the next sweep's admission in `canonry status`, and a run's
@@ -138,17 +138,35 @@ describe('a run that skipped a provider', () => {
       error: { providers: { openai: skippedProviderRunError('openai', OPENAI), gemini: { message: 'Request timed out.', code: 'TIMEOUT' },
         'openrouter:vendor/model-a': { message: 'OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.', code: 'MODEL_UNAVAILABLE' },
         // Stored before engines' failures had a kind.
-        claude: { message: 'Upstream error' } } },
+        claude: { message: 'Upstream error' },
+        // Its key answered another query, so it is not the key.
+        perplexity: { message: '403 Your input was flagged.', code: 'PROVIDER_AUTH' } } },
+      snapshots: [querySnapshotDtoSchema.parse({ id: 'answer', runId: RUN.id, queryId: 'query', query: 'best widgets', provider: 'perplexity', citationState: 'cited', createdAt: '2026-10-07T09:00:00.000Z' })],
     }))
     expect(lines).toContain(`  Skipped:  ${OPENAI_LINE}`)
-    expect(lines.slice(lines.indexOf('  Error (gemini): Request timed out.'))).toEqual([
+    // The answers follow after a blank line.
+    expect(lines.slice(lines.indexOf('  Error (gemini): Request timed out.'), lines.indexOf(''))).toEqual([
       '  Error (gemini): Request timed out.',
-      "    Canonry could not reach Gemini. Check the network and the engine's endpoint, then run the check again.",
+      "    Gemini did not answer in time. Run the check again. If it keeps failing, check the engine's endpoint.",
       '  Error (openrouter:vendor/model-a): OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.',
       '    OpenRouter cannot run the chosen model. Choose another model, then run the check again.',
       '  Error (claude): Upstream error',
+      '  Error (perplexity): 403 Your input was flagged.',
+      '    Perplexity refused some requests but answered others. Read the engine message for the cause.',
     ])
     expect(lines.some(line => line.includes('(openai)') || line.includes('Your OpenAI account'))).toBe(false)
+  })
+
+  it('canonry run show asks for no new check when the missing answers may still be added to a measurement plan run', async () => {
+    const error = { providers: { gemini: { message: '429 Too many requests', code: 'RATE_LIMITED' as const } } }
+    const partial = async (measurementPlanVersionId: string | null) => (await captured(() => printRunDetail({ ...RUN, status: 'partial', measurementPlanVersionId, error })))
+      .filter(line => /Error|limited|Missing/.test(line))
+    expect(await partial('plan-1')).toEqual([
+      '  Error (gemini): 429 Too many requests',
+      '    Gemini limited the requests. Wait a few minutes.',
+      `  Missing answers: \`canonry run completeness ${RUN.id}\` says whether they can still be filled in.`,
+    ])
+    expect(await partial(null)).toEqual(['  Error (gemini): 429 Too many requests', '    Gemini limited the requests. Wait a few minutes, then run the check again.'])
   })
 
   it('canonry run show lists the engines a running run has failing so far', async () => {

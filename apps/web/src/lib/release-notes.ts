@@ -55,7 +55,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
       }]),
       {
         title: 'What to do when an engine fails',
-        text: 'A run’s details now say what to do about each engine that failed, for example when it can no longer run the model you chose.',
+        text: 'Your setup page and a run’s details now say what to do about each engine that failed, for example when it can no longer run the model you chose.',
       },
     ] : [],
   },

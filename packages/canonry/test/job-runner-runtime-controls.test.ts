@@ -137,7 +137,11 @@ test('JobRunner honors capacity reserved by another run in the shared quota buck
     quotaPolicy: { maxConcurrency: 1, maxRequestsPerMinute: 60, maxRequestsPerDay: 1 },
   })
   await new JobRunner(db, registry).executeRun(runId, projectId)
-  expect(db.select().from(runs).where(eq(runs.id, runId)).get()?.status).toBe('failed')
+  expect(db.select().from(runs).where(eq(runs.id, runId)).get()).toMatchObject({
+    status: 'failed',
+    // No engine was called, so only this stored reason can say what to do next.
+    error: "Daily quota exceeded for gemini: 1 queries used today, limit is 1. This run needs 1 more. Allow more requests per day in the engine's settings, or run again after midnight UTC.",
+  })
   expect(db.select().from(querySnapshots).where(eq(querySnapshots.runId, runId)).all()).toHaveLength(0)
 })
 

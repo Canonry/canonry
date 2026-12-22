@@ -904,7 +904,7 @@ export function RootLayout() {
             ) : runDetail?.snapshots && runDetail.snapshots.length > 0 ? (
               <div className="space-y-2">
                 {runDetail.error && (runDetail.status === RunStatuses.partial || runDetail.status === RunStatuses.failed) ? (
-                  <RunErrorNotice status={runDetail.status} error={runDetail.error} />
+                  <RunErrorNotice run={runDetail} />
                 ) : null}
                 {runDetail.snapshots.map((snap) => (
                   <div key={snap.id} className="material-base p-3">
@@ -980,7 +980,7 @@ export function RootLayout() {
                 Run queued, waiting for execution slot…
               </div>
             ) : runDetail && runDetail.error ? (
-              <RunErrorNotice status={runDetail.status} error={runDetail.error} />
+              <RunErrorNotice run={runDetail} />
             ) : selectedRun.kind !== RunKinds['answer-visibility'] ? (
               <p className="text-copy-14 text-secondary">
                 {selectedRun.status === RunStatuses.completed ? 'Run completed.'

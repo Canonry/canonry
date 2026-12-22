@@ -19160,6 +19160,7 @@ export type ProjectSetupDto = {
                 timezone: string;
                 nextRunAt: string | null;
             } | null;
+            schedulePageLimit?: number | null;
         };
         aiVisibility: {
             state: 'not_started' | 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'cancelled';
@@ -19219,7 +19220,12 @@ export type ProjectSetupDto = {
                 code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN' | null;
                 message: string;
                 skipped: boolean;
+                answers?: number;
+                modelChosenIn?: 'plan' | 'project' | 'connection';
+                heldUntil?: string | null;
             }> | null;
+            fillable?: boolean;
+            filling?: boolean;
             schedule?: {
                 enabled: boolean;
                 preset: string | null;

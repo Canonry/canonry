@@ -22,7 +22,9 @@ import {
   SetupTrackStates,
   formatRunErrorOneLine,
   isScheduleEnabled,
+  mostActionableProviderErrorCode,
   parseRunError,
+  providerConnectionName,
   runStatusSchema,
   simpleMeasurementDefinitionSchema,
   siteAuditPageBudgetSchema,
@@ -33,9 +35,11 @@ import {
   type ProjectSetupDto,
   type ProjectSetupNextAction,
   type ProviderRouteFamily,
+  type RunAdmissionDto,
   type RunKind,
   type RunPreviewBlockedReason,
   type RunPreviewDto,
+  type RunProviderErrorDto,
   type RunProviderFailure,
   type RunStatus,
   type SetupTrackSchedule,
@@ -44,8 +48,9 @@ import {
 import { notProbeRun, resolveProject } from './helpers.js'
 import { providerRouteFamilies } from './provider-models.js'
 import { readQueryClasses } from './query-class-read.js'
+import { activeFillFor, evaluateRunFill } from './run-fill.js'
 import { readRunAnswerSignals, summarizeRunQueryCounts } from './run-query-counts.js'
-import { previewManualRun, resolveRunnableProviderSelection } from './run-queue.js'
+import { engineModelSources, previewManualRun, resolveRunnableProviderSelection } from './run-queue.js'
 import type { ProviderAdapterInfo } from './settings.js'
 import { siteAuditRunPhase, storedPartialCrawl } from './technical-aeo.js'
 import { simpleSweeps } from './visibility-report.js'
@@ -84,7 +89,7 @@ export async function projectSetupRoutes(app: FastifyInstance, opts: ProjectSetu
 }
 
 function readProjectSetup(db: DatabaseClient, project: ProjectRow, readiness: CheckReadiness): ProjectSetupDto {
-  const agentReadiness = agentReadinessTrack(db, project.id, latestRun(db, project.id, RunKinds['site-audit']))
+  const agentReadiness = agentReadinessTrack(db, project, latestRun(db, project.id, RunKinds['site-audit']))
   // The run preview's own readiness, Simple and Advanced, so the tracker can
   // never claim a check can start that the launch would refuse.
   const preview = previewManualRun(db, { projectId: project.id, ...readiness })
@@ -102,6 +107,7 @@ function readProjectSetup(db: DatabaseClient, project: ProjectRow, readiness: Ch
     db,
     project,
     latestCheck ? checkRunsOf(db, latestCheck) : [],
+    readiness,
     preview,
     engineReady,
     // The baseline is named as the track names a check: its newest run.
@@ -162,9 +168,9 @@ function hasResult(state: SetupTrackState): boolean {
 }
 
 /**
- * A failed check's stored errors (a JSON `RunErrorDto`, or plain text on older
- * rows) as the one line `run show` prints, each distinct line once for a sweep;
- * null when its runs stored none.
+ * Failed runs' stored errors (a JSON `RunErrorDto`, or plain text) as the one
+ * line `run show` prints, each distinct line once for a sweep; null when they
+ * stored none.
  */
 function checkErrorText(failedRuns: readonly RunRow[]): string | null {
   const lines = failedRuns.flatMap(run => {
@@ -175,26 +181,70 @@ function checkErrorText(failedRuns: readonly RunRow[]): string | null {
 }
 
 /**
- * A failed check's stored errors, engine by engine: each engine's failure kind,
- * message, and whether the check skipped it, once per engine for a sweep (from
- * its newest run that names it). Null when no error names an engine (a
- * top-level message, plain text on older rows, or none at all).
+ * Why a partial check is missing answers that no engine is to blame for: the
+ * reason stored for a whole run, and the locations someone cancelled. Null only
+ * when its engines say why, so a partial check always gives a reason.
  */
-function failedEnginesOf(failedRuns: readonly RunRow[]): AiVisibilitySetupTrack['failedEngines'] {
-  const engines = new Map<string, NonNullable<AiVisibilitySetupTrack['failedEngines']>[number]>()
-  for (const run of failedRuns) {
-    for (const [provider, detail] of Object.entries(parseRunError(run.error)?.providers ?? {})) {
-      if (!engines.has(provider)) engines.set(provider, { provider, code: detail.code ?? null, message: detail.message, skipped: detail.skipped === true })
-    }
-  }
-  if (engines.size === 0) return null
-  return [...engines.values()].sort((a, b) => a.provider.localeCompare(b.provider))
+function partialCheckReason(checkRuns: readonly RunRow[], enginesNamed: boolean): string | null {
+  const ended = checkRuns.filter(run => runStatusOf(run) !== RunStatuses.cancelled)
+  const reasons = new Set(ended.flatMap(run => parseRunError(run.error)?.message ?? []))
+  const cancelled = checkRuns.length - ended.length
+  if (cancelled > 0) reasons.add(`${cancelled} of ${checkRuns.length} locations ${cancelled === 1 ? 'was' : 'were'} cancelled.`)
+  if (reasons.size > 0) return [...reasons].join(' • ')
+  return enginesNamed ? null : 'Some answers are missing, and the check saved no reason.'
 }
 
-function agentReadinessTrack(db: DatabaseClient, projectId: string, run: RunRow | undefined): AgentReadinessSetupTrack {
-  const schedule = trackSchedule(db, projectId, RunKinds['site-audit'])
+/**
+ * A finished check's stored errors, engine by engine: what went wrong, whether
+ * the check skipped it, what it answered all the same, where its model is
+ * chosen, and until when the next check leaves it out. A sweep names each engine
+ * once, with the failure to act on first. Null when no error names an engine (a
+ * top-level message or plain text).
+ */
+function failedEnginesOf(
+  db: DatabaseClient,
+  project: ProjectRow,
+  checkRuns: readonly RunRow[],
+  routeFamilies: readonly ProviderRouteFamily[],
+  admission: RunAdmissionDto,
+): AiVisibilitySetupTrack['failedEngines'] {
+  const failures = new Map<string, RunProviderErrorDto[]>()
+  for (const run of checkRuns) {
+    for (const [provider, detail] of Object.entries(parseRunError(run.error)?.providers ?? {})) {
+      failures.set(provider, [...failures.get(provider) ?? [], detail])
+    }
+  }
+  if (failures.size === 0) return null
+  const answers = new Map(db.select({ provider: querySnapshots.provider, value: count() }).from(querySnapshots)
+    .where(inArray(querySnapshots.runId, checkRuns.map(run => run.id)))
+    .groupBy(querySnapshots.provider)
+    .all()
+    .map(row => [row.provider, row.value]))
+  const modelSources = engineModelSources(db, project, failures.keys(), routeFamilies)
+  // An account is on hold for every model it runs, so also for one that replaced the model that failed.
+  const accountOf = (provider: string) => providerConnectionName(provider, routeFamilies)
+  const holds = new Map(Object.entries(admission.providers).map(([provider, hold]) => [accountOf(provider), hold.retryAfter]))
+  return [...failures].map(([provider, details]) => {
+    const first = mostActionableProviderErrorCode(details.flatMap(detail => detail.code ?? []))
+    const detail = details.find(entry => entry.code === first) ?? details[0]!
+    return {
+      provider,
+      code: detail.code ?? null,
+      message: detail.message,
+      skipped: detail.skipped === true,
+      answers: answers.get(provider) ?? 0,
+      modelChosenIn: modelSources.get(provider),
+      heldUntil: holds.get(accountOf(provider)) ?? null,
+    }
+  }).sort((a, b) => a.provider.localeCompare(b.provider))
+}
+
+function agentReadinessTrack(db: DatabaseClient, project: ProjectRow, run: RunRow | undefined): AgentReadinessSetupTrack {
+  const projectId = project.id
+  // A scheduled scan reads as many pages as the project allows then.
+  const repeat = { schedule: trackSchedule(db, projectId, RunKinds['site-audit']), schedulePageLimit: project.siteAuditMaxPages }
   if (!run) {
-    return { state: SetupTrackStates.not_started, runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null, schedule }
+    return { state: SetupTrackStates.not_started, runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null, ...repeat }
   }
   const state = runStatusOf(run)
   const active = isActive(state)
@@ -226,7 +276,7 @@ function agentReadinessTrack(db: DatabaseClient, projectId: string, run: RunRow 
     // A scan stores its reason as plain text (its crawl attempt keeps the same one).
     error: hasDiagnostic || state === RunStatuses.completed ? run.error ?? attempt?.error ?? null : null,
     ...storedPartialCrawl(db, projectId, run),
-    schedule,
+    ...repeat,
   }
 }
 
@@ -261,6 +311,7 @@ function aiVisibilityTrack(
   db: DatabaseClient,
   project: ProjectRow,
   checkRuns: readonly RunRow[],
+  readiness: CheckReadiness,
   preview: RunPreviewDto,
   engineReady: boolean,
   baselineRunId: string | null,
@@ -273,7 +324,12 @@ function aiVisibilityTrack(
     .filter((_, index) => isActive(statuses[index]!))
     .map(run => activeCheckEngines(db, run))
     .filter((roster): roster is string[] => roster !== null)
-  const failedRuns = checkRuns.filter((_, index) => statuses[index] === RunStatuses.failed)
+  const failed = state === SetupTrackStates.failed
+  const partial = state === SetupTrackStates.partial
+  // Answers from the other engines (or locations) do not hide the ones that failed.
+  const failedEngines = failed || partial ? failedEnginesOf(db, project, checkRuns, readiness.routeFamilies, preview.admission) : null
+  // Only a plan run can be filled, and it is one run.
+  const filling = partial && activeFillFor(db, project.id)?.runId === checkRuns[0]!.id
   return {
     state,
     runId: checkRuns[0]?.id ?? null,
@@ -291,8 +347,11 @@ function aiVisibilityTrack(
     result: hasResult(state)
       ? checkResult(db, project, checkRuns.filter((_, index) => hasResult(statuses[index]!)))
       : null,
-    error: state === SetupTrackStates.failed ? checkErrorText(failedRuns) : null,
-    failedEngines: state === SetupTrackStates.failed ? failedEnginesOf(failedRuns) : null,
+    error: failed ? checkErrorText(checkRuns.filter((_, index) => statuses[index] === RunStatuses.failed))
+      : partial ? partialCheckReason(checkRuns, failedEngines !== null) : null,
+    failedEngines,
+    fillable: partial && !filling && evaluateRunFill(db, checkRuns[0]!, readiness).kind === 'fillable',
+    filling,
     schedule: trackSchedule(db, project.id, RunKinds['answer-visibility']),
   }
 }

@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight } from 'lucide-react'
 import {
   AiVisibilitySetupBlockers,
+  EngineModelSources,
   ONBOARDING_FLOW_VERSION,
   ProviderErrorCodes,
   RunKinds,
@@ -12,11 +13,16 @@ import {
   SetupTrackStates,
   bucketOnboardingCount,
   checkWorthRepeating,
+  classifyProviderErrorMessage,
   describeError,
+  engineHoldNote,
+  engineStillAnswers,
   formatLocaleLabel,
   formatSiteAuditPageBudget,
   formatZonedTimestamp,
-  isOpenRouterRoute,
+  isCanonryDailyLimit,
+  missingAnswersRetry,
+  newCheckHelps,
   normalizeProjectDomain,
   providerConnectionName,
   providerFailureRemedy,
@@ -28,6 +34,7 @@ import {
   type AgentReadinessSetupTrack,
   type AiVisibilitySetupBlocker,
   type AiVisibilitySetupTrack,
+  type EngineModelSource,
   type OnboardingNextAction,
   type ProjectSetupDto,
   type RunKind,
@@ -176,29 +183,31 @@ export function repeatState(
 }
 
 /**
- * Where the model an engine ran was chosen, so where another choice takes
- * effect: the published measurement plan, the project's own engines (which hold
- * every OpenRouter model), or the engine's connection.
+ * What must change before a check's missing answers can come: whether another
+ * model is all of it, and where. The connections hold the keys, endpoints and
+ * daily limits; missing models are replaced where they were chosen, when one
+ * place holds them all. An engine on hold that still answers comes last: only
+ * once nothing else needs a repair. Null when nothing must change: each engine
+ * that failed also answered and is not on hold, or no engine is to blame. Null
+ * too while a fill adds them, since it settles what is still needed.
  */
-export function modelChosenBy(
-  advanced: boolean,
-  routed: boolean,
-  projectModel: boolean,
-): 'plan' | 'project' | 'connection' {
-  if (!routed && !projectModel) return 'connection'
-  return advanced ? 'plan' : 'project'
+function neededRepair(track: AiVisibilitySetupTrack): { model: boolean; place: EngineModelSource } | null {
+  if (track.filling) return null
+  const failed = track.failedEngines ?? []
+  const broken = failed.filter(engine => !engineStillAnswers(engine))
+  const engines = broken.length > 0 ? broken : failed.filter(engine => engine.heldUntil)
+  // Canonry's own daily limit, or an old check's one line about an engine it does not name.
+  const unnamed = track.error !== null && (isCanonryDailyLimit(track.error)
+    || (track.failedEngines === null && classifyProviderErrorMessage(track.error) !== ProviderErrorCodes.UNKNOWN))
+  if (engines.length === 0 && !unnamed) return null
+  const model = !unnamed && engines.every(engine => engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE)
+  const [place, ...others] = new Set(engines.map(engine => engine.modelChosenIn))
+  return { model, place: model && place && others.length === 0 ? place : EngineModelSources.connection }
 }
 
-/**
- * Where a failed check is repaired: where its missing models were chosen, when
- * nothing else failed and one place holds them all, else at the connections.
- */
-function repairPlace(track: AiVisibilitySetupTrack, providerModels: Record<string, string> | undefined): ReturnType<typeof modelChosenBy> {
-  const [place = 'connection', ...others] = new Set((track.failedEngines ?? []).map(({ provider, code }) =>
-    code === ProviderErrorCodes.MODEL_UNAVAILABLE
-      ? modelChosenBy(track.mode === 'advanced', isOpenRouterRoute(provider), Boolean(providerModels?.[provider]))
-      : 'connection'))
-  return others.length === 0 ? place : 'connection'
+/** The repair this account can make: a measurement plan is any writer's to edit, engines and their models an administrator's. */
+export function repairOffer(canWrite: boolean, isAdmin: boolean, place: EngineModelSource | null): EngineModelSource | null {
+  return canWrite && (isAdmin || place === EngineModelSources.plan) ? place : null
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -230,11 +239,12 @@ export function ProjectSetupTracker({
     retry: false,
     // Fast while a job runs; slowly while setup is unfinished, so work started
     // from the CLI or an agent shows up without a reload. A finished setup reads
-    // again when the window regains focus.
+    // again when the window regains focus, until a read that failed succeeds, and
+    // while it names a command that completes a check from a terminal.
     refetchInterval: ({ state }) => {
-      const data = state.data
-      if (data && (isActive(data.tracks.agentReadiness.state) || isActive(data.tracks.aiVisibility.state))) return 3_000
-      return data?.complete ? false : 15_000
+      const { complete, tracks } = state.data ?? {}
+      if (tracks && (isActive(tracks.agentReadiness.state) || isActive(tracks.aiVisibility.state) || tracks.aiVisibility.filling)) return 3_000
+      return complete && !state.error && !tracks?.aiVisibility.fillable ? false : 15_000
     },
     refetchOnWindowFocus: 'always',
   })
@@ -273,14 +283,19 @@ export function ProjectSetupTracker({
   const refreshSetup = () => queryClient.invalidateQueries({
     queryKey: getApiV1ProjectsByNameSetupQueryKey({ client: heyClient, path: { name: projectName } }),
   })
-  /** A schedule saved here also shows in Settings, which reads the project's schedules on its own. */
-  const refreshSchedules = () => Promise.all([
-    refreshSetup(),
-    queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: projectName } }) }),
-  ])
+  /** Setup read again after a schedule was saved here, and what it says repeats the track. Settings reads the project's schedules on its own. */
+  const refreshSchedule = async (kind: 'answer-visibility' | 'site-audit') => {
+    const [read] = await Promise.all([
+      setupQuery.refetch(),
+      queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: projectName } }) }),
+    ])
+    if (!read.isSuccess) return undefined
+    const { agentReadiness, aiVisibility } = read.data.tracks
+    return (kind === SchedulableRunKinds['site-audit'] ? agentReadiness : aiVisibility).schedule
+  }
   const reportRunStarted = useRunOutcomeTelemetry(projectName, setupQuery.data)
   useRunsListRefreshOnFinish(setupQuery.data)
-  const loaded = setupQuery.isSuccess
+  const loaded = setupQuery.data !== undefined
   useEffect(() => {
     if (loaded) headingRef.current?.focus({ preventScroll: true })
   }, [loaded])
@@ -299,8 +314,9 @@ export function ProjectSetupTracker({
   }
 
   if (setupQuery.isPending) return <SetupTrackerSkeleton />
-  if (setupQuery.isError) {
-    const notFound = extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
+  const notFound = setupQuery.isError && extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
+  // A read that fails later keeps the page, and any open step in it.
+  if (notFound || !setupQuery.data) {
     return (
       <div className="page-container max-w-3xl">
         <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
@@ -317,6 +333,10 @@ export function ProjectSetupTracker({
   }
 
   const setup = setupQuery.data
+  const retryRead = async () => {
+    // The button goes with the notice, so focus returns to the heading.
+    if ((await setupQuery.refetch()).isSuccess) headingRef.current?.focus({ preventScroll: true })
+  }
   const project = projectQuery.data
   const brand = setup.project.displayName || setup.project.name
   const domain = normalizeProjectDomain(setup.project.canonicalDomain)
@@ -363,7 +383,7 @@ export function ProjectSetupTracker({
         state={state}
         schedule={schedule ?? null}
         canWrite={canSaveSchedule}
-        onChanged={refreshSchedules}
+        onChanged={() => refreshSchedule(row.kind)}
         onScheduled={() => reportFinishAction('set_schedule')}
       />
     )
@@ -396,6 +416,13 @@ export function ProjectSetupTracker({
           </Link>
         </Button>
       </header>
+
+      {setupQuery.isError ? (
+        <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-caution px-3 py-2">
+          <p className="min-w-0 flex-1 basis-64 text-copy-14 text-primary">Setup status could not be refreshed, so this page may be out of date.</p>
+          <Button type="button" variant="secondary" size="sm" onClick={() => { void retryRead() }}>Retry</Button>
+        </div>
+      ) : null}
 
       <SetupTrackerList label="Setup progress">
         <SetupTrackerRow
@@ -430,9 +457,9 @@ export function ProjectSetupTracker({
             kind: SchedulableRunKinds['site-audit'],
             schedule: scan.schedule,
             managed: scanManaged && !isAdmin,
-            // The project's read says how much a weekly scan covers, so without it there is nothing to agree to.
-            worthRepeating: project !== undefined && scanWorthRepeating(scan),
-            size: weeklyScanSize(project?.siteAuditMaxPages ?? null),
+            // Without how much a weekly scan reads there is nothing to agree to.
+            worthRepeating: scan.schedulePageLimit !== undefined && scanWorthRepeating(scan),
+            size: weeklyScanSize(scan.schedulePageLimit ?? null),
           })}
         />
         <AiVisibilityRow
@@ -459,7 +486,7 @@ export function ProjectSetupTracker({
             worthRepeating: checkWorthRepeating(ai),
             size: weeklyCheckSize(ai),
           })}
-          providerModels={project?.providerModels}
+          managed={visibilityManaged}
           primary={primaryRow === 'ai-visibility'}
           canWrite={canWrite}
           isAdmin={isAdmin}
@@ -673,8 +700,8 @@ function WeeklyRepeat({ projectName, kind, state, schedule, canWrite, size, onCh
   schedule: SetupTrackSchedule | null
   canWrite: boolean
   size: string
-  /** Reads setup again, so the row shows the schedule the server holds. */
-  onChanged: () => Promise<unknown>
+  /** Reads setup again, so the row shows the schedule the server holds: null when there is none, undefined when it could not be read. */
+  onChanged: () => Promise<SetupTrackSchedule | null | undefined>
   onScheduled: () => void
 }) {
   const save = useMutation({ ...putApiV1ProjectsByNameScheduleMutation({ client: heyClient }), meta: { skipGlobalErrorToast: true } })
@@ -696,6 +723,7 @@ function WeeklyRepeat({ projectName, kind, state, schedule, canWrite, size, onCh
     setSaving(true)
     setError(null)
     const timezone = timeZoneOrUtc(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    let conflict = false
     try {
       await save.mutateAsync({
         path: { name: projectName },
@@ -713,14 +741,19 @@ function WeeklyRepeat({ projectName, kind, state, schedule, canWrite, size, onCh
       })
       onScheduled()
     } catch (caught) {
-      if (extractApiErrorInfo(caught).code !== 'SCHEDULE_VERSION_CONFLICT') {
+      conflict = extractApiErrorInfo(caught).code === 'SCHEDULE_VERSION_CONFLICT'
+      if (!conflict) {
         setError(`The weekly ${noun} could not be turned on. ${extractErrorMessage(caught)}`)
         setSaving(false)
         return
       }
     }
     moveFocus.current = true
-    await onChanged()
+    if (await onChanged() === null) {
+      // Nothing took the button's place, so focus stays on it.
+      moveFocus.current = false
+      if (conflict) setError('Another schedule was saved first and has since been removed. Try again.')
+    }
     setSaving(false)
   }
 
@@ -1143,7 +1176,7 @@ function AiVisibilityRow({
   onCancelled,
   onOpenResult,
   repeat,
-  providerModels,
+  managed,
   starting,
   primary,
   canWrite,
@@ -1161,8 +1194,8 @@ function AiVisibilityRow({
   onOpenResult: () => void
   /** What the row says about repeating the check, null for nothing. */
   repeat: ReactNode
-  /** Models the project chose itself, by engine; undefined until its read loads. */
-  providerModels: Record<string, string> | undefined
+  /** The deployment starts the checks, so nobody is offered or told to run one. */
+  managed: boolean
   /** A check queued here that the setup read does not list yet. */
   starting: boolean
   primary: boolean
@@ -1171,8 +1204,7 @@ function AiVisibilityRow({
 }) {
   const state = starting ? SetupTrackStates.queued : track.state
   const variant = primary ? 'default' : 'secondary'
-  const failedEngines = track.failedEngines ?? []
-  const repairAt = repairPlace(track, providerModels)
+  const repair = neededRepair(track)
   if (panelStep !== null) {
     return (
       <SetupTrackerRow id="setup-ai-visibility" title="AI Visibility" mark={setupRowMark(state)} trailing={<SetupTrackBadge state={state} />} childrenManageFocus>
@@ -1180,7 +1212,7 @@ function AiVisibilityRow({
           projectName={projectName}
           initialStep={panelStep}
           // The project's own engines are listed beside the check.
-          replaceModels={repairAt === 'project'}
+          replaceModels={repair?.place === EngineModelSources.project}
           hasBaseline={track.baselineRunId !== null}
           onClose={onClosePanel}
           onLaunched={onLaunched}
@@ -1188,6 +1220,62 @@ function AiVisibilityRow({
       </SetupTrackerRow>
     )
   }
+
+  const failed = state === SetupTrackStates.failed
+  const failedEngines = track.failedEngines ?? []
+  // A failed check's one line repeats what its engines say; a partial one's names only what no engine is to blame for.
+  const reason = failed && failedEngines.length > 0 ? null : track.error
+  const retry = canWrite && !managed ? missingAnswersRetry(track) : 'none'
+  const offer = repairOffer(canWrite, isAdmin, repair?.place ?? null)
+  // Engine by engine: what to do first, the engine's own words one step away.
+  const failure = failedEngines.length > 0 || reason ? (
+    <div className="space-y-2">
+      {failedEngines.map((engine) => {
+        const name = providerDisplayName(engine.provider)
+        // The account belongs to the connection: a routed model's credit is OpenRouter's. Answers being added now may settle what to do.
+        const remedy = track.filling ? null : providerFailureRemedy(engine, providerDisplayName(providerConnectionName(engine.provider)), retry)
+        const hold = track.filling ? null : engineHoldNote(engine, retry, formatSweepInstant)
+        // Only the engine's message says what went wrong, which model and why, or which requests it refused.
+        const showMessageOpen = engine.code === ProviderErrorCodes.UNKNOWN || engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE
+          || (engine.code === ProviderErrorCodes.PROVIDER_AUTH && engineStillAnswers(engine))
+        return (
+          <div key={engine.provider} className="rounded-md border border-caution px-3 py-2">
+            {remedy
+              ? <p className="text-copy-14 text-primary">{remedy}</p>
+              : <p className="break-words text-copy-14 text-primary">{name}: {engine.message}</p>}
+            {hold ? <p className="mt-1 text-copy-14 text-secondary">{hold}</p> : null}
+            {remedy ? (
+              <details open={showMessageOpen || undefined} className="mt-1">
+                <summary className="cursor-pointer text-label-13 text-secondary">Engine message</summary>
+                <p className="mt-1 break-words text-copy-13 text-secondary">{name}: {engine.message}</p>
+              </details>
+            ) : null}
+          </div>
+        )
+      })}
+      {reason ? <p className="break-words rounded-md border border-caution px-3 py-2 text-copy-14 text-primary">{reason}</p> : null}
+      {retry === 'fill' && track.runId ? (
+        <p className="text-copy-14 text-secondary">
+          Fill in the missing answers from a terminal: <code className="break-all text-copy-13-mono text-heading">{`cnry run fill ${track.runId}`}</code>
+        </p>
+      ) : null}
+      {track.filling ? <p className="text-copy-14 text-secondary">The missing answers are being added now.</p> : null}
+      {repair && offer === null ? (
+        <p className="text-copy-14 text-secondary">Ask an administrator to {repair.model ? 'choose another model' : 'check the AI engine settings'}.</p>
+      ) : null}
+    </div>
+  ) : null
+  const again = canWrite && !managed && newCheckHelps(track)
+  const repairActions = offer || again ? (
+    <>
+      {offer === EngineModelSources.plan
+        ? <Button asChild variant="outline"><Link to="/projects/$projectName/portfolio" params={{ projectName }}>Open measurement plan</Link></Button>
+        : offer
+          ? <Button type="button" variant="outline" onClick={() => onOpenPanel(offer === EngineModelSources.project ? 'first-check' : 'engine')}>Change AI engines</Button>
+          : null}
+      {again ? <Button type="button" variant={variant} onClick={() => onOpenPanel(panelStepFor(track.blockedBy) ?? 'first-check')}>Run check again</Button> : null}
+    </>
+  ) : null
 
   let summary: ReactNode = null
   let body: ReactNode = null
@@ -1268,79 +1356,40 @@ function AiVisibilityRow({
       summary = result
         ? `${state === SetupTrackStates.partial ? 'Partial results' : isBaseline ? 'Baseline' : 'Latest check'} · ${plural(result.answers, 'answer', 'answers')} from ${plural(result.engines, 'engine', 'engines')}${track.finishedAt ? ` · ${formatSweepInstant(track.finishedAt)}` : ''}`
         : 'The check finished.'
-      body = result ? (
+      body = result || failure ? (
         <>
-          <FirstResultTable
-            byClass={result.queryCountsByClass}
-            pooled={result.queryCounts}
-            caption={isBaseline ? undefined : 'Latest AI Visibility check by query class'}
-          />
-          {isBaseline ? <p className="mt-3 text-copy-13 text-secondary">Later checks are compared with this baseline.</p> : null}
-          {track.runId ? <ExampleAnswer runId={track.runId} projectName={projectName} /> : null}
+          {result ? (
+            <>
+              <FirstResultTable
+                byClass={result.queryCountsByClass}
+                pooled={result.queryCounts}
+                caption={isBaseline ? undefined : 'Latest AI Visibility check by query class'}
+              />
+              {isBaseline ? <p className="mt-3 text-copy-13 text-secondary">Later checks are compared with this baseline.</p> : null}
+              {track.runId ? <ExampleAnswer runId={track.runId} projectName={projectName} /> : null}
+            </>
+          ) : null}
+          {failure ? <div className="mt-4">{failure}</div> : null}
           {repeat}
         </>
       ) : repeat
       action = (
-        <Button asChild variant="ghost">
-          <Link to="/projects/$projectName" params={{ projectName }} onClick={onOpenResult}>
-            Open AI Visibility
-            <ArrowRight className="size-4" aria-hidden="true" />
-          </Link>
-        </Button>
+        <>
+          {repairActions}
+          <Button asChild variant="ghost">
+            <Link to="/projects/$projectName" params={{ projectName }} onClick={onOpenResult}>
+              Open AI Visibility
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </Button>
+        </>
       )
       break
     }
     case SetupTrackStates.failed: {
       summary = track.baselineRunId === null ? 'The check did not finish. No baseline was saved.' : 'The check did not finish. Earlier results are unchanged.'
-      const canRepair = repairAt === 'plan' ? canWrite : isAdmin
-      const onlyModelsMissing = failedEngines.length > 0 && failedEngines.every(engine => engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE)
-      const adminNote = canRepair ? null : (
-        <p className="text-copy-14 text-secondary">Ask an administrator to {onlyModelsMissing ? 'choose another model' : 'check the AI engine connection'}.</p>
-      )
-      // Engine by engine: what to do first, the engine's own words one step away.
-      const failure = failedEngines.length > 0 ? (
-        <div className="space-y-2">
-          {failedEngines.map((engine) => {
-            const name = providerDisplayName(engine.provider)
-            // The account belongs to the connection: a routed model's credit is OpenRouter's.
-            const remedy = providerFailureRemedy(engine, providerDisplayName(providerConnectionName(engine.provider)))
-            // Only the engine's message says what went wrong, or which model and why.
-            const showMessageOpen = engine.code === ProviderErrorCodes.UNKNOWN || engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE
-            return (
-              <div key={engine.provider} className="rounded-md border border-caution px-3 py-2">
-                {remedy ? (
-                  <>
-                    <p className="text-copy-14 text-primary">{remedy}</p>
-                    <details open={showMessageOpen || undefined} className="mt-1">
-                      <summary className="cursor-pointer text-label-13 text-secondary">Engine message</summary>
-                      <p className="mt-1 break-words text-copy-13 text-secondary">{name}: {engine.message}</p>
-                    </details>
-                  </>
-                ) : <p className="break-words text-copy-14 text-primary">{name}: {engine.message}</p>}
-              </div>
-            )
-          })}
-          {adminNote}
-        </div>
-      ) : track.error ? (
-        <div className="rounded-md border border-caution px-3 py-2">
-          <p className="break-words text-copy-14 text-primary">{track.error}</p>
-          {adminNote ? <div className="mt-1">{adminNote}</div> : null}
-        </div>
-      ) : null
       body = failure && repeat ? <>{failure}{repeat}</> : failure ?? repeat
-      if (canWrite) {
-        action = (
-          <>
-            {repairAt === 'plan'
-              ? <Button asChild variant="outline"><Link to="/projects/$projectName/portfolio" params={{ projectName }}>Open measurement plan</Link></Button>
-              : isAdmin
-                ? <Button type="button" variant="outline" onClick={() => onOpenPanel(repairAt === 'project' ? 'first-check' : 'engine')}>Change AI engines</Button>
-                : null}
-            <Button type="button" variant={variant} onClick={() => onOpenPanel(panelStepFor(track.blockedBy) ?? 'first-check')}>Run check again</Button>
-          </>
-        )
-      }
+      action = repairActions
       break
     }
     default: {

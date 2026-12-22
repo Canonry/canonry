@@ -5,6 +5,8 @@ import {
   ProjectSetupNextActions,
   SetupTrackStates,
   checkWorthRepeating,
+  missingAnswersRetry,
+  newCheckHelps,
   scanWorthRepeating,
   setupTrackStateSchema,
 } from '../src/project-setup.js'
@@ -53,5 +55,37 @@ describe('project setup vocabulary', () => {
     expect(checkWorthRepeating({ result: null, blockedBy: null })).toBe(false)
     // A blocked check would fail every week.
     for (const blockedBy of Object.values(AiVisibilitySetupBlockers)) expect(checkWorthRepeating({ result, blockedBy }), blockedBy).toBe(false)
+  })
+
+  it('fills a check that can still be filled, unless a model is missing: a fill would ask for the same one', () => {
+    const failed = (code: 'TIMEOUT' | 'MODEL_UNAVAILABLE') => ({ provider: 'openai', code, message: 'the engine message', skipped: false })
+    expect(missingAnswersRetry({ fillable: true, failedEngines: [failed('TIMEOUT')] })).toBe('fill')
+    expect(missingAnswersRetry({ fillable: true, failedEngines: [failed('TIMEOUT'), failed('MODEL_UNAVAILABLE')] })).toBe('check')
+    expect(missingAnswersRetry({ fillable: false, failedEngines: [failed('TIMEOUT')] })).toBe('check')
+    // Already on their way.
+    expect(missingAnswersRetry({ fillable: false, filling: true, failedEngines: [failed('TIMEOUT')] })).toBe('none')
+    // An older server does not say.
+    expect(missingAnswersRetry({ failedEngines: null })).toBe('check')
+  })
+
+  it('finds a new check worth running only where it could bring what the last one is missing', () => {
+    const engine = (provider: string, heldUntil: string | null = null, skipped = false) => ({ provider, code: null, message: 'the engine message', skipped, heldUntil })
+    const partial = { state: 'partial', error: null, failedEngines: null } as const
+    const held = '2026-12-23T14:05:00.000Z'
+    const helps = (track: Partial<Parameters<typeof newCheckHelps>[0]>) => newCheckHelps({ ...partial, ...track })
+    expect(helps({ failedEngines: [engine('openai')] })).toBe(true)
+    expect(helps({ error: 'Server restarted while run was in progress' })).toBe(true)
+    // The next check would leave out an engine on hold, whether this check skipped it or it failed once more.
+    expect(helps({ failedEngines: [engine('openai', held, true), engine('claude', held)] })).toBe(false)
+    // Once the hold ends, or another engine takes its place, nothing is left out.
+    expect(helps({ failedEngines: [engine('openai', null, true)] })).toBe(true)
+    expect(helps({ failedEngines: [engine('openai', held), engine('claude')] })).toBe(true)
+    expect(helps({ failedEngines: [engine('openai', held)], error: '1 of 2 locations was cancelled.' })).toBe(true)
+    // Their answers are on the way, and a new check would stop them.
+    expect(helps({ failedEngines: [engine('openai')], filling: true })).toBe(false)
+    // A failed check brought nothing at all, a completed one misses nothing, and an older server names no reason.
+    expect(helps({ state: 'failed', failedEngines: [engine('openai', held)] })).toBe(true)
+    expect(helps({ state: 'completed', failedEngines: [engine('openai')] })).toBe(false)
+    expect(helps({})).toBe(false)
   })
 })

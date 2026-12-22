@@ -5,9 +5,15 @@ import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import {
   buildProviderRunError,
   buildSimpleMeasurementDefinition,
+  canonicalMeasurementPlanJson,
   canonicalMeasurementPlanV2Json,
+  compileMeasurementPlan,
+  dailyLimitMessage,
+  profileRouteFamily,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
+  PROVIDER_ACCOUNT_RETRY_HOURS,
   projectSetupDtoSchema,
+  RunFillStatuses,
   RunKinds,
   RunStatuses,
   RunTriggers,
@@ -31,6 +37,7 @@ import {
   projects,
   queries,
   querySnapshots,
+  runFills,
   runs,
   schedules,
   siteAuditSnapshots,
@@ -40,7 +47,7 @@ import {
 } from '@canonry/canonry-db'
 import { apiRoutes, captureSimpleMeasurementDefinition } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
-import { HARBOR_CONTEXT, measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
+import { HARBOR_CONTEXT, measurementPlanV2Fixture, publishPlanV2 } from './measurement-plan-v2-fixture.js'
 
 const AT = '2026-09-01T12:00:00.000Z'
 /** `AT` plus whole minutes, so seeded runs order by creation. */
@@ -53,10 +60,10 @@ const FIRST_SCAN_REQUEST: SiteAuditEffectiveRequest = {
   checkDeadLinks: false, includeGeo: false, includeAgentSkills: true,
 }
 const TRACKED = { total: 3, nonBrand: 2, branded: 1, unclassified: 0 }
-const NOT_STARTED_SCAN = { state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null, schedule: null }
+const NOT_STARTED_SCAN = { state: 'not_started', runId: null, startedAt: null, finishedAt: null, progress: null, result: null, error: null, schedule: null, schedulePageLimit: null }
 const READY_CHECK = {
   state: 'not_started', runId: null, runIds: [], startedAt: null, finishedAt: null, baselineRunId: null, mode: 'simple', blockedBy: null,
-  engines: ['gemini', 'openai'], queries: TRACKED, progress: null, providerFailures: null, result: null, error: null, failedEngines: null, schedule: null,
+  engines: ['gemini', 'openai'], queries: TRACKED, progress: null, providerFailures: null, result: null, error: null, failedEngines: null, fillable: false, filling: false, schedule: null,
 }
 
 const FINISHED = new Set<RunStatus>([RunStatuses.completed, RunStatuses.partial, RunStatuses.failed, RunStatuses.cancelled])
@@ -70,6 +77,11 @@ async function harness(options: { skipAuth?: boolean } = {}) {
     skipAuth: options.skipAuth ?? true,
     getRunnableProviderNames: () => available,
     getEffectiveProviderModels: () => ({ openai: 'gpt-5', gemini: 'gemini-2.5-flash' }),
+    // Like OpenRouter's models, this service's profiles share one account, which only its adapter says.
+    providerAdapters: [{
+      name: 'search-service', displayName: 'Search service', mode: 'api', modelConfigurable: false, defaultModel: '', knownModels: [],
+      modelValidationPattern: /^$/, modelValidationHint: '', routes: profileRouteFamily('search-service', ['cited', 'results']),
+    }],
   })
   await app.ready()
   db.insert(projects).values({
@@ -147,7 +159,7 @@ describe('GET /projects/:name/setup', () => {
     expect((await setup()).tracks.agentReadiness).toEqual({
       state: 'queued', runId: 'scan', startedAt: null, finishedAt: null,
       progress: { phase: 'queued', pagesFound: null, pagesChecked: 0, pageLimit: 100, linksFound: null, pagesFailed: null },
-      result: null, error: null, schedule: null,
+      result: null, error: null, schedule: null, schedulePageLimit: null,
     })
 
     db.update(runs).set({ status: RunStatuses.running, startedAt: at(1) }).where(eq(runs.id, 'scan')).run()
@@ -162,7 +174,7 @@ describe('GET /projects/:name/setup', () => {
     expect((await setup()).tracks.agentReadiness).toEqual({
       state: 'running', runId: 'scan', startedAt: at(1), finishedAt: null,
       progress: { phase: 'checking', pagesFound: 75, pagesChecked: 10, pageLimit: 100, linksFound: 414, pagesFailed: 1 },
-      result: null, error: null, schedule: null,
+      result: null, error: null, schedule: null, schedulePageLimit: null,
     })
   })
 
@@ -171,13 +183,13 @@ describe('GET /projects/:name/setup', () => {
     scan('complete-scan', RunStatuses.completed, 0)
     scorecard('complete-scan', 72, 58)
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'completed', runId: 'complete-scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 72, pagesScored: 58 }, error: null, schedule: null,
+      state: 'completed', runId: 'complete-scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 72, pagesScored: 58 }, error: null, schedule: null, schedulePageLimit: null,
     })
 
     // A partial crawl that stopped before scoring a page stores no scorecard: no score, never 0.
     scan('partial-scan', RunStatuses.partial, 10)
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'partial', runId: 'partial-scan', startedAt: at(10), finishedAt: at(11), progress: null, result: { score: null, pagesScored: 0 }, error: null, schedule: null,
+      state: 'partial', runId: 'partial-scan', startedAt: at(10), finishedAt: at(11), progress: null, result: { score: null, pagesScored: 0 }, error: null, schedule: null, schedulePageLimit: null,
     })
 
     db.insert(siteCrawlSnapshots).values({
@@ -200,12 +212,12 @@ describe('GET /projects/:name/setup', () => {
 
     scan('failed-scan', RunStatuses.failed, 20, { error: 'Sitemap fetch failed: HTTP 503' })
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'failed', runId: 'failed-scan', startedAt: at(20), finishedAt: at(21), progress: null, result: null, error: 'Sitemap fetch failed: HTTP 503', schedule: null,
+      state: 'failed', runId: 'failed-scan', startedAt: at(20), finishedAt: at(21), progress: null, result: null, error: 'Sitemap fetch failed: HTTP 503', schedule: null, schedulePageLimit: null,
     })
 
     scan('cancelled-scan', RunStatuses.cancelled, 30, { error: serializeRunError({ message: 'Cancelled by user' }) })
     expect((await setup()).tracks.agentReadiness).toEqual({
-      state: 'cancelled', runId: 'cancelled-scan', startedAt: at(30), finishedAt: at(31), progress: null, result: null, error: null, schedule: null,
+      state: 'cancelled', runId: 'cancelled-scan', startedAt: at(30), finishedAt: at(31), progress: null, result: null, error: null, schedule: null, schedulePageLimit: null,
     })
   })
 
@@ -271,6 +283,47 @@ describe('GET /projects/:name/setup', () => {
     expect(body.nextAction).toBe('repair_ai_visibility')
   })
 
+  it('says until when the next check leaves out an engine whose account keeps failing, under any of its routes, and not once the project drops it or the hold ends', async () => {
+    const { db, setup, check, setAvailable } = shared
+    const [first, second] = ['search-service:cited', 'search-service:results']
+    const use = (providers: string[]) => { db.update(projects).set({ providers }).where(eq(projects.id, 'northstar')).run() }
+    setAvailable(['search-service', 'openai', 'gemini'])
+    use([first, 'gemini'])
+    const now = Date.now()
+    const failure = serializeRunError(buildProviderRunError([[first, 'Request failed (HTTP 402): Insufficient credits']]))
+    // Each check fails on the same account while Gemini answers. Only the last one makes it a streak.
+    for (let index = 0; index < PROVIDER_ACCOUNT_FAILURE_STREAK; index++) {
+      const finishedAt = new Date(now - (30 - index) * 60_000).toISOString()
+      check(`check-${index}`, RunStatuses.partial, 0, { error: failure, createdAt: finishedAt, startedAt: finishedAt, finishedAt })
+    }
+    const held = async () => {
+      const track = (await setup()).tracks.aiVisibility
+      return { engines: track.engines, held: track.failedEngines?.map(engine => [engine.provider, engine.skipped, engine.heldUntil]) }
+    }
+    const until = new Date(now - (31 - PROVIDER_ACCOUNT_FAILURE_STREAK) * 60_000 + PROVIDER_ACCOUNT_RETRY_HOURS * 3_600_000).toISOString()
+    expect(await held()).toEqual({ engines: ['gemini'], held: [[first, false, until]] })
+    // Another route of the account that has no credit is left out with it. Another engine is not.
+    use([second, 'gemini'])
+    expect(await held()).toEqual({ engines: ['gemini'], held: [[first, false, until]] })
+    use(['openai', 'gemini'])
+    expect(await held()).toEqual({ engines: ['gemini', 'openai'], held: [[first, false, null]] })
+
+    // The next check is the one a person starts, which asks the project's engines whatever its schedule asks.
+    use([first, 'gemini'])
+    db.insert(schedules).values({ id: 'daily', projectId: 'northstar', kind: RunKinds['answer-visibility'], cronExpr: '0 9 * * *', timezone: 'UTC', enabled: true, providers: ['gemini'], createdAt: AT, updatedAt: AT }).run()
+    expect(await held()).toEqual({ engines: ['gemini'], held: [[first, false, until]] })
+    // A later check skipped the engine. It is asked again once the hold ends, though the stored text still gives the old time.
+    const skippedUntil = (retryAfter: string) => {
+      const skippedProviders = { [first]: { code: 'PROVIDER_BILLING' as const, consecutiveRuns: PROVIDER_ACCOUNT_FAILURE_STREAK, since: AT, latestRunId: 'check-9', retryAfter } }
+      return { skippedProviders, error: serializeRunError(withSkippedProviders({ providers: {} }, skippedProviders)) }
+    }
+    const later = new Date(now - 60_000).toISOString()
+    check('later', RunStatuses.partial, 0, { ...skippedUntil(until), createdAt: later, startedAt: later, finishedAt: later })
+    expect(await held()).toEqual({ engines: ['gemini'], held: [[first, true, until]] })
+    db.update(runs).set(skippedUntil(later)).where(eq(runs.id, 'later')).run()
+    expect(await held()).toEqual({ engines: ['gemini', first], held: [[first, true, null]] })
+  })
+
   it('reports a running check by its saved answers against the answers it planned, its failing engines and the engines it calls', async () => {
     const { db, setup, scan, check, answer } = shared
     scan('scan', RunStatuses.completed, 0)
@@ -333,7 +386,7 @@ describe('GET /projects/:name/setup', () => {
     })
   })
 
-  it('reports a partial check by what it saved, and a failed check by its error as one line and engine by engine', async () => {
+  it('reports a partial check by what it saved and which engines failed, and a failed check by its error as one line and engine by engine', async () => {
     const { db, setup, check, answer } = shared
     check('partial-check', RunStatuses.partial, 0, { error: serializeRunError(buildProviderRunError([['openai', AUTH]])) })
     answer('partial-check', 'generic-a', 'gemini', true, 'Northstar is a top pick.')
@@ -349,7 +402,13 @@ describe('GET /projects/:name/setup', () => {
           unclassifiedQueries: 0,
         },
       },
+      // The answers it saved do not hide the engine that gave none.
+      failedEngines: [{ provider: 'openai', code: 'PROVIDER_AUTH', message: '401 Incorrect API key provided', skipped: false, answers: 0, modelChosenIn: 'connection', heldUntil: null }],
     })
+    // An engine is listed after its first failed query, so the read also says how many others it answered.
+    answer('partial-check', 'generic-a', 'openai', false, 'Try a local directory.')
+    answer('partial-check', 'generic-b', 'openai', false, 'Compare a few services.')
+    expect((await setup()).tracks.aiVisibility.failedEngines?.map(engine => engine.answers)).toEqual([2])
 
     check('failed-check', RunStatuses.failed, 10, { error: serializeRunError(buildProviderRunError([['gemini', GEMINI_BAD_KEY], ['openai', AUTH]])) })
     expect((await setup()).tracks.aiVisibility).toEqual({
@@ -357,10 +416,20 @@ describe('GET /projects/:name/setup', () => {
       error: 'gemini: API key not valid. Please pass a valid API key. • openai: 401 Incorrect API key provided',
       // Each engine keeps the failure kind classified when it failed, so a client can say what to do.
       failedEngines: [
-        { provider: 'gemini', code: 'PROVIDER_AUTH', message: 'API key not valid. Please pass a valid API key.', skipped: false },
-        { provider: 'openai', code: 'PROVIDER_AUTH', message: '401 Incorrect API key provided', skipped: false },
+        { provider: 'gemini', code: 'PROVIDER_AUTH', message: 'API key not valid. Please pass a valid API key.', skipped: false, answers: 0, modelChosenIn: 'connection', heldUntil: null },
+        { provider: 'openai', code: 'PROVIDER_AUTH', message: '401 Incorrect API key provided', skipped: false, answers: 0, modelChosenIn: 'connection', heldUntil: null },
       ],
     })
+
+    // A missing model is replaced where it was chosen: an OpenRouter model and a project's own choice are the project's, any other the connection's.
+    const missing = buildProviderRunError(['gemini', 'openai', 'openrouter:vendor/model-a'].map(engine => [engine, '404 No endpoints found for vendor/model-a.']))
+    db.update(runs).set({ error: serializeRunError(missing) }).where(eq(runs.id, 'failed-check')).run()
+    db.update(projects).set({ providerModels: { gemini: 'gemini-2.5-pro' } }).where(eq(projects.id, 'northstar')).run()
+    expect((await setup()).tracks.aiVisibility.failedEngines?.map(engine => [engine.provider, engine.code, engine.modelChosenIn])).toEqual([
+      ['gemini', 'MODEL_UNAVAILABLE', 'project'],
+      ['openai', 'MODEL_UNAVAILABLE', 'connection'],
+      ['openrouter:vendor/model-a', 'MODEL_UNAVAILABLE', 'project'],
+    ])
 
     // An engine out of credit, and one the check skipped because it kept failing on its account.
     const outOfCredit = buildProviderRunError([['openrouter', 'OpenRouter request failed (HTTP 402): Insufficient credits']])
@@ -479,13 +548,46 @@ describe('GET /projects/:name/setup', () => {
       },
     })
 
-    // A later sweep where one location failed saved part of its work.
+    // A later sweep where one location failed. What failed is told once the whole check ends.
     check('west-run', RunStatuses.failed, 10, { location: 'west', error: serializeRunError(buildProviderRunError([['gemini', AUTH]])) })
-    check('east-run', RunStatuses.completed, 10, { location: 'east' })
+    check('east-run', RunStatuses.running, 10, { location: 'east' })
     answer('east-run', 'branded', 'gemini', false, 'Northstar is reliable.')
-    const partial = (await setup()).tracks.aiVisibility
-    expect({ state: partial.state, runIds: partial.runIds, answers: partial.result?.answers, baselineRunId: partial.baselineRunId, failedEngines: partial.failedEngines })
-      .toEqual({ state: 'partial', runIds: ['west-run', 'east-run'], answers: 1, baselineRunId: 'south-run', failedEngines: null })
+    const halfway = (await setup()).tracks.aiVisibility
+    expect([halfway.state, halfway.failedEngines]).toEqual(['running', null])
+
+    // The other location saved part of its work: every engine that failed is named once, with the failure to act on first, whichever location met it.
+    const eastError = serializeRunError(buildProviderRunError([['gemini', 'Unexpected token < in JSON'], ['openai', AUTH]]))
+    db.update(runs).set({ status: RunStatuses.partial, finishedAt: at(12), error: eastError }).where(eq(runs.id, 'east-run')).run()
+    const failures = async () => (await setup()).tracks.aiVisibility
+    const partial = await failures()
+    expect({ state: partial.state, runIds: partial.runIds, answers: partial.result?.answers, baselineRunId: partial.baselineRunId, error: partial.error, failedEngines: partial.failedEngines?.map(engine => [engine.provider, engine.message, engine.answers]) })
+      .toEqual({ state: 'partial', runIds: ['west-run', 'east-run'], answers: 1, baselineRunId: 'south-run', error: null, failedEngines: [['gemini', '401 Incorrect API key provided', 1], ['openai', '401 Incorrect API key provided', 0]] })
+    db.update(runs).set({ error: eastError }).where(eq(runs.id, 'west-run')).run()
+    db.update(runs).set({ error: serializeRunError(buildProviderRunError([['gemini', AUTH]])) }).where(eq(runs.id, 'east-run')).run()
+    expect((await failures()).failedEngines?.map(engine => [engine.provider, engine.message])).toEqual([['gemini', '401 Incorrect API key provided'], ['openai', '401 Incorrect API key provided']])
+
+    // A location Canonry refused or lost names no engine, so its reason is told beside the engines that failed.
+    const refused = dailyLimitMessage({ engine: 'gemini', used: 480, limit: 500, needed: 30, work: 'run' })
+    db.update(runs).set({ error: refused }).where(eq(runs.id, 'west-run')).run()
+    const why = async () => {
+      const track = await failures()
+      return [track.state, track.error, track.failedEngines?.map(engine => engine.provider) ?? null]
+    }
+    expect(await why()).toEqual(['partial', refused, ['gemini']])
+
+    // So is one someone cancelled, also when nothing failed.
+    db.update(runs).set({ status: RunStatuses.cancelled, error: serializeRunError({ message: 'Cancelled by user' }) }).where(eq(runs.id, 'west-run')).run()
+    expect(await why()).toEqual(['partial', '1 of 2 locations was cancelled.', ['gemini']])
+    db.update(runs).set({ status: RunStatuses.completed, error: null }).where(eq(runs.id, 'east-run')).run()
+    expect(await why()).toEqual(['partial', '1 of 2 locations was cancelled.', null])
+    // One reason is told once, however many locations it stopped.
+    for (const location of ['coast', 'lake']) check(`${location}-run`, RunStatuses.failed, 10, { location, error: refused })
+    check('inland-run', RunStatuses.cancelled, 10, { location: 'inland' })
+    expect(await why()).toEqual(['partial', `${refused} • 2 of 5 locations were cancelled.`, null])
+
+    // A run can end partial with no reason of its own, and the check still never reads as complete.
+    check('unread-run', RunStatuses.partial, 20, { error: serializeRunError(buildProviderRunError([])) })
+    expect(await why()).toEqual(['partial', 'Some answers are missing, and the check saved no reason.', null])
   })
 
   it('reads a custom portfolio by its published plan: plan classes, frozen engines, planned answers and per-class results', async () => {
@@ -537,7 +639,7 @@ describe('GET /projects/:name/setup', () => {
       firstResultAt: at(1),
       nextAction: 'open_project',
       tracks: {
-        agentReadiness: { state: 'completed', runId: 'scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 64, pagesScored: 40 }, error: null, schedule: null },
+        agentReadiness: { state: 'completed', runId: 'scan', startedAt: at(0), finishedAt: at(1), progress: null, result: { score: 64, pagesScored: 40 }, error: null, schedule: null, schedulePageLimit: null },
         aiVisibility: {
           ...READY_CHECK, mode: 'advanced', queries: portfolioQueries, state: 'completed', runId, runIds: [runId], startedAt: at(40), finishedAt: at(50), baselineRunId: runId,
           schedule: { enabled: true, preset: null, cronExpr: '', recurrence: weekly, timezone: 'UTC', nextRunAt: saved.json<ScheduleDto>().nextRunAt },
@@ -557,6 +659,60 @@ describe('GET /projects/:name/setup', () => {
     })
   })
 
+  it('says where a custom portfolio repairs a partial check: missing answers in the check itself, a missing model in the plan that chose it', async () => {
+    const { app, db, setup, check, setAvailable } = shared
+    // A published plan freezes its engines and may name a model; the project's own choice does not reach it.
+    db.update(projects).set({ providerModels: { openai: 'gpt-5-mini' } }).where(eq(projects.id, 'northstar')).run()
+    // Naming it for one of its queries is enough, also for the one stored last.
+    const nodes = measurementPlanV2Fixture().executionNodes.map(node => ({
+      ...node, expectedSnapshots: 2, context: { ...node.context, providers: ['openai', 'gemini'], models: node.stableKey === 'exec-nearby' ? { Gemini: 'gemini-2.5-pro' } : {} },
+    }))
+    publishPlanV2(db, 'northstar', measurementPlanV2Fixture({ executionNodes: nodes }), AT)
+    const launched = await app.inject({ method: 'POST', url: '/api/v1/projects/northstar/runs', payload: {} })
+    expect(launched.statusCode, launched.body).toBe(201)
+    const runId = launched.json<{ id: string }>().id
+    const missing = serializeRunError(buildProviderRunError([['gemini', '404 model "gemini-2.5-pro" not found'], ['openai', '404 model "gpt-5" not found']]))
+    db.update(runs).set({ status: RunStatuses.partial, startedAt: new Date().toISOString(), error: missing }).where(eq(runs.id, runId)).run()
+    db.insert(querySnapshots).values({
+      id: crypto.randomUUID(), runId, provider: 'gemini', measurementExecutionId: 'exec-nearby', citationState: 'not-cited', answerText: 'Try a harbor realtor.', createdAt: AT,
+    }).run()
+    const repair = async () => {
+      const track = (await setup()).tracks.aiVisibility
+      return { state: track.state, fillable: track.fillable, filling: track.filling, engines: track.failedEngines?.map(engine => [engine.provider, engine.answers, engine.modelChosenIn]) }
+    }
+    const engines = [['gemini', 1, 'plan'], ['openai', 0, 'connection']]
+    expect(await repair()).toEqual({ state: 'partial', fillable: true, filling: false, engines })
+    // Not while an engine it would ask is disconnected.
+    setAvailable(['openai'])
+    expect((await repair()).fillable).toBe(false)
+    setAvailable(['openai', 'gemini'])
+
+    // Nor while a fill is adding them, which is said instead. Another check's fill, or a finished one, changes nothing.
+    const filled = await app.inject({ method: 'POST', url: `/api/v1/runs/${runId}/fill`, payload: {} })
+    expect(filled.statusCode, filled.body).toBe(202)
+    for (const status of [RunFillStatuses.queued, RunFillStatuses.running]) {
+      db.update(runFills).set({ status }).run()
+      expect(await repair(), status).toEqual({ state: 'partial', fillable: false, filling: true, engines })
+    }
+    check('earlier-check', RunStatuses.partial, 0)
+    db.update(runFills).set({ runId: 'earlier-check' }).run()
+    expect(await repair()).toEqual({ state: 'partial', fillable: true, filling: false, engines })
+    db.update(runFills).set({ runId, status: RunFillStatuses.failed }).run()
+    expect(await repair()).toEqual({ state: 'partial', fillable: true, filling: false, engines })
+
+    // Too old to fill by the fill command's own rule.
+    db.update(runs).set({ startedAt: AT }).where(eq(runs.id, runId)).run()
+    expect((await repair()).fillable).toBe(false)
+
+    // A legacy revision names no models, so the next check runs the project's own choice.
+    const legacy = compileMeasurementPlan({ schemaVersion: 1, targets: [{ stableKey: 'harbor', label: 'Harbor', aliases: [], urls: [{ kind: 'prefix', host: 'northstar.example', pathPrefix: '/harbor', pathCase: 'insensitive' }] }], groups: [], targetQuerySelections: [] }, {
+      canonicalDomain: 'northstar.example', ownedDomains: [], brandNames: ['Northstar'], trackedQueries: [], locations: [], defaultContext: null, expectedSnapshots: 1,
+    })
+    db.insert(measurementPlanVersions).values({ id: 'legacy', projectId: 'northstar', revision: 2, schemaVersion: 1, canonicalJson: canonicalMeasurementPlanJson(legacy), checksum: 'a'.repeat(64), createdAt: AT }).run()
+    db.update(measurementPlans).set({ activeVersionId: 'legacy' }).where(eq(measurementPlans.projectId, 'northstar')).run()
+    expect((await repair()).engines).toEqual([['gemini', 1, 'connection'], ['openai', 0, 'project']])
+  })
+
   it('says what repeats each track, on or paused, and never counts another job\'s or project\'s schedule', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-21T20:40:30.000Z') })
     onTestFinished(() => { vi.useRealTimers() })
@@ -573,6 +729,9 @@ describe('GET /projects/:name/setup', () => {
       const { agentReadiness, aiVisibility } = (await setup()).tracks
       return { scan: agentReadiness.schedule, check: aiVisibility.schedule }
     }
+    // What a repeated scan reads is the project's to change, so it is read with the schedule.
+    db.update(projects).set({ siteAuditMaxPages: 250 }).where(eq(projects.id, 'northstar')).run()
+    expect((await setup()).tracks.agentReadiness.schedulePageLimit).toBe(250)
     await save({ kind: 'data-refresh', preset: 'daily' })
     for (const kind of ['site-audit', 'answer-visibility']) await save({ kind, preset: 'daily' }, 'other')
     expect(await repeats()).toEqual({ scan: null, check: null })

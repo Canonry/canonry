@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { providerErrorCodeSchema } from './provider-errors.js'
+import { ProviderErrorCodes, providerErrorCodeSchema, type MissingAnswersRetry } from './provider-errors.js'
 import { observedQueryCountsSchema, runPreviewDtoSchema, runProviderFailureSchema, runQueryCountsByClassSchema, runStatusSchema } from './run.js'
 import { calendarRecurrenceSchema } from './schedule.js'
 import { describeSiteCrawlTermination, siteAuditRunPhaseSchema } from './technical-aeo.js'
@@ -97,6 +97,8 @@ export const agentReadinessSetupTrackSchema = z.object({
   error: z.string().nullable(),
   /** What repeats the scan, null when nothing does. Omitted by older servers. */
   schedule: setupTrackScheduleSchema.nullable().optional(),
+  /** The most pages a repeated scan reads: the page limit saved with the project, null for the full site. Omitted by older servers. */
+  schedulePageLimit: z.number().int().positive().nullable().optional(),
 }).strict()
 export type AgentReadinessSetupTrack = z.infer<typeof agentReadinessSetupTrackSchema>
 
@@ -113,6 +115,15 @@ export function agentReadinessDiagnosticLines(track: AgentReadinessSetupTrack): 
   }
   return lines
 }
+
+/**
+ * Where the model an engine runs is chosen, so where another one takes effect:
+ * the published measurement plan, the project's own engines (which hold every
+ * OpenRouter model), or the engine's connection.
+ */
+export const engineModelSourceSchema = z.enum(['plan', 'project', 'connection'])
+export type EngineModelSource = z.infer<typeof engineModelSourceSchema>
+export const EngineModelSources = engineModelSourceSchema.enum
 
 /**
  * The AI Visibility check track: the latest non-probe `answer-visibility`
@@ -194,22 +205,48 @@ export const aiVisibilitySetupTrackSchema = z.object({
     queryCounts: observedQueryCountsSchema.nullable(),
     queryCountsByClass: runQueryCountsByClassSchema.nullable(),
   }).strict().nullable(),
-  /** Why the check failed, null in every other state. */
+  /**
+   * Why the check failed. In a partial check: why answers are missing that no
+   * engine is to blame for, such as a location that was cancelled, refused by
+   * the daily limit or cut off by a restart, so one of `error` and
+   * `failedEngines` always says why (older servers leave both out). Null in
+   * every other state.
+   */
   error: z.string().nullable(),
   /**
-   * Why a failed check failed, engine by engine, from its stored error and
-   * sorted by engine. `code` is the failure kind classified when it happened,
-   * null on errors stored before kinds were recorded. `skipped` marks an engine
-   * the check did not call because it kept failing on its account. A sweep
-   * lists each engine once, from its newest failed run that names it. Null in
-   * every other state, and when the stored error names no engine.
+   * Why engines failed in a check that failed or stopped partway (partial),
+   * engine by engine, from its stored error and sorted by engine. `code` is the
+   * failure kind classified when it happened, null on errors stored before kinds
+   * were recorded. `skipped` marks an engine the check did not call because it
+   * kept failing on its account. An engine is listed after its first failed
+   * query: `answers` counts what it answered in the same check. `modelChosenIn`
+   * says where to replace a missing model. `heldUntil` is until when a new check
+   * would leave the engine out, because its account keeps failing (the run
+   * admission's `retryAfter`); null when the next check asks it, or no longer
+   * needs it. A sweep lists each engine once, with the failure to act on first.
+   * Null in every other state, when the stored error names no engine, and on
+   * partial checks from older servers, which also omit `answers`,
+   * `modelChosenIn` and `heldUntil`.
    */
   failedEngines: z.array(z.object({
     provider: z.string(),
     code: providerErrorCodeSchema.nullable(),
     message: z.string(),
     skipped: z.boolean(),
+    answers: countSchema.optional(),
+    modelChosenIn: engineModelSourceSchema.optional(),
+    heldUntil: z.string().nullable().optional(),
   }).strict()).nullable(),
+  /**
+   * Whether a partial check's missing answers can still be added to it with
+   * `cnry run fill <runId>`, by the rules that command applies: the latest check
+   * of the published plan, started less than a day ago, and not being filled
+   * already. An engine's daily limit does not change it; the command names it.
+   * False in every other state. Omitted by older servers.
+   */
+  fillable: z.boolean().optional(),
+  /** Whether a partial check's missing answers are being added to it right now. Omitted by older servers. */
+  filling: z.boolean().optional(),
   /** What repeats the check, null when nothing does. Omitted by older servers. */
   schedule: setupTrackScheduleSchema.nullable().optional(),
 }).strict()
@@ -218,6 +255,37 @@ export type AiVisibilitySetupTrack = z.infer<typeof aiVisibilitySetupTrackSchema
 /** Whether a check saved answers a repeat can be compared with, and the next one could start as things stand. */
 export function checkWorthRepeating(track: Pick<AiVisibilitySetupTrack, 'result' | 'blockedBy'>): boolean {
   return (track.result?.answers ?? 0) > 0 && track.blockedBy === null
+}
+
+/**
+ * How the answers a check is missing are collected: added to a partial check
+ * that can still be filled, otherwise with a new check, and 'none' while they
+ * are being added. A missing model needs a new check, since a fill asks the
+ * model the check started with.
+ */
+export function missingAnswersRetry(track: Pick<AiVisibilitySetupTrack, 'fillable' | 'filling' | 'failedEngines'>): MissingAnswersRetry {
+  if (track.filling) return 'none'
+  const modelMissing = track.failedEngines?.some(engine => engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE) ?? false
+  return track.fillable === true && !modelMissing ? 'fill' : 'check'
+}
+
+/**
+ * Whether a new check could bring what the latest one is missing. An engine
+ * that failed counts unless the next check would leave it out.
+ */
+export function newCheckHelps(track: Pick<AiVisibilitySetupTrack, 'state' | 'error' | 'failedEngines' | 'filling'>): boolean {
+  const asked = track.failedEngines?.some(engine => !engine.heldUntil) ?? false
+  return checkHelps(track.state, track.filling === true, track.error !== null || asked)
+}
+
+/**
+ * `newCheckHelps` from its facts: always after a check that failed, and after a
+ * partial one when the next check would ask for something it is missing, unless
+ * a fill is adding that now, which a new check would stop.
+ */
+export function checkHelps(state: SetupTrackState, filling: boolean, asksMissing: boolean): boolean {
+  if (state === SetupTrackStates.failed) return true
+  return state === SetupTrackStates.partial && !filling && asksMissing
 }
 
 /**

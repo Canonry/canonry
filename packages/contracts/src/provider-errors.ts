@@ -16,8 +16,8 @@
  * and also access the account lacks (a region, a disabled API, a blocking
  * proxy). Both are standing failures that a retry cannot fix until someone
  * changes something, which is what the rule needs. It backs off to one run a
- * day rather than stopping for good, and `force` overrides it. A 401/403 that
- * refuses only the model is `MODEL_UNAVAILABLE`: the key still runs others.
+ * day rather than stopping for good, and `force` overrides it. A 401/403 whose
+ * words are about the model is `MODEL_UNAVAILABLE`: the key still runs others.
  */
 import { z } from 'zod'
 
@@ -105,28 +105,62 @@ const MODEL_UNAVAILABLE_WORDING: readonly RegExp[] = [
   /(?<![/\w])models?(?:[ :/]+(?:[`'"\\]+[^`'"\\]{1,200}[`'"\\]+|[\w.@:/-]{0,100}[-\d/][\w.@:/-]{0,100}))?\s+(?:(?:does )?not exist|(?:(?:is|was) )?not (?:found|available|supported)|is no longer available|has been (?:deprecated|decommissioned))/i,
   // Claude's error type, then the name alone: `"type":"not_found_error","message":"model: x"`.
   /not_found_error"?[:,]\s*(?:"message"\s*:\s*")?model: /i,
-  /invalid model (?:name|id|identifier)\b|invalid model ['"`\\]|unknown model\b/i,
+  /invalid model (?:name|id|identifier)\b|invalid model(?: ['"`\\]|:)|unknown model\b/i,
 ]
 
 /**
- * A 401/403 that refuses the model and not the key. OpenAI: "Project `p` does
- * not have access to model `x`", "Your organization must be verified to use the
- * model `x`". LiteLLM: "key not allowed to access model".
+ * Refusals of the model and not the key. OpenAI: "Project `p` does not have
+ * access to model `x`", "Your organization must be verified to use the model
+ * `x`", "You are not allowed to sample from this model". LiteLLM: "key not
+ * allowed to access model".
  */
-const MODEL_REFUSED_WORDING = [/(?:\bdo(?:es)?(?: not|n't) have access to|\bmust be verified to use|\bnot allowed to access) (?:the |this )?model\b/i]
+const MODEL_REFUSED_WORDING = [/(?:\bdo(?:es)?(?: not|n['’]t) have access to|\bmust be verified to use|\bnot allowed to (?:access|sample from|use)) (?:the |this )?(?:requested )?model\b/i]
+
+/** Words about the key, whatever else the message names. */
+const KEY_REJECTED_WORDING = /(?:invalid|incorrect|missing)[_ -]?api[_ -]?key|api[_ -]?key[_ -]?(?:is[_ -]?)?(?:not[_ -]?valid|invalid|expired)|invalid authentication credential/i
+
+/**
+ * How a refusal reads when every later request will be refused too: "Your API
+ * key was reported as leaked", "Key limit exceeded (total limit)", "Consumer
+ * 'api_key:x' has been suspended", "This organization has been disabled".
+ */
+const ACCESS_ENDED_WORDING = /\bkey (?:was reported as leaked|limit exceeded)\b|\b(?:key|account|consumer|organization)\b[^.]{1,80}\bhas been (?:suspended|disabled|deactivated|revoked)\b/i
+
+/**
+ * Words about the address: a route, a URL, a request nothing answers, or a web
+ * page, which can say anything. "No route found … This gateway serves models at
+ * /v1/models" names models too, so these rule a missing model out.
+ */
+const WRONG_ADDRESS_WORDING = /<(?:!doctype|html)\b|(?<![/\w-])(?:route|ur[il])(?![-\w"])|\bcannot (?:get|post) \/|\bmodel endpoint\b/i
 
 /**
  * Whether the provider's own words say the model is the problem. A status alone
- * never does: a wrong endpoint answers 404 as well, sometimes with a web page
- * that can say anything.
+ * never does: a wrong endpoint answers 404 as well.
  */
 function saysOfModel(message: string, wordings: readonly RegExp[]): boolean {
-  return !/<(?:!doctype|html)\b/i.test(message) && wordings.some(wording => wording.test(message))
+  return !WRONG_ADDRESS_WORDING.test(message) && wordings.some(wording => wording.test(message))
 }
 
-/** Canonry's own daily request limit for an engine: it refused the work before calling the provider. */
-export function isCanonryDailyLimit(message: string): boolean {
-  return /^Daily quota exceeded\b/.test(message)
+/**
+ * Canonry's own daily request limit for an engine: it refused the work before
+ * calling the provider, so no engine message explains it and this one names the
+ * next step. Waiting is one only when a whole day's limit could hold the work.
+ */
+export function dailyLimitMessage({ engine, used, limit, needed, work }: {
+  engine: string
+  used: number
+  limit: number
+  needed: number
+  work: 'run' | 'fill' | 'batch'
+}): string {
+  const wait = needed > limit ? '' : `, or ${work === 'fill' ? 'fill' : 'run'} again after midnight UTC`
+  return `Daily quota exceeded for ${engine}: ${used} queries used today, limit is ${limit}. This ${work} needs ${needed} more. `
+    + `Allow more requests per day in the engine's settings${wait}.`
+}
+
+/** Whether a stored reason is `dailyLimitMessage`'s, or the shorter one earlier versions stored, alone or beside another run's (` • `). */
+export function isCanonryDailyLimit(reason: string): boolean {
+  return reason.split(' • ').some(part => /^Daily quota exceeded for .+: \d+ queries used today, limit is \d/.test(part))
 }
 
 export function classifyProviderErrorMessage(message: string): ProviderErrorCode {
@@ -134,17 +168,21 @@ export function classifyProviderErrorMessage(message: string): ProviderErrorCode
   // `extractProviderHttpStatus`), never anywhere in the text: canonry's own
   // messages carry counts ("401 queries used today") that are not statuses.
   const status = extractProviderHttpStatus(message)
-  // Before the rejected-key rule: the refusal carries the same 401 or 403.
-  if (saysOfModel(message, MODEL_REFUSED_WORDING)) {
+  const refused = status === 401 || status === 403
+  // No credit, too many requests and an outage are what they are, whatever the text says of the model.
+  const anotherCause = status === 402 || status === 429 || (status !== undefined && status >= 500)
+  // Before the rejected-key rule: a refusal of the model alone carries the same
+  // 401 or 403, in its own words or in those of a missing model.
+  if (
+    !anotherCause
+    && !KEY_REJECTED_WORDING.test(message)
+    && (saysOfModel(message, MODEL_REFUSED_WORDING) || (refused && saysOfModel(message, MODEL_UNAVAILABLE_WORDING)))
+  ) {
     return 'MODEL_UNAVAILABLE'
   }
   // Gemini rejects a bad or expired key with a 400 INVALID_ARGUMENT, so only
   // its wording says auth: "API key not valid", "API_KEY_INVALID", "API key expired".
-  if (
-    status === 401
-    || status === 403
-    || /unauthorized|forbidden|invalid[_ -]?api[_ -]?key|missing[_ -]?api[_ -]?key|api[_ -]?key[_ -]?(?:is[_ -]?)?(?:not[_ -]?valid|invalid|expired)|authentication/i.test(message)
-  ) {
+  if (refused || KEY_REJECTED_WORDING.test(message) || /unauthorized|forbidden|authentication/i.test(message)) {
     return 'PROVIDER_AUTH'
   }
   // An account out of credit fails every run until someone pays, so it must
@@ -189,33 +227,79 @@ export function classifyProviderErrorMessage(message: string): ProviderErrorCode
   return 'UNKNOWN'
 }
 
+/** One engine's failure in a run or check. `answers` counts what it answered in the same one, omitted when unknown. */
+export interface EngineFailure {
+  code?: ProviderErrorCode | null
+  message: string
+  /** The run did not call it, because it kept failing on its account. */
+  skipped?: boolean
+  answers?: number
+  /** Until when checks leave it out for that reason, null when the next one asks it, omitted when unknown. */
+  heldUntil?: string | null
+}
+
 /**
- * What an operator does about one engine's failed check, as one sentence that
- * names the engine (pass its display name). Null when the failure kind names
- * no step of its own: a parse error, an error stored before kinds were
- * recorded, or a kind only a newer server knows. Shared so the dashboard and
- * the CLI say the same.
+ * Whether an engine that failed some queries answered others, so its key and
+ * connection work. False when something must still change first: no credit, no
+ * such model, a key that stopped working, Canonry's own daily limit, or a run
+ * that skipped it.
  */
-export function providerFailureRemedy(failure: { code?: ProviderErrorCode | null; message: string }, engine: string): string | null {
+export function engineStillAnswers(failure: EngineFailure): boolean {
+  const { code = null, message } = failure
+  // A key's limit per minute ("429 API key limit exceeded") passes by itself.
+  const keyRejected = extractProviderHttpStatus(message) === 401 || KEY_REJECTED_WORDING.test(message)
+    || (code !== ProviderErrorCodes.RATE_LIMITED && ACCESS_ENDED_WORDING.test(message))
+  return answersAgain(code, failure.skipped === true, failure.answers ?? 0, keyRejected || isCanonryDailyLimit(message))
+}
+
+/** `engineStillAnswers` on what a failure says. `stopped`: its words end every request, whatever its code. */
+export function answersAgain(code: ProviderErrorCode | null, skipped: boolean, answers: number, stopped: boolean): boolean {
+  if (skipped || stopped || answers === 0) return false
+  return code !== ProviderErrorCodes.PROVIDER_BILLING && code !== ProviderErrorCodes.MODEL_UNAVAILABLE
+}
+
+/**
+ * How the missing answers are collected: with a new check, by adding them to
+ * the partial one, or left unsaid ('none') where the reader cannot do it or it
+ * is not known which applies.
+ */
+export type MissingAnswersRetry = 'check' | 'fill' | 'none'
+
+/**
+ * What an operator does about one engine's failure, naming the engine (pass its
+ * display name). A run lists an engine after its first failed query, so the
+ * words must hold for one answer missing and for all. Null when the message
+ * says it (a skipped engine, Canonry's own daily limit) or the kind names no
+ * step of its own: a parse error, an error stored before kinds were recorded,
+ * or a kind only a newer server knows. Shared so the dashboard and the CLI say
+ * the same.
+ */
+export function providerFailureRemedy(failure: EngineFailure, engine: string, retry: MissingAnswersRetry = 'check'): string | null {
+  if (failure.skipped || isCanonryDailyLimit(failure.message)) return null
+  // A new check leaves out an engine on hold, where a fill asks it all the same.
+  const again = { check: failure.heldUntil ? '' : 'run the check again', fill: 'fill in the missing answers', none: '' }[retry]
+  const then = again && `, then ${again}`
   const { code } = failure
   switch (code) {
     case ProviderErrorCodes.PROVIDER_BILLING:
-      return `Your ${engine} account is out of credit. Add credit at ${engine}, then run the check again.`
+      return `Your ${engine} account is out of credit. Add credit at ${engine}${then}.`
     case ProviderErrorCodes.PROVIDER_AUTH:
-      return `${engine} rejected its key or denied access. Save a working key for ${engine}, then run the check again.`
+      return engineStillAnswers(failure)
+        ? `${engine} refused some requests but answered others. Read the engine message for the cause.`
+        : `${engine} rejected its key or denied access. Save a working key for ${engine}${then}.`
     case ProviderErrorCodes.MODEL_UNAVAILABLE:
-      return `${engine} cannot run the chosen model. Choose another model, then run the check again.`
+      // A fill asks the model the run froze, so another one needs a new check.
+      return `${engine} cannot run the chosen model. Choose another model${again && ', then run the check again'}.`
     case ProviderErrorCodes.RATE_LIMITED:
-      return isCanonryDailyLimit(failure.message)
-        ? `Canonry's daily limit for ${engine} is used up. Allow more requests per day in the engine's settings, or run the check again after midnight UTC.`
-        : `${engine} limited the requests. Wait a few minutes, then run the check again.`
+      return `${engine} limited the requests. Wait a few minutes${then}.`
     case ProviderErrorCodes.PROVIDER_UNAVAILABLE:
-      return `${engine} was unavailable. Run the check again later.`
+      return `${engine} was unavailable.${again && ` ${sentenceStart(again)} later.`}`
     case ProviderErrorCodes.NETWORK:
+      return `Canonry could not reach ${engine}, or lost the connection. Check the network and the engine's endpoint${then}.`
     case ProviderErrorCodes.TIMEOUT:
-      return `Canonry could not reach ${engine}. Check the network and the engine's endpoint, then run the check again.`
+      return `${engine} did not answer in time.${again && ` ${sentenceStart(again)}.`} If it keeps failing, check the engine's endpoint.`
     case ProviderErrorCodes.UNKNOWN:
-      return `The ${engine} check failed. Read the engine message for the cause, or try another engine.`
+      return `Answers from ${engine} are missing. Read the engine message for the cause, or try another engine.`
     case ProviderErrorCodes.PARSE_ERROR:
     case null:
     case undefined:
@@ -225,6 +309,24 @@ export function providerFailureRemedy(failure: { code?: ProviderErrorCode | null
       code satisfies never
       return null
   }
+}
+
+/**
+ * Until when checks leave out an engine that keeps failing on its account,
+ * with the time as the reader's surface writes it (`when`). Only a change to the
+ * engine's own settings ends that sooner, not another model in the project or
+ * plan. Null when checks do not leave it out, when its own message gives that
+ * time (an engine the check skipped), and when its answers can be filled in,
+ * since a fill asks it all the same.
+ */
+export function engineHoldNote(failure: EngineFailure, retry: MissingAnswersRetry, when = (iso: string): string => iso): string | null {
+  const { heldUntil, message } = failure
+  if (!heldUntil || message.includes(heldUntil) || retry === 'fill') return null
+  return `Checks leave it out until ${when(heldUntil)}, or until a new key, model or endpoint is saved in its settings.`
+}
+
+function sentenceStart(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 /** Collapse a set of per-provider failure messages to one reportable code. */

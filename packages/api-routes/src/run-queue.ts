@@ -5,6 +5,7 @@ import {
   buildMeasurementExecutionIdentity,
   buildMeasurementRunManifestV1,
   canonicalMeasurementExecutionIdentityJson,
+  EngineModelSources,
   isProviderAccountFailure,
   isProviderAvailable,
   isSweepProvider,
@@ -34,6 +35,7 @@ import {
   resolveProviderModel,
   shellQuote,
   validationError,
+  type EngineModelSource,
   type LocationContext,
   type MeasurementExecutionIdentity,
   type MeasurementExecutionNode,
@@ -58,6 +60,7 @@ import {
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { auditLog, measurementPlanDrafts, measurementPlans, measurementPlanVersions, parseJsonColumn, projects, queries, querySnapshots, runs, schedules } from '@canonry/canonry-db'
 import { writeAuditLog } from './helpers.js'
+import { activePlanVersionRow } from './measurement-draft-repo.js'
 import { buildMeasurementRunManifest } from './measurement-report-adapter.js'
 import { ensureCurrentQueryBasketRevision } from './query-basket.js'
 import { readQueryClasses } from './query-class-read.js'
@@ -348,6 +351,39 @@ function nodeProviderModels(node: MeasurementV2ExecutionNode): Map<string, strin
     if (provider && value.trim()) declared.set(provider, value.trim())
   }
   return declared
+}
+
+/**
+ * Where the model an engine runs is chosen: a plan that froze its engines and
+ * models with them, or the project's own engines, when either names it (a route
+ * names its model itself), otherwise the engine's connection.
+ */
+export function modelChosenIn(frozen: boolean, routed: boolean, named: boolean): EngineModelSource {
+  if (!routed && !named) return EngineModelSources.connection
+  return frozen ? EngineModelSources.plan : EngineModelSources.project
+}
+
+/**
+ * `modelChosenIn` for the project's next sweep, engine by engine, as
+ * `effectiveModels` and `materializeV2ExecutionNodes` resolve them: a v2
+ * revision never reads the project's own choice.
+ */
+export function engineModelSources(
+  db: DatabaseClient,
+  project: Pick<typeof projects.$inferSelect, 'id' | 'providerModels'>,
+  engines: Iterable<string>,
+  routeFamilies: readonly ProviderRouteFamily[] | undefined,
+): Map<string, EngineModelSource> {
+  const version = activePlanVersionRow(db, project.id)
+  const plan = version ? parseStoredMeasurementPlanAnyVersion(version.canonicalJson) : null
+  const frozen = plan?.schemaVersion === MEASUREMENT_PLAN_V2_SCHEMA_VERSION
+  const named = new Set(frozen
+    ? plan.executionNodes.flatMap(node => [...nodeProviderModels(node).keys()])
+    : Object.keys(project.providerModels))
+  return new Map([...engines].map(engine => [
+    engine,
+    modelChosenIn(frozen, resolveProviderRoute(engine, routeFamilies) !== undefined, named.has(engine)),
+  ]))
 }
 
 /**

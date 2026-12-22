@@ -3,8 +3,11 @@ import {
   buildProviderRunError,
   buildRunErrorFromMessages,
   formatRunErrorOneLine,
+  mayStillBeFilled,
   parseProviderErrorMessage,
   parseRunError,
+  querySnapshotDtoSchema,
+  runEngineFailures,
   serializeRunError,
   withSkippedProviders,
   type ProviderAccountStreak,
@@ -138,6 +141,25 @@ describe('formatRunErrorOneLine', () => {
 
   it('falls back to a default when neither providers nor message is present', () => {
     expect(formatRunErrorOneLine({})).toBe('Run failed.')
+  })
+})
+
+describe('runEngineFailures', () => {
+  it('says what each engine that failed answered in the same run, and nothing about it when the answers were not read', () => {
+    const error = buildProviderRunError([['gemini', 'Request timed out.'], ['openrouter:vendor/model-a', '404 No endpoints found for vendor/model-a.']])
+    const snapshots = ['gemini', 'openai', 'gemini'].map((provider, index) => querySnapshotDtoSchema.parse({
+      id: `answer-${index}`, runId: 'run', queryId: 'query', provider, citationState: 'cited', createdAt: '2026-12-21T09:00:00.000Z',
+    }))
+    expect(runEngineFailures({ error, snapshots }).map(engine => [engine.provider, engine.code, engine.answers]))
+      .toEqual([['gemini', 'TIMEOUT', 2], ['openrouter:vendor/model-a', 'MODEL_UNAVAILABLE', 0]])
+    expect(runEngineFailures({ error }).map(engine => engine.answers)).toEqual([undefined, undefined])
+    expect(runEngineFailures({ error: { message: 'Cancelled by user' }, snapshots: [] })).toEqual([])
+  })
+
+  it('knows only a partial run of a measurement plan as one its missing answers may be added to', () => {
+    expect(mayStillBeFilled({ status: 'partial', measurementPlanVersionId: 'v1' })).toBe(true)
+    expect(mayStillBeFilled({ status: 'failed', measurementPlanVersionId: 'v1' })).toBe(false)
+    expect(mayStillBeFilled({ status: 'partial', measurementPlanVersionId: null })).toBe(false)
   })
 })
 

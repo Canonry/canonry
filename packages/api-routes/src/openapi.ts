@@ -3123,6 +3123,8 @@ const routeCatalog: OpenApiOperation[] = [
       + 'Each track is the status of the latest non-probe run of its kind (`site-audit` for the Agent Readiness audit scan, '
       + '`answer-visibility` for the AI Visibility check), or `not_started` when there is none; neither track gates the other. '
       + 'A track reports stored progress while queued or running, its result once completed or partial, and its reason when failed. '
+      + 'A failed or partial check also lists why each engine failed (`failedEngines`), with what it still answered, where its model is chosen and until when the next check leaves it out (`heldUntil`). '
+      + 'A partial check always says why answers are missing: its `error` names what no engine is to blame for, such as a cancelled location. `fillable` says whether POST /runs/{id}/fill can add them, and `filling` whether one is adding them now. '
       + 'AI Visibility `blockedBy` is the run preview\'s readiness (Simple and Advanced): `no_engine`, `no_queries`, `plan_unpublished` or `engines_failing`. '
       + 'Its result keeps non-brand and branded query counts apart, exactly as the run detail reports them. '
       + '`nextAction` is the server\'s suggested step, in row order: the audit scan, then the AI Visibility check, then `wait` while work is in progress, then `open_project`.',
