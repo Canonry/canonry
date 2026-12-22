@@ -401,6 +401,28 @@ describe('stored evidence after selecting a search property', () => {
     }
   })
 
+  it('stores no Bing URL check that was cancelled before Bing answered', async () => {
+    const { app, db } = context
+    for (const cancelled of [true, false]) {
+      vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async () => {
+        const { id } = db.select().from(runs).where(eq(runs.status, RunStatuses.running)).get()!
+        if (cancelled) expect((await app.inject({ method: 'POST', url: `/api/v1/runs/${id}/cancel` })).statusCode).toBe(200)
+        const change = await app.inject({ method: 'POST', url: '/api/v1/projects/owner/bing/set-site', payload: { siteUrl: newSite } })
+        expect(change.statusCode, change.body).toBe(cancelled ? 200 : 409)
+        return Response.json({ d: { HttpStatus: 200 } })
+      })
+      const late = await app.inject({ method: 'POST', url: '/api/v1/projects/owner/bing/inspect-url', payload: { url: oldSite } })
+      expect(late.statusCode, late.body).toBe(cancelled ? 409 : 200)
+      if (cancelled) expect(late.json().error.code).toBe('RUN_CANCELLED')
+      expect(db.select().from(bingUrlInspections).all()).toHaveLength(cancelled ? 0 : 1)
+      expect(db.select({ status: runs.status }).from(runs).all()).toEqual([{ status: cancelled ? RunStatuses.cancelled : RunStatuses.completed }])
+      if (cancelled) {
+        db.delete(runs).run()
+        expect((await app.inject({ method: 'POST', url: '/api/v1/projects/owner/bing/set-site', payload: { siteUrl: oldSite } })).statusCode).toBe(200)
+      }
+    }
+  })
+
   it('never queues a sitemap discovered for a previous property', async () => {
     const { app, db } = context
     const base = '/api/v1/projects/owner/google'
