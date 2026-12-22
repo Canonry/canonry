@@ -11,8 +11,8 @@ datatype TimelineHistory = TimelineHistory(slots: map<Option<string>, TimelineBa
 
 // Independent specification. The place an answer counts for. An engine that
 // applied its location names it on the answer. One that ignored it names none,
-// and the answer counts where its run asked from (`places`), as the visibility
-// report counts it. Only a run that asked from no location leaves none.
+// and the answer counts where its run asked from (`places`). It has no place
+// only if its run stores none either.
 ghost function TimelinePlace(row: TimelineAnswer, places: map<string, Option<string>>): Option<string> {
   match row.location
   case Some(applied) => Some(applied)

@@ -1049,14 +1049,20 @@ describe('api-routes', () => {
       ...answer(asked, provider, model, signals), location: null, supportedContext: { status: 'ignored' as const },
     })
     const routed = ['openrouter:acme/scout-1', 'acme/scout-1'] as const
+    const searched = ['openai', 'gpt-test'] as const
     db.insert(querySnapshots).values([
       ...bay.flatMap(asked => [answer(asked, 'gemini', 'flash', named), ignored(asked, ...routed, named)]),
       ...ridge.flatMap(asked => [answer(asked, 'gemini', 'flash', absent), ignored(asked, ...routed, absent)]),
       answer(unlocated, ...routed, absent),
-      // Two merged spellings left one run with two answers from one engine: it searched from the location for only one.
-      answer(bay[0]!, 'openai', 'gpt-test', named),
-      ignored(bay[0]!, 'openai', 'gpt-test', absent),
-      ignored(bay[1]!, 'openai', 'gpt-test', { ...absent, answerMentioned: true }),
+      // Two merged spellings leave a run with two answers from one engine, and
+      // only one of them used the location. Fixed IDs put the answer naming
+      // the project first at one location and last at the other.
+      { ...ignored(bay[0]!, ...searched, named), id: 'merged-1' },
+      { ...answer(bay[0]!, ...searched, absent), id: 'merged-2' },
+      ignored(bay[1]!, ...searched, { ...absent, answerMentioned: true }),
+      { ...answer(ridge[0]!, ...searched, absent), id: 'merged-3' },
+      { ...ignored(ridge[0]!, ...searched, named), id: 'merged-4' },
+      ignored(ridge[1]!, ...searched, named),
     ]).run()
 
     type Point = { runId: string; location: string | null; transition: string; mentionTransition: string }
@@ -1069,8 +1075,11 @@ describe('api-routes', () => {
 
     const filtered = await readTimeline('?location=cobalt-bay')
     expect(filtered.runs.map(point => point.runId)).toEqual(bay.map(asked => asked.id))
-    // None of the run entries (top-level or per-provider) should carry the wrong location.
-    for (const point of [...filtered.runs, ...Object.values(filtered.providerRuns).flat()]) expect(point.location).toBe('cobalt-bay')
+    // Every series holds the answers that used that location, and no others.
+    const locations = (points: Point[]) => points.map(point => point.location)
+    expect(locations(filtered.runs)).toEqual(['cobalt-bay', 'cobalt-bay', 'cobalt-bay'])
+    expect(Object.fromEntries(Object.entries(filtered.providerRuns).map(([engine, points]) => [engine, locations(points)])))
+      .toEqual({ gemini: ['cobalt-bay', 'cobalt-bay', 'cobalt-bay'], openai: ['cobalt-bay'] })
 
     const { runs: combined, providerRuns, modelRuns } = await readTimeline('')
     const marks = (points: Point[], asked: Array<{ id: string }>) => points.filter(point => asked.some(({ id }) => id === point.runId))
@@ -1081,8 +1090,10 @@ describe('api-routes', () => {
       expect(marks(points, ridge)).toEqual([[null, 'new', 'new'], [null, 'not-cited', 'not-mentioned'], [null, 'not-cited', 'not-mentioned']])
       expect(marks(points, [unlocated])).toEqual([[null, 'new', 'new']])
     }
-    // One answer per run and location, then a citation really lost there.
+    // Each pair is one answer, cited and mentioned at the location one of them used.
+    // The next check really loses the citation at one location and keeps it at the other.
     expect(marks(providerRuns.openai!, bay)).toEqual([['cobalt-bay', 'new', 'new'], [null, 'lost', 'mentioned']])
+    expect(marks(providerRuns.openai!, ridge)).toEqual([['amber-ridge', 'new', 'new'], [null, 'cited', 'mentioned']])
     // The query itself keeps one history over every run.
     expect(combined.filter(point => point.transition === 'new')).toEqual([combined[0]])
     expect(combined).toHaveLength(7)
