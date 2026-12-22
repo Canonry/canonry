@@ -81,6 +81,7 @@ function route(tree) {
   const scopes = new Map()
   let fn
   let helper
+  let placeOf
   function visit(node) {
     if (ts.isFunctionDeclaration(node) && node.name?.text === 'computeTransitions') {
       assert.ok(!fn)
@@ -104,12 +105,17 @@ function route(tree) {
       assert.ok(!scopes.has(series))
       scopes.set(series, literal(scope))
     }
+    if (ts.isIdentifier(node) && node.text === 'placeOf' && node.parent.name !== node) args(node.parent, null, node.text, 1)
     if (node.name && ts.isIdentifier(node.name) && (ts.isImportSpecifier(node) || ts.isNamespaceImport(node)
       || ts.isImportClause(node) || ts.isVariableDeclaration(node) || ts.isParameterDeclaration(node)
       || ts.isBindingElement(node) || ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node))) {
       const id = node.name.text
       assert.notEqual(id, 'Map')
       if (id === 'citationTransition') assert.ok(ts.isFunctionDeclaration(node) && node.parent === tree)
+      if (id === 'placeOf') {
+        assert.ok(!placeOf && ts.isFunctionDeclaration(node))
+        placeOf = node
+      }
       if (id === 'isCitationStateMeasured') {
         assert.ok(ts.isImportSpecifier(node) && !node.propertyName && !node.isTypeOnly && !node.parent.parent.isTypeOnly)
         assert.equal(node.parent.parent.parent.moduleSpecifier.text, '@canonry/canonry-contracts')
@@ -119,16 +125,35 @@ function route(tree) {
     node.forEachChild(visit)
   }
   visit(tree)
-  assert.ok(fn && helper)
+  assert.ok(fn && helper && placeOf?.parent === fn.parent)
   const handler = fn.parent.parent
   assert.ok(ts.isArrowFunction(handler) && ts.isCallExpression(handler.parent))
   const [path, callback] = args(handler.parent, 'app', 'get', 2)
   assert.ok(ts.isStringLiteral(path) && path.text === '/projects/:name/timeline' && callback === handler)
   assert.deepEqual([...scopes.keys()].sort(), ['modelRuns', 'providerRuns', 'runEntries'])
-  return { fn, scopes }
+  return { fn, scopes, place: lowerPlace(placeOf) }
 }
 
-function sweep({ fn, scopes }) {
+// The answer's own location, else its run's. sweep-order.mjs binds
+// runLocationById to the selected runs.
+function lowerPlace(fn) {
+  const [row] = parameters(fn, 1)
+  assert.equal(fn.body.statements.length, 1)
+  const [output] = fn.body.statements
+  assert.ok(ts.isReturnStatement(output))
+  function either(node) {
+    assert.ok(ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    return [node.left, node.right]
+  }
+  const [known, none] = either(output.expression)
+  assert.equal(none.kind, ts.SyntaxKind.NullKeyword)
+  const [own, lookup] = either(known)
+  const [run] = args(lookup, 'runLocationById', 'get', 1)
+  const [location, runId] = [own, run].map(node => 'row.' + member(node, row))
+  return `(if ${location}.Some? then ${location} else if ${runId} in places then places[${runId}] else None)`
+}
+
+function sweep({ fn, scopes, place }) {
   const [rows, scope] = parameters(fn, 2)
   assert.equal(fn.body.statements.length, 2)
   const [init, result] = fn.body.statements
@@ -147,7 +172,7 @@ function sweep({ fn, scopes }) {
   const [change, compute] = declaration(transition)
   const [legacy, initialLegacy] = declaration(visibility, ts.NodeFlags.Let)
   const [canonical, initialMention] = declaration(mention, ts.NodeFlags.Let)
-  const locals = [rows, scope, map, row, stamp, key, prev, baseline, change, legacy, canonical, 'runCreatedAtById']
+  const locals = [rows, scope, map, row, stamp, key, prev, baseline, change, legacy, canonical, 'runCreatedAtById', 'runLocationById', 'placeOf']
   assert.equal(new Set(locals).size, locals.length)
 
   const values = new Map([[scope, 'scope']])
@@ -172,6 +197,10 @@ function sweep({ fn, scopes }) {
     if (ts.isCallExpression(node)) {
       const arity = { isCitationStateMeasured: 1, citationTransition: 2 }
       const callee = name(node.expression)
+      if (callee === 'placeOf') {
+        assert.equal(name(args(node, null, callee, 1)[0]), row)
+        return place
+      }
       assert.ok(Object.hasOwn(arity, callee))
       return callee + '(' + args(node, null, callee, arity[callee]).map(arg => expr(arg)).join(', ') + ')'
     }
@@ -244,11 +273,11 @@ function sweep({ fn, scopes }) {
     'visibilityTransition', 'mentionState', 'mentionTransition', 'location',
   ], node => expr(node))
   return `
-function ComputeTransitions(xs: seq<TimelineAnswer>, times: map<string, string>, series: TimelineSeries): TimelineHistory
+function ComputeTransitions(xs: seq<TimelineAnswer>, times: map<string, string>, places: map<string, Option<string>>, series: TimelineSeries): TimelineHistory
   decreases |xs|
 {
   if |xs| == 0 then TimelineHistory(map[], []) else
-  var history := ComputeTransitions(xs[..|xs|-1], times, series);
+  var history := ComputeTransitions(xs[..|xs|-1], times, places, series);
   var row := xs[|xs|-1];
   var scope := if series == QuerySeries then ${scopes.get('runEntries')}
                else if series == ProviderSeries then ${scopes.get('providerRuns')} else ${scopes.get('modelRuns')};

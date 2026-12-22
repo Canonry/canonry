@@ -1002,11 +1002,9 @@ describe('api-routes', () => {
     expect(limitedBody[0]?.runs[0]?.runId).toBe(run2Id)
   })
 
-  it('GET /api/v1/projects/:name/timeline?location=X returns only that location and exposes location on run entries', async () => {
+  it('GET /api/v1/projects/:name/timeline?location=X returns only that location, and an answer that ignored its location is compared at its run\'s location', async () => {
     const projectId = crypto.randomUUID()
     const queryId = crypto.randomUUID()
-    const flRunId = crypto.randomUUID()
-    const miRunId = crypto.randomUUID()
     const sharedCreatedAt = new Date(Date.now() + 60_000).toISOString()
 
     db.insert(projects).values({
@@ -1028,77 +1026,77 @@ describe('api-routes', () => {
       createdAt: sharedCreatedAt,
     }).run()
 
-    db.insert(runs).values([
-      {
-        id: flRunId,
-        projectId,
-        kind: 'answer-visibility',
-        status: 'completed',
-        trigger: 'manual',
-        location: 'florida',
-        createdAt: sharedCreatedAt,
-        finishedAt: sharedCreatedAt,
-      },
-      {
-        id: miRunId,
-        projectId,
-        kind: 'answer-visibility',
-        status: 'completed',
-        trigger: 'manual',
-        location: 'michigan',
-        createdAt: sharedCreatedAt,
-        finishedAt: sharedCreatedAt,
-      },
-    ]).run()
+    // Three checks of two locations: one run per location, all with the check's
+    // time. A run that asked from no location falls between the first two.
+    const run = (location: string | null, createdAt: string) => ({
+      id: crypto.randomUUID(), projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual',
+      location, createdAt, finishedAt: createdAt,
+    })
+    const checks = ['2026-05-04T00:00:00.000Z', '2026-05-18T00:00:00.000Z', sharedCreatedAt]
+    const bay = checks.map(createdAt => run('cobalt-bay', createdAt))
+    const ridge = checks.map(createdAt => run('amber-ridge', createdAt))
+    const unlocated = run(null, '2026-05-11T00:00:00.000Z')
+    db.insert(runs).values([...bay, ...ridge, unlocated]).run()
 
+    const named = { citationState: 'cited', answerMentioned: true, citedDomains: ['example.com'] }
+    const absent = { citationState: 'not-cited', answerMentioned: false, citedDomains: [] }
+    const answer = (asked: typeof unlocated, provider: string, model: string, signals: typeof named) => ({
+      id: crypto.randomUUID(), runId: asked.id, queryId, provider, model, ...signals,
+      location: asked.location, rawResponse: '{}', createdAt: asked.createdAt,
+    })
+    // The runner saves an answer without a location when its engine ignored the one it was asked from.
+    const ignored = (asked: typeof unlocated, provider: string, model: string, signals: typeof named) => ({
+      ...answer(asked, provider, model, signals), location: null, supportedContext: { status: 'ignored' as const },
+    })
+    const routed = ['openrouter:acme/scout-1', 'acme/scout-1'] as const
+    const searched = ['openai', 'gpt-test'] as const
     db.insert(querySnapshots).values([
-      {
-        id: crypto.randomUUID(),
-        runId: flRunId,
-        queryId,
-        provider: 'gemini',
-        citationState: 'cited',
-        answerMentioned: true,
-        location: 'florida',
-        citedDomains: ['example.com'],
-        competitorOverlap: [],
-        recommendedCompetitors: [],
-        rawResponse: '{}',
-        createdAt: sharedCreatedAt,
-      },
-      {
-        id: crypto.randomUUID(),
-        runId: miRunId,
-        queryId,
-        provider: 'gemini',
-        citationState: 'not-cited',
-        answerMentioned: false,
-        location: 'michigan',
-        citedDomains: [],
-        competitorOverlap: [],
-        recommendedCompetitors: [],
-        rawResponse: '{}',
-        createdAt: sharedCreatedAt,
-      },
+      ...bay.flatMap(asked => [answer(asked, 'gemini', 'flash', named), ignored(asked, ...routed, named)]),
+      ...ridge.flatMap(asked => [answer(asked, 'gemini', 'flash', absent), ignored(asked, ...routed, absent)]),
+      answer(unlocated, ...routed, absent),
+      // Two merged spellings leave a run with two answers from one engine, and
+      // only one of them used the location. Fixed IDs put the answer naming
+      // the project first at one location and last at the other.
+      { ...ignored(bay[0]!, ...searched, named), id: 'merged-1' },
+      { ...answer(bay[0]!, ...searched, absent), id: 'merged-2' },
+      ignored(bay[1]!, ...searched, { ...absent, answerMentioned: true }),
+      { ...answer(ridge[0]!, ...searched, absent), id: 'merged-3' },
+      { ...ignored(ridge[0]!, ...searched, named), id: 'merged-4' },
+      ignored(ridge[1]!, ...searched, named),
     ]).run()
 
-    const res = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-location-project/timeline?location=florida' })
-    expect(res.statusCode).toBe(200)
-    const body = JSON.parse(res.payload) as Array<{
-      runs: Array<{ runId: string; location?: string | null }>
-      providerRuns?: Record<string, Array<{ runId: string; location?: string | null }>>
-    }>
-
-    expect(body[0]?.runs).toHaveLength(1)
-    expect(body[0]?.runs[0]?.runId).toBe(flRunId)
-    expect(body[0]?.runs[0]?.location).toBe('florida')
-    // None of the run entries (top-level or per-provider) should carry the wrong location.
-    for (const entry of body) {
-      for (const r of entry.runs) expect(r.location).toBe('florida')
-      for (const arr of Object.values(entry.providerRuns ?? {})) {
-        for (const r of arr) expect(r.location).toBe('florida')
-      }
+    type Point = { runId: string; location: string | null; transition: string; mentionTransition: string }
+    const readTimeline = async (search: string) => {
+      const res = await app.inject({ method: 'GET', url: '/api/v1/projects/timeline-location-project/timeline' + search })
+      expect(res.statusCode).toBe(200)
+      const [entry] = res.json() as Array<{ runs: Point[]; providerRuns: Record<string, Point[]>; modelRuns: Record<string, Point[]> }>
+      return entry!
     }
+
+    const filtered = await readTimeline('?location=cobalt-bay')
+    expect(filtered.runs.map(point => point.runId)).toEqual(bay.map(asked => asked.id))
+    // Every series holds the answers that used that location, and no others.
+    const locations = (points: Point[]) => points.map(point => point.location)
+    expect(locations(filtered.runs)).toEqual(['cobalt-bay', 'cobalt-bay', 'cobalt-bay'])
+    expect(Object.fromEntries(Object.entries(filtered.providerRuns).map(([engine, points]) => [engine, locations(points)])))
+      .toEqual({ gemini: ['cobalt-bay', 'cobalt-bay', 'cobalt-bay'], openai: ['cobalt-bay'] })
+
+    const { runs: combined, providerRuns, modelRuns } = await readTimeline('')
+    const marks = (points: Point[], asked: Array<{ id: string }>) => points.filter(point => asked.some(({ id }) => id === point.runId))
+      .map(point => [point.location, point.transition, point.mentionTransition])
+    // Nothing changed at either location, so only its first check is new.
+    for (const points of [providerRuns[routed[0]]!, modelRuns[routed.join(':')]!]) {
+      expect(marks(points, bay)).toEqual([[null, 'new', 'new'], [null, 'cited', 'mentioned'], [null, 'cited', 'mentioned']])
+      expect(marks(points, ridge)).toEqual([[null, 'new', 'new'], [null, 'not-cited', 'not-mentioned'], [null, 'not-cited', 'not-mentioned']])
+      expect(marks(points, [unlocated])).toEqual([[null, 'new', 'new']])
+    }
+    // Each pair is one answer, cited and mentioned at the location one of them used.
+    // The next check really loses the citation at one location and keeps it at the other.
+    expect(marks(providerRuns.openai!, bay)).toEqual([['cobalt-bay', 'new', 'new'], [null, 'lost', 'mentioned']])
+    expect(marks(providerRuns.openai!, ridge)).toEqual([['amber-ridge', 'new', 'new'], [null, 'cited', 'mentioned']])
+    // The query itself keeps one history over every run.
+    expect(combined.filter(point => point.transition === 'new')).toEqual([combined[0]])
+    expect(combined).toHaveLength(7)
   })
 
   it('GET /api/v1/projects/:name/snapshots/diff includes visibility comparison fields', async () => {

@@ -100,7 +100,7 @@ function projection(node, source, reads, tuple) {
   assert.ok(ts.isArrayLiteralExpression(fn.body) && fn.body.elements.length === 2)
   const [key, value] = fn.body.elements
   if (index) assert.deepEqual([id(key), id(value)], [row, index])
-  else assert.deepEqual([id(member(key, 'id')), id(member(value, 'createdAt'))], [row, row])
+  else assert.deepEqual([id(member(key, 'id')), id(member(value, tuple))], [row, row])
 }
 
 function snapshots(body, reads) {
@@ -122,7 +122,7 @@ function snapshots(body, reads) {
   const [row] = params(fn, 1)
   for (const [object, owner] of [[columns, 'querySnapshots'], [fn.body.expression, row]]) {
     assert.ok(ts.isObjectLiteralExpression(object) && object.properties.every(p => ts.isPropertyAssignment(p) && ts.isIdentifier(p.name)))
-    for (const key of ['runId', 'createdAt']) {
+    for (const key of ['runId', 'createdAt', 'location']) {
       assert.equal(id(member(only(object.properties.filter(p => p.name.text === key), key).initializer, key)), owner)
     }
   }
@@ -177,7 +177,8 @@ function extract(tree) {
   assert.ok(id(window.condition.left) === 'requestedLimit' && window.condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsToken
     && window.condition.right.kind === ts.SyntaxKind.NullKeyword)
   projection(local(body, 'runIds'), 'projectRuns', reads)
-  projection(local(body, 'runCreatedAtById'), 'projectRuns', reads, 'time')
+  projection(local(body, 'runCreatedAtById'), 'projectRuns', reads, 'createdAt')
+  projection(local(body, 'runLocationById'), 'projectRuns', reads, 'location')
   projection(local(body, 'runPosition'), 'runIds', reads, 'position')
   snapshots(body, reads)
   const [queries, build] = method(local(body, 'timeline'), 'map', 1)
@@ -204,7 +205,8 @@ function extract(tree) {
   // Reject aliases, mutations, shadowed builtins or bypassing either sort.
   const imports = { asc: 'drizzle-orm', desc: 'drizzle-orm', and: 'drizzle-orm', inArray: 'drizzle-orm',
     runs: '@canonry/canonry-db', querySnapshots: '@canonry/canonry-db' }
-  const bindings = ['projectRuns', 'runIds', 'runPosition', 'runCreatedAtById'].map(key => local(body, key).parent.name)
+  const lookups = ['runCreatedAtById', 'runLocationById']
+  const bindings = ['projectRuns', 'runIds', 'runPosition', ...lookups].map(key => local(body, key).parent.name)
   bindings.push(helper('bySweep').name, answer.name, helper('computeTransitions').name, local(build.body, 'qSnapshots').parent.name)
   const watched = new Set(bindings.map(id))
   for (const binding of bindings) reads.add(binding)
@@ -230,7 +232,7 @@ function extract(tree) {
         assert.ok(member(access, 'length') === node && ts.isBinaryExpression(access.parent)
           && access.parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken)
       } else {
-        assert.ok(node.text === 'runCreatedAtById' && member(access, 'get') === node && ts.isCallExpression(access.parent),
+        assert.ok(lookups.includes(node.text) && member(access, 'get') === node && ts.isCallExpression(access.parent),
           'Unsupported timeline reference ' + node.text)
       }
     }
