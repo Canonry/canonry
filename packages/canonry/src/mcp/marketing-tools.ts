@@ -107,7 +107,7 @@ export const marketingTools = [
   }),
   defineTool({
     name: 'canonry_google_disconnect', title: 'Remove a Google OAuth connection',
-    description: 'After approval, disconnect the specified integration for the project domain. Shared removal requires an instance administrator. GBP removal clears saved locations, reviews and metrics for every project sharing the connection. Review affectedProjects with the user before retrying with the returned confirmShared value. GSC and GA4 removal can clear property evidence.',
+    description: 'After approval, disconnect the specified integration for the project domain. Shared removal requires an instance administrator. GBP removal clears saved locations, reviews and metrics for every project sharing the connection. Review affectedProjects with the user before retrying with the returned confirmShared value. GA4 removal can clear property evidence. GSC removal archives it until the same property is selected again.',
     tier: 'gsc', access: 'write', annotations: disconnect, inputSchema: approved.extend({ type: googleConnectionTypeSchema, confirmShared: z.string().min(1).optional() }),
     openApiOperations: ['DELETE /api/v1/projects/{name}/google/connections/{type}'],
     handler: async (client, { project, type, confirmShared }) => {

@@ -221,7 +221,7 @@ type GscSectionProps = { projectName: string; refreshNonce: number }
 
 export function GscSection(props: GscSectionProps) {
   const [revision, setRevision] = useState(0)
-  // A site change clears stored evidence on the server. Remount the local
+  // A site change swaps the stored evidence on the server. Remount the local
   // snapshots too, so late reads from the old property cannot repopulate them.
   return <GscWorkspace key={JSON.stringify([props.projectName, revision])} {...props}
     onSiteChange={() => setRevision(value => value + 1)} />

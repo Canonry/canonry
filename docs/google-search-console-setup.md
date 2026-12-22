@@ -119,7 +119,7 @@ canonry bootstrap
    months Search Console keeps, `days` (1 to 180) a shorter window. It waits
    for the sync and returns what it stored (`syncSummary`).
 
-Projects with the same connection domain share their selected property. Selecting a different property or disconnecting puts the previous property's stored Search Console data away for all of them, and selecting that property again brings it back. A new sync fills the data for the selected property. After more than 30 days away, use a full sync: the daily one reads only the last 30 days. Moving a very large property's data can pause the server for up to half a minute. Wait for active syncs and sitemap inspections to finish before switching.
+Projects with the same connection domain share their selected property. Selecting a different property or disconnecting puts the previous property's stored Search Console data away for all of them, and selecting that property again brings it back. The next sync fills the data for the selected property, including days missed while it was away (Google keeps 16 months). Moving a very large property's data can pause the server for up to half a minute. Wait for active syncs and sitemap inspections to finish before switching.
 
 ### Web UI
 
@@ -154,7 +154,7 @@ Select a website for scheduled sync and indexing. For a social or video profile,
 
 1. Open **Search engines → Google → Setup & Configuration**.
 2. Select the website under **Property URL**.
-3. Choose **Save property**. Switching websites clears saved Search Console history for projects sharing that connection.
+3. Choose **Save property**. Switching websites puts the previous website's saved history away for projects sharing that connection. It returns when you select that website again.
 
 ### CLI
 

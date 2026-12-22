@@ -3431,7 +3431,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_set_property',
     title: 'Select Search Console property',
-    description: 'Save a website siteUrl selected from canonry_gsc_properties. Requires an instance administrator. Changing the property clears stored Search Console history for projects sharing this connection. Wait for active Search Console syncs or inspections to finish before changing properties.',
+    description: 'Save a website siteUrl selected from canonry_gsc_properties. Requires an instance administrator. Changing the property archives its stored Search Console history for projects sharing this connection and brings back any kept for the selected one. Wait for active Search Console syncs or inspections to finish before changing properties.',
     access: 'write',
     tier: 'gsc',
     inputSchema: projectInputSchema.extend({ siteUrl: z.string().min(1).describe('Exact domain or URL-prefix property returned by Google, including sc-domain: when present.') }).strict(),
@@ -3583,7 +3583,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_bing_set_site',
     title: 'Select a Bing site for the project',
-    description: 'Save the exact verified site URL returned by canonry_bing_connect or canonry_bing_sites for the owning project. Changing the site clears its previous Bing history and requires active Bing syncs or inspections to finish. A project-scoped writer can select only the exact configured project site on an exclusive connection.',
+    description: 'Save the exact verified site URL returned by canonry_bing_connect or canonry_bing_sites for the owning project. Changing the site archives the Bing history of the previous one, brings back any kept for the selected one, and requires active Bing syncs or inspections to finish. A project-scoped writer can select only the exact configured project site on an exclusive connection.',
     access: 'write', tier: 'bing', inputSchema: projectInputSchema.extend({ siteUrl: bingSiteUrlSchema }),
     outputSchema: bingSetSiteResponseDtoSchema, annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
     openApiOperations: ['POST /api/v1/projects/{name}/bing/set-site'],
