@@ -55,6 +55,7 @@ describe('server request Host and Origin validation', () => {
     { name: 'default localhost', requestHost: 'localhost:4100' },
     { name: 'localhost with a remote API URL', requestHost: 'localhost:4100', config: { apiUrl: 'https://api.example' } },
     { name: 'loopback address', requestHost: '127.5.6.7:4100' },
+    { name: 'the local address that Bing sends people back to', requestHost: 'canonry.localhost:4100' },
     { name: 'LAN address on an IPv4 wildcard bind', host: '0.0.0.0', requestHost: '192.168.1.10:4100' },
     { name: 'public IPv4 literal', requestHost: '203.0.113.15:4100' },
     {
@@ -83,6 +84,7 @@ describe('server request Host and Origin validation', () => {
   it.each([
     { requestHost: 'attacker.example:4100', config: {} },
     { requestHost: 'localhost.attacker.example:4100', config: {} },
+    { requestHost: 'attacker.canonry.localhost:4100', config: {} },
     { requestHost: 'canonry.example:4100', config: { apiUrl: 'http://www.canonry.example:4100' } },
   ])('rejects unconfigured DNS Host $requestHost despite valid credentials', async ({ requestHost, config }) => {
     const { app: server, authorization } = await buildServer(undefined, config)

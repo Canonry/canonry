@@ -100,7 +100,10 @@ The bulk `--all-unindexed` flag uses stored inspection results on the project do
 
 An administrator can use `canonry_bing_connect` with the Bing key saved in
 Canonry Settings, then `canonry_bing_set_site` with the approved site URL.
-From the CLI, run these commands.
+If the instance has a Bing OAuth client, `canonry_bing_sign_in` returns an
+address for the operator to open instead, and no key is necessary (CLI:
+`cnry bing connect <project> --sign-in`). To save the client, see
+`canonry-cli.md`. With a key from the CLI, run these commands.
 
 ```bash
 cnry bing connect <project> --use-saved-key

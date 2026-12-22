@@ -10,6 +10,7 @@
       "@canonry/canonry-config": ["../../config/src/index.ts"],
       "@canonry/canonry-contracts": ["../../contracts/src/index.ts"],
       "@canonry/canonry-db": ["../../db/src/index.ts"],
+      "@canonry/canonry-integration-bing": ["../../integration-bing/src/index.ts"],
       "@canonry/canonry-integration-google": ["../../integration-google/src/index.ts"]
     }
   },

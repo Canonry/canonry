@@ -1,10 +1,11 @@
 import crypto from 'node:crypto'
 import { eq, desc } from 'drizzle-orm'
-import { claimSearchSite } from '@canonry/canonry-api-routes'
+import { claimSearchSite, type BingProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, bingUrlInspections, bingCoverageSnapshots } from '@canonry/canonry-db'
-import { RunKinds, RunStatuses, defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomePhases, OutcomeOperationKinds, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
-import { BING_PAGE_CHECKS_PER_MINUTE, BingApiError, getUrlInfo, getCrawlIssues, isBlockingCrawlIssue, parseBingDate } from '@canonry/canonry-integration-bing'
+import { RunKinds, RunStatuses, bingSignInFailure, defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomePhases, OutcomeOperationKinds, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
+import { BING_PAGE_CHECKS_PER_MINUTE, BingApiError, bingAccountKey, getUrlInfo, getCrawlIssues, isBlockingCrawlIssue, parseBingDate, type BingCredential } from '@canonry/canonry-integration-bing'
+import { getBingConnection } from './bing-config.js'
 import type { CanonryConfig } from './config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
 import { inspectUrlsPaced } from './gsc-inspect-paced.js'
@@ -13,18 +14,25 @@ import { credentialGateKey, sharedRateGate } from './inspect-rate-gate.js'
 import { isRetryableHttpError } from '@canonry/canonry-contracts'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
-import { runFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
+import { bingRunFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('BingInspectSitemap')
 
-/** Bing reports throttling as a 400 with its own error code, which the generic classifier reads as a client error. */
-function bingRunFailure(err: unknown): ReturnType<typeof runFailure> {
-  return runFailure(err, err instanceof BingApiError && err.isThrottle ? OutcomeReasonCodes.RATE_LIMITED : undefined)
+/**
+ * No later call of this run can work: the client exhausted its retries on a
+ * throttle and paused the account, or the run's sign-in cannot be used any more.
+ */
+function inspectionIsOver(throttled: boolean, signInUnusable: boolean): boolean {
+  return throttled || signInUnusable
+}
+
+function stopsRun(err: unknown): boolean {
+  return inspectionIsOver(err instanceof BingApiError && err.isThrottle, bingSignInFailure(err) !== null)
 }
 
 /**
  * Minimum spacing between Bing inspection request starts, across every sweep
- * sharing the API key.
+ * sharing the Bing account (`bingAccountKey`).
  *
  * One start under Bing's per-minute limit, so a page someone checks by hand
  * during a sweep still fits. At two seconds a sweep sent about 24 a minute and
@@ -45,6 +53,8 @@ export const BING_INSPECT_RUN_MAX_URLS = 20
 interface BingInspectSitemapOptions {
   sitemapUrl?: string
   config: CanonryConfig
+  /** The project's credential from the server's connection store, which saves a sign-in that renews. Without it only an API key works. */
+  getCredential?: (project: BingProject) => BingCredential | undefined
   /**
    * Pacing/backoff seam for tests. Production leaves it unset and gets
    * `BING_INSPECT_SPACING_MS`; a test injects an instant `sleep` so a sweep with
@@ -78,8 +88,9 @@ export async function executeBingInspectSitemap(
       throw withOutcomeReason(new Error(`Project not found: ${projectId}`), OutcomeReasonCodes.NOT_FOUND)
     }
 
-    const conn = opts.config.bing?.connections?.find((c) => c.domain === project.canonicalDomain)
-    if (!conn) {
+    const conn = getBingConnection(opts.config, project.canonicalDomain)
+    const credential = opts.getCredential?.(project) ?? conn?.apiKey
+    if (!conn || !credential) {
       throw withOutcomeReason(
         new Error('No Bing connection found for this project. Run "canonry bing connect <project> --api-key <key>" first.'),
         OutcomeReasonCodes.NOT_CONNECTED,
@@ -127,17 +138,19 @@ export async function executeBingInspectSitemap(
       newlyDiscovered: discovered.length,
     })
 
+    const gateKey = credentialGateKey('bing', bingAccountKey(credential))
     // Fetch blocking crawl issues once. An ordinary lookup error can fall
-    // back to no issues; an exhausted account throttle must stop all reads.
+    // back to no issues; an exhausted account throttle or a sign-in that
+    // cannot be used must stop all reads.
     let blockedUrls = new Set<string>()
     phase = OutcomePhases['provider-request']
     try {
-      await sharedRateGate(credentialGateKey('bing', conn.apiKey)).take(
+      await sharedRateGate(gateKey).take(
         BING_INSPECT_SPACING_MS,
         opts.pacedDeps?.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms))),
       )
       requireRunningSync(db, running)
-      const issues = await getCrawlIssues(conn.apiKey, conn.siteUrl)
+      const issues = await getCrawlIssues(credential, conn.siteUrl)
       for (const issue of issues) {
         if (issue.Url && isBlockingCrawlIssue(issue.IssueType ?? null)) {
           blockedUrls.add(issue.Url)
@@ -151,9 +164,8 @@ export async function executeBingInspectSitemap(
         projectId,
         error: describeError(err),
       })
-      // The client has already exhausted retries and paused the account. A
-      // best-effort enrichment cannot justify starting another inspection.
-      if (err instanceof BingApiError && err.isThrottle) throw err
+      // A best-effort enrichment cannot justify starting another inspection.
+      if (stopsRun(err)) throw err
       blockedUrls = new Set()
     }
 
@@ -196,7 +208,7 @@ export async function executeBingInspectSitemap(
         inspectOne: (pageUrl) => {
           requireRunningSync(db, running)
           phase = OutcomePhases['provider-request']
-          return getUrlInfo(conn.apiKey, siteUrl, pageUrl)
+          return getUrlInfo(credential, siteUrl, pageUrl)
         },
         onResult: (pageUrl, result) => {
           requireRunningSync(db, running)
@@ -256,13 +268,13 @@ export async function executeBingInspectSitemap(
       },
       {
         isRetryable: isRetryableHttpError,
-        abortOnError: (err) => err instanceof BingApiError && err.isThrottle,
+        abortOnError: stopsRun,
         concurrency: 1,
-        // Bing meters the ACCOUNT, and one API key serves every project here,
-        // so all sweeps on that key must queue behind one clock. Without this
+        // Bing meters the ACCOUNT, and one API key or account serves several
+        // projects, so all the sweeps on its key must queue behind one clock. Without this
         // the daily `data-refresh` fired three sweeps in the same millisecond,
         // each politely pacing itself and collectively tripling the rate.
-        rateGateKey: credentialGateKey('bing', conn.apiKey),
+        rateGateKey: gateKey,
         spacingMs: BING_INSPECT_SPACING_MS,
         // The Bing client already retries (BING_MAX_RETRIES, Retry-After aware).
         // Retrying again here MULTIPLIED it: 5 client attempts x 4 driver
@@ -270,7 +282,7 @@ export async function executeBingInspectSitemap(
         // five-failure budget spent ~100 requests and inspected nothing.
         maxRetries: 0,
         // The driver logs the stop once, named for its cause: a breaker trip
-        // or a throttled account. The run's ids ride on that entry, so this
+        // or an account that cannot be called. The run's ids ride on that entry, so this
         // sweep logs no stop of its own.
         log: {
           info: (action, ctx) => log.info(action, { runId, projectId, ...ctx }),
@@ -342,12 +354,14 @@ export async function executeBingInspectSitemap(
 
     // A `partial` run used to carry a NULL error, so the one surface that could
     // have told the operator "0 of 45 URLs were inspected" said nothing at all.
-    // Whatever degraded the run gets written down.
+    // Whatever degraded the run gets written down, what happened to its sign-in
+    // first: that says what to do.
+    const signInCause = bingSignInFailure(outcome.abortError) ? `${describeError(outcome.abortError)} ` : ''
     const degradedReason =
       status === RunStatuses.completed
         ? null
         : outcome.aborted
-          ? `Stopped after provider failures; ${targetUrls.length - inspected} of ${targetUrls.length} pages in this run's batch were not inspected (${targetUrls.length - inspected - errors} not attempted).`
+          ? `${signInCause}Stopped after provider failures; ${targetUrls.length - inspected} of ${targetUrls.length} pages in this run's batch were not inspected (${targetUrls.length - inspected - errors} not attempted).`
           : `${errors} of ${targetUrls.length} pages could not be inspected.`
 
     const finished = db.transaction((tx) => {

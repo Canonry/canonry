@@ -61,6 +61,7 @@ async function harness(lifecycle = false) {
     providerSummary: providers,
     providerAdapters: [{ name: 'openai', displayName: 'OpenAI', mode: 'api', modelConfigurable: true, defaultModel: 'gpt-old', knownModels: [], modelValidationPattern: /^gpt-/, modelValidationHint: 'gpt model' }],
     googleSettingsSummary: { configured: true },
+    googleStateSecret: 'smoke-state-secret',
     bingConnectionStore: {
       getConnection: () => undefined, upsertConnection: record => record,
       updateConnection: () => undefined, deleteConnection: () => false,
@@ -107,6 +108,13 @@ describe('agent operations cross-surface smoke', () => {
     const missing = await admin.callTool(bing)
     expect(missing).toMatchObject({
       isError: true, structuredContent: { error: { message: expect.stringContaining('Canonry Settings'), details: { httpStatus: 400 } } },
+    })
+    // A sign-in takes no saved key, so a project's own key can start one. This instance has no Bing app yet.
+    const signIn = await project.callTool({ name: 'canonry_bing_sign_in', arguments: { project: 'demo' } })
+    expect(signIn).toMatchObject({
+      isError: true, structuredContent: { error: { details: {
+        httpStatus: 400, reason: 'bing-oauth-not-configured', remediation: expect.stringContaining('`canonry settings bing --client-id'),
+      } } },
     })
     const cloud = await project.callTool({
       name: 'canonry_traffic_connect_cloud_run',

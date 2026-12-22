@@ -371,6 +371,9 @@ import type {
   SourceOwnersResponse,
   BingConnectRequest,
   BingConnectResponseDto,
+  BingOAuthStartResponse,
+  BingSettingsSummaryDto,
+  BingSettingsUpdateRequest,
   BingStatusDto,
   BingSitesResponseDto,
   BingSetSiteResponseDto,
@@ -553,6 +556,7 @@ import {
   getApiV1ProjectsByNameAnalyticsSources,
   // Settings / snapshot / telemetry
   getApiV1Settings,
+  putApiV1SettingsBing,
   putApiV1SettingsGoogle,
   putApiV1SettingsProvidersByName,
   getApiV1SettingsProvidersByName,
@@ -688,6 +692,7 @@ import {
   postApiV1ProjectsByNameGoogleIndexingRequest,
   // Bing
   postApiV1ProjectsByNameBingConnect,
+  postApiV1ProjectsByNameBingOauthConnect,
   deleteApiV1ProjectsByNameBingDisconnect,
   getApiV1ProjectsByNameBingStatus,
   getApiV1ProjectsByNameBingSites,
@@ -3122,6 +3127,12 @@ export class ApiClient {
     )
   }
 
+  async updateBingSettings(body: BingSettingsUpdateRequest): Promise<BingSettingsSummaryDto> {
+    return this.invoke<BingSettingsSummaryDto>(() =>
+      putApiV1SettingsBing({ client: this.heyClient, body }),
+    )
+  }
+
   async reloadProviders(body: ProviderReloadRequest = {}, signal?: AbortSignal): Promise<ProviderReloadResponseDto> {
     return this.invoke<ProviderReloadResponseDto>(() =>
       postApiV1SettingsProvidersReload({ client: this.heyClient, body, signal }),
@@ -4273,6 +4284,12 @@ export class ApiClient {
   async bingConnect(project: string, body: BingConnectRequest): Promise<BingConnectResponseDto> {
     return this.invoke<BingConnectResponseDto>(() =>
       postApiV1ProjectsByNameBingConnect({ client: this.heyClient, path: { name: project }, body }),
+    )
+  }
+
+  async bingSignIn(project: string): Promise<BingOAuthStartResponse> {
+    return this.invoke<BingOAuthStartResponse>(() =>
+      postApiV1ProjectsByNameBingOauthConnect({ client: this.heyClient, path: { name: project } }),
     )
   }
 
