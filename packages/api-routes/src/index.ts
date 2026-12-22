@@ -100,7 +100,7 @@ import type { FeedbackRoutesOptions } from './feedback.js'
 import { scheduleRoutes } from './schedules.js'
 import type { ScheduleRoutesOptions } from './schedules.js'
 import { notificationRoutes, type NotificationRoutesOptions } from './notifications.js'
-import { googleRoutes, PendingGoogleOAuthFlows } from './google.js'
+import { createPendingGoogleOAuthFlows, googleRoutes } from './google.js'
 import type { GoogleRoutesOptions } from './google.js'
 import { googleMarketingRoutes } from './google-marketing.js'
 import type { GoogleMarketingRoutesOptions } from './google-marketing.js'
@@ -910,7 +910,7 @@ export async function apiRoutes(app: FastifyInstance, opts: ApiRoutesOptions) {
       googleConnectionStore: opts.googleConnectionStore,
       bingConnectionStore: opts.bingConnectionStore,
     } satisfies SitemapRoutesOptions)
-    const pendingGoogleOAuthFlows = new PendingGoogleOAuthFlows()
+    const pendingGoogleOAuthFlows = createPendingGoogleOAuthFlows()
     await api.register(googleRoutes, {
       getGoogleAuthConfig: opts.getGoogleAuthConfig,
       googleConnectionStore: opts.googleConnectionStore,

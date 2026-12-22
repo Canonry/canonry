@@ -92,13 +92,13 @@ export const httpRules = [
   ], { id: 'exportFormat', output: 'string | null' }),
   route('results-export.ts', 'parseIncludeProbes(value)', queryFlag, { output: 'boolean | null' }),
   route('google.ts', 'parseReviewNegativeFlag(value)', queryFlag, { output: 'boolean | null' }),
-  route('google.ts', 'canStartGoogleOAuthFlow(activeCount, replacesExisting)', [
+  route('oauth-flow.ts', 'canStartOAuthFlow(activeCount, replacesExisting)', [
     'outcome === (activeCount < 256 || replacesExisting)',
   ]),
-  route('google.ts', 'googleOAuthCanBindBrowserCookie(viaCookie, sameHostname, redirectIsHttps, requestIsHttps)', [
+  route('oauth-flow.ts', 'oauthCanBindBrowserCookie(viaCookie, sameHostname, redirectIsHttps, requestIsHttps)', [
     'outcome === (viaCookie && sameHostname && redirectIsHttps === requestIsHttps)',
   ]),
-  route('google.ts', 'googleOAuthPendingFlowAction(hasFlow, requiresBrowserBinding, browserCookieMatches, isCurrentGeneration, fieldsMatch, expired)', [
+  route('oauth-flow.ts', 'oauthPendingFlowAction(hasFlow, requiresBrowserBinding, browserCookieMatches, isCurrentGeneration, fieldsMatch, expired)', [
     '(outcome === "missing") === !hasFlow',
     '(outcome === "preserve-unmatched-browser") === (hasFlow && requiresBrowserBinding && !browserCookieMatches)',
     '(outcome === "accept") === (hasFlow && (!requiresBrowserBinding || browserCookieMatches) && isCurrentGeneration && fieldsMatch && !expired)',

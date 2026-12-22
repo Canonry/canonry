@@ -40,6 +40,7 @@ Every API operation carries `x-canonry-access` metadata and responses expose the
 | `src/visibility-stats.ts` / `src/visibility-compare.ts` | `GET /visibility-stats` and `GET /visibility-compare`; pure `computeVisibilityCompare` |
 | `src/visibility-attribution.ts` | `buildQueryAttribution` + `resolveCurrentQuery`: historical query attribution |
 | `src/google.ts` | Google Search Console and Google Business Profile (GBP) routes |
+| `src/oauth-flow.ts` | `PendingOAuthFlows`: the browser sign-ins a project started and the public callback has not finished. Each signed state works once, only for its own project, domain and address, and only in the browser that started it from the dashboard. `google.ts` uses it |
 | `src/gsc-period-comparison.ts` / `src/gbp-summary.ts` | Pure calculations behind the GSC performance tiles and `/gbp/summary` |
 | `src/gbp-daily-metrics.ts` | Reads of the stored Business Profile daily rows: `readGbpDailyMetrics` (one window), `readGbpDailySpan` (first and newest stored day, for answerability and for where a sync resumes) and `countGbpDailyDays` (answerability coverage, per selected location). History builds up in the table and can have gaps, so read it only through these |
 | `src/ga-acquisition.ts` | Stored grouped acquisition sessions, filters, and paging. |
