@@ -338,8 +338,10 @@ const CLASS_TITLE_WORD: Record<QueryClass, string> = {
   [QueryClasses.branded]: 'Branded',
 }
 
+/** Cards and cells round a move to whole points. The exact counts are in its title. */
 function formatPointsLabel(magnitude: string): string {
-  return magnitude === '1.0' ? '1 pt' : `${magnitude} pts`
+  const points = Math.round(Number(magnitude))
+  return points === 0 ? '<1 pt' : points === 1 ? '1 pt' : `${points} pts`
 }
 
 function buildRateTitle(rate: ResolvedRate, signal: 'mentioned' | 'cited'): string {
@@ -957,6 +959,9 @@ export function OverviewPage() {
   const model = safeDashboard.portfolioOverview
   const waitingForSummaries = pendingProjectIds.size > 0
   const measuredCount = rowVms.filter(row => row.isMeasured).length
+  // A summary that did not load says nothing about whether the project has AI checks.
+  const unloadedCount = rowVms.filter(row => row.item.missingOverview).length
+  const hasOrMayHaveChecks = (row: ProjectRowVm) => row.isMeasured || Boolean(row.item.missingOverview)
   const showSearch = projects.length > 10 || searchQuery.trim().length > 0
 
   const orderItems = ORDER_VALUES.map(value => ({
@@ -966,11 +971,11 @@ export function OverviewPage() {
     onSelect: () => updatePrefs({ order: value }),
   }))
 
-  const measuredCards = prefs.metric === 'visits' ? sortedRows : sortedRows.filter(row => row.isMeasured)
-  const visitsOnlyCards = prefs.metric === 'visits' ? [] : sortedRows.filter(row => !row.isMeasured)
+  const measuredCards = prefs.metric === 'visits' ? sortedRows : sortedRows.filter(hasOrMayHaveChecks)
+  const visitsOnlyCards = prefs.metric === 'visits' ? [] : sortedRows.filter(row => !hasOrMayHaveChecks(row))
 
-  const tableMeasuredRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => row.isMeasured) : sortedRows
-  const tableVisitsOnlyRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => !row.isMeasured) : []
+  const tableMeasuredRows = prefs.order === 'biggest-drop' ? sortedRows.filter(hasOrMayHaveChecks) : sortedRows
+  const tableVisitsOnlyRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => !hasOrMayHaveChecks(row)) : []
 
   const toggleColumnOrder = (target: OverviewOrder) => {
     updatePrefs({ order: prefs.order === target ? 'biggest-drop' : target })
@@ -986,6 +991,7 @@ export function OverviewPage() {
               <span>
                 {projects.length} {projects.length === 1 ? 'project' : 'projects'}
                 {!waitingForSummaries ? `, ${measuredCount} with AI checks` : ''}
+                {!waitingForSummaries && unloadedCount > 0 ? `, ${unloadedCount} could not load` : ''}
               </span>
               <StoppedUpdates prefix={<span aria-hidden="true">·</span>} />
             </div>
@@ -1233,7 +1239,8 @@ function OverviewProjectCard({
   small?: boolean
   pendingSummary: boolean
 }) {
-  const unavailable = !pendingSummary && row.item.missingOverview
+  // Visits come from their own read, so they can still show when the summary did not load.
+  const unavailable = metric !== 'visits' && !pendingSummary && row.item.missingOverview
   const isVisits = metric === 'visits' || !row.isMeasured
   const showOtherDrop = !isVisits
     && row.otherRealDrop !== null
@@ -1253,7 +1260,9 @@ function OverviewProjectCard({
     ? (row.visits.sessions !== null ? `${row.visits.sessions.toLocaleString('en-US')} visits` : undefined)
     : buildRateTitle(rate, metric === 'cited' ? 'cited' : 'mentioned')
 
-  const sparkPoints = isVisits
+  const sparkPoints = unavailable
+    ? []
+    : isVisits
     ? row.visits.dailyPoints
     : row.trendPoints[metric === 'cited' ? 'cited' : 'mentioned']
 
@@ -1266,7 +1275,7 @@ function OverviewProjectCard({
   return (
     <Link
       data-card=""
-      to={row.isMeasured ? '/projects/$projectName' : '/projects/$projectName/activity'}
+      to={row.isMeasured || unavailable ? '/projects/$projectName' : '/projects/$projectName/activity'}
       params={{ projectName: row.name }}
       search={linkSearch}
       className="group flex min-w-0 flex-col overflow-hidden rounded-2xl bg-(--card) transition-colors hover:bg-(--card-on) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
@@ -1280,7 +1289,7 @@ function OverviewProjectCard({
         </span>
 
         <span className="justify-self-end whitespace-nowrap text-copy-14 text-secondary">
-          {isVisits ? (
+          {unavailable ? null : isVisits ? (
             !row.visits.connected ? null
               : row.visits.isStale && row.visits.staleDay ? (
                 row.visits.isPaused ? (
@@ -1306,14 +1315,14 @@ function OverviewProjectCard({
         {pendingSummary ? (
           <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
         ) : unavailable ? (
-          <span className="col-span-2 text-copy-15 text-caution">Unavailable</span>
+          <span className="col-span-2 text-copy-15 text-caution">Could not load</span>
         ) : isVisits ? (
           row.visits.isPending ? (
             <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
           ) : !row.visits.connected || row.visits.sessions === null ? (
             <span className="col-span-2 py-2 text-copy-15 text-secondary">Visits are not connected</span>
           ) : (
-            <>
+            <div className="col-span-2 flex flex-wrap items-end gap-x-3">
               <span
                 className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
                 title={rateTitle}
@@ -1321,7 +1330,7 @@ function OverviewProjectCard({
                 {formatNumber(row.visits.sessions)}
                 <span className="text-copy-15 font-normal tracking-normal text-secondary">visits</span>
               </span>
-              <span className={cn('justify-self-end self-end', small ? 'mb-0.5' : 'mb-[3px]')}>
+              <span className={cn('ml-auto', small ? 'mb-0.5' : 'mb-[3px]')}>
                 {visitsDelta && (
                   <DeltaBadge
                     direction={visitsDelta.direction}
@@ -1331,10 +1340,10 @@ function OverviewProjectCard({
                   />
                 )}
               </span>
-            </>
+            </div>
           )
         ) : (
-          <>
+          <div className="col-span-2 flex flex-wrap items-end gap-x-3">
             <span
               className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
               title={rateTitle}
@@ -1347,11 +1356,11 @@ function OverviewProjectCard({
                 </span>
               )}
             </span>
-            <span className={cn('justify-self-end self-end', small ? 'mb-0.5' : 'mb-[3px]')}>
+            <span className={cn('ml-auto', small ? 'mb-0.5' : 'mb-[3px]')}>
               {showOtherDrop && row.otherRealDrop ? (
                 <DeltaBadge
                   direction="down"
-                  text={`${formatPointsLabel(row.otherRealDrop.magnitude)} ${CLASS_WORD[row.otherRealDrop.queryClass]} ${row.otherRealDrop.signal}`}
+                  text={`${formatPointsLabel(row.otherRealDrop.magnitude)} ${CLASS_WORD[row.otherRealDrop.queryClass]}${row.otherRealDrop.signal === 'cited' ? ' cited' : ''}`}
                   real
                   title={row.otherRealDrop.title}
                 />
@@ -1372,7 +1381,7 @@ function OverviewProjectCard({
                 )
               ) : null}
             </span>
-          </>
+          </div>
         )}
       </div>
 
@@ -1380,7 +1389,7 @@ function OverviewProjectCard({
         <OverviewSparkline
           points={sparkPoints}
           height={sparkHeight}
-          isPending={isVisits ? row.visits.isPending : row.reportPending}
+          isPending={!unavailable && (isVisits ? row.visits.isPending : row.reportPending)}
           isError={!isVisits && row.reportError}
           retryLabel={`Retry trend for ${row.displayName}`}
           onRetry={row.retryReport}
@@ -1409,7 +1418,7 @@ function OverviewTableRow({
     to: '/projects/$projectName' | '/projects/$projectName/activity'
     params: { projectName: string }
     search?: { queryClass: 'branded' }
-  } = row.isMeasured
+  } = row.isMeasured || unavailable
     ? {
         to: '/projects/$projectName',
         params: { projectName: row.name },
@@ -1458,10 +1467,10 @@ function OverviewTableRow({
       </td>
 
       <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
-        {!row.isMeasured ? null : pendingSummary ? (
+        {unavailable ? (
+          <span className="text-copy-14 text-caution">Could not load</span>
+        ) : !row.isMeasured ? null : pendingSummary ? (
           <div className="h-4 w-12 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-        ) : unavailable ? (
-          <span className="text-copy-14 text-caution">Unavailable</span>
         ) : (
           <div className="flex flex-col gap-0.5 tabular-nums" title={buildRateTitle(row.selectedMention, 'mentioned')}>
             <span className="text-copy-15 font-medium text-primary">
@@ -1485,10 +1494,10 @@ function OverviewTableRow({
       </td>
 
       <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
-        {!row.isMeasured ? null : pendingSummary ? (
+        {unavailable ? (
+          <span className="text-copy-14 text-caution">Could not load</span>
+        ) : !row.isMeasured ? null : pendingSummary ? (
           <div className="h-4 w-12 animate-pulse rounded bg-(--picked)" aria-busy="true" />
-        ) : unavailable ? (
-          <span className="text-copy-14 text-caution">Unavailable</span>
         ) : (
           <div className="flex flex-col gap-0.5 tabular-nums" title={buildRateTitle(row.selectedCitation, 'cited')}>
             <span className="text-copy-15 font-medium text-primary">

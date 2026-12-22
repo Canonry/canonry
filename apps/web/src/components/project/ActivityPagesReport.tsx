@@ -1,8 +1,8 @@
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { useId, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameGaPagesOptions } from '@canonry/canonry-api-client/react-query'
 import {
-  describeError,
   formatDurationSeconds,
   formatGaOverviewValue,
   formatNumber,
@@ -306,7 +306,7 @@ export function ActivityPagesReport({
         ) : pagesQuery.isError ? (
           <ActivityErrorState
             title="Could not load pages"
-            message={describeError(pagesQuery.error)}
+            message={extractErrorMessage(pagesQuery.error)}
             onRetry={() => { void pagesQuery.refetch() }}
           />
         ) : !pagesData || pagesData.syncedAt === null ? (

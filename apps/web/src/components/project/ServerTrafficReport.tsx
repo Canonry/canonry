@@ -7,7 +7,6 @@ import {
   Plus,
 } from 'lucide-react'
 import {
-  describeError,
   formatAxisNumber,
   formatCalendarDay,
   formatNumber,
@@ -39,6 +38,7 @@ import {
 import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { likelyFakeAgentHitsNote } from '../../lib/agent-trust-copy.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
@@ -407,11 +407,11 @@ function SourceSyncFooterItem({
       const result = await sync.mutateAsync({ sinceMinutes: 60 })
       setSyncResult(trafficSyncSummary(result))
     } catch (error) {
-      setSyncError(describeError(error))
+      setSyncError(extractErrorMessage(error))
     }
   }
 
-  const action = source.sourceType === TrafficSourceTypes['generic-log']
+  const action = !canSync ? null : source.sourceType === TrafficSourceTypes['generic-log']
     ? <AccessLogImportButton projectName={projectName} />
     : (
       <SyncNowButton
@@ -1180,7 +1180,7 @@ export function ServerTrafficReport({
           {eventsQuery.isError ? (
             <div role="alert" className="flex flex-wrap items-center gap-3 py-8">
               <p className="text-copy-15 text-negative">
-                Could not load server traffic. {describeError(eventsQuery.error)}
+                Could not load server traffic. {extractErrorMessage(eventsQuery.error)}
               </p>
               <Button type="button" variant="outline" size="sm" onClick={() => { void eventsQuery.refetch() }}>
                 Retry
@@ -1209,7 +1209,7 @@ export function ServerTrafficReport({
                 <div
                   role="tablist"
                   aria-label="Server traffic metrics"
-                  className="tabset flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10"
+                  className="flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10"
                 >
                   {numberItems.map((item) => {
                     const active = item.key === selectedMetric
@@ -1389,7 +1389,7 @@ export function ServerTrafficReport({
                         </ResponsiveContainer>
                       </div>
                       {visibleDailyNotes.length > 0 ? (
-                        <div className="mt-3 sm:hidden">
+                        <div className="mt-3">
                           <WhyList items={teamNotesToWhyItems(visibleDailyNotes)} ariaLabel="Team notes" />
                         </div>
                       ) : null}
@@ -1513,7 +1513,7 @@ export function ServerTrafficReport({
                     pagesQuery.isError ? (
                       <div role="alert" className="flex items-center gap-3 py-6">
                         <p className="text-copy-14 text-negative">
-                          Could not load pages. {describeError(pagesQuery.error)}
+                          Could not load pages. {extractErrorMessage(pagesQuery.error)}
                         </p>
                         <Button type="button" variant="outline" size="sm" onClick={() => { void pagesQuery.refetch() }}>
                           Retry
@@ -1595,7 +1595,7 @@ export function ServerTrafficReport({
                     missingQuery.isError ? (
                       <div role="alert" className="flex items-center gap-3 py-6">
                         <p className="text-copy-14 text-negative">
-                          Could not load missing pages. {describeError(missingQuery.error)}
+                          Could not load missing pages. {extractErrorMessage(missingQuery.error)}
                         </p>
                         <Button type="button" variant="outline" size="sm" onClick={() => { void missingQuery.refetch() }}>
                           Retry
@@ -1664,7 +1664,7 @@ export function ServerTrafficReport({
                   ) : requestsQuery.isError ? (
                     <div role="alert" className="flex items-center gap-3 py-6">
                       <p className="text-copy-14 text-negative">
-                        Could not load requests. {describeError(requestsQuery.error)}
+                        Could not load requests. {extractErrorMessage(requestsQuery.error)}
                       </p>
                       <Button type="button" variant="outline" size="sm" onClick={() => { void requestsQuery.refetch() }}>
                         Retry
@@ -1758,21 +1758,23 @@ export function ServerTrafficReport({
             </div>
           )}
 
-          {/* Operator-only sync / import foot (not_to_build #9) */}
-          {canConnect ? (
+          {/* When each source last synced is for everyone; connecting, syncing and importing are not. */}
+          {activeSources.length > 0 ? (
             <section aria-label="Connected server log sources" className="mt-16 space-y-6">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <h2 className="text-heading-18 text-primary">Connected sources</h2>
-                <Button
-                  ref={connectOpener}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setConnectOpen(true)}
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  Connect a source
-                </Button>
+                {canConnect ? (
+                  <Button
+                    ref={connectOpener}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setConnectOpen(true)}
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    Connect a source
+                  </Button>
+                ) : null}
               </div>
               {activeSources.map((source) => (
                 <SourceSyncFooterItem

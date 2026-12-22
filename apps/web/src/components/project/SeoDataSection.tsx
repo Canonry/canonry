@@ -3,7 +3,6 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { AlertTriangle, ChevronDown, ChevronRight, Earth, Search } from 'lucide-react'
 import {
-  describeError,
   RunKinds,
   SeoAvailability,
   SeoCapabilities,
@@ -85,7 +84,7 @@ import {
 import { useAccount } from '../../contexts/account-context.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
-import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
+import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
 import { trackRun } from '../../lib/run-tracker-store.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { addToast } from '../../lib/toast-store.js'
@@ -488,10 +487,10 @@ function CountTabs<T extends string>({
   )
 }
 
-function RankingsError({ error, retry }: { error: unknown; retry: () => void }) {
+function RankingsError({ what, error, retry }: { what: string; error: unknown; retry: () => void }) {
   return (
     <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line-row) py-4 text-copy-14 text-negative">
-      <p>{extractApiErrorInfo(error).message || describeError(error)}</p>
+      <p>Could not load {what}: {extractErrorMessage(error)}</p>
       <button type="button" onClick={retry} className={secondaryBtnClass}>
         Try again
       </button>
@@ -614,7 +613,7 @@ export function SeoDataSection({
     return (
       <section aria-label="Rankings" className="min-w-0 space-y-6">
         <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
-        <RankingsError error={context.error} retry={() => { void context.refetch() }} />
+        <RankingsError what="rankings" error={context.error} retry={() => { void context.refetch() }} />
       </section>
     )
   }
@@ -623,7 +622,7 @@ export function SeoDataSection({
     return (
       <section aria-label="Rankings" className="min-w-0 space-y-6">
         <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
-        <RankingsError error={profiles.error} retry={() => { void profiles.refetch() }} />
+        <RankingsError what="rankings" error={profiles.error} retry={() => { void profiles.refetch() }} />
       </section>
     )
   }
@@ -642,7 +641,7 @@ export function SeoDataSection({
     return (
       <section aria-label="Rankings" className="min-w-0 space-y-6">
         <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
-        <RankingsError error={selectedRun.error} retry={() => { void selectedRun.refetch() }} />
+        <RankingsError what="this update" error={selectedRun.error} retry={() => { void selectedRun.refetch() }} />
         {selectedProfile && (
           <button type="button" onClick={returnToLatest} className={secondaryBtnClass}>
             View latest data
@@ -939,7 +938,7 @@ function RankingsWorkspace({
       </div>
 
       {overview.error && (
-        <RankingsError error={overview.error} retry={() => { void overview.refetch() }} />
+        <RankingsError what="the ranking totals" error={overview.error} retry={() => { void overview.refetch() }} />
       )}
 
       {overview.isPending ? (
@@ -1133,7 +1132,7 @@ function UpdateRankingsSheet({
       const nextQuote = await intentMutation.mutateAsync({ path, body: { profileId: profile.id } })
       setQuote(nextQuote)
     } catch (cause) {
-      setSheetError(describeError(cause))
+      setSheetError(extractErrorMessage(cause))
     }
   }, [intentMutation, path, profile.id, sourceIssue])
 
@@ -1206,7 +1205,7 @@ function UpdateRankingsSheet({
         addToast({ tone: 'caution', title: 'Settings updated elsewhere', detail: 'Reloaded the current search settings.' })
         await invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
       }
-      setSheetError(describeError(cause))
+      setSheetError(extractErrorMessage(cause))
     } finally {
       setSavingLocale(false)
     }
@@ -1250,7 +1249,7 @@ function UpdateRankingsSheet({
         pendingSyncRef.current = null
         await invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
       }
-      setSheetError(describeError(cause))
+      setSheetError(extractErrorMessage(cause))
     }
   }
 
@@ -1730,7 +1729,7 @@ function RankedSearchesAndPagesList({
         }
       })
       .catch(cause => {
-        if (!cancelled) setError(describeError(cause))
+        if (!cancelled) setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -1762,7 +1761,7 @@ function RankedSearchesAndPagesList({
       setRows(prev => [...prev, ...res.items])
       setFilteredTotal(res.total)
     } catch (cause) {
-      setError(describeError(cause))
+      setError(extractErrorMessage(cause))
     } finally {
       setLoadingMore(false)
     }
@@ -1854,11 +1853,11 @@ function RankedSearchesAndPagesList({
         </div>
       </div>
 
-      {error && <RankingsError error={error} retry={() => updateSearchParams({})} />}
+      {error && <RankingsError what="this list" error={error} retry={() => updateSearchParams({})} />}
 
       {byPage ? (
         <>
-          <div className="overflow-x-auto">
+          <div className="stack-table overflow-x-auto">
             <table className="w-full table-fixed border-collapse text-copy-15">
               <caption className="sr-only">Ranking pages</caption>
               <thead>
@@ -1890,11 +1889,11 @@ function RankedSearchesAndPagesList({
                             <span className="text-secondary">Not supplied</span>
                           )}
                         </td>
-                        <td className="pr-4 tabular-nums text-primary">{INTEGER.format(page.keywordCount)}</td>
-                        <td className="pr-4 tabular-nums text-primary">
+                        <td data-label="Searches" className="pr-4 tabular-nums text-primary">{INTEGER.format(page.keywordCount)}</td>
+                        <td data-label="Best position" className="pr-4 tabular-nums text-primary">
                           {page.bestRank != null ? INTEGER.format(page.bestRank) : ''}
                         </td>
-                        <td className="pr-4 tabular-nums text-primary">
+                        <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
                           {formatVisits(page.totalEstimatedTraffic)}
                         </td>
                         <td className="w-11 pr-0 text-right">
@@ -1951,7 +1950,7 @@ function RankedSearchesAndPagesList({
         </>
       ) : (
         <>
-          <div className="overflow-x-auto">
+          <div className="stack-table overflow-x-auto">
             <table className="w-full table-fixed border-collapse text-copy-15">
               <caption className="sr-only">Searches you rank for</caption>
               <thead>
@@ -2008,16 +2007,16 @@ function RankedSearchesAndPagesList({
                             )}
                           </div>
                         </td>
-                        <td className="pr-4 tabular-nums text-primary">
+                        <td data-label="Position" className="pr-4 tabular-nums text-primary">
                           {row.rankOrganic != null ? INTEGER.format(row.rankOrganic) : ''}
                         </td>
-                        <td className="pr-4 tabular-nums text-primary">
+                        <td data-label="Searches a month" className="pr-4 tabular-nums text-primary">
                           {row.searchVolume != null ? INTEGER.format(row.searchVolume) : ''}
                         </td>
-                        <td className="pr-4 tabular-nums text-primary">
+                        <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
                           {formatVisits(row.estimatedTraffic)}
                         </td>
-                        <td className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.url ?? undefined}>
+                        <td data-label="Page" className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.url ?? undefined}>
                           {pathText}
                         </td>
                         {canExpand && (
@@ -2141,7 +2140,7 @@ function ExpandedKeywordReadings({
         {history.isPending ? (
           <span className="text-secondary">Loading…</span>
         ) : history.error ? (
-          <span className="text-negative">{describeError(history.error)}</span>
+          <span className="text-negative">{extractErrorMessage(history.error)}</span>
         ) : (
           (history.data?.points ?? []).map((pt, index) => {
             const label = formatEasternDay(pt.observedAt)
@@ -2209,7 +2208,7 @@ function ExpandedPageSearches({
         setItems(res.items.filter(row => row.url === pageUrl).slice(0, 8))
       })
       .catch(cause => {
-        if (!cancelled) setError(describeError(cause))
+        if (!cancelled) setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -2342,7 +2341,7 @@ function TrackedQueriesView({
         setTotal(res.total)
       })
       .catch(cause => {
-        if (!cancelled) setError(describeError(cause))
+        if (!cancelled) setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -2376,7 +2375,7 @@ function TrackedQueriesView({
       setRows(prev => [...prev, ...res.items])
       setTotal(res.total)
     } catch (cause) {
-      setError(describeError(cause))
+      setError(extractErrorMessage(cause))
     } finally {
       setLoadingMore(false)
     }
@@ -2394,7 +2393,7 @@ function TrackedQueriesView({
   }, [rows, summary.data?.groups])
 
   if (summary.error) {
-    return <RankingsError error={summary.error} retry={() => { void summary.refetch() }} />
+    return <RankingsError what="places" error={summary.error} retry={() => { void summary.refetch() }} />
   }
   if (!totals) {
     return <p role="status" className="text-copy-14 text-secondary">Loading tracked queries…</p>
@@ -2474,9 +2473,9 @@ function TrackedQueriesView({
           </div>
         </div>
 
-        {error && <RankingsError error={error} retry={() => setActiveTab(effectiveTab)} />}
+        {error && <RankingsError what="the tracked queries" error={error} retry={() => setActiveTab(effectiveTab)} />}
 
-        <div className="overflow-x-auto">
+        <div className="stack-table overflow-x-auto">
           <table aria-labelledby={queriesHeadingId} className="w-full table-fixed border-collapse text-copy-15">
             <thead>
               <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
@@ -2499,25 +2498,25 @@ function TrackedQueriesView({
                       {row.queryText}
                     </td>
                     {hasPlaces && (
-                      <td className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.marketLabel}>
+                      <td data-label="Place" className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.marketLabel}>
                         {row.marketKey === 'project' ? '' : row.marketLabel}
                       </td>
                     )}
-                    <td className="pr-4 tabular-nums">
+                    <td data-label="Your position" className="pr-4 tabular-nums">
                       {row.rankOrganic != null ? (
                         <span className="text-primary">{INTEGER.format(row.rankOrganic)}</span>
                       ) : (
                         <span className="text-copy-14 text-secondary">{stateLabel}</span>
                       )}
                     </td>
-                    <td className="min-w-0 truncate pr-4" title={row.topCompetitor?.domain}>
+                    <td data-label="Best competitor" className="min-w-0 truncate pr-4" title={row.topCompetitor?.domain}>
                       {row.topCompetitor ? (
                         <span className="text-primary">{row.topCompetitor.domain}</span>
                       ) : (
                         <span className="text-copy-14 text-secondary">None</span>
                       )}
                     </td>
-                    <td className="pr-0 tabular-nums text-primary">
+                    <td data-label="Their position" className="pr-0 tabular-nums text-primary">
                       {row.topCompetitor ? INTEGER.format(row.topCompetitor.rankOrganic) : ''}
                     </td>
                   </tr>
@@ -2599,7 +2598,7 @@ function SearchDemandView({
         setTotal(res.total)
       })
       .catch(cause => {
-        if (!cancelled) setError(describeError(cause))
+        if (!cancelled) setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -2648,9 +2647,9 @@ function SearchDemandView({
         </div>
       </div>
 
-      {error && <RankingsError error={error} retry={() => setVisibleLimit(INITIAL_ROWS)} />}
+      {error && <RankingsError what="search demand" error={error} retry={() => setVisibleLimit(INITIAL_ROWS)} />}
 
-      <div className="overflow-x-auto">
+      <div className="stack-table overflow-x-auto">
         <table aria-labelledby={headingId} className="w-full table-fixed border-collapse text-copy-15">
           <thead>
             <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
@@ -2670,28 +2669,28 @@ function SearchDemandView({
                 <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.keyword}>
                   {row.keyword}
                 </td>
-                <td className="pr-4 tabular-nums">
+                <td data-label="Searches a month" className="pr-4 tabular-nums">
                   {row.searchVolume != null ? (
                     <span className="text-primary">{INTEGER.format(row.searchVolume)}</span>
                   ) : (
                     <span className="text-copy-14 text-secondary">Not known</span>
                   )}
                 </td>
-                <td className="pr-4 tabular-nums">
+                <td data-label="Price of a click" className="pr-4 tabular-nums">
                   {row.cpcUsd != null ? (
                     <span className="text-primary">{USD.format(row.cpcUsd)}</span>
                   ) : (
                     <span className="text-copy-14 text-secondary">Not known</span>
                   )}
                 </td>
-                <td className="pr-4 tabular-nums">
+                <td data-label="How hard to rank" className="pr-4 tabular-nums">
                   {row.keywordDifficulty != null ? (
                     <span className="text-primary">{INTEGER.format(row.keywordDifficulty)} of 100</span>
                   ) : (
                     <span className="text-copy-14 text-secondary">Not known</span>
                   )}
                 </td>
-                <td className="pr-0 text-copy-14 text-secondary">
+                <td data-label="What people want" className="pr-0 text-copy-14 text-secondary">
                   {formatIntent(row.searchIntent)}
                 </td>
               </tr>
@@ -2812,7 +2811,7 @@ function KeywordGapsView({
         setRawTotal(backendTotal)
       })
       .catch(cause => {
-        if (!cancelled) setError(describeError(cause))
+        if (!cancelled) setError(extractErrorMessage(cause))
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -2844,7 +2843,7 @@ function KeywordGapsView({
       setRawOffset(nextOffset)
       setRawTotal(backendTotal)
     } catch (cause) {
-      setError(describeError(cause))
+      setError(extractErrorMessage(cause))
     } finally {
       setLoadingMore(false)
     }
@@ -2876,9 +2875,9 @@ function KeywordGapsView({
         </div>
       </div>
 
-      {error && <RankingsError error={error} retry={() => setActiveTab(effectiveTab)} />}
+      {error && <RankingsError what="the keyword gaps" error={error} retry={() => setActiveTab(effectiveTab)} />}
 
-      <div className="overflow-x-auto">
+      <div className="stack-table overflow-x-auto">
         <table className="w-full table-fixed border-collapse text-copy-15">
           <caption className="sr-only">Search gaps</caption>
           <thead>
@@ -2902,25 +2901,25 @@ function KeywordGapsView({
                 <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.keyword}>
                   {row.keyword}
                 </td>
-                <td className="pr-4 tabular-nums">
+                <td data-label="Searches a month" className="pr-4 tabular-nums">
                   {row.searchVolume != null ? (
                     <span className="text-primary">{INTEGER.format(row.searchVolume)}</span>
                   ) : (
                     <span className="text-copy-14 text-secondary">Not known</span>
                   )}
                 </td>
-                <td className="min-w-0 truncate pr-4 text-primary" title={row.competitor.value}>
+                <td data-label="Competitor" className="min-w-0 truncate pr-4 text-primary" title={row.competitor.value}>
                   {row.competitor.value}
                 </td>
-                <td className="pr-4 tabular-nums text-primary">
+                <td data-label="Their position" className="pr-4 tabular-nums text-primary">
                   {INTEGER.format(row.competitorRankOrganic)}
                 </td>
                 {!isMissingTab && (
-                  <td className="pr-4 tabular-nums text-primary">
+                  <td data-label="Your position" className="pr-4 tabular-nums text-primary">
                     {row.targetRankOrganic != null ? INTEGER.format(row.targetRankOrganic) : ''}
                   </td>
                 )}
-                <td className="pr-0 tabular-nums">
+                <td data-label="How hard to rank" className="pr-0 tabular-nums">
                   {row.keywordDifficulty != null ? (
                     <span className="text-primary">{INTEGER.format(row.keywordDifficulty)} of 100</span>
                   ) : (
@@ -3044,7 +3043,7 @@ function SearchCompetitorsView({
           setDomainRows(sorted)
         })
         .catch(cause => {
-          if (!cancelled) setError(describeError(cause))
+          if (!cancelled) setError(extractErrorMessage(cause))
         })
         .finally(() => {
           if (!cancelled) setLoading(false)
@@ -3072,7 +3071,7 @@ function SearchCompetitorsView({
           setCompetitorTotal(res.total)
         })
         .catch(cause => {
-          if (!cancelled) setError(describeError(cause))
+          if (!cancelled) setError(extractErrorMessage(cause))
         })
         .finally(() => {
           if (!cancelled) setLoading(false)
@@ -3127,7 +3126,7 @@ function SearchCompetitorsView({
       await invalidateProjectQueryDomain(queryClient, 'project', { projectName })
       addToast({ tone: 'positive', title: `Tracking ${domain}` })
     } catch (cause) {
-      setError(describeError(cause))
+      setError(extractErrorMessage(cause))
     } finally {
       setTrackingDomain(null)
     }
@@ -3165,9 +3164,9 @@ function SearchCompetitorsView({
         </div>
       </div>
 
-      {error && <RankingsError error={error} retry={() => setRetryKey(v => v + 1)} />}
+      {error && <RankingsError what="the search competitors" error={error} retry={() => setRetryKey(v => v + 1)} />}
 
-      <div className="overflow-x-auto">
+      <div className="stack-table overflow-x-auto">
         {effectiveTab === 'sites' ? (
           <table aria-labelledby={tabs.length > 1 ? undefined : headingId} className="w-full table-fixed border-collapse text-copy-15">
             {tabs.length > 1 && <caption className="sr-only">Tracked competitors</caption>}
@@ -3195,13 +3194,13 @@ function SearchCompetitorsView({
                     <td className="min-w-0 truncate pr-4 text-primary" title={row.target.value}>
                       {isYou ? `${row.target.value}, you` : row.target.value}
                     </td>
-                    <td className="pr-4 tabular-nums text-primary">
+                    <td data-label="Searches it ranks for" className="pr-4 tabular-nums text-primary">
                       {row.organicKeywords != null ? INTEGER.format(row.organicKeywords) : ''}
                     </td>
-                    <td className="pr-4 tabular-nums text-primary">
+                    <td data-label="On the first page" className="pr-4 tabular-nums text-primary">
                       {hasTop10Data ? INTEGER.format(inTop10) : ''}
                     </td>
-                    <td className="pr-0 tabular-nums text-primary">
+                    <td data-label="Estimated visits a month" className="pr-0 tabular-nums text-primary">
                       {row.estimatedOrganicTraffic != null ? INTEGER.format(Math.round(row.estimatedOrganicTraffic)) : ''}
                     </td>
                   </tr>
@@ -3239,13 +3238,13 @@ function SearchCompetitorsView({
                     <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.domain}>
                       {row.domain}
                     </td>
-                    <td className="pr-4 tabular-nums text-primary">
+                    <td data-label="Searches you share" className="pr-4 tabular-nums text-primary">
                       {row.sharedKeywords != null ? INTEGER.format(row.sharedKeywords) : ''}
                     </td>
-                    <td className="pr-4 tabular-nums text-primary">
+                    <td data-label="Average position" className="pr-4 tabular-nums text-primary">
                       {row.averagePosition != null ? NUMBER.format(row.averagePosition) : ''}
                     </td>
-                    <td className="pr-4 tabular-nums text-primary">
+                    <td data-label="Estimated visits a month" className="pr-4 tabular-nums text-primary">
                       {row.estimatedOrganicTraffic != null ? INTEGER.format(Math.round(row.estimatedOrganicTraffic)) : ''}
                     </td>
                     {canWriteProject && (

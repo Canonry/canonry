@@ -5,13 +5,13 @@ import {
   getApiV1ProjectsByNameVisibilityReport,
 } from '@canonry/canonry-api-client'
 import {
-  describeError,
   formatPercent,
   formatZonedInstant,
   RatioUnits,
   windowCutoff,
   type QueryClassFilter,
 } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 
 import { heyClient, isEmbed } from '../../api.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
@@ -282,7 +282,7 @@ export function VisibilityExportSheet({
 
       onOpenChange(false)
     } catch (err) {
-      setError(describeError(err))
+      setError(extractErrorMessage(err))
     } finally {
       setDownloading(false)
     }

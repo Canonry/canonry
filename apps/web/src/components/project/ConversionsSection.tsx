@@ -11,7 +11,6 @@ import {
 } from 'lucide-react'
 import {
   deltaPercent,
-  describeError,
   formatCalendarDay,
   formatMicros,
   formatNumber,
@@ -50,7 +49,7 @@ import {
 import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
-import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
+import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
 import { addToast } from '../../lib/toast-store.js'
 import { cn } from '../../lib/utils.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
@@ -546,7 +545,7 @@ function KeyEventsView({
     return (
       <EmptyPanel
         title="Could not load Google Analytics status"
-        body={describeError(gaStatusQuery.error)}
+        body={extractErrorMessage(gaStatusQuery.error)}
         action={(
           <button
             type="button"
@@ -583,7 +582,7 @@ function KeyEventsView({
     return (
       <EmptyPanel
         title="Key events did not load"
-        body={overviewQuery.error ? describeError(overviewQuery.error) : 'Try again in a moment.'}
+        body={overviewQuery.error ? extractErrorMessage(overviewQuery.error) : 'Try again in a moment.'}
         action={(
           <button
             type="button"
@@ -758,7 +757,7 @@ function KeyEventsView({
   return (
     <>
       <div data-numbers="" className="tabs flex flex-col border-b border-(--line-row) min-[960px]:flex-row min-[960px]:items-end">
-        <div role="tablist" aria-label="Key events metrics" className="tabset flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10">
+        <div role="tablist" aria-label="Key events metrics" className="flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10">
           <button
             type="button"
             role="tab"
@@ -926,7 +925,7 @@ function KeyEventsView({
           <p role="status" className="py-6 text-copy-15 text-secondary">Loading channels…</p>
         ) : analysisQuery.isError ? (
           <p role="alert" className="py-6 text-copy-15 text-negative">
-            Could not load channels: {describeError(analysisQuery.error)}
+            Could not load channels: {extractErrorMessage(analysisQuery.error)}
           </p>
         ) : analysis?.leads.status === 'never-synced' ? (
           <p className="py-6 text-copy-15 text-secondary">Key events are not read yet</p>
@@ -940,7 +939,7 @@ function KeyEventsView({
           </p>
         ) : (
           <>
-            <div className="overflow-x-auto">
+            <div className="stack-table overflow-x-auto">
               <table className="w-full table-fixed border-collapse">
                 <thead>
                   <tr>
@@ -1004,15 +1003,15 @@ function KeyEventsView({
                       <td className="h-15 border-b border-(--line-row) pr-4 text-copy-15 font-medium text-primary">
                         <span data-quote="" className="block truncate" title={row.label}>{row.label}</span>
                       </td>
-                      <td className="h-15 border-b border-(--line-row) pr-4 text-copy-15 tabular-nums text-primary">
+                      <td data-label="Key events" className="h-15 border-b border-(--line-row) pr-4 text-copy-15 tabular-nums text-primary">
                         {row.eventCount.toLocaleString('en-US')}
                       </td>
-                      <td className="h-15 border-b border-(--line-row) pr-4 text-copy-15 tabular-nums text-primary">
+                      <td data-label="Per 100 visits" className="h-15 border-b border-(--line-row) pr-4 text-copy-15 tabular-nums text-primary">
                         {row.sessions > 0
                           ? (row.eventCount > 0 ? ((row.eventCount / row.sessions) * 100).toFixed(1) : '0')
                           : ''}
                       </td>
-                      <td className="h-15 border-b border-(--line-row) pr-4 text-copy-14">
+                      <td data-label="Change" className="h-15 border-b border-(--line-row) pr-4 text-copy-14">
                         <DailyDelta
                           current={row.eventCount}
                           previous={row.prevEventCount}
@@ -1278,7 +1277,7 @@ function GoogleAdsView({
     return (
       <EmptyPanel
         title="Could not load Google Ads status"
-        body={describeError(googleAdsStatusQuery.error)}
+        body={extractErrorMessage(googleAdsStatusQuery.error)}
         action={(
           <button
             type="button"
@@ -1315,7 +1314,7 @@ function GoogleAdsView({
     return (
       <EmptyPanel
         title="Google Ads data did not load"
-        body={performanceQuery.error ? describeError(performanceQuery.error) : 'Try again in a moment.'}
+        body={performanceQuery.error ? extractErrorMessage(performanceQuery.error) : 'Try again in a moment.'}
         action={(
           <button
             type="button"
@@ -1689,7 +1688,7 @@ function GoogleAdsView({
                 <p className="py-6 text-copy-15 text-secondary">No matches</p>
               ) : (
                 <>
-                  <div className="overflow-x-auto">
+                  <div className="stack-table overflow-x-auto">
                     <table className="w-full table-fixed border-collapse">
                       <thead>
                         <tr>
@@ -1723,13 +1722,13 @@ function GoogleAdsView({
                                     {statusWord ? <span className="text-copy-14 text-secondary">{statusWord}</span> : null}
                                   </div>
                                 </td>
-                                <td className={cn('h-15 pr-4 text-copy-15 tabular-nums text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                <td data-label="Spent" className={cn('h-15 pr-4 text-copy-15 tabular-nums text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
                                   {formatAdsMoney(campaign.totals.costMicros, currency)}
                                 </td>
-                                <td className={cn('h-15 pr-4 text-copy-15 tabular-nums text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                <td data-label="Clicks" className={cn('h-15 pr-4 text-copy-15 tabular-nums text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
                                   {campaign.totals.clicks.toLocaleString('en-US')}
                                 </td>
-                                <td className={cn('h-15 pr-4 text-copy-15 tabular-nums text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                                <td data-label="Conversions" className={cn('h-15 pr-4 text-copy-15 tabular-nums text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
                                   {CONVERSION_FORMAT.format(campaign.totals.conversions)}
                                 </td>
                                 <td className={cn('h-15 w-11 text-right', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
@@ -1779,7 +1778,7 @@ function GoogleAdsView({
                 </>
               )
             ) : activeTab === 'linked' ? (
-              <div className="overflow-x-auto">
+              <div className="stack-table overflow-x-auto">
                 <table className="w-full table-fixed border-collapse">
                   <thead>
                     <tr>
@@ -1810,7 +1809,7 @@ function GoogleAdsView({
                                 {contract.name}
                               </span>
                             </td>
-                            <td className={cn('h-15 pr-4 text-copy-15', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                            <td data-label="In Google Ads" className={cn('h-15 pr-4 text-copy-15', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
                               {adsAction ? (
                                 <span data-quote="" title={adsAction.name} className="block truncate text-primary">{adsAction.name}</span>
                               ) : !adsActionsSynced ? (
@@ -1824,7 +1823,7 @@ function GoogleAdsView({
                                 </InfoTooltip>
                               )}
                             </td>
-                            <td className={cn('h-15 pr-4 text-copy-15', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                            <td data-label="Website tag" className={cn('h-15 pr-4 text-copy-15', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
                               {gtmTag ? (
                                 <span data-quote="" title={gtmTag.name} className="block truncate text-primary">{gtmTag.name}</span>
                               ) : !gtmTagsSynced ? (
@@ -1838,7 +1837,7 @@ function GoogleAdsView({
                                 </InfoTooltip>
                               )}
                             </td>
-                            <td className={cn('h-15 pr-4 text-copy-15 text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
+                            <td data-label="Event in Google Analytics" className={cn('h-15 pr-4 text-copy-15 text-primary', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
                               <span data-quote="" title={contract.eventName} className="block truncate">{contract.eventName}</span>
                             </td>
                             <td className={cn('h-15 w-11 text-right', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
@@ -1897,7 +1896,7 @@ function GoogleAdsView({
                 if (items.length === 0) return <p className="py-6 text-copy-15 text-secondary">No matches</p>
                 return (
                   <>
-                    <div className="overflow-x-auto">
+                    <div className="stack-table overflow-x-auto">
                       <table className="w-full table-fixed border-collapse">
                         <thead>
                           <tr>
@@ -1914,7 +1913,7 @@ function GoogleAdsView({
                                   {item.detail ? <span className="truncate text-copy-14 text-secondary">{item.detail}</span> : null}
                                 </div>
                               </td>
-                              <td className={cn('h-15 border-b border-(--line-row) pr-4 text-copy-15', item.active ? 'text-primary' : 'text-secondary')}>
+                              <td data-label="State" className={cn('h-15 border-b border-(--line-row) pr-4 text-copy-15', item.active ? 'text-primary' : 'text-secondary')}>
                                 {item.active ? 'On' : 'Off'}
                               </td>
                             </tr>

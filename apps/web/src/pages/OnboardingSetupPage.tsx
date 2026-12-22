@@ -25,13 +25,13 @@ import {
   RunKinds,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
   SchedulableRunKinds,
-  describeError,
   formatLocaleLabel,
   normalizeProjectName,
   suggestedBrandName,
   uniqueQueryTexts,
   type LocationContext,
 } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../lib/extract-error-message.js'
 
 import {
   ApiError,
@@ -808,7 +808,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
       }
     } catch (err) {
       setOauthBusyType(null)
-      setGoogleError(describeError(err))
+      setGoogleError(extractErrorMessage(err))
     }
   }
 
@@ -821,7 +821,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
       await saveGoogleProperty(createdProject.name, 'gsc', siteUrl)
       setGoogleNotice('Search Console property saved.')
     } catch (err) {
-      setGoogleError(describeError(err))
+      setGoogleError(extractErrorMessage(err))
     } finally {
       setSavingGscProperty(false)
     }
@@ -836,7 +836,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
       await saveGoogleProperty(createdProject.name, 'ga4', propertyId)
       setGoogleNotice('Google Analytics property saved.')
     } catch (err) {
-      setGoogleError(describeError(err))
+      setGoogleError(extractErrorMessage(err))
     } finally {
       setSavingGaProperty(false)
     }
@@ -856,12 +856,12 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
         },
       })
       if (response.error !== undefined) {
-        setGoogleError(describeError(response.error))
+        setGoogleError(extractErrorMessage(response.error))
       } else {
         setGbpDiscoverResult(`${response.data.totalSelected} of ${response.data.totalDiscovered} locations followed`)
       }
     } catch (err) {
-      setGoogleError(describeError(err))
+      setGoogleError(extractErrorMessage(err))
     } finally {
       setGbpDiscovering(false)
     }
@@ -902,7 +902,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
         setGenerateMessage('No new queries suggested.')
       }
     } catch (err) {
-      setGenerateError(describeError(err))
+      setGenerateError(extractErrorMessage(err))
     } finally {
       setGeneratingQueries(false)
     }
@@ -956,7 +956,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
         replace: true,
       })
     } catch (err) {
-      setStep3Error(describeError(err))
+      setStep3Error(extractErrorMessage(err))
       setStep3Busy(false)
     }
   }
@@ -977,7 +977,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
         replace: true,
       })
     } catch (err) {
-      setStep3Error(describeError(err))
+      setStep3Error(extractErrorMessage(err))
       setStep3Busy(false)
     }
   }

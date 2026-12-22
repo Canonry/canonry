@@ -11,7 +11,6 @@ import {
   Tag,
 } from 'lucide-react'
 import {
-  describeError,
   formatLocaleLabel,
   measurementConfigSchema,
   RunKinds,
@@ -21,6 +20,7 @@ import {
   type SeoQuote,
   type WebAnalyticsProviderDescriptor,
 } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import {
   deleteApiV1ProjectsByNameWebAnalyticsConnectionsByProvider,
   patchApiV1ProjectsByName,
@@ -127,8 +127,14 @@ const SEO_CAPABILITY_LABELS: Record<SeoCapability, string> = {
   'keyword-metrics': 'Search demand',
 }
 
-function updatedLabel(iso: string | null | undefined): string {
+/** `undefined` is a date that has not loaded, so it prints nothing. */
+function updatedLabel(iso: string | null | undefined): string | undefined {
+  if (iso === undefined) return undefined
   return iso ? `Updated ${formatSweepDay(iso)}` : 'No update yet'
+}
+
+function readError(query: { isError: boolean; error: unknown }): string | undefined {
+  return query.isError ? extractErrorMessage(query.error) : undefined
 }
 
 function openExternalOauthPopup(url: string, onClosed: () => void): void {
@@ -155,7 +161,7 @@ function useLatestCompletedRunDate(projectName: string, kind: RunKind, enabled: 
     staleTime: 30_000,
     retry: false,
   })
-  return query.data?.[0]?.finishedAt ?? null
+  return query.data ? query.data[0]?.finishedAt ?? null : undefined
 }
 
 export interface ProjectConnectionsTabProps {
@@ -260,16 +266,16 @@ export function ProjectConnectionsTab({
 
   const webAnalyticsCatalogQuery = useQuery({
     ...getApiV1WebAnalyticsProvidersOptions({ client: heyClient }),
-    enabled: editable,
+    enabled: !embed && !demo,
     retry: false,
   })
   const webAnalyticsStatusQuery = useQuery({
     ...getApiV1ProjectsByNameWebAnalyticsStatusOptions({
       client: heyClient,
       path: { name: projectName },
-      query: { includeConflicts: true },
+      query: { includeConflicts: editable },
     }),
-    enabled: editable,
+    enabled: !embed && !demo,
     retry: false,
   })
   const webAnalyticsProviders = webAnalyticsCatalogQuery.data?.providers ?? []
@@ -299,6 +305,21 @@ export function ProjectConnectionsTab({
     retry: false,
   })
   const seoConnected = (seoProfilesQuery.data?.profiles.length ?? 0) > 0
+
+  // A source counts as not connected only once its own status says so. Until then, or when
+  // that read fails, a Connect button could replace a connection that works.
+  const statusReads = [
+    { names: ['Google Search Console', 'Google Business Profile'], query: googleConnectionsQuery },
+    { names: ['Google Analytics'], query: gaStatusQuery },
+    { names: ['Bing Webmaster Tools'], query: bingStatusQuery },
+    { names: ['Google Ads'], query: googleAdsStatusQuery },
+    { names: ['Google Tag Manager'], query: gtmStatusQuery },
+    { names: ['Web analytics'], query: webAnalyticsStatusQuery },
+    { names: ['Server logs'], query: trafficSourcesQuery },
+    { names: ['Search data'], query: seoProfilesQuery },
+  ]
+  const statusesLoading = statusReads.some(({ query }) => query.isLoading)
+  const failedStatusReads = statusReads.filter(({ query }) => query.isError && query.data === undefined)
 
   // --- Latest completed run timestamps per connected source ---
   const gscFinishedAt = useLatestCompletedRunDate(projectName, RunKinds['gsc-sync'], Boolean(gscConn))
@@ -558,7 +579,7 @@ export function ProjectConnectionsTab({
         setActionNotice('Finish signing in with Google in the popup window.')
       }
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     }
   }
 
@@ -573,7 +594,7 @@ export function ProjectConnectionsTab({
       setChangingProperty(null)
       addToast({ title: 'Saved', detail: `Search Console linked to ${gscSelectedProp}.`, tone: 'positive' })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     } finally {
       setGscBusy(false)
     }
@@ -619,7 +640,7 @@ export function ProjectConnectionsTab({
       setRowOpen('c-ga', false, true)
       addToast({ title: 'Saved', detail: 'Lead event names updated.', tone: 'positive' })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     } finally {
       setGaBusy(false)
     }
@@ -643,7 +664,7 @@ export function ProjectConnectionsTab({
       setRowOpen('c-ga', false, true)
       addToast({ title: 'Google Analytics connected', detail: `Property ${id} connected.`, tone: 'positive' })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     } finally {
       setGaBusy(false)
     }
@@ -668,7 +689,7 @@ export function ProjectConnectionsTab({
       setRowOpen('c-gbp', false, true)
       addToast({ title: 'Saved', detail: 'Business Profile places updated.', tone: 'positive' })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     }
   }
 
@@ -690,7 +711,7 @@ export function ProjectConnectionsTab({
         void googleAdsStatusQuery.refetch()
       })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     }
   }
 
@@ -708,7 +729,7 @@ export function ProjectConnectionsTab({
         void gtmStatusQuery.refetch()
       })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     }
   }
 
@@ -746,7 +767,7 @@ export function ProjectConnectionsTab({
       setRowOpen(`c-wa-${descriptor.id}`, false, true)
       addToast({ title: `${descriptor.displayName} connected`, tone: 'positive' })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     } finally {
       setWaBusy(false)
     }
@@ -767,7 +788,7 @@ export function ProjectConnectionsTab({
       await invalidateProjectQueryDomain(queryClient, 'webAnalytics', { projectName })
       addToast({ title: `${label} disconnected`, tone: 'neutral' })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     } finally {
       setWaBusy(false)
     }
@@ -788,7 +809,7 @@ export function ProjectConnectionsTab({
       seoPendingIdempotency.current = crypto.randomUUID()
       setSeoReview(quote)
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     }
   }
 
@@ -813,7 +834,7 @@ export function ProjectConnectionsTab({
       void invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
       addToast({ title: 'Search data update started', tone: 'neutral' })
     } catch (err) {
-      setActionError(describeError(err))
+      setActionError(extractErrorMessage(err))
     }
   }
 
@@ -822,9 +843,17 @@ export function ProjectConnectionsTab({
     conn,
     descriptor: webAnalyticsProviders.find(p => p.id === conn.provider),
   }))
-  const notConnectedWebAnalyticsProviders = webAnalyticsProviders.filter(
-    provider => !webAnalyticsConnections.some(conn => conn.provider === provider.id),
-  )
+  const notConnectedWebAnalyticsProviders = webAnalyticsStatusQuery.data
+    ? webAnalyticsProviders.filter(provider => !webAnalyticsConnections.some(conn => conn.provider === provider.id))
+    : []
+  const gscNotConnected = Boolean(googleConnectionsQuery.data) && !gscConn
+  const gbpNotConnected = Boolean(googleConnectionsQuery.data) && !gbpConn
+  const gaNotConnected = Boolean(gaStatus) && !gaConnected
+  const bingNotConnected = Boolean(bingStatusQuery.data) && !bingConnected
+  const googleAdsNotConnected = Boolean(googleAdsStatus) && !googleAdsConnected
+  const gtmNotConnected = Boolean(gtmStatus) && !gtmConnected
+  const logsNotConnected = Boolean(trafficSourcesQuery.data) && trafficSources.length === 0
+  const seoNotConnected = Boolean(seoProfilesQuery.data) && !seoConnected
 
   const hasAnyConnected = Boolean(
     gscConn
@@ -838,18 +867,17 @@ export function ProjectConnectionsTab({
     || seoConnected,
   )
 
-  const hasAnyNotConnected = Boolean(
-    !gscConn
-    || !gaConnected
+  // The public demo cannot read web analytics, so it names Amplitude without a status.
+  const hasAnyNotConnected = gscNotConnected
+    || gaNotConnected
     || notConnectedWebAnalyticsProviders.length > 0
-    || (webAnalyticsProviders.length === 0 && !connectedWebAnalyticsProviders.some(c => c.conn.provider === 'amplitude'))
-    || !bingConnected
-    || !gbpConn
-    || !googleAdsConnected
-    || !gtmConnected
-    || trafficSources.length === 0
-    || !seoConnected,
-  )
+    || demo
+    || bingNotConnected
+    || gbpNotConnected
+    || googleAdsNotConnected
+    || gtmNotConnected
+    || logsNotConnected
+    || seoNotConnected
 
   const trackedGbpLocations = gbpLocations.filter(l => l.selected)
   const gbpSummaryValue = trackedGbpLocations.length > 0
@@ -868,11 +896,26 @@ export function ProjectConnectionsTab({
     : 'Needs container'
 
   const countryName = formatLocaleLabel(project.country, project.language).split(' · ')[0] || project.country
-  const seoEvidenceAt = seoOverviewQuery.data?.evidenceRun?.finishedAt
+  const seoEvidenceAt = seoOverviewQuery.data ? seoOverviewQuery.data.evidenceRun?.finishedAt ?? null : undefined
   const primarySeoConnection = seoContextQuery.data?.connections.find(c => c.id === primarySeoProfile?.connectionId)
 
   return (
     <>
+      {failedStatusReads.length > 0 ? (
+        <div role="alert" className="mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <p className="text-copy-14 text-negative">
+            Could not load {failedStatusReads.flatMap(read => read.names).join(', ')}: {extractErrorMessage(failedStatusReads[0]!.query.error)}
+          </p>
+          <button
+            type="button"
+            onClick={() => { for (const { query } of failedStatusReads) void query.refetch() }}
+            className={OUTLINE_BTN_CLASS}
+          >
+            Try again
+          </button>
+        </div>
+      ) : null}
+
       {hasAnyConnected ? (
         <SettingSection id="connected-sources" title="Connected">
           {gscConn ? (
@@ -889,7 +932,7 @@ export function ProjectConnectionsTab({
               <p>{FEEDS.gsc}</p>
               {(changingProperty === 'c-gsc' || !gscConn.propertyId) && editable && isAdmin ? (
                 <Fields>
-                  <Field label="Property" htmlFor={`${fieldId}-gsc-prop`}>
+                  <Field label="Property" htmlFor={`${fieldId}-gsc-prop`} error={readError(gscPropertiesQuery)}>
                     <select
                       id={`${fieldId}-gsc-prop`}
                       disabled={gscPropertiesQuery.isPending || gscBusy}
@@ -928,7 +971,7 @@ export function ProjectConnectionsTab({
                         await invalidateProjectQueryDomain(queryClient, 'google')
                         await invalidateProjectQueryDomain(queryClient, 'gsc')
                       } catch (err) {
-                        setActionError(describeError(err))
+                        setActionError(extractErrorMessage(err))
                       } finally {
                         setGscBusy(false)
                       }
@@ -1028,7 +1071,7 @@ export function ProjectConnectionsTab({
 
               {changingProperty === 'c-ga' && editable && isAdmin ? (
                 <Fields>
-                  <Field label="Google Analytics property" htmlFor={`${fieldId}-ga-prop`}>
+                  <Field label="Google Analytics property" htmlFor={`${fieldId}-ga-prop`} error={readError(gaPropertiesQuery)}>
                     <select
                       id={`${fieldId}-ga-prop`}
                       disabled={gaPropertiesQuery.isPending || gaBusy}
@@ -1065,7 +1108,7 @@ export function ProjectConnectionsTab({
                         setConfirmDisconnect(null)
                         await refreshAllConnections()
                       } catch (err) {
-                        setActionError(describeError(err))
+                        setActionError(extractErrorMessage(err))
                       } finally {
                         setGaBusy(false)
                       }
@@ -1223,7 +1266,7 @@ export function ProjectConnectionsTab({
               {(changingProperty === 'c-bing' || !bingStatusQuery.data.siteUrl) && editable ? (
                 <Fields>
                   {isAdmin ? (
-                    <Field label="Verified site" htmlFor={`${fieldId}-bing-site`}>
+                    <Field label="Verified site" htmlFor={`${fieldId}-bing-site`} error={readError(bingSitesQuery)}>
                       <select
                         id={`${fieldId}-bing-site`}
                         disabled={bingSitesQuery.isPending || bingBusy}
@@ -1270,7 +1313,7 @@ export function ProjectConnectionsTab({
                         setConfirmDisconnect(null)
                         await invalidateProjectQueryDomain(queryClient, 'bing')
                       } catch (err) {
-                        setActionError(describeError(err))
+                        setActionError(extractErrorMessage(err))
                       } finally {
                         setBingBusy(false)
                       }
@@ -1294,7 +1337,7 @@ export function ProjectConnectionsTab({
                             await invalidateProjectQueryDomain(queryClient, 'bing')
                             addToast({ title: 'Saved', detail: 'Bing site updated.', tone: 'positive' })
                           } catch (err) {
-                            setActionError(describeError(err))
+                            setActionError(extractErrorMessage(err))
                           } finally {
                             setBingBusy(false)
                           }
@@ -1320,7 +1363,7 @@ export function ProjectConnectionsTab({
                             })
                             addToast({ title: 'Bing sync started', tone: 'neutral' })
                           } catch (err) {
-                            setActionError(describeError(err))
+                            setActionError(extractErrorMessage(err))
                           } finally {
                             setBingBusy(false)
                           }
@@ -1372,8 +1415,8 @@ export function ProjectConnectionsTab({
               <p>{FEEDS.gbp}</p>
               {editable && isAdmin ? (
                 <Fields>
-                  {gbpLocations.length === 0 ? (
-                    <Field label="Account" htmlFor={`${fieldId}-gbp-account`}>
+                  {awaitingGbpDiscovery ? (
+                    <Field label="Account" htmlFor={`${fieldId}-gbp-account`} error={readError(gbpAccountsQuery)}>
                       <select
                         id={`${fieldId}-gbp-account`}
                         disabled={gbpAccountsQuery.isPending || gbpDiscoverMutation.isPending}
@@ -1390,7 +1433,7 @@ export function ProjectConnectionsTab({
                         ))}
                       </select>
                     </Field>
-                  ) : (
+                  ) : gbpLocations.length > 0 ? (
                     <Field label="Account" htmlFor={`${fieldId}-gbp-account-ro`}>
                       <input
                         id={`${fieldId}-gbp-account-ro`}
@@ -1399,8 +1442,12 @@ export function ProjectConnectionsTab({
                         value={gbpLocations[0]?.accountName ?? gbpConn.domain}
                       />
                     </Field>
-                  )}
+                  ) : null}
                 </Fields>
+              ) : null}
+
+              {gbpLocationsQuery.isError ? (
+                <p role="alert" className="text-copy-14 text-negative">Could not load places: {extractErrorMessage(gbpLocationsQuery.error)}</p>
               ) : null}
 
               {editable && isAdmin && awaitingGbpDiscovery ? (
@@ -1461,7 +1508,7 @@ export function ProjectConnectionsTab({
                     </p>
                   ) : gbpDisconnectMutation.isError ? (
                     <p role="alert" className="text-copy-14 text-negative">
-                      {describeError(gbpDisconnectMutation.error)}
+                      {extractErrorMessage(gbpDisconnectMutation.error)}
                     </p>
                   ) : null}
                   <Saves
@@ -1558,7 +1605,7 @@ export function ProjectConnectionsTab({
               <p>{FEEDS.ads}</p>
               {(changingProperty === 'c-ads' || googleAdsStatus?.status === 'selection-required') && editable ? (
                 <Fields>
-                  <Field label="Customer account" htmlFor={`${fieldId}-ads-customer`}>
+                  <Field label="Customer account" htmlFor={`${fieldId}-ads-customer`} error={readError(adsCustomersQuery)}>
                     <select
                       id={`${fieldId}-ads-customer`}
                       disabled={adsCustomersQuery.isPending || adsSelectionMutation.isPending}
@@ -1696,7 +1743,7 @@ export function ProjectConnectionsTab({
               <p>{FEEDS.gtm}</p>
               {(changingProperty === 'c-gtm' || gtmStatus?.status === 'selection-required') && editable ? (
                 <Fields>
-                  <Field label="Account" third htmlFor={`${fieldId}-gtm-account`}>
+                  <Field label="Account" third htmlFor={`${fieldId}-gtm-account`} error={readError(gtmAccountsQuery)}>
                     <select
                       id={`${fieldId}-gtm-account`}
                       disabled={gtmAccountsQuery.isPending}
@@ -1716,7 +1763,7 @@ export function ProjectConnectionsTab({
                       ))}
                     </select>
                   </Field>
-                  <Field label="Container" third htmlFor={`${fieldId}-gtm-container`}>
+                  <Field label="Container" third htmlFor={`${fieldId}-gtm-container`} error={readError(gtmContainersQuery)}>
                     <select
                       id={`${fieldId}-gtm-container`}
                       disabled={!gtmAccountId || gtmContainersQuery.isPending}
@@ -1733,7 +1780,7 @@ export function ProjectConnectionsTab({
                       ))}
                     </select>
                   </Field>
-                  <Field label="Draft workspace" third htmlFor={`${fieldId}-gtm-workspace`} hint="Optional">
+                  <Field label="Draft workspace" third htmlFor={`${fieldId}-gtm-workspace`} hint="Optional" error={readError(gtmWorkspacesQuery)}>
                     <select
                       id={`${fieldId}-gtm-workspace`}
                       disabled={!gtmContainerId || gtmWorkspacesQuery.isPending}
@@ -1909,7 +1956,7 @@ export function ProjectConnectionsTab({
 
       {hasAnyNotConnected ? (
         <SettingSection id="not-connected-sources" title="Not connected">
-          {!gscConn ? (
+          {gscNotConnected ? (
             <SettingRow
               id="c-gsc"
               name="Google Search Console"
@@ -1923,7 +1970,7 @@ export function ProjectConnectionsTab({
               {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
               {editable ? (
-                isAdmin && !settingsQuery.isPending && !googleConfigured ? (
+                isAdmin && settingsQuery.data && !googleConfigured ? (
                   <p className="text-copy-14 text-secondary">
                     Configure the shared Google sign-in app in{' '}
                     {hasRouter ? (
@@ -1945,7 +1992,7 @@ export function ProjectConnectionsTab({
             </SettingRow>
           ) : null}
 
-          {!gaConnected ? (
+          {gaNotConnected ? (
             <SettingRow
               id="c-ga"
               name="Google Analytics"
@@ -1980,7 +2027,7 @@ export function ProjectConnectionsTab({
                           </select>
                         </Field>
                       ) : null}
-                      <Field label="GA4 Property ID" htmlFor={`${fieldId}-ga-connect-id`} hint="e.g. 123456789">
+                      <Field label="GA4 Property ID" htmlFor={`${fieldId}-ga-connect-id`} hint="e.g. 123456789" error={readError(gaPropertiesQuery)}>
                         <input
                           id={`${fieldId}-ga-connect-id`}
                           type="text"
@@ -2136,7 +2183,7 @@ export function ProjectConnectionsTab({
             )
           })}
 
-          {webAnalyticsProviders.length === 0 && !connectedWebAnalyticsProviders.some(c => c.conn.provider === 'amplitude') ? (
+          {demo ? (
             <SettingRow
               id="c-amp"
               name="Amplitude"
@@ -2150,7 +2197,7 @@ export function ProjectConnectionsTab({
             </SettingRow>
           ) : null}
 
-          {!bingConnected ? (
+          {bingNotConnected ? (
             <SettingRow
               id="c-bing"
               name="Bing Webmaster Tools"
@@ -2192,7 +2239,7 @@ export function ProjectConnectionsTab({
                         setBingApiKey('')
                         await invalidateProjectQueryDomain(queryClient, 'bing')
                       } catch (err) {
-                        setActionError(describeError(err))
+                        setActionError(extractErrorMessage(err))
                       } finally {
                         setBingBusy(false)
                       }
@@ -2203,7 +2250,7 @@ export function ProjectConnectionsTab({
             </SettingRow>
           ) : null}
 
-          {!gbpConn ? (
+          {gbpNotConnected ? (
             <SettingRow
               id="c-gbp"
               name="Google Business Profile"
@@ -2227,7 +2274,7 @@ export function ProjectConnectionsTab({
             </SettingRow>
           ) : null}
 
-          {!googleAdsConnected ? (
+          {googleAdsNotConnected ? (
             <SettingRow
               id="c-ads"
               name="Google Ads"
@@ -2268,7 +2315,7 @@ export function ProjectConnectionsTab({
             </SettingRow>
           ) : null}
 
-          {!gtmConnected ? (
+          {gtmNotConnected ? (
             <SettingRow
               id="c-gtm"
               name="Google Tag Manager"
@@ -2292,7 +2339,7 @@ export function ProjectConnectionsTab({
             </SettingRow>
           ) : null}
 
-          {trafficSources.length === 0 ? (
+          {logsNotConnected ? (
             <SettingRow
               id="c-logs"
               name="Server logs"
@@ -2313,7 +2360,7 @@ export function ProjectConnectionsTab({
             </SettingRow>
           ) : null}
 
-          {!seoConnected ? (
+          {seoNotConnected ? (
             <SettingRow
               id="c-seo"
               name="Search data"
@@ -2344,6 +2391,8 @@ export function ProjectConnectionsTab({
           ) : null}
         </SettingSection>
       ) : null}
+
+      {statusesLoading ? <p role="status" className="mt-6 text-copy-14 text-secondary">Loading connections</p> : null}
 
       {editable ? (
         <ConnectSourceDrawer

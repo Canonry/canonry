@@ -7,12 +7,12 @@ import {
   getApiV1StatusQueryKey,
 } from '@canonry/canonry-api-client/react-query'
 import {
-  describeError,
   formatCalendarDay,
   IntegrationScheduleStates,
   SchedulableRunKinds,
   type IntegrationStatusRow,
 } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { AlertTriangle, ChevronDown } from 'lucide-react'
 
 import { heyClient, isEmbed, isPublicDemo, saveSchedule } from '../../api.js'
@@ -134,7 +134,7 @@ export function StoppedUpdates({ prefix, project: projectFilter, className }: St
     },
     onError: (error) => {
       addToast({
-        title: describeError(error),
+        title: extractErrorMessage(error),
         tone: 'negative',
       })
     },

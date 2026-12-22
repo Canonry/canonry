@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ExternalLink } from 'lucide-react'
 import {
-  describeError,
   RunKinds,
   TrendSurfaces,
   type TrendsResponse,
@@ -9,6 +8,7 @@ import {
 import { getApiV1ProjectsByNameBacklinksDomains } from '@canonry/canonry-api-client'
 
 import { useAccount } from '../../contexts/account-context.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { isTerminalRunStatus } from '../../lib/run-tracker-store.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
@@ -50,6 +50,7 @@ import {
   XAxis,
   YAxis,
 } from '../shared/ChartPrimitives.js'
+import { Button } from '../ui/button.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
@@ -151,6 +152,8 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
   const [activeRun, setActiveRun] = useState<ApiRun | null>(null)
   const [justCompletedRun, setJustCompletedRun] = useState<ApiRun | null>(null)
   const [loading, setLoading] = useState(true)
+  /** Why the summary could not be read. A failed read is not a site no release was read for. */
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [extracting, setExtracting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -163,7 +166,10 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
   const [debouncedQuery, setDebouncedQuery] = useState('')
   const [rows, setRows] = useState<BacklinkDomainDto[]>([])
   const [listTotal, setListTotal] = useState(0)
-  const [listLoading, setListLoading] = useState(false)
+  const [listLoading, setListLoading] = useState(true)
+  // Set only when the list itself did not load, so an unread list never says that no site links here.
+  const [listError, setListError] = useState<string | null>(null)
+  const [listAttempt, setListAttempt] = useState(0)
   const [loadingMore, setLoadingMore] = useState(false)
 
   const tabsId = useId()
@@ -186,10 +192,11 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
   const loadSummaryAndTrends = useCallback(async () => {
     setLoading(true)
     setError(null)
+    setLoadError(null)
     try {
       const [sync, sum, releases, runs, status, project] = await Promise.all([
         fetchLatestReleaseSync().catch(() => null),
-        fetchBacklinkSummary(projectName, { excludeCrawlers: true }).catch(() => null),
+        fetchBacklinkSummary(projectName, { excludeCrawlers: true }),
         fetchTrends(projectName, { surface: TrendSurfaces.backlinks }).catch(() => null),
         fetchProjectRuns(projectName).catch(() => [] as ApiRun[]),
         fetchBacklinksStatus().catch(() => null),
@@ -202,7 +209,8 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
       setProjectDomain(project?.canonicalDomain ?? null)
       setActiveRun(findActiveExtractRun(runs))
     } catch (err) {
-      setError(describeError(err))
+      setSummary(null)
+      setLoadError(extractErrorMessage(err))
     } finally {
       setLoading(false)
     }
@@ -253,6 +261,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
     }
     let cancelled = false
     setListLoading(true)
+    setListError(null)
     fetchDomains(projectName, {
       limit: INITIAL_ROWS,
       offset: 0,
@@ -271,13 +280,15 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
           setListTotal(0)
           return
         }
-        setError(describeError(err))
+        setRows([])
+        setListTotal(0)
+        setListError(extractErrorMessage(err))
       })
       .finally(() => {
         if (!cancelled) setListLoading(false)
       })
     return () => { cancelled = true }
-  }, [projectName, summary, effectiveTab, debouncedQuery])
+  }, [projectName, summary, effectiveTab, debouncedQuery, listAttempt])
 
   // Move focus to the first newly revealed row after "Show all" / "Show 100 more".
   useEffect(() => {
@@ -354,7 +365,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
         setActiveRun(run)
       }
     } catch (err) {
-      setError(describeError(err))
+      setError(extractErrorMessage(err))
     } finally {
       setExtracting(false)
     }
@@ -377,7 +388,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
       setRows((prev) => [...prev, ...res.rows])
       setListTotal(res.total)
     } catch (err) {
-      setError(describeError(err))
+      setError(`Could not load more linking sites: ${extractErrorMessage(err)}`)
     } finally {
       setLoadingMore(false)
     }
@@ -531,6 +542,14 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
           </div>
           <div className="h-[280px] rounded-lg bg-(--row-fill)" />
         </div>
+      ) : loadError ? (
+        <div role="alert" className="border-t border-(--line-row) py-10">
+          <h2 className="text-heading-18 text-primary">Backlinks could not load</h2>
+          <p className="mt-1 text-copy-15 text-secondary">{loadError}</p>
+          <Button type="button" variant="outline" className="mt-4 h-10 rounded-lg px-4 text-copy-15-strong" onClick={() => { void loadSummaryAndTrends() }}>
+            Retry
+          </Button>
+        </div>
       ) : !summary ? (
         <div className="empty grid min-h-[260px] content-center justify-items-start gap-2 border-t border-(--line-row) py-10">
           <h2 className="text-heading-18 text-primary">No release read yet</h2>
@@ -564,7 +583,7 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
               <div
                 role={daInteractive || sitesInteractive ? 'tablist' : undefined}
                 aria-label="Backlinks figures"
-                className="tabset flex flex-wrap items-stretch gap-x-8 min-[1400px]:gap-x-12"
+                className="flex flex-wrap items-stretch gap-x-8 min-[1400px]:gap-x-12"
               >
                 {/* Domain authority ring */}
                 <div
@@ -868,7 +887,17 @@ export function BacklinksSection({ projectName }: { projectName: string }) {
                           </tr>
                         )
                       })}
-                      {!listLoading && rows.length === 0 && (
+                      {!listLoading && listError && (
+                        <tr className="h-15 border-b border-(--line-row)">
+                          <td colSpan={2} className="py-3 text-copy-14">
+                            <div role="alert" className="flex flex-wrap items-center gap-3">
+                              <span className="text-negative">Could not load the linking sites: {listError}</span>
+                              <Button type="button" variant="outline" size="sm" onClick={() => setListAttempt(attempt => attempt + 1)}>Try again</Button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                      {!listLoading && !listError && rows.length === 0 && (
                         <tr className="h-15 border-b border-(--line-row)">
                           <td colSpan={2} className="text-copy-14 text-secondary">
                             {debouncedQuery
@@ -923,7 +952,7 @@ function DomainAuthorityValue({ score, release }: { score: number | null; releas
   return (
     <span className="v mt-1.5 flex items-center">
       <span
-        className="ring relative my-[6px] mb-[2px] grid size-[96px] min-[1400px]:size-[112px] place-items-center"
+        className="relative my-[6px] mb-[2px] grid size-[96px] min-[1400px]:size-[112px] place-items-center"
         title={tip}
       >
         <svg viewBox="0 0 112 112" aria-hidden="true" className="absolute inset-0 size-full overflow-visible">

@@ -31,7 +31,6 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 import {
   deltaPercent,
-  describeError,
   formatCalendarDay,
   formatIsoDateInTimeZone,
   formatNumber,
@@ -51,7 +50,7 @@ import {
 import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
-import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
+import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { addToast } from '../../lib/toast-store.js'
 import { cn } from '../../lib/utils.js'
@@ -797,7 +796,7 @@ export function GbpSection({
         {pageHeader}
         <EmptyPanel
           title="Could not load Google Business Profile"
-          body={describeError(connectionsQuery.error)}
+          body={extractErrorMessage(connectionsQuery.error)}
           action={(
             <button
               type="button"
@@ -847,7 +846,7 @@ export function GbpSection({
         {pageHeader}
         <EmptyPanel
           title="Could not load places"
-          body={describeError(locationsQuery.error)}
+          body={extractErrorMessage(locationsQuery.error)}
           action={(
             <button
               type="button"
@@ -897,7 +896,7 @@ export function GbpSection({
         {pageHeader}
         <EmptyPanel
           title="Local presence did not load"
-          body={summaryQuery.error ? describeError(summaryQuery.error) : 'Try again in a moment.'}
+          body={summaryQuery.error ? extractErrorMessage(summaryQuery.error) : 'Try again in a moment.'}
           action={(
             <button
               type="button"
@@ -1153,7 +1152,7 @@ export function GbpSection({
       ) : null}
 
       <div data-numbers="" className="tabs flex flex-col border-b border-(--line-row) min-[960px]:flex-row min-[960px]:items-end">
-        <div role="tablist" aria-label="Local presence figures" className="tabset flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10">
+        <div role="tablist" aria-label="Local presence figures" className="flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10">
           {(['shown', 'site', 'calls', 'way'] as const).map((key) => {
             const active = selectedMetric === key
             const currentVal = metricValueFor(activeTotals, key)

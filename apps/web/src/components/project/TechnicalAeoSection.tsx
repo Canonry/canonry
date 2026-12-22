@@ -1,7 +1,6 @@
 import { useId, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
-  describeError,
   RunKinds,
   type SiteAuditFactorSummaryDto,
   type SiteAuditScoreDto,
@@ -16,6 +15,7 @@ import {
 import { heyClient, isDashboardManagedRunKind, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { plainFactorName } from '../../lib/audit-words.js'
 import { formatSweepInstant } from '../../lib/format-helpers.js'
 import { Button } from '../ui/button.js'
@@ -273,7 +273,7 @@ export function TechnicalAeoSection({
     return (
       <section className="py-6" role="alert">
         <h2 className="text-heading-18 text-negative">Score could not load</h2>
-        <p className="mt-1 text-copy-14 text-secondary">{describeError(scoreQuery.error)}</p>
+        <p className="mt-1 text-copy-14 text-secondary">{extractErrorMessage(scoreQuery.error)}</p>
         <Button
           type="button"
           variant="outline"
@@ -402,7 +402,6 @@ export function TechnicalAeoSection({
                   notes={notesInRange}
                   axisType="time"
                   range={[firstTime, lastTime]}
-                  showLabels={!embedded}
                 />
               ) : null}
               <RechartsTooltip
@@ -463,7 +462,7 @@ export function TechnicalAeoSection({
         </div>
 
         {noteWhyItems.length > 0 && (
-          <div className={embedded ? 'mt-3' : 'mt-3 min-[640px]:hidden'}>
+          <div className="mt-3">
             <WhyList items={noteWhyItems} ariaLabel="Team notes in chart range" />
           </div>
         )}

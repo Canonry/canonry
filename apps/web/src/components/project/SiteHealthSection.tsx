@@ -12,7 +12,6 @@ import {
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { ChevronRight, Gauge, LoaderCircle } from 'lucide-react'
 import {
-  describeError,
   describeSiteCrawlTermination,
   formatPercent,
   RatioUnits,
@@ -56,6 +55,7 @@ import {
 import { ApiError, heyClient, isDashboardManagedRunKind, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { plainFactorName, UNASSIGNED_FACTOR_PLAIN_NAME } from '../../lib/audit-words.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { PAGE_BUDGET_PRESETS } from '../../lib/site-audit-page-budget.js'
@@ -2227,7 +2227,8 @@ export function SiteHealthSection({
 
   // Numbers row derivations (AR-3, AR-4)
   const deadLinksState = deadLinksQuery.data?.state ?? crawl?.deadLinks?.state ?? 'unavailable'
-  const deadLinksDisabledOrUnavailable = deadLinksState === 'disabled' || deadLinksState === 'unavailable'
+  const scanDetailsFailed = crawlQuery.isError && !crawl
+  const deadLinksDisabledOrUnavailable = !scanDetailsFailed && (deadLinksState === 'disabled' || deadLinksState === 'unavailable')
   const deadLinksChecked = deadLinksQuery.data && (deadLinksQuery.data.state === 'complete' || deadLinksQuery.data.state === 'partial')
     ? deadLinksQuery.data.checked
     : crawl?.deadLinks && 'checked' in crawl.deadLinks
@@ -2463,7 +2464,7 @@ export function SiteHealthSection({
         {scanSheet}
         <section className="border-t border-(--line-row) py-6" role="alert">
           <h2 className="text-heading-18 text-negative">Agent Readiness could not load</h2>
-          <p className="mt-1 text-copy-14 text-secondary">{describeError(scoreQuery.error)}</p>
+          <p className="mt-1 text-copy-14 text-secondary">{extractErrorMessage(scoreQuery.error)}</p>
           <Button type="button" variant="outline" size="sm" className="mt-4" onClick={() => { void scoreQuery.refetch() }}>
             Try again
           </Button>
@@ -3173,6 +3174,12 @@ export function SiteHealthSection({
 
       {/* Non-intrusive notices for partial/moved/running scans */}
       <div className="space-y-3 empty:hidden">
+        {scanDetailsFailed && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 border-y border-(--line-row) py-3 text-copy-14 text-negative">
+            <span>Pages and links from this scan could not load: {extractErrorMessage(crawlQuery.error)}</span>
+            <Button type="button" variant="outline" size="sm" onClick={() => { void crawlQuery.refetch() }}>Try again</Button>
+          </div>
+        )}
         {!selectedRunId && activeAudit && !activeRunWithoutPublishedMap && (
           <div className="border-y border-(--line-row) py-3 text-copy-14 text-caution" role="status">
             A newer scan is running. The latest published result remains available until it finishes.
@@ -3224,7 +3231,7 @@ export function SiteHealthSection({
           <div
             role={graphReady ? 'tablist' : undefined}
             aria-label={graphReady ? 'Agent Readiness views' : undefined}
-            className="tabset flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10"
+            className="flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10"
           >
             {/* 1. Score (tab) */}
             <div
@@ -3377,7 +3384,7 @@ export function SiteHealthSection({
               <div className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline whitespace-nowrap">
                 {deadLinksDisabledOrUnavailable ? (
                   <span className="v8-soft self-center text-copy-15 font-medium text-secondary">None</span>
-                ) : deadLinksQuery.isError ? (
+                ) : scanDetailsFailed || deadLinksQuery.isError ? (
                   <span className="v8-soft self-center text-copy-15 font-medium text-secondary">Unavailable</span>
                 ) : (
                   <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
@@ -3386,7 +3393,7 @@ export function SiteHealthSection({
                 )}
               </div>
               <div className="b mt-1 block min-h-6 whitespace-nowrap text-copy-14 text-secondary">
-                {deadLinksDisabledOrUnavailable ? 'not checked' : `of ${metricValue(deadLinksChecked)} checked`}
+                {scanDetailsFailed ? 'did not load' : deadLinksDisabledOrUnavailable ? 'not checked' : `of ${metricValue(deadLinksChecked)} checked`}
               </div>
             </div>
           </div>

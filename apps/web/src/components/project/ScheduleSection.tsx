@@ -1,7 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  describeError,
   isScheduleEnabled,
   refreshKinds,
   RunKinds,
@@ -11,6 +10,7 @@ import {
   type SchedulableRunKind,
   type SchedulePreviewRequest,
 } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import {
   getApiV1ProjectsByNameQueryKey,
   getApiV1ProjectsByNameSchedulesOptions,
@@ -386,7 +386,7 @@ export function ScheduleSection({
       })
       addToast({ title: 'Agent Readiness audit scan started', tone: 'neutral' })
     } catch (err) {
-      addToast({ title: 'Could not start scan', detail: describeError(err), tone: 'negative' })
+      addToast({ title: 'Could not start scan', detail: extractErrorMessage(err), tone: 'negative' })
     } finally {
       setRunningSiteAudit(false)
     }
@@ -690,7 +690,7 @@ function ScheduleKindRow({
         await refetchSchedules()
         setError('This schedule changed elsewhere. Review the latest schedule and try again.')
       } else {
-        setError(describeError(err))
+        setError(extractErrorMessage(err))
       }
     } finally {
       setSaving(false)
@@ -733,7 +733,7 @@ function ScheduleKindRow({
         await refetchSchedules()
         setError('This schedule changed elsewhere. Review the latest schedule and try again.')
       } else {
-        setError(describeError(err))
+        setError(extractErrorMessage(err))
       }
     } finally {
       setSaving(false)
@@ -917,7 +917,7 @@ function ScheduleKindRow({
               Next {datesPreview.length === 3 ? `${datesPreview[0]}, ${datesPreview[1]} and ${datesPreview[2]}` : datesPreview.join(', ')}
             </p>
           ) : previewQuery.isError ? (
-            <p role="alert" className="text-copy-14 text-negative">{describeError(previewQuery.error)}</p>
+            <p role="alert" className="text-copy-14 text-negative">{extractErrorMessage(previewQuery.error)}</p>
           ) : null}
 
           {isSiteAudit && project && onUpdateProject ? (

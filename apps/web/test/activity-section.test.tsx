@@ -2019,6 +2019,27 @@ test('a project synced before the overview existed is told the figures come with
   expect(tabs.getByRole('tab', { name: 'Key events Not recorded, no earlier data' })).toBeTruthy()
 })
 
+// The totals come from another read, so they still show; only the daily line is missing.
+test.each(['/ga/overview', '/ga/ai-referral-daily'])('a failed %s read is an error with a retry, never a chart with no readings yet', async failed => {
+  let failing = true
+  const daily = { '/ga/overview': gaOverviewResponse(), '/ga/ai-referral-daily': EMPTY_AI_DAILY_RESPONSE }[failed]
+  onTestFinished(mockConnectedGa({
+    [failed]: () => failing
+      ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+      : jsonResponse(daily),
+  }))
+
+  renderActivitySection()
+
+  const alert = await screen.findByText('Could not load every daily reading: Database is busy')
+  expect(screen.getByRole('tab', { name: /^Visits/ })).toBeTruthy()
+  expect(screen.queryByText('No daily readings yet.')).toBeNull()
+  failing = false
+  fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
+  await waitFor(() => expect(screen.queryByText(/Could not load every daily reading/)).toBeNull())
+  expect(screen.getByRole('img', { name: 'Visits per day, this period and the previous period' })).toBeTruthy()
+})
+
 /**
  * Regression for 2026-10-23: a site with no AI sessions lost its sessions
  * chart, because the only daily sessions chart lived inside the AI chart.

@@ -4,11 +4,11 @@ import { getApiV1ProjectsByNameQueriesQueryKey, getApiV1ProjectsByNameSetupQuery
 import {
   ONBOARDING_FLOW_VERSION,
   bucketOnboardingCount,
-  describeError,
   normalizeQueryText,
   uniqueQueryTexts,
   type OnboardingTelemetryEvent,
 } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 
 import { ApiError, generateQueries, heyClient, setQueries, type ApiQuery } from '../../api.js'
 import type { PendingOnboardingTelemetryEvent } from '../../hooks/use-onboarding-telemetry.js'
@@ -174,7 +174,7 @@ export function useSetupQueries({
       }, 'onboarding.step_completed:queries')
       onContinue()
     } catch (err) {
-      setError(describeError(err))
+      setError(extractErrorMessage(err))
       if (err instanceof ApiError && err.code === 'CONFLICT') {
         await queryClient.invalidateQueries({ queryKey: setupSavedQueriesKey(projectName) })
       }

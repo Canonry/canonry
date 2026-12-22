@@ -526,6 +526,30 @@ test('leads with the score view, truthful numbers row, and an explicit disabled 
   })).toBe(false)
 })
 
+test('a scan whose pages and links did not load says so, never that its links were not checked', async () => {
+  let failing = true
+  installSiteReads({
+    '/agent-readiness/crawl': () => failing
+      ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+      : summary('run_1', 42),
+  })
+  const queryClient = makeClient()
+  for (const query of [undefined, { runId: 'run_1' }]) {
+    queryClient.removeQueries({ queryKey: getApiV1ProjectsByNameAgentReadinessCrawlQueryKey({ client: heyClient, path: { name: projectName }, ...(query ? { query } : {}) }), exact: true })
+  }
+  renderSection(queryClient)
+
+  const alert = await screen.findByText('Pages and links from this scan could not load: Database is busy')
+  expect(within(numbersStrip()).getByText('84')).not.toBeNull()
+  expect(within(numbersStrip()).getByText('did not load')).not.toBeNull()
+  expect(within(numbersStrip()).queryByText('not checked')).toBeNull()
+  failing = false
+  fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
+  // The same scan, once read, is one that really did not check its links.
+  expect(await within(numbersStrip()).findByText('not checked')).not.toBeNull()
+  expect(screen.queryByText(/could not load/)).toBeNull()
+})
+
 const SCORE_READ_PATH = '/api/v1/projects/citypoint/agent-readiness'
 
 test('leads the numbers row with the shown scan\'s score on every view, from the Score view\'s read', async () => {

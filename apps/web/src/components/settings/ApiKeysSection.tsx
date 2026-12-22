@@ -9,7 +9,8 @@ import {
   postApiV1KeysByIdRevokeMutation,
   postApiV1KeysMutation,
 } from '@canonry/canonry-api-client/react-query'
-import { describeError, WILDCARD_SCOPE, type ApiKeyDto, type ProjectDto } from '@canonry/canonry-contracts'
+import { WILDCARD_SCOPE, type ApiKeyDto, type ProjectDto } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../../lib/extract-error-message.js'
 
 import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
@@ -145,7 +146,7 @@ export function ApiKeysSection({
       await queryClient.invalidateQueries({ queryKey: getApiV1KeysQueryKey({ client: heyClient }) })
       addToast({ title: `Revoked ${key.name}`, tone: 'positive' })
     } catch (cause) {
-      setRevokeError(describeError(cause))
+      setRevokeError(extractErrorMessage(cause))
     }
   }
 
@@ -165,7 +166,7 @@ export function ApiKeysSection({
       setCreatedSecret(result.key)
       await queryClient.invalidateQueries({ queryKey: getApiV1KeysQueryKey({ client: heyClient }) })
     } catch (cause) {
-      setCreateError(describeError(cause))
+      setCreateError(extractErrorMessage(cause))
     }
   }
 
@@ -182,7 +183,7 @@ export function ApiKeysSection({
     <SettingSection title="API keys">
       {keysQuery.isError ? (
         <div className="border-b border-(--line-row) py-4">
-          <p role="alert" className="text-copy-14 text-negative">{describeError(keysQuery.error)}</p>
+          <p role="alert" className="text-copy-14 text-negative">{extractErrorMessage(keysQuery.error)}</p>
         </div>
       ) : null}
 

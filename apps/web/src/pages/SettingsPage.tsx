@@ -10,13 +10,13 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 import {
   CANONRY_COMMUNITY_LINKS,
-  describeError,
   ProviderNames,
   SeoCapabilities,
   type ProjectDto,
   type SeoCapability,
   type SettingsDto,
 } from '@canonry/canonry-contracts'
+import { extractErrorMessage } from '../lib/extract-error-message.js'
 
 import {
   dashboardShowsWhatsNewOnly,
@@ -197,7 +197,7 @@ function DataSourcesTab({
       addToast({ title: 'Bing API key updated', tone: 'positive', dedupeKey: 'settings:bing', dedupeMode: 'replace' })
       onToggleRow('s-bing', false)
     } catch (cause) {
-      setBingError(describeError(cause))
+      setBingError(extractErrorMessage(cause))
     } finally {
       setBingSaving(false)
     }
@@ -211,7 +211,7 @@ function DataSourcesTab({
       await backlinksStatusQuery.refetch()
       addToast({ title: 'DuckDB installed', tone: 'positive' })
     } catch (cause) {
-      setBacklinksError(describeError(cause))
+      setBacklinksError(extractErrorMessage(cause))
     } finally {
       setInstallingDuckdb(false)
     }
@@ -225,7 +225,7 @@ function DataSourcesTab({
       await Promise.all([backlinksLatestQuery.refetch(), backlinksSyncsQuery.refetch()])
       addToast({ title: `Queued release sync for ${releaseName(sync.release)}`, tone: 'positive' })
     } catch (cause) {
-      setBacklinksError(describeError(cause))
+      setBacklinksError(extractErrorMessage(cause))
     } finally {
       setSyncingBacklinks(false)
     }
@@ -518,7 +518,7 @@ function SystemTab({
       void invalidateProjectQueryDomain(queryClient, 'runAdmission')
       addToast('Connections reloaded from the config file', 'positive')
     } catch (cause) {
-      setReloadError(describeError(cause))
+      setReloadError(extractErrorMessage(cause))
     } finally {
       setReloading(false)
     }
@@ -532,7 +532,7 @@ function SystemTab({
       addToast('Saved', 'positive')
       onToggleRow('y-use', false)
     } catch (cause) {
-      setTelemetryError(describeError(cause))
+      setTelemetryError(extractErrorMessage(cause))
     }
   }
 

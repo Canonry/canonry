@@ -35,7 +35,6 @@ import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import {
-  describeError,
   formatCalendarDay,
   formatGaOverviewValue,
   formatNumber,
@@ -93,7 +92,7 @@ import type {
 import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
-import { extractApiErrorInfo } from '../../lib/extract-error-message.js'
+import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
@@ -345,6 +344,8 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
   const [notice, setNotice] = useState<string | null>(null)
   const [aiDaily, setAiDaily] = useState<GA4AiReferralDailyDto>(EMPTY_AI_DAILY)
   const [overview, setOverview] = useState<GaOverviewResponse | null>(null)
+  // Why the daily readings behind the chart did not load; the totals can still be right.
+  const [dailyError, setDailyError] = useState<string | null>(null)
 
   async function loadData(cancelled: () => boolean) {
     setLoading(true)
@@ -373,6 +374,8 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       }
 
       const windowParam = trafficWindow === 'all' ? undefined : trafficWindow
+      let dailyFailure: string | null = null
+      const noteDailyFailure = (cause: unknown) => { dailyFailure ??= extractErrorMessage(cause) }
       const overviewRead = queryClient.fetchQuery({
         ...getApiV1ProjectsByNameGaOverviewOptions({
           client: heyClient,
@@ -380,7 +383,7 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
           query: { window: isGaOverviewWindow(trafficWindow) ? trafficWindow : '30d' },
         }),
         staleTime: TRAFFIC_STALE_MS,
-      }).catch(() => null)
+      }).catch((cause: unknown) => { noteDailyFailure(cause); return null })
       const spanRead = overviewRead.then((overviewData) => {
         const span = windowParam ? overviewData?.current : null
         return span?.startDate && span.endDate
@@ -395,17 +398,18 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
         spanRead.then(query => queryClient.fetchQuery({
           ...getApiV1ProjectsByNameGaAiReferralDailyOptions({ client: heyClient, path: { name: projectName }, query }),
           staleTime: TRAFFIC_STALE_MS,
-        })).catch(() => EMPTY_AI_DAILY),
+        })).catch((cause: unknown) => { noteDailyFailure(cause); return EMPTY_AI_DAILY }),
         overviewRead,
       ])
       if (cancelled()) return
       setTraffic(trafficData)
       setAiDaily(aiDailyData)
       setOverview(overviewData)
+      setDailyError(dailyFailure)
       setLoading(false)
     } catch (err) {
       if (cancelled()) return
-      setError(describeError(err))
+      setError(extractErrorMessage(err))
       setLoading(false)
     }
   }
@@ -464,7 +468,7 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       }
       await invalidateProjectQueryDomain(queryClient, 'ga', { projectName })
     } catch (err) {
-      setSyncError(`GA4 sync failed. ${describeError(err)}`)
+      setSyncError(`GA4 sync failed. ${extractErrorMessage(err)}`)
     } finally {
       reloadReports()
       setSyncing(false)
@@ -491,7 +495,7 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       await reloadConnection()
     } catch (err) {
       if (extractApiErrorInfo(err).details?.reason === 'ga4-connection-changed') await handleGaConflict()
-      else setActionError(describeError(err))
+      else setActionError(extractErrorMessage(err))
     } finally {
       setDisconnecting(false)
     }
@@ -514,14 +518,14 @@ function useGaActivity(projectName: string, trafficWindow: GaOverviewWindow | 'a
       setStatus(current)
       await handleSync()
     } catch (err) {
-      setActionError(`GA4 saved. Could not check the active property. ${describeError(err)}`)
+      setActionError(`GA4 saved. Could not check the active property. ${extractErrorMessage(err)}`)
       reloadReports()
     }
   }
 
   return {
     status, traffic, loading, syncing, disconnecting, error, notice, actionError, syncError, days,
-    aiDaily, overview, handleSync, handleDisconnect, handleConnected, handleGaConflict, reloadReports,
+    aiDaily, overview, dailyError, handleSync, handleDisconnect, handleConnected, handleGaConflict, reloadReports,
   }
 }
 
@@ -820,6 +824,8 @@ export function ClickThroughActivity({
         overview={ga.overview}
         traffic={ga.traffic}
         aiDaily={ga.aiDaily}
+        dailyError={ga.dailyError}
+        onRetryDaily={ga.reloadReports}
         aiStart={aiStart}
         isGaStale={isGaStale}
         refreshing={ga.loading && Boolean(ga.traffic || ga.overview)}
@@ -904,6 +910,8 @@ function ActivityVisitorsReport({
   overview,
   traffic,
   aiDaily,
+  dailyError,
+  onRetryDaily,
   aiStart,
   isGaStale,
   refreshing,
@@ -914,6 +922,8 @@ function ActivityVisitorsReport({
   overview: GaOverviewResponse | null
   traffic: ApiGaTraffic | null
   aiDaily: GA4AiReferralDailyDto
+  dailyError: string | null
+  onRetryDaily: () => void
   aiStart: string | null
   isGaStale: boolean
   refreshing: boolean
@@ -1150,7 +1160,14 @@ function ActivityVisitorsReport({
     })
   }, [allAiLandingPages])
 
-  const chartNotice = overview?.syncedAt === null
+  const chartNotice = dailyError
+    ? (
+      <span role="alert" className="flex flex-wrap items-center gap-3">
+        <span className="text-negative">Could not load every daily reading: {dailyError}</span>
+        <button type="button" onClick={onRetryDaily} className="link text-copy-14">Try again</button>
+      </span>
+    )
+    : overview?.syncedAt === null
     ? (
       <span className="flex flex-wrap items-center gap-3">
         <span>These figures fill in after the next GA4 sync.</span>
@@ -1181,9 +1198,11 @@ function ActivityVisitorsReport({
         previous={effectiveMetric === 'ai' ? undefined : { label: `${windowDays} days before`, available: true }}
         notice={chartNotice}
         emptyChartMessage={
-          effectiveMetric === 'ai'
-            ? 'No daily AI assistant visits in these days.'
-            : 'No daily readings yet.'
+          dailyError
+            ? 'The daily readings did not load.'
+            : effectiveMetric === 'ai'
+              ? 'No daily AI assistant visits in these days.'
+              : 'No daily readings yet.'
         }
         refreshing={refreshing}
       />
@@ -1411,7 +1430,7 @@ function ActivityFullListView({
       ) : needsAcquisition && acquisitionQuery.isError ? (
         <ActivityErrorState
           title="Could not load channel pages"
-          message={describeError(acquisitionQuery.error)}
+          message={extractErrorMessage(acquisitionQuery.error)}
           onRetry={() => { void acquisitionQuery.refetch() }}
         />
       ) : (
@@ -2406,7 +2425,7 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCa
       setStage(grant ? 'granted' : 'ready')
     } catch (cause) {
       if (revision.current !== request) return
-      setError(describeError(cause))
+      setError(extractErrorMessage(cause))
       setStage('failed')
     }
   }, [projectName, onConflict])
@@ -2430,7 +2449,7 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCa
         setStage('missing')
         return
       }
-      setError(describeError(cause))
+      setError(extractErrorMessage(cause))
       setStage('failed')
     }
   }
@@ -2447,7 +2466,7 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCa
         setStage('missing')
         return
       }
-      setError(describeError(cause))
+      setError(extractErrorMessage(cause))
     } finally {
       setListing(false)
     }
@@ -2470,7 +2489,7 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCa
         setStage('missing')
         return
       }
-      setError(describeError(cause))
+      setError(extractErrorMessage(cause))
     } finally {
       setSaving(false)
     }
@@ -2578,7 +2597,7 @@ function Ga4ServiceAccountForm({ projectName, days, expectedRevision, onConnecte
       await onConnected(propertyId.trim(), 'service-account')
     } catch (err) {
       if (extractApiErrorInfo(err).details?.reason === 'ga4-connection-changed') await onConflict()
-      else setError(describeError(err))
+      else setError(extractErrorMessage(err))
     } finally {
       setConnecting(false)
     }

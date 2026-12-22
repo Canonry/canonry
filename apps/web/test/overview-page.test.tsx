@@ -406,8 +406,8 @@ test('runs in progress come from the run list, and only a finished sweep reads t
   await waitFor(() => expect(overviewReads()).toBe(readsBefore + 2))
 })
 
-// A project whose overview failed has unknown summary metrics and shows Unavailable rather than Not measured.
-test.each(['failed', 'wrong-project'])('a project with a %s summary shows Unavailable rather than Not measured', async failure => {
+// A project whose summary failed may still have AI checks, so no part of the page says it has none.
+test.each(['failed', 'wrong-project'])('a project with a %s summary says it could not load, never that it has no AI checks', async failure => {
   const { cards } = await renderOverviewOf({
     projects: [ACME, BETA],
     runs: () => [],
@@ -418,11 +418,18 @@ test.each(['failed', 'wrong-project'])('a project with a %s summary shows Unavai
   await waitFor(() => {
     const acme = cards().find(c => c.textContent?.includes('Acme Coatings'))
     const beta = cards().find(c => c.textContent?.includes('Beta Roofing'))
-    expect(acme?.textContent).toContain('Unavailable')
+    expect(acme?.textContent).toContain('Could not load')
     expect(beta?.textContent).toContain('25.0%')
   })
   const acmeCard = cards().find(c => c.textContent?.includes('Acme Coatings'))!
-  expect(acmeCard.textContent).not.toContain('Not measured')
+  expect(acmeCard.textContent).not.toMatch(/Not measured|Not checked/)
+  expect(acmeCard.getAttribute('href')).toBe('/projects/acme')
+  expect(screen.getByText('2 projects, 1 with AI checks, 1 could not load')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Visits only' })).toBeNull()
+
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  const row = screen.getByRole('link', { name: /Acme Coatings/ }).closest('tr')!
+  expect(within(row).getAllByText('Could not load')).toHaveLength(2)
 })
 
 test('an initial pending summary cannot turn missing evidence into unmeasured metrics', async () => {
@@ -440,7 +447,7 @@ test('an initial pending summary cannot turn missing evidence into unmeasured me
   expect(screen.queryByText('Not measured')).toBeNull()
 
   await act(async () => { releaseOverviewReads() })
-  await waitFor(() => expect(betaCard.textContent).toContain('Unavailable'))
+  await waitFor(() => expect(betaCard.textContent).toContain('Could not load'))
   expect(betaCard.textContent).not.toContain('Not measured')
 })
 

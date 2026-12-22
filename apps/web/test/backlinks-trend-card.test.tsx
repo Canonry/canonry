@@ -49,7 +49,8 @@ function releaseTrend(): TrendsResponse {
   }
 }
 
-test('the backlinks card names each release by its crawl window', async () => {
+/** A project with two releases read. `domains` answers the list of linking sites. */
+function renderBacklinks(domains: () => Response) {
   pinClockIn2026()
   const restore = mockFetch((url) => {
     const path = pathOf(url).split('?')[0]
@@ -63,14 +64,20 @@ test('the backlinks card names each release by its crawl window', async () => {
       totalLinkingDomains: 17, totalHosts: 93, top10HostsShare: '0.903226', domainAuthority: 54,
       queriedAt: '2026-10-26T06:06:36.303Z', source: 'commoncrawl',
     })
-    if (path === '/api/v1/projects/test-project/backlinks/domains') return jsonResponse({
-      source: 'commoncrawl', summary: null, total: 1, rows: [{ linkingDomain: 'linker.com', numHosts: 3, source: 'commoncrawl' }],
-    })
+    if (path === '/api/v1/projects/test-project/backlinks/domains') return domains()
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restore)
 
   render(<BacklinksSection projectName="test-project" />)
+}
+
+const linkingSites = (...rows: string[]) => jsonResponse({
+  source: 'commoncrawl', summary: null, total: rows.length, rows: rows.map(linkingDomain => ({ linkingDomain, numHosts: 3, source: 'commoncrawl' })),
+})
+
+test('the backlinks card names each release by its crawl window', async () => {
+  renderBacklinks(() => linkingSites('linker.com'))
 
   // Domain authority is selected by default when 2+ readings exist.
   const daTab = await screen.findByRole('tab', { name: 'Domain authority 54 out of 100' })
@@ -90,4 +97,17 @@ test('the backlinks card names each release by its crawl window', async () => {
   const sitesTable = screen.getByRole('table', { name: 'Sites linking to you per release' })
   expect(within(sitesTable).getAllByRole('rowheader').map(cell => cell.textContent)).toEqual(['May-Jul 2026', 'Aug-Oct 2026'])
   expect(within(sitesTable).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['19', '17'])
+})
+
+test('a list of linking sites that did not load is an error with a retry, never a release with no links', async () => {
+  let answer = () => jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
+  renderBacklinks(() => answer())
+
+  const alert = await screen.findByText('Could not load the linking sites: Database is busy')
+  expect(screen.getByRole('tab', { name: 'Sites linking to you 17' })).toBeTruthy()
+  expect(screen.queryByText('No sites link here in this release')).toBeNull()
+  answer = () => linkingSites()
+  fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('No sites link here in this release')).toBeTruthy()
+  expect(screen.queryByText(/Could not load/)).toBeNull()
 })

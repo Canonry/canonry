@@ -618,13 +618,13 @@ test('an ambiguous update retry reuses its idempotencyKey and a failed overview 
   expect((await within(dialog).findByRole('alert')).textContent).toContain('Try again reuses the same request.')
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }))
-  expect((await screen.findByText('Refresh status unavailable')).closest('[role="alert"]')).toBeTruthy()
+  expect((await screen.findByText('Could not load the ranking totals: Refresh status unavailable')).closest('[role="alert"]')).toBeTruthy()
   // Saved evidence stays visible even while status polling fails.
   expect(screen.getAllByText('721').length).toBeGreaterThanOrEqual(1)
 
   statusReadable = true
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-  await waitFor(() => expect(screen.queryByText('Refresh status unavailable')).toBeNull())
+  await waitFor(() => expect(screen.queryByText(/Refresh status unavailable/)).toBeNull())
 
   expect(requests.filter(request => request.url.pathname.endsWith('/refresh-intents'))).toHaveLength(1)
   const syncs = requests.filter(request => request.url.pathname.endsWith('/sync'))
