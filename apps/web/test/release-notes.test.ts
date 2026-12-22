@@ -49,6 +49,7 @@ it('keeps commands off hosted dashboards and restricts write-only notes to autho
   expect(local.find(note => note.version === '7.202.0')?.highlights.map(h => h.title)).toEqual([
     'Next steps after your first result',
     'A schedule for Agent Readiness audit scans',
+    'What to do when an engine fails',
   ])
   expect(hosted.find(note => note.version === '7.202.0')?.highlights[0]?.bullets).toEqual([
     'Set up your agent',

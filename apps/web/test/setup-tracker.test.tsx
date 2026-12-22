@@ -1,7 +1,7 @@
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { MouseEventHandler, ReactNode } from 'react'
+import { useState, type MouseEventHandler, type ReactNode } from 'react'
 import { RunKinds, WILDCARD_SCOPE, onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetupDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSetupQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 
@@ -134,11 +134,17 @@ function renderTracker(options: {
   })
   onTestFinished(restore)
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  /** The page at its address: a row it opens becomes the row the address names, as with the real router. */
+  function Page() {
+    const [track, setTrack] = useState(options.track)
+    navigate.mockImplementation(({ search }: { search: (prev: Pick<typeof options, 'track'>) => Pick<typeof options, 'track'> }) => { setTrack(search({ track }).track) })
+    return <ProjectSetupTracker projectName={PROJECT} firstRun={options.firstRun ?? true} track={track} />
+  }
   render(
     <QueryClientProvider client={queryClient}>
       <AccountProvider account={options.account ?? null} apiKey={options.apiKey}>
         <DashboardProvider value={createDashboardFixture()}>
-          <ProjectSetupTracker projectName={PROJECT} firstRun={options.firstRun ?? true} track={options.track} />
+          <Page />
         </DashboardProvider>
       </AccountProvider>
     </QueryClientProvider>,
@@ -553,14 +559,14 @@ test('a later check reads as the latest check, never as the baseline', async () 
 })
 
 test.each([
-  { baselineRunId: null, summary: 'The check did not finish. No baseline was saved.' },
-  // A later check that fails leaves the project's results as they were.
-  { baselineRunId: 'run-ai-1', summary: 'The check did not finish. Earlier results are unchanged.' },
-] as const)('a check that failed says so and offers to run it again (baseline $baselineRunId)', async ({ baselineRunId, summary }) => {
+  { baselineRunId: null, summary: 'The check did not finish. No baseline was saved.', blockedBy: null, step: 'first-check' },
+  // A later check that fails leaves the project's results as they were. What now blocks the next one comes first.
+  { baselineRunId: 'run-ai-1', summary: 'The check did not finish. Earlier results are unchanged.', blockedBy: 'no_queries', step: 'queries' },
+] as const)('a check that failed says so and offers to run it again (baseline $baselineRunId, blocker $blockedBy)', async ({ baselineRunId, summary, blockedBy, step }) => {
   renderTracker({
     setup: setupRead({
       agentReadiness: { state: 'completed', runId: 'run-scan', result: { score: 70, pagesScored: 12 } },
-      aiVisibility: { state: 'failed', runId: 'run-ai', baselineRunId, blockedBy: null, engines: ['openrouter'], error: 'OpenRouter request failed (HTTP 402): Insufficient credits' },
+      aiVisibility: { state: 'failed', runId: 'run-ai', baselineRunId, blockedBy, engines: ['openrouter'], error: 'OpenRouter request failed (HTTP 402): Insufficient credits' },
     }),
   })
 
@@ -570,7 +576,9 @@ test.each([
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run check again'])
   // The panel it reopens words its review by the same baseline.
   fireEvent.click(within(ai).getByRole('button', { name: 'Run check again' }))
-  expect((await screen.findByTestId('setup-panel')).getAttribute('data-has-baseline')).toBe(String(baselineRunId !== null))
+  const panel = await screen.findByTestId('setup-panel')
+  expect(panel.getAttribute('data-has-baseline')).toBe(String(baselineRunId !== null))
+  expect(panel.getAttribute('data-initial-step')).toBe(step)
 })
 
 test('a failed check says what to do engine by engine, with each engine\'s own message one step away', async () => {
@@ -603,25 +611,49 @@ test('a failed check says what to do engine by engine, with each engine\'s own m
   expect(primaryActions().map(action => action.textContent)).toEqual(['Run check again'])
 })
 
-test('a failed check with an unclassified engine error shows guidance and keeps the engine message open', async () => {
+test('a failed check whose cause only the engine\'s message gives shows guidance and keeps that message open', async () => {
   const message = 'Something odd happened upstream'
+  const missingModel = 'OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.'
   renderTracker({
     setup: setupRead({
       aiVisibility: {
-        state: 'failed', runId: 'run-ai', blockedBy: null, engines: ['gemini'],
-        error: `gemini: ${message}`,
-        failedEngines: [{ provider: 'gemini', code: 'UNKNOWN', message, skipped: false }],
+        state: 'failed', runId: 'run-ai', blockedBy: null, engines: ['gemini', 'openrouter:vendor/model-a'],
+        error: `gemini: ${message} • openrouter:vendor/model-a: ${missingModel}`,
+        failedEngines: [
+          { provider: 'gemini', code: 'UNKNOWN', message, skipped: false },
+          { provider: 'openrouter:vendor/model-a', code: 'MODEL_UNAVAILABLE', message: missingModel, skipped: false },
+        ],
       },
     }),
   })
 
   const ai = await findRow('AI Visibility')
-  const remedy = within(ai).getByText('The Gemini check failed. Read the engine message for the cause, or try another engine.')
-  const details = remedy.parentElement!.querySelector('details')!
-  expect(details.open).toBe(true)
-  expect(within(details).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
-  const raw = within(details).getByText(`Gemini: ${message}`)
-  expect(raw.closest('details')).toBe(details)
+  for (const [guidance, raw] of [
+    ['The Gemini check failed. Read the engine message for the cause, or try another engine.', `Gemini: ${message}`],
+    ['OpenRouter cannot run the chosen model. Choose another model, then run the check again.', `Vendor: Model A via OpenRouter: ${missingModel}`],
+  ] as const) {
+    const details = within(ai).getByText(guidance).parentElement!.querySelector('details')!
+    expect(details.open).toBe(true)
+    expect(within(details).getByText('Engine message', { selector: 'summary' })).toBeTruthy()
+    expect(within(details).getByText(raw).closest('details')).toBe(details)
+  }
+  // More than a model needs fixing, so this starts at the connections, though nothing blocks the check.
+  fireEvent.click(within(ai).getByRole('button', { name: 'Change AI engines' }))
+  expect((await screen.findByTestId('setup-panel')).getAttribute('data-initial-step')).toBe('engine')
+})
+
+test.each([
+  // The project's OpenRouter models are chosen beside the check, a direct engine's model in its connection settings.
+  { provider: 'openrouter:vendor/model-a', step: 'first-check' },
+  { provider: 'gemini', step: 'engine' },
+] as const)('changing engines after $provider lost its model opens the $step step', async ({ provider, step }) => {
+  const message = 'The model does not exist'
+  renderTracker({ setup: setupRead({ aiVisibility: {
+    state: 'failed', runId: 'run-ai', blockedBy: null, engines: [provider], error: message,
+    failedEngines: [{ provider, code: 'MODEL_UNAVAILABLE', message, skipped: false }],
+  } }) })
+  fireEvent.click(within(await findRow('AI Visibility')).getByRole('button', { name: 'Change AI engines' }))
+  expect((await screen.findByTestId('setup-panel')).getAttribute('data-initial-step')).toBe(step)
 })
 
 test('a running scan stops only after a confirmation that says it keeps no score', async () => {

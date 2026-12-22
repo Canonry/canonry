@@ -131,15 +131,24 @@ describe('canonry status', () => {
 })
 
 describe('a run that skipped a provider', () => {
-  it('canonry run show prints one Skipped line instead of the skip entry', async () => {
+  it('canonry run show says what to do under each engine that failed, and prints one Skipped line instead of the skip entry', async () => {
     const lines = await captured(() => printRunDetail({
       ...RUN,
       skippedProviders: { openai: OPENAI },
-      error: { providers: { openai: skippedProviderRunError('openai', OPENAI), gemini: { message: 'Request timed out.', code: 'TIMEOUT' } } },
+      error: { providers: { openai: skippedProviderRunError('openai', OPENAI), gemini: { message: 'Request timed out.', code: 'TIMEOUT' },
+        'openrouter:vendor/model-a': { message: 'OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.', code: 'MODEL_UNAVAILABLE' },
+        // Stored before engines' failures had a kind.
+        claude: { message: 'Upstream error' } } },
     }))
     expect(lines).toContain(`  Skipped:  ${OPENAI_LINE}`)
-    expect(lines).toContain('  Error (gemini): Request timed out.')
-    expect(lines.some(line => line.startsWith('  Error (openai)'))).toBe(false)
+    expect(lines.slice(lines.indexOf('  Error (gemini): Request timed out.'))).toEqual([
+      '  Error (gemini): Request timed out.',
+      "    Canonry could not reach Gemini. Check the network and the engine's endpoint, then run the check again.",
+      '  Error (openrouter:vendor/model-a): OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.',
+      '    OpenRouter cannot run the chosen model. Choose another model, then run the check again.',
+      '  Error (claude): Upstream error',
+    ])
+    expect(lines.some(line => line.includes('(openai)') || line.includes('Your OpenAI account'))).toBe(false)
   })
 
   it('canonry run show lists the engines a running run has failing so far', async () => {

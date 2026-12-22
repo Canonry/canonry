@@ -13,6 +13,7 @@ import {
   bucketOnboardingCount,
   describeError,
   formatLocaleLabel,
+  isOpenRouterRoute,
   normalizeProjectDomain,
   providerConnectionName,
   providerFailureRemedy,
@@ -223,6 +224,8 @@ export function ProjectSetupTracker({
     void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true })
   }
   const openAiPanel = (step: SetupPanelStep) => {
+    // The address names the row next, which must not read as a link and replace the step asked for.
+    deepLinkHandled.current = true
     setAiPanelStep(step)
     setOpenTrack('ai-visibility')
   }
@@ -1047,6 +1050,9 @@ function AiVisibilityRow({
       summary = track.baselineRunId === null ? 'The check did not finish. No baseline was saved.' : 'The check did not finish. Earlier results are unchanged.'
       const adminNote = isAdmin ? null : <p className="text-copy-14 text-secondary">Ask an administrator to check the AI engine connection.</p>
       const failedEngines = track.failedEngines ?? []
+      // The project's OpenRouter models are chosen beside the check. Any other repair starts at the connections.
+      const onlyModelsToReplace = failedEngines.length > 0
+        && failedEngines.every(engine => engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE && isOpenRouterRoute(engine.provider))
       // Engine by engine: what to do first, the engine's own words one step away.
       body = failedEngines.length > 0 ? (
         <div className="space-y-2">
@@ -1054,7 +1060,8 @@ function AiVisibilityRow({
             const name = providerDisplayName(engine.provider)
             // The account belongs to the connection: a routed model's credit is OpenRouter's.
             const remedy = providerFailureRemedy(engine.code, providerDisplayName(providerConnectionName(engine.provider)))
-            const showMessageOpen = engine.code === ProviderErrorCodes.UNKNOWN
+            // Only the engine's message says what went wrong, or which model and why.
+            const showMessageOpen = engine.code === ProviderErrorCodes.UNKNOWN || engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE
             return (
               <div key={engine.provider} className="rounded-md border border-caution px-3 py-2">
                 {remedy ? (
@@ -1080,8 +1087,8 @@ function AiVisibilityRow({
       if (canWrite) {
         action = (
           <>
-            {isAdmin ? <Button type="button" variant="outline" onClick={() => onOpenPanel('engine')}>Change AI engines</Button> : null}
-            <Button type="button" variant={variant} onClick={() => onOpenPanel('first-check')}>Run check again</Button>
+            {isAdmin ? <Button type="button" variant="outline" onClick={() => onOpenPanel(onlyModelsToReplace ? 'first-check' : 'engine')}>Change AI engines</Button> : null}
+            <Button type="button" variant={variant} onClick={() => onOpenPanel(panelStepFor(track.blockedBy) ?? 'first-check')}>Run check again</Button>
           </>
         )
       }

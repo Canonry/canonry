@@ -456,12 +456,20 @@ test('?runId= opens the run drawer', async () => {
   }
 })
 
-test('run detail replaces stale queued status and shows independent answer signals', async () => {
+const MISSING_MODEL = { message: 'OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.', code: 'MODEL_UNAVAILABLE' }
+const MISSING_MODEL_LOG = `[openrouter:vendor/model-a] ${MISSING_MODEL.message}`
+const MISSING_MODEL_REMEDY = 'OpenRouter cannot run the chosen model. Choose another model, then run the check again.'
+
+test('run detail replaces stale queued status, says why an engine failed and shows independent answer signals', async () => {
   let finishDetail: (response: Response) => void = () => {}
   const pendingDetail = new Promise<Response>(resolve => { finishDetail = resolve })
   const run = runDetailDtoSchema.parse({
-    id: 'run_citypoint_001', projectId: 'project_citypoint', kind: RunKinds['answer-visibility'], status: RunStatuses.completed,
+    id: 'run_citypoint_001', projectId: 'project_citypoint', kind: RunKinds['answer-visibility'], status: RunStatuses.partial,
     trigger: 'manual', createdAt: '2026-11-06T12:00:00Z', startedAt: '2026-11-06T12:00:00Z', finishedAt: '2026-11-06T12:01:00Z',
+    error: { providers: {
+      'openrouter:vendor/model-a': MISSING_MODEL,
+      openai: { message: 'Not called: openai failed on its account.', code: 'PROVIDER_BILLING', skipped: true },
+    } },
     snapshots: [
       { id: 'cited-only', query: 'Cited-only result', citationState: 'cited', answerMentioned: false },
       { id: 'mentioned-only', query: 'Mentioned-only result', citationState: 'not-cited', answerMentioned: true },
@@ -477,8 +485,11 @@ test('run detail replaces stale queued status and shows independent answer signa
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByText('Queued', { exact: true })).toBeTruthy()
   await act(async () => { finishDetail(jsonResponse(run)); await pendingDetail })
-  await waitFor(() => expect(dialog.getByText('Completed', { exact: true })).toBeTruthy())
+  await waitFor(() => expect(dialog.getByText('Partial', { exact: true })).toBeTruthy())
   expect(dialog.queryByText('Queued', { exact: true })).toBeNull()
+  // What to do about the engine that failed. A skipped engine's own message already says it.
+  expect(dialog.getByText('Partial results').parentElement!.textContent)
+    .toBe(`Partial results${MISSING_MODEL_REMEDY}${MISSING_MODEL_LOG}\n\n[openai] Not called: openai failed on its account.`)
   const cited = within(dialog.getByText('Cited-only result').closest<HTMLElement>('.material-base')!)
   expect(cited.getByText('Cited', { exact: true })).toBeTruthy()
   expect(cited.getByText('Not mentioned', { exact: true })).toBeTruthy()
@@ -493,12 +504,14 @@ test.each([
   [RunKinds['backlink-extract'], RunStatuses.completed, 'Run completed.'],
   [RunKinds['answer-visibility'], RunStatuses.running, 'Waiting for first query result…'],
   [RunKinds['answer-visibility'], RunStatuses.completed, 'No snapshot data available.'],
+  [RunKinds['answer-visibility'], RunStatuses.failed, `Run failed${MISSING_MODEL_REMEDY}${MISSING_MODEL_LOG}`],
 ])('run drawer describes %s %s without query snapshots', async (kind, status, expected) => {
   const run = runDetailDtoSchema.parse({
     id: 'drawer_run', projectId: 'project_citypoint', kind, status,
     trigger: 'manual', createdAt: '2026-10-07T12:00:00Z',
     startedAt: '2026-10-07T12:00:00Z',
-    finishedAt: status === RunStatuses.completed ? '2026-10-07T12:01:00Z' : null,
+    finishedAt: status === RunStatuses.running ? null : '2026-10-07T12:01:00Z',
+    error: status === RunStatuses.failed ? { providers: { 'openrouter:vendor/model-a': MISSING_MODEL } } : null,
     snapshots: [],
   })
   const restore = mockFetch(url => pathOf(url) === '/api/v1/runs/drawer_run'

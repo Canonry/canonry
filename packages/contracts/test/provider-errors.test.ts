@@ -82,6 +82,70 @@ describe('classifyProviderErrorMessage', () => {
     expect(classifyProviderErrorMessages(['[provider-local] Connection error.', 'weird'])).toBe('NETWORK')
   })
 
+  // Adapter-shaped texts: OpenRouter's own prefix, the SDKs' leading status, and the JSON bodies Gemini and Claude keep.
+  const openrouter = (status: number, detail?: string) => `OpenRouter request failed (HTTP ${status})${detail ? `: ${detail}` : ''}`
+  const gemini = (message: string) => `[provider-gemini] ${JSON.stringify({ error: { code: 404, message, status: 'NOT_FOUND' } })}`
+  const claude = (message: string) => `[provider-claude] 404 ${JSON.stringify({ type: 'error', error: { type: 'not_found_error', message }, request_id: 'req_1' })}`
+
+  it('reads a missing model from what the provider says about the model, never from a 404 alone', () => {
+    for (const message of [
+      // OpenRouter: retired, nothing left that can do what a check asks, or ruled out by the account's settings.
+      openrouter(404, 'vendor/model-a is no longer available on OpenRouter: no provider serves this model anymore. See available models at https://openrouter.ai/models'),
+      openrouter(404, 'Grok 4 is deprecated. xAI recommends switching to Grok 4.3 (https://openrouter.ai/x-ai/grok-4.3)'),
+      openrouter(404, 'No endpoints found that support tool use. To learn more about provider routing, visit: https://openrouter.ai/docs/guides/routing/provider-selection'),
+      openrouter(404, '0 endpoints out of 3 requested are available matching your guardrail restrictions and data policy.'),
+      openrouter(404, 'This model is unavailable for free. The paid version is available now - use this slug instead: acme/gpt-x'),
+      openrouter(404, 'Provider returned error'),
+      openrouter(404, 'All providers have been ignored. To change your default ignored providers, visit: https://openrouter.ai/settings/preferences'),
+      openrouter(400, 'vendor/model-a is not a valid model ID'),
+      // The same service behind a gateway or Aero. A model's name can hold a word a later rule looks for.
+      '404 No endpoints found for vendor/parse-1.',
+      '404 vendor/parse-1 is no longer available on OpenRouter: no provider serves this model anymore.',
+      '[provider-openai] 404 The model `gpt-x` does not exist or you do not have access to it.',
+      '[provider-openai] 404 The model `gpt-x` has been deprecated, learn more here: https://platform.openai.com/docs/deprecations',
+      gemini('models/gemini-x is not found for API version v1beta, or is not supported for generateContent. Call ListModels to see the list of available models.'),
+      gemini('This model models/gemini-x is no longer available to new users. Please update your code to use a newer model.'),
+      gemini('Publisher Model `projects/acme/locations/global/publishers/google/models/gemini-x` was not found or your project does not have access to it.'),
+      claude('model: claude-x'),
+      claude('model: claude-x was not found. It was retired on 2026-11-30.'),
+      '[provider-claude] not_found_error: model: claude-x',
+      "[provider-perplexity] 400 Invalid model 'sonar-x'. Permitted models can be found in the documentation.",
+      '[provider-perplexity] 400 model not supported',
+      '[provider-local] 404 model "llama3" not found, try pulling it first',
+      "[provider-local] 400 The requested model 'llama3' is not available for this API key, or the model name is invalid.",
+      '[provider-local] 400 Invalid model name passed in model=llama3. Call `/v1/models` to view available models for your key.',
+      '[provider-local] 400 Invalid model identifier "llama3". Please specify a valid downloaded model.',
+      '[provider-local] 400 Unknown Model, please check the model code.',
+      '[provider-local] 400 Model Not Exist',
+      '[provider-local] 400 The model `llama3` has been decommissioned and is no longer supported.',
+      '[provider-local] 400 invalid model ID',
+    ]) expect(classifyProviderErrorMessage(message), message).toBe('MODEL_UNAVAILABLE')
+
+    // A wrong address answers 404 too, and says nothing about the model.
+    for (const message of [
+      openrouter(404),
+      openrouter(404, 'Not Found'),
+      openrouter(404, 'Unknown endpoint: POST /v1/v1/chat/completions'),
+      '[provider-openai] 404 Invalid URL (POST /v1/responsess)',
+      claude('Not found'),
+      '[provider-local] 404 404 page not found',
+      '[provider-local] 404 status code (no body)',
+      '[provider-local] 404 {"detail":"Not Found"}',
+      '[provider-local] 404 The model endpoint was not found.',
+      // The model is only a part of the address here.
+      '[provider-gemini] 404 The requested URL /v1beta9/models/gemini-x:generateContent was not found on this server.',
+      // A web page, whatever it says, is not the engine's API.
+      '[provider-local] 404 <!DOCTYPE html><html><head><title>Model not found</title></head><body>Model not found</body></html>',
+    ]) expect(classifyProviderErrorMessage(message), message).toBe('UNKNOWN')
+
+    // OpenRouter's other refusals name a model or its provider too.
+    expect(classifyProviderErrorMessage(openrouter(400, 'Provider returned error'))).toBe('UNKNOWN')
+
+    // The same words under a status that names another cause keep that cause.
+    expect([402, 403, 429, 503].map(status => classifyProviderErrorMessage(openrouter(status, 'No endpoints found for vendor/model-a.'))))
+      .toEqual(['PROVIDER_BILLING', 'PROVIDER_AUTH', 'RATE_LIMITED', 'PROVIDER_UNAVAILABLE'])
+  })
+
   it('still prefers auth and rate limits', () => {
     expect(classifyProviderErrorMessage('[provider-openai] 401 Incorrect API key provided')).toBe('PROVIDER_AUTH')
     expect(classifyProviderErrorMessage('[provider-openai] 429 Too Many Requests')).toBe('RATE_LIMITED')
@@ -96,7 +160,12 @@ describe('mostActionableProviderErrorCode', () => {
   it('ranks account failures first and falls back to UNKNOWN', () => {
     expect(mostActionableProviderErrorCode(['NETWORK', 'PROVIDER_BILLING', 'RATE_LIMITED'])).toBe('PROVIDER_BILLING')
     expect(mostActionableProviderErrorCode(['PROVIDER_BILLING', 'PROVIDER_AUTH'])).toBe('PROVIDER_AUTH')
+    // Another model fixes it, but not on an account that is refused; a rate limit passes by itself.
+    expect(mostActionableProviderErrorCode(['MODEL_UNAVAILABLE', 'PROVIDER_BILLING'])).toBe('PROVIDER_BILLING')
+    expect(mostActionableProviderErrorCode(['RATE_LIMITED', 'MODEL_UNAVAILABLE'])).toBe('MODEL_UNAVAILABLE')
     expect(mostActionableProviderErrorCode(['TIMEOUT', 'NETWORK'])).toBe('TIMEOUT')
+    // Every kind is ranked, so none is reported as UNKNOWN.
+    expect(providerErrorCodeSchema.options.map(code => mostActionableProviderErrorCode([code]))).toEqual(providerErrorCodeSchema.options)
     expect(mostActionableProviderErrorCode([])).toBe('UNKNOWN')
   })
 })
@@ -105,6 +174,7 @@ describe('providerFailureRemedy', () => {
   it('names the step an operator takes for each failure kind, with the engine in it', () => {
     expect(providerFailureRemedy('PROVIDER_BILLING', 'OpenRouter')).toBe('Your OpenRouter account is out of credit. Add credit at OpenRouter, then run the check again.')
     expect(providerFailureRemedy('PROVIDER_AUTH', 'Gemini')).toBe('Gemini rejected its key or denied access. Save a working key for Gemini, then run the check again.')
+    expect(providerFailureRemedy('MODEL_UNAVAILABLE', 'OpenRouter')).toBe('OpenRouter cannot run the chosen model. Choose another model, then run the check again.')
     expect(providerFailureRemedy('RATE_LIMITED', 'OpenAI')).toBe('OpenAI limited the requests. Wait a few minutes, then run the check again.')
     expect(providerFailureRemedy('PROVIDER_UNAVAILABLE', 'Claude')).toBe('Claude was unavailable. Run the check again later.')
     expect(providerFailureRemedy('NETWORK', 'Local')).toBe("Canonry could not reach Local. Check the network and the engine's endpoint, then run the check again.")

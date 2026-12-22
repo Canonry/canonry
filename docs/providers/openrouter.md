@@ -51,6 +51,20 @@ Defaults when no model is set: Aero, analysis and classification all use `openai
 
 Sentiment remains a separate, opt-in Jev evaluator. OpenRouter uses pi's classifier transport with the shared OpenRouter key. Evaluator definitions and usage identify the route separately from the answer model being assessed. Changing evaluator provider requires reconfiguring project sentiment; queued work never silently changes evaluators.
 
+## When OpenRouter cannot run a model
+
+A check fails for a model that OpenRouter cannot run for your account. The other engines keep their answers. Project setup, the run's details and `cnry run show <run-id>` tell you to choose another model and show OpenRouter's own message. In JSON output, the failure's `code` is `MODEL_UNAVAILABLE`.
+
+| OpenRouter's message | Cause | What to do |
+|---|---|---|
+| `… is no longer available on OpenRouter`, `… is deprecated`, `… is not a valid model ID` | OpenRouter retired the model, or the ID is wrong. | Choose another model. |
+| `No endpoints found that support tool use` | The model cannot use the web search tool that every check needs. | Choose a model that supports tools. |
+| `… matching your guardrail restrictions and data policy`, `All providers have been ignored` | Your OpenRouter privacy or provider settings exclude every host of the model. | Change those settings in OpenRouter, or choose another model. |
+
+To choose another model, open the project's **Answer engines** settings, replace the model, and select **Save engines**. With the CLI, run `cnry project update <project>` with one `--provider` for each engine in the new list. A project with a published measurement plan uses the engines in that plan, so replace the model there and publish the plan again. Then run the check again.
+
+Canonry holds back a provider that keeps rejecting its key or has no credit. It does not hold back OpenRouter for one missing model, because your other OpenRouter models can still work. Scheduled sweeps call the missing model again until you replace it.
+
 ## Measurement evidence
 
 The adapter sends the unchanged tracked query and requires OpenRouter's `openrouter:web_search` server tool. The request disables provider fallback. Canonry records the requested model and the reported served model separately. See [OpenRouter's tool documentation](https://openrouter.ai/docs/guides/features/server-tools/web-search).

@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { openrouterAdapter } from '../src/index.js'
-import type { ProviderConfig } from '@canonry/canonry-contracts'
+import { classifyProviderErrorMessage, describeError, type ProviderConfig } from '@canonry/canonry-contracts'
 
 const config: ProviderConfig = {
   provider: 'openrouter:google/gemini-3.1-flash-lite', model: 'google/gemini-3.1-flash-lite', apiKey: 'test-key',
@@ -183,7 +183,7 @@ test('a choice-level error without a code still fails, and a client error is not
   expect(transport).toHaveBeenCalledTimes(1)
 })
 
-test('an account without credits fails at once with OpenRouter\'s reason, never retried as a server error', async () => {
+test('a refusal fails at once with OpenRouter\'s reason, never retried as a server error', async () => {
   const insufficient = { error: { code: 402, message: 'Insufficient credits. Add more using https://openrouter.ai/settings/credits' } }
   const transport = vi.fn(async () => json(insufficient, 402))
   vi.stubGlobal('fetch', transport)
@@ -194,6 +194,16 @@ test('an account without credits fails at once with OpenRouter\'s reason, never 
   transport.mockReset().mockImplementation(async () => json({ error: { ...insufficient.error, code: '402' } }))
   await expect(openrouterAdapter.executeTrackedQuery(input, config)).rejects.toThrow('(HTTP 402): Insufficient credits')
   expect(transport).toHaveBeenCalledTimes(1)
+
+  // A retired model, told from a wrong path by the reason in this adapter's own error text.
+  const failureKind = async (message: string) => {
+    transport.mockReset().mockImplementation(async () => json({ error: { code: 404, message } }, 404))
+    const kind = await openrouterAdapter.executeTrackedQuery(input, config).then(() => 'answered', error => classifyProviderErrorMessage(describeError(error)))
+    expect(transport).toHaveBeenCalledTimes(1)
+    return kind
+  }
+  expect(await failureKind('Grok 4 is deprecated. xAI recommends switching to Grok 4.3 (https://openrouter.ai/x-ai/grok-4.3)')).toBe('MODEL_UNAVAILABLE')
+  expect(await failureKind('Not Found')).toBe('UNKNOWN')
 })
 
 test('a server error keeps OpenRouter\'s reason and never repeats the key it was sent', async () => {

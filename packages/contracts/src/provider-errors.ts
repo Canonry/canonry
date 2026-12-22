@@ -23,6 +23,7 @@ import { z } from 'zod'
 export const providerErrorCodeSchema = z.enum([
   'PROVIDER_AUTH',
   'PROVIDER_BILLING',
+  'MODEL_UNAVAILABLE',
   'RATE_LIMITED',
   'PROVIDER_UNAVAILABLE',
   'NETWORK',
@@ -53,6 +54,7 @@ export function providerFailureLabel(code: ProviderErrorCode): string {
       return 'out of credit'
     case ProviderErrorCodes.PROVIDER_AUTH:
       return 'key rejected or access denied'
+    case ProviderErrorCodes.MODEL_UNAVAILABLE:
     case ProviderErrorCodes.RATE_LIMITED:
     case ProviderErrorCodes.PROVIDER_UNAVAILABLE:
     case ProviderErrorCodes.NETWORK:
@@ -66,12 +68,14 @@ export function providerFailureLabel(code: ProviderErrorCode): string {
 /**
  * Priority when several providers fail differently in one run: report the one
  * an operator can act on first. Auth and billing are standing account
- * problems, a rate limit is a retry, and `UNKNOWN` is what is left when
- * nothing matched.
+ * problems that stop every model, a missing model fails until another is
+ * chosen, a rate limit is a retry, and `UNKNOWN` is what is left when nothing
+ * matched.
  */
 const PROVIDER_ERROR_PRIORITY: readonly ProviderErrorCode[] = [
   'PROVIDER_AUTH',
   'PROVIDER_BILLING',
+  'MODEL_UNAVAILABLE',
   'RATE_LIMITED',
   'PROVIDER_UNAVAILABLE',
   'TIMEOUT',
@@ -79,6 +83,38 @@ const PROVIDER_ERROR_PRIORITY: readonly ProviderErrorCode[] = [
   'PARSE_ERROR',
   'UNKNOWN',
 ]
+
+/**
+ * What providers write when they cannot run the model a request names: it was
+ * retired or never existed, nothing that hosts it can do what the request
+ * needs, or the account's settings rule it out. Another model fixes each one.
+ */
+const MODEL_UNAVAILABLE_WORDING: readonly RegExp[] = [
+  // OpenRouter keeps rewording these ("x is no longer available on OpenRouter",
+  // "No endpoints found that support tool use", "Grok 4 is deprecated"), so its
+  // 404 counts when the reason is about a model or who serves it. A wrong path
+  // answers a bare "Not Found".
+  /OpenRouter request failed \(HTTP 404\): .*\b(?:models?|endpoints|providers?|deprecated)\b/i,
+  // Its 400 for a model missing from the catalog, and the same service behind Aero or a gateway.
+  /is not a valid model id|no endpoints found|no provider serves this model/i,
+  // "The model `x` does not exist", "models/x is not found", "model not
+  // supported". Anything between has to read as a model's name (quoted, or
+  // holding a digit, hyphen or slash), and a model inside a URL's path does not
+  // count: "the model endpoint was not found" is about the address.
+  /(?<![/\w])models?(?:[ :/]+(?:[`'"\\]+[^`'"\\]{1,200}[`'"\\]+|[\w.@:/-]{0,100}[-\d/][\w.@:/-]{0,100}))?\s+(?:(?:does )?not exist|(?:(?:is|was) )?not (?:found|available|supported)|is no longer available|has been (?:deprecated|decommissioned))/i,
+  // Claude's error type, then the name alone: `"type":"not_found_error","message":"model: x"`.
+  /not_found_error"?[:,]\s*(?:"message"\s*:\s*")?model: /i,
+  /invalid model (?:name|id|identifier)\b|invalid model ['"`\\]|unknown model\b/i,
+]
+
+/**
+ * Whether the provider's own words say the model is the problem. A 404 alone
+ * never does: a wrong endpoint answers 404 as well, sometimes with a web page
+ * that can say anything.
+ */
+function saysModelUnavailable(message: string): boolean {
+  return !/<(?:!doctype|html)\b/i.test(message) && MODEL_UNAVAILABLE_WORDING.some(wording => wording.test(message))
+}
 
 export function classifyProviderErrorMessage(message: string): ProviderErrorCode {
   // A number counts as an HTTP status only where one is written (see
@@ -116,6 +152,11 @@ export function classifyProviderErrorMessage(message: string): ProviderErrorCode
   if ((status !== undefined && status >= 500) || /overloaded|service unavailable|bad gateway|internal server error/i.test(message)) {
     return 'PROVIDER_UNAVAILABLE'
   }
+  // After the rules a written status decides, before the ones that look for a
+  // single word: a model's name can hold any of those ("vendor/parse-1").
+  if (saysModelUnavailable(message)) {
+    return 'MODEL_UNAVAILABLE'
+  }
   if (/timeout|timed out|ETIMEDOUT/i.test(message)) {
     return 'TIMEOUT'
   }
@@ -143,6 +184,8 @@ export function providerFailureRemedy(code: ProviderErrorCode | null | undefined
       return `Your ${engine} account is out of credit. Add credit at ${engine}, then run the check again.`
     case ProviderErrorCodes.PROVIDER_AUTH:
       return `${engine} rejected its key or denied access. Save a working key for ${engine}, then run the check again.`
+    case ProviderErrorCodes.MODEL_UNAVAILABLE:
+      return `${engine} cannot run the chosen model. Choose another model, then run the check again.`
     case ProviderErrorCodes.RATE_LIMITED:
       return `${engine} limited the requests. Wait a few minutes, then run the check again.`
     case ProviderErrorCodes.PROVIDER_UNAVAILABLE:

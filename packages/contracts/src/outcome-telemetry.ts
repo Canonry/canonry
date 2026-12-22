@@ -492,6 +492,7 @@ export function providerErrorOutcomeReason(code: ProviderErrorCode): OutcomeReas
   switch (code) {
     case 'PROVIDER_AUTH': return 'INVALID_CREDENTIALS'
     case 'PROVIDER_BILLING': return 'BILLING'
+    case 'MODEL_UNAVAILABLE': return 'NOT_FOUND'
     case 'RATE_LIMITED': return 'RATE_LIMITED'
     case 'PROVIDER_UNAVAILABLE': return 'HTTP_5XX'
     case 'TIMEOUT': return 'TIMEOUT'

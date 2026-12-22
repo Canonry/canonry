@@ -6068,7 +6068,7 @@ export type ProjectOverviews = Array<{
                     [key: string]: {
                         message: string;
                         raw?: unknown;
-                        code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                        code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                         skipped?: boolean;
                     };
                 };
@@ -6079,7 +6079,7 @@ export type ProjectOverviews = Array<{
             };
             skippedProviders?: {
                 [key: string]: {
-                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                     consecutiveRuns: number;
                     since: string;
                     latestRunId: string;
@@ -6356,7 +6356,7 @@ export type ProjectOverviews = Array<{
             retryAfter: string | null;
             providers: {
                 [key: string]: {
-                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                     consecutiveRuns: number;
                     since: string;
                     latestRunId: string;
@@ -6369,7 +6369,7 @@ export type ProjectOverviews = Array<{
             retryAfter: string | null;
             providers: {
                 [key: string]: {
-                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                     consecutiveRuns: number;
                     since: string;
                     latestRunId: string;
@@ -12400,7 +12400,7 @@ export type LatestProjectRunDto = {
                 [key: string]: {
                     message: string;
                     raw?: unknown;
-                    code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                     skipped?: boolean;
                 };
             };
@@ -12411,7 +12411,7 @@ export type LatestProjectRunDto = {
         };
         skippedProviders?: {
             [key: string]: {
-                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                 consecutiveRuns: number;
                 since: string;
                 latestRunId: string;
@@ -12688,7 +12688,7 @@ export type LatestProjectRunDto = {
         retryAfter: string | null;
         providers: {
             [key: string]: {
-                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                 consecutiveRuns: number;
                 since: string;
                 latestRunId: string;
@@ -12701,7 +12701,7 @@ export type LatestProjectRunDto = {
         retryAfter: string | null;
         providers: {
             [key: string]: {
-                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                 consecutiveRuns: number;
                 since: string;
                 latestRunId: string;
@@ -12716,7 +12716,7 @@ export type RunAdmissionDto = {
     retryAfter: string | null;
     providers: {
         [key: string]: {
-            code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+            code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
             consecutiveRuns: number;
             since: string;
             latestRunId: string;
@@ -12768,7 +12768,7 @@ export type TriggerAllRunsResponse = Array<{
             [key: string]: {
                 message: string;
                 raw?: unknown;
-                code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                 skipped?: boolean;
             };
         };
@@ -12779,7 +12779,7 @@ export type TriggerAllRunsResponse = Array<{
     };
     skippedProviders?: {
         [key: string]: {
-            code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+            code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
             consecutiveRuns: number;
             since: string;
             latestRunId: string;
@@ -12865,7 +12865,7 @@ export type RunPreviewDto = {
         retryAfter: string | null;
         providers: {
             [key: string]: {
-                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                 consecutiveRuns: number;
                 since: string;
                 latestRunId: string;
@@ -17873,7 +17873,7 @@ export type ProjectOverviewDto = {
                     [key: string]: {
                         message: string;
                         raw?: unknown;
-                        code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                        code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                         skipped?: boolean;
                     };
                 };
@@ -17884,7 +17884,7 @@ export type ProjectOverviewDto = {
             };
             skippedProviders?: {
                 [key: string]: {
-                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                     consecutiveRuns: number;
                     since: string;
                     latestRunId: string;
@@ -18161,7 +18161,7 @@ export type ProjectOverviewDto = {
             retryAfter: string | null;
             providers: {
                 [key: string]: {
-                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                     consecutiveRuns: number;
                     since: string;
                     latestRunId: string;
@@ -18174,7 +18174,7 @@ export type ProjectOverviewDto = {
             retryAfter: string | null;
             providers: {
                 [key: string]: {
-                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                     consecutiveRuns: number;
                     since: string;
                     latestRunId: string;
@@ -19204,7 +19204,7 @@ export type ProjectSetupDto = {
             error: string | null;
             failedEngines: Array<{
                 provider: string;
-                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN' | null;
+                code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN' | null;
                 message: string;
                 skipped: boolean;
             }> | null;
@@ -19979,7 +19979,7 @@ export type RunDetailDto = {
             [key: string]: {
                 message: string;
                 raw?: unknown;
-                code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                 skipped?: boolean;
             };
         };
@@ -19990,7 +19990,7 @@ export type RunDetailDto = {
     };
     skippedProviders?: {
         [key: string]: {
-            code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+            code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
             consecutiveRuns: number;
             since: string;
             latestRunId: string;
@@ -20358,7 +20358,7 @@ export type RunDto = {
             [key: string]: {
                 message: string;
                 raw?: unknown;
-                code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                 skipped?: boolean;
             };
         };
@@ -20369,7 +20369,7 @@ export type RunDto = {
     };
     skippedProviders?: {
         [key: string]: {
-            code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+            code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
             consecutiveRuns: number;
             since: string;
             latestRunId: string;
@@ -20464,7 +20464,7 @@ export type RunsAttentionDto = {
                     [key: string]: {
                         message: string;
                         raw?: unknown;
-                        code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                        code?: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                         skipped?: boolean;
                     };
                 };
@@ -20475,7 +20475,7 @@ export type RunsAttentionDto = {
             };
             skippedProviders?: {
                 [key: string]: {
-                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
+                    code: 'PROVIDER_AUTH' | 'PROVIDER_BILLING' | 'MODEL_UNAVAILABLE' | 'RATE_LIMITED' | 'PROVIDER_UNAVAILABLE' | 'NETWORK' | 'TIMEOUT' | 'PARSE_ERROR' | 'UNKNOWN';
                     consecutiveRuns: number;
                     since: string;
                     latestRunId: string;

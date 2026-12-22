@@ -4,9 +4,12 @@ import {
   OUTSTANDING_PROVIDER_BATCH_STATUSES,
   ProviderBatchStatuses,
   RunStatuses,
+  defaultProviderDisplayName,
   describeError,
   formatMicros,
   formatRunErrorOneLine,
+  providerConnectionName,
+  providerFailureRemedy,
   resolveProviderInput,
   shellQuote,
   type ProviderAccountStreak,
@@ -682,6 +685,9 @@ export function printRunDetail(run: RunDetailDto): void {
         // Its Skipped line above already says why it has no answers.
         if (detail.skipped && run.skippedProviders?.[provider]) continue
         console.log(`  Error (${provider}): ${detail.message}`)
+        // A skipped provider's message already says when it is called again.
+        const remedy = detail.skipped ? null : providerFailureRemedy(detail.code, defaultProviderDisplayName(providerConnectionName(provider)))
+        if (remedy) console.log(`    ${remedy}`)
       }
     }
   }
