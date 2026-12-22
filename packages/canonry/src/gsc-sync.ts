@@ -9,7 +9,7 @@ import {
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, inclusiveDayCount, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -177,7 +177,13 @@ export async function executeGscSync(
     // day out for a third of the clock.
     const lagOffset = GSC_DATA_LAG_DAYS
     const endDate = formatIsoDateInTimeZone(new Date().toISOString(), GSC_REPORTING_TIME_ZONE)
-    const days = opts.full ? 480 : (opts.days ?? 30) // 480 days ≈ 16 months (GSC max)
+    // Reach back at least to the last stored day. Days skipped while disconnected
+    // or failing would stay empty for good, and read as days without traffic.
+    const stored = db.select({ through: gscDataWatermarks.dataThroughDate }).from(gscDataWatermarks)
+      .where(eq(gscDataWatermarks.projectId, projectId)).get()
+    const daysSinceStored = stored ? inclusiveDayCount(stored.through, endDate) ?? 0 : 0
+    const maxDays = 480 // ≈ 16 months (GSC max)
+    const days = opts.full ? maxDays : Math.min(maxDays, Math.max(opts.days ?? 30, daysSinceStored))
     const startDate = shiftIsoCalendarDate(endDate, -(days + lagOffset))
 
     // Fetch search analytics with pagination

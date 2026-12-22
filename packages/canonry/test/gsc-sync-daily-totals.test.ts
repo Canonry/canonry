@@ -137,6 +137,28 @@ describe('executeGscSync — fetch window', () => {
   })
 })
 
+describe('executeGscSync — days since the last sync', () => {
+  test('reaches back to the last stored day, so time away never reads as days without traffic', async () => {
+    // Days since the last stored one, days asked for, and days the request must cover.
+    for (const [away, days, covered] of [[3, undefined, 30], [80, undefined, 81], [80, 7, 81], [600, undefined, 480]] as const) {
+      const db = createTestDatabase()
+      try {
+        seedProject(db)
+        seedRun(db, 'run_away')
+        db.insert(gscDataWatermarks).values({ projectId: 'proj_gsc', dataThroughDate: daysAgo(away), updatedAt: new Date().toISOString() }).run()
+        fetchSearchAnalyticsMock.mockReset().mockResolvedValue([])
+
+        await executeGscSync(db, 'run_away', 'proj_gsc', { config: testConfig(), days })
+
+        const starts = fetchSearchAnalyticsMock.mock.calls.map(call => (call[2] as { startDate: string }).startDate)
+        expect(starts, `${away} days away`).toEqual(Array(3).fill(daysAgo(covered + 3)))
+      } finally {
+        db.$client.close()
+      }
+    }
+  })
+})
+
 describe('executeGscSync — data watermark', () => {
   /** Return only property-level (`dimensions: ['date']`) rows for these dates. */
   function respondWithDates(dates: readonly string[]) {

@@ -1156,7 +1156,8 @@ cnry google sync <project> --days 30 --full --wait     # full sync with wait
 # BACKFILL path: it repopulates the accurate per-query totals (`dimensions:
 # ['date','query']`, no `page` fan-out) and the property daily totals for the
 # whole retained window, not just recent days. Run it once per project after
-# upgrading to pick up accurate history; a normal sync only covers its own window.
+# upgrading to pick up accurate history; a normal sync covers its own window, and
+# reaches back to the last stored day when that is older (after a disconnect, say).
 
 cnry google coverage <project>                         # index coverage summary
 cnry google refresh <project>                         # force-fetch fresh GSC coverage data
