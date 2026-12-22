@@ -3212,7 +3212,7 @@ export const crawlerEventsHourly = sqliteTable('crawler_events_hourly', {
   }),
   index('idx_crawler_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_crawler_hourly_path').on(table.projectId, table.pathNormalized),
-  index('idx_crawler_events_hourly_source').on(table.sourceId),
+  index('idx_crawler_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 // Provenance for the classifier manifests represented within one crawler
@@ -3300,7 +3300,7 @@ export const aiUserFetchEventsHourly = sqliteTable('ai_user_fetch_events_hourly'
   }),
   index('idx_ai_user_fetch_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_ai_user_fetch_hourly_path').on(table.projectId, table.pathNormalized),
-  index('idx_ai_user_fetch_events_hourly_source').on(table.sourceId),
+  index('idx_ai_user_fetch_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 // Requests that claimed a user-triggered AI agent but were judged likely fake
@@ -3396,7 +3396,7 @@ export const unrecognizedAgentEventsHourly = sqliteTable('unrecognized_agent_eve
   primaryKey({ columns: [table.projectId, table.sourceId, table.tsHour, table.agentName] }),
   index('idx_unrecognized_agent_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_unrecognized_agent_hourly_project_name').on(table.projectId, table.agentName),
-  index('idx_unrecognized_agent_events_hourly_source').on(table.sourceId),
+  index('idx_unrecognized_agent_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 // One row per unrecognized agent name a project has decided on for the
@@ -3478,7 +3478,7 @@ export const aiReferralEventsHourly = sqliteTable('ai_referral_events_hourly', {
   }),
   index('idx_ai_referral_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_ai_referral_hourly_landing').on(table.projectId, table.landingPathNormalized),
-  index('idx_ai_referral_events_hourly_source').on(table.sourceId),
+  index('idx_ai_referral_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 export const socialReferralEventsHourly = sqliteTable('social_referral_events_hourly', {
@@ -3518,7 +3518,7 @@ export const socialReferralEventsHourly = sqliteTable('social_referral_events_ho
   }),
   index('idx_social_referral_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_social_referral_hourly_landing').on(table.projectId, table.landingPathNormalized),
-  index('idx_social_referral_events_hourly_source').on(table.sourceId),
+  index('idx_social_referral_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 // Short-retention raw evidence for classifier debugging and replay.
@@ -3615,7 +3615,7 @@ export const journeyVisits = sqliteTable('journey_visits', {
   index('idx_journey_visits_visitor').on(table.projectId, table.visitorKey, table.startedAt),
   index('idx_journey_visits_project_started').on(table.projectId, table.startedAt),
   index('idx_journey_visits_ended').on(table.endedAt),
-  index('idx_journey_visits_source').on(table.sourceId),
+  index('idx_journey_visits_source_started').on(table.sourceId, table.startedAt),
 ])
 
 export const journeyEvents = sqliteTable('journey_events', {
