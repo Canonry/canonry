@@ -68,6 +68,7 @@ import { ActionMenu } from '../shared/ActionMenu.js'
 import { formatObservedInstantLabel, observedInstant } from '../shared/ChartPrimitives.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PageHead } from './page-head.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { Field, Fields, Saves, Tick, Ticks } from '../shared/SettingRows.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
@@ -2228,7 +2229,8 @@ export function SiteHealthSection({
   // Numbers row derivations (AR-3, AR-4)
   const deadLinksState = deadLinksQuery.data?.state ?? crawl?.deadLinks?.state ?? 'unavailable'
   const scanDetailsFailed = crawlQuery.isError && !crawl
-  const deadLinksDisabledOrUnavailable = !scanDetailsFailed && (deadLinksState === 'disabled' || deadLinksState === 'unavailable')
+  const scanDetailsLoading = !crawl && crawlQuery.isLoading
+  const deadLinksDisabledOrUnavailable = !scanDetailsFailed && !scanDetailsLoading && (deadLinksState === 'disabled' || deadLinksState === 'unavailable')
   const deadLinksChecked = deadLinksQuery.data && (deadLinksQuery.data.state === 'complete' || deadLinksQuery.data.state === 'partial')
     ? deadLinksQuery.data.checked
     : crawl?.deadLinks && 'checked' in crawl.deadLinks
@@ -3155,21 +3157,18 @@ export function SiteHealthSection({
     <div className="readiness-workspace space-y-10">
       {scanSheet}
 
-      {/* Top context row + Scan again action */}
       {(scannedDateLabel || scanAgainButton || managedScanForViewer) && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <p className="text-copy-14 text-secondary">
-            {domainLabel ? `${domainLabel}` : null}
-            {domainLabel && scannedDateLabel ? ' · ' : null}
-            {scannedDateLabel ? `Scanned ${scannedDateLabel}` : null}
-          </p>
-          <div className="flex flex-wrap items-center gap-3">
-            {managedScanForViewer && (
-              <ManagedSweepStatus projectName={projectName} kind={RunKinds['site-audit']} loadSchedule={!publicDemo} />
-            )}
-            {scanAgainButton}
-          </div>
-        </div>
+        <PageHead
+          line={[domainLabel, scannedDateLabel && `Scanned ${scannedDateLabel}`]}
+          actions={managedScanForViewer || scanAgainButton ? (
+            <div className="flex flex-wrap items-center gap-3">
+              {managedScanForViewer && (
+                <ManagedSweepStatus projectName={projectName} kind={RunKinds['site-audit']} loadSchedule={!publicDemo} />
+              )}
+              {scanAgainButton}
+            </div>
+          ) : null}
+        />
       )}
 
       {/* Non-intrusive notices for partial/moved/running scans */}
@@ -3231,7 +3230,7 @@ export function SiteHealthSection({
           <div
             role={graphReady ? 'tablist' : undefined}
             aria-label={graphReady ? 'Agent Readiness views' : undefined}
-            className="flex flex-wrap items-stretch gap-x-6 min-[1400px]:gap-x-10"
+            className="flex flex-wrap items-stretch gap-x-6 gap-y-3 min-[1400px]:gap-x-10"
           >
             {/* 1. Score (tab) */}
             <div
@@ -3388,12 +3387,12 @@ export function SiteHealthSection({
                   <span className="v8-soft self-center text-copy-15 font-medium text-secondary">Unavailable</span>
                 ) : (
                   <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
-                    {deadLinksQuery.isLoading ? '…' : groupedDeadLinks.length.toLocaleString('en-US')}
+                    {scanDetailsLoading || deadLinksQuery.isLoading ? '…' : groupedDeadLinks.length.toLocaleString('en-US')}
                   </span>
                 )}
               </div>
               <div className="b mt-1 block min-h-6 whitespace-nowrap text-copy-14 text-secondary">
-                {scanDetailsFailed ? 'did not load' : deadLinksDisabledOrUnavailable ? 'not checked' : `of ${metricValue(deadLinksChecked)} checked`}
+                {scanDetailsFailed ? 'did not load' : scanDetailsLoading ? 'loading' : deadLinksDisabledOrUnavailable ? 'not checked' : `of ${metricValue(deadLinksChecked)} checked`}
               </div>
             </div>
           </div>

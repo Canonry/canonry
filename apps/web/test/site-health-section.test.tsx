@@ -528,10 +528,13 @@ test('leads with the score view, truthful numbers row, and an explicit disabled 
 
 test('a scan whose pages and links did not load says so, never that its links were not checked', async () => {
   let failing = true
+  let release!: () => void
+  const slow = new Promise<void>(resolve => { release = resolve })
   installSiteReads({
-    '/agent-readiness/crawl': () => failing
-      ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
-      : summary('run_1', 42),
+    '/agent-readiness/crawl': async () => {
+      await slow
+      return failing ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500) : summary('run_1', 42)
+    },
   })
   const queryClient = makeClient()
   for (const query of [undefined, { runId: 'run_1' }]) {
@@ -539,6 +542,9 @@ test('a scan whose pages and links did not load says so, never that its links we
   }
   renderSection(queryClient)
 
+  expect(await within(numbersStrip()).findByText('loading')).not.toBeNull()
+  expect(within(numbersStrip()).queryByText('not checked')).toBeNull()
+  release()
   const alert = await screen.findByText('Pages and links from this scan could not load: Database is busy')
   expect(within(numbersStrip()).getByText('84')).not.toBeNull()
   expect(within(numbersStrip()).getByText('did not load')).not.toBeNull()
