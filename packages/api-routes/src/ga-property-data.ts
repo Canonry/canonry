@@ -104,10 +104,16 @@ export function readGa4Properties(
   }))
 }
 
-/** The property the project's stored rows came from: the one its last sync read, or else the one it had `selected`. */
+/**
+ * The property the project's stored rows came from: the one its last sync read,
+ * or else the one it had `selected`. Before syncs recorded coverage, only the
+ * landing-page snapshot named theirs.
+ */
 function storedProperty(tx: Transaction, projectId: string, selected: string | null): string | null {
   const lastRead = tx.select({ propertyId: gaSyncCoverage.propertyId }).from(gaSyncCoverage)
     .where(eq(gaSyncCoverage.projectId, projectId)).orderBy(desc(gaSyncCoverage.syncedAt)).limit(1).get()
+    ?? tx.select({ propertyId: gaSearchLandingWindows.propertyId }).from(gaSearchLandingWindows)
+      .where(eq(gaSearchLandingWindows.projectId, projectId)).limit(1).get()
   return lastRead?.propertyId ?? selected
 }
 

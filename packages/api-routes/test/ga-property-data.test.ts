@@ -16,7 +16,7 @@ import {
 import type { GaOverviewWindow } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  archivedConnectionHistory, auditLog, gaSyncCoverage, gaTrafficSnapshots, runs,
+  archivedConnectionHistory, auditLog, gaSearchLandingPages, gaSearchLandingWindows, gaSyncCoverage, gaTrafficSnapshots, runs,
 } from '@canonry/canonry-db'
 import type { GA4DateRange, GA4WindowMetrics, GA4WindowMetricsPeriod } from '@canonry/canonry-integration-google-analytics'
 import { apiRoutes } from '../src/index.js'
@@ -523,16 +523,18 @@ describe('GA4 data belongs to one property', () => {
   })
 
   it('keeps rows stored before syncs recorded their property, and takes it from the connection', async () => {
+    const forgetProperty = () => { for (const table of [gaSyncCoverage, gaSearchLandingPages, gaSearchLandingWindows]) ctx.db.delete(table).run() }
     connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
     await sync(ctx, PROJECT)
     ctx.db.update(gaTrafficSnapshots).set({ date: '2026-01-01' }).where(eq(gaTrafficSnapshots.projectId, ctx.projectId)).run()
     const old = gaRows(ctx, ctx.projectId).ga_traffic_snapshots!
-    ctx.db.delete(gaSyncCoverage).run()
+    forgetProperty()
+    await dailyGa4()
     await sync(ctx, PROJECT)
     expect(gaRows(ctx, ctx.projectId).ga_traffic_snapshots).toEqual(expect.arrayContaining(old))
 
     const before = syncedRowCounts(ctx, ctx.projectId)
-    ctx.db.delete(gaSyncCoverage).run()
+    forgetProperty()
     const rows = gaRows(ctx, ctx.projectId)
     expect((await ctx.app.inject({ method: 'DELETE', url: `/api/v1/projects/${PROJECT}/ga/disconnect` })).statusCode).toBe(204)
     expect(gaRowCounts(ctx, ctx.projectId)).toEqual(emptied(before))
@@ -675,7 +677,7 @@ describe('GA4 data belongs to one property', () => {
     expectWhole(ctx)
   })
 
-  it('goes on from the days an older version read, which did not record them', async () => {
+  it('goes on from the days an older version read, which recorded neither them nor their property', async () => {
     const pass = startClock('2026-06-01T12:00:00Z')
     connectServiceAccount(ctx, PROJECT, OLD_PROPERTY)
     await dailyGa4()
@@ -687,6 +689,14 @@ describe('GA4 data belongs to one property', () => {
     await sync(ctx, PROJECT)
     expect(asked.traffic.slice(0, 2)).toEqual(['30..0', '73..67'])
     expectWhole(ctx)
+
+    // Only the landing-page snapshot names the property now, and the connection already names another one.
+    ctx.db.delete(gaSyncCoverage).run()
+    const rows = gaRows(ctx, ctx.projectId)
+    connectServiceAccount(ctx, PROJECT, NEW_PROPERTY)
+    await sync(ctx, PROJECT)
+    expect(await gaConnect(ctx, PROJECT, { propertyId: OLD_PROPERTY, keyJson: serviceAccountKey() })).toBe(200)
+    expect(gaRows(ctx, ctx.projectId)).toEqual(rows)
   })
 
   it.each([
