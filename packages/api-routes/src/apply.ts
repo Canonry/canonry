@@ -573,10 +573,17 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         })
       } catch (error) {
         request.log.error({ err: error }, 'Failed to save the Search Console website after project apply')
+        let nextStep = 'Restore config writes and retry apply.'
         // No history moved, so a website saved just before the commit failed goes back too.
-        if (gscStore.getConnection(domain, 'gsc')?.propertyId === to.propertyId) save(from)
+        try {
+          if (gscStore.getConnection(domain, 'gsc')?.propertyId === to.propertyId) save(from)
+        } catch (putBackError) {
+          // The new website stays selected over the old one's history, and a retry sees no change to make.
+          nextStep = `Its history did not move, but the config names the new website. Set propertyId for ${domain} back to ${from.propertyId}, restart Canonry and retry apply.`
+          request.log.error({ err: putBackError }, nextStep)
+        }
         gscSaveError = internalError(
-          'Project settings were applied, but Canonry could not save the Search Console website. Restore config writes and retry apply.',
+          `Project settings were applied, but Canonry could not save the Search Console website. ${nextStep}`,
           { reason: 'gsc-property-save-failed', projectApplied: true },
         )
       }

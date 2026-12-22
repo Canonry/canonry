@@ -20,7 +20,7 @@ const document = (name: string) => ({
 })
 
 function googleApplyFixture(
-  save: (connection: GoogleConnectionRecord, patch: Partial<GoogleConnectionRecord>) => GoogleConnectionRecord = Object.assign,
+  save: (connection: GoogleConnectionRecord, patch: Partial<GoogleConnectionRecord>) => GoogleConnectionRecord | undefined = Object.assign,
 ) {
   const db = createTestDatabase()
   const now = new Date().toISOString()
@@ -135,8 +135,12 @@ test('apply rejects malformed Search Console website IDs before retiring evidenc
 
 test('a failed SQLite commit keeps the Search Console property and its history together on retry', async () => {
   // The project commits first. Then its history moves and the website is saved, in a second transaction.
-  for (const [fault, displayName] of [['UPDATE OF display_name ON projects', 'owner'], ['INSERT ON archived_search_history', 'Renamed']]) {
-    const { apply, close, connection, db, evidence, owner, website, next } = googleApplyFixture()
+  const history = 'INSERT ON archived_search_history'
+  for (const [fault, displayName, putBackFails] of [['UPDATE OF display_name ON projects', 'owner', false], [history, 'Renamed', false], [history, 'Renamed', true]] as const) {
+    const { apply, close, connection, db, evidence, owner, website, next } = googleApplyFixture((record, patch) => {
+      if (putBackFails && patch.propertyId === website) throw new Error('config write failed')
+      return Object.assign(record, patch)
+    })
     try {
       // Deferred constraints fail at COMMIT, after every statement in apply succeeds.
       db.$client.exec(`
@@ -147,6 +151,11 @@ test('a failed SQLite commit keeps the Search Console property and its history t
       const failed = await apply('', next)
       expect(failed.statusCode, failed.body).toBe(500)
       expect(failed.json().error.code).toBe('INTERNAL_ERROR')
+      if (putBackFails) {
+        // Retrying alone changes nothing now, so the answer names the website to set back by hand.
+        expect(failed.json().error).toMatchObject({ message: expect.stringContaining(`back to ${website},`), details: { reason: 'gsc-property-save-failed' } })
+        Object.assign(connection, { propertyId: website, sitemapUrl: website + 'sitemap.xml' })
+      }
       expect(owner().displayName, fault).toBe(displayName)
       expect(evidence(), fault).toEqual(['owner', 'sibling', 'unrelated'])
       expect(connection, fault).toMatchObject({ propertyId: website, sitemapUrl: website + 'sitemap.xml' })
@@ -164,25 +173,27 @@ test('a failed SQLite commit keeps the Search Console property and its history t
 })
 
 test('apply keeps the old site and its history on a config write failure, and moves both on retry', async () => {
-  let writable = false
+  let config: 'unwritable' | 'missing the connection' | 'writable' = 'unwritable'
   const { apply, close, connection, db, evidence, now, owner, website, next } = googleApplyFixture((record, patch) => {
-    if (!writable) throw new Error('config write failed')
-    return Object.assign(record, patch)
+    if (config === 'unwritable') throw new Error('config write failed')
+    return config === 'writable' ? Object.assign(record, patch) : undefined
   })
   try {
-    const failed = await apply('', next)
-    expect(failed.statusCode, failed.body).toBe(500)
-    expect(failed.json().error).toMatchObject({
-      code: 'INTERNAL_ERROR',
-      details: { reason: 'gsc-property-save-failed', projectApplied: true },
-    })
-    expect(owner().displayName).toBe('Renamed')
-    expect(connection.propertyId).toBe(website)
-    expect(evidence()).toEqual(['owner', 'sibling', 'unrelated'])
+    for (config of ['unwritable', 'missing the connection'] as const) {
+      const failed = await apply('', next)
+      expect(failed.statusCode, failed.body).toBe(500)
+      expect(failed.json().error).toMatchObject({
+        code: 'INTERNAL_ERROR',
+        details: { reason: 'gsc-property-save-failed', projectApplied: true },
+      })
+      expect(owner().displayName).toBe('Renamed')
+      expect(connection.propertyId).toBe(website)
+      expect(evidence(), config).toEqual(['owner', 'sibling', 'unrelated'])
+    }
 
     db.insert(gscDailyTotals).values({ id: 'old-site-resync', projectId: 'sibling', date: '2026-11-02',
       clicks: 9, impressions: 49, position: '2.5', createdAt: now }).run()
-    writable = true
+    config = 'writable'
     const retried = await apply('', next)
     expect(retried.statusCode, retried.body).toBe(200)
     expect(connection.propertyId).toBe(next)
