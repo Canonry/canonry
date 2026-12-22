@@ -2,12 +2,12 @@ import { and, eq, inArray } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { operationInProgress, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import {
-  bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
+  archivedConnectionHistory, bingCoverageSnapshots, bingCrawlStats, bingKeywordStats, bingPageStats, bingQueryStats,
   bingSiteSnapshots, bingSitemaps, bingTrafficDaily, bingUrlInspections,
   gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals,
   gscSearchData, gscSitemaps, gscUrlInspections, projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
-import { moveConnectionHistory } from './connection-history.js'
+import { moveConnectionHistory, restoreConnectionHistory } from './connection-history.js'
 import { writeAuditLog } from './helpers.js'
 
 type Database = FastifyInstance['db']
@@ -49,6 +49,21 @@ function refuseDuringSync(tx: Transaction, engine: Engine, projectIds: string[])
   if (active) throw operationInProgress('A site sync or inspection is in progress. Retry the connection change when it finishes.', { runId: active.id })
 }
 
+function recordMove(
+  tx: Transaction, engine: Engine, projectId: string, domain: string, actor: string,
+  diff: { previousSite: string | null; nextSite: string | null; archived: number; restored: number },
+): void {
+  if (!diff.archived && !diff.restored) return
+  writeAuditLog(tx, {
+    projectId,
+    actor,
+    action: engine === 'google' ? 'gsc.history-moved' : 'bing.history-moved',
+    entityType: engine === 'google' ? 'google_connection' : 'bing_connection',
+    entityId: domain,
+    diff,
+  })
+}
+
 /** Puts away the history of the site the project leaves, and brings back what was kept for the one it selects. */
 function moveHistory(
   tx: Transaction, engine: Engine, projectId: string, domain: string,
@@ -59,14 +74,7 @@ function moveHistory(
     eq(sitemapListSyncs.projectId, projectId), eq(sitemapListSyncs.engine, engine),
   )).run()
   const moved = moveConnectionHistory(tx, searchSites[engine], projectId, siteIdentity(previousSite), siteIdentity(nextSite))
-  if (moved.archived || moved.restored) writeAuditLog(tx, {
-    projectId,
-    actor,
-    action: engine === 'google' ? 'gsc.history-moved' : 'bing.history-moved',
-    entityType: engine === 'google' ? 'google_connection' : 'bing_connection',
-    entityId: domain,
-    diff: { previousSite: previousSite ?? null, nextSite: nextSite ?? null, ...moved },
-  })
+  recordMove(tx, engine, projectId, domain, actor, { previousSite: previousSite ?? null, nextSite: nextSite ?? null, ...moved })
 }
 
 function projectsOnDomain(tx: Transaction, canonicalDomain: string): string[] {
@@ -82,6 +90,30 @@ export function assertSearchSiteCanChange(
 
 /** The site each engine's connection on a domain has selected, if any. */
 export type SearchSiteLookup = (engine: Engine, canonicalDomain: string) => string | null | undefined
+
+/**
+ * A connection can come back without `changeSearchSite`, with an older copy of the
+ * config file. That file is read at start, so this runs then: each selected site gets
+ * back what was kept for it, before a job collects new rows.
+ */
+export function restoreSearchHistory(db: Database, siteOf: SearchSiteLookup, onError: (projectId: string, error: unknown) => void): void {
+  const kept = db.selectDistinct({ projectId: projects.id, domain: projects.canonicalDomain, connection: archivedConnectionHistory.connection })
+    .from(archivedConnectionHistory).innerJoin(projects, eq(projects.id, archivedConnectionHistory.projectId)).all()
+  for (const { projectId, domain, connection } of kept) {
+    const engine = (['google', 'bing'] as const).find(name => searchSites[name].connection === connection)
+    const site = engine && siteOf(engine, domain)
+    const propertyId = siteIdentity(site)
+    if (!engine || !site || !propertyId) continue
+    try {
+      db.transaction((tx) => {
+        const restored = restoreConnectionHistory(tx, searchSites[engine], projectId, propertyId)
+        recordMove(tx, engine, projectId, domain, 'system', { previousSite: null, nextSite: site, archived: 0, restored })
+      })
+    } catch (error) {
+      onError(projectId, error)
+    }
+  }
+}
 
 /** A project that changes domain takes on that domain's connections, so the site its rows belong to changes too. */
 export function moveSearchHistoryToDomain(

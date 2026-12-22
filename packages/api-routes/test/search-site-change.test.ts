@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, bingKeywordDemand, bingQueryStats, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
+  apiKeys, archivedConnectionHistory, bingKeywordDemand, bingQueryStats, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
  projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
@@ -18,8 +18,8 @@ const oldSite = 'https://example.com/'
 const newSite = 'https://example.com/new/'
 const sitemap = 'https://example.com/custom-map.xml'
 
-function fixture(skipAuth = true) {
-  const db = createTestDatabase()
+/** A server whose config holds both connections. */
+function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true) {
   const app = Fastify()
   let google: GoogleConnectionRecord | undefined = {
     domain, connectionType: 'gsc', propertyId: oldSite, sitemapUrl: sitemap, accessToken: 'test', refreshToken: 'test',
@@ -49,6 +49,12 @@ function fixture(skipAuth = true) {
       },
     },
   })
+  return app
+}
+
+function fixture(skipAuth = true) {
+  const db = createTestDatabase()
+  const app = host(db, skipAuth)
   for (const id of ['owner', 'sibling', 'unrelated']) {
     db.insert(projects).values({ id, name: id, displayName: id, canonicalDomain: id === 'unrelated' ? 'elsewhere.test' : domain, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
     db.insert(gscDailyTotals).values({ id, projectId: id, date, clicks: 7, impressions: 9, position: '2', createdAt: now }).run()
@@ -296,6 +302,30 @@ describe('stored evidence after selecting a search property', () => {
     }
     expect(db.$client.prepare(`SELECT property_id AS site, group_concat(json_extract(row.value, '$[0]')) AS ids FROM archived_connection_history, json_each(rows) AS row
       WHERE project_id = 'unrelated' AND table_name = 'gsc_daily_totals' GROUP BY property_id`).all()).toEqual([{ site: '', ids: 'unrelated,first,second' }])
+  })
+
+  it('brings kept history back at start when a connection returned with an older copy of the config', async () => {
+    const { app, db } = context
+    const stored = () => [gscDailyTotals, gscDataWatermarks, bingQueryStats].map(table => db.select().from(table).orderBy(table.projectId).all())
+    const [totals, watermarks, queries] = stored()
+    for (const connection of ['google/connections/gsc', 'bing/disconnect']) {
+      expect((await app.inject({ method: 'DELETE', url: '/api/v1/projects/owner/' + connection })).statusCode).toBe(204)
+    }
+    expect(stored().map(rows => rows.map(row => row.projectId))).toEqual([['unrelated'], ['unrelated'], ['unrelated']])
+    // A table that holds rows again keeps them, and a history that cannot return stops neither the others nor the server.
+    const again = { ...totals!.find(row => row.projectId === 'sibling')!, id: 'again', clicks: 8 }
+    db.insert(gscDailyTotals).values(again as typeof gscDailyTotals.$inferInsert).run()
+    db.update(bingQueryStats).set({ id: 'owner' }).run()
+
+    const restarted = host(db)
+    await restarted.ready()
+    await restarted.close()
+    expect(stored()).toEqual([
+      totals!.map(row => row.projectId === 'sibling' ? again : row), watermarks,
+      queries!.filter(row => row.projectId !== 'owner').map(row => row.projectId === 'unrelated' ? { ...row, id: 'owner' } : row),
+    ])
+    expect(db.select({ projectId: archivedConnectionHistory.projectId, table: archivedConnectionHistory.tableName }).from(archivedConnectionHistory).orderBy(archivedConnectionHistory.projectId).all())
+      .toEqual([{ projectId: 'owner', table: 'bing_query_stats' }, { projectId: 'sibling', table: 'gsc_daily_totals' }])
   })
 
   it('keeps a platform profile out of the shared website selection and consent flow', async () => {

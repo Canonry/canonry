@@ -62,18 +62,20 @@ function archiveLiveRows(tx: Transaction, source: HistorySource, projectId: stri
 }
 
 /**
- * Moves a property's archived rows back into the live tables.
+ * Moves a property's archived rows back into the live tables. A table that holds
+ * rows again keeps its archive.
  *
  * A sync run deleted meanwhile takes its rows with it, as it would have in the
  * live table: its link becomes NULL, or the row goes when the link is required.
  * Anything else that does not fit fails the whole change and loses nothing.
  */
-function restoreConnectionHistory(tx: Transaction, source: HistorySource, projectId: string, propertyId: string): number {
+export function restoreConnectionHistory(tx: Transaction, source: HistorySource, projectId: string, propertyId: string): number {
   let restored = 0
   for (const table of source.tables) {
     const name = getTableName(table)
     const archive = and(archiveOf(source, projectId, propertyId), eq(archivedConnectionHistory.tableName, name))
     const shapes = tx.selectDistinct({ columns: archivedConnectionHistory.columns }).from(archivedConnectionHistory).where(archive).all()
+    if (shapes.length === 0 || holdsRows(tx, name, projectId)) continue
     const live = new Map(columnsOf(tx, name).map(column => [column.name, column.required]))
     for (const { columns } of shapes) {
       const kept = columns.flatMap((column, index) => live.has(column) ? [{ column, value: sql`json_extract(archived.value, ${`$[${index}]`})` }] : [])
