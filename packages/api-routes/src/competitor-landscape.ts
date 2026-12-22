@@ -86,6 +86,7 @@ type RawQuery = {
   location?: string
   runId?: string
   answers?: string
+  namedInstead?: string
 }
 
 export interface LandscapePin extends CompetitorLandscapeIdentity {
@@ -535,6 +536,14 @@ function trendSweeps(counted: readonly (typeof runs.$inferSelect)[], advanced: A
   }
 }
 
+/** The newest check among the counted runs, as all the runs it is made of. */
+function latestCheck(counted: readonly (typeof runs.$inferSelect)[], advanced: AdvancedScope | null): CompetitorLandscapeResponse['latestCheck'] {
+  const whole = counted.filter(run => !isScopedRun(run))
+  const ordered = [...(whole.length ? whole : counted)].sort(newestFirst)
+  const check = advanced ? ordered.slice(0, 1) : simpleSweeps(ordered)[0] ?? []
+  return check.length ? { createdAt: check[0]!.createdAt, runIds: check.map(run => run.id) } : undefined
+}
+
 /** Internal readers may pin a run/answer population without changing scope rules. */
 /**
  * Everything a landscape read does before it counts: the filters, the stored
@@ -669,7 +678,33 @@ function landscapeContext(
       sampleUrlLimit: 0,
       snapshots: mapHistorySnapshots(checkSnapshots, () => false),
     })
-    return { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory, countTrendCheck }
+    /** Every query with an answer that named this competitor and not the project, by the same matches as the counts. */
+    const namedInstead = (competitor: string): NonNullable<CompetitorLandscapeResponse['namedInstead']> => {
+      const domain = normalizedDomain(competitor) ?? competitor
+      const inputs = buildMentionShareInputs({ project, competitors: [], snapshots, queryTextById })
+      const history = buildCompetitorLandscapeHistory({
+        project: projectIdentity,
+        pinned,
+        classifications,
+        shareOfVoiceEligible: false,
+        sampleUrlLimit: 0,
+        // It keeps names by run. Here each answer is its own run.
+        snapshots: mapHistorySnapshots(snapshots, i => inputs.snapshots[i]!.projectMentioned).map(answer => ({ ...answer, trendRunId: answer.id })),
+      })
+      const byQuery = new Map<string, Set<string>>()
+      for (const snapshot of snapshots) {
+        const names = history.mentionsByRun?.get(snapshot.id)
+        const query = ((snapshot.queryId ? queryTextById.get(snapshot.queryId) : undefined) ?? snapshot.queryText)?.trim()
+        if (!query || !names?.has(domain) || names.has(history.project.domain)) continue
+        byQuery.set(query, (byQuery.get(query) ?? new Set()).add(snapshot.provider))
+      }
+      return {
+        domain,
+        queries: [...byQuery].map(([query, providers]) => ({ query, providers: [...providers].sort(compareStoredIds) }))
+          .sort((left, right) => right.providers.length - left.providers.length || compareStoredIds(left.query, right.query)),
+      }
+    }
+    return { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory, countTrendCheck, namedInstead }
 }
 
 /** The scope a landscape read answered for, from its Advanced selection if any. */
@@ -688,7 +723,7 @@ export function readCompetitorLandscape(
   selection?: { runIds: readonly string[]; snapshotIds?: readonly string[]; autoAdvanced?: boolean },
   identity?: { projectCompetitors?: readonly CompetitorIdentityInput[]; marketNames?: ReadonlyMap<string, string[]> },
 ): CompetitorLandscapeResponse {
-    const { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory, countTrendCheck } = landscapeContext(app, projectName, query, selection, identity)
+    const { project, filters, window, population, snapshots, unknownMentionAnswers, buildHistory, countTrendCheck, namedInstead } = landscapeContext(app, projectName, query, selection, identity)
     const {
       candidateRuns,
       advanced,
@@ -704,6 +739,7 @@ export function readCompetitorLandscape(
     const countedRunIds = new Set(snapshots.map(snapshot => snapshot.runId))
     const countedRuns = candidateRuns.filter(run => countedRunIds.has(run.id))
     const runIds = pooledRunIds(countedRuns)
+    const newestCheck = latestCheck(countedRuns, advanced)
     const trend = !selection && !identity && !filters.runId && filters.answers !== 'not-mentioned'
       && filters.queryClass && filters.queryClass !== 'all'
       ? trendSweeps(countedRuns, advanced) : undefined
@@ -824,6 +860,7 @@ export function readCompetitorLandscape(
       truncated,
       runCount: countedRuns.length,
       runIds,
+      ...(newestCheck ? { latestCheck: newestCheck } : {}),
       countUnits: COMPETITOR_LANDSCAPE_COUNT_UNITS,
       competitorIdentityChangedAt,
       competitorSetChangedAt,
@@ -832,6 +869,7 @@ export function readCompetitorLandscape(
         answerSelection: { answers: filters.answers, populationSize: eligibleSnapshots.length, answerCount: snapshots.length, unknownMentionAnswers },
       }),
       ...(modelComparison ? { modelComparison } : {}),
+      ...(filters.namedInstead === undefined ? {} : { namedInstead: namedInstead(filters.namedInstead) }),
     }
     if (trend && history.availability === 'measured') {
       response.trend = landscapeTrend(app.db, population, snapshots, trend, mentionsByRun, countTrendCheck, response)

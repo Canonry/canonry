@@ -255,6 +255,11 @@ requested identity for missing served identity. Existing aggregate responses
 remain valid without these optional fields. Pins remain project/market identities,
 not model-specific records. The same contract covers Simple and Advanced scopes.
 
+`latestCheck` carries the newest check counted, as every run it is made of. Read
+a check by those ids; `runId=latest` names the sweep measurement reads display,
+which can be an older one. `namedInstead` echoes the competitor asked about with
+the queries whose answers named it and not the project.
+
 ### Error factory functions
 
 Always use factory functions — never hand-construct error JSON:

@@ -31,6 +31,8 @@ project pins + frozen market competitors + stored classifications
 - `observedNames` lists raw provider recommendations and answer counts, including unknown names and platforms. They are observations, never rate inputs. Only stored direct-competitor classifications and frozen identities supply candidates. The shared exact brand matcher recounts their presence from answer text. Domain normalization deduplicates identities, and repeated names or domain aliases within an answer earn one credit. No suffix-stripping, fuzzy identity guesses, new classification calls, or provider requests occur during the read.
 - Share of voice needs one query class behind it. `queryClass=all`, and omitting the parameter, pool branded and non-brand queries, and a brand wins its own branded queries by definition. Pooled readings return `shareOfVoice: null` on every row and publish the counts instead. Request `queryClass=branded` or `queryClass=non-brand` for a ratio. A project with no brand name or alias cannot split the classes, so a class-scoped read on one is refused rather than answered with an empty landscape.
 - Citation count is independent from mention count. Each answer gives a domain at most one citation credit.
+- `latestCheck` names the newest check counted: when it started and all its runs, one for each location. Pass its `runIds` to `runId`, separated by commas, to read that check alone. A run of chosen queries appears here only until the project has a whole check.
+- `namedInstead` appears when you ask for one competitor. It lists every query with an answer that named that competitor and not the project, and the engines that did, by the same matches as `mentionCount`.
 
 Observed competitors sort by mention count, then citation count. Other sources sort by citation count. The server returns at most 100 observed rows and 100 other-source rows and sets `truncated`. Pinned rows are never capped. Each row includes at most three stored sample URLs.
 
@@ -119,8 +121,11 @@ GET /api/v1/projects/{name}/analytics/competitors
   &groupBy=model
   &queryClass=all|branded|non-brand
   &location={label}
-  &runId={id}
+  &runId={id}[,{id}...]
+  &namedInstead={competitor-domain}
 ```
+
+`location` ignores case. An answer belongs to the location it was asked for, including from an engine that ignored it. An unknown `runId` returns 404.
 
 `groupKey` and `scope=all-markets` are mutually exclusive. An Advanced scope requires an active version 2 measurement plan.
 For a competitive percentage, explicitly select `queryClass=non-brand`, CLI `--query-class non-brand`, or MCP `queryClass: "non-brand"`. The default is `all`, which returns pooled counts and null shares.
@@ -129,6 +134,7 @@ For a competitive percentage, explicitly select `queryClass=non-brand`, CLI `--q
 canonry competitor landscape <project> --window 30d --query-class non-brand
 canonry competitor landscape <project> --group-key north --query-class non-brand
 canonry competitor landscape <project> --scope all-markets --query-class non-brand --format json
+canonry competitor landscape <project> --run-id latest --query-class non-brand --named-instead rival.example
 ```
 
 The read-only MCP equivalent is `canonry_competitor_landscape`. Advanced market pinning uses the revision-guarded draft action endpoint. MCP agents can use the generic measurement-draft action workflow.

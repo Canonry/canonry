@@ -7772,6 +7772,17 @@ export type CompetitorLandscapeResponse = {
     truncated: boolean;
     runCount?: number;
     runIds?: Array<string>;
+    latestCheck?: {
+        createdAt: string;
+        runIds: Array<string>;
+    };
+    namedInstead?: {
+        domain: string;
+        queries: Array<{
+            query: string;
+            providers: Array<string>;
+        }>;
+    };
     trend?: {
         truncated: boolean;
         points: Array<{
@@ -33933,13 +33944,17 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsData = {
          */
         queryClass?: 'all' | 'branded' | 'non-brand';
         /**
-         * Restrict evidence to one stored location label.
+         * Restrict evidence to one stored location label, ignoring case. An answer belongs to the location it was asked for, including from an engine that ignored it.
          */
         location?: string;
         /**
-         * Restrict evidence to one stored answer-visibility run, or to several separated by commas (a check of several locations is one run each: a trend point lists them in runIds). Pass latest for the latest sweep (same rule as analytics/sources).
+         * Restrict evidence to one stored answer-visibility run, or to several separated by commas (a check of several locations is one run each: latestCheck and each trend point list them). Pass latest for the latest sweep (same rule as analytics/sources). An unknown run is refused with 404.
          */
         runId?: string;
+        /**
+         * A competitor's domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count.
+         */
+        namedInstead?: string;
     };
     url: '/api/v1/projects/{name}/analytics/competitors';
 };
@@ -33950,7 +33965,7 @@ export type GetApiV1ProjectsByNameAnalyticsCompetitorsErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Project not found.
+     * Project or run not found.
      */
     404: ErrorEnvelope;
 };

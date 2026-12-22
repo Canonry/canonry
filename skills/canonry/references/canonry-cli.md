@@ -737,6 +737,7 @@ cnry competitor aliases <project> spoketuneworks.example --unblock "Spoke Crew" 
 cnry competitor aliases detect <project> --format json             # dry run: names the stored answers tie to each site, with evidence and impact
 cnry competitor aliases detect <project> --apply                   # run detection now and store it, in any mode (after each sweep the project's mode decides)
 cnry competitor landscape <project> --query-class non-brand --window 30d --format json
+cnry competitor landscape <project> --query-class non-brand --run-id latest --named-instead rival.example  # queries that named this competitor and not you
 cnry competitor suggest <project> --window 30d --min-answers 3 --query-class non-brand --format json
 ```
 

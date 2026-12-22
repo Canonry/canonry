@@ -502,6 +502,16 @@ describe('competitor landscape DTO schemas', () => {
     expect(parsed).not.toHaveProperty('modelComparison')
     expect(parsed.filters).not.toHaveProperty('groupBy')
     expect(parsed.filters).not.toHaveProperty('model')
+
+    // The newest check as all its runs, and one competitor's answers. A check with no run is not one.
+    const opened = {
+      ...input, latestCheck: { createdAt: '2026-08-10T00:00:00.000Z', runIds: ['run-east', 'run-west'] },
+      namedInstead: { domain: 'rival.example', queries: [{ query: 'best homes', providers: ['gemini', 'openai'] }] },
+    }
+    expect(competitorLandscapeResponseSchema.parse(opened)).toEqual(opened)
+    expect(competitorLandscapeResponseSchema.safeParse({ ...opened, latestCheck: { ...opened.latestCheck, runIds: [] } }).success).toBe(false)
+    expect(competitorLandscapeQuerySchema.parse({ namedInstead: ' rival.example ' })).toEqual({ namedInstead: 'rival.example' })
+    expect(competitorLandscapeQuerySchema.safeParse({ namedInstead: ' ' }).success).toBe(false)
   })
 
   it('accepts opt-in requested-model grouping and provider-qualified model filters', () => {

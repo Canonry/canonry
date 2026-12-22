@@ -916,6 +916,8 @@ export const competitorLandscapeQuerySchema = z.object({
   runId: runIdFilterSchema.optional(),
   /** Answer evidence where no frozen target Property (or Simple project brand) was mentioned. */
   answers: z.enum(['all', 'not-mentioned']).optional(),
+  /** A competitor's domain. Adds `namedInstead` to the response and changes no count. */
+  namedInstead: z.string().trim().min(1).optional(),
 }).strict().superRefine((value, context) => {
   if (value.scope === 'all-markets' && value.groupKey !== undefined) {
     context.addIssue({
@@ -1129,6 +1131,19 @@ export const competitorLandscapeResponseSchema = z.object({
   runCount: z.number().int().nonnegative().optional(),
   /** The runs behind `runCount`, newest first, capped at `POOLED_RUN_ID_LIMIT`. */
   runIds: z.array(z.string()).optional(),
+  /**
+   * The newest check counted here, with every run it is made of (one per location). A run of
+   * chosen queries stands in only until a whole check exists. Absent when nothing is counted.
+   */
+  latestCheck: z.object({ createdAt: z.string(), runIds: z.array(z.string()).min(1) }).strict().optional(),
+  /**
+   * For the competitor `namedInstead` asked about: every query with a counted answer that named it
+   * and not the project, and the engines that did. By the same names as `mentionCount`, uncapped.
+   */
+  namedInstead: z.object({
+    domain: z.string(),
+    queries: z.array(z.object({ query: z.string(), providers: z.array(z.string()).min(1) }).strict()),
+  }).strict().optional(),
   /** Per-check mention share on measured, single-class window reads. */
   trend: competitorLandscapeTrendSchema.optional(),
   /** What each count counts: answers or distinct names. See `COMPETITOR_LANDSCAPE_COUNT_UNITS`. */

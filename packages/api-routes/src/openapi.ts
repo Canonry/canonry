@@ -613,14 +613,21 @@ const competitorLandscapeQueryClassParameter: OpenApiParameter = {
 const competitorLandscapeLocationParameter: OpenApiParameter = {
   name: 'location',
   in: 'query',
-  description: 'Restrict evidence to one stored location label.',
+  description: 'Restrict evidence to one stored location label, ignoring case. An answer belongs to the location it was asked for, including from an engine that ignored it.',
+  schema: stringSchema,
+}
+
+const competitorLandscapeNamedInsteadParameter: OpenApiParameter = {
+  name: 'namedInstead',
+  in: 'query',
+  description: 'A competitor\'s domain. Adds namedInstead: every query with a counted answer that named this competitor and not the project, with the engines that did. It changes no count.',
   schema: stringSchema,
 }
 
 const competitorLandscapeRunIdParameter: OpenApiParameter = {
   name: 'runId',
   in: 'query',
-  description: 'Restrict evidence to one stored answer-visibility run, or to several separated by commas (a check of several locations is one run each: a trend point lists them in runIds). Pass latest for the latest sweep (same rule as analytics/sources).',
+  description: 'Restrict evidence to one stored answer-visibility run, or to several separated by commas (a check of several locations is one run each: latestCheck and each trend point list them). Pass latest for the latest sweep (same rule as analytics/sources). An unknown run is refused with 404.',
   schema: stringSchema,
 }
 
@@ -2971,7 +2978,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/analytics/competitors',
     summary: 'Get the stored competitor landscape',
-    description: 'Returns project pins first, then stored-discovery direct competitors and non-competitive cited sources. Mention share uses answer text only; citations remain a separate source-list signal. This is a stored-evidence read: it never calls a provider or classifier. Probe and non-terminal observations are excluded and counted explicitly. A groupKey scopes an Advanced Measurement market to its frozen v2 execution nodes and usage edges. Optional model filtering and groupBy=model apply to project, selected-market, and all-markets scopes; frozen competitor identities stay bound to their historical runs. The default response remains the combined landscape. runCount and runIds name the runs whose answers are counted; countUnits marks observedNamesTotal as distinct names, not answers.',
+    description: 'Returns project pins first, then stored-discovery direct competitors and non-competitive cited sources. Mention share uses answer text only; citations remain a separate source-list signal. This is a stored-evidence read: it never calls a provider or classifier. Probe and non-terminal observations are excluded and counted explicitly. A groupKey scopes an Advanced Measurement market to its frozen v2 execution nodes and usage edges. Optional model filtering and groupBy=model apply to project, selected-market, and all-markets scopes; frozen competitor identities stay bound to their historical runs. The default response remains the combined landscape. runCount and runIds name the runs whose answers are counted, and latestCheck names the newest check among them; countUnits marks observedNamesTotal as distinct names, not answers.',
     tags: ['analytics', 'competitors'],
     parameters: [
       nameParameter,
@@ -2987,11 +2994,12 @@ const routeCatalog: OpenApiOperation[] = [
       competitorLandscapeQueryClassParameter,
       competitorLandscapeLocationParameter,
       competitorLandscapeRunIdParameter,
+      competitorLandscapeNamedInsteadParameter,
     ],
     responses: {
       200: jsonResponse('Stored competitor landscape returned.', 'CompetitorLandscapeResponse'),
       400: errorResponse('The landscape filters or Advanced Measurement group are invalid.'),
-      404: errorResponse('Project not found.'),
+      404: errorResponse('Project or run not found.'),
     },
   },
   {

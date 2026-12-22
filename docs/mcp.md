@@ -586,7 +586,9 @@ every query of the group's Properties, so a group figure is never a market's
 figure even when the two share a name. `canonry_analytics_sources` and `canonry_competitor_landscape` use all eligible
 history by default, including when you select a query class. Set `runId: "latest"`
 to read only the latest sweep, or name its runs separated by commas: a sweep of
-several locations is one run each, listed in a trend point's `runIds`. For sources, `lastSweeps` selects the newest N
+several locations is one run each, listed in a trend point's `runIds` and, for the newest one counted, in
+`latestCheck.runIds`. On competitors, `namedInstead: "<competitor domain>"` adds the queries whose answers named it
+and not the project. For sources, `lastSweeps` selects the newest N
 sweeps. Each page has 10 domains per ranking by default, up to 50. Keep your
 filters and pass `nextOffset` back as `offset` until it is null. Ranks, category
 counts and shares use the full selection. Set `includeByQuery: true` for query

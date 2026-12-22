@@ -628,7 +628,7 @@ describe('GET /projects/:name/analytics/competitors', () => {
 
     const pooled = await read()
     // Probe and failed runs are excluded, so they are not pooled either.
-    expect(pooled).toMatchObject({ runCount: 2, runIds: ['run_normal', 'run_older'], evidence: { answeredResults: 2 } })
+    expect(pooled).toMatchObject({ runCount: 2, runIds: ['run_normal', 'run_older'], latestCheck: { createdAt: NOW, runIds: ['run_normal'] }, evidence: { answeredResults: 2 } })
     expect(pooled.countUnits).toEqual(COMPETITOR_LANDSCAPE_COUNT_UNITS)
     expect(pooled.countUnits?.distinctNames).toEqual(['observedNamesTotal'])
 
@@ -681,7 +681,11 @@ describe('GET /projects/:name/analytics/competitors', () => {
       method: 'GET', url: '/api/v1/projects/northwind/analytics/competitors?queryClass=non-brand',
     })
     // The planless fixture run has no frozen class, so it contributes no answer and is not pooled.
-    expect(pooledLandscape.json()).toMatchObject({ runCount: 3, runIds: ['plan-partial', 'plan-current', 'plan-older'] })
+    // The newest check is the one its trend ends on, partial or not.
+    expect(pooledLandscape.json()).toMatchObject({
+      runCount: 3, runIds: ['plan-partial', 'plan-current', 'plan-older'],
+      latestCheck: { createdAt: '2026-08-21T12:00:00.000Z', runIds: ['plan-partial'] }, trend: { points: [{}, {}, { runId: 'plan-partial' }] },
+    })
 
     const sources = await app.inject({
       method: 'GET', url: '/api/v1/projects/northwind/analytics/sources?queryClass=non-brand&runId=latest&includeByQuery=false',
@@ -1365,6 +1369,22 @@ describe('GET /projects/:name/analytics/competitors', () => {
     expect(crossMarketCandidate).toMatchObject({ namingAnswers: 2, citingAnswers: 2, names: [
       expect.objectContaining({ name: 'AlphaCo', answerCount: 2 }),
     ] })
+
+    // Where a competitor was named and the project was not, by the names the market in view counts.
+    db.update(querySnapshots).set({ answerText: 'BetaCo and RegionalName.' }).where(eq(querySnapshots.id, 'south_alias')).run()
+    const south = [{ query: 'south homes', providers: ['openai'] }]
+    for (const [scope, domain, mentionCount, queries] of [
+      ['scope=all-markets', 'parentco.com', 2, south], ['groupKey=southern', 'parentco.com', 1, south], ['groupKey=regional', 'parentco.com', 1, []],
+      ['scope=all-markets', 'regionalonly.example', 1, south], ['groupKey=southern', 'regionalonly.example', 0, []],
+    ] as const) {
+      const opened = await app.inject({ method: 'GET', url: `/api/v1/projects/northwind/analytics/competitors?window=all&queryClass=non-brand&${scope}&namedInstead=${domain}` })
+      expect(opened.statusCode, opened.body).toBe(200)
+      const body = competitorLandscapeResponseSchema.parse(opened.json())
+      expect(body.namedInstead, `${scope} ${domain}`).toEqual({ domain, queries })
+      expect([...body.pinned, ...body.observed, ...body.otherSources].find(row => row.domain === domain)?.mentionCount).toBe(mentionCount)
+    }
+    db.update(querySnapshots).set({ answerText: 'Northwind and AlphaCo. Regionalonly.' }).where(eq(querySnapshots.id, 'south_alias')).run()
+
     const regionalSuggestions = await app.inject({
       method: 'GET', url: '/api/v1/projects/northwind/competitor-suggestions?window=all&groupKey=regional',
     })
@@ -1839,9 +1859,14 @@ describe('share of voice comparison policy', () => {
       ...(run.location === 'Seattle' ? { location: null, requestedContext: { label: 'Seattle', city: 'Seattle', region: 'Washington', country: 'US' } } : { location: run.location }),
     }))).run()
     const body = competitorLandscapeResponseSchema.parse(await read())
-    expect(await read('&location=seattle')).toMatchObject({ runIds: ['daily-50-west'], evidence: { answeredResults: 1 } })
-    expect(await read('&location=Portland')).toMatchObject({ runCount: 52 })
+    // The spot check started later, and it is no check of the project.
+    expect(body.latestCheck).toEqual({ createdAt: checks[50]!.createdAt, runIds: ['daily-50-west', 'daily-50'] })
+    expect((await read('&runId=daily-50-west,daily-50')).evidence.answeredResults).toBe(2)
+    expect((await read('&runId=spot')).latestCheck).toEqual({ createdAt: '2026-08-20T16:00:00.000Z', runIds: ['spot'] })
+    expect(await read('&location=seattle')).toMatchObject({ runIds: ['daily-50-west'], latestCheck: { runIds: ['daily-50-west'] }, evidence: { answeredResults: 1 } })
+    expect(await read('&location=Portland')).toMatchObject({ runCount: 52, latestCheck: { runIds: ['daily-50'] } })
     expect(await read('&location=Boise')).toMatchObject({ runCount: 0, evidence: { answeredResults: 0 } })
+    expect((await read('&location=Boise')).latestCheck).toBeUndefined()
     expect(body.runCount).toBe(53)
     expect(body.evidence.mentionCredits).toBe(54)
     expect(body.trend?.truncated).toBe(true)
@@ -2012,6 +2037,9 @@ describe('share of voice comparison policy', () => {
     expect(measured).toMatchObject({ basis: 'tracked', availability: 'measured', project: { mentionCount: 0, shareOfVoice: 0 }, evidence: { mentionCredits: 3 } })
     const base = { answeredResults: 3, sourceResults: 1, citationMeasuredResults: 2 }
     expect(measured).toMatchObject({ project: { citationCount: 1 }, evidence: base, trend: { points: [base] } })
+    expect(measured.namedInstead).toBeUndefined()
+    expect((await read('&namedInstead=https://www.Rival.example/')).namedInstead).toEqual({ domain: 'rival.example', queries: [{ query: 'best homes', providers: ['local', 'openai'] }] })
+    expect((await read('&namedInstead=stranger.example')).namedInstead).toEqual({ domain: 'stranger.example', queries: [] })
     expect(measured.modelComparison.groups.map((group: { provider: string; evidence: object; project: { citationCount: number } }) => [group.provider, group.evidence, group.project.citationCount])).toEqual([
       ['local', expect.objectContaining({ answeredResults: 1, sourceResults: 0, citationMeasuredResults: 0 }), 0],
       ['openai', expect.objectContaining({ answeredResults: 2, sourceResults: 1, citationMeasuredResults: 2 }), 1],
@@ -2019,6 +2047,9 @@ describe('share of voice comparison policy', () => {
     db.update(querySnapshots).set({ answerText: 'No named brands.' }).run()
     const empty = await read()
     expect(empty).toMatchObject({ basis: 'tracked', availability: 'not-measured', reason: 'no-mentions', project: { mentionCount: 0, shareOfVoice: null }, evidence: { mentionCredits: 0 } })
+    // Without a trend, this is how a page finds the newest check.
+    expect(empty.trend).toBeUndefined()
+    expect(empty.latestCheck).toEqual({ createdAt: NOW, runIds: ['run_normal'] })
   })
   it.each(['&groupKey=regional', '&scope=all-markets'])('uses the observed fallback within the frozen Advanced scope (%s)', async (scope) => {
     seed()

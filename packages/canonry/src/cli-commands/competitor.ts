@@ -11,7 +11,7 @@ const ADD_USAGE = 'canonry competitor add <project> <domain...> [--alias <name>]
 const ALIASES_USAGE = 'canonry competitor aliases <project> <domain> [--set <name>]... [--add <name>]... [--remove <name>]... [--clear] [--block <name>]... [--unblock <name>]... [--dry-run] [--wait [--wait-timeout <seconds>]] [--format json]'
 const DETECT_USAGE = 'canonry competitor aliases detect <project> [--apply] [--dry-run] [--format json|jsonl]'
 
-const LANDSCAPE_USAGE = 'canonry competitor landscape <project> [--window 7d|30d|90d|all] [--group-key <key>|--scope project|all-markets] [--by-model] [--provider <provider> [--model <id>]] [--query-class all|branded|non-brand] [--answers all|not-mentioned] [--location <label>] [--run-id <id>] [--format json|jsonl]'
+const LANDSCAPE_USAGE = 'canonry competitor landscape <project> [--window 7d|30d|90d|all] [--group-key <key>|--scope project|all-markets] [--by-model] [--provider <provider> [--model <id>]] [--query-class all|branded|non-brand] [--answers all|not-mentioned] [--named-instead <domain>] [--location <label>] [--run-id <id>] [--format json|jsonl]'
 const SUGGEST_USAGE = 'canonry competitor suggest <project> [--window 7d|30d|90d|all] [--min-answers <n>] [--query-class all|branded|non-brand] [--group-key <key>] [--limit <n>] [--format json|jsonl]'
 
 const hasValue = (values: Record<string, unknown>, key: string): boolean => values[key] !== undefined && values[key] !== false
@@ -231,6 +231,7 @@ export const COMPETITOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
       location: stringOption(),
       'run-id': stringOption(),
       answers: stringOption(),
+      'named-instead': stringOption(),
     },
     run: async (input) => {
       const { showCompetitorLandscape } = await import('../commands/competitor.js')
@@ -264,6 +265,7 @@ export const COMPETITOR_CLI_COMMANDS: readonly CliCommandSpec[] = [
         queryClass: getString(input.values, 'query-class') as 'all' | 'branded' | 'non-brand' | undefined,
         location: getString(input.values, 'location'),
         runId: getString(input.values, 'run-id'),
+        namedInstead: getString(input.values, 'named-instead'),
         format: input.format,
       })
     },

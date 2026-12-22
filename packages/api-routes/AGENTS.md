@@ -317,6 +317,12 @@ counts but withhold competitive shares with reason `answer-selection`.
 Cited-domain lists aggregate registrable domains,
 deduplicated once per answer, after filtering provider infrastructure hosts.
 
+Competitor landscapes count an answer in the location it was asked for: its own,
+or `requestedContext` when the engine ignored it, matched like the visibility
+report. `latestCheck` prefers whole runs over a run of chosen queries. A named
+run the project does not have is a 404, never a smaller check. `namedInstead`
+uses the same matcher and market-bound names as `mentionCount`.
+
 ### Route file structure
 
 Each file exports an async Fastify plugin function:
