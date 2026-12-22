@@ -147,13 +147,16 @@ describe('useProjectDashboard', () => {
       [run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), run('probe', 'alpha', day(4, 1), 'probe')],
       // Runs of chosen queries sit between the checks and after the last one.
       [run('old-a', 'alpha', day(1, 1)), run('old-b', 'alpha', day(1, 1)), ...Array.from({ length: 20 }, (_, index) => asked(`asked-${index}`, day(2, index + 1))),
-        run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), asked('asked-since', day(3, 5))],
+        run('new-a', 'alpha', day(3, 1)), run('new-b', 'alpha', day(3, 1)), asked('asked-since', day(3, 5)),
+        { ...run('part-of-the-plan', 'alpha', day(3, 6)), measurementScope: { groupKeys: ['lake'] } }],
       // Seven checks of three places are 21 runs.
       Array.from({ length: 21 }, (_, index) => run(`place-${index}`, 'alpha', day(5, 1 + Math.floor(index / 3) * 2))),
       // York was in the first two checks only. Leeds has been checked 24 times since.
       [['York', 1], ['Leeds', 1], ['York', 3], ['Leeds', 3], ...Array.from({ length: 24 }, (_, index) => ['Leeds', 5 + index] as const)]
         .map(([place, date]) => ({ ...run(`${place}-${date}`, 'alpha', day(7, date as number)), location: place })),
     ]
+    // Then York is asked again, and its check is the project's newest too.
+    generations.push([...generations[4]!, { ...run('York-29', 'alpha', day(7, 29)), location: 'York' }])
     let generation = 0
     const paths: string[] = []
     const restoreFetch = installFetch(path => {
@@ -191,11 +194,16 @@ describe('useProjectDashboard', () => {
       const evidence = paths.slice(paths.findLastIndex(path => /\/timeline/.test(path)))
       return { history: evidence[0]!.split('?')[1], answers: evidence.flatMap(path => path.match(/^\/api\/v1\/runs\/([^?]+)/)?.[1] ?? []) }
     }
-    expect(await readsOf(2, `${day(3, 5)}:asked-since,new-a,new-b`)).toEqual({ history: 'limit=25', answers: ['new-a', 'new-b', 'asked-since'] })
+    expect(await readsOf(2, `${day(3, 6)}:asked-since,new-a,new-b,part-of-the-plan`)).toEqual({ history: 'limit=26', answers: ['new-a', 'new-b', 'asked-since'] })
     expect(await readsOf(3, `${day(5, 13)}:place-18,place-19,place-20`)).toEqual({ history: 'limit=21', answers: ['place-18', 'place-19', 'place-20'] })
     // One place reads its own newest check, however old, and the history back to the check it had before.
     expect(await readsOf(4, `${day(7, 28)}:Leeds-28`)).toEqual({ history: 'limit=20', answers: ['Leeds-28'] })
     expect(await readsOf(4, `${day(7, 3)}:York-3`, 'york')).toEqual({ history: 'limit=28', answers: ['York-3'] })
+    // Both read the same newest check. York's needs more history, so picking York reads again.
+    expect(await readsOf(5, `${day(7, 29)}:York-29`)).toEqual({ history: 'limit=20', answers: ['York-29'] })
+    paths.length = 0
+    rerender({ place: 'york' })
+    await waitForState(() => expect(paths.filter(path => /\/timeline/.test(path)).map(path => path.split('?')[1])).toEqual(['limit=27']))
   })
 
   test('refetching core state does not activate disabled optional queries', async () => {

@@ -2029,7 +2029,13 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
   const points = runs.map(run => ({ runId: run.id, createdAt: run.createdAt, location: null, citationState: 'not-cited', transition: 'new', answerMentioned: false, mentionState: 'not-mentioned', mentionTransition: 'new' }))
   const report = visibilityReportResponse({ queryClass: 'non-brand' })
   report.filterOptions.locations = [{ kind: 'all' }, { kind: 'exact', value: 'Leeds' }, { kind: 'exact', value: 'York' }]
-  const { page, observed, queryClient, projectName } = await renderScopeRoute('/projects/project_citypoint', url => {
+  let leedsAnswers!: () => void
+  const leedsRead = new Promise<void>(resolve => { leedsAnswers = resolve })
+  const { page, observed, queryClient } = await renderScopeRoute(`/projects/${encodeURIComponent(project.name)}`, url => {
+    const path = decodeURIComponent(url.pathname)
+    if (path.endsWith('/projects')) return jsonResponse([project])
+    if (path.endsWith(`/projects/${project.name}`)) return jsonResponse(project)
+    if (path.endsWith('/overview')) return jsonResponse(null)
     if (url.pathname.endsWith('/measurement-plan')) return jsonResponse({ active: null })
     if (url.pathname.endsWith('/measurement-setup')) return jsonResponse(simpleMeasurementSetupResponse())
     if (url.pathname.endsWith('/visibility-report')) return jsonResponse(report)
@@ -2037,21 +2043,19 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
     if (url.pathname.endsWith('/timeline')) return jsonResponse([{ query: 'dentist near me', runs: points, providerRuns: { openai: points }, modelRuns: {} }])
     if (url.pathname.endsWith('/runs') && url.searchParams.get('kind') === 'answer-visibility') return jsonResponse(runs)
     if (url.pathname.endsWith('/sentiment/settings')) return jsonResponse({ installEnabled: true, enabled: true, ready: true, readinessReasons: [], actions: { configure: false, backfill: false } })
-    // The page's summary numbers come from the fixture.
-    if (url.pathname.endsWith('/overview')) return new Promise<Response>(() => {})
     const run = runs.find(item => url.pathname.endsWith(`/runs/${item.id}`))
-    return run && jsonResponse({ ...run, snapshots: [{
+    const detail = run && jsonResponse({ ...run, snapshots: [{
       id: `${run.id}-answer`, runId: run.id, queryId: 'dentist', query: 'dentist near me', provider: 'openai', model: 'search-model', location: null, citationState: 'not-cited', answerMentioned: false,
       mentionState: 'not-mentioned', answerText: `The ${run.id} answer`, citedDomains: [], competitorOverlap: [], groundingSources: [], searchQueries: [], createdAt: run.createdAt,
     }] })
-  })
+    return run?.id === 'leeds-1' ? leedsRead.then(() => detail!) : detail
+  }, { seeded: false })
   onTestFinished(() => queryClient.clear())
-  await act(async () => { queryClient.setQueryData(getApiV1ProjectsByNameQueryKey({ client: heyClient, path: { name: projectName } }), project) })
-  const pickPlace = async (from: string, place: string, runId: string) => {
+  const pickPlace = async (from: string, place: string) => {
     fireEvent.click(await page.findByRole('button', { name: from }))
     fireEvent.click(page.getByRole('menuitemradio', { name: place }))
-    await waitFor(() => expect(observed.some(url => url.pathname.endsWith('/sentiment') && url.searchParams.get('runId') === runId)).toBe(true))
   }
+  const ratings = (place: string) => observed.filter(url => url.pathname.endsWith('/sentiment') && url.searchParams.get('location') === place).map(url => url.searchParams.get('runId'))
   const readAnswer = async (runId: string) => {
     fireEvent.click(await page.findByRole('button', { name: 'Read answer' }))
     const drawer = within(await page.findByRole('dialog', { name: 'dentist near me' }))
@@ -2059,13 +2063,22 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
     return drawer
   }
 
-  await pickPlace('All places', 'Leeds', 'leeds-1')
+  // Until Leeds's own answers are read, neither the list nor Sentiment shows any others.
+  await page.findByRole('button', { name: /^dentist near me/ })
+  await pickPlace('All places', 'Leeds')
+  expect(await page.findByText('Loading query evidence…')).toBeTruthy()
+  expect(page.queryByRole('button', { name: /^dentist near me/ })).toBeNull()
+  expect(page.queryByText('No saved answers.')).toBeNull()
+  leedsAnswers()
+  await waitFor(() => expect(ratings('Leeds')).toContain('leeds-1'))
+  expect(new Set(ratings('Leeds'))).toEqual(new Set(['leeds-1']))
   fireEvent.click(await page.findByRole('button', { name: /^dentist near me/ }))
   await readAnswer('leeds-1')
   fireEvent.keyDown(page.getByRole('dialog'), { key: 'Escape' })
   await waitFor(() => expect(page.queryByRole('dialog')).toBeNull())
   // An earlier check of the same place opens too.
-  await pickPlace('Leeds', 'York', 'york-2')
+  await pickPlace('Leeds', 'York')
+  await waitFor(() => expect(ratings('York')).toContain('york-2'))
   const york = await readAnswer('york-2')
   fireEvent.click(york.getByRole('button', { name: /Sep 15/ }))
   fireEvent.click(await page.findByRole('menuitemradio', { name: /^Sep 1(?!5)/ }))
@@ -2916,7 +2929,8 @@ async function rowTrigger(root: ParentNode): Promise<HTMLElement> {
 async function renderScopeRoute(
   entry: string,
   respond: (url: URL) => Response | Promise<Response> | undefined,
-  options: { accountRole?: 'admin' | 'viewer'; configureFixture?: (dashboard: ReturnType<typeof createDashboardFixture>['dashboard']) => void } = {},
+  /** `seeded: false` reads everything from the API, as the product does. */
+  options: { accountRole?: 'admin' | 'viewer'; seeded?: boolean; configureFixture?: (dashboard: ReturnType<typeof createDashboardFixture>['dashboard']) => void } = {},
 ) {
   const observed: URL[] = []
   const realFetch = globalThis.fetch
@@ -2940,7 +2954,7 @@ async function renderScopeRoute(
   const page = render(
     <AccountProvider account={options.accountRole ? { name: 'operator', role: options.accountRole } : null}>
       <QueryClientProvider client={queryClient}>
-        <DashboardProvider value={{ dashboard: fixture.dashboard, health: fixture.health }}>
+        <DashboardProvider value={options.seeded === false ? null : { dashboard: fixture.dashboard, health: fixture.health }}>
           <RouterProvider router={router} />
         </DashboardProvider>
       </QueryClientProvider>
