@@ -705,7 +705,7 @@ export function domClaims() {
     check(project + 'BingSection', 'BingSection', 'handleConnect', '(and canWrite (or isAdmin apiKeyInput__trim))')
     check(project + 'BingSection', 'BingFirstSyncCard', 'handleSync', '(and canWrite (not (or running starting)))')
     check(project + 'BingSection', 'BingIndexCard', 'submit', '(and canWrite (not submitting))', { count: 2 })
-    check(project + 'BingSection', 'BingIndexCard', 'inspect', '(and canWrite inspectionUrl__trim)')
+    check(project + 'BingSection', 'BingIndexCard', 'inspect', '(and canWrite (not inspecting) inspectionUrl__trim)')
     check(project + 'BingSection', 'BingSection', 'handleDisconnect', 'canWrite')
     check(project + 'BingSection', 'BingWorkspace', 'onDisconnect', 'canWrite')
     check(project + 'GbpSection', 'GbpSection', 'handleConnect',

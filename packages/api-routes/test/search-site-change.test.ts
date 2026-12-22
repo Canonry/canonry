@@ -1,10 +1,10 @@
 import Fastify from 'fastify'
-import { eq } from 'drizzle-orm'
+import { eq, like } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, archivedConnectionHistory, bingKeywordDemand, bingQueryStats, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
+  apiKeys, auditLog, bingKeywordDemand, bingQueryStats, bingUrlInspections, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
  projects, runs, sitemapListSyncs,
 } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
@@ -18,14 +18,14 @@ const oldSite = 'https://example.com/'
 const newSite = 'https://example.com/new/'
 const sitemap = 'https://example.com/custom-map.xml'
 
-/** A server whose config holds both connections. */
-function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true) {
+/** A server whose config holds both connections, or neither. */
+function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true, connected = true) {
   const app = Fastify()
-  let google: GoogleConnectionRecord | undefined = {
+  let google: GoogleConnectionRecord | undefined = connected ? {
     domain, connectionType: 'gsc', propertyId: oldSite, sitemapUrl: sitemap, accessToken: 'test', refreshToken: 'test',
     tokenExpiresAt: '2099-01-01T00:00:00Z', createdAt: now, updatedAt: now,
-  }
-  let bing: BingConnectionRecord | undefined = { domain, apiKey: 'test', siteUrl: oldSite, createdAt: now, updatedAt: now }
+  } : undefined
+  let bing: BingConnectionRecord | undefined = connected ? { domain, apiKey: 'test', siteUrl: oldSite, createdAt: now, updatedAt: now } : undefined
   app.register(apiRoutes, {
     db, skipAuth, googleStateSecret: 'test-google-state-secret',
     getGoogleAuthConfig: () => ({ clientId: 'test', clientSecret: 'test' }),
@@ -50,6 +50,37 @@ function host(db: ReturnType<typeof createTestDatabase>, skipAuth = true) {
     },
   })
   return app
+}
+
+/** What an operator does with the `owner` project's connections, on engines that accept everything. */
+function operator(app: ReturnType<typeof host>) {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).includes('bing.com')
+    ? { d: String(input).includes('GetUrlInfo') ? { HttpStatus: 200 } : [{ Url: oldSite, IsVerified: true }] }
+    : { access_token: 'fresh', refresh_token: 'fresh', expires_in: 3600, inspectionResult: { indexStatusResult: { verdict: 'PASS' } } }))
+  const ok = async (method: 'DELETE' | 'POST' | 'PUT', url: string, payload?: object) => {
+    const response = await app.inject({ method, url: '/api/v1/projects/owner' + url, payload })
+    expect(response.statusCode, response.body).toBeLessThan(300)
+    return response
+  }
+  return {
+    google: {
+      disconnect: () => ok('DELETE', '/google/connections/gsc'),
+      connect: async (propertyId: string) => {
+        const start = (await ok('POST', '/google/connect', { type: 'gsc', propertyId })).json<{ authUrl: string; redirectUri: string }>()
+        const callback = new URL(start.redirectUri)
+        callback.search = new URLSearchParams({ state: new URL(start.authUrl).searchParams.get('state')!, code: 'test' }).toString()
+        expect((await app.inject({ method: 'GET', url: callback.pathname + callback.search })).statusCode).toBe(200)
+      },
+      select: (propertyId: string) => ok('PUT', '/google/connections/gsc/property', { propertyId }),
+      inspect: () => ok('POST', '/google/gsc/inspect', { url: oldSite }),
+    },
+    bing: {
+      disconnect: () => ok('DELETE', '/bing/disconnect'),
+      connect: async (siteUrl: string) => { await ok('POST', '/bing/connect', { apiKey: 'another' }); await ok('POST', '/bing/set-site', { siteUrl }) },
+      select: (siteUrl: string) => ok('POST', '/bing/set-site', { siteUrl }),
+      inspect: () => ok('POST', '/bing/inspect-url', { url: oldSite }),
+    },
+  }
 }
 
 function fixture(skipAuth = true) {
@@ -153,33 +184,10 @@ describe('stored evidence after selecting a search property', () => {
   it('returns every stored row to its own site after a disconnect or a switch, and never mixes two sites', async () => {
     const { app, db } = context
     const sqlite = db.$client
-    const base = '/api/v1/projects/owner'
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => Response.json(String(input).includes('bing.com')
-      ? { d: [{ Url: oldSite, IsVerified: true }] }
-      : { access_token: 'fresh', refresh_token: 'fresh', expires_in: 3600 }))
-    const ok = async (method: 'DELETE' | 'POST' | 'PUT', url: string, payload?: object) => {
-      const response = await app.inject({ method, url: base + url, payload })
-      expect(response.statusCode, response.body).toBeLessThan(300)
-      return response
-    }
+    const act = operator(app)
     const engines = {
-      google: {
-        tables: ['gsc_search_data', 'gsc_daily_totals', 'gsc_query_daily_totals', 'gsc_url_inspections', 'gsc_coverage_snapshots', 'gsc_sitemaps', 'gsc_data_watermarks'],
-        disconnect: () => ok('DELETE', '/google/connections/gsc'),
-        connect: async (propertyId: string) => {
-          const start = (await ok('POST', '/google/connect', { type: 'gsc', propertyId })).json<{ authUrl: string; redirectUri: string }>()
-          const callback = new URL(start.redirectUri)
-          callback.search = new URLSearchParams({ state: new URL(start.authUrl).searchParams.get('state')!, code: 'test' }).toString()
-          expect((await app.inject({ method: 'GET', url: callback.pathname + callback.search })).statusCode).toBe(200)
-        },
-        select: (propertyId: string) => ok('PUT', '/google/connections/gsc/property', { propertyId }),
-      },
-      bing: {
-        tables: ['bing_url_inspections', 'bing_traffic_daily', 'bing_keyword_stats', 'bing_query_stats', 'bing_page_stats', 'bing_crawl_stats', 'bing_coverage_snapshots', 'bing_site_snapshots', 'bing_sitemaps'],
-        disconnect: () => ok('DELETE', '/bing/disconnect'),
-        connect: async (siteUrl: string) => { await ok('POST', '/bing/connect', { apiKey: 'another' }); await ok('POST', '/bing/set-site', { siteUrl }) },
-        select: (siteUrl: string) => ok('POST', '/bing/set-site', { siteUrl }),
-      },
+      google: ['gsc_search_data', 'gsc_daily_totals', 'gsc_query_daily_totals', 'gsc_url_inspections', 'gsc_coverage_snapshots', 'gsc_sitemaps', 'gsc_data_watermarks'],
+      bing: ['bing_url_inspections', 'bing_traffic_daily', 'bing_keyword_stats', 'bing_query_stats', 'bing_page_stats', 'bing_crawl_stats', 'bing_coverage_snapshots', 'bing_site_snapshots', 'bing_sitemaps'],
     }
     // Fill every column by type, so a column or table that does not survive the trip shows up here.
     const fill = (table: string, count: number, label: string, project = 'owner') => {
@@ -191,7 +199,9 @@ describe('stored evidence after selecting a search property', () => {
         name === 'project_id' ? project : name === 'sync_run_id' ? (i % 2 ? 'kept-run' : 'pruned-run')
           : optional && i % 3 === 0 ? null : type === 'INTEGER' ? i : type === 'REAL' ? i + 1 / 3 : `${label} "é" ${i}`))
     }
-    for (const [engine, { tables, disconnect, connect, select }] of Object.entries(engines)) {
+    for (const engine of ['google', 'bing'] as const) {
+      const tables = engines[engine]
+      const { disconnect, connect, select } = act[engine]
       const addRuns = () => ['kept-run', 'pruned-run'].forEach(id => db.insert(runs)
         .values({ id, projectId: 'owner', kind: RunKinds['gsc-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).onConflictDoNothing().run())
       addRuns()
@@ -227,10 +237,10 @@ describe('stored evidence after selecting a search property', () => {
       expect([stored(), stored('sibling'), stored('unrelated')], engine).toEqual([oldRows, sibling, unrelated])
       expect(sqlite.prepare('SELECT DISTINCT property_id AS site FROM archived_connection_history WHERE connection = ? ORDER BY 1').all(engine === 'google' ? 'gsc' : 'bing')).toEqual([{ site: '' }, { site: newSite }])
       await disconnect()
-      await connect(newSite)
+      await connect('https://EXAMPLE.com/new/')
       expect(stored(), engine).toEqual(newRows)
 
-      // A sync run removed while its site was away takes the rows that need it, as the live tables would.
+      // A sync run removed while its site was away takes the rows that need it.
       sqlite.prepare("DELETE FROM runs WHERE id = 'pruned-run'").run()
       await select(oldSite)
       const orphaned = stored()
@@ -304,28 +314,52 @@ describe('stored evidence after selecting a search property', () => {
       WHERE project_id = 'unrelated' AND table_name = 'gsc_daily_totals' GROUP BY property_id`).all()).toEqual([{ site: '', ids: 'unrelated,first,second' }])
   })
 
-  it('brings kept history back at start when a connection returned with an older copy of the config', async () => {
+  it('keeps every row with its own site when the config file changes outside the product', async () => {
     const { app, db } = context
-    const stored = () => [gscDailyTotals, gscDataWatermarks, bingQueryStats].map(table => db.select().from(table).orderBy(table.projectId).all())
-    const [totals, watermarks, queries] = stored()
-    for (const connection of ['google/connections/gsc', 'bing/disconnect']) {
-      expect((await app.inject({ method: 'DELETE', url: '/api/v1/projects/owner/' + connection })).statusCode).toBe(204)
+    const restart = async (connected: boolean) => {
+      const next = host(db, true, connected)
+      onTestFinished(() => next.close())
+      await next.ready()
+      return operator(next)
     }
-    expect(stored().map(rows => rows.map(row => row.projectId))).toEqual([['unrelated'], ['unrelated'], ['unrelated']])
-    // A table that holds rows again keeps them, and a history that cannot return stops neither the others nor the server.
-    const again = { ...totals!.find(row => row.projectId === 'sibling')!, id: 'again', clicks: 8 }
-    db.insert(gscDailyTotals).values(again as typeof gscDailyTotals.$inferInsert).run()
-    db.update(bingQueryStats).set({ id: 'owner' }).run()
+    for (const engine of ['google', 'bing'] as const) {
+      const stored = () => (engine === 'google' ? [gscDailyTotals, gscUrlInspections] : [bingQueryStats, bingUrlInspections])
+        .map(table => db.select().from(table).where(eq(table.projectId, 'owner')).all())
+      // The rows an earlier version stored are taken for the selected site's, and stay where they are.
+      const moves = db.select().from(auditLog).where(like(auditLog.action, '%.history-moved')).all()
+      await operator(app)[engine].inspect()
+      expect(db.select().from(auditLog).where(like(auditLog.action, '%.history-moved')).all(), engine).toEqual(moves)
+      const old = stored()
+      expect(old.map(rows => rows.length), engine).toEqual([1, 1])
+      expect(db.select().from(sitemapListSyncs).where(eq(sitemapListSyncs.engine, engine)).all(), engine).toHaveLength(3)
 
-    const restarted = host(db)
-    await restarted.ready()
-    await restarted.close()
-    expect(stored()).toEqual([
-      totals!.map(row => row.projectId === 'sibling' ? again : row), watermarks,
-      queries!.filter(row => row.projectId !== 'owner').map(row => row.projectId === 'unrelated' ? { ...row, id: 'owner' } : row),
-    ])
-    expect(db.select({ projectId: archivedConnectionHistory.projectId, table: archivedConnectionHistory.tableName }).from(archivedConnectionHistory).orderBy(archivedConnectionHistory.projectId).all())
-      .toEqual([{ projectId: 'owner', table: 'bing_query_stats' }, { projectId: 'sibling', table: 'gsc_daily_totals' }])
+      // The file loses the connection. The same site selected again still has its rows.
+      const lost = (await restart(false))[engine]
+      await lost.connect(oldSite)
+      expect(stored(), engine).toEqual(old)
+
+      // An older copy of the file names the site the project left. A start moves nothing, and the next stored row does.
+      await lost.select(newSite)
+      await lost.inspect()
+      const replaced = stored()
+      expect(replaced.map(rows => rows.length), engine).toEqual([0, 1])
+      const older = (await restart(true))[engine]
+      expect(stored(), engine).toEqual(replaced)
+      await older.inspect()
+      expect(stored(), engine).toEqual([old[0], [...old[1]!, expect.objectContaining({ url: oldSite })]])
+      const back = stored()
+      await older.select(newSite)
+      expect(stored(), engine).toEqual(replaced)
+
+      // The same copy put back after a disconnect. A table that holds rows again keeps only those, so no day counts twice.
+      await older.disconnect()
+      expect(stored(), engine).toEqual([[], []])
+      const again = { id: 'again', projectId: 'owner', date: '2026-04-02', clicks: 1, impressions: 1 }
+      if (engine === 'google') db.insert(gscDailyTotals).values({ ...again, position: '1', createdAt: now }).run()
+      else db.insert(bingQueryStats).values({ ...again, query: 'again', syncedAt: now }).run()
+      await (await restart(true))[engine].inspect()
+      expect(stored(), engine).toEqual([[expect.objectContaining(again)], [...back[1]!, expect.objectContaining({ url: oldSite })]])
+    }
   })
 
   it('keeps a platform profile out of the shared website selection and consent flow', async () => {

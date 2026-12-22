@@ -2329,6 +2329,7 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
  * of those tables, or adds a required one, must update the archived rows too.
  */
 export const archivedConnectionHistory = sqliteTable('archived_connection_history', {
+  id: integer('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   /** `gsc`, `bing` or `ga4`. */
   connection: text('connection').notNull(),
@@ -2340,6 +2341,19 @@ export const archivedConnectionHistory = sqliteTable('archived_connection_histor
   archivedAt: text('archived_at').notNull(),
 }, (table) => [
   index('idx_archived_connection_history_property').on(table.projectId, table.connection, table.propertyId),
+])
+
+/**
+ * The site a project's live Search Console (`google`) or Bing (`bing`) rows came from.
+ * The config names the selected site, but that file can change outside the product
+ * while the rows stay.
+ */
+export const storedSearchSites = sqliteTable('stored_search_sites', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  engine: text('engine').notNull(),
+  site: text('site').notNull(),
+}, (table) => [
+  uniqueIndex('idx_stored_search_sites_project_engine').on(table.projectId, table.engine),
 ])
 
 /**

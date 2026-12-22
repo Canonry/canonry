@@ -8,7 +8,7 @@ import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { bingCoverageSnapshots, bingUrlInspections, createClient, projects, runs } from '@canonry/canonry-db'
+import { bingCoverageSnapshots, bingUrlInspections, createClient, projects, runs, storedSearchSites } from '@canonry/canonry-db'
 import { BingApiError } from '@canonry/canonry-integration-bing'
 import { BING_INSPECT_RUN_MAX_URLS, executeBingInspectSitemap } from '../src/bing-inspect-sitemap.js'
 import { runBingJob } from '../src/bing-job-lane.js'
@@ -99,6 +99,8 @@ describe('executeBingInspectSitemap', () => {
     db.delete(bingUrlInspections).run()
     db.delete(bingCoverageSnapshots).run()
     db.delete(runs).run()
+    // Every test serves its own site, which the rows it stores up front belong to.
+    db.delete(storedSearchSites).run()
 
     const bingModule = await import('@canonry/canonry-integration-bing')
     vi.spyOn(bingModule, 'getCrawlIssues').mockResolvedValue([])

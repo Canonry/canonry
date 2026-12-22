@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
+import { claimSearchSite } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gscUrlInspections } from '@canonry/canonry-db'
 import { inspectUrl } from '@canonry/canonry-integration-google'
@@ -66,6 +67,7 @@ export async function executeInspectSitemap(
       )
     }
     const propertyId = conn.propertyId
+    claimSearchSite(db, 'google', project, propertyId)
 
     const assertRunning = () => requireRunningSync(db, running)
     const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
-import { eq, and, sql } from 'drizzle-orm'
+import { eq, and, min, sql } from 'drizzle-orm'
+import { claimSearchSite } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscSitemaps, sitemapListSyncs } from '@canonry/canonry-db'
 import {
@@ -159,6 +160,7 @@ export async function executeGscSync(
       )
     }
     const propertyId = conn.propertyId
+    claimSearchSite(db, 'google', project, propertyId)
 
     const assertRunning = () => requireRunningSync(db, running)
     const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)
@@ -185,8 +187,11 @@ export async function executeGscSync(
     // or failing would stay empty for good, and read as days without traffic. A quiet
     // site has no rows for days it was asked about once Google had published them.
     const last = db.select().from(gscDataWatermarks).where(eq(gscDataWatermarks.projectId, projectId)).get()
-    const collectedThrough = last && [last.dataThroughDate, shiftIsoCalendarDate(last.syncedThroughDate ?? last.dataThroughDate, -lagOffset)].sort()[1]!
-    const daysSinceCollected = collectedThrough ? inclusiveDayCount(collectedThrough, endDate) ?? 0 : 0
+    // Without a watermark no sync has stored all three reports, so start over from the first stored day.
+    const collectedThrough = last
+      ? [last.dataThroughDate, shiftIsoCalendarDate(last.syncedThroughDate ?? last.dataThroughDate, -lagOffset)].sort()[1]!
+      : db.select({ date: min(gscSearchData.date) }).from(gscSearchData).where(eq(gscSearchData.projectId, projectId)).get()?.date ?? endDate
+    const daysSinceCollected = inclusiveDayCount(collectedThrough, endDate) ?? 0
     const requestedDays = opts.days && opts.days > 0 ? Math.trunc(opts.days) : DEFAULT_SYNC_DAYS
     const days = opts.full ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceCollected))
     const startDate = shiftIsoCalendarDate(endDate, -(days + lagOffset))
@@ -197,7 +202,7 @@ export async function executeGscSync(
     const sliceEnds = Array.from({ length: Math.ceil((days + lagOffset + 1) / sliceDays) }, (_, index) => shiftIsoCalendarDate(endDate, -index * sliceDays))
     // Go on from the last day collected to today, then back from it. Wherever a sync
     // stops, the stored days have no hole, which would read as days without traffic.
-    const forward = sliceEnds.filter(to => to >= (collectedThrough ?? endDate)).reverse()
+    const forward = sliceEnds.filter(to => to >= collectedThrough).reverse()
     // One timestamp for every slice's daily totals and the watermark: readers tell
     // by it which days a single sync covered.
     const syncedAt = new Date().toISOString()

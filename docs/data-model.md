@@ -150,6 +150,7 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
 | **archived_connection_history** | Search Console, Bing and GA4 rows of a site or property the project no longer has selected (migration 243), as JSON chunks of up to 500 rows per table. Selecting it again moves them back. An empty `property_id` marks rows that never return: their site or property is unknown, or newer rows replaced them. |
+| **stored_search_sites** | The site a project's live Search Console (`google`) or Bing (`bing`) rows came from (migration 243). The config file names the selected site and can change outside the product, so each job compares the two before it stores rows. |
 
 ### Integrations — IndexNow
 
