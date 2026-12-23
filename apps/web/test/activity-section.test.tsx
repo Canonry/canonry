@@ -87,19 +87,33 @@ import { StackedSeriesChart } from '../src/components/project/ActivityParts.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { AI_TRAFFIC_HISTORY_COPY, AiTrafficHistoryPanel } from '../src/components/project/AiTrafficHistoryPanel.js'
 
-function renderActivitySection() {
+function renderActivitySection(section = <ActivitySection projectName="test-project" />) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
-  return render(
-    <QueryClientProvider client={queryClient}>
-      <ActivitySection projectName="test-project" />
-    </QueryClientProvider>,
-  )
+  return render(<QueryClientProvider client={queryClient}>{section}</QueryClientProvider>)
 }
 
 import { mockFetch, jsonResponse } from './mock-fetch.js'
 import { pinClockIn2026 } from './date-display.js'
+
+/** The page around it, which keeps every choice in the address as one more step in the browser's history. */
+function ActivityWithAddress() {
+  const [steps, setSteps] = React.useState<Record<string, string | undefined>[]>([{}])
+  const now = steps.at(-1)!
+  return (
+    <>
+      <button type="button" onClick={() => setSteps(all => all.slice(0, -1))}>Browser back</button>
+      <ActivitySection
+        projectName="test-project"
+        report={now.activityReport}
+        list={now.activityList}
+        pagesBy={now.activityPagesBy}
+        onSelectionChange={patch => setSteps(all => [...all, { ...all.at(-1), ...patch }])}
+      />
+    </>
+  )
+}
 
 const GA_STATUS = {
   connected: true,
@@ -1116,15 +1130,10 @@ test('Back closes a full list that a click had opened', async () => {
       aiReferralLandingPages: Array.from({ length: 6 }, (_, index) => ({ ...AI_TRAFFIC.aiReferralLandingPages[0]!, landingPage: `/page-${index}` })),
     })),
   }))
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const saved = vi.fn<(selection: { activityList?: string }) => void>()
-  const section = (list?: string) => <QueryClientProvider client={client}><ActivitySection projectName="test-project" list={list} onSelectionChange={saved} /></QueryClientProvider>
-  const { rerender } = render(section())
+  renderActivitySection(<ActivityWithAddress />)
   fireEvent.click(await screen.findByRole('button', { name: 'All 6 pages' }))
-  expect(saved.mock.lastCall).toEqual([{ activityList: 'pages' }])
-  rerender(section('pages'))
   expect(await screen.findByRole('button', { name: 'Back to Activity' })).toBeTruthy()
-  rerender(section())
+  fireEvent.click(screen.getByRole('button', { name: 'Browser back' }))
   expect(await screen.findByRole('tablist', { name: 'Site traffic figures' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Back to Activity' })).toBeNull()
 })
@@ -2221,7 +2230,7 @@ test('Pages report keeps low-traffic pages ("Too few visitors") last under both 
     }),
   }))
 
-  renderActivitySection()
+  renderActivitySection(<ActivityWithAddress />)
 
   fireEvent.click(await screen.findByRole('radio', { name: 'Pages' }))
   const table = await screen.findByRole('table', { name: 'Pages' })
@@ -2234,6 +2243,11 @@ test('Pages report keeps low-traffic pages ("Too few visitors") last under both 
 
   fireEvent.click(within(table).getByRole('button', { name: 'Average time' }))
   expect(pageOrder()).toEqual(['/quick', '/deep', '/low-most-viewed', '/low-fewer-views'])
+
+  for (const order of [['/deep', '/quick', '/low-most-viewed', '/low-fewer-views'], ['/low-most-viewed', '/quick', '/deep', '/low-fewer-views']]) {
+    fireEvent.click(screen.getByRole('button', { name: 'Browser back' }))
+    expect(pageOrder()).toEqual(order)
+  }
 })
 
 /**

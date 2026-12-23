@@ -106,7 +106,7 @@ export function ActivityPagesReport({
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_PAGE_ROWS)
   const moreButtonRef = useRef<HTMLButtonElement>(null)
 
-  const activeSort = pagesBy !== undefined ? parseActivityPagesSort(pagesBy) : localSort
+  const activeSort = onPagesByChange ? parseActivityPagesSort(pagesBy) : localSort
   const setSort = (next: ActivityPagesSortKey) => {
     setLocalSort(next)
     setVisibleLimit(INITIAL_PAGE_ROWS)
