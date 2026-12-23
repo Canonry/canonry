@@ -32,6 +32,12 @@ export const cliRules = [
     'outcome.recordAnswers === (trigger !== "probe" && kind === "answer-visibility" && (status === "completed" || status === "partial"))',
     'outcome.wakeSentiment === (outcome.recordAnswers && status === "completed")',
   ], { output: 'RunCompletionPolicy', strings: ['RunKind'] }),
+  // What a sync had nothing to read for is in neither count, so it cannot turn a total failure into a partial run.
+  rule('sync-outcome', 'syncFinalStatus(read, missed)', [
+    '(outcome === "completed") === (missed === 0)',
+    '(outcome === "partial") === (missed !== 0 && read !== 0)',
+    '(outcome === "failed") === (missed !== 0 && read === 0)',
+  ]),
   // After either end no later call of the run can work, so it makes none.
   rule('bing-sync', 'syncIsOver(stopped, signInUnusable)', ['outcome === (stopped || signInUnusable)']),
   rule('bing-inspect-sitemap', 'inspectionIsOver(throttled, signInUnusable)', ['outcome === (throttled || signInUnusable)']),

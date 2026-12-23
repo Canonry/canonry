@@ -286,7 +286,7 @@ describe('executeBingSync', () => {
     // telemetry must count them alongside the other eighteen refreshed rows.
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)).toEqual([
       'feature.completed',
-      expect.objectContaining({ status: 'partial', reasonCode: 'HTTP_5XX', operationKind: 'data-refresh', counts: { rows: 30, items: 7, attempts: 7, failures: 1, skipped: 0 }, diagnostics: { phase: 'provider-request', httpStatus: 503, retryCount: 4, remainingWork: 1 } }),
+      expect.objectContaining({ status: 'partial', reasonCode: 'HTTP_5XX', operationKind: 'data-refresh', counts: { rows: 30, items: 7, attempts: 6, failures: 1, skipped: 1 }, diagnostics: { phase: 'provider-request', httpStatus: 503, retryCount: 4, remainingWork: 1 } }),
       { errorCode: 'HTTP_5XX' },
     ])
   })
@@ -456,20 +456,55 @@ describe('executeBingSync', () => {
     expect(save).toHaveBeenCalledOnce()
   })
 
-  it('refreshes keyword demand only for queries not read in the last week', async () => {
+  it('refreshes keyword demand only for queries not read in the last week, and is no success of a sync with none due', async () => {
     const now = new Date('2026-11-04T12:00:00Z')
     db.insert(bingKeywordDemand).values({
       id: crypto.randomUUID(), projectId, query: 'garage floor coating', country: 'us', language: 'en-US',
       date: '2026-10-25', impressions: 10, broadImpressions: 20, syncRunId: null, syncedAt: '2026-11-01T00:00:00Z',
     }).run()
     const asked: string[] = []
+    let answer: (method: string) => ReturnType<Responder> = () => undefined
     mockBing((method, url) => {
       if (method === 'GetKeywordStats') asked.push(url.searchParams.get('q') ?? '')
-      return undefined
+      return answer(method)
     })
-    await executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep, now: () => now })
+    const sync = async () => {
+      const runId = queueRun()
+      await executeBingSync(db, runId, projectId, { config: buildConfig(), sleep: instantSleep, now: () => now })
+      return run(runId)
+    }
+    await sync()
     expect(asked).toEqual(['epoxy contractor near me'])
     expect(BING_KEYWORD_DEMAND_MAX_PER_SYNC).toBeGreaterThan(0)
+
+    // Both queries are read now, so each later sync asks Bing for the other six sections only.
+    // A partial run passes for a success, so it takes a section that finished with an answer.
+    const invalid = { status: 400, body: '{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}' }
+    const notAuthorized = { status: 400, body: fixture('GetSiteRoles.error.json') }
+    for (const { bing, answers, status, outcome, rows, failures } of [
+      { bing: 'fails every read', answers: () => invalid, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6 },
+      // It refuses the owner's settings to other accounts, which is no failure. Here it refuses the whole site.
+      { bing: 'refuses the account', answers: () => notAuthorized, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 5 },
+      // One setting of 12 is stored, but their section failed like the others.
+      {
+        bing: 'answers one setting', answers: (method: string) => (method === 'GetCrawlSettings' ? undefined : invalid),
+        status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6,
+      },
+      // An empty list is an answer: a new site has no traffic yet.
+      {
+        bing: 'answers one section', answers: (method: string) => (method === 'GetRankAndTrafficStats' ? { status: 200, body: '{"d":[]}' } : invalid),
+        status: RunStatuses.partial, outcome: 'partial', rows: 12, failures: 5,
+      },
+      { bing: 'is back', answers: () => undefined, status: RunStatuses.completed, outcome: 'succeeded', rows: 30, failures: 0 },
+    ]) {
+      answer = answers
+      expect(await sync(), bing).toMatchObject({ status, error: failures === 0 ? null : expect.stringContaining('sitemaps: ') })
+      expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)?.[1], bing).toMatchObject({
+        status: outcome, counts: { rows, items: 7, attempts: 6, failures, skipped: 1 },
+        diagnostics: { remainingWork: failures, ...(failures > 0 ? { phase: 'provider-request', httpStatus: 400 } : {}) },
+      })
+    }
+    expect(asked).toEqual(['epoxy contractor near me'])
   })
 
   it('fails the run with the setup step when no site is selected', async () => {

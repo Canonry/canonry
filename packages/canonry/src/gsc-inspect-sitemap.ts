@@ -13,7 +13,7 @@ import { createLogger } from './logger.js'
 import { inspectUrlsPaced, isRetryableGscInspectError, INSPECT_FAILFAST_THRESHOLD, INSPECT_SWEEP_MAX_URLS, INSPECT_DAILY_QUOTA } from './gsc-inspect-paced.js'
 import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import { claimSyncRun, isRunningSync, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
-import { googleRunFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
+import { googleRunFailure, startRunOutcome, syncFinalStatus, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('InspectSitemap')
 
@@ -194,13 +194,9 @@ export async function executeInspectSitemap(
       )
     }
 
-    // Mark run as completed (or partial if some failed)
-    const attempted = targetUrls.length
     // Over-budget is a partial result even when every attempted URL succeeded —
     // pages were left unverified and the run should not read as complete.
-    const status = skipped > 0 || (errors > 0 && inspected > 0)
-      ? RunStatuses.partial
-      : errors === attempted ? RunStatuses.failed : RunStatuses.completed
+    const status = syncFinalStatus(inspected, errors + skipped)
 
     // Record the status and the coverage snapshot together, and only while the
     // run is still running: a cancelled run keeps its state and writes no coverage.
