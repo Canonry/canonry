@@ -36,7 +36,8 @@ export const integrationStatusRowSchema = z.object({
   schedule: integrationScheduleStateSchema.optional(),
   /**
    * When the update that has not come was due: the first one planned since the last that worked, or since
-   * the schedule was switched on. Null while nothing is late, and without a schedule that is on.
+   * the schedule was switched on. Null while nothing is late, before the first update, and without a
+   * schedule that is on.
    */
   overdueSince: dateTimeSchema.nullable().optional(),
   doctorChecks: z.array(z.string()),

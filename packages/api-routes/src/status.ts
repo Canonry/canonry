@@ -34,7 +34,7 @@ import type { GoogleConnectionStore } from './google.js'
 import type { BingConnectionStore } from './bing.js'
 import type { Ga4CredentialStore } from './ga.js'
 import { resolveProject } from './helpers.js'
-import { firstDueSince } from './schedule-utils.js'
+import { firstDueSince, savedRunSince } from './schedule-utils.js'
 import {
   gaConnection,
   gbpConnection,
@@ -109,6 +109,8 @@ function loadProjectSchedules(db: DatabaseClient, projectId: string) {
       timezone: allSchedules.timezone,
       recurrence: allSchedules.recurrence,
       enabledAt: allSchedules.enabledAt,
+      lastRunAt: allSchedules.lastRunAt,
+      nextRunAt: allSchedules.nextRunAt,
       createdAt: allSchedules.createdAt,
     })
     .from(allSchedules)
@@ -139,8 +141,10 @@ function scheduleForRow(
   return { state: active ? IntegrationScheduleStates.on : own || bundle ? IntegrationScheduleStates.off : IntegrationScheduleStates.none, active }
 }
 
+/** The saved run comes first: it needs no cron, and a schedule that cannot run any more had one. */
 function overdueSince({ active }: RowSchedule, lastSuccessAt: string | null): string | null {
-  const due = active && firstDueSince(active, lastSuccessAt)
+  if (!active || !lastSuccessAt) return null
+  const due = savedRunSince(active, lastSuccessAt) ?? firstDueSince(active, lastSuccessAt)
   return due && Date.parse(due) <= Date.now() ? due : null
 }
 

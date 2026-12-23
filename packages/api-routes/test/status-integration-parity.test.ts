@@ -111,6 +111,19 @@ describe('stored status integration parity', () => {
 
       f.db.update(scheduleTableForKind('data-refresh')).set({ enabled: false, enabledAt: null }).run()
       expect(await late()).toEqual({ ga: ['on', null], gsc: ['off', null], gbp: ['off', null] })
+
+      // Moved this morning from Mondays to Wednesdays. Last Wednesday was never planned, next Wednesday is.
+      const moved = (values: object) => f.db.update(scheduleTableForKind('ga-sync')).set(values).run()
+      moved({ cronExpr: '0 6 * * 3', lastRunAt: '2026-12-14T06:00:00.000Z', nextRunAt: '2026-12-23T06:00:00.000Z' })
+      expect(await late()).toMatchObject({ ga: ['on', null] })
+      vi.setSystemTime(new Date('2026-12-25T12:00:00.000Z'))
+      expect(await late()).toMatchObject({ ga: ['on', '2026-12-23T06:00:00.000Z'] })
+      // The scheduler cannot run this one, so the run it had saved never came.
+      moved({ cronExpr: '0 0 31 2 *' })
+      expect(await late()).toMatchObject({ ga: ['on', '2026-12-23T06:00:00.000Z'] })
+      // Someone read it by hand since, so the next one planned counts.
+      moved({ cronExpr: '0 6 * * 3', nextRunAt: '2026-12-09T06:00:00.000Z' })
+      expect(await late()).toMatchObject({ ga: ['on', '2026-12-16T06:00:00.000Z'] })
     } finally { vi.useRealTimers(); await f.close() }
   })
 
