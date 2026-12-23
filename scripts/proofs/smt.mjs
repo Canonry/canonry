@@ -25,21 +25,22 @@ function solver(dafny) {
   return z3
 }
 
+// What Z3 reads as one token, with an apostrophe for each string. It splits `1-2` into `1` and `-2`.
+const TOKEN = /^(?:[()']|-?\d+(?:\.\d+)?|#x[\da-f]+|#b[01]+|(?!-?\d)[\w~!@$%^&*+=<>.?/-]+)$/i
+
 /**
- * Whether Z3 reads `side` as the one term JavaScript built. It decodes escapes, stops at a NUL
- * and takes any number of terms in `distinct`, so a false claim could come out as proved.
+ * Whether Z3 reads `side` as one term, character for character. It decodes escapes, stops at a
+ * NUL and splits glued text, so without this check a false claim could come out as proved.
  */
 function readsAsWritten(side) {
-  // An apostrophe for each string. One that touches another token had an escaped quote.
-  const text = side.replace(/"[^"]*"/g, '\'')
-  if (/\\|[^\n\x20-\x7e]/.test(side) || /[^\s(]'|'[^\s)]|[";|]/.test(text)) return false
-  const tokens = text.match(/[()]|[^\s()]+/g) ?? []
+  if (/\\|[^\n\x20-\x7e]/.test(side)) return false
+  const tokens = side.replace(/"[^"]*"/g, '\'').match(/[()]|[^\s()]+/g) ?? []
   let depth = 0
   // Only the last token may complete the term.
   return tokens.length > 0 && tokens.every((token, index) => {
     if (token === '(') depth++
     if (token === ')') depth--
-    return index === tokens.length - 1 ? depth === 0 : depth > 0
+    return TOKEN.test(token) && (index === tokens.length - 1 ? depth === 0 : depth > 0)
   })
 }
 
@@ -73,7 +74,7 @@ export async function proveEquivalences(dafny, claims, cwd) {
         .map(op => `(declare-fun ${op} (Float64) String)`),
       ...(nullable ? ['(declare-datatypes () ((OptionalNumber none (some (number Float64)))))'] : []),
       ...declarations,
-      `(assert (distinct ${actual} ${expected}))`,
+      `(assert (not (= ${actual} ${expected})))`,
       '(check-sat)',
       '(get-info :reason-unknown)',
       '(get-info :rlimit)',
@@ -83,7 +84,7 @@ export async function proveEquivalences(dafny, claims, cwd) {
   assert.ok(problems.length, 'Missing equivalence checks')
   async function solve({ name, file, sides }) {
     if (!sides.every(readsAsWritten)) {
-      return `Z3 would misread ${name}. Build each side as one term in printable ASCII, without a backslash, a doubled quote or a comment.`
+      return `Z3 would misread ${name}. Build each side as one term in printable ASCII, with a space between two values and without a backslash, a doubled quote or a comment.`
     }
     let output
     try {
