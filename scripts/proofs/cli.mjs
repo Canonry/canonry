@@ -40,10 +40,6 @@ export const cliRules = [
   ]),
   // After either end no later call of the run can work, so it makes none.
   rule('bing-sync', 'syncIsOver(stopped, signInUnusable)', ['outcome === (stopped || signInUnusable)']),
-  // Refused settings count only when nothing was read: then they are the whole site, not the owner's few.
-  rule('bing-sync', 'unreadSettings(answered, failed, all)', [
-    'answered === 0 ? outcome === all : outcome === failed',
-  ], { output: 'number' }),
   rule('bing-inspect-sitemap', 'inspectionIsOver(throttled, signInUnusable)', ['outcome === (throttled || signInUnusable)']),
   rule('provider-batch-poller', 'nextBatchPollDelay(previousDelay, previousStatus, status)', [
     'outcome <= 600000',

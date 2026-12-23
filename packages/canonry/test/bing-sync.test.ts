@@ -478,21 +478,34 @@ describe('executeBingSync', () => {
     expect(BING_KEYWORD_DEMAND_MAX_PER_SYNC).toBeGreaterThan(0)
 
     // Both queries are read now, so each later sync asks Bing for the other six sections only.
-    // A partial run passes for a success, so one that read nothing at all has to be failed.
+    // A partial run passes for a success, so one that stored no answer at all has to be failed.
     const invalid = { status: 400, body: '{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}' }
     const notAuthorized = { status: 400, body: fixture('GetSiteRoles.error.json') }
+    const traffic = (days: string) => (method: string) => (method === 'GetRankAndTrafficStats' ? { status: 200, body: `{"d":[${days}]}` } : invalid)
+    db.run(sql`
+      CREATE TRIGGER refuse_bing_traffic BEFORE INSERT ON bing_traffic_daily WHEN NEW.clicks = 99
+      BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END
+    `)
+    onTestFinished(() => { db.run(sql`DROP TRIGGER refuse_bing_traffic`) })
     for (const { bing, answers, status, outcome, rows, failures } of [
       { bing: 'fails every read', answers: () => invalid, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6 },
       // It refuses the owner's settings to other accounts, which is no failure. Here it refuses the whole site.
-      { bing: 'refuses the account', answers: () => notAuthorized, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6 },
+      { bing: 'refuses the account', answers: () => notAuthorized, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 5 },
       {
-        bing: 'answers one section', answers: (method: string) => (method === 'GetRankAndTrafficStats' ? undefined : invalid),
-        status: RunStatuses.partial, outcome: 'partial', rows: 16, failures: 5,
+        bing: 'gives an answer that cannot be stored', answers: traffic('{"Date":"/Date(1762214400000-0800)/","Clicks":99,"Impressions":100}'),
+        status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6,
+      },
+      // An empty list is an answer: a new site has no traffic yet.
+      { bing: 'answers one section', answers: traffic(''), status: RunStatuses.partial, outcome: 'partial', rows: 12, failures: 5 },
+      // The settings section failed, and still stored the one it could read.
+      {
+        bing: 'answers one setting', answers: (method: string) => (method === 'GetCrawlSettings' ? undefined : invalid),
+        status: RunStatuses.partial, outcome: 'partial', rows: 12, failures: 6,
       },
       { bing: 'is back', answers: () => undefined, status: RunStatuses.completed, outcome: 'succeeded', rows: 30, failures: 0 },
     ]) {
       answer = answers
-      expect(await sync(), bing).toMatchObject({ status, error: failures === 0 ? null : expect.stringContaining('site: 12 of 12') })
+      expect(await sync(), bing).toMatchObject({ status, error: failures === 0 ? null : expect.stringContaining('sitemaps: ') })
       expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)?.[1], bing).toMatchObject({
         status: outcome, counts: { rows, items: 7, attempts: 6, failures, skipped: 1 },
         diagnostics: { remainingWork: failures, ...(failures > 0 ? { phase: 'provider-request', httpStatus: 400 } : {}) },

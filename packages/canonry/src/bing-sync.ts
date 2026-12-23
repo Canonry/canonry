@@ -107,6 +107,8 @@ interface SectionResult {
   section: SectionName
   ok: boolean
   rows: number
+  /** It stored an answer from Bing, if only an empty list. A setting that failed or was refused is none. */
+  read?: boolean
   /** It had nothing to ask Bing, such as keyword demand with no query due. */
   idle?: boolean
   error?: string
@@ -142,14 +144,6 @@ function syncIsOver(stopped: boolean, signInUnusable: boolean): boolean {
 
 function endsRun(err: unknown): boolean {
   return syncIsOver(err instanceof SyncRunStopped, bingSignInFailure(err) !== null)
-}
-
-/**
- * How many site settings a sync could not read. Bing refuses the owner's settings to any other account, which is
- * no failure. When it answered none of them, the account cannot read the site.
- */
-function unreadSettings(answered: number, failed: number, all: number): number {
-  return answered === 0 ? all : failed
 }
 
 function count(value: number | null | undefined): number {
@@ -229,8 +223,8 @@ function mergeWeekly(rows: readonly BingQueryStats[]): Array<{ date: string; key
  * that somebody replaced meanwhile, fails the run at once with its cause; what
  * the run already stored stays.
  *
- * A section with nothing to ask Bing is no success. When all the others failed,
- * the run read nothing and is `failed`.
+ * A run that missed something and stored no answer from Bing is `failed`, even
+ * when one section had nothing to ask, or only settings that Bing refused.
  */
 export async function executeBingSync(
   db: DatabaseClient,
@@ -270,6 +264,7 @@ export async function executeBingSync(
     const gate = sharedRateGate(credentialGateKey('bing', bingAccountKey(credential)))
     let throttled = false
     let calls = 0
+    let answers = 0
 
     /** Every Bing call is paced and only runs while this run owns the work. */
     async function call<T>(read: () => Promise<T>): Promise<T> {
@@ -288,6 +283,7 @@ export async function executeBingSync(
         throw err
       })
       requireRunningSync(db, running)
+      answers += 1
       phase = OutcomePhases.persistence
       return result
     }
@@ -301,13 +297,19 @@ export async function executeBingSync(
         return
       }
       let savedRows = 0
+      let read = false
       const callsBefore = calls
+      const answersBefore = answers
+      const saved = (rows: number): void => {
+        savedRows = rows
+        read = answers > answersBefore
+      }
       phase = OutcomePhases.persistence
       try {
-        const rows = await work((rows) => { savedRows = rows })
+        saved(await work(saved))
         const idle = calls === callsBefore
-        results.push({ section: name, ok: true, rows, idle })
-        log.info('section.completed', { runId, projectId, section: name, rows, idle })
+        results.push({ section: name, ok: true, rows: savedRows, read, idle })
+        log.info('section.completed', { runId, projectId, section: name, rows: savedRows, idle })
       } catch (err) {
         if (endsRun(err)) throw err
         const error = describeError(err)
@@ -316,6 +318,7 @@ export async function executeBingSync(
           section: name,
           ok: false,
           rows: savedRows,
+          read,
           error,
           cause: providerFailure ? err.cause : err,
           phase: providerFailure ? OutcomePhases['provider-request'] : phase,
@@ -557,7 +560,6 @@ export async function executeBingSync(
         },
       ]
 
-      let answered = 0
       let failed = 0
       let stored = 0
       let lastError: unknown
@@ -567,7 +569,6 @@ export async function executeBingSync(
         let error: string | null = null
         try {
           payload = await call(read)
-          answered += 1
         } catch (err) {
           if (err instanceof BingSyncThrottled || endsRun(err)) throw err
           const unauthorized = err instanceof BingApiError && err.bingErrorCode === BingErrorCodes.NotAuthorized
@@ -575,9 +576,7 @@ export async function executeBingSync(
           error = unauthorized
             ? `This Bing ${typeof credential === 'string' ? 'key' : 'account'} is not allowed to read this setting (owner-only).`
             : describeError(err)
-          if (unauthorized) {
-            lastError ??= err
-          } else {
+          if (!unauthorized) {
             failed += 1
             lastError = err
           }
@@ -600,9 +599,8 @@ export async function executeBingSync(
         stored += 1
         saved(stored)
       }
-      const unread = unreadSettings(answered, failed, reads.length)
-      if (unread > 0) {
-        throw new BingSectionReadFailure(`${unread} of ${reads.length} Bing site settings could not be read`, lastError)
+      if (failed > 0) {
+        throw new BingSectionReadFailure(`${failed} of ${reads.length} Bing site settings could not be read`, lastError)
       }
       return stored
     })
@@ -678,8 +676,7 @@ export async function executeBingSync(
 
     const failed = results.filter((r) => !r.ok)
     const lastFailure = [...failed].reverse().find((r) => !r.deferred)
-    const idle = results.filter((r) => r.idle).length
-    const status = syncFinalStatus(results.length - idle - failed.length, failed.length)
+    const status = syncFinalStatus(results.filter((r) => r.read).length, failed.length)
     const error = failed.length === 0
       ? null
       : `${throttled ? 'Bing throttled this account; stopped early. ' : ''}${failed.map((r) => `${r.section}: ${r.error}`).join('; ')}`.slice(0, 2000)
@@ -689,6 +686,7 @@ export async function executeBingSync(
 
     const rows = results.reduce((sum, r) => sum + r.rows, 0)
     const deferred = failed.filter((r) => r.deferred).length
+    const idle = results.filter((r) => r.idle).length
     const skipped = deferred + idle
     const counts = { rows, items: results.length, attempts: results.length - skipped, failures: failed.length - deferred, skipped }
     log.info('sync.completed', { runId, projectId, status, rows, attemptedSections: counts.attempts, remainingSections: failed.length, deferredSections: deferred, idleSections: idle, failedSections: failed.filter((r) => !r.deferred).map((r) => r.section) })
