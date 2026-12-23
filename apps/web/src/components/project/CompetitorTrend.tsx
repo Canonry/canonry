@@ -1,6 +1,7 @@
 import {
   formatPercent,
   formatZonedInstant,
+  onePerDay,
   RatioUnits,
   type CompetitorLandscapeResponse,
 } from '@canonry/canonry-contracts'
@@ -28,7 +29,7 @@ import {
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 import { cn } from '../../lib/utils.js'
-import { notCompared, onePerDay } from '../../lib/visibility-checks.js'
+import { notCompared } from '../../lib/visibility-checks.js'
 import { citedRateBase } from '../../lib/visibility-trend-helpers.js'
 
 type History = NonNullable<CompetitorLandscapeResponse['trend']>

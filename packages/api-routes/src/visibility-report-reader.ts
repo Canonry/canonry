@@ -18,6 +18,7 @@ import {
   type VisibilityReportComparison,
   type VisibilityReportComparisonUnavailableReason,
   type VisibilityReportLocationSelection,
+  type VisibilityReportMatchedChange,
   type VisibilityReportCompetitorAvailability,
   type VisibilityReportPopulationClass,
   type VisibilityReportProvenance,
@@ -31,6 +32,7 @@ import {
   type VisibilityReportScopeOption,
   compareText,
   normalizeIdentityText as normalizeText,
+  onePerDay,
   sortedUnique,
 } from '@canonry/canonry-contracts'
 
@@ -79,6 +81,8 @@ export interface VisibilityReportObservationInput {
   answerId: string
   /** Provider-disclosed served model; null is evidence missing, not a default. */
   model: string | null
+  /** The model Canonry asked for. `model` is the one the engine says answered. */
+  requestedModel?: string | null
   answerText: string | null
   /** A persisted legacy mention boolean can be complete even where answer text was not retained. */
   mentionComplete?: boolean
@@ -1111,6 +1115,83 @@ function populationComparison(
   }
 }
 
+/** Which answer this is from check to check. A query that was removed and added again has a new id, so its text counts. */
+function answerKey({ query, provider, location }: VisibilityReportSlotInput): string {
+  return JSON.stringify([normalizeText(query), normalizeText(provider), location === null ? null : normalizeText(location)])
+}
+
+function matchedAnswer(candidate: Candidate, targets: ReadonlyMap<string, VisibilityReportTargetInput>) {
+  const { mention, citation } = targetValues(candidate, targets)
+  return { mention, citation, model: candidate.observation?.requestedModel ?? null }
+}
+
+/**
+ * The checks a Simple project's newest one can be compared with, newest first
+ * and one a day, each with its answers read only when asked for. A query can
+ * have changed class since, so an earlier check's answers are of every class.
+ * `undefined` when the sweep before the report's dates could not be read.
+ */
+function earlierChecks(input: VisibilityReportReaderInput, runs: readonly VisibilityReportRunInput[], selectedRun: VisibilityReportRunInput) {
+  const { previous, selection } = input
+  if (input.mode !== 'simple' || previous === undefined || selectedRun.scoped || (previous !== null && 'unreadable' in previous)) return undefined
+  const inReport = runs.filter(run => !run.scoped)
+  const before = previous !== null && 'run' in previous && !inReport.some(run => run.id === previous.run.id) ? [previous.run] : []
+  const checks = onePerDay([...before, ...inReport]).map(({ last }) => last)
+  return checks.slice(0, checks.indexOf(selectedRun)).reverse().map(run => {
+    let answers: ReturnType<typeof answersByKey> | null = null
+    return { run, answers: () => answers === null ? answers = answersByKey(run, selection) : answers }
+  })
+}
+
+/** Undefined when the check cannot be read. The trend already read the report's own, so only the sweep before them can fail here. */
+function answersByKey(run: VisibilityReportRunInput, selection: VisibilityReportReaderSelection): ReadonlyMap<string, ReturnType<typeof matchedAnswer>> | undefined {
+  try {
+    const targets = targetMap(run.definition)
+    return new Map([...candidatesFor(run, selection, ALL_CLASSES).values()].flat()
+      .filter(answered).map(candidate => [answerKey(candidate.slot), matchedAnswer(candidate, targets)]))
+  } catch {
+    return undefined
+  }
+}
+
+/** This class's change since the newest earlier check that asked any of its answers, on the answers both have. Undefined when that needs a check that cannot be read. */
+function matchedChange(
+  current: readonly Candidate[],
+  definition: VisibilityReportDefinitionInput,
+  earlier: NonNullable<ReturnType<typeof earlierChecks>>,
+): VisibilityReportMatchedChange | undefined {
+  const targets = targetMap(definition)
+  const answers = current.filter(answered)
+  for (const check of earlier) {
+    const earlierAnswers = check.answers()
+    if (!earlierAnswers) return undefined
+    const pairs = answers.flatMap(candidate => {
+      const before = earlierAnswers.get(answerKey(candidate.slot))
+      return before ? [{ before, now: matchedAnswer(candidate, targets) }] : []
+    })
+    if (pairs.length === 0) continue
+    const counts = (signal: 'mention' | 'citation') => {
+      const measured = pairs.filter(({ before, now }) => before[signal] !== null && now[signal] !== null)
+      return measured.length === 0 ? null : {
+        previous: measured.filter(({ before }) => before[signal]).length,
+        current: measured.filter(({ now }) => now[signal]).length,
+        total: measured.length,
+      }
+    }
+    return {
+      state: 'available',
+      previousRun: comparedRun(check.run),
+      sameModels: pairs.every(({ before, now }) => before.model === null || now.model === null || before.model === now.model),
+      mentionCoverage: counts('mention'),
+      citationCoverage: counts('citation'),
+    }
+  }
+  const newest = earlier.at(0)
+  return newest
+    ? { state: 'unavailable', reason: 'no-shared-answers', previousRun: comparedRun(newest.run) }
+    : { state: 'unavailable', reason: 'no-previous-check', previousRun: null }
+}
+
 function inTime(run: VisibilityReportRunInput, selection: VisibilityReportReaderSelection): boolean {
   return (selection.from === undefined || run.createdAt >= selection.from)
     && (selection.to === undefined || run.createdAt <= selection.to)
@@ -1188,6 +1269,7 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
 
   // Every class population gets its own comparison.
   const basis = input.previous === undefined ? undefined : comparisonBasis(selectedRun, input.previous, input.selection, classes)
+  const earlier = selectedRun && earlierChecks(input, runs, selectedRun)
   const populations = classes.map(queryClass => {
     if (!selectedRun) {
       const empty = emptyPopulation(queryClass, definition, input, populationTargetKeys)
@@ -1201,11 +1283,13 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
     const byTarget = candidatesByTarget(selected)
     const evidence = evidenceRows(selected, definition, input.selection)
     const selectedSummary = summary(selected, definition, populationTargetKeys, byTarget)
+    const change = earlier && matchedChange(selected, definition, earlier)
     return {
       queryClass,
       summary: selectedSummary,
       trend,
       ...(basis === undefined ? {} : { comparison: populationComparison(basis, selectedSummary, input.selection, queryClass) }),
+      ...(change === undefined ? {} : { matchedChange: change }),
       queries,
       evidence: page(evidence, row => [row.answerId, row.runId].join('\u0000'), 'evidence', queryClass, input, selectedRun),
       competitorAvailability: definition.competitorAvailability,

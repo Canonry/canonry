@@ -496,6 +496,7 @@ function frozenSimpleRun(
       slotId,
       answerId: snapshot.id,
       model: snapshot.servedModel?.trim() || null,
+      requestedModel: snapshot.model,
       answerText: includeEvidence ? snapshot.answerText : null,
       mentionComplete: snapshot.answerText !== null || snapshot.answerMentioned !== null,
       mentionedTargetKeys: mentioned ? ['project'] : [],
@@ -558,6 +559,7 @@ function legacySimpleRun(
     queryText: querySnapshots.queryText,
     provider: querySnapshots.provider,
     location: querySnapshots.location,
+    model: querySnapshots.model,
     servedModel: querySnapshots.servedModel,
     answerMentioned: querySnapshots.answerMentioned,
     citationState: querySnapshots.citationState,
@@ -605,6 +607,7 @@ function legacySimpleRun(
       slotId: `slot:legacy:${snapshot.id}`,
       answerId: snapshot.id,
       model: snapshot.servedModel?.trim() || null,
+      requestedModel: snapshot.model,
       answerText: snapshot.answerText,
       // A legacy answer body cannot be matched against today's identity. Only
       // the stored boolean is a frozen mention fact; null stays incomplete.

@@ -488,12 +488,49 @@ export const visibilityReportComparisonSchema = z.discriminatedUnion('state', [
 ])
 export type VisibilityReportComparison = z.output<typeof visibilityReportComparisonSchema>
 
+const visibilityReportMatchedCountsSchema = z.object({
+  previous: z.number().int().nonnegative(),
+  current: z.number().int().nonnegative(),
+  total: z.number().int().positive(),
+}).strict()
+
+export const visibilityReportMatchedChangeUnavailableReasonSchema = z.enum(['no-previous-check', 'no-shared-answers'])
+export type VisibilityReportMatchedChangeUnavailableReason = z.output<typeof visibilityReportMatchedChangeUnavailableReasonSchema>
+export const VisibilityReportMatchedChangeUnavailableReasons = visibilityReportMatchedChangeUnavailableReasonSchema.enum
+
+/**
+ * A Simple project's change since its check before, on the answers both checks
+ * have: the same query, engine and place. `comparison` needs an unchanged
+ * setup, so one added query leaves it without a change. Here an answer that
+ * only one of the two checks has is in neither side. Checks of one day count
+ * once, as the dashboard draws them.
+ */
+export const visibilityReportMatchedChangeSchema = z.discriminatedUnion('state', [
+  z.object({
+    state: z.literal('available'),
+    previousRun: visibilityReportComparedRunSchema,
+    /** False when an engine gave some of these answers with another model than before. */
+    sameModels: z.boolean(),
+    /** Null when both checks measured this signal on none of the answers they share. */
+    mentionCoverage: visibilityReportMatchedCountsSchema.nullable(),
+    citationCoverage: visibilityReportMatchedCountsSchema.nullable(),
+  }).strict(),
+  z.object({
+    state: z.literal('unavailable'),
+    reason: visibilityReportMatchedChangeUnavailableReasonSchema,
+    previousRun: visibilityReportComparedRunSchema.nullable(),
+  }).strict(),
+])
+export type VisibilityReportMatchedChange = z.output<typeof visibilityReportMatchedChangeSchema>
+
 export const visibilityReportPopulationSchema = z.object({
   queryClass: visibilityReportPopulationClassSchema,
   summary: visibilityReportSummarySchema,
   trend: z.array(visibilityReportTrendPointSchema),
   /** Optional: report builds and servers that predate the field omit it. */
   comparison: visibilityReportComparisonSchema.optional(),
+  /** Simple projects only. Servers that predate the field omit it. */
+  matchedChange: visibilityReportMatchedChangeSchema.optional(),
   queries: visibilityReportPageSchema(visibilityReportQueryRowSchema),
   evidence: visibilityReportPageSchema(visibilityReportEvidenceRowSchema),
   /** `items: []` alone means no measured competitors only when this is available. */

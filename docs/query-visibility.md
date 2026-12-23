@@ -117,6 +117,12 @@ Otherwise `comparison.reason` names the cause, such as `partial-run` or `model-c
 Each available `delta` is the current rate minus the previous rate. An unavailable change is not a zero change.
 When the previous sweep cannot be read, `comparison` is absent and the rest of the report still loads.
 
+On a Simple project each population also carries `matchedChange`, the change that the dashboard shows.
+It counts only the answers that both checks have: the same query, engine and place.
+An added or removed query is in neither side, so it does not hide the change or move it.
+Checks on one day count as one check, the last.
+`previous`, `current` and `total` are answer counts. When `sameModels` is false, an engine answered with another model.
+
 ## Revision continuity
 
 A label-only publication uses the existing comparable-revision chain.

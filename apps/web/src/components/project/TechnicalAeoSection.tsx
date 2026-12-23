@@ -1,6 +1,7 @@
 import { useId, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
+  onePerDay,
   RunKinds,
   type SiteAuditFactorSummaryDto,
   type SiteAuditScoreDto,
@@ -18,7 +19,6 @@ import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { plainFactorName } from '../../lib/audit-words.js'
 import { formatSweepInstant } from '../../lib/format-helpers.js'
-import { onePerDay } from '../../lib/visibility-checks.js'
 import { Button } from '../ui/button.js'
 import {
   CartesianGrid,

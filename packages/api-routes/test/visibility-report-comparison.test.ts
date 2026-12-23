@@ -251,6 +251,8 @@ interface SimpleAnswer {
   provider: 'openai' | 'gemini'
   answerText: string
   cited: boolean
+  /** Another query than the one every check asks. */
+  query?: string
 }
 
 /** Mentioned 1/2, cited 1/2, the project named 1/1. */
@@ -285,6 +287,8 @@ function seedSimpleRun(input: {
 }): void {
   const openaiModel = input.openaiModel ?? 'simple-pin'
   const requestedModels = { openai: openaiModel, gemini: 'gemini-pin' }
+  const asked = [...new Set(input.answers.map(answer => answer.query ?? 'frozen simple query'))]
+    .map(text => ({ id: text === 'frozen simple query' ? 'simple-query' : `simple-query:${text}`, text }))
   db.insert(runs).values({
     id: input.id,
     projectId,
@@ -296,12 +300,12 @@ function seedSimpleRun(input: {
     createdAt: input.capturedAt,
   }).run()
   if (input.frozen) {
-    db.insert(queries).values({
-      id: 'simple-query',
+    db.insert(queries).values(asked.map(({ id, text }) => ({
+      id,
       projectId,
-      query: 'frozen simple query',
+      query: text,
       createdAt: input.capturedAt,
-    }).onConflictDoNothing().run()
+    }))).onConflictDoNothing().run()
     const definition = buildSimpleMeasurementDefinition({
       capturedAt: input.capturedAt,
       identity: { displayName: 'Frozen Northstar', aliases: ['Northstar'], canonicalDomain: 'northstar.example', ownedDomains: [] },
@@ -311,7 +315,7 @@ function seedSimpleRun(input: {
         { provider: 'gemini', requestedModel: requestedModels.gemini },
       ],
       competitors: [{ domain: 'challenger.example', label: 'Challenger', aliases: ['Challenger'] }],
-      queries: [{ queryId: 'simple-query', queryText: 'frozen simple query', provenance: 'manual' }],
+      queries: asked.map(({ id, text }) => ({ queryId: id, queryText: text, provenance: 'manual' })),
     })
     db.insert(simpleMeasurementDefinitions).values({
       runId: input.id,
@@ -325,8 +329,8 @@ function seedSimpleRun(input: {
     db.insert(querySnapshots).values({
       id: crypto.randomUUID(),
       runId: input.id,
-      queryId: input.frozen ? 'simple-query' : null,
-      queryText: input.frozen ? 'frozen simple query' : 'legacy query',
+      queryId: input.frozen ? asked.find(({ text }) => text === (answer.query ?? 'frozen simple query'))!.id : null,
+      queryText: input.frozen ? answer.query ?? 'frozen simple query' : 'legacy query',
       provider: answer.provider,
       model: input.frozen ? requestedModels[answer.provider] : null,
       servedModel: `${answer.provider}-served`,
@@ -487,6 +491,39 @@ describe('visibility report comparison: Simple', () => {
     })
   })
 
+  it('gives the change on the answers both checks have, whatever was added, asked twice in a day or answered by a new model', async () => {
+    const added: readonly SimpleAnswer[] = [
+      { provider: 'openai', answerText: 'Northstar is recommended.', cited: true, query: 'added query' },
+      { provider: 'gemini', answerText: 'Northstar is recommended.', cited: true, query: 'added query' },
+    ]
+    const EVENING = '2026-09-02T20:00:00.000Z'
+    const changeOf = async (runId?: string) => (await report(`mode=simple&queryClass=non-brand${runId ? `&runId=${runId}` : ''}`)).populations[0]!.matchedChange
+    seedSimpleRun({ id: 'simple-first', capturedAt: FIRST, frozen: true, answers: FIRST_SIMPLE })
+    // Two checks of one day are one, the last: the noon check is not what the evening one is compared with.
+    seedSimpleRun({ id: 'simple-noon', capturedAt: SECOND, frozen: true, answers: FIRST_SIMPLE.map(answer => ({ ...answer, answerText: 'Northstar.', cited: true })) })
+    seedSimpleRun({ id: 'simple-evening', capturedAt: EVENING, frozen: true, answers: [...SECOND_SIMPLE, ...added] })
+
+    const evening = (await report('mode=simple&queryClass=non-brand')).populations[0]!
+    // The added query counts in the figure, and its two sources would have hidden the two that were lost.
+    expect(evening.summary).toMatchObject({ mentionCoverage: { numerator: 4, denominator: 4 }, citationCoverage: { numerator: 2, denominator: 4 } })
+    expect(evening.matchedChange).toEqual({
+      state: 'available',
+      previousRun: { id: 'simple-first', createdAt: FIRST, completedAt: FIRST },
+      sameModels: true,
+      mentionCoverage: { previous: 1, current: 2, total: 2 },
+      citationCoverage: { previous: 1, current: 0, total: 2 },
+    })
+    expect(await changeOf('simple-first')).toEqual({ state: 'unavailable', reason: 'no-previous-check', previousRun: null })
+
+    seedSimpleRun({ id: 'simple-repinned', capturedAt: '2026-09-04T12:00:00.000Z', frozen: true, answers: FIRST_SIMPLE, openaiModel: 'simple-pin-v2' })
+    expect(await changeOf('simple-repinned')).toMatchObject({ previousRun: { id: 'simple-evening' }, sameModels: false, mentionCoverage: { previous: 2, current: 1, total: 2 } })
+    // It shares nothing with the check right before, so the newest one in the report that asked any of its queries counts.
+    seedSimpleRun({ id: 'simple-other', capturedAt: '2026-09-06T12:00:00.000Z', frozen: true, answers: added })
+    expect(await changeOf()).toMatchObject({ previousRun: { id: 'simple-evening' }, sameModels: true, mentionCoverage: { previous: 2, current: 2, total: 2 } })
+    seedSimpleRun({ id: 'simple-unasked', capturedAt: '2026-09-08T12:00:00.000Z', frozen: true, answers: [{ ...added[0]!, query: 'never asked before' }] })
+    expect(await changeOf()).toMatchObject({ state: 'unavailable', reason: 'no-shared-answers', previousRun: { id: 'simple-other' } })
+  })
+
   it('orders sweeps created at the same instant by id when finding the previous sweep', async () => {
     seedSimpleRun({ id: 'simple-a', capturedAt: SECOND, frozen: true, answers: FIRST_SIMPLE })
     seedSimpleRun({ id: 'simple-b', capturedAt: SECOND, frozen: true, answers: SECOND_SIMPLE })
@@ -525,6 +562,7 @@ function withoutComparison(body: VisibilityReportResponse): VisibilityReportResp
     populations: body.populations.map(population => {
       const rest = { ...population }
       delete rest.comparison
+      delete rest.matchedChange
       return rest
     }),
   }

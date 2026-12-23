@@ -14,6 +14,7 @@ import {
   CITATION_NOT_MEASURED_REASON,
   competitorLabelFromDomain,
   formatZonedInstant,
+  onePerDay,
   ownValue,
   ProviderNames,
   QueryClasses,
@@ -40,7 +41,7 @@ import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
-import { notCompared, onePerDay, resultsPerDay } from '../../lib/visibility-checks.js'
+import { notCompared, resultsPerDay } from '../../lib/visibility-checks.js'
 import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
 import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'

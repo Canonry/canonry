@@ -16,18 +16,16 @@ import {
   IntegrationScheduleStates,
   isRealChange,
   isRealDailyChange,
+  onePerDay,
   QueryClasses,
   RatioUnits,
-  VisibilityReportComparisonUnavailableReasons,
   windowCutoff,
   type GaOverviewResponse,
   type IntegrationStatusRow,
   type QueryClass,
-  type VisibilityReportComparison,
   type VisibilityReportPopulation,
   type VisibilityReportPopulationClass,
   type VisibilityReportRate,
-  type VisibilityReportRateChange,
   type VisibilityReportTrendPoint,
 } from '@canonry/canonry-contracts'
 
@@ -358,94 +356,98 @@ function buildRateTitle(rate: ResolvedRate, signal: 'mentioned' | 'cited'): stri
   return parts.join(' · ')
 }
 
+interface MeasuredChange {
+  previous: { numerator: number; denominator: number }
+  current: { numerator: number; denominator: number }
+  delta: number
+  previousAt: string
+  real: boolean
+  /** Only part of the check shown is compared: the answers the check before has too. */
+  partly: boolean
+}
+
+/**
+ * One signal's change since the check before. The server counts a Simple project's on the answers both
+ * checks have, as that project's own page does, so an added query never hides it or moves it. Where it
+ * does not (Advanced projects), the two checks compare as a whole.
+ */
+function measuredChange(pop: VisibilityReportPopulation | undefined, signal: SignalField): MeasuredChange | null {
+  const between = (previous: MeasuredChange['previous'], current: MeasuredChange['current'], previousAt: string): MeasuredChange => ({
+    previous,
+    current,
+    delta: current.numerator / current.denominator - previous.numerator / previous.denominator,
+    previousAt,
+    real: isRealChange(previous, current, true),
+    partly: current.denominator < (pop?.summary[signal].denominator ?? 0),
+  })
+  const matched = pop?.matchedChange
+  if (matched) {
+    const counts = matched.state === 'available' && matched.sameModels ? matched[signal] : null
+    return matched.state === 'available' && counts ? between(
+      { numerator: counts.previous, denominator: counts.total },
+      { numerator: counts.current, denominator: counts.total },
+      matched.previousRun.createdAt,
+    ) : null
+  }
+  const comparison = pop?.comparison
+  const change = comparison?.state === 'available' ? comparison[signal] : undefined
+  if (!pop || comparison?.state !== 'available' || change?.state !== 'available') return null
+  const { numerator, denominator } = pop.summary[signal]
+  const previous = change.previous
+  if (numerator === null || !denominator || previous.numerator === null || !previous.denominator) return null
+  return between(
+    { numerator: previous.numerator, denominator: previous.denominator },
+    { numerator, denominator },
+    comparison.previousRun.createdAt,
+  )
+}
+
+/** Both sides of a change as counts with their days, for its hover text. */
+function changeCounts({ previous, current, previousAt, partly }: MeasuredChange, currentDate: string | null): string {
+  const day = currentDate ? formatSweepDay(currentDate) : 'latest check'
+  return `${previous.numerator} of ${previous.denominator} on ${formatSweepDay(previousAt)}, ${current.numerator} of ${current.denominator} on ${day}`
+    + (partly ? `, on the ${current.denominator} answers both checks have` : '')
+}
+
 function buildComparisonDelta(
-  comparison: VisibilityReportComparison | undefined,
+  pop: VisibilityReportPopulation | undefined,
   whatChanged: PortfolioProjectVm['whatChanged'],
   signal: SignalField,
-  current: ResolvedRate,
   currentDate: string | null,
 ): SignalDelta | null {
-  if (comparison?.state === 'available') {
-    const change: VisibilityReportRateChange = comparison[signal]
-    if (change.state === 'available') {
-      const prev = change.previous
-      const sameModels = true
-      const real = (
-        prev.numerator !== null
-        && prev.denominator !== null
-        && current.numerator !== null
-        && current.denominator !== null
-      ) ? isRealChange(
-        { numerator: prev.numerator, denominator: prev.denominator },
-        { numerator: current.numerator, denominator: current.denominator },
-        sameModels,
-      ) : false
-
-      const { direction } = formatPointDelta(change.delta, RatioUnits.fraction)
-      const prevDay = formatSweepDay(comparison.previousRun.createdAt)
-      const currDay = currentDate ? formatSweepDay(currentDate) : 'latest check'
-      const countsText = (
-        prev.numerator !== null
-        && prev.denominator !== null
-        && current.numerator !== null
-        && current.denominator !== null
-      ) ? `${prev.numerator} of ${prev.denominator} on ${prevDay}, ${current.numerator} of ${current.denominator} on ${currDay}`
-        : `Compared with ${prevDay}`
-      const title = real ? countsText : `Within normal swing: ${countsText}`
-
-      return {
-        direction,
-        deltaFraction: change.delta,
-        real,
-        title,
-        previousDate: prevDay,
-      }
-    }
-    return null
-  }
-
-  const reason = comparison?.state === 'unavailable' ? comparison.reason : undefined
-  const fallbackReason = whatChanged?.comparison.state === 'unavailable' ? whatChanged.comparison.reason : undefined
-
-  if (reason === VisibilityReportComparisonUnavailableReasons['no-previous-run'] || fallbackReason === 'no-previous-check') {
+  const change = measuredChange(pop, signal)
+  if (change) {
+    const counts = changeCounts(change, currentDate)
     return {
-      direction: 'none',
-      deltaFraction: 0,
-      real: false,
-      title: 'Nothing to compare it with yet',
-      unavailableText: 'First check',
-      unavailableTitle: 'Nothing to compare it with yet',
+      direction: formatPointDelta(change.delta, RatioUnits.fraction).direction,
+      deltaFraction: change.delta,
+      real: change.real,
+      title: change.real ? counts : `Within normal swing: ${counts}`,
+      previousDate: formatSweepDay(change.previousAt),
     }
   }
 
-  if (reason === VisibilityReportComparisonUnavailableReasons['definition-changed'] || fallbackReason === 'definition-changed') {
-    const prevDay = comparison?.previousRun ? formatSweepDay(comparison.previousRun.createdAt) : null
-    const currDay = currentDate ? formatSweepDay(currentDate) : null
-    const title = prevDay && currDay
-      ? `Nothing was asked both on ${prevDay} and on ${currDay}`
-      : 'Setup changed since the previous check'
-    return {
-      direction: 'none',
-      deltaFraction: 0,
-      real: false,
-      title,
-      unavailableText: 'New queries',
-      unavailableTitle: title,
-    }
-  }
+  const without = (unavailableText: string, title: string): SignalDelta => ({
+    direction: 'none', deltaFraction: 0, real: false, title, unavailableText, unavailableTitle: title,
+  })
+  const { matchedChange: matched, comparison } = pop ?? {}
+  const reasons: (string | undefined)[] = matched
+    ? [matched.state === 'unavailable' ? matched.reason : matched.sameModels ? undefined : 'model-changed']
+    : [
+        comparison?.state === 'unavailable' ? comparison.reason : undefined,
+        comparison?.state !== 'available' && whatChanged?.comparison.state === 'unavailable' ? whatChanged.comparison.reason : undefined,
+      ]
 
-  if (reason === VisibilityReportComparisonUnavailableReasons['model-changed'] || fallbackReason === 'model-changed') {
-    const title = 'New AI models, so compare with care'
-    return {
-      direction: 'none',
-      deltaFraction: 0,
-      real: false,
-      title,
-      unavailableText: 'New AI models',
-      unavailableTitle: title,
-    }
+  if (reasons.includes('no-previous-run') || reasons.includes('no-previous-check')) {
+    return without('First check', 'Nothing to compare it with yet')
   }
-
+  if (reasons.includes('no-shared-answers') || reasons.includes('definition-changed')) {
+    const previousRun = (matched ?? comparison)?.previousRun
+    return without('New queries', matched && previousRun && currentDate
+      ? `Nothing was asked both on ${formatSweepDay(previousRun.createdAt)} and on ${formatSweepDay(currentDate)}`
+      : 'Setup changed since the previous check')
+  }
+  if (reasons.includes('model-changed')) return without('New AI models', 'New AI models, so compare with care')
   return null
 }
 
@@ -545,9 +547,8 @@ function toResolvedRate(
 }
 
 function buildTrendPoints(trend: readonly VisibilityReportTrendPoint[] | undefined, signal: SignalField): SparkPoint[] {
-  if (!trend || trend.length === 0) return []
   const points: SparkPoint[] = []
-  for (const pt of trend) {
+  for (const { last: pt } of onePerDay(trend ?? [])) {
     const rate = pt[signal].rate
     if (rate === null) continue
     const time = Date.parse(pt.createdAt)
@@ -716,17 +717,15 @@ export function OverviewPage() {
       const selectedCitation = toResolvedRate(selectedPop.reportPop?.summary.citationCoverage, selectedPop.summaryPop?.citationCoverage, selectedPop.queryClass)
 
       const selectedMentionDelta = buildComparisonDelta(
-        selectedPop.reportPop?.comparison,
+        selectedPop.reportPop,
         item.whatChanged,
         'mentionCoverage',
-        selectedMention,
         latestCheckAt,
       )
       const selectedCitationDelta = buildComparisonDelta(
-        selectedPop.reportPop?.comparison,
+        selectedPop.reportPop,
         item.whatChanged,
         'citationCoverage',
-        selectedCitation,
         latestCheckAt,
       )
 
@@ -740,32 +739,16 @@ export function OverviewPage() {
       const candidateClasses: QueryClass[] = hasBrandAlias ? [QueryClasses['non-brand'], QueryClasses.branded] : []
       for (const cls of candidateClasses) {
         const pop = populations?.find(p => p.queryClass === cls)
-        const comparison = pop?.comparison
-        if (comparison?.state !== 'available') continue
         for (const sig of ['mentioned', 'cited'] as const) {
-          const field = signalFieldOf(sig)
-          const change = comparison[field]
-          if (change.state !== 'available') continue
-          const curr = pop!.summary[field]
-          const prev = change.previous
+          const change = measuredChange(pop, signalFieldOf(sig))
+          if (!change) continue
           if (change.delta < 0 && (anyNegativeMove === null || change.delta < anyNegativeMove)) {
             anyNegativeMove = change.delta
           }
           if (change.delta > 0 && (anyPositiveMove === null || change.delta > anyPositiveMove)) {
             anyPositiveMove = change.delta
           }
-          const isReal = (
-            prev.numerator !== null
-            && prev.denominator !== null
-            && curr.numerator !== null
-            && curr.denominator !== null
-          ) ? isRealChange(
-            { numerator: prev.numerator, denominator: prev.denominator },
-            { numerator: curr.numerator, denominator: curr.denominator },
-            true,
-          ) : false
-
-          if (!isReal) continue
+          if (!change.real) continue
           if (change.delta < 0 && (biggestRealDrop === null || change.delta < biggestRealDrop)) {
             biggestRealDrop = change.delta
           }
@@ -773,16 +756,12 @@ export function OverviewPage() {
             biggestRealGain = change.delta
           }
           const isCurrentlyShown = cls === prefs.queryClass && (prefs.view === 'table' || prefs.metric === sig)
-          if (!isCurrentlyShown && change.delta < 0) {
-            if (!otherRealDrop || change.delta < otherRealDrop.deltaFraction) {
-              const prevDay = formatSweepDay(comparison.previousRun.createdAt)
-              const currDay = latestCheckAt ? formatSweepDay(latestCheckAt) : 'latest check'
-              otherRealDrop = {
-                queryClass: cls,
-                signal: sig,
-                deltaFraction: change.delta,
-                title: `${prev.numerator} of ${prev.denominator} on ${prevDay}, ${curr.numerator} of ${curr.denominator} on ${currDay}`,
-              }
+          if (!isCurrentlyShown && change.delta < 0 && (!otherRealDrop || change.delta < otherRealDrop.deltaFraction)) {
+            otherRealDrop = {
+              queryClass: cls,
+              signal: sig,
+              deltaFraction: change.delta,
+              title: changeCounts(change, latestCheckAt),
             }
           }
         }

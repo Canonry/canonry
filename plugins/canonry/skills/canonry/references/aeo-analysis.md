@@ -226,6 +226,7 @@ To answer "did it move since the last sweep?", read `populations[].comparison` f
 - `comparison` is absent when the previous sweep cannot be read. Absent is not zero change: say the change is unavailable.
 - `state: available`: quote each metric's `delta` (current rate minus the previous rate) with both rates' numerators and denominators and the `previousRun` date. The previous sweep can predate the report's date window.
 - `state: unavailable`: report its `reason` (`no-previous-run`, `partial-run`, `scoped-run`, `definition-changed`, `model-changed`, `legacy-unknown`, `no-selected-run`). An unavailable reason is not zero change; never subtract rates by hand to fill it.
+- On a Simple project, read `matchedChange` beside it, the change the dashboard shows. It counts only the answers both checks have (same query, engine and place), so an added query does not hide it. Quote `previous` and `current` of `total` with the `previousRun` date. When `sameModels` is false, an engine answered with another model: say so, and do not call the change a gain or a loss.
 - A metric inside an available comparison can still be unavailable (`current-unavailable`, `previous-unavailable`, `not-applicable`). Treat it the same way.
 
 ## What to Recommend

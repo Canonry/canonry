@@ -2426,6 +2426,33 @@ export type VisibilityReportResponse = {
                 completedAt: string | null;
             } | null;
         };
+        matchedChange?: {
+            state: 'available';
+            previousRun: {
+                id: string;
+                createdAt: string;
+                completedAt: string | null;
+            };
+            sameModels: boolean;
+            mentionCoverage: {
+                previous: number;
+                current: number;
+                total: number;
+            } | null;
+            citationCoverage: {
+                previous: number;
+                current: number;
+                total: number;
+            } | null;
+        } | {
+            state: 'unavailable';
+            reason: 'no-previous-check' | 'no-shared-answers';
+            previousRun: {
+                id: string;
+                createdAt: string;
+                completedAt: string | null;
+            } | null;
+        };
         queries: {
             items: Array<{
                 sourceSnapshotIds: Array<string>;
