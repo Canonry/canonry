@@ -20,8 +20,8 @@ const problems = {
   one_answer: 'the contract allows two different answers for the same input, so it could pass on broken code. Add postconditions until only one outcome fits.',
 }
 
-// A line of the proof text that declares something, and its name.
-const KIND = '(?:datatype|function|lemma|method|predicate|type)'
+// A line of the proof text that declares something, and its name. Attributes such as `{:axiom}` can come first.
+const KIND = '(?:datatype|function|lemma|method|predicate|type)(?: \\{:[^}]*\\})*'
 const DECLARATION = new RegExp(`^(?:(?:ghost|opaque) )*${KIND} (\\w+)`)
 
 // Dafny ends each part of a proof at DEADLINE_MINUTES and then prints a line. If its solver

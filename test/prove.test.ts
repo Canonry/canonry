@@ -70,7 +70,7 @@ it('accepts an exact contract and names each function that is loose, empty or br
     entry('reached(n)', ['outcome === (n >= 30)'], { id: 'moved' }),
   ], { models: async () => `
 lemma Holds(n: int) ensures n < n + 1 {}
-opaque ghost function Population(n: int): nat { n }
+opaque ghost function {:induction false} Population(n: int): nat { n }
 type MetricClass = n: int | n > 9
 ` })
   expect(failures.map(failure => failure.replace(file, '').split(/, so|\. Read/)[0])).toEqual([
