@@ -72,7 +72,7 @@ import type { DoctorContext, ProjectInfo } from './doctor/types.js'
 import { countGbpDailyDays, readGbpDailySpan } from './gbp-daily-metrics.js'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { hasActiveMeasurementPlan } from './run-queue.js'
-import { nextRunFromSchedule } from './schedule-utils.js'
+import { nextRunFromSchedule, schedulerRefusal } from './schedule-utils.js'
 import { projectIntegrationRows, type StatusRoutesOptions } from './status.js'
 
 /**
@@ -213,7 +213,7 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
 export const ANSWERABILITY_ADVANCED_AI_READS: readonly string[] = ['canonry_measurement_portfolio_summary', 'canonry_measurement_data_quality']
 
 const APPROVAL = 'needs approval'
-/** For an enabled cron the scheduler cannot run. The schedule list shows it on, with nothing marked wrong; the doctor grades it. */
+/** For an enabled schedule the scheduler cannot run. The schedule list shows it on, with nothing marked wrong; the doctor grades it. */
 const REPAIR_SCHEDULE = `Repair the schedule: canonry_doctor with check schedules.cron.runnable (${APPROVAL}) gives the cause and the command.`
 
 /** Every next step, by signal and need. Tests check each tool they name against the MCP catalog. */
@@ -371,22 +371,22 @@ function staleByAge(runs: boolean, enabled: boolean, ageDays: number, limitDays:
  * enabled schedule, a check is behind once a scheduled one is a day past due
  * with nothing newer saved. Without one, after `unscheduledStaleDays`, or
  * never when that is null. An enabled schedule the scheduler cannot run (a
- * stored cron it cannot read or no time matches, an unknown zone) has no next
- * run. `brokenCron` marks one the doctor's cron check grades, so repairing it
- * comes first; that check reads no calendar.
+ * stored cron or calendar it cannot read, a cron no time matches, an unknown
+ * zone) has no next run. `broken` marks one: the doctor grades it, and
+ * repairing it comes first.
  */
-function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): { reason: string; brokenCron: boolean } | null {
+function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): { reason: string; broken: boolean } | null {
   const enabled = db.select().from(schedules)
     .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind), eq(schedules.enabled, true)))
     .all()
   let runs = false
   for (const schedule of enabled) {
     const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
-    const due = nextRunFromSchedule(schedule, new Date(since))
+    const due = schedulerRefusal(schedule) ? null : nextRunFromSchedule(schedule, new Date(since))
     if (!due) continue
     runs = true
     if (now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
-      return { reason: `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`, brokenCron: false }
+      return { reason: `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`, broken: false }
     }
   }
   const ageDays = Math.floor((now.getTime() - Date.parse(lastAt)) / DAY_MS)
@@ -394,8 +394,8 @@ function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, la
   if (standing === 'current') return null
   const age = `${plural(ageDays, 'day')} old (${dayOf(lastAt)})`
   return standing === 'cannot-run'
-    ? { reason: `The enabled schedule cannot run, and the latest ${noun} is ${age}.`, brokenCron: enabled.some(schedule => !schedule.recurrence) }
-    : { reason: `No ${noun} is scheduled, and the latest is ${age}.`, brokenCron: false }
+    ? { reason: `The enabled schedule cannot run, and the latest ${noun} is ${age}.`, broken: true }
+    : { reason: `No ${noun} is scheduled, and the latest is ${age}.`, broken: false }
 }
 
 // ---------------------------------------------------------------------------
@@ -551,7 +551,7 @@ function readAiAnswers(ctx: ReadContext): SignalRead {
       : { state: AnswerabilityStates.empty, reason: 'No check has finished yet.', nextStep: steps.refresh(), lastUpdatedAt: null }
   } else {
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['answer-visibility'], lastAt, ctx.now, ANSWERABILITY_UNSCHEDULED_STALE_DAYS)
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.brokenCron ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.broken ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   return {
     ...checksRead(ctx, graded, read, checkTime, scope, all),
@@ -699,7 +699,7 @@ function readAgentReadiness(ctx: ReadContext): SignalRead {
     graded = { state: AnswerabilityStates.empty, reason: 'No scan has finished yet.', nextStep: steps.setUp(), lastUpdatedAt: null }
   } else {
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['site-audit'], lastAt, ctx.now, ANSWERABILITY_UNSCHEDULED_STALE_DAYS, 'scan')
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.brokenCron ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.broken ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   return checksRead(ctx, graded, read, checkTime, null, all)
 }

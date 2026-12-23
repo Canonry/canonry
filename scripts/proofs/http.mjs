@@ -207,14 +207,6 @@ export const httpRules = [
     '(outcome === "disabled") === (stored && syncsThis && !enabled)',
     '(outcome === "invalid") === (stored && syncsThis && enabled && !runs)',
   ]),
-  route('doctor/checks/stored-schedules.ts', 'feedingSchedule(ownStored, ownOn, combinedStored)', [
-    // A job runs on its own schedule only while that is on. Turned off, it goes back to a stored combined refresh.
-    'ownStored && ownOn ? outcome === "own" : true',
-    'combinedStored && !(ownStored && ownOn) ? outcome === "combined" : true',
-    // With none to go back to, its own schedule being off is what turned the job off.
-    'ownStored && !ownOn && !combinedStored ? outcome === "own" : true',
-    '(outcome === "none") === (!ownStored && !combinedStored)',
-  ]),
   route('doctor/checks/stored-schedules.ts', 'pausedFor(enabled, savedFor, source)', [
     'enabled ? !outcome : true',
     // Turned off for another source, then moved here: nobody chose it for this one.
@@ -235,11 +227,35 @@ export const httpRules = [
     '(outcome === "cannot-run") === (!runs && enabled && limitDays !== null && ageDays > limitDays)',
     '(outcome === "unscheduled") === (!runs && !enabled && limitDays !== null && ageDays > limitDays)',
   ]),
-  route('doctor/checks/schedules.ts', 'stopOffer(rows, unknownZones)', [
-    // A row in an unknown timezone cannot be paused, so a pause is offered only while some other row can be.
-    '(outcome === "pause") === (unknownZones === 0)',
-    '(outcome === "remove") === (unknownZones !== 0 && unknownZones === rows)',
-    '(outcome === "either") === (unknownZones !== 0 && unknownZones !== rows)',
+  route('doctor/checks/stored-schedules.ts', 'reliesOnCombinedRefresh(takesBack, ownStored, ownOn)', [
+    // A job with no schedule of its own has nothing else. One somebody turned off counts only while a combined refresh takes it back.
+    '!ownStored ==> outcome',
+    'ownStored && ownOn ==> !outcome',
+    'ownStored && !ownOn ==> outcome === takesBack',
+  ]),
+  route('doctor/checks/stored-schedules.ts', 'refreshFix(anyOff, combinedOn)', [
+    // A combined refresh restarts every job that is off, so it is offered only while none is. A broken one never stays on beside the jobs' own schedules.
+    '(outcome === "combined") === !anyOff',
+    '(outcome === "own-and-remove") === (anyOff && combinedOn)',
+    '(outcome === "own") === (anyOff && !combinedOn)',
+  ]),
+  route('schedule-utils.ts', 'calendarRefusalReason(zoneKnown, readable, hasNextDate)', [
+    // A calendar fires only with all three. An unknown zone is named first, because no other fix helps until it is known.
+    '(outcome === null) === (zoneKnown && readable && hasNextDate)',
+    '(outcome === "timezone-unknown") === !zoneKnown',
+    '(outcome === "calendar-unreadable") === (zoneKnown && !readable)',
+    '(outcome === "calendar-never-runs") === (zoneKnown && readable && !hasNextDate)',
+  ], { output: 'string | null' }),
+  route('doctor/checks/schedules.ts', 'offeredFix(needed, pausable)', [
+    // Only a row `canPause` accepts is offered a pause, and a schedule nothing needs is never set again.
+    '(outcome === "remove") === !needed',
+    '(outcome === "set-or-pause") === (needed && pausable)',
+    '(outcome === "set-or-remove") === (needed && !pausable)',
+  ]),
+  route('doctor/checks/schedules.ts', 'suggestedPreset(kind)', [
+    // A suggested cadence never puts a paid sweep, a site scan or a backlink sync on a daily timer.
+    '(outcome === "weekly") === (kind === "answer-visibility" || kind === "site-audit" || kind === "backlinks-sync")',
+    'outcome === "weekly" || outcome === "daily"',
   ]),
   route('content.ts', 'winnabilityClassRank(winnabilityClass)', [
     'winnabilityClass !== "ownable" ? outcome === 1 : outcome === 0',
