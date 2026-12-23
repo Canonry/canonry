@@ -214,9 +214,9 @@ Z3 runs beside LemmaScript and Dafny on hosts with four or more CPUs; smaller
 hosts run them in sequence. Dafny uses at most two workers. Each Z3 claim has its
 own process, and the processes use a third of the cores.
 
-Each proof has a limit on solver work, not on time. A proof takes the same work
-at any load, so a busy machine makes the proofs slower and does not change the
-result. The 10-minute limit for each proof is only for a solver that hangs.
+Each proof has a limit on solver work, not on time, so a busy machine makes the
+proofs slower and does not change the result. The 10-minute limit for each proof
+is only for a solver that hangs.
 
 `pnpm install` pins LemmaScript 0.6.23, which translates the production code.
 That translation is trusted. The first run downloads Dafny 4.11.0 with its
