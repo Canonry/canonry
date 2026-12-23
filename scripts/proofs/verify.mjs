@@ -20,8 +20,8 @@ const problems = {
   one_answer: 'the contract allows two different answers for the same input, so it could pass on broken code. Add postconditions until only one outcome fits.',
 }
 
-// Dafny ends a proof at DEADLINE_MINUTES by itself. It is silent for longer only when its
-// solver has died, for example without memory, and then it would wait for ever.
+// Dafny ends each part of a proof at DEADLINE_MINUTES and then prints a line. If its solver
+// has died, for example without memory, it can stay silent for ever.
 const SILENCE_MINUTES = DEADLINE_MINUTES + 1
 
 function run(command, args, cwd) {
@@ -29,12 +29,24 @@ function run(command, args, cwd) {
     const child = spawn(command, args, { cwd, env: { ...process.env, LSC_RUN_LOG: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
+    let silent = 0
     let stopped = false
-    const silence = setTimeout(() => { stopped = child.kill('SIGKILL') }, SILENCE_MINUTES * 60_000).unref()
-    child.stdout.on('data', chunk => { stdout += chunk; silence.refresh() })
+    // Counts minutes. One long timer would also end the run after the computer was asleep.
+    const clock = setInterval(() => {
+      if (++silent < SILENCE_MINUTES) return
+      stopped = true
+      child.kill('SIGKILL')
+      // Behind a wrapper script, Dafny itself still holds them open.
+      child.stdout.destroy()
+      child.stderr.destroy()
+    }, 60_000).unref()
+    child.stdout.on('data', chunk => { stdout += chunk; silent = 0 })
     child.stderr.on('data', chunk => { stderr += chunk })
     child.once('error', reject)
-    child.once('close', (status, signal) => resolve({ status: status ?? signal, stdout, stderr, stopped }))
+    child.once('close', (status, signal) => {
+      clearInterval(clock)
+      resolve({ status: status ?? signal, stdout, stderr, stopped })
+    })
   })
 }
 
@@ -93,12 +105,12 @@ export async function verify(rules, { program, models, alongside } = {}) {
     assert.ok(!/\b(?:assume|axiom|requires)\b|:verify\s+false/.test(code), 'The new proof would rest on an assumption. `%` is not supported.')
     const proof = [generated, ...rules.map(rule => oneAnswer(generated, rule))].join('\n')
     writeFileSync(join(cwd, 'rules.dfy'), proof)
-    const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--resource-limit', String(WORK_LIMIT), '--verification-time-limit', String(DEADLINE_MINUTES * 60), '--progress', 'Symbol', 'rules.dfy'], cwd)
+    const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--resource-limit', String(WORK_LIMIT), '--verification-time-limit', String(DEADLINE_MINUTES * 60), '--progress', 'Batch', 'rules.dfy'], cwd)
     const [{ status, stdout, stderr, stopped }, sideFailures = []] = await Promise.all([verification, alongside?.()])
     // The progress lines only show that Dafny is alive.
-    const report = stdout.replace(/^Verified \d+\/\d+ symbols\..*\n/gm, '').trim()
+    const report = stdout.replace(/^Verified \d+\/\d+ [^\n]*\n/gm, '').trim()
     console.log(report)
-    if (status === 0) return sideFailures
+    if (status === 0 && !stopped) return sideFailures
 
     // Point at the production function or the model lemma. The generated file is already gone when an agent reads this.
     const lines = proof.split('\n')
