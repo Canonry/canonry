@@ -19,6 +19,7 @@ import { AlertTriangle, ChevronDown } from 'lucide-react'
 
 import { heyClient, isEmbed, isPublicDemo, saveSchedule } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
+import { useKeepInWindow } from '../../hooks/use-keep-in-window.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { sourceUpdates } from '../../lib/source-updates.js'
 import { addToast } from '../../lib/toast-store.js'
@@ -90,7 +91,9 @@ export function StoppedUpdates({ prefix, project: projectFilter, className }: St
   const popoverId = useId()
   const containerRef = useRef<HTMLSpanElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const popoverRef = useRef<HTMLDivElement | null>(null)
   const [open, setOpen] = useState(false)
+  useKeepInWindow(popoverRef, open)
 
   const statusQuery = useQuery({
     ...getApiV1StatusOptions({ client: heyClient }),
@@ -216,6 +219,7 @@ export function StoppedUpdates({ prefix, project: projectFilter, className }: St
 
         {open && (
           <div
+            ref={popoverRef}
             id={popoverId}
             role="region"
             aria-label="Stopped updates"

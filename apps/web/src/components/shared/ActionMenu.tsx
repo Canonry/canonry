@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Check, ChevronDown } from 'lucide-react'
+import { useKeepInWindow } from '../../hooks/use-keep-in-window.js'
 import { cn } from '../../lib/utils.js'
 
 export interface ActionMenuItem {
@@ -67,6 +68,8 @@ export function ActionMenu({
   const localTrigger = useRef<HTMLButtonElement>(null)
   const trigger = triggerRef ?? localTrigger
   const menuId = useId()
+  const menuRef = useRef<HTMLDivElement>(null)
+  useKeepInWindow(menuRef, open)
 
   const setOpen = (next: boolean | ((current: boolean) => boolean)) => {
     const resolved = typeof next === 'function' ? next(open) : next
@@ -127,6 +130,7 @@ export function ActionMenu({
       </button>
       {open && (
         <div
+          ref={menuRef}
           id={menuId}
           role="menu"
           aria-label={menuLabel}
