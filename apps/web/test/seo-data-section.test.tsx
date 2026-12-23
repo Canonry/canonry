@@ -861,13 +861,13 @@ test('Tracked queries leads with server outcome counts, header caveat, and filte
     ['Lower', '4position 11 and below'],
     ['Not found', '4in the first 50'],
     ['Competitor ahead', '5a tracked one is higher'],
-    ['Not read', '2update stopped early'],
+    ['Not finished', '82 not read at all'],
   ])
   expect(within(outcomes).getByText('of 16 queries')).toBeTruthy()
   expect(within(outcomes).getByText('position 11 and below')).toBeTruthy()
   expect(within(outcomes).getByText('in the first 50')).toBeTruthy()
   expect(within(outcomes).getByText('a tracked one is higher')).toBeTruthy()
-  expect(within(outcomes).getByText('update stopped early')).toBeTruthy()
+  expect(within(outcomes).getByText('2 not read at all')).toBeTruthy()
   // These counts never chart, so no empty chart sits under them.
   expect(within(outcomes).queryByRole('region')).toBeNull()
 

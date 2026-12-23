@@ -2452,11 +2452,13 @@ function TrackedQueriesView({
       detail: 'a tracked one is higher',
       interactive: false,
     },
-    ...(notReadCount > 0 ? [{
+    // With a search read only in part, as the list calls it. Without it the outcomes don't add up to every query.
+    ...(notReadCount + totals.partlyChecked > 0 ? [{
       key: 'notRead',
-      label: 'Not read',
-      value: INTEGER.format(notReadCount),
-      detail: 'update stopped early',
+      label: totals.partlyChecked > 0 ? 'Not finished' : 'Not read',
+      value: INTEGER.format(notReadCount + totals.partlyChecked),
+      detail: totals.partlyChecked === 0 ? 'update stopped early'
+        : notReadCount === 0 ? 'read only in part' : `${INTEGER.format(notReadCount)} not read at all`,
       interactive: false,
     } satisfies TrendCardFigure] : []),
   ]
