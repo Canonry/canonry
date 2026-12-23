@@ -93,13 +93,15 @@ it('takes a claim for proved only when Z3 reads the same text and finds no count
     'a glued operator': ['(* 2 3-1)', '(- 6)'],
     'a letter outside ASCII': ['(str.len "é")', '2'],
     'an escape': ['"\\u{61}"', '"a"'],
+    'an exclamation mark': ['(! flag)', 'flag'],
     'two terms': ['(+ q 1)', 'q q'],
   }
-  const claims = Object.entries({ good: ['(+ q 1)', '(+ 1 q)'], mixed: ['(= flag 1)', 'flag'], wrong: ['q', '(+ q 1)'], ...misread })
-    .map(([name, [actual, expected]]) => ({ name, variables: { q: 'Int', flag: 'Bool' }, actual, expected }))
+  const mixed = { 'a flag as a number': ['(= flag 1)', 'flag'], 'a whole number as a double': ['(fp.lt x q)', 'flag'] }
+  const claims = Object.entries({ good: ['(+ q 1)', '(+ 1 q)'], wrong: ['q', '(+ q 1)'], ...mixed, ...misread })
+    .map(([name, [actual, expected]]) => ({ name, variables: { q: 'Int', flag: 'Bool', x: 'Float64' }, actual, expected }))
   const failures = await proveEquivalences(dafny(), claims, dir)
   expect(failures?.sort()).toEqual([
-    expect.stringMatching(/^Failed to prove mixed, which mixes types: Sort mismatch .* supplied sort is Bool$/),
+    ...Object.keys(mixed).map(name => expect.stringMatching(new RegExp(`^Failed to prove ${name}, which mixes types: .*\\bsorts?\\b`, 'i'))),
     expect.stringMatching(/^Failed to prove wrong: sat .*define-fun q/),
     ...Object.keys(misread).map(name => expect.stringMatching(`^Z3 would misread ${name}\\. `)),
   ])

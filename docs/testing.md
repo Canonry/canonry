@@ -196,7 +196,7 @@ is also clearer production code.
 | `the contract allows two different answers` | Add postconditions. |
 | `could not decide` | The solver gave no clear answer. The reason is in parentheses. This is not a proof, and does not show that the code is wrong. At the resource limit, simplify the claim, or raise `WORK_LIMIT` in [smt.mjs](../scripts/proofs/smt.mjs) and say so in the PR. If a lemma runs out only now and then, its search depends on chance. Spell out its steps, each in its own `assert ... by`, as in `ExactReduction`. |
 | `Z3 would misread` | Z3 reads the claim's text differently from JavaScript, so a false claim could pass. Build that side as one term in printable ASCII, with a space between two values. Write any other character by its code, for example `(str.from_code 183)`. |
-| `mixes types` | The code or the claim treats a value of one type as another, for example `flag === 1` for a boolean. Fix the code. If only the claim is wrong, convert the value there, for example with `to_real`. |
+| `mixes types` | One side is, for example, a boolean and the other a number, as in `flag === 1`. If the production code compares them like that, fix it. If only the claim does, convert the value there: `(ite flag 1 0)` for a boolean, `(to_real n)` for a whole number beside a fraction. |
 | `Dafny stopped at` | Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run `pnpm prove` again. |
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |

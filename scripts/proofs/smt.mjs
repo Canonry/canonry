@@ -26,11 +26,11 @@ function solver(dafny) {
 }
 
 // What Z3 reads as one token, with an apostrophe for each string. It splits `1-2` into `1` and `-2`.
-const TOKEN = /^(?:[()']|-?\d+(?:\.\d+)?|#x[\da-f]+|#b[01]+|(?!-?\d)[\w~!@$%^&*+=<>.?/-]+)$/i
+const TOKEN = /^(?:[()']|-?\d+(?:\.\d+)?|#x[\da-f]+|#b[01]+|(?!-?\d)[\w~@$%^&*+=<>.?/-]+)$/i
 
 /**
  * Whether Z3 reads `side` as one term, character for character. It decodes escapes, stops at a
- * NUL and splits glued text, so without this check a false claim could come out as proved.
+ * NUL, splits glued text and skips a `!`, so without this check a false claim could come out as proved.
  */
 function readsAsWritten(side) {
   if (/\\|[^\n\x20-\x7e]/.test(side)) return false
@@ -88,7 +88,7 @@ export async function proveEquivalences(dafny, claims, cwd) {
   assert.ok(problems.length, 'Missing equivalence checks')
   async function solve({ name, file, sides }) {
     if (!sides.every(readsAsWritten)) {
-      return `Z3 would misread ${name}. Build each side as one term in printable ASCII, with a space between two values and without a backslash, a doubled quote or a comment.`
+      return `Z3 would misread ${name}. Build each side as one term in printable ASCII, with a space between two values and without a backslash, an exclamation mark, a doubled quote or a comment.`
     }
     let output
     try {
@@ -99,7 +99,7 @@ export async function proveEquivalences(dafny, claims, cwd) {
       output = `${stderr} ${stdout} ${killed ? `${DEADLINE_MINUTES}-minute limit reached` : `exit ${signal ?? code}`}`
     }
     output = output.replace(/\s+/g, ' ').trim()
-    const [, types] = /\(error "[^"]*: (Sorts? [^"]*)"\)/.exec(output) ?? []
+    const [, types] = /\(error "[^"]*?: ([^"]*\bsorts?\b[^"]*)"\)/i.exec(output) ?? []
     if (types) return `Failed to prove ${name}, which mixes types: ${types}`
     const [, answer, reason, work] = /^(.*) \(:reason-unknown "(.*)"\) \(:rlimit (\d+)\)$/.exec(output) ?? [undefined, output]
     if (answer === 'unsat' && reason === '') return undefined
