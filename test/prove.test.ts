@@ -71,16 +71,27 @@ it('accepts an exact contract and names each function that is loose, empty or br
   ], { models: async () => `
 lemma Holds(n: int) ensures n < n + 1 {}
 opaque ghost function {:induction false} Population(n: int): nat { n }
+ghost predicate Measured(n: int) { 10 / n > 1 }
 type MetricClass = n: int | n > 9
+datatype HealthRow = HealthRow(n: nat := -1)
+method Generated(n: int) returns (m: nat) { m := n; }
 ` })
   expect(failures.map(failure => failure.replace(file, '').split(/, so|\. Read/)[0])).toEqual([
     '#reached (moved): the code breaks this contract.',
     // Not `Holds`, the lemma above them. Each file is the one that declares this name.
     'the proof model Population in scripts/proofs/health.dfy does not verify',
+    'the proof model Measured in scripts/proofs/aggregation.dfy does not verify',
     'the proof model MetricClass in scripts/proofs/metrics.dfy does not verify',
+    'the proof model HealthRow in scripts/proofs/health.dfy does not verify',
+    'the proof model Generated in scripts/proofs/ does not verify',
     '#tone (loose): the contract allows two different answers for the same input',
     '#tone (empty): the contract allows two different answers for the same input',
   ])
+  // `Open` misses a brace, so Dafny stops at the next declaration.
+  const [open] = await verify([entry('reached(n)', ['outcome === (n >= 50)'])], {
+    models: async () => 'lemma Open(n: int)\n{\n  if n > 0 {\n}\nghost predicate Measured(n: int) { n > 1 }\n',
+  })
+  expect(open).toMatch(/^the proof model Open in scripts\/proofs\/ does not verify\. /)
 }, 180_000)
 
 it('takes a claim for proved only when Z3 reads the same text and finds no counterexample', async () => {

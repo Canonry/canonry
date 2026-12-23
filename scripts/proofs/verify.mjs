@@ -118,8 +118,11 @@ export async function verify(rules, { program, models, alongside } = {}) {
     // Point at the production function or the model lemma. The generated file is already gone when an agent reads this.
     const lines = proof.split('\n')
     const failures = new Map()
-    for (const [, line, error] of report.matchAll(/^rules\.dfy\((\d+),\d+\): Error:? ?(.*)$/gm)) {
-      const owner = lines.slice(0, Number(line)).findLast(text => DECLARATION.test(text)) ?? ''
+    for (const [, line, column, error] of report.matchAll(/^rules\.dfy\((\d+),(\d+)\): Error:? ?(.*)$/gm)) {
+      // Dafny stops before the name of a declaration when the one above it misses a brace.
+      const [start = '', next = ''] = DECLARATION.exec(lines[line - 1]) ?? []
+      const above = Number(column) < start.length - next.length
+      const owner = lines.slice(0, above ? line - 1 : Number(line)).findLast(text => DECLARATION.test(text)) ?? ''
       const [, declared] = DECLARATION.exec(owner) ?? []
       const [, id, kind = 'function'] = /^(\w+?)(?:_(ensures|one_answer))?$/.exec(declared ?? '') ?? []
       const rule = byId.get(id) ?? byId.get(declared)
@@ -129,7 +132,7 @@ export async function verify(rules, { program, models, alongside } = {}) {
         : `the proof model ${declared ? `${declared} in ${modelFile(declared) ?? 'scripts/proofs/'}` : `on generated line ${line}`}`
       const refuted = rule
         ? `${subject}: ${owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
-        : `${subject} does not verify. Read it and the production code that file binds it to.`
+        : `${subject} does not verify. Read it and the production code it is bound to.`
       // A limit, a solver exception or "inconclusive". A solver that died can be an internal error.
       const message = /^(?:Verification|Internal error) /.test(error) ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
       const key = rule ? (rule.id ?? rule.name) : declared ?? line
