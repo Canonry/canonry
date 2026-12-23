@@ -235,9 +235,12 @@ test('/projects/$id/conversions switches to Google Ads, and Back and a new visit
   const report = (name: string) => screen.findByRole('radio', { name })
   expect((await report('Key events')).getAttribute('aria-checked')).toBe('true')
 
+  const pages = router.history.length
   fireEvent.click(await report('Google Ads'))
   await waitFor(async () => expect((await report('Google Ads')).getAttribute('aria-checked')).toBe('true'))
   expect(router.state.location.search.conversionsReport).toBe('ads')
+  // Back leaves the page, it does not undo the choice.
+  expect(router.history.length).toBe(pages)
 
   await act(() => router.navigate({ to: '/runs' }))
   await act(async () => { router.history.back() })
@@ -245,9 +248,19 @@ test('/projects/$id/conversions switches to Google Ads, and Back and a new visit
 
   // The normal choice stays out of the address, and one the page does not offer reads as the normal one.
   fireEvent.click(await report('Key events'))
-  await waitFor(() => expect(router.state.location.search).not.toHaveProperty('conversionsReport', 'ads'))
+  await waitFor(() => expect(router.state.location.search.conversionsReport).toBeUndefined())
   await act(() => router.navigate({ to: '.', search: { conversionsReport: 'nothing-like-it' } }))
   expect((await report('Key events')).getAttribute('aria-checked')).toBe('true')
+})
+
+test('Competitors counts the answers of the engine picked on AI Visibility', async () => {
+  const reads: URL[] = []
+  onTestFinished(mockFetch(url => { reads.push(new URL(url)); return jsonResponse({ error: { message: 'not needed here' } }, 503) }))
+  const { container } = await renderRoute('/projects/project_citypoint?measurementProvider=gemini&measurementModel=gemini-3.8-flash')
+  expect(await screen.findByRole('button', { name: /Gemini, gemini-3\.8-flash/ })).toBeTruthy()
+  fireEvent.click([...container.querySelectorAll<HTMLAnchorElement>('.project-subnav a')].find(link => link.textContent?.trim() === 'Competitors')!)
+  await waitFor(() => expect(reads.some(read => read.pathname.endsWith('/analytics/competitors')
+    && read.searchParams.get('provider') === 'gemini' && read.searchParams.get('model') === 'gemini-3.8-flash')).toBe(true))
 })
 
 test('retired report URLs redirect to AI Visibility without reading the report API', async () => {

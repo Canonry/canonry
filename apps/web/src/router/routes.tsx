@@ -192,7 +192,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     class: typeof search.class === 'string' ? search.class : undefined,
     ...Object.fromEntries([
       'queryWorkspace', 'researchMode', 'trackingQueryId', 'measurementScope', 'measurementScopeKey', 'measurementMarketKey', 'queryClass',
-      'measurementProvider', 'measurementModel', 'measurementLocation', 'measurementFrom', 'measurementTo',
+      'measurementLocation', 'measurementFrom', 'measurementTo',
       'measurementRevision', 'measurementRunId', 'measurementQueryKey', 'measurementAnswer',
       'journeyView', 'journeyDays', 'journeyVisitor', 'journeyEngine', 'journeyReturned', 'journeyOffset', 'agentHours',
       'trafficSource', 'activitySocialSource', 'activityReport', 'activityWindow', 'activitySource', 'activityTargetKey',

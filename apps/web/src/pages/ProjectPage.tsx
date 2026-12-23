@@ -1225,7 +1225,7 @@ function ProjectPageContent({
   const [competitorLandscapeWindow, setCompetitorLandscapeWindow] = useState<CompetitorLandscapeWindow>('30d')
   const [place, setPlace] = usePageChoice<string>('visibilityPlace', '')
   const locationFilter = place || undefined
-  const [evidenceProvider, setEvidenceProvider] = usePageChoice<string>('visibilityEngine', '')
+  const [evidenceProvider, setEvidenceProvider] = usePageChoice<string>('measurementProvider', '')
   // Scope and query class come from the URL so a market is a place you can
   // link, bookmark and reload — at hundreds of markets, re-picking one after
   // every navigation IS the interaction. `search` stays local: it changes on

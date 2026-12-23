@@ -444,7 +444,7 @@ export function CompetitorsPage(props: {
   const embedded = isEmbed()
   const canManage = canWrite && !embedded && !isPublicDemo()
 
-  // The query type, engine and market are the ones AI Visibility writes, so a link between the two pages keeps them.
+  // The query type, engine and group are the ones AI Visibility writes, so a link between the two pages keeps them.
   const inAddress = (name: string): string | null => {
     const value = searchParams[name]
     return typeof value === 'string' && value.trim() ? value.trim() : null

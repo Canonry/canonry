@@ -2055,7 +2055,7 @@ function V8AiVisibilitySection({
   // Controls state (Simple reads/holds local state; Advanced syncs with URL selection when provided)
   const [localClass, setLocalClass] = useState<'non-brand' | 'branded'>('non-brand')
   const [localProvider, setLocalProvider] = useState<string>('')
-  const [localModel, setLocalModel] = usePageChoice<string>('visibilityModel', '')
+  const [localModel, setLocalModel] = usePageChoice<string>('measurementModel', '')
   const [localLocation, setLocalLocation] = useState<string>('')
   const { preset: periodPreset, range: customRange, pick: pickPeriod } = usePagePeriod<V8PeriodPreset>('visibilityPeriod', '90d', ['30d', '90d'])
 

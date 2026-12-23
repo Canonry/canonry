@@ -3,9 +3,13 @@ import { useNavigate, useSearch } from '@tanstack/react-router'
 import { isEmbed } from '../api.js'
 import type { PeriodRange } from '../components/shared/PeriodMenu.js'
 
-/** What someone can pick on a project's pages, by its name in the address. Every page has its own names, because the menu carries them from page to page. */
+/**
+ * What someone can pick on a project's pages, by its name in the address. The menu carries them from
+ * page to page, so every page has its own names, except for the engine: AI Visibility and Competitors share that one.
+ */
 export const PAGE_CHOICES = [
-  'visibilityEngine', 'visibilityModel', 'visibilityPlace', 'visibilityPeriod', 'visibilityShow', 'visibilityList', 'visibilityQueries',
+  'measurementProvider', 'measurementModel',
+  'visibilityPlace', 'visibilityPeriod', 'visibilityShow', 'visibilityList', 'visibilityQueries',
   'competitorsPeriod', 'competitorsShow', 'competitorsList',
   'activityList', 'activityPagesBy', 'activityShow',
   'trafficPeriod', 'trafficShow', 'trafficList',
