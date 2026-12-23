@@ -564,17 +564,18 @@ function hasProjectChecks(item: PortfolioProjectVm): boolean {
   return Boolean((nonBrandPop && (nonBrandPop.mentionCoverage.denominator ?? 0) > 0) || anyPop)
 }
 
-/** Whether no new visits come in for a project, because its updates stopped or someone switched them off. */
+/** Whether a project's visits are not the last 30 days any more. Those of updates switched off today still are. */
 function visitsEnded({ updates }: VisitsVm): boolean {
-  return updates.last !== null && (updates.state === 'paused' || updates.state === 'stopped')
+  return updates.last !== null && (updates.state === 'stopped' || updates.old)
 }
 
-/** The day the visits end at: gray when someone switched the updates off, amber when a person has to look. */
+/** The day the visits end at: amber when a person has to look, gray when there is nothing to fix. */
 function VisitsEnded({ visits: { updates, syncedAt } }: { visits: VisitsVm }) {
   const synced = syncedAt ? `Google Analytics last synced ${formatSweepInstant(syncedAt)}` : undefined
   if (updates.state === 'paused') {
     return <span title={['Updates are switched off', synced].filter(Boolean).join('. ')}>Paused since {updates.last}</span>
   }
+  if (updates.state !== 'stopped') return <span title={synced}>Updated {updates.last}</span>
   return (
     <span className="inline-flex items-center gap-1.5 text-caution" title={synced}>
       <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
@@ -794,10 +795,10 @@ export function OverviewPage() {
         && gaRead.isError
         && !(statusLoaded && !gaRow)
         && apiErrorDetails(gaRead.error)?.reason !== 'integration-not-connected'
-      // An embed cannot read the sources' status, so there the report's own sync time says whether they stopped.
-      const updates: SourceUpdates = statusReading ? { state: 'working', last: null } : sourceUpdates(gaRow ?? {
+      // An embed cannot read the sources' status, and nobody there can fix one, so it only says how old the visits are.
+      const updates: SourceUpdates = statusReading ? { state: 'working', last: null, old: false } : sourceUpdates(gaRow ?? {
         integration: StatusIntegrations.ga,
-        state: IntegrationStates.stale,
+        state: IntegrationStates.ok,
         lastSuccessAt: gaData?.syncedAt ?? null,
         dataThrough: null,
       })

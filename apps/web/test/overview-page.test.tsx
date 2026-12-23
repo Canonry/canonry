@@ -305,7 +305,7 @@ test('Overview Charts and Table views switch signals and query classes independe
 
 test('Overview header StoppedUpdates warning line lists stopped projects and enables daily updates for writers while gating viewers and embeds', async () => {
   pinClockIn2026()
-  const statusWith = (schedule: IntegrationScheduleState) => ({
+  const statusWith = (schedule: IntegrationScheduleState, row: object = {}) => ({
     projects: [
       {
         project: ACME.name,
@@ -323,23 +323,33 @@ test('Overview header StoppedUpdates warning line lists stopped projects and ena
             dataAgeDays: 19,
             consecutiveFailures: 0,
             latestError: null,
+            ...row,
           },
         ],
       },
     ],
   })
   const stoppedStatus = statusWith(IntegrationScheduleStates.none)
+  const visits = (syncedAt: string) => () => jsonResponse({
+    totals: { sessions: 274 }, previousTotals: { sessions: 200 }, changePct: { sessions: 37 }, days: [], syncedAt,
+  })
 
+  let turnedOn = false
   const { scheduleWrites } = await renderOverviewOf({
     projects: [ACME],
     runs: () => [],
-    statusResponse: () => stoppedStatus,
+    // The first daily update is still to come, so nothing is late and the last one is as old as before.
+    statusResponse: () => turnedOn ? statusWith(IntegrationScheduleStates.on, { overdueSince: null }) : stoppedStatus,
+    visits: visits('2026-08-20T12:00:00.000Z'),
     whatChanged: project => whatChanged(project),
   })
 
   const warningTrigger = await screen.findByRole('button', { name: /Acme Coatings stopped updating/ })
   fireEvent.click(warningTrigger)
   expect(screen.getByText(/Google Analytics, last updated Aug 20/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
+  expect(await screen.findByText('Stopped Aug 20')).toBeTruthy()
+  turnedOn = true
   fireEvent.click(screen.getByRole('button', { name: 'Turn on daily updates' }))
 
   await waitFor(() => expect(scheduleWrites).toEqual([
@@ -353,6 +363,20 @@ test('Overview header StoppedUpdates warning line lists stopped projects and ena
       },
     },
   ]))
+  expect(await screen.findByText('Updated Aug 20')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /stopped updating/ })).toBeNull()
+
+  // A schedule cannot mend a source that keeps failing.
+  cleanup()
+  await renderOverviewOf({
+    projects: [ACME],
+    runs: () => [],
+    statusResponse: () => statusWith(IntegrationScheduleStates.none, { state: IntegrationStates.failing }),
+    whatChanged: project => whatChanged(project),
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Acme Coatings stopped updating/ }))
+  expect(screen.getByRole('link', { name: 'Open connections' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Turn on daily updates' })).toBeNull()
 
   // Viewer sees the warning and link to Activity, but no Turn on daily updates button.
   cleanup()
@@ -367,17 +391,20 @@ test('Overview header StoppedUpdates warning line lists stopped projects and ena
   expect(screen.getByText(/Google Analytics, last updated Aug 20/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Turn on daily updates' })).toBeNull()
 
-  // Someone switched these updates off, so there is nothing to fix and no line.
-  cleanup()
-  await renderOverviewOf({
-    projects: [ACME],
-    runs: () => [],
-    statusResponse: () => statusWith(IntegrationScheduleStates.off),
-    whatChanged: project => whatChanged(project),
-  })
-  await screen.findByRole('heading', { level: 1, name: 'Overview' })
-  await waitFor(() => expect(screen.getAllByText('Acme Coatings').length).toBeGreaterThan(0))
-  expect(screen.queryByRole('button', { name: /stopped updating/ })).toBeNull()
+  // Someone switched these updates off, so there is nothing to fix and no line. The visits keep their change until they are old.
+  for (const [lastSuccessAt, says] of [['2026-08-20T12:00:00.000Z', 'Paused since Aug 20'], [new Date(Date.now() - 3_600_000).toISOString(), '37.0%']] as const) {
+    cleanup()
+    await renderOverviewOf({
+      projects: [ACME],
+      runs: () => [],
+      statusResponse: () => statusWith(IntegrationScheduleStates.off, { lastSuccessAt }),
+      visits: visits(lastSuccessAt),
+      whatChanged: project => whatChanged(project),
+    })
+    const row = (await screen.findByRole('link', { name: /Acme Coatings/ })).closest('tr')!
+    expect(await within(row).findByText(says)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /stopped updating/ })).toBeNull()
+  }
 
   // Embed suppresses StoppedUpdates altogether.
   cleanup()

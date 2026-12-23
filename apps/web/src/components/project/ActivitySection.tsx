@@ -595,7 +595,6 @@ export function ClickThroughActivity({
   }, [statusQuery.data, projectName])
 
   const updates = gaIntegration ? sourceUpdates(gaIntegration) : null
-  const isGaStale = updates?.state === 'stopped' || updates?.state === 'paused'
 
   const domain = projectDomain ?? resolveCachedProjectDomain(queryClient, projectName)
 
@@ -686,13 +685,17 @@ export function ClickThroughActivity({
           <InfoTooltip trigger="word" text={`Updates are switched off and Google Analytics last synced ${stoppedDate}, so ${stoppedDays}`}>
             Paused since {stoppedDate}
           </InfoTooltip>
-        ) : isGaStale ? (
+        ) : updates?.state === 'stopped' ? (
           <InfoTooltip
             className="-ml-1"
             tone="caution"
             label={stoppedDate ? `Stopped ${stoppedDate}` : 'Stopped updating'}
             text={stoppedDate ? `Google Analytics last synced ${stoppedDate}, so ${stoppedDays}` : 'Google Analytics stopped updating'}
           />
+        ) : updates?.old && stoppedDate ? (
+          <InfoTooltip trigger="word" text={`Google Analytics last synced ${stoppedDate}, so ${stoppedDays}`}>
+            Updated {stoppedDate}
+          </InfoTooltip>
         ) : null,
       ]}
     />
@@ -837,7 +840,6 @@ export function ClickThroughActivity({
         onRetryDaily={ga.reloadReports}
         aiStart={aiStart}
         unread={unread}
-        isGaStale={isGaStale}
         refreshing={ga.loading && Boolean(ga.traffic || ga.overview)}
         onOpenList={setList}
         syncPrompt={canManage && ga.overview?.syncedAt === null ? (
@@ -927,7 +929,6 @@ function ActivityVisitorsReport({
   onRetryDaily,
   aiStart,
   unread,
-  isGaStale,
   refreshing,
   onOpenList,
   syncPrompt,
@@ -940,15 +941,11 @@ function ActivityVisitorsReport({
   onRetryDaily: () => void
   aiStart: string | null
   unread: boolean
-  isGaStale: boolean
   refreshing: boolean
   onOpenList: (list: ActivityFullList) => void
   syncPrompt?: ReactNode
 }) {
   const [selectedMetric, setSelectedMetric] = usePageChoice<VisitorMetricKey>('activityShow', 'sessions', ['sessions', 'organicSessions', 'ai', 'engagementRate', 'keyEvents'])
-  const effectiveMetric: VisitorMetricKey = isGaStale && (selectedMetric === 'engagementRate' || selectedMetric === 'keyEvents')
-    ? 'sessions'
-    : selectedMetric
 
   const windowDays = GA_OVERVIEW_WINDOW_DAYS[window]
   const totals = overview?.totals
@@ -1053,53 +1050,51 @@ function ActivityVisitorsReport({
       formatExact: value => Math.round(value).toLocaleString('en-US'),
       allowDecimals: false,
     },
-    ...(!isGaStale ? [
-      {
-        key: 'engagementRate',
-        label: 'Engaged visits',
-        value: currentEngagement === null ? missingText : formatPercent(currentEngagement, RatioUnits.fraction),
-        soft: currentEngagement === null,
-        interactive: true,
-        change: activityPointDeltaChange(
-          currentEngagement,
-          previousTotals?.engagementRate ?? null,
-          previousTotals?.sessions ?? null,
-          changeBasis,
-        ),
-        series: days.map(day => ({
-          date: day.date,
-          previousDate: day.previousDate,
-          current: day.values.sessions === 0 ? 0 : day.values.engagementRate,
-          previous: day.previousValues.sessions === 0 ? 0 : day.previousValues.engagementRate,
-        })),
-        formatValue: (value: number) => formatPercent(value, RatioUnits.fraction).replace(/\.0%$/, '%'),
-        formatExact: (value: number) => formatPercent(value, RatioUnits.fraction),
-        allowDecimals: true,
-      } satisfies TrendCardFigure,
-      {
-        key: 'keyEvents',
-        label: 'Key events',
-        value: currentKeyEvents === null ? missingText : formatGaOverviewValue('keyEvents', currentKeyEvents, { compact: true }),
-        exactValue: currentKeyEvents === null ? undefined : formatGaOverviewValue('keyEvents', currentKeyEvents),
-        soft: currentKeyEvents === null,
-        interactive: true,
-        change: activityDailyCountChange(
-          currentKeyEvents,
-          previousTotals?.keyEvents ?? null,
-          changeBasis,
-          { emptyWhenZero: 'None recorded' },
-        ),
-        series: days.map(day => ({
-          date: day.date,
-          previousDate: day.previousDate,
-          current: day.values.keyEvents,
-          previous: day.previousValues.keyEvents,
-        })),
-        formatValue: (value: number) => formatNumber(value),
-        formatExact: (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 1 }),
-        allowDecimals: false,
-      } satisfies TrendCardFigure,
-    ] : []),
+    {
+      key: 'engagementRate',
+      label: 'Engaged visits',
+      value: currentEngagement === null ? missingText : formatPercent(currentEngagement, RatioUnits.fraction),
+      soft: currentEngagement === null,
+      interactive: true,
+      change: activityPointDeltaChange(
+        currentEngagement,
+        previousTotals?.engagementRate ?? null,
+        previousTotals?.sessions ?? null,
+        changeBasis,
+      ),
+      series: days.map(day => ({
+        date: day.date,
+        previousDate: day.previousDate,
+        current: day.values.sessions === 0 ? 0 : day.values.engagementRate,
+        previous: day.previousValues.sessions === 0 ? 0 : day.previousValues.engagementRate,
+      })),
+      formatValue: (value: number) => formatPercent(value, RatioUnits.fraction).replace(/\.0%$/, '%'),
+      formatExact: (value: number) => formatPercent(value, RatioUnits.fraction),
+      allowDecimals: true,
+    },
+    {
+      key: 'keyEvents',
+      label: 'Key events',
+      value: currentKeyEvents === null ? missingText : formatGaOverviewValue('keyEvents', currentKeyEvents, { compact: true }),
+      exactValue: currentKeyEvents === null ? undefined : formatGaOverviewValue('keyEvents', currentKeyEvents),
+      soft: currentKeyEvents === null,
+      interactive: true,
+      change: activityDailyCountChange(
+        currentKeyEvents,
+        previousTotals?.keyEvents ?? null,
+        changeBasis,
+        { emptyWhenZero: 'None recorded' },
+      ),
+      series: days.map(day => ({
+        date: day.date,
+        previousDate: day.previousDate,
+        current: day.values.keyEvents,
+        previous: day.previousValues.keyEvents,
+      })),
+      formatValue: (value: number) => formatNumber(value),
+      formatExact: (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 1 }),
+      allowDecimals: false,
+    },
   ]
 
   const coverage = traffic?.listCoverage
@@ -1192,7 +1187,7 @@ function ActivityVisitorsReport({
         {syncPrompt}
       </span>
     )
-    : effectiveMetric === 'ai' && aiListsClipped && aiStart
+    : selectedMetric === 'ai' && aiListsClipped && aiStart
       ? `Saved from ${formatCalendarDay(aiStart)}`
       : undefined
 
@@ -1205,20 +1200,20 @@ function ActivityVisitorsReport({
         mode="single"
         showChartData={false}
         groups={[{ key: 'visitors', figures }]}
-        selected={[effectiveMetric]}
+        selected={[selectedMetric]}
         onSelect={key => {
           if (key === 'sessions' || key === 'organicSessions' || key === 'ai' || key === 'engagementRate' || key === 'keyEvents') {
             setSelectedMetric(key)
           }
         }}
-        aside={effectiveMetric !== 'ai' && hasPreviousData ? `Compared with the ${windowDays} days before` : undefined}
+        aside={selectedMetric !== 'ai' && hasPreviousData ? `Compared with the ${windowDays} days before` : undefined}
         currentLabel="This period"
-        previous={effectiveMetric === 'ai' ? undefined : { label: `${windowDays} days before`, available: true }}
+        previous={selectedMetric === 'ai' ? undefined : { label: `${windowDays} days before`, available: true }}
         notice={chartNotice}
         emptyChartMessage={
           dailyError
             ? 'The daily readings did not load.'
-            : effectiveMetric === 'ai' && !unread
+            : selectedMetric === 'ai' && !unread
               ? 'No daily AI assistant visits in these days.'
               : 'No daily readings in these days.'
         }

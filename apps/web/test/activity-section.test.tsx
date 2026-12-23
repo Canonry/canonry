@@ -2073,6 +2073,7 @@ test('a project synced before the overview existed is told the figures come with
     syncedAt = readAt
     renderActivitySection()
     expect(await screen.findByRole('button', { name: `Google Analytics last synced Jan 14, so ${days}` })).toBeTruthy()
+    expect(screen.getAllByRole('tab', { name: /^(Visits|From search|From AI assistants|Engaged visits|Key events) / })).toHaveLength(5)
   }
 })
 

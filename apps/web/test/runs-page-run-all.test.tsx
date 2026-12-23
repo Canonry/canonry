@@ -68,6 +68,7 @@ async function renderRuns({
   previews = {},
   failing = () => false,
   held = () => null,
+  sources = {},
   view = 'checks',
 }: {
   projectCount?: number
@@ -79,6 +80,8 @@ async function renderRuns({
   failing?: (path: string) => boolean
   /** A read that answers only once this promise settles. */
   held?: (path: string) => Promise<unknown> | null
+  /** What each project's connected sources last did. */
+  sources?: Record<string, object[]>
   view?: 'checks' | 'scans' | 'updates'
 } = {}) {
   const fixture = createDashboardFixture({})
@@ -93,7 +96,7 @@ async function renderRuns({
     await held(decodeURIComponent(path))
     if (method === 'GET' && failing(decodeURIComponent(path))) return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
     if (path === '/api/v1/projects' && method === 'GET') return jsonResponse(projects)
-    if (path === '/api/v1/status' && method === 'GET') return jsonResponse({ projects: [] })
+    if (path === '/api/v1/status' && method === 'GET') return jsonResponse({ projects: Object.entries(sources).map(([project, integrations]) => ({ project, integrations })) })
     if (path.endsWith('/schedules') && method === 'GET') return jsonResponse([])
     if (path === '/api/v1/runs' && method === 'POST') {
       runAllBodies.push(JSON.parse(String(init?.body ?? '{}')))
@@ -284,6 +287,26 @@ test('RunsPage orders failed projects first across projects, expands history lin
   await waitFor(() => expect(singleRunPosts).toEqual([
     { projectName: projects[1]!.name, body: { previewToken: `tok-${projects[1]!.name}`.padEnd(64, 'a') } },
   ]))
+})
+
+test('a failed update is tried again only where one is scheduled, and one that was switched off needs nobody', async () => {
+  const [off, manual, daily] = createDashboardFixture().dashboard.projects.map(entry => entry.project.name)
+  const source = (schedule: string) => [{
+    integration: 'ga', label: 'Google Analytics', runKind: 'ga-sync', sourceId: null, state: 'ok', schedule, overdueSince: null,
+    lastSuccessAt: '2026-12-03T14:00:00.000Z', latestRunAt: '2026-12-04T14:00:00.000Z', latestRunId: 'run_ga', latestStatus: 'failed', latestError: 'DNS blocked', consecutiveFailures: 1,
+  }]
+  const { projects } = await renderRuns({
+    view: 'updates',
+    sources: { [off!]: source('off'), [manual!]: source('none'), [daily!]: source('on') },
+    runsByProject: { [off!]: [makeCheckRun('project_citypoint', { id: 'run_ga', kind: RunKinds['ga-sync'], status: RunStatuses.failed })] },
+  })
+  const rows = () => [...document.querySelectorAll('tbody tr')].map(row => row.textContent ?? '')
+  const nameOf = (index: number) => projects[index]!.displayName || projects[index]!.name
+  await waitFor(() => expect(rows().find(row => row.includes(nameOf(0)))).toContain('Paused since Dec 3'))
+  expect(rows().find(row => row.includes(nameOf(1)))).toContain('Google Analytics did not update')
+  expect(rows().find(row => row.includes(nameOf(2)))).toContain('Google Analytics will try again')
+  // Failed ones come first, so the paused one is last.
+  expect(rows().at(-1)).toContain(nameOf(0))
 })
 
 // The second project's reads succeed and are empty, so its own row still says Never and Not scheduled.

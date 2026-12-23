@@ -34,6 +34,11 @@ export const integrationStatusRowSchema = z.object({
   dataAgeDays: z.number().int().nonnegative().nullable(),
   /** Effective schedule state for this source: enabled, paused/disabled, or unscheduled. */
   schedule: integrationScheduleStateSchema.optional(),
+  /**
+   * When the update that has not come was due: the first one planned since the last that worked, or since
+   * the schedule was switched on. Null while nothing is late, and without a schedule that is on.
+   */
+  overdueSince: dateTimeSchema.nullable().optional(),
   doctorChecks: z.array(z.string()),
 })
 export type IntegrationStatusRow = z.infer<typeof integrationStatusRowSchema>

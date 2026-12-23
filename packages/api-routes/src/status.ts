@@ -34,6 +34,7 @@ import type { GoogleConnectionStore } from './google.js'
 import type { BingConnectionStore } from './bing.js'
 import type { Ga4CredentialStore } from './ga.js'
 import { resolveProject } from './helpers.js'
+import { firstDueSince } from './schedule-utils.js'
 import {
   gaConnection,
   gbpConnection,
@@ -95,20 +96,20 @@ function rowState(
   return 'ok'
 }
 
-interface ProjectScheduleRow {
-  kind: string
-  enabled: boolean
-  integrationEnabled: boolean | null
-  sourceId: string | null
-}
+type ProjectScheduleRow = ReturnType<typeof loadProjectSchedules>[number]
 
-function loadProjectSchedules(db: DatabaseClient, projectId: string): ProjectScheduleRow[] {
+function loadProjectSchedules(db: DatabaseClient, projectId: string) {
   return db
     .select({
       kind: allSchedules.kind,
       enabled: allSchedules.enabled,
       integrationEnabled: allSchedules.integrationEnabled,
       sourceId: allSchedules.sourceId,
+      cronExpr: allSchedules.cronExpr,
+      timezone: allSchedules.timezone,
+      recurrence: allSchedules.recurrence,
+      enabledAt: allSchedules.enabledAt,
+      createdAt: allSchedules.createdAt,
     })
     .from(allSchedules)
     .where(and(
@@ -118,24 +119,29 @@ function loadProjectSchedules(db: DatabaseClient, projectId: string): ProjectSch
     .all()
 }
 
-function scheduleStateForRow(
+interface RowSchedule {
+  state: IntegrationScheduleState
+  /** The schedule that updates the source; null while none is on. */
+  active: ProjectScheduleRow | null
+}
+
+function scheduleForRow(
   projectSchedules: readonly ProjectScheduleRow[],
   runKind: RunKind,
   sourceId: string | null = null,
-): IntegrationScheduleState {
-  if (runKind === RunKinds['traffic-sync']) {
-    if (!sourceId) return IntegrationScheduleStates.none
-    const match = projectSchedules.find(row => row.kind === SchedulableRunKinds['traffic-sync'] && row.sourceId === sourceId)
-    if (!match) return IntegrationScheduleStates.none
-    return isScheduleEnabled(match) ? IntegrationScheduleStates.on : IntegrationScheduleStates.off
-  }
-  if (!isRefreshKind(runKind)) return IntegrationScheduleStates.none
-  const own = projectSchedules.find(row => row.kind === runKind)
-  const bundle = projectSchedules.find(row => row.kind === SchedulableRunKinds['data-refresh'])
+): RowSchedule {
+  const own = runKind === RunKinds['traffic-sync']
+    ? projectSchedules.find(row => sourceId !== null && row.kind === SchedulableRunKinds['traffic-sync'] && row.sourceId === sourceId)
+    : isRefreshKind(runKind) ? projectSchedules.find(row => row.kind === runKind) : undefined
   // A disabled individual schedule hands the job back to `data-refresh` while active.
-  if ((own && isScheduleEnabled(own)) || (bundle && isScheduleEnabled(bundle))) return IntegrationScheduleStates.on
-  if (own || bundle) return IntegrationScheduleStates.off
-  return IntegrationScheduleStates.none
+  const bundle = isRefreshKind(runKind) ? projectSchedules.find(row => row.kind === SchedulableRunKinds['data-refresh']) : undefined
+  const active = [own, bundle].find(row => row && isScheduleEnabled(row)) ?? null
+  return { state: active ? IntegrationScheduleStates.on : own || bundle ? IntegrationScheduleStates.off : IntegrationScheduleStates.none, active }
+}
+
+function overdueSince({ active }: RowSchedule, lastSuccessAt: string | null): string | null {
+  const due = active && firstDueSince(active, lastSuccessAt)
+  return due && Date.parse(due) <= Date.now() ? due : null
 }
 
 function makeRow(
@@ -144,7 +150,7 @@ function makeRow(
   runKind: RunKind,
   state: ReturnType<typeof readSyncRunState>,
   staleAfterDays: number | null,
-  schedule: IntegrationScheduleState,
+  schedule: RowSchedule,
   dataThrough: string | null = null,
   sourceId: string | null = null,
   doctorChecks: string[] = [],
@@ -169,7 +175,8 @@ function makeRow(
     latestError: state.latestError ? truncateUtf16(state.latestError, 300) : null,
     dataThrough,
     dataAgeDays: throughAge ?? freshnessAge,
-    schedule,
+    schedule: schedule.state,
+    overdueSince: overdueSince(schedule, state.lastSuccessAt),
     doctorChecks,
   }
 }
@@ -202,6 +209,7 @@ function logImportRow(source: typeof trafficSources.$inferSelect): IntegrationSt
     dataThrough: source.lastSyncedAt?.slice(0, 10) ?? null,
     dataAgeDays: age,
     schedule: IntegrationScheduleStates.none,
+    overdueSince: null,
     doctorChecks: ['traffic.source.recent-data'],
   }
 }
@@ -223,33 +231,33 @@ export function projectIntegrationRows(opts: StatusRoutesOptions, project: typeo
     const watermarkRow = opts.db.select({ dataThroughDate: gscDataWatermarks.dataThroughDate }).from(gscDataWatermarks).where(eq(gscDataWatermarks.projectId, project.id)).limit(1).get()
     const state = readSyncRunState(opts.db, project.id, RunKinds['gsc-sync'], { since: gsc.since })
     const dataThrough = watermarkRow?.dataThroughDate ?? latestDate(opts.db, gscDailyTotals, project.id)
-    rows.push(makeRow('gsc', 'Search Console', RunKinds['gsc-sync'], state, SYNC_IDLE_DAYS, scheduleStateForRow(projectSchedules, RunKinds['gsc-sync']), dataThrough, null, ['gsc.sync.recent-failures', 'data-refresh.schedule'], GSC_DATA_AGING_DAYS))
+    rows.push(makeRow('gsc', 'Search Console', RunKinds['gsc-sync'], state, SYNC_IDLE_DAYS, scheduleForRow(projectSchedules, RunKinds['gsc-sync']), dataThrough, null, ['gsc.sync.recent-failures', 'data-refresh.schedule'], GSC_DATA_AGING_DAYS))
   }
   const ga = gaConnection(ctx, info)
   if (connected(ga)) {
     const state = readSyncRunState(opts.db, project.id, RunKinds['ga-sync'], { since: ga.since })
-    rows.push(makeRow('ga', 'GA4', RunKinds['ga-sync'], state, SYNC_IDLE_DAYS, scheduleStateForRow(projectSchedules, RunKinds['ga-sync']), latestDate(opts.db, gaDailyTotals, project.id), null, ['ga.sync.recent-failures', 'data-refresh.schedule'], GA_DATA_AGING_DAYS))
+    rows.push(makeRow('ga', 'GA4', RunKinds['ga-sync'], state, SYNC_IDLE_DAYS, scheduleForRow(projectSchedules, RunKinds['ga-sync']), latestDate(opts.db, gaDailyTotals, project.id), null, ['ga.sync.recent-failures', 'data-refresh.schedule'], GA_DATA_AGING_DAYS))
   }
   const gbp = gbpConnection(ctx, info)
-  if (connected(gbp)) rows.push(makeRow('gbp', 'Google Business Profile', RunKinds['gbp-sync'], readSyncRunState(opts.db, project.id, RunKinds['gbp-sync'], { nothingToSyncErrors: GBP_NOTHING_TO_SYNC_ERRORS }), GBP_SYNC_STALE_DAYS, scheduleStateForRow(projectSchedules, RunKinds['gbp-sync']), null, null, ['gbp.sync.recent-failures', 'data-refresh.schedule']))
+  if (connected(gbp)) rows.push(makeRow('gbp', 'Google Business Profile', RunKinds['gbp-sync'], readSyncRunState(opts.db, project.id, RunKinds['gbp-sync'], { nothingToSyncErrors: GBP_NOTHING_TO_SYNC_ERRORS }), GBP_SYNC_STALE_DAYS, scheduleForRow(projectSchedules, RunKinds['gbp-sync']), null, null, ['gbp.sync.recent-failures', 'data-refresh.schedule']))
   if (opts.bingConnectionStore?.getConnection(project.canonicalDomain)) {
-    rows.push(makeRow('bing', 'Bing Webmaster Tools', RunKinds['bing-inspect-sitemap'], readSyncRunState(opts.db, project.id, RunKinds['bing-inspect-sitemap']), null, scheduleStateForRow(projectSchedules, RunKinds['bing-inspect-sitemap']), null, null, ['data-refresh.schedule']))
+    rows.push(makeRow('bing', 'Bing Webmaster Tools', RunKinds['bing-inspect-sitemap'], readSyncRunState(opts.db, project.id, RunKinds['bing-inspect-sitemap']), null, scheduleForRow(projectSchedules, RunKinds['bing-inspect-sitemap']), null, null, ['data-refresh.schedule']))
     // Search performance, crawl stats, sitemaps and site settings come from a
     // separate `bing-sync` run, so they get their own freshness row.
-    rows.push(makeRow('bing-search', 'Bing search data', RunKinds['bing-sync'], readSyncRunState(opts.db, project.id, RunKinds['bing-sync']), SYNC_IDLE_DAYS, scheduleStateForRow(projectSchedules, RunKinds['bing-sync']), latestDate(opts.db, bingTrafficDaily, project.id), null, ['bing.sync.recent-failures', 'data-refresh.schedule'], BING_DATA_AGING_DAYS))
+    rows.push(makeRow('bing-search', 'Bing search data', RunKinds['bing-sync'], readSyncRunState(opts.db, project.id, RunKinds['bing-sync']), SYNC_IDLE_DAYS, scheduleForRow(projectSchedules, RunKinds['bing-sync']), latestDate(opts.db, bingTrafficDaily, project.id), null, ['bing.sync.recent-failures', 'data-refresh.schedule'], BING_DATA_AGING_DAYS))
   }
   const ads = opts.db.select({ id: adsConnections.id, lastSyncedAt: adsConnections.lastSyncedAt }).from(adsConnections).where(eq(adsConnections.projectId, project.id)).limit(1).get()
-  if (ads) rows.push(makeRow('ads', 'OpenAI Ads', RunKinds['ads-sync'], readSyncRunState(opts.db, project.id, RunKinds['ads-sync']), ADS_RECENT_SYNC_WARN_DAYS, scheduleStateForRow(projectSchedules, RunKinds['ads-sync']), null, null, ['ads.data.recent-sync', 'data-refresh.schedule'], ADS_RECENT_SYNC_WARN_DAYS, ads.lastSyncedAt))
+  if (ads) rows.push(makeRow('ads', 'OpenAI Ads', RunKinds['ads-sync'], readSyncRunState(opts.db, project.id, RunKinds['ads-sync']), ADS_RECENT_SYNC_WARN_DAYS, scheduleForRow(projectSchedules, RunKinds['ads-sync']), null, null, ['ads.data.recent-sync', 'data-refresh.schedule'], ADS_RECENT_SYNC_WARN_DAYS, ads.lastSyncedAt))
   const marketing = opts.getGoogleMarketingDoctorInput?.(ctx)
-  if (marketing?.googleAds) rows.push(makeRow('google-ads', 'Google Ads', RunKinds['google-ads-sync'], readSyncRunState(opts.db, project.id, RunKinds['google-ads-sync']), FRESH_SNAPSHOT_WARN_DAYS, scheduleStateForRow(projectSchedules, RunKinds['google-ads-sync']), null, null, ['google-ads.sync.recent-failures', 'data-refresh.schedule'], FRESH_SNAPSHOT_WARN_DAYS, marketing.googleAds.latestSnapshotAt))
-  if (marketing?.gtm) rows.push(makeRow('gtm', 'Google Tag Manager', RunKinds['gtm-sync'], readSyncRunState(opts.db, project.id, RunKinds['gtm-sync']), FRESH_SNAPSHOT_WARN_DAYS, scheduleStateForRow(projectSchedules, RunKinds['gtm-sync']), null, null, ['gtm.sync.recent-failures', 'data-refresh.schedule'], FRESH_SNAPSHOT_WARN_DAYS, marketing.gtm.latestSnapshotAt))
+  if (marketing?.googleAds) rows.push(makeRow('google-ads', 'Google Ads', RunKinds['google-ads-sync'], readSyncRunState(opts.db, project.id, RunKinds['google-ads-sync']), FRESH_SNAPSHOT_WARN_DAYS, scheduleForRow(projectSchedules, RunKinds['google-ads-sync']), null, null, ['google-ads.sync.recent-failures', 'data-refresh.schedule'], FRESH_SNAPSHOT_WARN_DAYS, marketing.googleAds.latestSnapshotAt))
+  if (marketing?.gtm) rows.push(makeRow('gtm', 'Google Tag Manager', RunKinds['gtm-sync'], readSyncRunState(opts.db, project.id, RunKinds['gtm-sync']), FRESH_SNAPSHOT_WARN_DAYS, scheduleForRow(projectSchedules, RunKinds['gtm-sync']), null, null, ['gtm.sync.recent-failures', 'data-refresh.schedule'], FRESH_SNAPSHOT_WARN_DAYS, marketing.gtm.latestSnapshotAt))
   const sources = opts.db.select().from(trafficSources).where(and(eq(trafficSources.projectId, project.id), isNull(trafficSources.archivedAt))).all()
   for (const source of sources) {
     if (source.sourceType === TrafficSourceTypes['generic-log']) {
       rows.push(logImportRow(source))
       continue
     }
-    const row = makeRow('traffic', source.displayName, RunKinds['traffic-sync'], readSyncRunState(opts.db, project.id, RunKinds['traffic-sync'], { sourceId: source.id }), null, scheduleStateForRow(projectSchedules, RunKinds['traffic-sync'], source.id), null, source.id, ['traffic.source.sync-lag', 'traffic.source.recent-data', 'traffic.source.sync-schedule'])
+    const row = makeRow('traffic', source.displayName, RunKinds['traffic-sync'], readSyncRunState(opts.db, project.id, RunKinds['traffic-sync'], { sourceId: source.id }), null, scheduleForRow(projectSchedules, RunKinds['traffic-sync'], source.id), null, source.id, ['traffic.source.sync-lag', 'traffic.source.recent-data', 'traffic.source.sync-schedule'])
     const lag = source.lastSyncedAt ? Date.now() - Date.parse(source.lastSyncedAt) : Number.POSITIVE_INFINITY
     row.state = row.state === 'failing' || row.state === 'never-synced' ? row.state : lag >= SYNC_LAG_WARN_MS ? 'stale' : 'ok'
     row.dataAgeDays = null

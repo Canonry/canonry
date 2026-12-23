@@ -232,6 +232,11 @@ function formatShortSchedule(schedule: ScheduleDto | undefined): string | null {
   return cronRepeatLabel(cron) ?? 'Custom'
 }
 
+/** The source whose last update failed. One that was switched off is left out: nothing tries it again, and nobody waits for it. */
+function latestFailed(integrations: readonly IntegrationStatusRow[]): IntegrationStatusRow | undefined {
+  return integrations.find(row => row.schedule !== IntegrationScheduleStates.off && row.latestStatus === RunStatuses.failed)
+}
+
 function formatNameList(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? ''
   if (names.length === 2) return `${names[0]} and ${names[1]}`
@@ -1001,9 +1006,7 @@ function UpdatesProjectRow({
 }) {
   const updatesOf = (state: SourceUpdates['state']) => integrations.filter(item => sourceUpdates(item).state === state)
   const [working, waiting, paused, stopped] = [updatesOf('working'), updatesOf('waiting'), updatesOf('paused'), updatesOf('stopped')]
-  const failing = integrations.filter(
-    item => item.state === IntegrationStates.failing || item.latestStatus === RunStatuses.failed,
-  )
+  const failed = latestFailed(integrations)
   const activeSync = syncRuns.find(run => isActiveStatus(run.status))
   const hasAnyData = integrations.length > 0 || syncRuns.length > 0
   const latestSyncRun = syncRuns.at(0)
@@ -1036,12 +1039,12 @@ function UpdatesProjectRow({
     )
   } else if (activeSync) {
     sourcesNode = <StatusWord status={activeSync.status} />
-  } else if (failing.length > 0) {
-    const label = failing[0]!.label || failing[0]!.integration
+  } else if (failed) {
+    const label = failed.label || failed.integration
     sourcesNode = (
       <span className="inline-flex items-center gap-2 text-copy-14 text-caution">
         <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>{label} will try again</span>
+        <span>{label} {failed.schedule === IntegrationScheduleStates.on ? 'will try again' : 'did not update'}</span>
       </span>
     )
   } else if (working.length > 0) {
@@ -2014,13 +2017,12 @@ export function RunsPage() {
 
         const syncRuns = [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
         const stoppedIntegrations = integrations.filter(row => sourceUpdates(row).state === 'stopped')
-        const failingIntegrations = integrations.filter(
-          row => row.state === IntegrationStates.failing || row.latestStatus === RunStatuses.failed,
-        )
         const latestSync = syncRuns.at(0)
         const needsAttention = stoppedIntegrations.length > 0
-          || failingIntegrations.length > 0
-          || Boolean(latestSync && latestSync.status === RunStatuses.failed)
+          || latestFailed(integrations) !== undefined
+          || Boolean(latestSync && latestSync.status === RunStatuses.failed && !integrations.some(row => (
+            row.schedule === IntegrationScheduleStates.off && row.runKind === latestSync.kind
+          )))
 
         let latestMs = Number.NEGATIVE_INFINITY
         for (const row of integrations) {

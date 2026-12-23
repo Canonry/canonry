@@ -9324,6 +9324,7 @@ export type InstanceStatusDto = {
             dataThrough: string | null;
             dataAgeDays: number | null;
             schedule?: 'on' | 'off' | 'none';
+            overdueSince?: string | null;
             doctorChecks: Array<string>;
         }>;
     }>;
