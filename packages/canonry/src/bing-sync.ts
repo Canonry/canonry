@@ -144,6 +144,14 @@ function endsRun(err: unknown): boolean {
   return syncIsOver(err instanceof SyncRunStopped, bingSignInFailure(err) !== null)
 }
 
+/**
+ * How many site settings a sync could not read. Bing refuses the owner's settings to any other account, which is
+ * no failure. When it answered none of them, the account cannot read the site.
+ */
+function unreadSettings(answered: number, failed: number, all: number): number {
+  return answered === 0 ? all : failed
+}
+
 function count(value: number | null | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0
 }
@@ -549,6 +557,7 @@ export async function executeBingSync(
         },
       ]
 
+      let answered = 0
       let failed = 0
       let stored = 0
       let lastError: unknown
@@ -558,6 +567,7 @@ export async function executeBingSync(
         let error: string | null = null
         try {
           payload = await call(read)
+          answered += 1
         } catch (err) {
           if (err instanceof BingSyncThrottled || endsRun(err)) throw err
           const unauthorized = err instanceof BingApiError && err.bingErrorCode === BingErrorCodes.NotAuthorized
@@ -565,7 +575,9 @@ export async function executeBingSync(
           error = unauthorized
             ? `This Bing ${typeof credential === 'string' ? 'key' : 'account'} is not allowed to read this setting (owner-only).`
             : describeError(err)
-          if (!unauthorized) {
+          if (unauthorized) {
+            lastError ??= err
+          } else {
             failed += 1
             lastError = err
           }
@@ -588,8 +600,9 @@ export async function executeBingSync(
         stored += 1
         saved(stored)
       }
-      if (failed > 0) {
-        throw new BingSectionReadFailure(`${failed} of ${reads.length} Bing site settings could not be read`, lastError)
+      const unread = unreadSettings(answered, failed, reads.length)
+      if (unread > 0) {
+        throw new BingSectionReadFailure(`${unread} of ${reads.length} Bing site settings could not be read`, lastError)
       }
       return stored
     })

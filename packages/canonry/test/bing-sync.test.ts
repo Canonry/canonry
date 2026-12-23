@@ -480,8 +480,11 @@ describe('executeBingSync', () => {
     // Both queries are read now, so each later sync asks Bing for the other six sections only.
     // A partial run passes for a success, so one that read nothing at all has to be failed.
     const invalid = { status: 400, body: '{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}' }
+    const notAuthorized = { status: 400, body: fixture('GetSiteRoles.error.json') }
     for (const { bing, answers, status, outcome, rows, failures } of [
       { bing: 'fails every read', answers: () => invalid, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6 },
+      // It refuses the owner's settings to other accounts, which is no failure. Here it refuses the whole site.
+      { bing: 'refuses the account', answers: () => notAuthorized, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6 },
       {
         bing: 'answers one section', answers: (method: string) => (method === 'GetRankAndTrafficStats' ? undefined : invalid),
         status: RunStatuses.partial, outcome: 'partial', rows: 16, failures: 5,
