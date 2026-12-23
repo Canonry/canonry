@@ -101,7 +101,7 @@ export const HEALTH_FIXED_LINES: Readonly<Record<string, string>> = {
   'traffic.sync-schedule.missing': 'The traffic source has a sync schedule, or no longer needs one.',
   'traffic.sync-schedule.other-source': 'The traffic source has a sync schedule, or no longer needs one.',
   'traffic.sync-schedule.invalid': 'The traffic sync schedule is repaired or no longer needed.',
-  'data-refresh.schedule.missing': 'Data refresh has a schedule, or Search Console, GA4 and Bing no longer need one.',
+  'data-refresh.schedule.missing': 'Every connected source has a schedule that refreshes it, or no longer needs one.',
   'data-refresh.schedule.invalid': 'The data refresh schedule is repaired or no longer needed.',
   'gbp.auth.no-connection': 'Business Profile is connected.',
   'seo.data.refresh-failed': 'SEO refreshes complete again.',

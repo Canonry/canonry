@@ -71,7 +71,7 @@ describe('GET /api/v1/status', () => {
     expect(Object.fromEntries(body.projects[0]!.integrations.map(row => [row.integration, row.doctorChecks]))).toEqual({
       gsc: ['gsc.sync.recent-failures', 'data-refresh.schedule'],
       ga: ['ga.sync.recent-failures', 'data-refresh.schedule'],
-      gbp: ['gbp.sync.recent-failures'],
+      gbp: ['gbp.sync.recent-failures', 'data-refresh.schedule'],
       bing: ['data-refresh.schedule'],
       'bing-search': ['bing.sync.recent-failures', 'data-refresh.schedule'],
     })
