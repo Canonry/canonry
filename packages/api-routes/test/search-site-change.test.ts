@@ -5,7 +5,7 @@ import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys, auditLog, bingKeywordDemand, bingQueryStats, bingUrlInspections, gscDataWatermarks, gscDailyTotals, gscUrlInspections,
- projects, runs, sitemapListSyncs,
+ projects, runs, sitemapListSyncs, storedSearchSites,
 } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey } from '../src/index.js'
 import type { GoogleConnectionRecord } from '../src/google.js'
@@ -285,8 +285,8 @@ describe('stored evidence after selecting a search property', () => {
   it('takes a project\'s history off a site it leaves by changing domain, and returns it when the project comes back', async () => {
     const { app, db } = context
     const send = (method: 'PATCH' | 'POST', url: string, payload: object) => app.inject({ method, url: '/api/v1' + url, payload })
-    const apply = (path: string) => (canonicalDomain: string) => send('POST', '/apply' + path, { apiVersion: 'canonry/v1', kind: 'Project',
-      metadata: { name: 'sibling' }, spec: { displayName: 'sibling', canonicalDomain, country: 'US', language: 'en' } })
+    const apply = (path: string, propertyUrl?: string) => (canonicalDomain: string) => send('POST', '/apply' + path, { apiVersion: 'canonry/v1', kind: 'Project',
+      metadata: { name: 'sibling' }, spec: { displayName: 'sibling', canonicalDomain, country: 'US', language: 'en', ...(propertyUrl && { google: { gsc: { propertyUrl } } }) } })
     const stored = () => [gscDailyTotals, gscDataWatermarks, bingQueryStats].map(table => db.select({ id: table.projectId }).from(table).all().map(row => row.id).sort())
     const everyone = [['owner', 'sibling', 'unrelated'], ['owner', 'sibling', 'unrelated'], ['owner', 'sibling', 'unrelated']]
     const sync = db.insert(runs).values({ id: 'sync', projectId: 'sibling', kind: RunKinds['bing-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).returning().get()
@@ -301,17 +301,28 @@ describe('stored evidence after selecting a search property', () => {
       }
       set({ status: RunStatuses.completed })
       // A preview moves nothing, not even in the transaction it rolls back.
-      db.$client.exec("CREATE TEMP TRIGGER moved BEFORE DELETE ON gsc_daily_totals BEGIN SELECT RAISE(ABORT, 'the history moved'); END")
-      expect((await apply('/preview')('away.test')).statusCode).toBe(200)
-      expect((await move('away.test')).statusCode).toBe(500)
-      db.$client.exec('DROP TRIGGER moved')
-      expect(stored()).toEqual(everyone)
+      for (const table of ['gsc_daily_totals', 'bing_query_stats']) {
+        db.$client.exec(`CREATE TEMP TRIGGER moved BEFORE DELETE ON ${table} BEGIN SELECT RAISE(ABORT, 'the history moved'); END`)
+        expect((await apply('/preview')('away.test')).statusCode, table).toBe(200)
+        expect((await move('away.test')).statusCode, table).toBe(500)
+        db.$client.exec('DROP TRIGGER moved')
+        expect(stored(), table).toEqual(everyone)
+      }
 
       expect((await move('away.test')).statusCode).toBe(200)
       expect(stored()).toEqual(everyone.map(() => ['owner', 'unrelated']))
       expect((await move(domain)).statusCode).toBe(200)
       expect(stored()).toEqual(everyone)
     }
+
+    // A project that comes from a domain with its own site does not wait for the sync of one already here, unless
+    // it also changes the site here. The preview and the real change agree.
+    expect((await apply('')('away.test')).statusCode).toBe(200)
+    db.insert(storedSearchSites).values({ projectId: 'sibling', engine: 'google', site: 'https://away.test/' }).run()
+    set({ projectId: 'owner', kind: RunKinds['gsc-sync'], status: RunStatuses.running })
+    for (const path of ['/preview', '']) expect((await apply(path, newSite)(domain)).json().error?.code, path).toBe('OPERATION_IN_PROGRESS')
+    for (const path of ['/preview', '']) expect((await apply(path, 'https://example.com')(domain)).statusCode, path).toBe(200)
+    expect(stored()).toEqual(everyone)
 
     // No connection says which site this project's rows came from. They stay while it has no site to mix them with...
     const unrelated = async (canonicalDomain: string) => expect((await send('PATCH', '/projects/unrelated', { canonicalDomain })).statusCode).toBe(200)
@@ -402,13 +413,23 @@ describe('stored evidence after selecting a search property', () => {
       const old = live()
       expect(old, engine).toHaveLength(1)
 
-      // The file names another site. Selecting that one again does not wait for the next sync, but for a running one.
+      // The file names another site. Selecting that one again does not wait for the next sync. Where rows move it waits
+      // for a running one, but not for that of a project whose rows already come from this site.
       const { savedBing, [engine]: edited } = await restart(newSite)
-      db.insert(runs).values({ id: engine, projectId: 'sibling', kind: engine === 'google' ? RunKinds['gsc-sync'] : RunKinds['bing-sync'], status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).run()
-      await expect(edited.select(newSite), engine).rejects.toThrow('expected 409')
-      expect(live(), engine).toEqual(old)
-      db.update(runs).set({ status: RunStatuses.completed }).where(eq(runs.id, engine)).run()
-      await edited.select(newSite)
+      const run = db.insert(runs).values({ id: engine, projectId: 'owner', kind: engine === 'google' ? RunKinds['gsc-sync'] : RunKinds['bing-sync'], status: RunStatuses.running, trigger: RunTriggers.manual, createdAt: now }).returning().get()
+      const set = (change: Partial<typeof run>) => db.update(runs).set(change).where(eq(runs.id, engine)).run()
+      const cameFrom = (projectId: string, site: string) => db.insert(storedSearchSites).values({ projectId, engine, site })
+        .onConflictDoUpdate({ target: [storedSearchSites.projectId, storedSearchSites.engine], set: { site } }).run()
+      for (const [moves, stays] of [['sibling', 'owner'], ['owner', 'sibling']] as const) {
+        cameFrom(moves, oldSite)
+        cameFrom(stays, newSite)
+        set({ projectId: moves })
+        await expect(edited.select(newSite), `${engine} ${moves}`).rejects.toThrow('expected 409')
+        expect(live(), `${engine} ${moves}`).toEqual(old)
+        set({ projectId: stays })
+        await edited.select(newSite)
+      }
+      set({ status: RunStatuses.completed })
       expect([live(), archivedFor()], engine).toEqual([[], [oldSite]])
       // A Bing refresh that waits for its turn is dropped when this date changes.
       expect(savedBing()).toMatchObject({ siteUrl: newSite, updatedAt: now })
@@ -422,6 +443,9 @@ describe('stored evidence after selecting a search property', () => {
       await (await restart(oldSite))[engine].select(oldSite)
       expect([live(), archivedFor()], engine).toEqual([old, []])
       const lost = await restart(null)
+      set({ projectId: 'owner', status: RunStatuses.running })
+      expect((await lost.moveTo('away.test')).json().error?.code, engine).toBe('OPERATION_IN_PROGRESS')
+      set({ status: RunStatuses.completed })
       expect((await lost.moveTo('away.test')).statusCode).toBe(200)
       expect([live(), archivedFor()], engine).toEqual([[], [oldSite]])
       expect((await lost.moveTo(domain)).statusCode).toBe(200)
