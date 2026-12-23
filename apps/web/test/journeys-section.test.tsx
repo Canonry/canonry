@@ -87,12 +87,12 @@ afterEach(() => {
   delete window.__CANONRY_CONFIG__
 })
 
-function responses(read: (url: URL) => Response, sources: unknown[] = [{ id: 'source-one', status: 'connected' }]): URL[] {
+function responses(read: (url: URL) => Response, sources: unknown[] | Promise<unknown[]> = [{ id: 'source-one', status: 'connected' }]): URL[] {
   const reads: URL[] = []
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
     if (url.pathname.endsWith('/projects')) return json([{ id: 'example-id', name: 'example', canonicalDomain: 'example.com' }])
-    if (url.pathname.endsWith('/traffic/status')) return json({ sources })
+    if (url.pathname.endsWith('/traffic/status')) return json({ sources: await sources })
     reads.push(url)
     return read(url)
   })
@@ -475,9 +475,14 @@ test('an empty cohort keeps unavailable values distinct from zero and keeps sour
 })
 
 test.each(['', '?journeyView=agents'])('with no logs connected nobody was counted, so the page says that and shows no 0 (%s)', async view => {
+  let answer: (sources: unknown[]) => void = () => {}
   responses(url => json(url.pathname.endsWith('/agent-journeys') ? { ...journeys, totalJourneys: 0, journeys: [] }
-    : url.pathname.endsWith('/journeys/summary') ? { ...visitorSummary, aiVisitors: 0, aiVisits: 0 } : { ...visitors, totalVisitors: 0, visitors: [] }), [])
+    : url.pathname.endsWith('/journeys/summary') ? { ...visitorSummary, aiVisitors: 0, aiVisits: 0 } : { ...visitors, totalVisitors: 0, visitors: [] }), new Promise(resolve => { answer = resolve }))
   await mount(`/projects/example/journeys${view}`)
+  // Until the server says which logs are connected, the page does not say none are.
+  expect(await screen.findByRole('navigation', { name: 'Journey view' })).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: 'Server logs are not connected' })).toBeNull()
+  answer([])
   expect(await screen.findByRole('heading', { name: 'Server logs are not connected' })).toBeTruthy()
   expect(screen.getByRole('link', { name: 'Connect server logs' }).getAttribute('href')).toBe('/projects/example/traffic')
   expect(screen.queryByText('0')).toBeNull()

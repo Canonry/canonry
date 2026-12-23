@@ -104,6 +104,8 @@ describe('stored status integration parity', () => {
       schedule('ga-sync', '0 6 * * 1')
       schedule('gsc-sync', '0 6 * * 1', false)
       expect(await late()).toEqual({ ga: ['on', null], gsc: ['on', '2026-12-15T06:00:00.000Z'], gbp: ['on', '2026-12-15T06:00:00.000Z'] })
+      // Connected and never read, which its state says.
+      expect((await f.read()).find(row => row.integration === 'gtm')).toMatchObject({ state: 'never-synced', schedule: 'on', overdueSince: null })
 
       // Switched off and on again this morning, so the next one it planned is still to come.
       f.db.update(scheduleTableForKind('data-refresh')).set({ enabledAt: '2026-12-18T09:00:00.000Z' }).run()
@@ -118,8 +120,11 @@ describe('stored status integration parity', () => {
       expect(await late()).toMatchObject({ ga: ['on', null] })
       vi.setSystemTime(new Date('2026-12-25T12:00:00.000Z'))
       expect(await late()).toMatchObject({ ga: ['on', '2026-12-23T06:00:00.000Z'] })
+      // Had it stayed on Mondays: the run this Monday started and read nothing, so waiting for the next one hides nothing.
+      moved({ cronExpr: '0 6 * * 1', lastRunAt: '2026-12-21T06:00:00.000Z', nextRunAt: '2026-12-28T06:00:00.000Z' })
+      expect(await late()).toMatchObject({ ga: ['on', '2026-12-21T06:00:00.000Z'] })
       // The scheduler cannot run this one, so the run it had saved never came.
-      moved({ cronExpr: '0 0 31 2 *' })
+      moved({ cronExpr: '0 0 31 2 *', lastRunAt: '2026-12-14T06:00:00.000Z', nextRunAt: '2026-12-23T06:00:00.000Z' })
       expect(await late()).toMatchObject({ ga: ['on', '2026-12-23T06:00:00.000Z'] })
       // Someone read it by hand since, so the next one planned counts.
       moved({ cronExpr: '0 6 * * 3', nextRunAt: '2026-12-09T06:00:00.000Z' })

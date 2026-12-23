@@ -2,6 +2,7 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { createMemoryHistory, createRootRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
@@ -13,6 +14,7 @@ vi.mock('recharts', () => {
 import { BingSection, bingPositionChange } from '../src/components/project/BingSection.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
+import { PageChoices } from '../src/hooks/use-page-choice.js'
 import { pinClockIn2026 } from './date-display.js'
 
 afterEach(() => {
@@ -59,7 +61,7 @@ function listBody(groupBy: string, key: 'query' | 'page', rows: unknown[]) {
 
 const snapshot = (kind: string, payload: unknown, status = 'ok', error: string | null = null) => ({ kind, status, payload, error, syncedAt: SYNCED_AT })
 
-function mountBing({ scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [] }: { scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>> } = {}) {
+function mountBing({ address, scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [] }: { address?: string; scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>> } = {}) {
   // The project's bing-sync runs, newest first. Starting a sync adds a queued one.
   let syncRuns = runs
   let connected = scopedSetup !== 'new'
@@ -155,9 +157,13 @@ function mountBing({ scopedSetup, synced = true, liveFails = false, embed = fals
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   onTestFinished(() => client.clear())
   const section = <BingSection projectName="sample" refreshNonce={0} />
+  const router = address && createRouter({
+    routeTree: createRootRoute({ component: () => <PageChoices>{section}</PageChoices> }),
+    history: createMemoryHistory({ initialEntries: [address] }),
+  })
   render(<QueryClientProvider client={client}>{scopedSetup
     ? <AccountProvider account={null} apiKey={{ id: 'key', projectId: 'p1', scopes: ['*'], readOnly: false }}>{section}</AccountProvider>
-    : section}</QueryClientProvider>)
+    : router ? <RouterProvider router={router as never} /> : section}</QueryClientProvider>)
   return { requests }
 }
 
@@ -178,7 +184,8 @@ test.each(['new', 'previous'] as const)('a scoped writer selects a verified site
 })
 
 test('the search chart draws one figure at a time, on one scale', async () => {
-  mountBing()
+  // Bing has no such figure, so the chart starts on clicks.
+  mountBing({ address: '/?bingShow=nothing-like-it' })
   const clicks = await screen.findByRole('button', { name: /^Clicks 24/ })
   const impressions = screen.getByRole('button', { name: /^Times shown 420/ })
   const scales = () => [...document.querySelectorAll('[data-y-scale]')].map(axis => axis.getAttribute('data-y-scale'))
@@ -187,7 +194,7 @@ test('the search chart draws one figure at a time, on one scale', async () => {
   expect(scales()).toEqual(['clicks'])
   // Pressing another figure draws it in place of the last one.
   fireEvent.click(impressions)
-  expect(impressions.getAttribute('aria-pressed')).toBe('true')
+  await waitFor(() => expect(impressions.getAttribute('aria-pressed')).toBe('true'))
   expect(clicks.getAttribute('aria-pressed')).toBe('false')
   expect(scales()).toEqual(['impressions'])
 })

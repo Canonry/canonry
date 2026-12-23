@@ -1339,8 +1339,9 @@ function GoogleAdsView({
   const priorDaily = comparison?.priorDaily ?? []
   const hasPriorDaily = priorDaily.length > 0
 
+  const count = (value: number) => value.toLocaleString('en-US')
   function buildAdsChange(
-    current: number, prior: number | null, neutralOnly: boolean, ratio: number | null, format = (value: number) => value.toLocaleString('en-US'),
+    current: number, prior: number | null, neutralOnly: boolean, ratio: number | null, format: (value: number) => string,
   ): TrendCardChange {
     if (!comparison || prior === null) return { kind: 'note', text: 'No earlier data' }
     if (prior === 0) return { kind: 'note', text: 'Was 0' }
@@ -1382,7 +1383,7 @@ function GoogleAdsView({
       detail: totals.impressions > 0
         ? `${formatAdsRatio(totals.ctr)} of ${formatNumber(totals.impressions)} times shown`
         : '0 times shown',
-      change: buildAdsChange(totals.clicks, comparison?.prior.totals.clicks ?? null, false, comparison?.change.clicks ?? null),
+      change: buildAdsChange(totals.clicks, comparison?.prior.totals.clicks ?? null, false, comparison?.change.clicks ?? null, count),
       changeMeta: comparison ? { kind: 'daily', previous: comparison.prior.totals.clicks, current: totals.clicks } : undefined,
       series: performance.daily.map((d, index) => ({
         date: d.date,
@@ -1403,7 +1404,7 @@ function GoogleAdsView({
       detail: totals.clicks > 0
         ? `${formatAdsRatio(totals.conversionRate)} of clicks`
         : '0 clicks',
-      change: buildAdsChange(totals.conversions, comparison?.prior.totals.conversions ?? null, false, comparison?.change.conversions ?? null),
+      change: buildAdsChange(totals.conversions, comparison?.prior.totals.conversions ?? null, false, comparison?.change.conversions ?? null, count),
       changeMeta: comparison ? { kind: 'daily', previous: comparison.prior.totals.conversions, current: totals.conversions } : undefined,
       series: performance.daily.map((d, index) => ({
         date: d.date,

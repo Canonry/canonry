@@ -880,14 +880,16 @@ test('Tracked queries leads with server outcome counts, header caveat, and filte
 
   // When only the first 10 results were read, nobody knows whether it is any lower. A deeper check looked, and says 0.
   // Without a stated depth every rank keeps its count, as in the API's own bands.
-  for (const [depth, ranks11To20, labels] of [
-    [10, 0, ['On the first page', 'Not found', 'Competitor ahead']],
-    [10, 1, ['On the first page', 'Lower', 'Not found', 'Competitor ahead']],
-    [30, 0, ['On the first page', 'Lower', 'Not found', 'Competitor ahead']],
-    [null, 0, ['On the first page', 'Lower', 'Not found', 'Competitor ahead']],
+  // A search read only in part counts too, with none left unread.
+  for (const [depth, ranks11To20, partlyChecked, labels] of [
+    [10, 0, 0, ['On the first page', 'Not found', 'Competitor ahead']],
+    [10, 1, 0, ['On the first page', 'Lower', 'Not found', 'Competitor ahead']],
+    [30, 0, 0, ['On the first page', 'Lower', 'Not found', 'Competitor ahead']],
+    [null, 0, 0, ['On the first page', 'Lower', 'Not found', 'Competitor ahead']],
+    [30, 0, 3, ['On the first page', 'Lower', 'Not found', 'Competitor ahead', 'Not finished']],
   ] as const) {
     cleanup()
-    stubMarkets(() => summary({ depth, totals: counts({ queries: 18, ranks11To20, notRanked: 18 - ranks11To20 }) }))
+    stubMarkets(() => summary({ depth, totals: counts({ queries: 18, ranks11To20, partlyChecked, notRanked: 18 - ranks11To20 - partlyChecked }) }))
     await mount('markets')
     const other = (await screen.findByRole('heading', { name: 'Tracked query outcomes' })).closest('section')!
     expect(within(other).queryAllByText(/^in the first/).map(line => line.textContent)).toEqual(depth ? [`in the first ${depth}`] : [])

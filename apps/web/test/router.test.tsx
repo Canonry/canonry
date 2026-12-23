@@ -217,7 +217,7 @@ test('unknown path renders the not-found page', async () => {
 // ── Project tab navigation ──
 
 test('/projects/$id/search-console renders the search engines tab', async () => {
-  const { container } = await renderRoute('/projects/project_citypoint/search-console')
+  const { container, router } = await renderRoute('/projects/project_citypoint/search-console')
   expect(container.innerHTML).toMatch(/Google Search Console/)
   const nav = container.querySelector('.project-subnav')
   const tabs = [...(nav?.querySelectorAll('.project-subnav-link') ?? [])]
@@ -227,6 +227,12 @@ test('/projects/$id/search-console renders the search engines tab', async () => 
   expect(tabs.slice(0, 2)).toEqual(['AI Visibility', 'Search engines'])
   expect(tabs.at(-2)).toBe('Queries')
   expect(container.querySelector('.project-subnav-current')?.textContent).toBe('Search engines')
+
+  // The engine shown first stays out of the address, also after someone comes back to it.
+  for (const [engine, kept] of [['Bing', { searchEngine: 'bing' }], ['Google', {}]] as const) {
+    fireEvent.click(await screen.findByRole('tab', { name: engine }))
+    await waitFor(() => expect(router.state.location.search).toEqual(kept))
+  }
 })
 
 test('/projects/$id/conversions switches to Google Ads, and Back and a new visit bring the choice back', async () => {
