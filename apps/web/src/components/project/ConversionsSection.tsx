@@ -956,7 +956,7 @@ function KeyEventsView({
                     <th
                       scope="col"
                       aria-sort={sortKey === 'change' ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
-                      className="h-11 w-[180px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary whitespace-nowrap"
+                      className="h-11 w-[256px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary whitespace-nowrap"
                     >
                       <button
                         type="button"
