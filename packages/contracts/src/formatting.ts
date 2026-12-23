@@ -159,19 +159,29 @@ export function formatIsoDate(iso: string): string {
  *
  * `hourCycle: 'h23'` is what makes the hour a plain 0-23 number: the default
  * for many locales is a 12-hour clock, which would render midnight as `12`.
+ *
+ * The last zone's formatter is kept. Building one costs many times more than
+ * using it, and a caller that sorts records into days asks for the same zone
+ * tens of thousands of times in a row.
  */
 function zonedClockFormat(timeZone: string): Intl.DateTimeFormat {
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  })
+  if (lastZonedClock?.timeZone !== timeZone) {
+    const format = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+    lastZonedClock = { timeZone, format }
+  }
+  return lastZonedClock.format
 }
+
+let lastZonedClock: { timeZone: string; format: Intl.DateTimeFormat } | undefined
 
 /** The formatted pieces of a zoned wall clock, keyed by part type. */
 function readZonedParts(
