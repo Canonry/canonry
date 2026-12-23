@@ -1292,22 +1292,25 @@ function OverviewProjectCard({
         'grid grid-cols-[minmax(0,1fr)_auto] items-center',
         small ? 'gap-x-3 gap-y-2 px-5 pt-5' : 'gap-x-4 gap-y-3.5 px-6 pt-6',
       )}>
-        <span data-quote="" title={row.displayName} className="truncate text-copy-15 font-semibold tracking-[-0.01em] text-primary">
-          {row.displayName}
-        </span>
+        {/* The day moves to its own line before it cuts the name short. */}
+        <div className="col-span-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <span data-quote="" title={row.displayName} className="max-w-full truncate text-copy-15 font-semibold tracking-[-0.01em] text-primary">
+            {row.displayName}
+          </span>
 
-        <span className="justify-self-end whitespace-nowrap text-copy-14 text-secondary">
-          {waiting || unavailable ? null : isVisits ? (
-            row.visits.sessions === null ? null
-              : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Last 30 days'
-          ) : row.latestCheckAt ? (
-            <time dateTime={row.latestCheckAt} title={formatSweepInstant(row.latestCheckAt)}>
-              {formatSweepDay(row.latestCheckAt)}
-            </time>
-          ) : (
-            'Not checked'
-          )}
-        </span>
+          <span className="whitespace-nowrap text-copy-14 text-secondary">
+            {waiting || unavailable ? null : isVisits ? (
+              row.visits.sessions === null ? null
+                : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Last 30 days'
+            ) : row.latestCheckAt ? (
+              <time dateTime={row.latestCheckAt} title={formatSweepInstant(row.latestCheckAt)}>
+                {formatSweepDay(row.latestCheckAt)}
+              </time>
+            ) : (
+              'Not checked'
+            )}
+          </span>
+        </div>
 
         {waiting ? (
           <div className="col-span-2 h-11 w-28 animate-pulse rounded bg-(--picked)" aria-busy="true" />
