@@ -195,7 +195,7 @@ is also clearer production code.
 | `the code breaks this contract` | Compare both with the business rule. Fix the code, or update the contract if the rule changed and say so in the PR. |
 | `the contract allows two different answers` | Add postconditions. |
 | `could not decide` | The solver gave no clear answer. The reason is in parentheses. This is not a proof, and does not show that the code is wrong. At the resource limit, simplify the claim, or raise `WORK_LIMIT` in [smt.mjs](../scripts/proofs/smt.mjs) and say so in the PR. If a lemma runs out only now and then, its search depends on chance. Spell out its steps, each in its own `assert ... by`, as in `ExactReduction`. |
-| `Z3 would misread` | Z3 reads the claim's text differently from JavaScript, so a false claim could pass. Build that side as one term in printable ASCII, without an escape or a comment. |
+| `Z3 would misread` | Z3 reads the claim's text differently from JavaScript, so a false claim could pass. Build that side as one term in printable ASCII, with a space between two values. Write any other character by its code, for example `(str.from_code 183)`. |
 | `Dafny stopped at` | Its solver died, usually because memory ran out. The proofs from there on have no result. Run `pnpm prove` again. |
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
@@ -218,9 +218,9 @@ own process, and the processes use a third of the cores.
 
 Each proof has a limit on solver work, not on time, so a busy machine makes the
 proofs slower and does not change the result. The 10-minute limit for each proof
-is only for a solver that hangs. Dafny waits for ever if its solver dies, so the
-run also ends after 11 minutes without a line from it. A healthy run is silent
-for a few seconds at most.
+is only for a solver that hangs. Dafny can wait for ever if its solver dies, so
+the run also ends after 11 minutes without a line from it. The longest silence
+seen in a healthy run is 12 seconds.
 
 `pnpm install` pins LemmaScript 0.6.23, which translates the production code.
 That translation is trusted. The first run downloads Dafny 4.11.0 with its

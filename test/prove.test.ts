@@ -2,7 +2,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
-import { cacheFolders, provide } from '../scripts/proofs/dafny.mjs'
+import { cacheFolders, dafny, provide } from '../scripts/proofs/dafny.mjs'
+import { proveEquivalences } from '../scripts/proofs/smt.mjs'
 import { parseSignature, translate } from '../scripts/proofs/translate.mjs'
 import { countProblem, verify } from '../scripts/proofs/verify.mjs'
 
@@ -74,6 +75,55 @@ it('accepts an exact contract and names each function whose contract is loose, e
     '#tone (empty): the contract allows two different answers for the same input',
   ])
 }, 180_000)
+
+it('takes a claim for proved only when Z3 reads the same text and finds no counterexample', async () => {
+  // All false in JavaScript. Z3 finds no counterexample for what it reads instead.
+  const misread = {
+    'a NUL': ['"a\0b"', '"a"'],
+    'a comment': ['q q)) ;', '(+ q 1)'],
+    'a doubled quote': ['(str.len "a""b")', '3'],
+    'a glued date': ['2026-12-23', '2026-12-24'],
+    'a glued operator': ['(* 2 3-1)', '(- 6)'],
+    'a letter outside ASCII': ['(str.len "é")', '2'],
+    'an escape': ['"\\u{61}"', '"a"'],
+    'two terms': ['(+ q 1)', 'q q'],
+  }
+  const claims = Object.entries({ good: ['(+ q 1)', '(+ 1 q)'], wrong: ['q', '(+ q 1)'], ...misread })
+    .map(([name, [actual, expected]]) => ({ name, variables: { q: 'Int' }, actual, expected }))
+  const failures = await proveEquivalences(dafny(), claims, dir)
+  expect(failures?.sort()).toEqual([
+    expect.stringMatching(/^Failed to prove wrong: sat .*define-fun q/),
+    ...Object.keys(misread).map(name => expect.stringMatching(`^Z3 would misread ${name}\\. `)),
+  ])
+}, 60_000)
+
+it.skipIf(process.platform === 'win32')('stops Dafny after 11 silent minutes, not after 11 minutes, and names the proof', async () => {
+  // A wrapper script whose child holds the output open. One solver died and Dafny saw it.
+  // Then each proof lasts until its file is gone.
+  writeFileSync(join(dir, 'hangs'), `#!/bin/sh
+[ "$1" = --version ] && exec echo 4.11.0
+(echo 'rules.dfy(99,1): Error: Internal error occurred during verification: Pipe is broken.'
+for proof in First Second Third; do
+  echo "Verified 0/3 symbols. Waiting for $proof to verify."
+  touch '${dir}/'$proof
+  while [ -e '${dir}/'$proof ]; do sleep 0.05; done
+done)
+exit 1`, { mode: 0o755 })
+  vi.stubEnv('DAFNY_PATH', join(dir, 'hangs'))
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  onTestFinished(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
+  const failures = verify([entry('reached(n)', ['outcome === (n >= 50)'])])
+  for (const [proof, minutes] of [['First', 9], ['Second', 9], ['Third', 11]] as const) {
+    await vi.waitFor(() => statSync(join(dir, proof)), 60_000)
+    await new Promise(setImmediate) // The line above the file has now been read.
+    vi.advanceTimersByTime(minutes * 60_000)
+    if (proof === 'Third') expect(await failures).toEqual([
+      expect.stringContaining(`Dafny could not decide ${file}#reached (Internal error `),
+      expect.stringMatching(/^Dafny stopped at Third: no output for 11 minutes\. /),
+    ])
+    rmSync(join(dir, proof))
+  }
+}, 90_000)
 
 it.each([
   ['swapped parameters', 'tone(lost, gained)', contract, {}, 'The parameters are now (gained, lost). Check every caller'],

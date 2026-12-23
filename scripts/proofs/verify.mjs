@@ -30,11 +30,9 @@ function run(command, args, cwd) {
     let stdout = ''
     let stderr = ''
     let silent = 0
-    let stopped = false
     // Counts minutes. One long timer would also end the run after the computer was asleep.
     const clock = setInterval(() => {
       if (++silent < SILENCE_MINUTES) return
-      stopped = true
       child.kill('SIGKILL')
       // Behind a wrapper script, Dafny itself still holds them open.
       child.stdout.destroy()
@@ -45,7 +43,7 @@ function run(command, args, cwd) {
     child.once('error', reject)
     child.once('close', (status, signal) => {
       clearInterval(clock)
-      resolve({ status: status ?? signal, stdout, stderr, stopped })
+      resolve({ status: silent < SILENCE_MINUTES ? status ?? signal : 'silent', stdout, stderr })
     })
   })
 }
@@ -106,11 +104,11 @@ export async function verify(rules, { program, models, alongside } = {}) {
     const proof = [generated, ...rules.map(rule => oneAnswer(generated, rule))].join('\n')
     writeFileSync(join(cwd, 'rules.dfy'), proof)
     const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--resource-limit', String(WORK_LIMIT), '--verification-time-limit', String(DEADLINE_MINUTES * 60), '--progress', 'Batch', 'rules.dfy'], cwd)
-    const [{ status, stdout, stderr, stopped }, sideFailures = []] = await Promise.all([verification, alongside?.()])
+    const [{ status, stdout, stderr }, sideFailures = []] = await Promise.all([verification, alongside?.()])
     // The progress lines only show that Dafny is alive.
     const report = stdout.replace(/^Verified \d+\/\d+ [^\n]*\n/gm, '').trim()
     console.log(report)
-    if (status === 0 && !stopped) return sideFailures
+    if (status === 0) return sideFailures
 
     // Point at the production function or the model lemma. The generated file is already gone when an agent reads this.
     const lines = proof.split('\n')
@@ -127,14 +125,14 @@ export async function verify(rules, { program, models, alongside } = {}) {
       const refuted = rule
         ? `${subject}: ${owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
         : `${subject} does not verify. Read its lemma and the production code that file binds it to.`
-      // A limit, a solver exception or "inconclusive". An internal error is a solver that died.
+      // A limit, a solver exception or "inconclusive". A solver that died can be an internal error.
       const message = /^(?:Verification|Internal error) /.test(error) ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
       const key = rule ? (rule.id ?? rule.name) : declared ?? line
       failures.set(key, { ...failures.get(key), [found]: message })
     }
     // A body that cannot be modelled makes every later message about it noise.
     const messages = [...failures.values()].flatMap(entry => entry.function ?? Object.values(entry))
-    if (stopped) {
+    if (status === 'silent') {
       const [, waiting = 'the first proof'] = /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
       messages.push(`Dafny stopped at ${waiting}: no output for ${SILENCE_MINUTES} minutes. Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run it again.`)
     } else if (status !== 4 || !messages.length) {
