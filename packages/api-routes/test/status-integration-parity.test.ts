@@ -77,14 +77,18 @@ describe('stored status integration parity', () => {
     try {
       for (const kind of ['gsc-sync', 'ga-sync', 'gbp-sync', 'ads-sync', 'google-ads-sync', 'gtm-sync', 'bing-inspect-sitemap', 'bing-sync'] as const) f.addRun(kind, 'completed', 3.5)
       for (const sourceId of ['fresh', 'lagged', 'archived']) f.addRun('traffic-sync', 'completed', 0, sourceId)
+      const quietAt = daysAgo(8)
       // Nothing pulls these, so they have no sync runs. Connecting a Worker sets the time, its first batch the version.
       const received = { projectId: 'p', sourceType: 'cloudflare', status: 'connected', configJson: { deliveryMode: 'direct-push' }, lastWorkerVersion: '1.0.0', createdAt: daysAgo(60), updatedAt: daysAgo(60) }
       f.db.insert(trafficSources).values([
         { ...received, id: 'log', displayName: 'log', sourceType: 'generic-log', configJson: {}, lastWorkerVersion: null, lastSyncedAt: daysAgo(6) },
         { ...received, id: 'pushed', displayName: 'pushed', lastSyncedAt: daysAgo(6) },
         { ...received, id: 'pushed-legacy', displayName: 'pushed-legacy', configJson: {}, lastSyncedAt: daysAgo(6) },
-        { ...received, id: 'pushed-quiet', displayName: 'pushed-quiet', lastSyncedAt: daysAgo(8) },
+        { ...received, id: 'pushed-quiet', displayName: 'pushed-quiet', lastSyncedAt: quietAt },
         { ...received, id: 'pushed-waiting', displayName: 'pushed-waiting', lastWorkerVersion: null, lastSyncedAt: daysAgo(0) },
+        // Another source records the project's traffic, so nobody has to look at these.
+        { ...received, id: 'pushed-replaced', displayName: 'pushed-replaced', status: 'paused', lastSyncedAt: quietAt },
+        { ...received, id: 'queue-staged', displayName: 'queue-staged', status: 'paused', configJson: { deliveryMode: 'queue-pull' }, lastSyncedAt: quietAt },
       ]).run()
       const rows = await f.read()
       expect(Object.fromEntries(rows.filter(row => row.integration !== 'traffic').map(row => [row.integration, row.state]))).toEqual({ gsc: 'stale', ga: 'stale', gbp: 'ok', bing: 'ok', 'bing-search': 'stale', ads: 'ok', 'google-ads': 'ok', gtm: 'ok' })
@@ -92,7 +96,7 @@ describe('stored status integration parity', () => {
         { sourceId: 'fresh', state: 'ok' }, { sourceId: 'lagged', state: 'stale' }, { sourceId: 'log', state: 'ok' }, { sourceId: 'pushed', state: 'ok' },
         { sourceId: 'pushed-legacy', state: 'ok' }, { sourceId: 'pushed-quiet', state: 'stale' }, { sourceId: 'pushed-waiting', state: 'never-synced' },
       ])
-      expect(rows.find(row => row.sourceId === 'pushed-quiet')).toMatchObject({ dataThrough: daysAgo(8).slice(0, 10), dataAgeDays: 8 })
+      expect(rows.find(row => row.sourceId === 'pushed-quiet')).toMatchObject({ dataThrough: quietAt.slice(0, 10), dataAgeDays: 8 })
       expect(rows.find(row => row.sourceId === 'pushed-waiting')).toMatchObject({ dataThrough: null, dataAgeDays: null })
       // A data refresh keeps all but the traffic sources current, so each of those rows names the check of its schedule.
       expect(rows.filter(row => row.doctorChecks.includes('data-refresh.schedule')).map(row => row.integration).sort()).toEqual(['ads', 'bing', 'bing-search', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm'])

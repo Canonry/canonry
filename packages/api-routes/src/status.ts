@@ -1,9 +1,10 @@
-import { and, desc, eq, isNull } from 'drizzle-orm'
+import { and, desc, eq, isNull, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import {
   instanceStatusDtoSchema,
   forbidden,
   RunKinds,
+  TrafficSourceStatuses,
   TrafficSourceTypes,
   truncateUtf16,
   type RunKind,
@@ -201,7 +202,8 @@ export function projectIntegrationRows(opts: StatusRoutesOptions, project: typeo
   const marketing = opts.getGoogleMarketingDoctorInput?.(ctx)
   if (marketing?.googleAds) rows.push(makeRow('google-ads', 'Google Ads', RunKinds['google-ads-sync'], readSyncRunState(opts.db, project.id, RunKinds['google-ads-sync']), FRESH_SNAPSHOT_WARN_DAYS, null, null, ['google-ads.sync.recent-failures', 'data-refresh.schedule'], FRESH_SNAPSHOT_WARN_DAYS, marketing.googleAds.latestSnapshotAt))
   if (marketing?.gtm) rows.push(makeRow('gtm', 'Google Tag Manager', RunKinds['gtm-sync'], readSyncRunState(opts.db, project.id, RunKinds['gtm-sync']), FRESH_SNAPSHOT_WARN_DAYS, null, null, ['gtm.sync.recent-failures', 'data-refresh.schedule'], FRESH_SNAPSHOT_WARN_DAYS, marketing.gtm.latestSnapshotAt))
-  const sources = opts.db.select().from(trafficSources).where(and(eq(trafficSources.projectId, project.id), isNull(trafficSources.archivedAt))).all()
+  // A paused source is staged or replaced by another, so it stopping is not a problem.
+  const sources = opts.db.select().from(trafficSources).where(and(eq(trafficSources.projectId, project.id), isNull(trafficSources.archivedAt), ne(trafficSources.status, TrafficSourceStatuses.paused))).all()
   for (const source of sources) {
     if (source.sourceType === TrafficSourceTypes['generic-log'] || isCloudflareDirectPush(source)) {
       rows.push(receivedTrafficRow(source))
