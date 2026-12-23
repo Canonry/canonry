@@ -61,6 +61,11 @@ function compile(tree) {
   imported(tree, './business-name-candidates.js', 'MAX_BUSINESS_NAME_WORDS')
   const lift = bind('belowLift', 'evidence', 'threshold')
 
+  // JavaScript rounds 0.07, and Z3 does not. Both read a whole number of quarters the same way.
+  function exact(value) {
+    assert.ok(Number.isSafeInteger(value * 4), value + ' is not a whole number of quarters')
+    return String(value)
+  }
   // Lower predicates from the actual decision tree, including early returns.
   // Null precision has separate presence and binary64 value variables.
   function expr(node, env) {
@@ -68,14 +73,12 @@ function compile(tree) {
     if (ts.isParenthesizedExpression(node)) return lower(node.expression)
     if (node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.TrueKeyword) return node.getText()
     if (ts.isStringLiteral(node)) return JSON.stringify(node.text)
-    if (ts.isNumericLiteral(node)) return node.text
+    if (ts.isNumericLiteral(node)) return exact(Number(node.text))
     if (node.kind === ts.SyntaxKind.NullKeyword) return none
     if (ts.isIdentifier(node) && node.text.startsWith('AUTO_ALIAS_')) {
       assert.equal(bindings.get(node.text), 1)
       const value = policy[node.text]
-      if (node.text.endsWith('_PRECISION')) return fp(value)
-      assert.ok(Number.isSafeInteger(value * 4))
-      return String(value)
+      return node.text.endsWith('_PRECISION') ? fp(value) : exact(value)
     }
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return '(not ' + lower(node.operand) + ')'
     const key = node.getText()
@@ -92,9 +95,8 @@ function compile(tree) {
     const right = lower(node.right)
     if (op === 'or' && env.ranking) return `(ite (= ${left} 0) ${right} ${left})`
     if (op === '<' && right.startsWith('((_ to_fp')) return `(fp.lt ${left} ${right})`
-    if (op === 'and' || op === 'or') return `(${op} ${left} ${right})`
-    // JavaScript has one kind of number. Z3 does not mix a whole number with a fraction such as 1.5.
-    const fraction = /\d\.\d/
+    // JavaScript has one kind of number. Z3 must convert a whole number beside a fraction such as 1.5.
+    const fraction = /^(?:-?\d+\.\d|\([*+-] .*\d\.\d)/s
     const beside = (term, other) => fraction.test(other) && !fraction.test(term) ? `(to_real ${term})` : term
     return `(${op} ${beside(left, right)} ${beside(right, left)})`
   }
