@@ -41,6 +41,7 @@ import { FRESH_SNAPSHOT_WARN_DAYS } from './doctor/checks/google-marketing.js'
 import { RECENT_DATA_WARN_DAYS, SYNC_LAG_WARN_MS } from './doctor/checks/traffic-source.js'
 import { RECENT_SYNC_WARN_DAYS as GBP_SYNC_STALE_DAYS } from './doctor/checks/gbp-auth.js'
 import type { ProjectInfo } from './doctor/types.js'
+import { isCloudflareDirectPush } from './traffic-recording.js'
 import type { DoctorRoutesOptions } from './doctor.js'
 
 export interface StatusRoutesOptions {
@@ -128,18 +129,29 @@ function latestDate(db: DatabaseClient, table: typeof gaDailyTotals | typeof gsc
 }
 
 /**
- * A source fed by access-log imports has no sync runs: it is graded by the
- * newest request an import read (`lastSyncedAt`), against the doctor's
- * recent-data window, since imports come when the operator sends a log.
+ * The state of a traffic source Canonry does not pull, from the days since its
+ * newest request. No sync can be late, so the doctor's recent-data window applies.
  */
-function logImportRow(source: typeof trafficSources.$inferSelect): IntegrationStatusRow {
-  const age = ageDays(source.lastSyncedAt)
+function receivedTrafficState(newestAgeDays: number | null): IntegrationStatusRow['state'] {
+  if (newestAgeDays === null) return 'never-synced'
+  return newestAgeDays >= RECENT_DATA_WARN_DAYS ? 'stale' : 'ok'
+}
+
+/**
+ * Access-log imports and a Cloudflare Worker that pushes have no sync runs, so
+ * their newest request (`lastSyncedAt`) grades them. Connecting a Worker sets
+ * that time before anything arrives: only a batch records the Worker's version.
+ */
+function receivedTrafficRow(source: typeof trafficSources.$inferSelect): IntegrationStatusRow {
+  const pushed = isCloudflareDirectPush(source)
+  const newestAt = pushed && source.lastWorkerVersion === null ? null : source.lastSyncedAt
+  const age = ageDays(newestAt)
   return {
     integration: 'traffic',
     label: source.displayName,
     runKind: RunKinds['traffic-sync'],
     sourceId: source.id,
-    state: age === null ? 'never-synced' : age >= RECENT_DATA_WARN_DAYS ? 'stale' : 'ok',
+    state: receivedTrafficState(age),
     lastSuccessAt: null,
     latestRunAt: null,
     latestRunId: null,
@@ -147,9 +159,9 @@ function logImportRow(source: typeof trafficSources.$inferSelect): IntegrationSt
     latestTrigger: null,
     consecutiveFailures: 0,
     latestError: null,
-    dataThrough: source.lastSyncedAt?.slice(0, 10) ?? null,
+    dataThrough: newestAt?.slice(0, 10) ?? null,
     dataAgeDays: age,
-    doctorChecks: ['traffic.source.recent-data'],
+    doctorChecks: pushed ? ['traffic.source.recent-data', 'traffic.source.worker-version'] : ['traffic.source.recent-data'],
   }
 }
 
@@ -191,8 +203,8 @@ export function projectIntegrationRows(opts: StatusRoutesOptions, project: typeo
   if (marketing?.gtm) rows.push(makeRow('gtm', 'Google Tag Manager', RunKinds['gtm-sync'], readSyncRunState(opts.db, project.id, RunKinds['gtm-sync']), FRESH_SNAPSHOT_WARN_DAYS, null, null, ['gtm.sync.recent-failures', 'data-refresh.schedule'], FRESH_SNAPSHOT_WARN_DAYS, marketing.gtm.latestSnapshotAt))
   const sources = opts.db.select().from(trafficSources).where(and(eq(trafficSources.projectId, project.id), isNull(trafficSources.archivedAt))).all()
   for (const source of sources) {
-    if (source.sourceType === TrafficSourceTypes['generic-log']) {
-      rows.push(logImportRow(source))
+    if (source.sourceType === TrafficSourceTypes['generic-log'] || isCloudflareDirectPush(source)) {
+      rows.push(receivedTrafficRow(source))
       continue
     }
     const row = makeRow('traffic', source.displayName, RunKinds['traffic-sync'], readSyncRunState(opts.db, project.id, RunKinds['traffic-sync'], { sourceId: source.id }), null, null, source.id, ['traffic.source.sync-lag', 'traffic.source.recent-data', 'traffic.source.sync-schedule'])

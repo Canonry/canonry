@@ -471,6 +471,10 @@ describe('POST /traffic/cloudflare/ingest', () => {
   }
 
   it('accepts a well-signed event and writes a crawler bucket', async () => {
+    // Connecting sets lastSyncedAt too, so only the first batch may end "never synced".
+    const statusRow = async () => (await h.app.inject({ url: '/api/v1/status?project=test-project' })).json().projects[0].integrations
+      .find((row: { sourceId: string | null }) => row.sourceId === sourceId)
+    expect(await statusRow()).toMatchObject({ state: 'never-synced', dataThrough: null })
     const res = await ingest({
       body: {
         schemaVersion: 1,
@@ -490,8 +494,12 @@ describe('POST /traffic/cloudflare/ingest', () => {
     expect(crawlerRows[0]!.botId).toMatch(/.+/)
     expect(crawlerRows[0]!.sourceId).toBe(sourceId)
     expect(crawlerRows[0]!.projectId).toBe(projectId)
-    expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()?.lastWorkerVersion)
-      .toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
+    const source = h.db.select().from(trafficSources).where(eq(trafficSources.id, sourceId)).get()!
+    expect(source.lastWorkerVersion).toBe(CURRENT_CLOUDFLARE_WORKER_VERSION)
+    expect(await statusRow()).toMatchObject({
+      state: 'ok', dataThrough: source.lastSyncedAt!.slice(0, 10), dataAgeDays: 0,
+      doctorChecks: ['traffic.source.recent-data', 'traffic.source.worker-version'],
+    })
     const manifests = h.db.select().from(crawlerVerificationManifestsHourly).all()
     expect(manifests).toHaveLength(1)
     expect(manifests[0]!.manifestJson).toEqual(expect.objectContaining({
