@@ -107,7 +107,7 @@ interface SectionResult {
   section: SectionName
   ok: boolean
   rows: number
-  /** It stored an answer from Bing, if only an empty list. A setting that failed or was refused is none. */
+  /** It finished with at least one answer from Bing, if only an empty list. A refused setting is no answer. */
   read?: boolean
   /** It had nothing to ask Bing, such as keyword demand with no query due. */
   idle?: boolean
@@ -223,8 +223,9 @@ function mergeWeekly(rows: readonly BingQueryStats[]): Array<{ date: string; key
  * that somebody replaced meanwhile, fails the run at once with its cause; what
  * the run already stored stays.
  *
- * A run that missed something and stored no answer from Bing is `failed`, even
- * when one section had nothing to ask, or only settings that Bing refused.
+ * With a failure, the run is `partial` only when another section finished with
+ * an answer from Bing. Without one it is `failed`: a section that had nothing
+ * to ask, or only settings that Bing refused, is no success.
  */
 export async function executeBingSync(
   db: DatabaseClient,
@@ -297,19 +298,14 @@ export async function executeBingSync(
         return
       }
       let savedRows = 0
-      let read = false
       const callsBefore = calls
       const answersBefore = answers
-      const saved = (rows: number): void => {
-        savedRows = rows
-        read = answers > answersBefore
-      }
       phase = OutcomePhases.persistence
       try {
-        saved(await work(saved))
+        const rows = await work((rows) => { savedRows = rows })
         const idle = calls === callsBefore
-        results.push({ section: name, ok: true, rows: savedRows, read, idle })
-        log.info('section.completed', { runId, projectId, section: name, rows: savedRows, idle })
+        results.push({ section: name, ok: true, rows, read: answers > answersBefore, idle })
+        log.info('section.completed', { runId, projectId, section: name, rows, idle })
       } catch (err) {
         if (endsRun(err)) throw err
         const error = describeError(err)
@@ -318,7 +314,6 @@ export async function executeBingSync(
           section: name,
           ok: false,
           rows: savedRows,
-          read,
           error,
           cause: providerFailure ? err.cause : err,
           phase: providerFailure ? OutcomePhases['provider-request'] : phase,

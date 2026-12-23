@@ -122,8 +122,8 @@ export function syncStopped(reportOutcome: (outcome: RunOutcome) => void): false
 
 /**
  * How a sync ends, from the parts it read and the parts it missed (failed, put off, or past a budget). A part
- * read halfway is both, and one with nothing to read is neither. A `partial` run counts as a success: it ends a
- * failure streak and is the last success. So a sync that read nothing never ends as one.
+ * with nothing to read is neither. A `partial` run counts as a success: it ends a failure streak and is the last
+ * success. So a sync that read nothing never ends as one.
  */
 export function syncFinalStatus(read: number, missed: number): Extract<RunStatus, 'completed' | 'partial' | 'failed'> {
   if (missed === 0) return RunStatuses.completed
