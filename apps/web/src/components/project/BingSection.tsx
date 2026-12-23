@@ -115,6 +115,7 @@ const BING_CHART_METRICS = [
 type BingChartMetric = (typeof BING_CHART_METRICS)[number]['key']
 const BING_INDEXED_KEY = 'bing-indexed'
 type BingChartKey = BingChartMetric | typeof BING_INDEXED_KEY
+const BING_CHART_KEYS: readonly BingChartKey[] = [...BING_CHART_METRICS.map(metric => metric.key), BING_INDEXED_KEY]
 
 export const BING_POSITION_HELP = 'Impression-weighted across the queries Bing names. Bing reports these per week, so the line moves weekly.'
 const BING_LIVE_HELP = 'Asks Bing directly. Counts against the shared Bing request limit for this key.'
@@ -750,7 +751,7 @@ function BingPerformanceCard({
     placeholderData: keepPreviousData,
   })
   // One figure at a time, so the chart keeps one scale.
-  const [shown, setShown] = usePageChoice<BingChartKey>('bingShow', 'clicks')
+  const [shown, setShown] = usePageChoice<BingChartKey>('bingShow', 'clicks', BING_CHART_KEYS)
   const selected = [shown]
   const [showTrend, setShowTrend] = useState(true)
 
