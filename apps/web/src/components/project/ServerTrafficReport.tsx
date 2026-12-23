@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type Key, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
@@ -342,6 +342,36 @@ interface TrafficChartPoint {
   label: string
   value: number | null
   partial: boolean
+}
+
+interface TrafficChartRow extends TrafficChartPoint {
+  /** The value of a day or hour the logs cover in full. */
+  whole: number | null
+  /** The same value again under the name of each dashed piece it is on. */
+  [piece: `part${number}`]: number | null
+}
+
+/**
+ * Today is not over, and logs can start or stop inside a day, so such a day is no drop. The solid
+ * line runs through the full ones, and a dashed piece joins each part day to the reading on either side.
+ */
+function drawPartDaysApart(points: readonly TrafficChartPoint[]): { rows: TrafficChartRow[]; pieces: `part${number}`[] } {
+  const rows: TrafficChartRow[] = points.map(point => ({ ...point, whole: point.partial ? null : point.value }))
+  const read = rows.filter(row => row.value !== null)
+  const pieces: `part${number}`[] = []
+  for (const [index, row] of read.entries()) {
+    if (!row.partial) continue
+    if (!read[index - 1]?.partial) pieces.push(`part${pieces.length}`)
+    for (const joined of read.slice(Math.max(0, index - 1), index + 2)) joined[pieces.at(-1)!] = joined.value
+  }
+  return { rows, pieces }
+}
+
+/** A hollow dot on each part day, and none on the full days a dashed piece starts or ends at. */
+function partDayDot({ cx, cy, key, payload }: { cx?: number; cy?: number; key?: Key | null; payload?: TrafficChartRow }) {
+  return payload?.partial && cx !== undefined && cy !== undefined
+    ? <circle key={key} cx={cx} cy={cy} r={3.5} fill="var(--ds-background-100)" stroke="var(--you)" strokeWidth={2} />
+    : <g key={key} />
 }
 
 function TrafficChartTooltip({
@@ -833,6 +863,7 @@ export function ServerTrafficReport({
       }
     })
   }, [report?.series.points, selectedMetric, granularity, partialBucketSet])
+  const drawn = useMemo(() => drawPartDaysApart(chartPoints), [chartPoints])
 
   const firstMeasuredIndex = useMemo(
     () => chartPoints.findIndex((point) => point.value !== null),
@@ -1293,7 +1324,7 @@ export function ServerTrafficReport({
                       <div role="img" aria-label={chartMetricTitle} className="h-[336px] w-full">
                         <ResponsiveContainer width="100%" height="100%">
                           <ComposedChart
-                            data={chartPoints}
+                            data={drawn.rows}
                             accessibilityLayer
                             margin={{ top: 18, right: 8, bottom: 0, left: 0 }}
                           >
@@ -1343,6 +1374,8 @@ export function ServerTrafficReport({
                             <RechartsTooltip
                               cursor={{ stroke: CHART_NEUTRAL.textFaint, strokeWidth: 1 }}
                               wrapperStyle={{ outline: 'none' }}
+                              // A day nobody read has no value, and says so.
+                              filterNull={false}
                               content={
                                 <TrafficChartTooltip
                                   metricLabel={METRIC_LABELS[selectedMetric]}
@@ -1350,9 +1383,23 @@ export function ServerTrafficReport({
                                 />
                               }
                             />
+                            {drawn.pieces.map(piece => (
+                              <Line
+                                key={piece}
+                                type="linear"
+                                dataKey={piece}
+                                stroke="var(--you)"
+                                strokeWidth={2.25}
+                                strokeDasharray="3 5"
+                                dot={partDayDot}
+                                activeDot={false}
+                                connectNulls
+                                isAnimationActive={false}
+                              />
+                            ))}
                             <Line
                               type="linear"
-                              dataKey="value"
+                              dataKey="whole"
                               name={METRIC_LABELS[selectedMetric]}
                               stroke="var(--you)"
                               strokeWidth={2.25}
