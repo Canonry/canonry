@@ -9,6 +9,9 @@ import { formatSweepDay } from './format-helpers.js'
 
 const DAY_MS = 86_400_000
 
+/** Among the traffic sources, only a Cloudflare Worker that sends its logs itself has this check. */
+const SENDS_ITS_OWN_LOGS = 'traffic.source.worker-version'
+
 export interface SourceUpdates {
   /**
    * - `waiting`: connected, and nothing was read yet.
@@ -28,7 +31,8 @@ export interface SourceUpdates {
  * quiet site has after an update an hour ago, and one that updates weekly has most of the week.
  */
 export function sourceUpdates(
-  row: Pick<IntegrationStatusRow, 'integration' | 'state' | 'schedule' | 'overdueSince' | 'lastSuccessAt' | 'dataThrough'>,
+  row: Pick<IntegrationStatusRow, 'integration' | 'state' | 'schedule' | 'overdueSince' | 'lastSuccessAt' | 'dataThrough'>
+    & Partial<Pick<IntegrationStatusRow, 'doctorChecks'>>,
 ): SourceUpdates {
   const last = row.lastSuccessAt
     ? formatSweepDay(row.lastSuccessAt)
@@ -38,9 +42,9 @@ export function sourceUpdates(
   if (row.schedule === IntegrationScheduleStates.off) return as('paused')
   if (row.state === IntegrationStates.failing) return as('stopped')
   if (row.state === IntegrationStates['never-synced']) return as('waiting')
-  // Logs sent as files have no updates to miss.
+  // Logs sent as files have no updates to miss. A Worker has none either, but once the server calls it stale it has been silent for a week.
   const late = row.schedule === IntegrationScheduleStates.on
     ? daysSince(row.overdueSince) > 1
-    : daysSince(row.lastSuccessAt) > (row.integration === StatusIntegrations.traffic ? 1 : 2)
+    : row.doctorChecks?.includes(SENDS_ITS_OWN_LOGS) || daysSince(row.lastSuccessAt) > (row.integration === StatusIntegrations.traffic ? 1 : 2)
   return as(row.state === IntegrationStates.stale && late ? 'stopped' : 'working')
 }

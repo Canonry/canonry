@@ -165,7 +165,10 @@ it('calls a source stopped only when it keeps failing or an update is really mis
   // A quiet site has no newer day of data, although it was read yesterday.
   expect(says({ schedule: 'none', lastSuccessAt: ago(1.5) })).toBe('working')
   expect(says({ schedule: 'none', lastSuccessAt: ago(1.5), integration: 'traffic' })).toBe('stopped')
-  expect(says({ schedule: 'none', lastSuccessAt: null, integration: 'traffic', dataThrough: '2026-01-02' })).toBe('working, old')
+  // Neither has updates of its own: a log file comes when someone sends it, and a Worker should never go silent.
+  const received = { schedule: 'none', lastSuccessAt: null, integration: 'traffic', dataThrough: '2026-01-02' } as const
+  expect(says({ ...received, doctorChecks: ['traffic.source.recent-data'] })).toBe('working, old')
+  expect(says({ ...received, doctorChecks: ['traffic.source.recent-data', 'traffic.source.worker-version'] })).toBe('stopped, old')
   expect(says({ state: 'failing', lastSuccessAt: ago(0.1) })).toBe('stopped')
   expect(says({ state: 'failing', schedule: 'off' })).toBe('paused')
   expect(says({ state: 'ok', schedule: 'off', lastSuccessAt: ago(0.1) })).toBe('paused')
