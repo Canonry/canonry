@@ -21,6 +21,7 @@ async function fixture(input: { clientName?: string; workspaceName?: string; wor
   const registeredRedirect = input.redirectUri ?? redirectUri
   const workspaceOrigin = input.workspaceOrigin ?? 'http://127.0.0.1:1'
   const held = await holdPort()
+  running.push({ close: async () => { held.close() } })
   const { port } = held
   const issuer = `http://127.0.0.1:${port}`
   const directory = mkdtempSync(join(tmpdir(), 'canonry-gateway-browser-'))
@@ -81,7 +82,7 @@ async function fixture(input: { clientName?: string; workspaceName?: string; wor
     return { path: location.pathname, csrf, document, referrerPolicy: response.headers.get('referrer-policy'), contentSecurityPolicy: response.headers.get('content-security-policy') }
   }
   const close = async () => {
-    try { await gateway.close() } finally { held.close(); rmSync(directory, { recursive: true, force: true }) }
+    try { await gateway.close() } finally { rmSync(directory, { recursive: true, force: true }) }
   }
   const built = { issuer, redirectUri: registeredRedirect, request, authorize, consent, cookies, close, server: gateway.server }
   running.push(built)
