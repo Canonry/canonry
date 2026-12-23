@@ -25,6 +25,8 @@ const SAMPLE_RECORDS = {
   discoverySession: async ({ read }: Lookup) => (await read('discover/sessions'))[0]?.id,
   insight: async ({ read }: Lookup) => (await read('insights'))[0]?.id,
   trafficSource: async ({ read }: Lookup) => (await read('traffic/sources')).sources[0]?.id,
+  journeyVisitor: async ({ read }: Lookup) => (await read('journeys')).visitors[0]?.visitorKey,
+  agentJourney: async ({ read }: Lookup) => (await read('traffic/agent-journeys')).journeys[0]?.id,
   firstAnswerRun: async ({ read }: Lookup) => (await read('runs'))[0]?.id,
   lastAnswerRun: async ({ read }: Lookup) => (await read('runs')).at(-1)?.id,
   googleAdsSnapshot: async ({ read }: Lookup) => (await read('google-ads/snapshots')).snapshots[0]?.id,
@@ -68,12 +70,14 @@ const PATH_PARAMETERS: Record<string, RecordKind | 'project'> = {
   '/api/v1/projects/:name/google-ads/snapshots/:snapshotId': 'googleAdsSnapshot',
   '/api/v1/projects/:name/gtm/snapshots/:snapshotId': 'gtmSnapshot',
   '/api/v1/projects/:name/insights/:id': 'insight',
+  '/api/v1/projects/:name/journeys/:visitorKey': 'journeyVisitor',
   '/api/v1/projects/:name/measurement-plan/versions/:revision': 'planRevision',
   '/api/v1/projects/:name/measurement-query-sets/:setId': 'querySet',
   '/api/v1/projects/:name/research/runs/:runId': 'researchRun',
   '/api/v1/projects/:name/agent-readiness/runs/:runId': 'siteAuditRun',
   // The deprecated technical-aeo twin of every Agent Readiness read is allowlisted too.
   '/api/v1/projects/:name/technical-aeo/runs/:runId': 'siteAuditRun',
+  '/api/v1/projects/:name/traffic/agent-journeys/:journeyId': 'agentJourney',
   '/api/v1/projects/:name/traffic/sources/:id': 'trafficSource',
   '/api/v1/runs/:id': 'firstAnswerRun',
 }
