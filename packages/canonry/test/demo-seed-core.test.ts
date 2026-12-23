@@ -42,6 +42,19 @@ describe('seedDemoCore', () => {
     expect(body.populations.find(population => population.queryClass === 'non-brand')!.summary.citationCoverage.rate).toBeLessThan(1)
   })
 
+  it('measures every simple query under the names it is tracked by today, and files each under a topic', async () => {
+    const tracking = await app.inject('/api/v1/projects/summit-roofing/query-tracking')
+    expect(tracking.statusCode, tracking.body).toBe(200)
+    const { tracked } = tracking.json() as { tracked: Array<{ queryText: string; state: string }> }
+    expect(tracked.filter(query => query.state !== 'tracked')).toEqual([])
+    const topics = await app.inject('/api/v1/projects/summit-roofing/topics')
+    expect(topics.statusCode, topics.body).toBe(200)
+    const body = topics.json() as { topics: Array<{ name: string; queries: string[] }>; unassigned: string[] }
+    expect(body.topics.map(topic => [topic.name, topic.queries.length])).toEqual([['New roofs and gutters', 4], ['Repairs and leaks', 3], ['Before you hire', 3]])
+    expect(body.unassigned).toEqual([])
+    expect(tracked).toHaveLength(10)
+  })
+
   function loadPlan(): MeasurementPlanV2 {
     const project = db.select().from(projects).where(eq(projects.name, 'harbor-resorts')).get()!
     const planRow = db.select().from(measurementPlans).where(eq(measurementPlans.projectId, project.id)).get()!
