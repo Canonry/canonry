@@ -214,8 +214,10 @@ so run `pnpm prove` at final validation. To see whether a function is proved,
 run `pnpm proof:inventory` or search for its name under `scripts/proofs`.
 
 Z3 runs beside LemmaScript and Dafny on hosts with four or more CPUs; smaller
-hosts run them in sequence. Dafny uses at most two workers. Each Z3 claim has its
-own process, and the processes use a third of the cores.
+hosts run them in sequence. Dafny runs twice side by side, once for the rules and
+once for the models, because it needs longer for each proof when it has more text
+loaded. Each run has two workers, or one on hosts with fewer than eight CPUs. Each
+Z3 claim has its own process, and the processes use a third of the cores.
 
 Each proof has a limit on solver work, not on time, so a busy machine makes the
 proofs slower and does not change the result. The 10-minute limit for each proof

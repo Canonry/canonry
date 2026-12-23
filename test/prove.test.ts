@@ -78,14 +78,14 @@ method Generated(n: int) returns (m: nat) { m := n; }
 ` })
   expect(failures.map(failure => failure.replace(file, '').split(/, so|\. Read/)[0])).toEqual([
     '#reached (moved): the code breaks this contract.',
+    '#tone (loose): the contract allows two different answers for the same input',
+    '#tone (empty): the contract allows two different answers for the same input',
     // Not `Holds`, the lemma above them. Each file is the one that declares this name.
     'the proof model Population in scripts/proofs/health.dfy does not verify',
     'the proof model Measured in scripts/proofs/aggregation.dfy does not verify',
     'the proof model MetricClass in scripts/proofs/metrics.dfy does not verify',
     'the proof model HealthRow in scripts/proofs/health.dfy does not verify',
     'the proof model Generated in scripts/proofs/ does not verify',
-    '#tone (loose): the contract allows two different answers for the same input',
-    '#tone (empty): the contract allows two different answers for the same input',
   ])
   // `Open` misses a brace, so Dafny stops at the next declaration.
   const [open] = await verify([entry('reached(n)', ['outcome === (n >= 50)'])], {

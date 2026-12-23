@@ -83,7 +83,7 @@ ${fits('answer_a')}${fits('answer_b')}  ensures ${same}
 
 /**
  * Returns one message per failed check, or an empty list.
- * `models` returns further Dafny (histories and other lemmas) to verify in the same run.
+ * `models` returns further Dafny (histories and other lemmas), which may use the rules.
  * `alongside` runs while Dafny verifies, on hosts with the cores for it.
  * @param {object[]} rules
  * @param {{ program?: string, models?: () => Promise<string>, alongside?: () => Promise<string[]> }} [options]
@@ -94,7 +94,6 @@ export async function verify(rules, { program, models, alongside } = {}) {
   assert.ok(byId.size, 'Empty proof registry')
   assert.equal(byId.size, rules.length, 'Duplicate proof names')
   const verifier = dafny()
-  const cores = availableParallelism()
   const cwd = mkdtempSync(join(tmpdir(), 'canonry-proof-'))
   try {
     writeFileSync(join(cwd, 'rules.ts'), program ?? await translate(rules))
@@ -103,22 +102,28 @@ export async function verify(rules, { program, models, alongside } = {}) {
       models?.(),
     ])
     assert.equal(generator.status, 0, `A function ${LIMITS} ${generator.stderr.trim().split('\n').at(-1)}`)
-    const generated = readFileSync(join(cwd, 'rules.dfy'), 'utf8') + '\n' + extra
-    const code = generated.replace(/"(?:[^"\\]|\\.)*"/g, '""')
+    const generated = readFileSync(join(cwd, 'rules.dfy'), 'utf8')
+    const code = `${generated}\n${extra}`.replace(/"(?:[^"\\]|\\.)*"/g, '""')
     assert.ok(!/\b(?:assume|axiom|requires)\b|:verify\s+false/.test(code), 'The new proof would rest on an assumption. `%` is not supported.')
-    const proof = [generated, ...rules.map(rule => oneAnswer(generated, rule))].join('\n')
-    writeFileSync(join(cwd, 'rules.dfy'), proof)
-    const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--resource-limit', String(WORK_LIMIT), '--verification-time-limit', String(DEADLINE_MINUTES * 60), '--progress', 'Batch', 'rules.dfy'], cwd)
-    const [{ status, stdout, stderr }, sideFailures = []] = await Promise.all([verification, alongside?.()])
-    // The progress lines only show that Dafny is alive.
-    const report = stdout.replace(/^Verified \d+\/\d+ [^\n]*\n/gm, '').trim()
-    console.log(report)
-    if (status === 0) return sideFailures
+    // Dafny needs longer for each proof when it has more text loaded, so two runs take half the time of one.
+    // The run for the models reads the rules, and leaves proving them to the other run.
+    const texts = { rules: [generated, ...rules.map(rule => oneAnswer(generated, rule))].join('\n') }
+    if (extra) texts.models = `include "rules.dfy"\n${extra}`
+    for (const name in texts) writeFileSync(join(cwd, `${name}.dfy`), texts[name])
+    const workers = availableParallelism() < 8 ? '1' : '2'
+    async function prove(name) {
+      const result = await run(verifier, ['verify', '--cores', workers, '--resource-limit', String(WORK_LIMIT), '--verification-time-limit', String(DEADLINE_MINUTES * 60), '--progress', 'Batch', `${name}.dfy`], cwd)
+      // The progress lines only show that Dafny is alive.
+      const report = result.stdout.replace(/^Verified \d+\/\d+ [^\n]*\n/gm, '').trim()
+      console.log(report)
+      return { ...result, errors: [...report.matchAll(/^(rules|models)\.dfy\((\d+),(\d+)\): Error:? ?(.*)$/gm)] }
+    }
+    const [runs, sideFailures = []] = await Promise.all([Promise.all(Object.keys(texts).map(prove)), alongside?.()])
 
     // Point at the production function or the model lemma. The generated file is already gone when an agent reads this.
-    const lines = proof.split('\n')
     const failures = new Map()
-    for (const [, line, column, error] of report.matchAll(/^rules\.dfy\((\d+),(\d+)\): Error:? ?(.*)$/gm)) {
+    for (const [, name, line, column, error] of runs.flatMap(({ errors }) => errors)) {
+      const lines = texts[name].split('\n')
       // Dafny stops before the name of a declaration when the one above it misses a brace.
       const [start = '', next = ''] = DECLARATION.exec(lines[line - 1]) ?? []
       const above = Number(column) < start.length - next.length
@@ -140,14 +145,17 @@ export async function verify(rules, { program, models, alongside } = {}) {
     }
     // A body that cannot be modelled makes every later message about it noise.
     const messages = [...failures.values()].flatMap(entry => entry.function ?? Object.values(entry))
-    if (status === 'silent') {
-      const [, waiting = 'the first proof'] = /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
-      messages.push(`Dafny stopped at ${waiting}: no output for ${SILENCE_MINUTES} minutes. Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run it again.`)
-    } else if (status !== 4 || !messages.length) {
-      // Exit 4 is a finished run with failed proofs. Any other one can hide proofs without a result.
-      messages.push([`Dafny failed with exit ${status}`, stderr.trim().split('\n')[0]].filter(Boolean).join(': '))
+    for (const { status, stdout, stderr, errors } of runs) {
+      if (status === 'silent') {
+        const [, waiting = 'the first proof'] = /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
+        messages.push(`Dafny stopped at ${waiting}: no output for ${SILENCE_MINUTES} minutes. Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run it again.`)
+      } else if (status !== 0 && (status !== 4 || !errors.length)) {
+        // Exit 4 is a finished run with failed proofs. Any other one can hide proofs without a result.
+        messages.push([`Dafny failed with exit ${status}`, stderr.trim().split('\n')[0]].filter(Boolean).join(': '))
+      }
     }
-    return [...sideFailures, ...messages]
+    // Both runs read the rules, so a mistake in their text fails both.
+    return [...sideFailures, ...new Set(messages)]
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
