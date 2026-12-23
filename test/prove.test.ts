@@ -112,13 +112,18 @@ it('refuses a proof text that takes something for granted, and no word outside t
     'method F() ensures false decreases * { while true decreases * {} }',
     'lemma {:selective_checking} F() ensures false {}',
     'abstract module A { lemma F() ensures false }',
+    'trait T { lemma F() ensures false }',
+    'type Empty = n: int | n > 9 && n < 5 witness *',
     // None of these quotes opens a string.
     '// 5" wide\nlemma {:axiom} F() ensures false // 6" wide',
     'const q := \'"\' lemma {:axiom} F() ensures false const r := \'"\'',
     'const q := @"\\" lemma {:axiom} F() ensures false const r := ""',
     '/* " */ lemma {:axiom} F() ensures false // "',
+    '/* /* */ " */ lemma {:axiom} F() ensures false // "',
+    'function f(c\': char): string { [c\',\'"\'] } lemma {:axiom} F() ensures false // "',
+    'const q := [\'😀\',\'"\'] lemma {:axiom} F() ensures false // "',
   ]) expect(assumption(text), text).toBeTruthy()
-  expect(assumption('lemma F() ensures "assume \\" axiom" != "" && \'"\' != \'a\' {} // "requires')).toBeUndefined()
+  expect(assumption('/* We assume "nothing. */ lemma F() ensures "assume \\" axiom" != "" && \'"\' != \'a\' {} // "requires')).toBeUndefined()
   await expect(verify([entry('reached(n)', ['outcome === (n >= 50)'])], { models: async () => 'include "other.dfy"' }))
     .rejects.toThrow('would rest on an assumption, `include`')
 }, 60_000)

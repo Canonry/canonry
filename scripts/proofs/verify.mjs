@@ -20,14 +20,15 @@ const problems = {
   one_answer: 'the contract allows two different answers for the same input, so it could pass on broken code. Add postconditions until only one outcome fits.',
 }
 
-/**
- * What a proof text takes for granted, if anything. Dafny ends with exit 0 for each of these,
- * and refuses other ways itself, such as a missing body. Words in comments, strings and
- * characters do not count. `/*` does, because a quote in such a comment could hide code from here.
- */
+// Reads a proof text like Dafny's scanner: a comment, string or character, or else a name, which can hold a `'`.
+const PROSE = /(\/\/[^\n]*|\/\*(?:(?!\/\*)[\s\S])*?\*\/|@"(?:[^"]|"")*"|"(?:[^"\\\n]|\\.)*"|'(?:[^\w'?\\\n]|\\'|\\[^'\n]+)')|[\w'?]+/gu
+// Dafny takes each of these for granted and ends with exit 0. It refuses others itself, such as a lemma without
+// a body. A type with `witness *` can be empty, and then every lemma about it holds.
+const ASSUMPTION = /\b(?:abstract|assume|[Aa]xiom|expect|include|requires|selective_checking|trait)\b|\b(?:decreases|witness)\s*\*|:verify\s+false|\/\*/
+
+/** The first words with which a proof text takes something for granted, if any. */
 export function assumption(text) {
-  const code = text.replace(/\/\/.*|@"(?:[^"]|"")*"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.[^']*)'/g, ' ')
-  return /\b(?:abstract|assume|[Aa]xiom|expect|include|requires|selective_checking)\b|\bdecreases\s*\*|:verify\s+false|\/\*/.exec(code)?.[0]
+  return ASSUMPTION.exec(text.replace(PROSE, (token, prose) => prose ? ' ' : token))?.[0]
 }
 
 // A line of the proof text that declares something, and its name. Attributes such as `{:axiom}` can come first.
