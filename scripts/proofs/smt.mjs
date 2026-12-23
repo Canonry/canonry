@@ -25,6 +25,24 @@ function solver(dafny) {
   return z3
 }
 
+/**
+ * Whether Z3 reads `side` as the one term JavaScript built. It decodes escapes, stops at a NUL
+ * and takes any number of terms in `distinct`, so a false claim could come out as proved.
+ */
+function readsAsWritten(side) {
+  // An apostrophe for each string. One that touches another token had an escaped quote.
+  const text = side.replace(/"[^"]*"/g, '\'')
+  if (/\\|[^\n\x20-\x7e]/.test(side) || /[^\s(]'|'[^\s)]|[";|]/.test(text)) return false
+  const tokens = text.match(/[()]|[^\s()]+/g) ?? []
+  let depth = 0
+  // Only the last token may complete the term.
+  return tokens.length > 0 && tokens.every((token, index) => {
+    if (token === '(') depth++
+    if (token === ')') depth--
+    return index === tokens.length - 1 ? depth === 0 : depth > 0
+  })
+}
+
 /** Returns one message for each claim that is not proved, or nothing. */
 export async function proveEquivalences(dafny, claims, cwd) {
   const z3 = solver(dafny)
@@ -60,10 +78,13 @@ export async function proveEquivalences(dafny, claims, cwd) {
       '(get-info :reason-unknown)',
       '(get-info :rlimit)',
     ].join('\n'))
-    return { name, file }
+    return { name, file, sides: [actual, expected] }
   })
   assert.ok(problems.length, 'Missing equivalence checks')
-  async function solve({ name, file }) {
+  async function solve({ name, file, sides }) {
+    if (!sides.every(readsAsWritten)) {
+      return `Z3 would misread ${name}. Build each side as one term in printable ASCII, without a backslash, a doubled quote or a comment.`
+    }
     let output
     try {
       const { stdout, stderr } = await promisify(execFile)(z3, ['-smt2', file], { cwd, timeout: DEADLINE_MINUTES * 60_000 })
