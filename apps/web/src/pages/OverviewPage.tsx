@@ -872,6 +872,20 @@ export function OverviewPage() {
       return row.selectedMention.rate
     }
 
+    // Visits order by their own change: real moves first, then small ones, then projects whose visits have none.
+    const byVisits = prefs.view === 'charts' && prefs.metric === 'visits'
+    const visitsMove = (row: ProjectRowVm, sign: 1 | -1): { real: boolean; size: number } | null => {
+      const change = visitsChangeDelta(row.visits)
+      const size = sign * (row.visits.changePct ?? 0)
+      return change && size > 0 ? { real: change.real, size } : null
+    }
+    const byVisitsMove = (sign: 1 | -1) => (a: ProjectRowVm, b: ProjectRowVm) => {
+      const [am, bm] = [visitsMove(a, sign), visitsMove(b, sign)]
+      if (am && bm) return Number(bm.real) - Number(am.real) || bm.size - am.size || byName(a, b)
+      if (am || bm) return am ? -1 : 1
+      return Number(b.visits.connected) - Number(a.visits.connected) || (b.visits.sessions ?? -1) - (a.visits.sessions ?? -1) || byName(a, b)
+    }
+
     return [...filteredRows].sort((a, b) => {
       if (prefs.order === 'name') return byName(a, b)
       if (prefs.order === 'lowest' || prefs.order === 'highest') {
@@ -883,6 +897,7 @@ export function OverviewPage() {
         if (av !== bv) return prefs.order === 'lowest' ? av - bv : bv - av
         return byName(a, b)
       }
+      if (byVisits) return byVisitsMove(prefs.order === 'biggest-gain' ? 1 : -1)(a, b)
       if (prefs.order === 'biggest-gain') {
         const ag = a.biggestRealGain
         const bg = b.biggestRealGain
