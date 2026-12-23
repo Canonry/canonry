@@ -80,6 +80,8 @@ describe('stored status integration parity', () => {
       const rows = await f.read()
       expect(Object.fromEntries(rows.filter(row => row.integration !== 'traffic').map(row => [row.integration, row.state]))).toEqual({ gsc: 'stale', ga: 'stale', gbp: 'ok', bing: 'ok', 'bing-search': 'stale', ads: 'ok', 'google-ads': 'ok', gtm: 'ok' })
       expect(rows.filter(row => row.integration === 'traffic').map(row => ({ sourceId: row.sourceId, state: row.state })).sort((a, b) => a.sourceId!.localeCompare(b.sourceId!))).toEqual([{ sourceId: 'fresh', state: 'ok' }, { sourceId: 'lagged', state: 'stale' }])
+      // A data refresh keeps all but the traffic sources current, so each of those rows names the check of its schedule.
+      expect(rows.filter(row => row.doctorChecks.includes('data-refresh.schedule')).map(row => row.integration).sort()).toEqual(['ads', 'bing', 'bing-search', 'ga', 'gbp', 'google-ads', 'gsc', 'gtm'])
       dbAgeAllRuns(f.db, daysAgo(8))
       const oldRows = await f.read()
       expect(oldRows.filter(row => !['bing', 'traffic'].includes(row.integration)).every(row => row.state === 'stale')).toBe(true)
