@@ -3,8 +3,8 @@ import { CheckCategories, CheckScopes, CheckStatuses, isScheduleEnabled, Schedul
 import { allSchedules as schedules } from '@canonry/canonry-db'
 import { calendarRecurrence, schedulerRefusal } from '../../schedule-utils.js'
 import type { CheckDefinition, DoctorContext, ProjectInfo } from '../types.js'
-import { canPause, keptCron, listed, unknownZoneFlag, type StoredTiming } from './stored-schedules.js'
-import { calendarLabel, gradesDataRefreshSchedule, gradesTrafficSyncSchedule } from './sync-schedules.js'
+import { canPause, keptCron, listed, turnRefreshOn, unknownZoneFlag, type StoredTiming } from './stored-schedules.js'
+import { calendarLabel, gradesDataRefreshSchedule, gradesTrafficSyncSchedule, pausedRefreshJobs } from './sync-schedules.js'
 
 /**
  * The check that grades the project's schedule of this kind instead, if one
@@ -72,18 +72,25 @@ function setAgain(projectName: string, row: GradedRow): string {
   return `Set it again, for example with \`canonry schedule set ${project} --kind ${row.kind} --preset ${suggestedPreset(row.kind)}${zone} --expected-updated-at ${version}\``
 }
 
-/** One refused schedule's next step for an alert, and every way to clear it for the doctor. */
-function fixes(projectName: string, row: GradedRow): { needed: boolean; next: string; all: string } {
-  const project = shellQuote(projectName)
+/** One refused schedule's next step for an alert, null when that has too many commands for one, and every way to clear it for the doctor. */
+function fixes(ctx: DoctorContext, project: ProjectInfo, row: GradedRow): { needed: boolean; next: string | null; all: string } {
+  const name = shellQuote(project.name)
   const needed = UNNEEDED[row.kind] === undefined
-  const pause = `\`canonry schedule disable ${project} --kind ${row.kind}\``
-  const remove = `\`canonry schedule remove ${project} --kind ${row.kind} --expected-updated-at ${shellQuote(row.updatedAt)}\``
+  const pause = `\`canonry schedule disable ${name} --kind ${row.kind}\``
+  const remove = `\`canonry schedule remove ${name} --kind ${row.kind} --expected-updated-at ${shellQuote(row.updatedAt)}\``
   const offer = offeredFix(needed, canPause(row))
   if (offer === 'remove') {
-    const next = `${UNNEEDED[row.kind]}, so remove it with ${remove}.`
-    return { needed, next, all: next }
+    // Pausing a job hands it back to a combined refresh that is on (`refreshSchedules`). Once this one is gone, only the job's own schedule runs it again.
+    const paused = row.kind === SchedulableRunKinds['data-refresh'] ? pausedRefreshJobs(ctx, project) : []
+    if (paused.length === 0) {
+      const next = `${UNNEEDED[row.kind]}, so remove it with ${remove}.`
+      return { needed, next, all: next }
+    }
+    const all = `The ${listed(paused.map(job => job.kind))} ${paused.length === 1 ? 'schedule is' : 'schedules are'} turned off, so ${listed(paused.map(job => job.data))} data does not refresh on its own. `
+      + `${turnRefreshOn(project, paused)} Either way, remove the data-refresh schedule, which no other source needs, with ${remove}.`
+    return { needed, next: paused.length === 1 ? all : null, all }
   }
-  const set = setAgain(projectName, row)
+  const set = setAgain(project.name, row)
   return { needed, next: `${set}.`, all: `${set}, or ${offer === 'set-or-pause' ? `pause it with ${pause}` : `remove it with ${remove}`}.` }
 }
 
@@ -141,7 +148,7 @@ const scheduleCronCheck: CheckDefinition = {
     }
     const refused = graded.flatMap((row) => {
       const refusal = schedulerRefusal(row)
-      return refusal ? [{ ...refusal, row, fix: fixes(project.name, row) }] : []
+      return refusal ? [{ ...refusal, row, fix: fixes(ctx, project, row) }] : []
     })
     if (refused.length === 0) {
       return {
@@ -172,7 +179,7 @@ const scheduleCronCheck: CheckDefinition = {
           ? `The scheduler cannot run the ${only.row.kind} schedule, so it never starts.`
           : `The scheduler cannot run ${refused.length} schedules, so they never start.`,
         // Chat receivers cut a long field, and half a command is worse than none.
-        next: only ? only.fix.next : `Run \`canonry doctor --project ${shellQuote(project.name)} --check schedules.cron.runnable\` for each one's fix.`,
+        next: only?.fix.next ?? `Run \`canonry doctor --project ${shellQuote(project.name)} --check schedules.cron.runnable\` for ${only ? 'the commands that fix it' : "each one's fix"}.`,
       },
     }
   },

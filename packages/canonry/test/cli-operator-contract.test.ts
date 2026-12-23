@@ -867,11 +867,13 @@ describe('operator CLI installation changes', () => {
       { check: refresh, stored: [{ kind: 'gbp-sync', cronExpr: '0 6 * * *', enabled: false }, { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'Not/AZone' }], finding: 'invalid', cleared: 'skipped', after: [{ kind: 'ga-sync', preset: 'daily', enabled: true }, { kind: 'gbp-sync', cronExpr: '0 6 * * *', enabled: false }] },
       { check: refresh, stored: [{ kind: 'data-refresh', cronExpr: '5/15 * * * *', timezone: 'Not/AZone' }], finding: 'invalid', after: [{ kind: 'data-refresh', preset: 'daily', timezone: 'UTC', enabled: true }] },
       { check: refresh, stored: [{ kind: 'ga-sync', cronExpr: '5/15 * * * *', timezone: 'Not/AZone', enabled: false }], finding: 'own-schedules', cleared: 'skipped', after: [{ kind: 'ga-sync', preset: 'daily', timezone: 'UTC', enabled: true }] },
+      // Paused, GA4 is back in a combined refresh that never runs. Its own schedule takes over before that one goes.
+      { check: timers, stored: [{ kind: 'ga-sync', cronExpr: '0 6 * * *', enabled: false }, { kind: 'data-refresh', cronExpr: '30 12 * * *', timezone: 'Not/AZone' }], finding: 'unrunnable', after: [{ kind: 'ga-sync', cronExpr: '0 6 * * *', enabled: true }] },
     ]
     for (const { check, stored, finding, cleared = 'ok', after } of cases) {
       store(stored)
       const broken = await grade(check)
-      expect(broken.code).toMatch(new RegExp(`schedule\\.${finding}$`))
+      expect(broken.code.endsWith(`.${finding}`), broken.code).toBe(true)
       const printed = commands(broken.remediation ?? '')
       expect(printed.length, broken.remediation ?? finding).toBeGreaterThan(0)
       for (const words of printed) await run(words)

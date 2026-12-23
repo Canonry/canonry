@@ -605,7 +605,9 @@ it('asks for a schedule for every other source a data refresh covers, unless som
     stored('example', 'data-refresh', '5/15 * * * *', 'UTC')
     expect(await refresh(), source).toEqual({ ...off, durationMs: expect.any(Number) })
     const remove = `canonry schedule remove example --kind data-refresh --expected-updated-at ${EDITED_AT}`
-    expect((await grade('example'))!.remediation, source).toBe(`No connected source needs it, so remove it with \`${remove}\`.`)
+    // Removing it leaves the paused job with only its own schedule, so the fix says how to turn that back on.
+    const fix = `The ${kind} schedule is turned off, so ${name} data does not refresh on its own. To turn it back on: \`canonry schedule enable example --kind ${kind}\`. Either way, remove the data-refresh schedule, which no other source needs, with \`${remove}\`.`
+    expect(await grade('example'), source).toMatchObject({ remediation: fix, alert: { next: fix } })
 
     // A combined refresh would run that job again, even one whose source is disconnected for now. So no fix sets, repairs or enables one.
     connected = new Set(['gsc'])
@@ -686,7 +688,9 @@ it('sets old integration data aside while the schedule that refreshes it is turn
   const setSchedule = (kind: string) => `or set a ${kind} schedule: \`canonry schedule set example --kind ${kind} --preset daily\`.`
   expect((await expectPass(ids))['ga.data.recent-data']).toMatchObject({ status: 'warn', urgent: true, remediation: expect.stringContaining(setSchedule('data-refresh')) })
   await putSchedule({ kind: 'data-refresh', preset: 'daily' })
-  await expectPass(ids)
+  // A stored schedule set again would lose its timing or stay paused, so the fix offers one only while neither is stored.
+  const syncOnly = 'Run `canonry ga sync example`.'
+  expect((await expectPass(ids))['ga.data.recent-data']!.remediation).toBe(syncOnly)
   await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })
   expect((await expectPass([]))['ga.data.recent-data']).not.toHaveProperty('urgent')
   // The same for a combined refresh whose calendar is not JSON. A job on its own schedule stays on it, whatever that one's calendar holds.
@@ -701,8 +705,7 @@ it('sets old integration data aside while the schedule that refreshes it is turn
   // Each job leaves the combined refresh for its own schedule while that is on. Turned off, it has none to go back to while that one is off too.
   for (const [index, id] of ids.entries()) {
     await putSchedule({ kind: data[id].job, preset: 'daily' })
-    // Set again, a stored schedule would lose its timing or stay paused, so the fix never offers that.
-    expect((await expectPass([id], ids.slice(0, index)))[id]!.remediation).not.toContain('schedule set')
+    await expectPass([id], ids.slice(0, index))
     await putSchedule({ kind: data[id].job, preset: 'daily', enabled: false })
   }
   await expectPass([], ids)
@@ -711,7 +714,12 @@ it('sets old integration data aside while the schedule that refreshes it is turn
   await expectPass(ids)
   db.update(schedules).set({ timezone: 'Mars/Olympus_Mons' }).where(eq(schedules.kind, 'data-refresh')).run()
   const broken = await expectPass(ids)
-  expect(broken['ga.data.recent-data']).toMatchObject({ status: 'warn', urgent: true, remediation: 'Run `canonry ga sync example`.' })
+  expect(broken['ga.data.recent-data']).toMatchObject({ status: 'warn', urgent: true, remediation: syncOnly })
+  // Turning four connected sources back on takes too many commands for an alert.
+  expect(await grade('example')).toMatchObject({
+    remediation: expect.stringMatching(/ To turn them back on: (`canonry schedule enable example --kind [a-z-]+-sync`(, | and |\. )){4}Either way, remove the data-refresh schedule, /),
+    alert: { next: 'Run `canonry doctor --project example --check schedules.cron.runnable` for the commands that fix it.' },
+  })
   db.$client.exec(`UPDATE schedules SET recurrence = '{' WHERE kind = 'data-refresh'`)
   await expectPass(ids)
   db.$client.exec(`UPDATE schedules SET recurrence = NULL WHERE kind = 'data-refresh'`)
@@ -721,6 +729,9 @@ it('sets old integration data aside while the schedule that refreshes it is turn
   }
   // A combined refresh would run those again, so the fix is that one's own schedule.
   expect((await expectPass(['gsc.data.recent-data'], ids))['gsc.data.recent-data']!.remediation).toContain(setSchedule('gsc-sync'))
+  await putSchedule({ kind: 'ga-sync', preset: 'daily', enabled: true })
+  expect((await expectPass(['ga.data.recent-data', 'gsc.data.recent-data'], ids))['ga.data.recent-data']!.remediation).toBe(syncOnly)
+  await putSchedule({ kind: 'ga-sync', preset: 'daily', enabled: false })
 
   // A broken date is a bad row, not old data, so it is reported while the schedule is off.
   await putSchedule({ kind: 'data-refresh', preset: 'daily', enabled: false })

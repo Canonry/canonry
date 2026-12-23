@@ -278,7 +278,7 @@ function refreshedIntegrations(ctx: DoctorContext, project: ProjectInfo) {
       combined: jobs.filter(job => relies(job.kind)),
       off: jobs.flatMap((job) => {
         const own = stored.get(job.kind)
-        return own && !own.on ? [{ ...own, kind: job.kind }] : []
+        return own && !own.on ? [{ ...own, kind: job.kind, data: job.data }] : []
       }),
     })),
     anyOff,
@@ -290,6 +290,11 @@ const usesCombinedRefresh = (integration: ReturnType<typeof refreshedIntegration
 /** Whether `data-refresh.schedule` grades the project's data-refresh schedule rather than skipping. */
 export function gradesDataRefreshSchedule(ctx: DoctorContext, project: ProjectInfo): boolean {
   return refreshedIntegrations(ctx, project).integrations.some(usesCombinedRefresh)
+}
+
+/** The jobs of the connected sources whose own schedule is off, with the data each keeps current. */
+export function pausedRefreshJobs(ctx: DoctorContext, project: ProjectInfo): Array<StoredTiming & { data: string }> {
+  return refreshedIntegrations(ctx, project).integrations.filter(integration => integration.state === 'connected').flatMap(integration => integration.off)
 }
 
 const dataRefreshScheduleCheck: CheckDefinition = {
