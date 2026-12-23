@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
+import { binary, exact } from '../scripts/proofs/auto-alias.mjs'
 import { cacheFolders, dafny, provide } from '../scripts/proofs/dafny.mjs'
 import { proveEquivalences } from '../scripts/proofs/smt.mjs'
 import { parseSignature, translate } from '../scripts/proofs/translate.mjs'
@@ -121,6 +122,17 @@ it('refuses a proof text that takes something for granted, and no word outside t
   await expect(verify([entry('reached(n)', ['outcome === (n >= 50)'])], { models: async () => 'include "other.dfy"' }))
     .rejects.toThrow('would rest on an assumption, `include`')
 }, 60_000)
+
+it('converts a whole number only beside a fraction, and refuses a number that JavaScript rounds', () => {
+  const share = binary('*', '0.25', 'named')
+  const below = binary('<', 'cased', share)
+  expect([share, below]).toEqual(['(* 0.25 (to_real named))', '(< (to_real cased) (* 0.25 (to_real named)))'])
+  // A text is no number, even when a condition beside it has a fraction.
+  const status = `(ite ${below} "lowercase" "")`
+  expect(binary('=', '"apply"', status)).toBe(`(= "apply" ${status})`)
+  expect([exact(0.25), exact(3)]).toEqual(['0.25', '3'])
+  expect(() => exact(0.07)).toThrow('0.07 is not a whole number of quarters')
+})
 
 it('takes a claim for proved only when Z3 reads the same text and finds no counterexample', async () => {
   // All false in JavaScript. Z3 finds no counterexample for what it reads instead.

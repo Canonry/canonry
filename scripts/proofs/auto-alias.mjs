@@ -36,6 +36,19 @@ function local(parent, id) {
   return declaration(variable.parent.parent)[1]
 }
 
+/** JavaScript rounds 0.07, and Z3 does not. Both read a whole number of quarters the same way. */
+export function exact(value) {
+  assert.ok(Number.isSafeInteger(value * 4), value + ' is not a whole number of quarters')
+  return String(value)
+}
+
+/** JavaScript has one kind of number. Z3 must convert a whole number beside a fraction such as 1.5. */
+export function binary(op, left, right) {
+  const fraction = /^(?:-?\d+\.\d|\([*+-] .*\d\.\d)/s
+  const beside = (term, other) => fraction.test(other) && !fraction.test(term) ? `(to_real ${term})` : term
+  return `(${op} ${beside(left, right)} ${beside(right, left)})`
+}
+
 function compile(tree) {
   const sites = []
   const claims = []
@@ -61,11 +74,6 @@ function compile(tree) {
   imported(tree, './business-name-candidates.js', 'MAX_BUSINESS_NAME_WORDS')
   const lift = bind('belowLift', 'evidence', 'threshold')
 
-  // JavaScript rounds 0.07, and Z3 does not. Both read a whole number of quarters the same way.
-  function exact(value) {
-    assert.ok(Number.isSafeInteger(value * 4), value + ' is not a whole number of quarters')
-    return String(value)
-  }
   // Lower predicates from the actual decision tree, including early returns.
   // Null precision has separate presence and binary64 value variables.
   function expr(node, env) {
@@ -95,10 +103,7 @@ function compile(tree) {
     const right = lower(node.right)
     if (op === 'or' && env.ranking) return `(ite (= ${left} 0) ${right} ${left})`
     if (op === '<' && right.startsWith('((_ to_fp')) return `(fp.lt ${left} ${right})`
-    // JavaScript has one kind of number. Z3 must convert a whole number beside a fraction such as 1.5.
-    const fraction = /^(?:-?\d+\.\d|\([*+-] .*\d\.\d)/s
-    const beside = (term, other) => fraction.test(other) && !fraction.test(term) ? `(to_real ${term})` : term
-    return `(${op} ${beside(left, right)} ${beside(right, left)})`
+    return binary(op, left, right)
   }
   function fields(subject) {
     return {
