@@ -74,7 +74,11 @@ export async function proveEquivalences(dafny, claims, cwd) {
         .map(op => `(declare-fun ${op} (Float64) String)`),
       ...(nullable ? ['(declare-datatypes () ((OptionalNumber none (some (number Float64)))))'] : []),
       ...declarations,
+      // Refuse mixed types while Z3 reads the claim. It would take `true` for 1 and 7.5 for 7.
+      '(set-option :int-real-coercions false)',
       `(assert (not (= ${actual} ${expected})))`,
+      // While it solves, Z3 converts whole numbers and fractions itself.
+      '(set-option :int-real-coercions true)',
       '(check-sat)',
       '(get-info :reason-unknown)',
       '(get-info :rlimit)',
@@ -95,6 +99,8 @@ export async function proveEquivalences(dafny, claims, cwd) {
       output = `${stderr} ${stdout} ${killed ? `${DEADLINE_MINUTES}-minute limit reached` : `exit ${signal ?? code}`}`
     }
     output = output.replace(/\s+/g, ' ').trim()
+    const [, types] = /\(error "[^"]*: (Sorts? [^"]*)"\)/.exec(output) ?? []
+    if (types) return `Failed to prove ${name}, which mixes types: ${types}`
     const [, answer, reason, work] = /^(.*) \(:reason-unknown "(.*)"\) \(:rlimit (\d+)\)$/.exec(output) ?? [undefined, output]
     if (answer === 'unsat' && reason === '') return undefined
     if (work && /(?:^| )sat\b/.test(answer)) return `Failed to prove ${name}: ${answer}`

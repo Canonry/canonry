@@ -88,10 +88,11 @@ it('takes a claim for proved only when Z3 reads the same text and finds no count
     'an escape': ['"\\u{61}"', '"a"'],
     'two terms': ['(+ q 1)', 'q q'],
   }
-  const claims = Object.entries({ good: ['(+ q 1)', '(+ 1 q)'], wrong: ['q', '(+ q 1)'], ...misread })
-    .map(([name, [actual, expected]]) => ({ name, variables: { q: 'Int' }, actual, expected }))
+  const claims = Object.entries({ good: ['(+ q 1)', '(+ 1 q)'], mixed: ['(= flag 1)', 'flag'], wrong: ['q', '(+ q 1)'], ...misread })
+    .map(([name, [actual, expected]]) => ({ name, variables: { q: 'Int', flag: 'Bool' }, actual, expected }))
   const failures = await proveEquivalences(dafny(), claims, dir)
   expect(failures?.sort()).toEqual([
+    expect.stringMatching(/^Failed to prove mixed, which mixes types: Sort mismatch .* supplied sort is Bool$/),
     expect.stringMatching(/^Failed to prove wrong: sat .*define-fun q/),
     ...Object.keys(misread).map(name => expect.stringMatching(`^Z3 would misread ${name}\\. `)),
   ])

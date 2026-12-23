@@ -92,7 +92,11 @@ function compile(tree) {
     const right = lower(node.right)
     if (op === 'or' && env.ranking) return `(ite (= ${left} 0) ${right} ${left})`
     if (op === '<' && right.startsWith('((_ to_fp')) return `(fp.lt ${left} ${right})`
-    return `(${op} ${left} ${right})`
+    if (op === 'and' || op === 'or') return `(${op} ${left} ${right})`
+    // JavaScript has one kind of number. Z3 does not mix a whole number with a fraction such as 1.5.
+    const fraction = /\d\.\d/
+    const beside = (term, other) => fraction.test(other) && !fraction.test(term) ? `(to_real ${term})` : term
+    return `(${op} ${beside(left, right)} ${beside(right, left)})`
   }
   function fields(subject) {
     return {
