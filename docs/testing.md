@@ -198,6 +198,7 @@ is also clearer production code.
 | `Z3 would misread` | Z3 reads the claim's text differently from JavaScript, so a false claim could pass. Build that side as one term in printable ASCII, with a space between two values. Write any other character by its code, for example `(str.from_code 183)`. |
 | `mixes types` | One side is, for example, a boolean and the other a number, as in `flag === 1`. If the production code compares them like that, fix it. If only the claim does, convert the value there: `(ite flag 1 0)` for a boolean, `(to_real n)` for a whole number beside a fraction. |
 | `would rest on an assumption` | The proof text has the named word, and Dafny would take something for granted there. Prove it instead. `requires` usually comes from `%` in the production code. |
+| `Dafny warns about` | Dafny's own warning follows, for example about a lemma without a body. It does not show that the code is wrong, but it fails the run. Change that lemma or contract. The runner refuses `{:axiom}`, even if the warning suggests it. |
 | `Dafny stopped at` | Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run `pnpm prove` again. |
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |

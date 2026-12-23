@@ -128,13 +128,13 @@ export async function verify(rules, { program, models, alongside } = {}) {
       const report = result.stdout.replace(/^Verified \d+\/\d+ [^\n]*\n/gm, '').trim()
       console.log(report)
       // A warning, for example about a lemma without a body, fails the run too.
-      return { ...result, errors: [...report.matchAll(/^(rules|models)\.dfy\((\d+),(\d+)\): (?:Error|Warning):? ?(.*)$/gm)] }
+      return { ...result, errors: [...report.matchAll(/^(rules|models)\.dfy\((\d+),(\d+)\): (Error|Warning):? ?(.*)$/gm)] }
     }
     const [runs, sideFailures = []] = await Promise.all([Promise.all(Object.keys(texts).map(prove)), alongside?.()])
 
     // Point at the production function or the model lemma. The generated file is already gone when an agent reads this.
     const failures = new Map()
-    for (const [, name, line, column, error] of runs.flatMap(({ errors }) => errors)) {
+    for (const [, name, line, column, severity, error] of runs.flatMap(({ errors }) => errors)) {
       const lines = texts[name].split('\n')
       // When a declaration misses a brace, Dafny finds the mistake at or before the keyword of the next one.
       const [, modifiers = ''] = DECLARATION.exec(lines[line - 1]) ?? []
@@ -150,10 +150,12 @@ export async function verify(rules, { program, models, alongside } = {}) {
       const refuted = rule
         ? `${subject}: ${owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
         : `${subject} does not verify. Read it and the production code it is bound to.`
-      // A limit, a solver exception or "inconclusive". A solver that died can be an internal error.
-      const message = /^(?:Verification|Internal error) /.test(error) ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
+      const [part, message] = severity === 'Warning'
+        ? ['warning', `Dafny warns about ${subject}: ${error.trim()}`]
+        // A limit, a solver exception or "inconclusive". A solver that died can be an internal error.
+        : [found, /^(?:Verification|Internal error) /.test(error) ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted]
       const key = rule ? (rule.id ?? rule.name) : declared ?? line
-      failures.set(key, { ...failures.get(key), [found]: message })
+      failures.set(key, { ...failures.get(key), [part]: message })
     }
     // A body that cannot be modelled makes every later message about it noise.
     const messages = [...failures.values()].flatMap(entry => entry.function ?? Object.values(entry))

@@ -78,7 +78,7 @@ type MetricClass = n: int | n > 9
 datatype HealthRow = HealthRow(n: nat := -1)
 method Generated(n: int) returns (m: nat) { m := n; }
 ` })
-  const brief = (messages: string[]) => messages.map(message => message.replace(file, '').split(/, so|\. (?:Read|See)/)[0])
+  const brief = (messages: string[]) => messages.map(message => message.replace(file, '').split(/, so|\. (?:Read|See|Without|Add)/)[0])
   expect(brief(failures)).toEqual([
     '#reached (moved): the code breaks this contract.',
     '#tone (loose): the contract allows two different answers for the same input',
@@ -91,24 +91,33 @@ method Generated(n: int) returns (m: nat) { m := n; }
     'the proof model Generated in scripts/proofs/ does not verify',
   ])
   // `Open` misses a brace, and Dafny stops at the next line. `Guilty` and `Listed` are wrong themselves, before
-  // their name. `Bare` has no body, which is only a warning. A model that Dafny cannot read hides no mistake in a
-  // rule, and neither run repeats the other.
-  const [open, guilty, listed, bare] = await Promise.all([
+  // their name. A model that Dafny cannot read hides no mistake in a rule, and neither run repeats the other.
+  // Dafny only warns about a lemma without a body and about this quantifier. That does not blame the code, and
+  // hides no error.
+  const quantifier = 'forall(i: number, i + n === n + i)'
+  const [open, guilty, listed, warned] = await Promise.all([
     verify([entry('mixed(s)', ['outcome === (s === "a")'])], {
       models: async () => 'lemma Open(n: int)\n{\n  if n > 0 {\n}\nghost predicate Measured(n: int) { n > 1 }\n',
     }),
-    verify([entry('reached(n)', ['outcome === (n >= 30)'])], {
+    verify([entry('reached(n)', ['outcome === (n >= 30)', quantifier])], {
       models: async () => 'lemma Holds(n: int) ensures n < n + 1 {}\nghost lemma Guilty(n: int) ensures n < n + 1 {}\n',
     }),
-    ...[
-      'function Count(n: int): int { n }\nlemma {:fuel Count 2} Listed(n: int) ensures n < n + 1 {}\n',
-      'lemma Bare(n: int) ensures n > n + 1\nlemma Holds(n: int) ensures n < n + 1 {}\n',
-    ].map(text => verify([entry('reached(n)', ['outcome === (n >= 50)'])], { models: async () => text })),
+    verify([entry('reached(n)', ['outcome === (n >= 50)'])], {
+      models: async () => 'function Count(n: int): int { n }\nlemma {:fuel Count 2} Listed(n: int) ensures n < n + 1 {}\n',
+    }),
+    verify([entry('reached(n)', ['outcome === (n >= 50)', quantifier])], {
+      models: async () => 'lemma Bare(n: int) ensures n > n + 1\nlemma Holds(n: int) ensures n < n + 1 {}\n',
+    }),
   ])
   expect(brief(open)).toEqual(['#mixed: cannot be modelled', 'the proof model Open in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
-  expect(brief(guilty)).toEqual(['#reached: the code breaks this contract.', 'the proof model Guilty in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
+  const warning = 'Dafny warns about #reached: Could not find a trigger for this quantifier'
+  expect(brief(guilty)).toEqual([warning, '#reached: the code breaks this contract.', 'the proof model Guilty in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
   expect(brief(listed)).toEqual(['the proof model Listed in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
-  expect(brief(bare)).toEqual(['the proof model Bare in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
+  expect(brief(warned)).toEqual([
+    warning,
+    'Dafny warns about the proof model Bare in scripts/proofs/: This ensures clause is part of a bodyless method',
+    'Dafny failed with exit 2',
+  ])
 }, 180_000)
 
 it('refuses a proof text that takes something for granted, and no word outside the code', async () => {
