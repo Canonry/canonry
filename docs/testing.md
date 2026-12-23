@@ -201,7 +201,7 @@ is also clearer production code.
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
 | `cannot be modelled`, `not supported` | Check the limits above. |
-| `the proof model X in <file> does not verify` | A [model](#models-beyond-the-registry) no longer holds for the code it binds. Read its lemma in that file, then the production code its extractor names. |
+| `the proof model X in <file> does not verify` | A [model](#models-beyond-the-registry) no longer holds for the code it binds. Read `X` in that file, then the production code its extractor names. |
 | `<file>:<line> no longer matches the production code it reads` | A model's extractor no longer recognises the code. Read that line, then update the code or the model together. The other proofs still run. |
 
 Never loosen a contract or delete a proof to get a passing run.

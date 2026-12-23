@@ -60,7 +60,7 @@ it.skipIf(process.platform === 'win32')('installs only the pinned archive, in th
 const entry = (signature: string, ensures: string[], options = {}) => ({ file, ...parseSignature(signature), ensures, ...options })
 const contract = ['(outcome === "up") === (gained > lost)', '(outcome === "down") === (lost > gained)', '(outcome === "flat") === (gained === lost)']
 
-it('accepts an exact contract and names each function whose contract is loose, empty or broken', async () => {
+it('accepts an exact contract and names each function that is loose, empty or broken, also inside a model', async () => {
   const failures = await verify([
     entry('tone(gained, lost)', contract),
     entry('reached(n)', ['outcome === (n >= 50)']),
@@ -68,9 +68,16 @@ it('accepts an exact contract and names each function whose contract is loose, e
     entry('tone(gained, lost)', ['outcome === outcome'], { id: 'empty' }),
     // The limit comes from the production file, so an old cutoff cannot pass.
     entry('reached(n)', ['outcome === (n >= 30)'], { id: 'moved' }),
-  ])
-  expect(failures.map(failure => failure.slice(file.length, failure.indexOf(',') > 0 ? failure.indexOf(',') : undefined))).toEqual([
+  ], { models: async () => `
+lemma Holds(n: int) ensures n < n + 1 {}
+opaque ghost function Population(n: int): nat { n }
+type MetricClass = n: int | n > 9
+` })
+  expect(failures.map(failure => failure.replace(file, '').split(/, so|\. Read/)[0])).toEqual([
     '#reached (moved): the code breaks this contract.',
+    // Not `Holds`, the lemma above them. Each file is the one that declares this name.
+    'the proof model Population in scripts/proofs/health.dfy does not verify',
+    'the proof model MetricClass in scripts/proofs/metrics.dfy does not verify',
     '#tone (loose): the contract allows two different answers for the same input',
     '#tone (empty): the contract allows two different answers for the same input',
   ])

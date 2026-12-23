@@ -20,6 +20,10 @@ const problems = {
   one_answer: 'the contract allows two different answers for the same input, so it could pass on broken code. Add postconditions until only one outcome fits.',
 }
 
+// A line of the proof text that declares something, and its name.
+const KIND = '(?:datatype|function|lemma|method|predicate|type)'
+const DECLARATION = new RegExp(`^(?:(?:ghost|opaque) )*${KIND} (\\w+)`)
+
 // Dafny ends each part of a proof at DEADLINE_MINUTES and then prints a line. If its solver
 // has died, for example without memory, it can stay silent for ever.
 const SILENCE_MINUTES = DEADLINE_MINUTES + 1
@@ -115,8 +119,8 @@ export async function verify(rules, { program, models, alongside } = {}) {
     const lines = proof.split('\n')
     const failures = new Map()
     for (const [, line, error] of report.matchAll(/^rules\.dfy\((\d+),\d+\): Error:? ?(.*)$/gm)) {
-      const owner = lines.slice(0, Number(line)).findLast(text => /^(?:function|lemma|method|predicate) /.test(text)) ?? ''
-      const [, declared] = /^(?:function|lemma|method|predicate) (\w+)/.exec(owner) ?? []
+      const owner = lines.slice(0, Number(line)).findLast(text => DECLARATION.test(text)) ?? ''
+      const [, declared] = DECLARATION.exec(owner) ?? []
       const [, id, kind = 'function'] = /^(\w+?)(?:_(ensures|one_answer))?$/.exec(declared ?? '') ?? []
       const rule = byId.get(id) ?? byId.get(declared)
       const found = rule && byId.get(id) === rule ? kind : 'function'
@@ -125,7 +129,7 @@ export async function verify(rules, { program, models, alongside } = {}) {
         : `the proof model ${declared ? `${declared} in ${modelFile(declared) ?? 'scripts/proofs/'}` : `on generated line ${line}`}`
       const refuted = rule
         ? `${subject}: ${owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
-        : `${subject} does not verify. Read its lemma and the production code that file binds it to.`
+        : `${subject} does not verify. Read it and the production code that file binds it to.`
       // A limit, a solver exception or "inconclusive". A solver that died can be an internal error.
       const message = /^(?:Verification|Internal error) /.test(error) ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
       const key = rule ? (rule.id ?? rule.name) : declared ?? line
@@ -146,10 +150,10 @@ export async function verify(rules, { program, models, alongside } = {}) {
   }
 }
 
-// The file that declares a model lemma, so a failure names where to start reading.
-function modelFile(lemma) {
+// The file that declares a part of a model, so a failure names where to start reading.
+function modelFile(declared) {
   const folder = new URL('.', import.meta.url)
-  const declaration = new RegExp(`\\blemma ${lemma}\\b`)
+  const declaration = new RegExp(`\\b${KIND} ${declared}\\b`)
   const file = readdirSync(folder).sort().find(name => /\.(?:dfy|mjs)$/.test(name) && declaration.test(readFileSync(new URL(name, folder), 'utf8')))
   return file && `scripts/proofs/${file}`
 }
