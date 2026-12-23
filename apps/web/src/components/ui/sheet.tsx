@@ -36,7 +36,8 @@ interface SheetContentProps extends React.ComponentPropsWithoutRef<typeof Dialog
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof Dialog.Content>,
   SheetContentProps
->(({ className, children, variant = 'default', defaultWidth, hideOverlay, ...props }, ref) => {
+>(({ className, children, variant = 'default', defaultWidth, hideOverlay, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+  const opener = React.useRef<Element | null>(null)
   const initialWidth = defaultWidth ?? (variant === 'beside' ? BESIDE_WIDTH : DEFAULT_WIDTH)
   const [width, setWidth] = React.useState(initialWidth)
   const isBeside = variant === 'beside'
@@ -78,6 +79,17 @@ const SheetContent = React.forwardRef<
         )}
         style={{ width: `min(${width}px, 100vw)` }}
         {...props}
+        onOpenAutoFocus={event => {
+          opener.current = document.activeElement
+          onOpenAutoFocus?.(event)
+        }}
+        // Radix gives the focus back to its own trigger. A page opens these from state, so there is none, and the focus would be lost.
+        onCloseAutoFocus={event => {
+          onCloseAutoFocus?.(event)
+          if (event.defaultPrevented || !(opener.current instanceof HTMLElement) || !opener.current.isConnected) return
+          event.preventDefault()
+          opener.current.focus()
+        }}
       >
         {/* Resize handle */}
         <div

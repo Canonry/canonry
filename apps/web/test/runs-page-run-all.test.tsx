@@ -269,7 +269,14 @@ test('RunsPage orders failed projects first across projects, expands history lin
   expect(within(opened).getByText('429 Rate limit')).toBeTruthy()
   expect(within(opened).getByRole('link', { name: 'Open AI Visibility' }).getAttribute('href')).toBe(`/projects/${encodeURIComponent(projects[1]!.name)}`)
 
-  fireEvent.click(within(opened).getByRole('button', { name: 'Run again' }))
+  const runAgain = within(opened).getByRole('button', { name: 'Run again' })
+  runAgain.focus()
+  fireEvent.click(runAgain)
+  // Escape gives the keyboard its place back.
+  fireEvent.keyDown(await screen.findByRole('dialog', { name: 'Run an AI check' }), { key: 'Escape' })
+  await waitFor(() => expect(document.activeElement).toBe(runAgain))
+
+  fireEvent.click(runAgain)
   const sheet = await screen.findByRole('dialog', { name: 'Run an AI check' })
   expect(within(sheet).getByText(harborLabel)).toBeTruthy()
   await within(sheet).findByText('12 answers')
