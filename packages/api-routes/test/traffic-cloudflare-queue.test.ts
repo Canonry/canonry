@@ -314,7 +314,7 @@ describe('Cloudflare Queue pull lifecycle', () => {
       url: `/api/v1/projects/test-project/traffic/sources/${directId}/reset`,
       payload: { advanceToNow: true },
     })
-    expect(resetFormerSource.statusCode).toBe(400)
+    expect(resetFormerSource.json().error.message).toContain('is not authoritative')
     const reconnectedDirect = await h.app.inject({
       method: 'POST', url: '/api/v1/projects/test-project/traffic/connect/cloudflare', payload: {},
     })
@@ -336,10 +336,21 @@ describe('Cloudflare Queue pull lifecycle', () => {
       url: `/api/v1/projects/test-project/traffic/sources/${directId}/reset`,
       payload: { advanceToNow: true },
     })
-    expect(resetWithoutCredential.statusCode).toBe(400)
+    expect(resetWithoutCredential.json().error.message).toContain('credential is not configured')
     expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, directId)).get()?.status)
       .toBe(TrafficSourceStatuses.error)
     h.credentials.set(directId, directCredential)
+
+    // A reset would make a Worker that stopped sending look current.
+    const before = h.db.select().from(trafficSources).where(eq(trafficSources.id, directId)).get()
+    const resetPushed = await h.app.inject({
+      method: 'POST',
+      url: `/api/v1/projects/test-project/traffic/sources/${directId}/reset`,
+      payload: { advanceToNow: true },
+    })
+    expect(resetPushed.statusCode).toBe(400)
+    expect(resetPushed.json().error.details).toMatchObject({ reason: 'traffic-source-pushed' })
+    expect(h.db.select().from(trafficSources).where(eq(trafficSources.id, directId)).get()).toEqual(before)
     await h.app.close()
   })
 

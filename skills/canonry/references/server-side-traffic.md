@@ -1275,7 +1275,9 @@ instead of combining it with an old cursor. The primary use case is the
 retention-trap recovery above; clearing `lastError` for a transient WordPress
 failure also works. Reset deliberately abandons any ambiguous pending history;
 it is not a historical repair. Archived sources are rejected — re-connect them
-with `cnry traffic connect ...` instead.
+with `cnry traffic connect ...` instead. Imported access logs and a Cloudflare
+Worker that pushes are rejected too: nothing pulls them, so there is no cursor
+to move.
 
 Time-window and cursor adapters use the `last_event_ids` overlap ring. Queue
 pull uses durable event receipts sized to Queue retention. Both paths make a
