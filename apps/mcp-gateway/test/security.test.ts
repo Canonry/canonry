@@ -6,8 +6,8 @@ import { join } from 'node:path'
 import { gatewayConfigSchema } from '@canonry/canonry-config'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it } from 'vitest'
+import { holdPort } from '../../../packages/canonry/test/helpers/hold-port.js'
 import { createGateway } from '../src/server.js'
-import { holdPort } from './hold-port.js'
 
 const redirectUri = 'http://127.0.0.1:47001/callback'
 const running: Array<{ close: () => Promise<void> }> = []
@@ -20,7 +20,9 @@ afterEach(async () => {
 async function fixture(input: { clientName?: string; workspaceName?: string; workspaceOrigin?: string; enabled?: boolean; provisioned?: boolean; redirectUri?: string; extraRedirectUris?: string[]; applicationType?: 'web' | 'native' } = {}) {
   const registeredRedirect = input.redirectUri ?? redirectUri
   const workspaceOrigin = input.workspaceOrigin ?? 'http://127.0.0.1:1'
-  const { held, port } = await holdPort()
+  const held = await holdPort()
+  running.push({ close: async () => { held.close() } })
+  const { port } = held
   const issuer = `http://127.0.0.1:${port}`
   const directory = mkdtempSync(join(tmpdir(), 'canonry-gateway-browser-'))
   const config = gatewayConfigSchema.parse({
@@ -37,14 +39,14 @@ async function fixture(input: { clientName?: string; workspaceName?: string; wor
     }],
   })
   const gateway = createGateway(config, { vaultKey: randomBytes(32), cookieKeys: [randomBytes(32).toString('base64url')] })
+  held.server = gateway.server
   await new Promise<void>((resolve, reject) => {
     gateway.server.once('error', reject)
-    gateway.server.listen(held, resolve)
+    gateway.server.listen(0, '127.0.0.1', resolve)
   })
   const cookies = new Map<string, string>()
   const request = async (path: string, init: RequestInit = {}) => {
-    // A later test may draw the same port. Leave it no open connection to reuse.
-    const headers = new Headers({ connection: 'close', cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') })
+    const headers = new Headers({ cookie: [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') })
     new Headers(init.headers).forEach((value, name) => headers.set(name, value))
     const response = await fetch(`${issuer}${path}`, { ...init, headers, redirect: 'manual' })
     for (const cookie of response.headers.getSetCookie()) {

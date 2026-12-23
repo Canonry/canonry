@@ -9,7 +9,7 @@ import type { FastifyInstance } from 'fastify'
 import { SchedulableRunKinds } from '@canonry/canonry-contracts'
 
 import type { CanonryConfig } from '../src/config.js'
-import { listenOnUnusedPort } from './helpers/listen-on-unused-port.js'
+import { holdPort } from './helpers/hold-port.js'
 import { handoffTarget } from './oauth-handoff.js'
 
 export interface SyntheticMcpInstance {
@@ -60,7 +60,11 @@ export async function startSyntheticMcpInstance(input: {
   let db = process.env.VITEST
     ? (await import('../../db/test/fixture.js')).createTestDatabase(filename)
     : openMigratedDatabase(filename)
+  // createServer captures its loopback API URL, and a restart must keep it.
+  const held = await holdPort()
+  const origin = `http://127.0.0.1:${held.port}`
   const basePath = input.basePath ? `/${input.basePath.replace(/^\/+|\/+$/g, '')}` : ''
+  const publicOrigin = input.publicOrigin ?? origin
   const rootKey = `cnry_${crypto.randomBytes(24).toString('hex')}`
   const user = { id: crypto.randomUUID(), name: 'Synthetic reader', password: 'synthetic-fixture-only-password' }
   const now = new Date().toISOString()
@@ -73,17 +77,14 @@ export async function startSyntheticMcpInstance(input: {
   db.insert(oauthClients).values({
     id: clientId, name: 'Synthetic gateway', redirectUris: [redirectUri], createdAt: now,
   }).run()
-  // createServer captures these URLs, so every port it tries needs its own config.
-  const configFor = (origin: string): CanonryConfig => ({
+  const config: CanonryConfig = {
     apiUrl: `${origin}${basePath}`, basePath: basePath || undefined,
-    publicUrl: `${input.publicOrigin ?? origin}${basePath}`, database: filename,
+    publicUrl: `${publicOrigin}${basePath}`, database: filename,
     apiKey: rootKey, providers: {}, agent: { mode: 'disabled' },
     telemetry: false, updateCheck: false,
     dashboard: { managedSweeps: false }, research: { allowViewers: false },
-  })
-  // The first boot sets both. A restart must come back on that port.
-  let config: CanonryConfig
-  let port: number | undefined
+  }
+  fs.writeFileSync(path.join(directory, 'config.yaml'), JSON.stringify(config))
   async function boot(): Promise<FastifyInstance> {
     const previousConfigDir = process.env.CANONRY_CONFIG_DIR
     const previousBasePath = process.env.CANONRY_BASE_PATH
@@ -92,20 +93,14 @@ export async function startSyntheticMcpInstance(input: {
       process.env.CANONRY_CONFIG_DIR = directory
       process.env.CANONRY_BASE_PATH = basePath
       const { createServer, waitForServerRuntimeStartup } = await import('../src/server.js')
-      if (port === undefined) {
-        ({ app, port } = await listenOnUnusedPort(candidate => {
-          config = configFor(`http://127.0.0.1:${candidate}`)
-          fs.writeFileSync(path.join(directory, 'config.yaml'), JSON.stringify(config))
-          return createServer({ config, db, logger: false, host: '127.0.0.1' })
-        }))
-      } else {
-        app = await createServer({ config, db, logger: false, host: '127.0.0.1' })
-        await app.listen({ host: '127.0.0.1', port })
-      }
+      app = await createServer({ config, db, logger: false, host: '127.0.0.1' })
+      held.server = app.server
+      await app.listen({ host: '127.0.0.1', port: 0 })
       await waitForServerRuntimeStartup(app)
       return app
     } catch (error) {
       await app?.close()
+      held.close()
       db.$client.close()
       fs.rmSync(directory, { recursive: true, force: true })
       throw error
@@ -117,8 +112,6 @@ export async function startSyntheticMcpInstance(input: {
     }
   }
   let runningApp = await boot()
-  const origin = `http://127.0.0.1:${port}`
-  const publicOrigin = input.publicOrigin ?? origin
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId, name: input.name, displayName: input.name,
@@ -145,6 +138,7 @@ export async function startSyntheticMcpInstance(input: {
     },
     close: async () => {
       await runningApp.close()
+      held.close()
       db.$client.close()
       fs.rmSync(directory, { recursive: true, force: true })
     },

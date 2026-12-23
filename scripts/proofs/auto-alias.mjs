@@ -36,6 +36,19 @@ function local(parent, id) {
   return declaration(variable.parent.parent)[1]
 }
 
+// JavaScript rounds 0.07, and Z3 does not. Both read a whole number of quarters the same way.
+function exact(value) {
+  assert.ok(Number.isSafeInteger(value * 4), value + ' is not a whole number of quarters')
+  return String(value)
+}
+
+/** JavaScript has one kind of number. Z3 must convert a whole number beside a fraction such as 1.5. */
+export function binary(op, left, right) {
+  const fraction = /^(?:-?\d+\.\d|\([*+-] .*\d\.\d)/s
+  const beside = (term, other) => fraction.test(other) && !fraction.test(term) ? `(to_real ${term})` : term
+  return `(${op} ${beside(left, right)} ${beside(right, left)})`
+}
+
 function compile(tree) {
   const sites = []
   const claims = []
@@ -68,14 +81,12 @@ function compile(tree) {
     if (ts.isParenthesizedExpression(node)) return lower(node.expression)
     if (node.kind === ts.SyntaxKind.FalseKeyword || node.kind === ts.SyntaxKind.TrueKeyword) return node.getText()
     if (ts.isStringLiteral(node)) return JSON.stringify(node.text)
-    if (ts.isNumericLiteral(node)) return node.text
+    if (ts.isNumericLiteral(node)) return exact(Number(node.text))
     if (node.kind === ts.SyntaxKind.NullKeyword) return none
     if (ts.isIdentifier(node) && node.text.startsWith('AUTO_ALIAS_')) {
       assert.equal(bindings.get(node.text), 1)
       const value = policy[node.text]
-      if (node.text.endsWith('_PRECISION')) return fp(value)
-      assert.ok(Number.isSafeInteger(value * 4))
-      return String(value)
+      return node.text.endsWith('_PRECISION') ? fp(value) : exact(value)
     }
     if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return '(not ' + lower(node.operand) + ')'
     const key = node.getText()
@@ -92,7 +103,7 @@ function compile(tree) {
     const right = lower(node.right)
     if (op === 'or' && env.ranking) return `(ite (= ${left} 0) ${right} ${left})`
     if (op === '<' && right.startsWith('((_ to_fp')) return `(fp.lt ${left} ${right})`
-    return `(${op} ${left} ${right})`
+    return binary(op, left, right)
   }
   function fields(subject) {
     return {
@@ -293,9 +304,10 @@ function compile(tree) {
   return { claims, sites }
 }
 
-function extract() {
-  for (const { tree } of proofSources([{ file }])) return compile(tree)
+function extract(path = file) {
+  for (const { tree } of proofSources([{ file: path }])) return compile(tree)
 }
 
-export function autoAliasClaims() { return extract().claims }
+/** @param {string} [path] a changed copy of the production file, for a test */
+export function autoAliasClaims(path) { return extract(path).claims }
 export function autoAliasSites() { return extract().sites }

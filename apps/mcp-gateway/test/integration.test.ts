@@ -1,7 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import type { RequestListener } from 'node:http'
-import type { ListenOptions, Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,10 +11,10 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { JSDOM } from 'jsdom'
 import { authorizeSyntheticMcp, startSyntheticMcpInstance, type SyntheticMcpInstance } from '../../../packages/canonry/test/mcp-gateway-fixture.js'
 import { handoffTarget } from '../../../packages/canonry/test/oauth-handoff.js'
+import { holdPort } from '../../../packages/canonry/test/helpers/hold-port.js'
 import { measurementPlanV2Fixture } from '../../../packages/api-routes/test/measurement-plan-v2-fixture.js'
 import { createGateway } from '../src/server.js'
 import { GatewayStore } from '../src/store.js'
-import { holdPort } from './hold-port.js'
 
 interface TokenPair { access_token: string; refresh_token: string; token_type: string; scope: string }
 interface RpcMessage { result?: Record<string, unknown>; error?: { code: number; message: string }; id?: number }
@@ -153,18 +152,19 @@ describe('gateway with two real isolated Canonry engines', () => {
   let beta: SyntheticMcpInstance
   let betaSameIdUser: SyntheticMcpInstance['user']
   let gateway: ReturnType<typeof createGateway>
+  let held: Awaited<ReturnType<typeof holdPort>>
   let config: GatewayConfig
   let directory: string
   let issuer: string
-  let reserved: Server | undefined
   const clientId = 'integration-client'
   const otherClientId = 'independent-integration-client'
   const callback = 'http://127.0.0.1:55999/client/callback'
   const secrets = { vaultKey: randomBytes(32), cookieKeys: [randomBytes(32).toString('hex')] }
 
-  async function listen(on: Server | ListenOptions = { host: '127.0.0.1', port: config.port }): Promise<void> {
+  async function listen(): Promise<void> {
     gateway = createGateway(config, secrets)
-    await new Promise<void>((resolve, reject) => { gateway.server.once('error', reject); gateway.server.listen(on, resolve) })
+    held.server = gateway.server
+    await new Promise<void>((resolve, reject) => { gateway.server.once('error', reject); gateway.server.listen(0, '127.0.0.1', resolve) })
   }
   async function seedAdvanced(instance: SyntheticMcpInstance, name: string): Promise<void> {
     const response = await fixtureFetch(`${instance.origin}${instance.basePath}/api/v1/projects/${name}`, {
@@ -303,10 +303,8 @@ describe('gateway with two real isolated Canonry engines', () => {
     beta.db.insert(users).values({ id: betaSameIdUser.id, name: betaSameIdUser.name, nameKey: betaSameIdUser.name.toLowerCase(), passwordHash: betaCredential.password_hash, role: UserRoles.viewer, createdAt: new Date().toISOString() }).run()
     await seedAdvanced(alpha, 'alpha-advanced')
     await seedAdvanced(beta, 'beta-advanced')
-    // Alpha is already on the first port tried, so every run checks that a taken port is given up for another.
-    const { held, port } = await holdPort(Number(new URL(alpha.origin).port))
-    reserved = held
-    issuer = `http://127.0.0.1:${port}`
+    held = await holdPort()
+    issuer = `http://127.0.0.1:${held.port}`
     const tenants = []
     for (const [id, instance] of [['alpha', alpha], ['beta', beta]] as const) {
       const registered = await fixtureFetch(`${instance.origin}/oauth/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Synthetic shared gateway', redirect_uris: [`${issuer}/upstream/callback`] }) })
@@ -314,15 +312,15 @@ describe('gateway with two real isolated Canonry engines', () => {
       const registration = await registered.json() as { client_id: string }
       tenants.push({ id, displayName: `tenant-${id}`, origin: instance.origin, issuer: instance.origin, resource: instance.resource, mcpUrl: instance.transportUrl, enabled: true, allowPrivateNetwork: true, protocolVersions: ['2026-07-28', '2025-11-25'], catalogVersion: 'canonry-readonly-v1', upstreamClientId: registration.client_id })
     }
-    config = gatewayConfigSchema.parse({ issuer, development: true, port, databasePath: join(directory, 'gateway.sqlite'), clients: [
+    config = gatewayConfigSchema.parse({ issuer, development: true, port: held.port, databasePath: join(directory, 'gateway.sqlite'), clients: [
       { client_id: clientId, client_name: 'Integration client', redirect_uris: [callback] },
       { client_id: otherClientId, client_name: 'Independent integration client', redirect_uris: [callback] },
     ], tenants, rateLimitPerMinute: 10_000 })
-    await listen(held)
+    await listen()
   }, 120_000)
   afterAll(async () => {
     if (gateway) await gateway.close()
-    reserved?.close() // Still open only if setup failed before the gateway took it over.
+    held?.close()
     await beta?.close()
     await alpha?.close()
     if (directory) rmSync(directory, { recursive: true, force: true })
