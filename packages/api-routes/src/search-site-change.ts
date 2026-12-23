@@ -49,17 +49,16 @@ function recordedSite(tx: Transaction, engine: Engine, projectId: string): strin
 }
 
 /**
- * Rows a running sync still writes would land in the next site's tables. Selecting the
- * selected site again is no change, unless the live rows came from another one: the
- * config file can change outside the product.
+ * Rows a running sync still writes would land in the next site's tables, so a project
+ * whose live rows change site waits for its own runs. A project whose rows already come
+ * from the next site has nothing to wait for: every run records its site before it writes.
  */
 function refuseDuringSync(
   tx: Transaction, engine: Engine, projectIds: string[], previousSite: string | null | undefined, nextSite: string | null | undefined,
 ): void {
-  const next = siteIdentity(nextSite)
-  if (isSameSearchSite(previousSite, nextSite) && projectIds.every(projectId => (recordedSite(tx, engine, projectId) ?? next) === next)) return
+  const moving = projectIds.filter(projectId => (recordedSite(tx, engine, projectId) ?? siteIdentity(previousSite)) !== siteIdentity(nextSite))
   const active = tx.select({ id: runs.id }).from(runs).where(and(
-    inArray(runs.projectId, projectIds),
+    inArray(runs.projectId, moving),
     inArray(runs.kind, searchSites[engine].runs),
     inArray(runs.status, [RunStatuses.running, RunStatuses.queued]),
   )).get()

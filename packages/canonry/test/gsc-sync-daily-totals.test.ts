@@ -154,13 +154,13 @@ describe('executeGscSync — days since the last sync', () => {
     }
   })
 
-  /** A project whose stored data ends `days` before today. Its last sync ran `asked` days before today. */
+  /** A project whose stored data ends `days` before today. Its last sync ran `asked` days before today, or yesterday without saying how far it asked. */
   function away(days: number, asked?: number) {
     db = createTestDatabase()
     seedProject(db)
     db.insert(gscDataWatermarks).values({
       projectId: 'proj_gsc', dataThroughDate: dayBefore(days), syncedThroughDate: asked === undefined ? null : dayBefore(asked),
-      updatedAt: new Date(Date.now() - (asked ?? days) * 86_400_000).toISOString(),
+      updatedAt: new Date(Date.now() - (asked ?? 1) * 86_400_000).toISOString(),
     }).run()
   }
 
