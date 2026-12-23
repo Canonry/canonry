@@ -20,6 +20,16 @@ const problems = {
   one_answer: 'the contract allows two different answers for the same input, so it could pass on broken code. Add postconditions until only one outcome fits.',
 }
 
+/**
+ * What a proof text takes for granted, if anything. Dafny ends with exit 0 for each of these,
+ * and refuses other ways itself, such as a missing body. Words in comments, strings and
+ * characters do not count. `/*` does, because a quote in such a comment could hide code from here.
+ */
+export function assumption(text) {
+  const code = text.replace(/\/\/.*|@"(?:[^"]|"")*"|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.[^']*)'/g, ' ')
+  return /\b(?:abstract|assume|[Aa]xiom|expect|include|requires|selective_checking)\b|\bdecreases\s*\*|:verify\s+false|\/\*/.exec(code)?.[0]
+}
+
 // A line of the proof text that declares something, and its name. Attributes such as `{:axiom}` can come first.
 const KIND = '(?:datatype|function|lemma|method|predicate|type)(?: \\{:[^}]*\\})*'
 const DECLARATION = new RegExp(`^(?:(?:ghost|opaque) )*${KIND} (\\w+)`)
@@ -103,8 +113,8 @@ export async function verify(rules, { program, models, alongside } = {}) {
     ])
     assert.equal(generator.status, 0, `A function ${LIMITS} ${generator.stderr.trim().split('\n').at(-1)}`)
     const generated = readFileSync(join(cwd, 'rules.dfy'), 'utf8')
-    const code = `${generated}\n${extra}`.replace(/"(?:[^"\\]|\\.)*"/g, '""')
-    assert.ok(!/\b(?:assume|axiom|requires)\b|:verify\s+false/.test(code), 'The new proof would rest on an assumption. `%` is not supported.')
+    const assumed = assumption(`${generated}\n${extra}`)
+    assert.ok(!assumed, `The new proof would rest on an assumption, \`${assumed}\`. \`%\` is not supported.`)
     // Dafny needs longer for each proof when it has more text loaded, so two runs take half the time of one.
     // The run for the models reads the rules, and leaves proving them to the other run.
     const texts = { rules: [generated, ...rules.map(rule => oneAnswer(generated, rule))].join('\n') }

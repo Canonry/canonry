@@ -5,7 +5,7 @@ import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import { cacheFolders, dafny, provide } from '../scripts/proofs/dafny.mjs'
 import { proveEquivalences } from '../scripts/proofs/smt.mjs'
 import { parseSignature, translate } from '../scripts/proofs/translate.mjs'
-import { countProblem, verify } from '../scripts/proofs/verify.mjs'
+import { assumption, countProblem, verify } from '../scripts/proofs/verify.mjs'
 
 let dir: string
 let file: string
@@ -94,6 +94,25 @@ method Generated(n: int) returns (m: nat) { m := n; }
   expect(open).toMatch(/^the proof model Open in scripts\/proofs\/ does not verify\. /)
 }, 180_000)
 
+it('refuses a proof text that takes something for granted, and no word outside the code', async () => {
+  for (const text of [
+    '@Axiom lemma F() ensures false',
+    'lemma F() ensures false { assume {:axiom} false; }',
+    'method F() ensures false { expect false; }',
+    'method F() ensures false decreases * { while true decreases * {} }',
+    'lemma {:selective_checking} F() ensures false {}',
+    'abstract module A { lemma F() ensures false }',
+    // None of these quotes opens a string.
+    '// 5" wide\nlemma {:axiom} F() ensures false // 6" wide',
+    'const q := \'"\' lemma {:axiom} F() ensures false const r := \'"\'',
+    'const q := @"\\" lemma {:axiom} F() ensures false const r := ""',
+    '/* " */ lemma {:axiom} F() ensures false // "',
+  ]) expect(assumption(text), text).toBeTruthy()
+  expect(assumption('lemma F() ensures "assume \\" axiom" != "" && \'"\' != \'a\' {} // "requires')).toBeUndefined()
+  await expect(verify([entry('reached(n)', ['outcome === (n >= 50)'])], { models: async () => 'include "other.dfy"' }))
+    .rejects.toThrow('would rest on an assumption, `include`')
+}, 60_000)
+
 it('takes a claim for proved only when Z3 reads the same text and finds no counterexample', async () => {
   // All false in JavaScript. Z3 finds no counterexample for what it reads instead.
   const misread = {
@@ -107,7 +126,10 @@ it('takes a claim for proved only when Z3 reads the same text and finds no count
     'an exclamation mark': ['(! flag)', 'flag'],
     'two terms': ['(+ q 1)', 'q q'],
   }
-  const mixed = { 'a flag as a number': ['(= flag 1)', 'flag'], 'a whole number as a double': ['(fp.lt x q)', 'flag'] }
+  const mixed = {
+    'a flag as a number': ['(= flag 1)', 'flag'],
+    'a whole number as a double': ['(fp.lt x q)', 'flag'],
+  }
   const claims = Object.entries({ good: ['(+ q 1)', '(+ 1 q)'], wrong: ['q', '(+ q 1)'], ...mixed, ...misread })
     .map(([name, [actual, expected]]) => ({ name, variables: { q: 'Int', flag: 'Bool', x: 'Float64' }, actual, expected }))
   const failures = await proveEquivalences(dafny(), claims, dir)
