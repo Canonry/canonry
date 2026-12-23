@@ -20,15 +20,21 @@ const problems = {
   one_answer: 'the contract allows two different answers for the same input, so it could pass on broken code. Add postconditions until only one outcome fits.',
 }
 
+// Dafny ends a proof at DEADLINE_MINUTES by itself. It is silent for longer only when its
+// solver has died, for example without memory, and then it would wait for ever.
+const SILENCE_MINUTES = DEADLINE_MINUTES + 1
+
 function run(command, args, cwd) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, { cwd, env: { ...process.env, LSC_RUN_LOG: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
-    child.stdout.on('data', chunk => { stdout += chunk })
+    let stopped = false
+    const silence = setTimeout(() => { stopped = child.kill('SIGKILL') }, SILENCE_MINUTES * 60_000).unref()
+    child.stdout.on('data', chunk => { stdout += chunk; silence.refresh() })
     child.stderr.on('data', chunk => { stderr += chunk })
     child.once('error', reject)
-    child.once('close', status => resolve({ status, stdout, stderr }))
+    child.once('close', (status, signal) => resolve({ status: status ?? signal, stdout, stderr, stopped }))
   })
 }
 
@@ -87,16 +93,17 @@ export async function verify(rules, { program, models, alongside } = {}) {
     assert.ok(!/\b(?:assume|axiom|requires)\b|:verify\s+false/.test(code), 'The new proof would rest on an assumption. `%` is not supported.')
     const proof = [generated, ...rules.map(rule => oneAnswer(generated, rule))].join('\n')
     writeFileSync(join(cwd, 'rules.dfy'), proof)
-    const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--resource-limit', String(WORK_LIMIT), '--verification-time-limit', String(DEADLINE_MINUTES * 60), 'rules.dfy'], cwd)
-    const [{ status, stdout, stderr }, sideFailures = []] = await Promise.all([verification, alongside?.()])
-    console.log(stdout.trim())
+    const verification = run(verifier, ['verify', '--cores', String(Math.min(2, cores)), '--resource-limit', String(WORK_LIMIT), '--verification-time-limit', String(DEADLINE_MINUTES * 60), '--progress', 'Symbol', 'rules.dfy'], cwd)
+    const [{ status, stdout, stderr, stopped }, sideFailures = []] = await Promise.all([verification, alongside?.()])
+    // The progress lines only show that Dafny is alive.
+    const report = stdout.replace(/^Verified \d+\/\d+ symbols\..*\n/gm, '').trim()
+    console.log(report)
     if (status === 0) return sideFailures
-    if (!stdout.trim()) return [...sideFailures, `Dafny failed with exit ${status}: ${stderr.trim().split('\n').at(-1)}`]
 
     // Point at the production function or the model lemma. The generated file is already gone when an agent reads this.
     const lines = proof.split('\n')
     const failures = new Map()
-    for (const [, line, error] of stdout.matchAll(/^rules\.dfy\((\d+),\d+\): Error:? ?(.*)$/gm)) {
+    for (const [, line, error] of report.matchAll(/^rules\.dfy\((\d+),\d+\): Error:? ?(.*)$/gm)) {
       const owner = lines.slice(0, Number(line)).findLast(text => /^(?:function|lemma|method|predicate) /.test(text)) ?? ''
       const [, declared] = /^(?:function|lemma|method|predicate) (\w+)/.exec(owner) ?? []
       const [, id, kind = 'function'] = /^(\w+?)(?:_(ensures|one_answer))?$/.exec(declared ?? '') ?? []
@@ -115,7 +122,13 @@ export async function verify(rules, { program, models, alongside } = {}) {
     }
     // A body that cannot be modelled makes every later message about it noise.
     const messages = [...failures.values()].flatMap(entry => entry.function ?? Object.values(entry))
-    return [...sideFailures, ...(messages.length ? messages : [`Dafny failed with exit ${status}`])]
+    if (stopped) {
+      const [, waiting = 'the first proof'] = /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
+      messages.push(`Dafny stopped at ${waiting}: no output for ${SILENCE_MINUTES} minutes. Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run it again.`)
+    } else if (!messages.length) {
+      messages.push([`Dafny failed with exit ${status}`, report ? '' : stderr.trim().split('\n').at(-1)].filter(Boolean).join(': '))
+    }
+    return [...sideFailures, ...messages]
   } finally {
     rmSync(cwd, { recursive: true, force: true })
   }
