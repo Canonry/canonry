@@ -25,6 +25,7 @@ import { useAccount } from '../../contexts/account-context.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { formatSweepDay, formatSweepInstant, formatTimestamp } from '../../lib/format-helpers.js'
 import { trackUiAction, trackUiFilterChange } from '../../lib/ui-telemetry.js'
+import { useServerTrafficStatus } from '../../queries/server-traffic.js'
 import { LIKELY_FAKE_HELP, TRUST_LABELS, trustReasonLabel } from '../../lib/agent-trust-copy.js'
 
 /**
@@ -100,6 +101,8 @@ function useJourneysSearch() {
 export function JourneysSection({ projectName }: { projectName: string }) {
   const { account } = useAccount()
   const { search, update } = useJourneysSearch()
+  const readable = !isEmbed() && !isPublicDemo() && account?.role !== UserRoles.viewer
+  const logs = useServerTrafficStatus(readable ? projectName : null)
   if (isEmbed() || account?.role === UserRoles.viewer) {
     return <p className="py-6 text-copy-14 text-secondary">Journeys are unavailable for view-only accounts and embedded reports.</p>
   }
@@ -111,6 +114,16 @@ export function JourneysSection({ projectName }: { projectName: string }) {
           View server traffic <ChevronRight className="size-4" aria-hidden="true" />
         </Link>
       </div>
+    )
+  }
+  // Without logs nobody was counted, so there is no 0 to show. An archived source still has its visitors.
+  if (logs.data?.sources.length === 0) {
+    return (
+      <section aria-labelledby="journeys-heading" className="grid place-items-center gap-3 py-16 text-center">
+        <h2 id="journeys-heading" className="text-heading-18 text-heading">Server logs are not connected</h2>
+        <p className="max-w-[480px] text-copy-15 text-secondary">Connect the site’s host to see who arrives from an AI answer, who comes back, and which pages AI agents open</p>
+        <Link to="/projects/$projectName/traffic" params={{ projectName }} className={`rounded text-link underline-offset-4 hover:underline ${FOCUS_RING}`}>Connect server logs</Link>
+      </section>
     )
   }
   const view = search.journeyView === 'agents' ? 'agents' : 'visitors'
