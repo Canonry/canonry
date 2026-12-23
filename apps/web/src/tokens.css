@@ -91,7 +91,9 @@
 .aside { padding-bottom: 24px; color: var(--ds-gray-900); text-wrap: balance; }
 @media (min-width: 960px) { .aside { max-width: 264px; margin-left: auto; text-align: right; } }
 .solo { display: grid; place-items: center; min-height: 280px; color: var(--ds-gray-900); }
-.delta { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; letter-spacing: 0; color: var(--ds-gray-900); white-space: nowrap; }
+.delta { display: inline-flex; align-items: center; gap: 4px; font-weight: 500; letter-spacing: 0; white-space: nowrap; }
+/* The gray sits in a layer: outside every layer it would beat `text-positive` and `text-negative`, and no change would ever get its color. */
+@layer components { .delta { color: var(--ds-gray-900); } }
 .sheet { background: var(--ds-background-100); border-left: 1px solid var(--line-control); }
 .sheet.beside { width: min(480px, 100vw); box-shadow: -16px 0 40px rgb(0 0 0 / .28); }
 [data-theme='light'] .sheet.beside { box-shadow: -16px 0 40px rgb(0 0 0 / .08); }

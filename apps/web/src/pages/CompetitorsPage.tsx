@@ -1384,7 +1384,7 @@ export function CompetitorsPage(props: {
                                 type="button"
                                 disabled={removingDomain === domain}
                                 onClick={asyncHandler(() => handleStopTracking(competitor))}
-                                className="link text-copy-15-strong text-negative disabled:opacity-50"
+                                className="link text-copy-15-strong disabled:opacity-50"
                               >
                                 {removingDomain === domain ? 'Stopping…' : 'Stop tracking'}
                               </button>
