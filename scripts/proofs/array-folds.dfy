@@ -65,23 +65,36 @@ lemma ExactReduction(xs: seq<int>, add: (int, int) -> int)
       FoldForward(xs, 0, add) == ProjectionSum(xs)
   decreases |xs|
 {
-  OrderedReduction(xs, 0, add);
+  // Each step keeps its facts to itself. With all of them in view the solver tried the
+  // rule on every three safe numbers, and about one run in 60 ran out of its limit.
   if SafePrefixes(xs) && |xs| > 0 {
     var n := |xs|-1;
     var previous := xs[..n];
-    forall i | 0 <= i < n
-      ensures InSafeRange(previous[i]) && InSafeRange(ProjectionSum(previous[..i+1]))
-    {
-      assert previous[..i+1] == xs[..i+1];
-    }
-    assert SafePrefixes(previous);
-    ExactReduction(previous, add);
-    OrderedReduction(previous, 0, add);
-    ProjectionAppend(previous, xs[n]);
-    assert xs == previous + [xs[n]];
     assert xs[..n+1] == xs;
-    assert n > 0 ==> xs[..n] == xs[..(n-1)+1];
-    assert InSafeRange(ProjectionSum(previous));
+    assert InSafeRange(xs[n]) && InSafeRange(ProjectionSum(xs));
+    assert SafePrefixes(previous) by {
+      forall i | 0 <= i < n
+        ensures InSafeRange(previous[i]) && InSafeRange(ProjectionSum(previous[..i+1]))
+      {
+        assert previous[i] == xs[i];
+        assert previous[..i+1] == xs[..i+1];
+      }
+    }
+    assert InSafeRange(ProjectionSum(previous)) by {
+      if n > 0 {
+        assert InSafeRange(xs[n-1]);
+        assert xs[..(n-1)+1] == previous;
+      }
+    }
+    assert ProjectionSum(xs) == ProjectionSum(previous) + xs[n] by {
+      ProjectionAppend(previous, xs[n]);
+      assert previous + [xs[n]] == xs;
+    }
+    assert FoldForward(xs, 0, add) == add(FoldForward(previous, 0, add), xs[n]) by {
+      OrderedReduction(xs, 0, add);
+      OrderedReduction(previous, 0, add);
+    }
+    ExactReduction(previous, add);
   }
 }
 

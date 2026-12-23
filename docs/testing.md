@@ -194,7 +194,7 @@ is also clearer production code.
 |---|---|
 | `the code breaks this contract` | Compare both with the business rule. Fix the code, or update the contract if the rule changed and say so in the PR. |
 | `the contract allows two different answers` | Add postconditions. |
-| `could not decide` | The solver gave no clear answer. The reason is in parentheses. This is not a proof, and does not show that the code is wrong. At the resource limit, simplify the claim, or raise `WORK_LIMIT` in [smt.mjs](../scripts/proofs/smt.mjs) and say so in the PR. |
+| `could not decide` | The solver gave no clear answer. The reason is in parentheses. This is not a proof, and does not show that the code is wrong. At the resource limit, simplify the claim, or raise `WORK_LIMIT` in [smt.mjs](../scripts/proofs/smt.mjs) and say so in the PR. If a lemma runs out only now and then, its search depends on chance: spell out its steps, and compare its work over many seeds with `dafny measure-complexity`. |
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
 | `cannot be modelled`, `not supported` | Check the limits above. |
