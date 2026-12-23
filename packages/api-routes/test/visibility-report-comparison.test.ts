@@ -513,6 +513,11 @@ describe('visibility report comparison: Simple', () => {
       mentionCoverage: { previous: 1, current: 2, total: 2 },
       citationCoverage: { previous: 1, current: 0, total: 2 },
     })
+    // The same change when the report holds only the evening check, or nothing before that day.
+    expect(await changeOf('simple-evening')).toEqual(evening.matchedChange)
+    for (const from of ['2026-09-02T19:00:00.000Z', '2026-09-02T00:00:00.000Z']) {
+      expect((await report(`mode=simple&queryClass=non-brand&from=${from}&to=2026-09-03T00:00:00.000Z`)).populations[0]!.matchedChange).toEqual(evening.matchedChange)
+    }
     expect(await changeOf('simple-first')).toEqual({ state: 'unavailable', reason: 'no-previous-check', previousRun: null })
 
     seedSimpleRun({ id: 'simple-repinned', capturedAt: '2026-09-04T12:00:00.000Z', frozen: true, answers: FIRST_SIMPLE, openaiModel: 'simple-pin-v2' })

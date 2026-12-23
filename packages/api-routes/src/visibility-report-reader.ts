@@ -193,6 +193,12 @@ export interface VisibilityReportReaderInput {
    * predecessor to compare.
    */
   previous?: VisibilityReportPreviousRunInput | null
+  /**
+   * The newest eligible sweep of an earlier day than the selected run's, for
+   * `matchedChange`: often `previous`, unless that ran on the same day. Read
+   * like it, and for Simple projects only.
+   */
+  previousDay?: VisibilityReportPreviousRunInput | null
 }
 
 export class VisibilityReportCursorError extends Error {
@@ -1129,13 +1135,13 @@ function matchedAnswer(candidate: Candidate, targets: ReadonlyMap<string, Visibi
  * The checks a Simple project's newest one can be compared with, newest first
  * and one a day, each with its answers read only when asked for. A query can
  * have changed class since, so an earlier check's answers are of every class.
- * `undefined` when the sweep before the report's dates could not be read.
+ * `undefined` when the last sweep of an earlier day could not be read.
  */
 function earlierChecks(input: VisibilityReportReaderInput, runs: readonly VisibilityReportRunInput[], selectedRun: VisibilityReportRunInput) {
-  const { previous, selection } = input
-  if (input.mode !== 'simple' || previous === undefined || selectedRun.scoped || (previous !== null && 'unreadable' in previous)) return undefined
+  const { previousDay, selection } = input
+  if (input.mode !== 'simple' || previousDay === undefined || selectedRun.scoped || (previousDay !== null && 'unreadable' in previousDay)) return undefined
   const inReport = runs.filter(run => !run.scoped)
-  const before = previous !== null && 'run' in previous && !inReport.some(run => run.id === previous.run.id) ? [previous.run] : []
+  const before = previousDay !== null && 'run' in previousDay && !inReport.some(run => run.id === previousDay.run.id) ? [previousDay.run] : []
   const checks = onePerDay([...before, ...inReport]).map(({ last }) => last)
   return checks.slice(0, checks.indexOf(selectedRun)).reverse().map(run => {
     let answers: ReturnType<typeof answersByKey> | null = null

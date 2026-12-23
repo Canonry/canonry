@@ -26,6 +26,7 @@ import {
   matcherMatchesText,
   measurementV2UsageEdgeKey,
   normalizeMeasurementHost,
+  onePerDay,
   parseStoredMeasurementPlanAnyVersion,
   prepareBrandMatchText,
   readCitationState,
@@ -1049,12 +1050,12 @@ export function simpleSweeps<T extends { createdAt: string; location: string | n
 }
 
 /**
- * The eligible Simple sweep before `selected` (the selected sweep's oldest
- * run) that measured `location`, as all of its sibling runs. Like the report's
- * own run list it is bounded, and unlike it, it ignores the date window: a
- * change compares against the sweep that actually came before.
+ * The eligible Simple sweeps before `selected` (the selected sweep's oldest
+ * run) that measured `location`, newest first and each as all of its sibling
+ * runs. Like the report's own run list it is bounded, and unlike it, it ignores
+ * the date window: a change compares against the sweep that actually came before.
  */
-function previousSimpleSweep(
+function earlierSimpleSweeps(
   db: DatabaseClient,
   projectId: string,
   selected: Pick<typeof runs.$inferSelect, 'id' | 'createdAt'>,
@@ -1072,7 +1073,7 @@ function previousSimpleSweep(
       and(eq(runs.createdAt, selected.createdAt), lt(runs.id, selected.id)),
     ),
   )).orderBy(desc(runs.createdAt), desc(runs.id)).limit(VISIBILITY_REPORT_MAX_RUNS).all()
-  return simpleSweeps(earlier.filter(run => locationMatches(run.location, location)))[0] ?? []
+  return simpleSweeps(earlier.filter(run => locationMatches(run.location, location)))
 }
 
 function simpleReaderInput(
@@ -1104,21 +1105,28 @@ function simpleReaderInput(
   if (pinned && !candidates.some(run => run.id === query.runId)) {
     throw validationError(`Measurement run "${query.runId}" is not an eligible simple result.`)
   }
-  const previousInput = (): VisibilityReportPreviousRunInput | null => {
+  const previousInputs = (): Pick<VisibilityReportReaderInput, 'previous' | 'previousDay'> => {
     // A missing or scoped selection is never compared (the reader checks both
     // first), so it needs no predecessor read.
-    if (!includeHistory || selectedRun === undefined || isScopedRun(selectedRun)) return null
-    return readPreviousSweep(() => {
-      // A pinned run compares with its own location in the sweep before it.
-      const location: VisibilityReportQuery['location'] = !pinned ? query.location
-        : selectedRun.location === null ? { kind: 'none' } : { kind: 'exact', value: selectedRun.location }
-      const predecessor = previousSimpleSweep(db, project.id, selectedSweep?.at(-1) ?? selectedRun, location)
-      const representative = predecessor.at(0)
-      if (representative === undefined) return null
+    if (!includeHistory || selectedRun === undefined || isScopedRun(selectedRun)) return { previous: null, previousDay: null }
+    // A pinned run compares with its own location in the sweep before it.
+    const location: VisibilityReportQuery['location'] = !pinned ? query.location
+      : selectedRun.location === null ? { kind: 'none' } : { kind: 'exact', value: selectedRun.location }
+    let earlier: ReturnType<typeof earlierSimpleSweeps> | undefined
+    const earlierSweeps = () => earlier ??= earlierSimpleSweeps(db, project.id, selectedSweep?.at(-1) ?? selectedRun, location)
+    const readEarlier = (sweep: readonly (typeof runs.$inferSelect)[] | undefined): VisibilityReportPreviousRunInput | null => {
+      const representative = sweep?.at(0)
+      if (sweep === undefined || representative === undefined) return null
       const loaded = candidates.find(candidate => candidate.id === representative.id)
-      if (loaded !== undefined) return { run: loaded }
-      return { run: readSweep(predecessor, frozenSimpleDefinitions(db, project.id, predecessor.map(run => run.id)), false) }
+      return { run: loaded ?? readSweep(sweep, frozenSimpleDefinitions(db, project.id, sweep.map(run => run.id)), false) }
+    }
+    const previous = readPreviousSweep(() => readEarlier(earlierSweeps().at(0)))
+    const previousDay = readPreviousSweep(() => {
+      const byDay = onePerDay([...earlierSweeps().map(sweep => ({ createdAt: sweep[0]!.createdAt, sweep })).reverse(), { createdAt: selectedRun.createdAt, sweep: null }])
+      const sweep = byDay.at(-2)?.last.sweep ?? undefined
+      return sweep === earlierSweeps().at(0) ? previous : readEarlier(sweep)
     })
+    return { previous, previousDay }
   }
   return {
     mode: 'simple',
@@ -1127,7 +1135,7 @@ function simpleReaderInput(
     selection: query,
     activeDefinition: simpleActiveDefinition(project),
     runs: candidates,
-    previous: previousInput(),
+    ...previousInputs(),
   }
 }
 
