@@ -443,7 +443,7 @@ describe('search_console inspect outcome', () => {
     expect(db.select().from(runs).get()).toMatchObject({ status: 'failed', error: stored })
   })
 
-  it('reports a sitemap past the daily inspection budget as partial on quota', async () => {
+  it('reports a sitemap past the daily inspection budget as partial on quota, and as failed when Google refused every page it checked', async () => {
     const db = setup({ kind: 'inspect-sitemap' })
     fetchAndParseSitemapMock.mockResolvedValue(urls(6))
     inspectUrlMock.mockResolvedValue(indexed)
@@ -457,6 +457,15 @@ describe('search_console inspect outcome', () => {
       },
       { errorCode: 'QUOTA_EXCEEDED' },
     ])
+
+    // Google never saw the page past the budget, so that page cannot make a check that read nothing partial.
+    // A 401 is not retried and does not trip the breaker, so the sweep runs to its end.
+    trackEvent.mockReset()
+    const refused = setup({ kind: 'inspect-sitemap' })
+    inspectUrlMock.mockRejectedValue(new GoogleApiError('Access token expired or revoked', 401))
+    await executeInspectSitemap(refused, 'run_1', 'proj_gsc', { config: config() })
+    expect(refused.select().from(runs).get()).toMatchObject({ status: 'failed', error: 'Access token expired or revoked' })
+    expect(featureCompleted()[0]).toMatchObject({ status: 'failed', reasonCode: 'INVALID_CREDENTIALS', counts: { urls: 0, failures: 5, skipped: 1 } })
   })
 
   // An API that is off refuses every page alike. The sweep stops at the first

@@ -15,6 +15,7 @@ import {
   describeError,
   serializeRunError,
   type RunKind,
+  type RunStatus,
   type FeatureCompletedProperties,
   type FeatureName,
   type FeatureOperation,
@@ -117,6 +118,16 @@ export function startRunOutcome<F extends FeatureName>(
 export function syncStopped(reportOutcome: (outcome: RunOutcome) => void): false {
   reportOutcome({ status: OutcomeStatuses.cancelled, reasonCode: OutcomeReasonCodes.CANCELLED_BY_USER })
   return false
+}
+
+/**
+ * How a sync ends, from the parts it read and the parts it missed (failed, put off, or past a budget). A part
+ * with nothing to read is neither. A `partial` run counts as a success: it ends a failure streak and is the last
+ * success. So a sync that read nothing never ends as one.
+ */
+export function syncFinalStatus(read: number, missed: number): Extract<RunStatus, 'completed' | 'partial' | 'failed'> {
+  if (missed === 0) return RunStatuses.completed
+  return read === 0 ? RunStatuses.failed : RunStatuses.partial
 }
 
 /** Report a queued run that the server could not start. Call it from the callback that was asked to start it. */
