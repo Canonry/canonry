@@ -11,8 +11,6 @@ import {
   formatCalendarDay,
   formatNumber,
   formatPercent,
-  IntegrationScheduleStates,
-  IntegrationStates,
   isRealDailyChange,
   RatioUnits,
   StatusIntegrations,
@@ -42,6 +40,7 @@ import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { likelyFakeAgentHitsNote } from '../../lib/agent-trust-copy.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
+import { sourceUpdates } from '../../lib/source-updates.js'
 import {
   eventKindLabel,
   filterTrafficEvents,
@@ -116,8 +115,7 @@ export interface ServerTrafficReportProps {
 }
 
 const HOUR_MS = 3_600_000
-const DAY_MS = 86_400_000
-const TWO_DAYS_MS = 2 * DAY_MS
+const TWO_DAYS_MS = 2 * 86_400_000
 const INITIAL_VISIBLE_ROWS = 10
 const REQUESTS_PAGE_SIZE = 100
 const RAIL_COLLAPSED_COUNT = 5
@@ -302,7 +300,6 @@ function pickStaleTrafficNote(
 ): { label: string; text: string } | null {
   if (!integrations || integrations.length === 0) return null
   const byId = new Map(sources.map((source) => [source.id, source]))
-  const nowMs = Date.now()
   let chosen: {
     ms: number
     dateText: string
@@ -313,13 +310,7 @@ function pickStaleTrafficNote(
     if (row.integration !== StatusIntegrations.traffic) continue
     const source = row.sourceId ? byId.get(row.sourceId) : undefined
     if (source?.sourceType === TrafficSourceTypes['generic-log']) continue
-    if (row.schedule === IntegrationScheduleStates.off) continue
-
-    const isFailing = row.state === IntegrationStates.failing
-    const isStaleOverDay = row.state === IntegrationStates.stale
-      && row.lastSuccessAt !== null
-      && nowMs - Date.parse(row.lastSuccessAt) > DAY_MS
-    if (!isFailing && !isStaleOverDay) continue
+    if (sourceUpdates(row).state !== 'stopped') continue
 
     const instant = row.lastSuccessAt ?? row.latestRunAt
     const dateText = instant
@@ -1118,7 +1109,7 @@ export function ServerTrafficReport({
         line={[
           domain,
           activeSources.length > 0 && `${sourceNamesText} logs${hasWindowRequests ? `, ${windowSpanText}` : ''}`,
-          staleNote && <InfoTooltip tone="caution" label={staleNote.label} text={staleNote.text} />,
+          staleNote && <InfoTooltip className="-ml-1" tone="caution" label={staleNote.label} text={staleNote.text} />,
         ]}
       />
 

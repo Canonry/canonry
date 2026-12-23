@@ -10,6 +10,7 @@ import {
   projectOverviewSummaryDtoSchema,
   SchedulableRunKinds,
   whatChangedProjectItems,
+  type IntegrationScheduleState,
   type ProjectDto,
   type ProjectOverviewWhatChangedDto,
 } from '@canonry/canonry-contracts'
@@ -304,7 +305,7 @@ test('Overview Charts and Table views switch signals and query classes independe
 
 test('Overview header StoppedUpdates warning line lists stopped projects and enables daily updates for writers while gating viewers and embeds', async () => {
   pinClockIn2026()
-  const stoppedStatus = {
+  const statusWith = (schedule: IntegrationScheduleState) => ({
     projects: [
       {
         project: ACME.name,
@@ -316,7 +317,7 @@ test('Overview header StoppedUpdates warning line lists stopped projects and ena
             runKind: 'ga-sync',
             sourceId: null,
             state: IntegrationStates.stale,
-            schedule: IntegrationScheduleStates.off,
+            schedule,
             lastSuccessAt: '2026-08-20T12:00:00.000Z',
             dataThrough: '2026-08-20',
             dataAgeDays: 19,
@@ -326,7 +327,8 @@ test('Overview header StoppedUpdates warning line lists stopped projects and ena
         ],
       },
     ],
-  }
+  })
+  const stoppedStatus = statusWith(IntegrationScheduleStates.none)
 
   const { scheduleWrites } = await renderOverviewOf({
     projects: [ACME],
@@ -364,6 +366,18 @@ test('Overview header StoppedUpdates warning line lists stopped projects and ena
   fireEvent.click(await screen.findByRole('button', { name: /Acme Coatings stopped updating/ }))
   expect(screen.getByText(/Google Analytics, last updated Aug 20/)).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Turn on daily updates' })).toBeNull()
+
+  // Someone switched these updates off, so there is nothing to fix and no line.
+  cleanup()
+  await renderOverviewOf({
+    projects: [ACME],
+    runs: () => [],
+    statusResponse: () => statusWith(IntegrationScheduleStates.off),
+    whatChanged: project => whatChanged(project),
+  })
+  await screen.findByRole('heading', { level: 1, name: 'Overview' })
+  await waitFor(() => expect(screen.getAllByText('Acme Coatings').length).toBeGreaterThan(0))
+  expect(screen.queryByRole('button', { name: /stopped updating/ })).toBeNull()
 
   // Embed suppresses StoppedUpdates altogether.
   cleanup()

@@ -58,6 +58,7 @@ import {
   type ApiRun,
   type ApiTriggerAllRunsResult,
 } from '../api.js'
+import { sourceUpdates, type SourceUpdates } from '../lib/source-updates.js'
 import { MANAGED_SWEEPS_COPY } from '../components/project/ManagedSweepStatus.js'
 import { useRunPreview } from '../components/project/RunAdmissionNotice.js'
 import { DataTableSearch } from '../components/shared/DataTableControls.js'
@@ -999,7 +1000,8 @@ function UpdatesProjectRow({
   onToggle: () => void
   onStopRuns: (key: string, projectName: string, runIds: readonly string[]) => Promise<void>
 }) {
-  const stopped = integrations.filter(item => item.schedule === IntegrationScheduleStates.off)
+  const updatesOf = (state: SourceUpdates['state']) => integrations.filter(item => sourceUpdates(item).state === state)
+  const [working, waiting, paused, stopped] = [updatesOf('working'), updatesOf('waiting'), updatesOf('paused'), updatesOf('stopped')]
   const failing = integrations.filter(
     item => item.state === IntegrationStates.failing || item.latestStatus === RunStatuses.failed,
   )
@@ -1014,16 +1016,17 @@ function UpdatesProjectRow({
   }
   if (!lastUpdatedIso && latestSyncRun) lastUpdatedIso = latestSyncRun.createdAt
 
+  const lastDayOf = (rows: readonly IntegrationStatusRow[]): string | null => {
+    const latest = rows.flatMap(item => item.lastSuccessAt ?? item.latestRunAt ?? []).sort().at(-1)
+    return latest ? formatEasternDay(latest) : null
+  }
+
   let sourcesNode: ReactNode = null
   if (stopped.length > 0) {
-    let latestStopped: string | null = null
-    for (const item of stopped) {
-      const stamp = item.lastSuccessAt ?? item.latestRunAt
-      if (stamp && (!latestStopped || stamp > latestStopped)) latestStopped = stamp
-    }
+    const day = lastDayOf(stopped)
     const labels = [...new Set(stopped.map(item => item.label || item.integration))]
     const reason = `${formatNameList(labels)} ${labels.length > 1 ? 'have' : 'has'} no new data.`
-    const label = latestStopped ? `Stopped ${formatEasternDay(latestStopped)}` : 'Stopped'
+    const label = day ? `Stopped ${day}` : 'Stopped'
     sourcesNode = (
       <InfoTooltip text={`${label}. ${reason}`} tone="caution" label={label}>
         <span className="inline-flex items-center gap-1.5 text-copy-14 font-medium text-caution">
@@ -1042,13 +1045,25 @@ function UpdatesProjectRow({
         <span>{label} will try again</span>
       </span>
     )
-  } else if (integrations.length > 0) {
+  } else if (working.length > 0) {
+    const rest = [
+      ...(waiting.length > 0 ? [`${waiting.length.toLocaleString('en-US')} not updated yet`] : []),
+      ...(paused.length > 0 ? [`${paused.length.toLocaleString('en-US')} paused`] : []),
+    ]
     sourcesNode = (
       <span className="inline-flex items-center gap-2 text-copy-14 text-primary">
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-(--ds-green-900)" />
-        <span>{integrations.length.toLocaleString('en-US')} working</span>
+        <span>
+          {working.length.toLocaleString('en-US')} working
+          {rest.length > 0 ? <span className="text-secondary">, {rest.join(', ')}</span> : null}
+        </span>
       </span>
     )
+  } else if (paused.length > 0) {
+    const day = lastDayOf(paused)
+    sourcesNode = <span className="text-copy-14 text-secondary">{day ? `Paused since ${day}` : 'Paused'}</span>
+  } else if (waiting.length > 0) {
+    sourcesNode = <span className="text-copy-14 text-secondary">Not updated yet</span>
   } else if (latestSyncRun) {
     sourcesNode = <StatusWord status={latestSyncRun.status} reason={extractRunErrorOneLine(latestSyncRun.error)} />
   }
@@ -1999,7 +2014,7 @@ export function RunsPage() {
         }
 
         const syncRuns = [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-        const stoppedIntegrations = integrations.filter(row => row.schedule === IntegrationScheduleStates.off)
+        const stoppedIntegrations = integrations.filter(row => sourceUpdates(row).state === 'stopped')
         const failingIntegrations = integrations.filter(
           row => row.state === IntegrationStates.failing || row.latestStatus === RunStatuses.failed,
         )

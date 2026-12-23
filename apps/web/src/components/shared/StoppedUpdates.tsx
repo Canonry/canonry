@@ -9,6 +9,8 @@ import {
 import {
   formatCalendarDay,
   IntegrationScheduleStates,
+  IntegrationStates,
+  isRefreshKind,
   SchedulableRunKinds,
   type IntegrationStatusRow,
 } from '@canonry/canonry-contracts'
@@ -18,6 +20,7 @@ import { AlertTriangle, ChevronDown } from 'lucide-react'
 import { heyClient, isEmbed, isPublicDemo, saveSchedule } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
+import { sourceUpdates } from '../../lib/source-updates.js'
 import { addToast } from '../../lib/toast-store.js'
 import { cn } from '../../lib/utils.js'
 import { assertCanWrite } from '../../lib/write-guard.js'
@@ -27,6 +30,8 @@ interface StoppedProjectEntry {
   displayName: string
   labels: string[]
   lastUpdated: string | null
+  /** Nothing is scheduled, so a daily update fixes it. Otherwise the fix is in the project's connections. */
+  unscheduled: boolean
 }
 
 export interface StoppedUpdatesProps {
@@ -36,6 +41,9 @@ export interface StoppedUpdatesProps {
   project?: string
   className?: string
 }
+
+/** The button or link that fixes one stopped project. */
+const FIX_CLASS = 'inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--line-control) px-4 text-copy-14 font-medium text-primary whitespace-nowrap transition-colors hover:bg-(--picked) disabled:cursor-default disabled:opacity-50 pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)'
 
 function formatNameList(names: readonly string[]): string {
   if (names.length <= 1) return names[0] ?? ''
@@ -67,10 +75,11 @@ function pickLatestUpdatedDate(rows: readonly IntegrationStatusRow[]): string | 
 }
 
 /**
- * Single amber warning line in the Overview / Runs header naming projects whose
- * connected integration schedules are switched off (`schedule === 'off'`), with
- * a popover listing each stopped project and an admin-only action to turn on
- * daily `data-refresh` updates.
+ * Single amber warning line in the Overview / Runs header naming the projects
+ * with a source that stopped updating, and in its popover what fixes each one:
+ * daily `data-refresh` updates where nothing is scheduled, and the project's
+ * connections where updates are scheduled and still do not arrive. Updates
+ * someone switched off need no fix, so the pages say those in gray.
  */
 export function StoppedUpdates({ prefix, project: projectFilter, className }: StoppedUpdatesProps) {
   const disabledSurface = isEmbed() || isPublicDemo()
@@ -94,14 +103,17 @@ export function StoppedUpdates({ prefix, project: projectFilter, className }: St
     const entries: StoppedProjectEntry[] = []
     for (const item of projects) {
       if (projectFilter && item.project !== projectFilter) continue
-      const offRows = item.integrations.filter(row => row.schedule === IntegrationScheduleStates.off)
-      if (offRows.length === 0) continue
-      const labels = [...new Set(offRows.map(row => row.label || row.integration))]
+      const stopped = item.integrations.filter(row => sourceUpdates(row).state === 'stopped')
+      if (stopped.length === 0) continue
+      const labels = [...new Set(stopped.map(row => row.label || row.integration))]
       entries.push({
         project: item.project,
         displayName: item.displayName || item.project,
         labels,
-        lastUpdated: pickLatestUpdatedDate(offRows),
+        lastUpdated: pickLatestUpdatedDate(stopped),
+        unscheduled: stopped.some(row => (
+          row.schedule === IntegrationScheduleStates.none && row.state === IntegrationStates.stale && isRefreshKind(row.runKind)
+        )),
       })
     }
     return entries
@@ -250,15 +262,29 @@ export function StoppedUpdates({ prefix, project: projectFilter, className }: St
                     </a>
                   )}
 
-                  {canEnable && (
+                  {!canEnable ? null : entry.unscheduled ? (
                     <button
                       type="button"
                       disabled={turnOnMutation.isPending}
                       onClick={() => turnOnMutation.mutate(entry)}
-                      className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-(--line-control) px-4 text-copy-14 font-medium text-primary whitespace-nowrap transition-colors hover:bg-(--picked) disabled:cursor-default disabled:opacity-50 pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                      className={FIX_CLASS}
                     >
                       {isSaving ? 'Turning on…' : 'Turn on daily updates'}
                     </button>
+                  ) : hasRouter ? (
+                    <Link
+                      to="/projects/$projectName/settings"
+                      params={{ projectName: entry.project }}
+                      hash="connections"
+                      className={FIX_CLASS}
+                      onClick={() => setOpen(false)}
+                    >
+                      Open connections
+                    </Link>
+                  ) : (
+                    <a href={`/projects/${encodeURIComponent(entry.project)}/settings#connections`} className={FIX_CLASS}>
+                      Open connections
+                    </a>
                   )}
                 </div>
               )

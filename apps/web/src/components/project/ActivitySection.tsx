@@ -49,7 +49,6 @@ import {
   GA_SEARCH_LANDING_WINDOWS,
   gaSearchLandingHasSearchData,
   gaSearchLandingPageLabel,
-  IntegrationStates,
   isGaOverviewWindow,
   RatioUnits,
   StatusIntegrations,
@@ -99,6 +98,7 @@ import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { decodeSocialSourceLabel } from '../../lib/social-source-label.js'
+import { sourceUpdates } from '../../lib/source-updates.js'
 import { trafficTimeAgo } from '../server-traffic/TrafficSourceTable.js'
 
 const TRAFFIC_WINDOWS = GA_OVERVIEW_WINDOWS
@@ -593,9 +593,8 @@ export function ClickThroughActivity({
     return projectRow?.integrations.find(row => row.integration === StatusIntegrations.ga)
   }, [statusQuery.data, projectName])
 
-  const isGaStale = Boolean(
-    gaIntegration && (gaIntegration.state === IntegrationStates.stale || gaIntegration.state === IntegrationStates.failing),
-  )
+  const updates = gaIntegration ? sourceUpdates(gaIntegration) : null
+  const isGaStale = updates?.state === 'stopped' || updates?.state === 'paused'
 
   const domain = projectDomain ?? resolveCachedProjectDomain(queryClient, projectName)
 
@@ -661,8 +660,9 @@ export function ClickThroughActivity({
     />
   )
 
-  const stoppedDateRaw = gaIntegration?.lastSuccessAt ?? ga.overview?.syncedAt ?? ga.status?.lastSyncedAt ?? null
-  const stoppedDate = stoppedDateRaw ? formatSweepDay(stoppedDateRaw) : null
+  const reportSyncedAt = ga.overview?.syncedAt ?? ga.status?.lastSyncedAt ?? null
+  const stoppedDate = updates?.last ?? (reportSyncedAt ? formatSweepDay(reportSyncedAt) : null)
+  const stoppedDays = unread ? 'these days are not read yet' : `these are its last ${GA_OVERVIEW_WINDOW_DAYS[activeWindow]} days`
 
   const subline = (
     <PageHead
@@ -681,15 +681,16 @@ export function ClickThroughActivity({
             AI visits and lists from {formatCalendarDay(listBounds.from)}
           </InfoTooltip>
         ) : null,
-        isGaStale ? (
+        updates?.state === 'paused' && stoppedDate ? (
+          <InfoTooltip trigger="word" text={`Updates are switched off and Google Analytics last synced ${stoppedDate}, so ${stoppedDays}`}>
+            Paused since {stoppedDate}
+          </InfoTooltip>
+        ) : isGaStale ? (
           <InfoTooltip
+            className="-ml-1"
             tone="caution"
             label={stoppedDate ? `Stopped ${stoppedDate}` : 'Stopped updating'}
-            text={
-              stoppedDate
-                ? `Google Analytics last synced ${stoppedDate}, so ${unread ? 'these days are not read yet' : `these are its last ${GA_OVERVIEW_WINDOW_DAYS[activeWindow]} days`}`
-                : 'Google Analytics stopped updating'
-            }
+            text={stoppedDate ? `Google Analytics last synced ${stoppedDate}, so ${stoppedDays}` : 'Google Analytics stopped updating'}
           />
         ) : null,
       ]}

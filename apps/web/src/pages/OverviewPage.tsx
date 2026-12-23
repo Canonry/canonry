@@ -9,16 +9,16 @@ import {
   getApiV1StatusOptions,
 } from '@canonry/canonry-api-client/react-query'
 import {
-  formatCalendarDay,
   formatNumber,
   formatPercent,
   formatPointDelta,
-  IntegrationScheduleStates,
+  IntegrationStates,
   isRealChange,
   isRealDailyChange,
   onePerDay,
   QueryClasses,
   RatioUnits,
+  StatusIntegrations,
   windowCutoff,
   type GaOverviewResponse,
   type IntegrationStatusRow,
@@ -38,6 +38,7 @@ import { DataTableSearch } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
 import { StoppedUpdates } from '../components/shared/StoppedUpdates.js'
 import { apiErrorDetails, heyClient, isEmbed, isPublicDemo } from '../api.js'
+import { sourceUpdates, type SourceUpdates } from '../lib/source-updates.js'
 import { useDashboardOverview as useDashboard } from '../queries/use-dashboard-overview.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
@@ -294,9 +295,7 @@ interface VisitsVm {
   sessions: number | null
   previousSessions: number | null
   changePct: number | null
-  isStale: boolean
-  isPaused: boolean
-  staleDay: string | null
+  updates: SourceUpdates
   syncedAt: string | null
   dailyPoints: SparkPoint[]
 }
@@ -565,6 +564,25 @@ function hasProjectChecks(item: PortfolioProjectVm): boolean {
   return Boolean((nonBrandPop && (nonBrandPop.mentionCoverage.denominator ?? 0) > 0) || anyPop)
 }
 
+/** Whether no new visits come in for a project, because its updates stopped or someone switched them off. */
+function visitsEnded({ updates }: VisitsVm): boolean {
+  return updates.last !== null && (updates.state === 'paused' || updates.state === 'stopped')
+}
+
+/** The day the visits end at: gray when someone switched the updates off, amber when a person has to look. */
+function VisitsEnded({ visits: { updates, syncedAt } }: { visits: VisitsVm }) {
+  const synced = syncedAt ? `Google Analytics last synced ${formatSweepInstant(syncedAt)}` : undefined
+  if (updates.state === 'paused') {
+    return <span title={['Updates are switched off', synced].filter(Boolean).join('. ')}>Paused since {updates.last}</span>
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-caution" title={synced}>
+      <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+      <span>Stopped {updates.last}</span>
+    </span>
+  )
+}
+
 function visitsChangeDelta(visits: VisitsVm): {
   kind: 'none' | 'was' | 'delta'
   text: string
@@ -572,7 +590,7 @@ function visitsChangeDelta(visits: VisitsVm): {
   real: boolean
   title?: string
 } | null {
-  if (!visits.connected || visits.isStale || visits.sessions === null || visits.changePct === null) return null
+  if (!visits.connected || visitsEnded(visits) || visits.sessions === null || visits.changePct === null) return null
   const prev = visits.previousSessions
   const prevTitle = prev !== null ? `${formatNumber(prev)} in the 30 days before` : undefined
   if (Math.abs(visits.changePct) > 999 && prev !== null) {
@@ -634,6 +652,7 @@ export function OverviewPage() {
   })
 
   const statusLoaded = Boolean(statusQuery.data)
+  const statusReading = statusQuery.isLoading
   const statusByProject = useMemo(() => {
     const map = new Map<string, IntegrationStatusRow | undefined>()
     for (const entry of statusQuery.data?.projects ?? []) {
@@ -775,15 +794,13 @@ export function OverviewPage() {
         && gaRead.isError
         && !(statusLoaded && !gaRow)
         && apiErrorDetails(gaRead.error)?.reason !== 'integration-not-connected'
-      const dataAgeDays = gaRow?.dataAgeDays ?? (
-        gaData?.current?.endDate
-          ? Math.floor((Date.now() - Date.parse(`${gaData.current.endDate}T00:00:00Z`)) / 86_400_000)
-          : null
-      )
-      const isStale = Boolean(gaData && dataAgeDays !== null && dataAgeDays > 7)
-      const isPaused = gaRow?.schedule === IntegrationScheduleStates.off
-      const staleDateStr = gaData?.current?.endDate ?? gaRow?.dataThrough ?? null
-      const staleDay = staleDateStr ? formatCalendarDay(staleDateStr) : null
+      // An embed cannot read the sources' status, so there the report's own sync time says whether they stopped.
+      const updates: SourceUpdates = statusReading ? { state: 'working', last: null } : sourceUpdates(gaRow ?? {
+        integration: StatusIntegrations.ga,
+        state: IntegrationStates.stale,
+        lastSuccessAt: gaData?.syncedAt ?? null,
+        dataThrough: null,
+      })
 
       const dailyPoints: SparkPoint[] = (gaData?.days ?? [])
         .filter((day): day is typeof day & { values: { sessions: number } } => day.values.sessions !== null)
@@ -824,15 +841,13 @@ export function OverviewPage() {
           sessions: gaSessions,
           previousSessions: gaData?.previousTotals?.sessions ?? null,
           changePct: gaData?.changePct?.sessions ?? null,
-          isStale,
-          isPaused,
-          staleDay,
+          updates,
           syncedAt: gaData?.syncedAt ?? gaRow?.lastSuccessAt ?? null,
           dailyPoints,
         },
       }
     })
-  }, [projects, reportQueries, gaQueries, prefs.queryClass, prefs.view, prefs.metric, statusByProject, statusLoaded])
+  }, [projects, reportQueries, gaQueries, prefs.queryClass, prefs.view, prefs.metric, statusByProject, statusLoaded, statusReading])
 
   const filteredRows = useMemo(() => {
     const tokens = searchQuery.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean)
@@ -1232,9 +1247,6 @@ function OverviewProjectCard({
   const delta = metric === 'cited' ? row.selectedCitationDelta : row.selectedMentionDelta
   const visitsDelta = visitsChangeDelta(row.visits)
 
-  const syncTitle = row.visits.syncedAt
-    ? `Google Analytics last synced ${formatSweepDay(row.visits.syncedAt)}`
-    : undefined
 
   const rateTitle = isVisits
     ? (row.visits.sessions !== null ? `${row.visits.sessions.toLocaleString('en-US')} visits` : undefined)
@@ -1271,18 +1283,7 @@ function OverviewProjectCard({
         <span className="justify-self-end whitespace-nowrap text-copy-14 text-secondary">
           {waiting || unavailable ? null : isVisits ? (
             row.visits.sessions === null ? null
-              : row.visits.isStale && row.visits.staleDay ? (
-                row.visits.isPaused ? (
-                  <span title={syncTitle ? `Updates are switched off. ${syncTitle}` : 'Updates are switched off.'}>
-                    Paused since {row.visits.staleDay}
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 text-caution" title={syncTitle}>
-                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>Stopped {row.visits.staleDay}</span>
-                  </span>
-                )
-              ) : 'Last 30 days'
+              : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Last 30 days'
           ) : row.latestCheckAt ? (
             <time dateTime={row.latestCheckAt} title={formatSweepInstant(row.latestCheckAt)}>
               {formatSweepDay(row.latestCheckAt)}
@@ -1302,7 +1303,10 @@ function OverviewProjectCard({
           ) : row.visits.failed ? (
             <span className="col-span-2 py-2 text-copy-15 text-caution">Visits could not load</span>
           ) : row.visits.sessions === null ? (
-            <span className="col-span-2 py-2 text-copy-15 text-secondary">{row.visits.connected ? 'Visits are not synced yet' : 'Visits are not connected'}</span>
+            <span className="col-span-2 py-2 text-copy-15 text-secondary">
+              {!row.visits.connected ? 'Visits are not connected'
+                : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Visits are not synced yet'}
+            </span>
           ) : (
             <div className="col-span-2 flex flex-wrap items-end gap-x-3">
               <span
@@ -1412,9 +1416,6 @@ function OverviewTableRow({
       }
 
   const visitsDelta = visitsChangeDelta(row.visits)
-  const syncTitle = row.visits.syncedAt
-    ? `Google Analytics last synced ${formatSweepDay(row.visits.syncedAt)}`
-    : undefined
 
   return (
     <tr
@@ -1508,26 +1509,16 @@ function OverviewTableRow({
         ) : row.visits.failed ? (
           <span className="text-copy-14 text-caution">Could not load</span>
         ) : row.visits.sessions === null ? (
-          <span className="text-copy-14 text-secondary">{row.visits.connected ? 'Not synced yet' : 'Not connected'}</span>
+          <span className="text-copy-14 text-secondary">
+            {!row.visits.connected ? 'Not connected' : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Not synced yet'}
+          </span>
         ) : (
           <div className="flex flex-col gap-0.5 tabular-nums">
             <span className="text-copy-15 font-medium text-primary" title={`${row.visits.sessions.toLocaleString('en-US')} visits`}>
               {formatNumber(row.visits.sessions)}
             </span>
-            {row.visits.isStale && row.visits.staleDay ? (
-              row.visits.isPaused ? (
-                <span
-                  className="text-copy-14 text-secondary"
-                  title={syncTitle ? `Updates are switched off. ${syncTitle}` : 'Updates are switched off.'}
-                >
-                  Paused since {row.visits.staleDay}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-copy-14 text-caution" title={syncTitle}>
-                  <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>Stopped {row.visits.staleDay}</span>
-                </span>
-              )
+            {visitsEnded(row.visits) ? (
+              <span className="text-copy-14 text-secondary"><VisitsEnded visits={row.visits} /></span>
             ) : visitsDelta ? (
               <DeltaBadge
                 direction={visitsDelta.direction}
