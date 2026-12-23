@@ -2520,7 +2520,7 @@ function GoogleAnalyticsSetup({ projectName, days, onConnected, onConflict, onCa
       {stage === 'authorizing' && <p role="status" className="text-copy-14 text-secondary">Finish Google sign-in in the popup.</p>}
       {stage === 'failed' && <Button size="sm" variant="outline" onClick={asyncHandler(checkGrant)}>Retry connection check</Button>}
       {(stage === 'ready' || stage === 'granted') && <>
-        <p className="max-w-prose text-copy-14 text-secondary">Projects on this domain share Google access and the selected GA4 property. Changing the property clears their saved GA4 reports unless they use a service account.</p>
+        <p className="max-w-prose text-copy-14 text-secondary">Projects on this domain share Google access and the selected GA4 property. Changing the property puts their saved GA4 reports away until you select it again, unless they use a service account.</p>
         <div className="flex flex-wrap gap-2">
           {stage === 'granted' && <Button size="sm" variant="outline" disabled={busy} onClick={asyncHandler(listProperties)}>
             {listing ? 'Loading properties…' : 'List properties'}

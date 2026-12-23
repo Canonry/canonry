@@ -1,4 +1,4 @@
-import { citationNotMeasuredLabel, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState, type RunErrorDto } from '@canonry/canonry-contracts'
+import { citationNotMeasuredLabel, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState } from '@canonry/canonry-contracts'
 import { CITATION_NOT_MEASURED } from './citation-not-measured-copy.js'
 
 /** Common search-analytics metrics shared across GSC, Bing, etc. */
@@ -85,22 +85,6 @@ export const ANSWER_CITATION_LABEL: Record<AnswerCitationState, string> = {
   cited: 'Cited',
   'not-cited': 'Not cited',
   'not-measured': CITATION_NOT_MEASURED.label,
-}
-
-export function formatErrorLog(error: RunErrorDto): string {
-  const sections: string[] = []
-  if (error.message) sections.push(error.message)
-  if (error.providers) {
-    for (const [provider, detail] of Object.entries(error.providers)) {
-      const head = `[${provider}] ${detail.message}`
-      if (detail.raw !== undefined) {
-        sections.push(`${head}\n\n${JSON.stringify(detail.raw, null, 2)}`)
-      } else {
-        sections.push(head)
-      }
-    }
-  }
-  return sections.length > 0 ? sections.join('\n\n') : 'Run failed.'
 }
 
 export function toTitleCase(value: string): string {

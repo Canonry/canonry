@@ -1168,7 +1168,7 @@ function changedGa4Connection() {
 }
 
 export async function ga4Routes(app: FastifyInstance, opts: GA4RoutesOptions) {
-  // A service account can mask the shared grant, but a disconnect removes both.
+  // A service account can mask the shared grant, and a disconnect can remove both.
   // Bind the reviewed scope even when neither exists. Access tokens rotate on
   // routine refresh, so use the underlying grant rather than its expiry time.
   const revisionKey = opts.googleStateSecret || crypto.randomBytes(32)
