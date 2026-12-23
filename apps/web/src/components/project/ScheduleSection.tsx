@@ -36,7 +36,7 @@ import {
 } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
-import { formatSweepDay } from '../../lib/format-helpers.js'
+import { cronRepeatLabel, formatSweepDay } from '../../lib/format-helpers.js'
 import { formatTrackedRunKind } from '../../lib/run-labels.js'
 import { PAGE_BUDGET_PRESETS } from '../../lib/site-audit-page-budget.js'
 import { scanSiteChoices } from '../../lib/site-audit-sites.js'
@@ -227,7 +227,7 @@ function parseScheduleState(schedule: ApiSchedule | null): ParsedScheduleState {
 function summarizeRepeat(schedule: ApiSchedule): string {
   const parsed = parseScheduleState(schedule)
   if (parsed.repeat === 'every-few') return `Every ${parsed.everyDays} days`
-  if (parsed.repeat === 'custom') return `Custom (${schedule.cronExpr})`
+  if (parsed.repeat === 'custom') return cronRepeatLabel(schedule.cronExpr) ?? `Custom (${schedule.cronExpr})`
   return REPEAT_LABELS[parsed.repeat]
 }
 

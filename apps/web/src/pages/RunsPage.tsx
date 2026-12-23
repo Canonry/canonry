@@ -83,7 +83,7 @@ import { toneFromService } from '../lib/tone-helpers.js'
 import { useHealth } from '../queries/use-health.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../lib/extract-error-message.js'
-import { parsePreset } from '../lib/format-helpers.js'
+import { cronRepeatLabel, parsePreset } from '../lib/format-helpers.js'
 import { trackRun } from '../lib/run-tracker-store.js'
 import { addToast } from '../lib/toast-store.js'
 import { cn } from '../lib/utils.js'
@@ -229,8 +229,7 @@ function formatShortSchedule(schedule: ScheduleDto | undefined): string | null {
   if (cron === '*/30 * * * *') return 'Every 30 minutes'
   if (cron === '0 * * * *') return 'Every hour'
   if (cron === '0 */6 * * *') return 'Every 6 hours'
-  if (/^0\s+\d{1,2}\s+\d{1,2}\s+\*\s+\*$/.test(cron)) return 'Every month'
-  return 'Custom'
+  return cronRepeatLabel(cron) ?? 'Custom'
 }
 
 function formatNameList(names: readonly string[]): string {

@@ -169,6 +169,15 @@ export function parsePreset(preset: string | null, cronExpr: string): { freq: st
   return { freq: 'custom', hour: 6, customCron: cronExpr }
 }
 
+/** How often a cron line with one set time runs, or null when it does something else. */
+export function cronRepeatLabel(cronExpr: string): string | null {
+  const [minute = '', hour = '', day, month, weekday = ''] = cronExpr.trim().split(/\s+/)
+  const one = /^\d{1,2}$/
+  if (!one.test(minute) || !one.test(hour) || !day || month !== '*') return null
+  if (weekday === '*') return day === '*' ? 'Every day' : one.test(day) ? 'Every month' : null
+  return day === '*' && /^[0-7]$/.test(weekday) ? 'Every week' : null
+}
+
 export function scheduleLabel(preset: string | null, cronExpr: string, timezone: string): string {
   const tzShort = timezone === 'UTC' ? 'UTC' : (timezone.split('/').pop()?.replace(/_/g, ' ') ?? timezone)
   if (!preset) return `Custom: ${cronExpr} · ${tzShort}`
