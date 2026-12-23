@@ -2355,9 +2355,9 @@ function GaOverviewSettings({ ga, projectName }: { ga: GaActivity; projectName: 
             <SheetHeader>
               <SheetTitle>Disconnect GA4 property {reviewed.propertyId}?</SheetTitle>
               <SheetDescription>
-                This deletes the saved GA4 reports for {projectName} and removes any project service account.
-                Any shared GA4 sign-in for this domain will also be removed. Other projects that depend on this sign-in will lose their saved GA4 reports.
-                Your data in Google Analytics stays intact.
+                The saved GA4 reports for {projectName} are kept, and return when you connect the same property again.
+                A Google sign-in that this project made for its domain goes too, so other projects that use it are disconnected.
+                One that another project made stays. Your data in Google Analytics stays intact.
               </SheetDescription>
             </SheetHeader>
             <div className="mt-5 flex flex-wrap gap-2">

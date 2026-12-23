@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { eq, ne, sql, type SQL } from 'drizzle-orm'
+import { and, eq, ne, sql, type SQL } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { projects, runs, auditLog, querySnapshots, usageCounters, parseJsonColumn } from '@canonry/canonry-db'
 import {
@@ -65,6 +65,59 @@ export function resolveProject(db: DatabaseClient, name: string) {
     throw notFound('Project', name)
   }
   return project
+}
+
+/**
+ * Whether the connection that the projects of one domain share belongs to
+ * another project. Only the project that made it may connect again or
+ * disconnect. A project that was deleted, or that has another domain now, has
+ * no claim. Otherwise nobody could repair or remove the connection.
+ */
+export function isAnotherProjectsConnection(projectId: string, madeBy: string | null | undefined, makerHasDomain: boolean): boolean {
+  if (!madeBy || madeBy === projectId) return false
+  return makerHasDomain
+}
+
+/** `isAnotherProjectsConnection` for the stored connection of a project's domain. */
+export function madeByAnotherProject(
+  db: DatabaseClient,
+  project: { id: string; canonicalDomain: string },
+  connection: { createdByProjectId?: string | null } | undefined,
+): boolean {
+  const madeBy = connection?.createdByProjectId
+  const maker = madeBy ? db.select({ domain: projects.canonicalDomain }).from(projects).where(eq(projects.id, madeBy)).get() : undefined
+  return isAnotherProjectsConnection(project.id, madeBy, maker?.domain === project.canonicalDomain)
+}
+
+/**
+ * Whether the connection is this project's alone: no other project made it, and
+ * none uses it. Only then may a key limited to the project change it. Such a key
+ * can move its project to any domain, so what a deleted or moved project left there needs
+ * an instance administrator.
+ */
+export function isOwnUnsharedConnection(projectId: string, madeBy: string | null | undefined, sharedWithOthers: boolean): boolean {
+  if (!madeBy || madeBy === projectId) return !sharedWithOthers
+  return false
+}
+
+/** `isOwnUnsharedConnection` for the stored connection of a project's domain. */
+export function ownsConnectionAlone(
+  db: DatabaseClient,
+  project: { id: string; canonicalDomain: string },
+  connection: { createdByProjectId?: string | null } | undefined,
+): boolean {
+  const other = db.select({ id: projects.id }).from(projects)
+    .where(and(eq(projects.canonicalDomain, project.canonicalDomain), ne(projects.id, project.id))).get()
+  return isOwnUnsharedConnection(project.id, connection?.createdByProjectId, other !== undefined)
+}
+
+/** The name of the project to connect again from, or null when that is another project, which no text may name. */
+export function reconnectProject(
+  db: DatabaseClient,
+  project: { id: string; name: string; canonicalDomain: string },
+  connection: { createdByProjectId?: string | null } | undefined,
+): string | null {
+  return madeByAnotherProject(db, project, connection) ? null : project.name
 }
 
 export interface AuditEntry {

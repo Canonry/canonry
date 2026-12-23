@@ -684,6 +684,66 @@ test('recovery lists everything that cleared, including checks that cleared on a
   })
 })
 
+test('a problem closed by a turned-off schedule is listed apart from what cleared, and alerts again once the schedule is on', async () => {
+  const { notifier, projectId, db } = harness()
+  const sent = capture(notifier)
+  const logs = healthLogs()
+  let hour = 0
+  const pass = (...checks: Array<ReturnType<typeof check>>) => notifier.onHealthChecked(projectId, { checks: [healthy, ...checks], ...at(new Date(Date.UTC(2026, 8, 1, hour += 6)).toISOString()) })
+  // As the sync-lag check reports it while a person has the traffic-sync schedule turned off.
+  const syncOff = {
+    ...check('traffic.source.sync-lag', 'skipped', 'traffic.sync-lag.schedule-off', 'The traffic-sync schedule is turned off.', 'integrations'),
+    remediation: 'Turn it back on.',
+    details: { scheduleOff: { kind: 'traffic-sync', finding: { status: 'warn', code: 'traffic.sync-lag.behind' } } },
+  }
+  const closed = { id: 'traffic.source.sync-lag', code: 'traffic.sync-lag.behind', summary: 'The traffic-sync schedule is turned off.', remediation: 'Turn it back on.' }
+
+  expect(await pass(blip, standing, syncBehind)).toBe('health.degraded')
+  // One problem clears and the schedule behind another is turned off. A third is still open, so nobody is told yet.
+  expect(await pass(standing, syncOff)).toBeNull()
+  expect(logs.at(-1)).toMatchObject({ action: 'health.improved', cleared: ['gsc.sync.repeated-failures'], scheduleOff: ['traffic.sync-lag.behind'] })
+
+  // The next alert says which was which.
+  const gbpAging = check('gbp.data.recent-sync', 'warn', 'gbp.data.aging', 'x', 'integrations')
+  expect(await pass(standing, gbpAging, syncOff)).toBe('health.degraded')
+  expect(sent.at(-1)!.health).toMatchObject({ added: ['gbp.data.aging'], cleared: ['gsc.sync.repeated-failures'], scheduleOff: [closed] })
+
+  // Back on with the same old data: news, although an earlier alert reported it.
+  expect(await pass(standing, gbpAging, syncBehind)).toBe('health.degraded')
+  expect(sent.at(-1)!.health).toMatchObject({ added: ['traffic.sync-lag.behind'], cleared: [] })
+  expect(sent.at(-1)!.health).not.toHaveProperty('scheduleOff')
+
+  // Turned off again as the rest clears, it closes the last alert, still not as cleared.
+  expect(await pass(syncOff)).toBe('health.recovered')
+  expect(sent.at(-1)!).toMatchObject({
+    event: 'health.recovered',
+    health: { status: 'ok', summary: 'All 1 health check(s) passing. 1 finding(s) set aside while a schedule is turned off.', cleared: ['ga.data.aging', 'gbp.data.aging'], scheduleOff: [closed] },
+  })
+  expect(await pass(syncOff)).toBeNull()
+
+  // A row an older release wrote carries codes and no check ids.
+  expect(await pass(syncBehind)).toBe('health.degraded')
+  db.update(doctorHealthState).set({ failingChecks: null }).run()
+  expect(await pass(syncOff)).toBe('health.recovered')
+  expect(sent.at(-1)!.health).toMatchObject({ cleared: [], scheduleOff: [closed] })
+
+  // Nothing sets a recorded gap or a crashed check aside, so once it is gone somebody fixed it, though the check now stands aside for old data.
+  const gap = check('traffic.source.sync-lag', 'fail', 'traffic.sync-lag.unrecovered-skip', 'x', 'integrations')
+  const crash = check('traffic.source.sync-lag', 'fail', 'traffic.source.sync-lag.runtime-error', 'x', 'integrations')
+  for (const problem of [crash, gap]) {
+    expect(await pass(problem)).toBe('health.degraded')
+    expect(await pass(syncOff)).toBe('health.recovered')
+    expect(sent.at(-1)!.health).toMatchObject({ cleared: [problem.code] })
+    expect(sent.at(-1)!.health).not.toHaveProperty('scheduleOff')
+  }
+  // The same while its check stands aside under a failing cause.
+  const unscheduled = check('traffic.source.sync-schedule', 'fail', 'traffic.sync-schedule.missing', 'x', 'schedules')
+  const superseded = { ...check('traffic.source.sync-lag', 'skipped', 'traffic.source.sync-lag.superseded', 'x', 'integrations'), details: { supersededBy: [unscheduled.id], supersededStatus: 'warn', supersededCode: 'traffic.sync-lag.behind' } }
+  expect(await pass(gap, unscheduled)).toBe('health.degraded')
+  expect(await pass(superseded, unscheduled)).toBeNull()
+  expect(logs.at(-1)).toMatchObject({ action: 'health.improved', cleared: ['traffic.sync-lag.unrecovered-skip'] })
+})
+
 test('the notified log line names the headline and what was new and cleared', async () => {
   const { notifier, projectId } = harness()
   capture(notifier)
@@ -697,6 +757,27 @@ test('the notified log line names the headline and what was new and cleared', as
   expect(logs[0]).toMatchObject({ code: 'gsc.sync.repeated-failures', added: ['gsc.sync.repeated-failures', 'ga.data.aging'], cleared: [] })
   // The headline is standing; only the log's `added` says which check paged.
   expect(logs[1]).toMatchObject({ event: 'health.degraded', status: 'fail', code: 'gsc.sync.repeated-failures', added: ['traffic.sync-lag.discarding'], cleared: ['ga.data.aging'], subscribers: 1, delivered: 1 })
+})
+
+test('a check that a new failure keeps from running is not reported as fixed', async () => {
+  const { notifier, projectId } = harness()
+  const sent = capture(notifier)
+  const signIn = (status: string, code: string) => check('google.auth.connection', status, code, 'x', 'auth')
+  const access = (status: string, code: string) => check('google.auth.property-access', status, code, 'x', 'auth')
+
+  await notifier.onHealthChecked(projectId, {
+    checks: [signIn('ok', 'google.auth.connected'), access('fail', 'google.auth.api-disabled')], ...at('2026-09-01T00:00:00.000Z'),
+  })
+  // The sign-in ends while the API is still off: only the sign-in could be graded.
+  expect(await notifier.onHealthChecked(projectId, {
+    checks: [signIn('fail', 'google.auth.refresh-failed'), access('skipped', 'google.auth.token-unresolved')], ...at('2026-09-01T06:00:00.000Z'),
+  })).toBe('health.degraded')
+  expect(sent[1]!.health).toMatchObject({ added: ['google.auth.refresh-failed'], cleared: [] })
+
+  // Graded again, and fixed.
+  expect(await notifier.onHealthChecked(projectId, {
+    checks: [signIn('ok', 'google.auth.connected'), access('ok', 'google.auth.property-accessible')], ...at('2026-09-01T12:00:00.000Z'),
+  })).toBe('health.recovered')
 })
 
 test('a pass that can no longer grade anything is new, not an improvement', async () => {

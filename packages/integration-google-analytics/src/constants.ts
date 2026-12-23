@@ -1,5 +1,8 @@
 export const GA4_DATA_API_BASE = 'https://analyticsdata.googleapis.com/v1beta'
 export const GA4_ADMIN_API_BASE = 'https://analyticsadmin.googleapis.com/v1beta'
+/** The two Analytics APIs as Google Cloud names them, for a refusal that one is off. */
+export const GA4_DATA_API = { service: 'analyticsdata.googleapis.com', apiName: 'Google Analytics Data API' } as const
+export const GA4_ADMIN_API = { service: 'analyticsadmin.googleapis.com', apiName: 'Google Analytics Admin API' } as const
 export const GA4_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly'
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 export const GA4_DEFAULT_SYNC_DAYS = 30

@@ -4556,6 +4556,11 @@ export type BingLinksResponseDto = {
     }>;
 };
 
+export type BingOAuthStartResponse = {
+    authUrl: string;
+    redirectUri: string;
+};
+
 export type BingPageQueriesResponseDto = {
     page: string;
     rows: Array<{
@@ -4994,6 +4999,26 @@ export type BingSetSiteResponseDto = {
     siteUrl: string;
 };
 
+export type BingSettingsSummaryDto = {
+    configured: boolean;
+    oauth?: {
+        /**
+         * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
+         */
+        configured: boolean;
+        /**
+         * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
+         */
+        redirectUri: string | null;
+    };
+};
+
+export type BingSettingsUpdateRequest = {
+    apiKey?: string;
+    clientId?: string;
+    clientSecret?: string;
+};
+
 export type BingSitesResponseDto = {
     sites: Array<{
         url: string;
@@ -5005,6 +5030,10 @@ export type BingStatusDto = {
     connected: boolean;
     domain: string;
     siteUrl: string | null;
+    /**
+     * How the connection reaches Bing. Null without a connection; older servers omit it.
+     */
+    authMethod?: 'api-key' | 'oauth' | null;
     createdAt: string | null;
     updatedAt: string | null;
 };
@@ -9754,6 +9783,11 @@ export type Ga4SyncResponseDto = {
         window: '7d' | '30d' | '90d' | '180d';
         error: string;
     }>;
+    missedDays?: {
+        startDate: string;
+        endDate: string;
+        error: string;
+    };
 };
 
 export type GaAttributionTrendResponse = {
@@ -21065,6 +21099,16 @@ export type SettingsDto = {
     };
     bing: {
         configured: boolean;
+        oauth?: {
+            /**
+             * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
+             */
+            configured: boolean;
+            /**
+             * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
+             */
+            redirectUri: string | null;
+        };
     };
 };
 
@@ -36440,9 +36484,7 @@ export type PostApiV1SnapshotResponses = {
 export type PostApiV1SnapshotResponse = PostApiV1SnapshotResponses[keyof PostApiV1SnapshotResponses];
 
 export type PutApiV1SettingsBingData = {
-    body: {
-        apiKey: string;
-    };
+    body: BingSettingsUpdateRequest;
     path?: never;
     query?: never;
     url: '/api/v1/settings/bing';
@@ -36465,9 +36507,7 @@ export type PutApiV1SettingsBingResponses = {
     /**
      * Bing settings updated.
      */
-    200: {
-        [key: string]: unknown;
-    };
+    200: BingSettingsSummaryDto;
 };
 
 export type PutApiV1SettingsBingResponse = PutApiV1SettingsBingResponses[keyof PutApiV1SettingsBingResponses];
@@ -37356,6 +37396,60 @@ export type GetApiV1ProjectsByNameGoogleCallbackResponses = {
 };
 
 export type GetApiV1ProjectsByNameGoogleCallbackResponse = GetApiV1ProjectsByNameGoogleCallbackResponses[keyof GetApiV1ProjectsByNameGoogleCallbackResponses];
+
+export type GetApiV1BingCallbackData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * OAuth authorization code.
+         */
+        code?: string;
+        /**
+         * Signed OAuth state payload.
+         */
+        state?: string;
+        /**
+         * OAuth error code.
+         */
+        error?: string;
+    };
+    url: '/api/v1/bing/callback';
+};
+
+export type GetApiV1BingCallbackErrors = {
+    /**
+     * The sign-in is invalid, expired, replaced or refused, its account does not have the selected site, or no Bing OAuth client is saved.
+     */
+    400: string;
+    /**
+     * The sign-in may not change this connection.
+     */
+    403: string;
+    /**
+     * A Bing sync or page inspection of the domain is in progress.
+     */
+    409: string;
+    /**
+     * Canonry could not save the sign-in.
+     */
+    500: string;
+    /**
+     * Bing could not be reached or was too busy.
+     */
+    502: string;
+};
+
+export type GetApiV1BingCallbackError = GetApiV1BingCallbackErrors[keyof GetApiV1BingCallbackErrors];
+
+export type GetApiV1BingCallbackResponses = {
+    /**
+     * The sign-in was saved, or the person cancelled it.
+     */
+    200: string;
+};
+
+export type GetApiV1BingCallbackResponse = GetApiV1BingCallbackResponses[keyof GetApiV1BingCallbackResponses];
 
 export type GetApiV1GoogleMarketingCallbackData = {
     body?: never;
@@ -38508,11 +38602,11 @@ export type PostApiV1ProjectsByNameGoogleConnectData = {
 
 export type PostApiV1ProjectsByNameGoogleConnectErrors = {
     /**
-     * Invalid Google connection request.
+     * Invalid Google connection request, or another project with the same domain made the connection.
      */
     400: ErrorEnvelope;
     /**
-     * Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.
+     * Selecting a Search Console or GA4 property, or authorizing a connection that another project uses or a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
     /**
@@ -38559,7 +38653,7 @@ export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Removing a shared connection requires an instance administrator.
+     * Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
     /**
@@ -38775,6 +38869,10 @@ export type PutApiV1ProjectsByNameGoogleConnectionsByTypeSitemapErrors = {
      * Invalid sitemap request.
      */
     400: ErrorEnvelope;
+    /**
+     * Changing a connection that another project made or uses requires an instance administrator.
+     */
+    403: ErrorEnvelope;
     /**
      * Project or connection not found.
      */
@@ -39272,6 +39370,10 @@ export type PostApiV1ProjectsByNameGoogleGscDiscoverSitemapsErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * Changing a connection that another project made or uses requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
@@ -39344,6 +39446,10 @@ export type PostApiV1ProjectsByNameGoogleIndexingRequestErrors = {
      * Invalid indexing request.
      */
     400: ErrorEnvelope;
+    /**
+     * The Google sign-in ended, or Google refuses the Google app: details.reason is gsc-reconnect and details.remediation says how to repair it.
+     */
+    403: ErrorEnvelope;
     /**
      * Project or connection not found.
      */
@@ -39872,7 +39978,7 @@ export type DeleteApiV1ProjectsByNameGbpConnectionErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Removing a shared connection requires an instance administrator.
+     * Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
     /**
@@ -41876,6 +41982,48 @@ export type PostApiV1ProjectsByNameBingConnectResponses = {
 
 export type PostApiV1ProjectsByNameBingConnectResponse = PostApiV1ProjectsByNameBingConnectResponses[keyof PostApiV1ProjectsByNameBingConnectResponses];
 
+export type PostApiV1ProjectsByNameBingOauthConnectData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/bing/oauth/connect';
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectErrors = {
+    /**
+     * Signing in to Bing is not set up, or another project owns this connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Authorizing a shared Bing connection requires an install administrator.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * Too many pending OAuth starts.
+     */
+    429: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectError = PostApiV1ProjectsByNameBingOauthConnectErrors[keyof PostApiV1ProjectsByNameBingOauthConnectErrors];
+
+export type PostApiV1ProjectsByNameBingOauthConnectResponses = {
+    /**
+     * Bing sign-in address returned.
+     */
+    200: BingOAuthStartResponse;
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectResponse = PostApiV1ProjectsByNameBingOauthConnectResponses[keyof PostApiV1ProjectsByNameBingOauthConnectResponses];
+
 export type DeleteApiV1ProjectsByNameBingDisconnectData = {
     body?: never;
     path: {
@@ -42165,6 +42313,10 @@ export type PostApiV1ProjectsByNameBingInspectUrlErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: the inspection was cancelled before Bing answered (details.reason cancelled, details.runId). Nothing was stored.
+     */
+    409: ErrorEnvelope;
     /**
      * Bing throttled the inspection or failed on its own side; it may pass on a retry.
      */
@@ -42561,7 +42713,7 @@ export type PostApiV1ProjectsByNameBingSitemapsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused the sitemap, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42952,7 +43104,7 @@ export type GetApiV1ProjectsByNameBingQueryPagesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42995,7 +43147,7 @@ export type GetApiV1ProjectsByNameBingPageQueriesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -43042,7 +43194,7 @@ export type GetApiV1ProjectsByNameBingQueryHistoryErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -43093,7 +43245,7 @@ export type GetApiV1ProjectsByNameBingUrlTrafficErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -43140,7 +43292,7 @@ export type GetApiV1ProjectsByNameBingUrlChildrenErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -43187,7 +43339,7 @@ export type GetApiV1ProjectsByNameBingLinksErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -43230,7 +43382,7 @@ export type GetApiV1ProjectsByNameBingFetchedUrlsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -43289,7 +43441,7 @@ export type GetApiV1ProjectsByNameBingKeywordsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -45753,11 +45905,11 @@ export type PostApiV1ProjectsByNameGaConnectData = {
 
 export type PostApiV1ProjectsByNameGaConnectErrors = {
     /**
-     * Invalid GA4 connection request.
+     * Invalid GA4 connection request. details.reason is ga4-reconnect when the Google sign-in ended or Google refuses the Google app.
      */
     400: ErrorEnvelope;
     /**
-     * Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.
+     * Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time. If the Google Analytics Data API is off, it is ga4-api-disabled and details.enableUrl opens the page that enables it.
      */
     403: ErrorEnvelope;
     /**
@@ -45802,6 +45954,14 @@ export type DeleteApiV1ProjectsByNameGaDisconnectData = {
 
 export type DeleteApiV1ProjectsByNameGaDisconnectErrors = {
     /**
+     * The project has no connection of its own. Another project with the same domain made the Google sign-in.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Only a Google sign-in is left, and another project uses it or a deleted or moved project left it. Removing it requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
@@ -45815,7 +45975,7 @@ export type DeleteApiV1ProjectsByNameGaDisconnectError = DeleteApiV1ProjectsByNa
 
 export type DeleteApiV1ProjectsByNameGaDisconnectResponses = {
     /**
-     * GA4 connection deleted.
+     * Everything that the caller may remove is gone. A shared Google sign-in can stay.
      */
     204: void;
 };
@@ -45870,7 +46030,7 @@ export type GetApiV1ProjectsByNameGaPropertiesErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.
+     * Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery: details.reason is ga4-api-disabled when the Google Analytics Admin API is off (details.enableUrl opens the page that enables it) and ga4-reconnect when the Google sign-in ended or Google refuses the Google app.
      */
     403: ErrorEnvelope;
     /**
@@ -46152,6 +46312,10 @@ export type PostApiV1ProjectsByNameGaSyncErrors = {
      * GA4 is not connected.
      */
     400: ErrorEnvelope;
+    /**
+     * Google refused the sync. details.reason is ga4-api-disabled when the Google Analytics Data API is off (details.enableUrl opens the page that enables it), ga4-reconnect when the Google sign-in ended or Google refuses the Google app, and ga4-upstream-auth when Google rejected the credential. With a reason, details.runId is the failed run.
+     */
+    403: ErrorEnvelope;
     /**
      * Project not found.
      */

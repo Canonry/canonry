@@ -1,6 +1,10 @@
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { eq } from 'drizzle-orm'
+import { enablePage, GA4_NO_ACCESS, googleApiOff, GOOGLE_SIGN_IN_ENDED } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
+import { runs } from '@canonry/canonry-db'
+import { RunStatuses } from '@canonry/canonry-contracts'
 import { BingApiError } from '@canonry/canonry-integration-bing'
 import { GA4ApiError } from '@canonry/canonry-integration-google-analytics'
 import { GoogleAuthError } from '@canonry/canonry-integration-google'
@@ -277,6 +281,13 @@ describe('ga4 sync outcome', () => {
     })
   }
 
+  function connectGoogleAccount({ madeBy, expiresIn }: { madeBy?: string; expiresIn: number }) {
+    ctx.googleConnections.push({
+      domain: 'example.com', connectionType: 'ga4', propertyId: '999888', accessToken: 'tok', refreshToken: 'rt', createdByProjectId: madeBy,
+      tokenExpiresAt: new Date(Date.now() + expiresIn).toISOString(), scopes: [], createdAt: NOW, updatedAt: NOW,
+    })
+  }
+
   it('reports every stored row, and a data-refresh request with the scheduler label', async () => {
     connectGa()
     await mockGa()
@@ -315,7 +326,11 @@ describe('ga4 sync outcome', () => {
       domain: 'example.com', connectionType: 'ga4', propertyId: null, accessToken: 'tok', refreshToken: 'rt',
       tokenExpiresAt: new Date(Date.now() + 3_600_000).toISOString(), scopes: [], createdAt: NOW, updatedAt: NOW,
     })
-    await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/harborline/ga/sync', headers: CLI, payload: {} })
+    const unselected = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/harborline/ga/sync', headers: CLI, payload: {} })
+    // Canonry's own refusal names the run that stores it, like Google's.
+    const refused = ctx.db.select().from(runs).get()
+    expect(refused?.error).toMatch(/^GA4 property ID not set\. /)
+    expect(unselected.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: refused?.error, details: { runId: refused?.id } })
     connectGa()
     await mockGa()
     const ga = await import('@canonry/canonry-integration-google-analytics')
@@ -327,5 +342,92 @@ describe('ga4 sync outcome', () => {
       { feature: 'ga4', operation: 'sync', status: 'failed', reasonCode: 'PROPERTY_NOT_FOUND', errorName: 'AppError', durationBucket: 'under_1s' },
       { feature: 'ga4', operation: 'sync', status: 'failed', reasonCode: 'PROPERTY_NOT_FOUND', errorName: 'GA4ApiError', durationBucket: 'under_1s' },
     ])
+  })
+
+  const API_OFF = 'he Google Analytics Data API is not enabled for your Google Cloud project (project 123456789). '
+    + `Enable it on this page, wait a few minutes, then try again: ${enablePage('analyticsdata.googleapis.com')}`
+  const RECONNECT = 'Reconnect Google Analytics 4 from the project. From the CLI: `canonry google connect harborline --type ga4`. The saved data and property stay.'
+  const SIGN_IN_ENDED = `he Google sign-in ended. ${RECONNECT}`
+  const ENDED_ELSEWHERE = 'he Google sign-in ended. Reconnect Google Analytics 4 from the project that made the connection, which is another project with this domain. '
+    + 'From the CLI: `canonry google connect <project> --type ga4`. The saved data and property stay.'
+  const APP_REFUSED = 'he stored Google credentials are no longer valid (token refresh failed: invalid_client). '
+    + `Make sure that the client ID and secret of the Google app are correct. ${RECONNECT}`
+  const UNAUTHENTICATED = { error: { code: 401, message: 'Request had invalid authentication credentials.', status: 'UNAUTHENTICATED' } }
+  const refusedReport = (body: object) => `GA4 API authentication failed — check service account permissions. ${JSON.stringify(body)}`
+
+  // A 401 would end the dashboard's own session, and "An unexpected error
+  // occurred" would leave nothing to act on. The stored error is what
+  // `canonry runs`, the doctor and the alerts show.
+  it.each([
+    {
+      cause: 'an API that is off', upstream: 403, body: googleApiOff(), status: 403, code: 'FORBIDDEN', reason: 'ga4-api-disabled',
+      message: `GA4 sync failed: t${API_OFF}`, stored: `T${API_OFF}`, reasonCode: 'PERMISSION_MISSING',
+    },
+    {
+      cause: 'a sign-in that ended', refresh: true, upstream: 400, body: GOOGLE_SIGN_IN_ENDED, status: 403, code: 'FORBIDDEN', reason: 'ga4-reconnect',
+      message: `GA4 sync failed: t${SIGN_IN_ENDED}`, stored: `T${SIGN_IN_ENDED}`, reasonCode: 'INVALID_CREDENTIALS',
+    },
+    {
+      cause: 'a sign-in that ended and another project made', refresh: true, elsewhere: true, upstream: 400, body: GOOGLE_SIGN_IN_ENDED,
+      status: 403, code: 'FORBIDDEN', reason: 'ga4-reconnect',
+      message: `GA4 sync failed: t${ENDED_ELSEWHERE}`, stored: `T${ENDED_ELSEWHERE}`, reasonCode: 'INVALID_CREDENTIALS',
+    },
+    {
+      cause: 'a Google app that Google refuses', refresh: true, upstream: 401, body: { error: 'invalid_client' }, status: 403, code: 'FORBIDDEN', reason: 'ga4-reconnect',
+      message: `GA4 sync failed: t${APP_REFUSED}`, stored: `T${APP_REFUSED}`, reasonCode: 'INVALID_CREDENTIALS',
+    },
+    {
+      cause: 'a token Google rejects', upstream: 401, body: UNAUTHENTICATED, status: 403, code: 'FORBIDDEN', reason: 'ga4-upstream-auth',
+      message: expect.stringMatching(/^GA4 sync failed: the connected Google account was rejected by Google \(401\)\. Reconnect Google Analytics 4 /),
+      stored: refusedReport(UNAUTHENTICATED), reasonCode: 'INVALID_CREDENTIALS',
+    },
+    {
+      // The key is this project's own, so the project that made the sign-in has no part in it.
+      cause: 'a key Google rejects, beside a sign-in another project made', key: true, elsewhere: true, upstream: 401, body: UNAUTHENTICATED,
+      status: 403, code: 'FORBIDDEN', reason: 'ga4-upstream-auth',
+      message: expect.stringContaining(' Reconnect Google Analytics 4 from the project. From the CLI: `canonry ga connect harborline --property-id <id> --key-file <path>` '),
+      stored: refusedReport(UNAUTHENTICATED), reasonCode: 'INVALID_CREDENTIALS',
+    },
+    {
+      cause: 'an account without access', upstream: 403, body: GA4_NO_ACCESS, status: 403, code: 'FORBIDDEN', reason: undefined,
+      message: refusedReport(GA4_NO_ACCESS), stored: refusedReport(GA4_NO_ACCESS), reasonCode: 'PERMISSION_MISSING',
+    },
+  ])('answers and stores the cause of a sync Google refuses: $cause', async ({ refresh, key, elsewhere, upstream, body, status, code, reason, message, stored, reasonCode }) => {
+    const madeBy = elsewhere ? (await ctx.app.inject({
+      method: 'PUT', url: '/api/v1/projects/sibling', payload: { displayName: 'Sibling', canonicalDomain: 'example.com', country: 'US', language: 'en' },
+    })).json<{ id: string }>().id : undefined
+    connectGoogleAccount({ madeBy, expiresIn: refresh ? -60_000 : 3_600_000 })
+    if (key) {
+      connectGa()
+      vi.spyOn(await import('@canonry/canonry-integration-google-analytics'), 'getAccessToken').mockResolvedValue('key-token')
+    }
+    globalThis.fetch = async () => Response.json(body, { status: upstream })
+
+    const res = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/harborline/ga/sync', headers: CLI, payload: {} })
+
+    const run = ctx.db.select().from(runs).where(eq(runs.kind, 'ga-sync')).get()
+    expect(run).toMatchObject({ status: 'failed', error: stored })
+    expect(res.statusCode).toBe(status)
+    expect(res.json().error).toMatchObject({ code, message })
+    expect(res.json().error.details?.reason).toBe(reason)
+    if (reason) expect(res.json().error.details.runId).toBe(run?.id)
+    expect(ctx.outcomes.map((event) => event.properties)).toMatchObject([{ feature: 'ga4', operation: 'sync', status: 'failed', reasonCode }])
+  })
+
+  it('keeps the end of a run that stopped while Google answered, and still turns Google\'s 401 into a refusal', async () => {
+    connectGoogleAccount({ expiresIn: 3_600_000 })
+    globalThis.fetch = async (input) => {
+      if (String(input).includes('analyticsdata')) {
+        ctx.db.update(runs).set({ status: RunStatuses.failed, error: 'Interrupted by a restart', finishedAt: NOW }).where(eq(runs.kind, 'ga-sync')).run()
+      }
+      return Response.json(UNAUTHENTICATED, { status: 401 })
+    }
+
+    const res = await ctx.app.inject({ method: 'POST', url: '/api/v1/projects/harborline/ga/sync', headers: CLI, payload: {} })
+
+    const run = ctx.db.select().from(runs).get()
+    expect(run).toMatchObject({ status: 'failed', error: 'Interrupted by a restart' })
+    expect(res.statusCode).toBe(403)
+    expect(res.json().error).toMatchObject({ code: 'FORBIDDEN', details: { reason: 'ga4-upstream-auth', runId: run?.id } })
   })
 })

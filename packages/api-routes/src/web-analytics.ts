@@ -103,6 +103,8 @@ export interface WebAnalyticsStoredConnection {
 export interface WebAnalyticsCredentialStore {
   get(projectId: string, provider: string, targetKey?: string): WebAnalyticsStoredConnection | undefined
   list(projectId: string, scope?: { provider?: string; targetKey?: string }): WebAnalyticsStoredConnection[]
+  /** Whether the project has any connection the server knows of. The other reads throw once the config file is edited or broken under the running server; this one never does. */
+  hasConnection(projectId: string): boolean
   /** Both identities of an externally edited source, for duplicate detection and key discovery only. */
   sourceCandidates?(projectId: string): WebAnalyticsStoredConnection[]
   upsert(connection: WebAnalyticsStoredConnection): void

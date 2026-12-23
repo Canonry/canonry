@@ -6289,6 +6289,29 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   },
   {
     version: 243,
+    name: 'archived-connection-history',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS archived_connection_history (
+        id          INTEGER PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        connection  TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        table_name  TEXT NOT NULL,
+        columns     TEXT NOT NULL,
+        rows        TEXT NOT NULL,
+        archived_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_archived_connection_history_property ON archived_connection_history(project_id, connection, property_id)`,
+      `CREATE TABLE IF NOT EXISTS stored_search_sites (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        engine     TEXT NOT NULL,
+        site       TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_stored_search_sites_project_engine ON stored_search_sites(project_id, engine)`,
+    ],
+  },
+  {
+    version: 244,
     name: 'create-project-notes',
     statements: [
       `CREATE TABLE IF NOT EXISTS project_notes (
@@ -6307,7 +6330,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 244,
+    version: 245,
     name: 'ga-page-metrics',
     statements: [
       `CREATE TABLE IF NOT EXISTS ga_page_windows (
@@ -6354,7 +6377,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 245,
+    version: 246,
     name: 'add-backlink-domain-ranks',
     statements: [
       `CREATE TABLE IF NOT EXISTS backlink_domain_ranks (

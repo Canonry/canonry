@@ -8,6 +8,8 @@ export interface BingSite {
    * undefined, which made every doctor "site-access" check fail.
    */
   IsVerified?: boolean
+  /** The code Bing gives the account to verify its sites with: one per account, the same on every site. */
+  AuthenticationCode?: string
 }
 
 export interface BingUrlInfo {
@@ -270,6 +272,8 @@ export const BingErrorCodes = {
   NotAuthorized: 14,
   UnexpectedState: 15,
   Deprecated: 16,
+  /** Not in the published enum: what Bing answers an access token it does not accept with. */
+  InvalidToken: 18,
 } as const
 
 /**
@@ -320,6 +324,8 @@ export class BingApiError extends Error {
   public readonly headers: { 'retry-after': string } | undefined
   /** Retries actually made by the HTTP client; zero when refused locally. */
   public retryCount = 0
+  /** False when the call itself never left, because the sign-in it needed could not be renewed. */
+  public wasSent = true
 
   constructor(message: string, status: number, bingErrorCode: number | null = null, retryAfter?: string | null) {
     super(message)

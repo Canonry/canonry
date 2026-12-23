@@ -53,7 +53,7 @@ Or go directly:
 https://console.developers.google.com/apis/api/analyticsdata.googleapis.com/overview?project=YOUR_PROJECT_ID
 ```
 
-> **Note:** If you skip this step, connecting will fail with a `SERVICE_DISABLED` error even if your service account credentials are correct and the account has GA4 property access.
+> **Note:** If this API is off, the connection fails, also when the credentials and the property access are correct. The message names the API and has the link to enable it.
 
 ---
 
@@ -131,7 +131,7 @@ Open **Activity** in your project to see the following reports.
 - **Pages**: page views, average time and pages per visit, then every page with its own figures.
 - **Social**: visits by platform, from ads or not, with conversions where they are measured.
 
-The property, the events that count as leads and **Disconnect** are in **Project settings → Connections**.
+The property, the events that count as leads and **Disconnect** are in **Project settings → Connections**. Disconnect keeps the property’s stored data, and it returns when you connect that property again.
 
 ### CLI
 
@@ -160,7 +160,7 @@ canonry ga sync my-project --only search-landing
 # Connection status
 canonry ga status ainyc
 
-# Disconnect
+# Disconnect. A Google sign-in that another project with the same domain made stays
 canonry ga disconnect ainyc
 ```
 
@@ -192,14 +192,17 @@ What to expect:
 
 ### Google organic search traffic reads `unavailable`
 
-GA4 refused the Search Console metrics for the property, which is what a property **without a Search Console link** is expected to do (the exact response from an unlinked property has not been captured yet). Google's message is shown with the status. Link Search Console as described in [Search Console landing pages](#search-console-landing-pages), then run `canonry ga sync <project> --only search-landing`. A failed or refused refresh never fails the GA sync and keeps the last good snapshot of the same GA4 property, which still shows its own dates. A snapshot from a property the project was connected to before is never shown: `canonry ga connect` with a different property drops it, and until the next sync the report reads as never synced.
+GA4 refused the Search Console metrics for the property, which is what a property **without a Search Console link** is expected to do (the exact response from an unlinked property has not been captured yet). Google's message is shown with the status. Link Search Console as described in [Search Console landing pages](#search-console-landing-pages), then run `canonry ga sync <project> --only search-landing`. A failed or refused refresh never fails the GA sync and keeps the last good snapshot of the same GA4 property, which still shows its own dates. A snapshot from a property the project was connected to before is never shown: `canonry ga connect` with a different property puts it away, and until the next sync the report reads as never synced.
 
-### `GA4 API authentication failed — The Google Analytics Data API is not enabled`
+### `The Google Analytics Data API is not enabled`, or `The Google Analytics Admin API is not enabled`
 
-The API is disabled in your GCP project. Enable it at:
-```
-https://console.developers.google.com/apis/api/analyticsdata.googleapis.com/overview?project=YOUR_PROJECT_ID
-```
+The API in the message is off in your Google Cloud project. The Data API reads the reports. The Admin API reads the list of properties.
+
+1. Open the link in the message. It opens the page of that API in the correct project.
+2. Choose **Enable**.
+3. Wait five minutes, then try again.
+
+If you use Google sign-in, enable [both APIs](https://console.cloud.google.com/flows/enableapi?apiid=analyticsdata.googleapis.com,analyticsadmin.googleapis.com) at the same time.
 
 ### `GA4 API authentication failed — check service account permissions`
 
@@ -207,6 +210,24 @@ Either:
 - The service account hasn't been added to the GA4 property (Step 3)
 - The wrong property ID was used (Step 4)
 - Access hasn't propagated yet — wait 1–2 minutes and retry
+
+### `Google refused access to GA4 property`, or `rejected by Google (403)`
+
+The Google account or the service account cannot open the property. To make sure, open the property in Google Analytics with the same Google account. For a service account, do [Step 3](#step-3--grant-property-access-in-ga4) again.
+
+### `The Google sign-in ended`
+
+Google ended the connection. Run the command from the message: `canonry google connect <project> --type ga4`. Canonry keeps the saved data and the property.
+
+Projects with the same domain share one connection. If the message says that another project made the connection, run the command with the name of that project.
+
+If this occurs every seven days, your Google app is External and its status is **Testing**. [Publish the app](google-search-console-setup.md#the-connection-stops-after-seven-days).
+
+> CAUTION: Do not disconnect to repair a connection. Connect again. A disconnect removes the property for every project that uses the connection, and their saved data returns only when the property is selected again.
+
+### `The stored Google credentials are no longer valid`
+
+Google refused the Google app that is saved in Canonry. Do [the steps for Search Console](google-search-console-setup.md#the-stored-google-credentials-are-no-longer-valid), and add `--type ga4` to the connect command.
 
 ### `Failed to get access token`
 
@@ -233,9 +254,10 @@ run in SQL, with bounded pagination afterward. This read never calls Google.
 A never-synced project returns an empty result; a failed sync keeps old rows and
 reports its stored error. Coverage and sync timestamps describe stored evidence.
 Rows have no GA property identity, so connecting the project to another GA4
-property, or disconnecting it, deletes them with the rest of its GA data; the
-next sync fills them from the property it uses now. GA4 can threshold or fold
+property, or disconnecting it, puts them away with the rest of its GA data. They
+return when you connect the first property again; until then the next sync fills
+them from the property it uses now. GA4 can threshold or fold
 long tails into `(other)`; these are reported sessions, not a reconciliation
 with other GA totals.
 
-GA4 syncs reuse previously fetched daily data when you widen the range. They fetch missing dates, refresh the latest two weeks for late updates, and reconcile older dates monthly. Unique-user totals and rates still come from GA4 reports for each complete window. The first sync after upgrading establishes coverage; existing rows alone do not prove that a day was fully fetched.
+GA4 syncs reuse previously fetched daily data when you widen the range. They fetch missing dates, refresh the latest two weeks for late updates, and reconcile older dates monthly. After time away, the first sync also fetches the days it missed, up to 180 days back. It saves its own days first, then fetches the missed ones week by week. If Google Analytics fails on a week, the sync still completes and says where it stopped, and the next sync goes on from there. Unique-user totals and rates still come from GA4 reports for each complete window. The first sync after upgrading fetches its own days in full. Earlier days count as fetched where landing pages were already stored around them.

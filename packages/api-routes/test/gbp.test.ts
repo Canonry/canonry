@@ -236,19 +236,29 @@ describe('shared GBP connection authority', () => {
       url: '/google/callback', query: { state: new URL(authUrl).searchParams.get('state')!, code: 'exchange' },
     })
     const exchange = () => Response.json({ access_token: 'replacement', refresh_token: 'new-refresh', expires_in: 3600 })
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => exchange()).mockImplementationOnce(async () => {
-      ctx.seedProject('sibling', domain)
-      return exchange()
-    })
-    const initial = await start('owner')
-    expect(initial.statusCode).toBe(200)
-    const denied = await finish(initial.json().authUrl)
-    expect(denied.statusCode).toBe(403)
-    expect(denied.body).toContain('authorizing a shared connection requires an instance administrator')
-    expect(ctx.connections).toMatchObject([{ accessToken: 'original' }])
-    const refused = await start('owner')
-    expect(refused.statusCode).toBe(403)
-    expect(refused.json().error.code).toBe('FORBIDDEN')
+    const answers = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => exchange())
+    const grant = ctx.connections[0]!
+    for (const change of [
+      () => { grant.createdByProjectId = 'deleted' },
+      () => { ctx.seedProject('sibling', domain) },
+    ]) {
+      answers.mockImplementationOnce(async () => {
+        change()
+        return exchange()
+      })
+      const initial = await start('owner')
+      expect(initial.statusCode).toBe(200)
+      const denied = await finish(initial.json().authUrl)
+      expect(denied.statusCode).toBe(403)
+      expect(denied.body).toContain('that another project made or uses, requires an instance administrator')
+      const remove = await ctx.app.inject({ method: 'DELETE', url: '/projects/hotels/gbp/connection', headers: headers('owner') })
+      for (const refused of [await start('owner'), remove]) {
+        expect(refused.statusCode).toBe(403)
+        expect(refused.json().error.code).toBe('FORBIDDEN')
+      }
+      expect(ctx.connections).toMatchObject([{ accessToken: 'original' }])
+      grant.createdByProjectId = owner
+    }
     const approved = await start('admin')
     expect(approved.statusCode).toBe(200)
     expect((await finish(approved.json().authUrl)).statusCode).toBe(200)
@@ -912,7 +922,7 @@ describe('GBP routes (Phase 1)', () => {
       expect(ctx.connections.find(c => c.domain === 'hotels.example.com' && c.connectionType === 'gbp')).toBeUndefined()
     })
 
-    it.each(['gbp/connection', 'google/connections/gbp'])('refuses to remove another project’s connection via %s and clears nothing', async route => {
+    it.each(['gbp/connection', 'google/connections/gbp'])('refuses to remove another project’s connection via %s and clears nothing, until that project is deleted', async route => {
       const ownerId = ctx.seedProject('hotels', 'hotels.example.com')
       const otherId = ctx.seedProject('hotels-rival', 'hotels.example.com')
       ctx.seedGbpConnection('hotels.example.com', 'valid-access-token', 3600, ownerId)
@@ -931,6 +941,14 @@ describe('GBP routes (Phase 1)', () => {
       expect(ctx.db.select().from(gbpDailyMetrics).where(eq(gbpDailyMetrics.projectId, otherId)).all().length).toBe(1)
       const logs = ctx.db.select().from(auditLog).where(eq(auditLog.projectId, otherId)).all() as { action: string }[]
       expect(logs.map(l => l.action)).not.toContain('gbp.disconnected')
+
+      const connect = await ctx.app.inject({ method: 'POST', url: '/projects/hotels-rival/google/connect', payload: { type: 'gbp' } })
+      expect(connect.json().error.message).toBe('This Google GBP connection is owned by a different project. Connect again from that project instead.')
+
+      // Nobody else can remove what a deleted project left behind.
+      ctx.db.delete(projects).where(eq(projects.id, ownerId)).run()
+      expect((await ctx.app.inject({ method: 'DELETE', url: '/projects/hotels-rival/' + route })).statusCode).toBe(204)
+      expect(ctx.connections).toEqual([])
     })
 
     it('requires fresh approval after the owner reconnects the same shared domain', async () => {

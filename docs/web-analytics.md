@@ -27,7 +27,7 @@ Every provider follows the same rules:
 ## How it works
 
 1. **Connect** a project with `canonry web-analytics connect`. Canonry checks the credentials with one cheap provider read before it stores them.
-2. **Sync** with `canonry web-analytics sync`, or let the combined `data-refresh` do it. Use `canonry schedule set <project> --kind web-analytics-sync --preset daily` to give this job its own cadence and take it out of the combined refresh. Each sync is a `web-analytics-sync` run per connection. It replaces that connection's rows in the window (30 days by default, up to the provider's `maxSyncDays`).
+2. **Sync** with `canonry web-analytics sync`, or let the combined `data-refresh` do it. Use `canonry schedule set <project> --kind web-analytics-sync --preset daily` to give this job its own cadence and take it out of the combined refresh. Connecting creates no schedule, so `canonry doctor --project <project> --check data-refresh.schedule` warns until it has one of the two. Each sync is a `web-analytics-sync` run per connection. It replaces that connection's rows in the window (30 days by default, up to the provider's `maxSyncDays`).
 3. **Read** with `canonry web-analytics ai-referrals`. The read never calls the provider.
 
 The shared layer classifies every reported source with the same rule the GA4 sync uses (`aiEngineForReferralSource`), so `chatgpt.com`, `www.perplexity.ai` or a `perplexity_ai` tag land on the same engine everywhere. A source that names no AI engine is dropped.

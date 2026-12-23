@@ -119,7 +119,7 @@ canonry bootstrap
    months Search Console keeps, `days` (1 to 180) a shorter window. It waits
    for the sync and returns what it stored (`syncSummary`).
 
-Projects with the same connection domain share their selected property. Selecting a different property or disconnecting clears the previous property's stored Search Console data for all of them. A new sync fills the data for the selected property. Wait for active syncs and sitemap inspections to finish before switching.
+Projects with the same connection domain share their selected property. Selecting a different property or disconnecting puts the previous property's stored Search Console data away for all of them, and selecting that property again brings it back. The next sync fills the data for the selected property, including days missed while it was away (Google keeps 16 months). Moving a very large property's data (over a million rows) can pause the server for a minute or more. Wait for active syncs and sitemap inspections to finish before switching.
 
 ### Web UI
 
@@ -156,7 +156,7 @@ Select a website for scheduled sync and indexing. For a social or video profile,
 
 1. Open **Search engines → Google → Setup & Configuration**.
 2. Select the website under **Property URL**.
-3. Choose **Save property**. Switching websites clears saved Search Console history for projects sharing that connection.
+3. Choose **Save property**. Switching websites puts the previous website's saved history away for projects sharing that connection. It returns when you select that website again.
 
 ### CLI
 
@@ -266,14 +266,18 @@ The **Search Console** tab on each project page provides:
 
 ### CLI
 
-A sync can read up to 1,000,000 rows per Search Analytics request series.
-At that limit Canonry checks for one more row. If there is one, the read
-fails before replacing that dataset. Retry with a shorter date range.
+A sync goes back to the last day it collected when that is more than 30 days
+ago, so days missed while disconnected are filled. It reads about a month at a
+time: from that day on to today, then further back. A long sync that stops part
+way therefore leaves no gap in the stored days. Each report for a month can hold
+up to 1,000,000 rows. Over that limit the read fails before replacing that
+dataset. Retry with fewer days, such as `--days 7`, which also reads fewer days
+at a time.
 
 For a separate Search Console cadence, use `canonry schedule set <project> --kind gsc-sync --preset daily`. While enabled, it takes over the Search Console sync from the combined `data-refresh`.
 
 ```bash
-# Sync search analytics data (default: last 28 days)
+# Sync search analytics data (default: last 30 days)
 canonry google sync <project>
 canonry google sync <project> --days 90 --full --wait
 
@@ -338,6 +342,26 @@ canonry google disconnect <project>
 canonry google connect <project>
 ```
 
+### `The Google sign-in ended`
+
+Google ended the connection. Run the command from the message: `canonry google connect <project>`. Canonry keeps the saved history and the property.
+
+Projects with the same domain share one connection. If the message says that another project made the connection, run the command with the name of that project.
+
+### `The stored Google credentials are no longer valid`
+
+Google refused the Google app that is saved in Canonry. The app changed, or its client secret is wrong.
+
+1. Save the correct client ID and secret, as in [Step 3](#step-3--configure-canonry-with-oauth-credentials).
+2. Run the command from the message: `canonry google connect <project>`.
+
+### The connection stops after seven days
+
+Your Google app is External and its status is **Testing**. Google ends each connection to such an app after seven days.
+
+1. Open [Audience](https://console.cloud.google.com/auth/audience) and choose **Publish app**.
+2. Connect again with `canonry google connect <project>`.
+
 ### `redirect_uri_mismatch` error during OAuth
 
 Google rejected the callback because the redirect URI isn't registered. The error page shows the exact URI that was used.
@@ -375,8 +399,8 @@ minutes for the change to propagate, then retry:
   https://console.developers.google.com/apis/api/indexing.googleapis.com/overview?project=YOUR_PROJECT_ID
   ```
 
-The dashboard banner deep-links straight to the enable page with your project number
-already filled in. The 403 does **not** log you out — a Google permission error is not
+The dashboard banner, the CLI message and `canonry doctor` link straight to the enable
+page, with your project number already filled in. The 403 does **not** log you out — a Google permission error is not
 a canonry session error, so your dashboard session stays valid while you fix it.
 
 ### `Indexing API returned 403`

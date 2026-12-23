@@ -142,12 +142,14 @@ describe('openapi contract', () => {
 
     expect(body.paths['/api/v1/openapi.json']?.get?.security).toEqual([])
     expect(body.paths['/api/v1/google/callback']?.get?.security).toEqual([])
+    expect(body.paths['/api/v1/bing/callback']?.get?.security).toEqual([])
     expect(body.paths['/api/v1/projects/{name}/google/callback']?.get?.security).toEqual([])
   })
 
   it.each([
     ['/api/v1/settings/providers/{name}', 'put', 'ProviderSummaryEntryDto'],
     ['/api/v1/settings/google', 'put', 'IntegrationSettingsSummaryDto'],
+    ['/api/v1/settings/bing', 'put', 'BingSettingsSummaryDto'],
     ['/api/v1/telemetry', 'get', 'TelemetryStatusDto'],
     ['/api/v1/telemetry', 'put', 'TelemetryStatusDto'],
     ['/api/v1/operations/logs', 'get', 'OperationalLogListDto'],
@@ -169,6 +171,7 @@ describe('openapi contract', () => {
     expect(okRef('/api/v1/projects/{name}/queries/generate', 'post')).toBe('#/components/schemas/QueryGenerateResponse')
     expect(okRef('/api/v1/projects/{name}/locations/default', 'put')).toBe('#/components/schemas/ProjectDefaultLocationResponse')
     expect(okRef('/api/v1/projects/{name}/google/connect', 'post')).toBe('#/components/schemas/GoogleOAuthStartResponse')
+    expect(okRef('/api/v1/projects/{name}/bing/oauth/connect', 'post')).toBe('#/components/schemas/BingOAuthStartResponse')
     expect(okRef('/api/v1/projects/{name}/google/connections/{type}/property', 'put')).toBe('#/components/schemas/GoogleConnectionDto')
     expect(okRef('/api/v1/projects/{name}/google/connections/{type}/sitemap', 'put')).toBe('#/components/schemas/GoogleConnectionDto')
     // The legacy alias sends the same suggestions under `keywords`.

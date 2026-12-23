@@ -263,7 +263,7 @@ type GscSectionProps = { projectName: string; refreshNonce: number }
 
 export function GscSection(props: GscSectionProps) {
   const [revision, setRevision] = useState(0)
-  // A site change clears stored evidence on the server. Remount the local
+  // A site change swaps the stored evidence on the server. Remount the local
   // snapshots too, so late reads from the old property cannot repopulate them.
   return <GscWorkspace key={JSON.stringify([props.projectName, revision])} {...props}
     onSiteChange={() => setRevision(value => value + 1)} />
@@ -937,7 +937,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
               <div className="mt-3">
                 <p className="text-copy-14 text-neutral">
                   {googleConfigured
-                    ? 'Generate a Google OAuth link for this project and have the client sign in with a Google account that already has access to the correct Search Console property.'
+                    ? 'Generate a Google OAuth link for this project and have the client sign in with a Google account that already has access to the correct Search Console property. Disconnecting keeps a property\'s saved history. It returns when you select that property again.'
                     : 'Set Google OAuth client credentials first. Once configured, you can generate a consent link for this project domain.'}
                 </p>
                 <div className="mt-3 flex flex-wrap items-center gap-2">

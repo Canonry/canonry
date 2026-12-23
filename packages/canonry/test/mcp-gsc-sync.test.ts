@@ -13,7 +13,7 @@ import type { CanonryMcpTool } from '../src/mcp/tool-registry.js'
 
 // Only Google's HTTP calls are replaced. The MCP transport, ApiClient, API
 // route, background sync and database are the real ones.
-const fetchSearchAnalyticsMock = vi.fn<(token: string, property: string, opts: { dimensions?: string[] }) => Promise<GscSearchAnalyticsRow[]>>()
+const fetchSearchAnalyticsMock = vi.fn<(token: string, property: string, opts: { startDate: string; endDate: string; dimensions?: string[] }) => Promise<GscSearchAnalyticsRow[]>>()
 const listSitemapsMock = vi.fn<(token: string, property: string, index?: string) => Promise<GscSitemap[]>>()
 beforeEach(() => {
   vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
@@ -64,10 +64,10 @@ const sitemap = (pathname: string): GscSitemap => ({
   lastDownloaded: '2026-11-29T00:00:00.000Z', warnings: '0', errors: '0', contents: [{ type: 'web', submitted: '12', indexed: '0' }],
 })
 
-/** Search Console as Google answers each of the sync's three reports. */
+/** Search Console as Google answers each of the sync's three reports, for the days it is asked about. */
 function googleAnswers(): void {
-  fetchSearchAnalyticsMock.mockImplementation(async (_token, _property, opts) => {
-    switch (opts.dimensions?.join(',')) {
+  const report = (dimensions: string | undefined) => {
+    switch (dimensions) {
       case 'date':
         return [row(['2026-11-26']), row(['2026-11-27'])]
       case 'date,query':
@@ -80,7 +80,9 @@ function googleAnswers(): void {
           row(['harborline rooms', `https://${DOMAIN}/rooms`, 'usa', 'DESKTOP', '2026-11-27']),
         ]
     }
-  })
+  }
+  fetchSearchAnalyticsMock.mockImplementation(async (_token, _property, opts) =>
+    report(opts.dimensions?.join(',')).filter(({ keys }) => keys.some(key => key >= opts.startDate && key <= opts.endDate)))
   listSitemapsMock.mockResolvedValue([sitemap('/sitemap.xml'), sitemap('/news.xml')])
 }
 

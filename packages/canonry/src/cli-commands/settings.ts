@@ -1,4 +1,4 @@
-import { OperationAccesses, ProviderNames, ProviderQuotaFields, providerSettingsUpdateRequestSchema } from '@canonry/canonry-contracts'
+import { bingSettingsUpdateRequestSchema, OperationAccesses, ProviderNames, ProviderQuotaFields, providerSettingsUpdateRequestSchema } from '@canonry/canonry-contracts'
 import type { CliCommandSpec } from '../cli-dispatch.js'
 import {
   getString,
@@ -14,6 +14,7 @@ import { usageError } from '../cli-error.js'
 
 const PROVIDER_USAGE = 'canonry settings provider <name> (--api-key <key> | --remove-key | --base-url <url> | --reset-base-url | --model <model> | --reset-model | --max-concurrent <n> | --max-per-minute <n> | --max-per-day <n> | --reset-quota <field> | --reset-limits)... [--if-revision <revision>] [--format json]'
 const PROVIDER_TEST_USAGE = 'canonry settings provider test <name> [--format json]'
+const BING_USAGE = 'canonry settings bing (--api-key <key> | --client-id <id> --client-secret <secret>) [--format json]'
 
 export const SETTINGS_CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
@@ -187,8 +188,30 @@ export const SETTINGS_CLI_COMMANDS: readonly CliCommandSpec[] = [
     },
   },
   {
+    path: ['settings', 'bing'],
+    usage: BING_USAGE,
+    options: {
+      'api-key': stringOption(),
+      'client-id': stringOption(),
+      'client-secret': stringOption(),
+    },
+    run: async (input) => {
+      const update = bingSettingsUpdateRequestSchema.safeParse({
+        apiKey: getString(input.values, 'api-key'),
+        clientId: getString(input.values, 'client-id'),
+        clientSecret: getString(input.values, 'client-secret'),
+      })
+      if (!update.success) {
+        const message = 'Pass --api-key, or --client-id and --client-secret together'
+        throw usageError(`Error: ${message}\nUsage: ${BING_USAGE}`, { message, details: { command: 'settings.bing', usage: BING_USAGE } })
+      }
+      const { setBing } = await import('../commands/settings.js')
+      await setBing(update.data, input.format)
+    },
+  },
+  {
     path: ['settings'],
-    usage: 'canonry settings [provider|provider-info|disconnect-provider|reload-providers|google] [args]',
+    usage: 'canonry settings [provider|provider-info|disconnect-provider|reload-providers|google|bing] [args]',
     run: async (input) => {
       const { showSettings } = await import('../commands/settings.js')
       const subcommand = input.positionals[0]

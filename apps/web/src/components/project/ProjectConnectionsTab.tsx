@@ -234,8 +234,9 @@ export function ProjectConnectionsTab({
   const gscConn = googleConnections.find(conn => conn.connectionType === 'gsc')
   const gbpConn = googleConnections.find(conn => conn.connectionType === 'gbp')
 
+  const gaStatusOptions = getApiV1ProjectsByNameGaStatusOptions({ client: heyClient, path: { name: projectName } })
   const gaStatusQuery = useQuery({
-    ...getApiV1ProjectsByNameGaStatusOptions({ client: heyClient, path: { name: projectName } }),
+    ...gaStatusOptions,
     enabled: !embed,
     retry: false,
   })
@@ -960,7 +961,7 @@ export function ProjectConnectionsTab({
               {editable && isAdmin && confirmDisconnect === 'c-gsc' ? (
                 <>
                   <p>
-                    Disconnects Google Search Console and clears its saved data for {projectName}. This can’t be undone.
+                    Disconnects Google Search Console for {projectName}. Its saved history is kept, and returns when you select the same property again.
                   </p>
                   <Saves
                     destructive
@@ -1092,12 +1093,13 @@ export function ProjectConnectionsTab({
                 </Fields>
               ) : null}
 
+              {actionNotice ? <p role="status" className="text-copy-14 text-secondary">{actionNotice}</p> : null}
               {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
 
               {editable && isAdmin && confirmDisconnect === 'c-ga' ? (
                 <>
                   <p>
-                    Disconnects GA4 property {gaStatus.propertyId} and deletes the saved GA4 reports for {projectName}. This can’t be undone.
+                    Disconnects GA4 property {gaStatus.propertyId} for {projectName}. Its saved reports are kept, and return when you connect the same property again.
                   </p>
                   <Saves
                     destructive
@@ -1105,11 +1107,19 @@ export function ProjectConnectionsTab({
                     saving={gaBusy}
                     onSave={asyncHandler(async () => {
                       if (!gaStatus.revision) return
+                      setActionError(null)
+                      setActionNotice(null)
                       setGaBusy(true)
                       try {
                         await disconnectGa(projectName, gaStatus.revision)
                         setConfirmDisconnect(null)
                         await refreshAllConnections()
+                        // A sign-in that another project made stays, and this project reads through it.
+                        // An unchanged revision is the old answer: the status could not be read again.
+                        const left = queryClient.getQueryData(gaStatusOptions.queryKey)
+                        if (left?.connected && left.revision !== gaStatus.revision) {
+                          setActionNotice(`The service account is removed. ${projectName} still reads property ${left.propertyId} through a Google sign-in that another project on its domain made. To stop that too, disconnect Google Analytics in that project.`)
+                        }
                       } catch (err) {
                         setActionError(extractErrorMessage(err))
                       } finally {
@@ -1303,7 +1313,7 @@ export function ProjectConnectionsTab({
               {editable && confirmDisconnect === 'c-bing' ? (
                 <>
                   <p>
-                    Disconnects Bing Webmaster Tools and clears its stored connection for {projectName}. This can’t be undone.
+                    Disconnects Bing Webmaster Tools for {projectName}. Its saved history is kept, and returns when you select the same site again.
                   </p>
                   <Saves
                     destructive

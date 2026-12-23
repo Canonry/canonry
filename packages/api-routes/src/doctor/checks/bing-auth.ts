@@ -1,13 +1,17 @@
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import {
+  BING_RECONNECT_ELSEWHERE,
+  bingSignInFailure,
   CheckCategories,
   CheckScopes,
   CheckStatuses,
   describeError,
   shellQuote,
+  type BingSignInReason,
 } from '@canonry/canonry-contracts'
 import { auditLog, bingCoverageSnapshots, bingKeywordStats, bingTrafficDaily, bingUrlInspections } from '@canonry/canonry-db'
 import { getSites } from '@canonry/canonry-integration-bing'
+import { reconnectProject } from '../../helpers.js'
 import type { CheckDefinition, DoctorContext, ProjectInfo } from '../types.js'
 
 const BING_CONNECTION_ENTITY = 'bing_connection'
@@ -60,6 +64,19 @@ function lostBingConnection(ctx: DoctorContext, project: ProjectInfo): boolean {
   return lastChange?.action !== BING_DISCONNECTED_ACTION
 }
 
+/** The check's code for a sign-in that cannot be used. The error carries the cause and the repair. */
+const SIGN_IN_CODES: Record<BingSignInReason, string> = {
+  'bing-sign-in-ended': 'bing.auth.sign-in-ended',
+  'bing-oauth-client-refused': 'bing.auth.oauth-client-refused',
+  'bing-oauth-not-configured': 'bing.auth.oauth-not-configured',
+  'bing-connection-changed': 'bing.auth.connection-changed',
+  'bing-sign-in-not-saved': 'bing.auth.sign-in-not-saved',
+}
+
+/** Both ways to connect, for a project name that is already shell-quoted. */
+const connectCommands = (project: string) =>
+  `\`canonry bing connect ${project} --api-key <key>\` or \`canonry bing connect ${project} --sign-in\``
+
 export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
   {
     id: 'bing.auth.connection',
@@ -95,41 +112,52 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
             status: CheckStatuses.skipped,
             code: 'bing.auth.not-connected',
             summary: `${ctx.project.name} has not connected Bing Webmaster Tools.`,
-            remediation: `Optional: run \`canonry bing connect ${shellQuote(ctx.project.name)} --api-key <key>\` to track Bing indexing.`,
+            remediation: `Optional: run ${connectCommands(shellQuote(ctx.project.name))} to track Bing indexing.`,
           }
         }
         return {
           status: CheckStatuses.fail,
           code: 'bing.auth.no-connection',
           summary: `No Bing connection for ${ctx.project.canonicalDomain}, but ${ctx.project.name} has stored Bing data from an earlier connection.`,
-          remediation: `Run \`canonry bing connect ${shellQuote(ctx.project.name)} --api-key <key>\` to authorize.`,
+          remediation: `Run ${connectCommands(shellQuote(ctx.project.name))} to authorize.`,
         }
       }
 
-      if (!conn.apiKey) {
+      const credential = store.getCredential?.(ctx.project) ?? conn.apiKey
+      if (!credential) {
+        const reconnect = reconnectProject(ctx.db, ctx.project, conn)
         return {
           status: CheckStatuses.fail,
           code: 'bing.auth.no-api-key',
-          summary: 'Bing connection exists but has no API key stored.',
-          remediation: `Run \`canonry bing connect ${shellQuote(ctx.project.name)} --api-key <key>\` to re-authorize.`,
+          summary: 'Bing connection exists but has no API key or sign-in stored.',
+          remediation: reconnect === null
+            ? BING_RECONNECT_ELSEWHERE
+            : `Run ${connectCommands(shellQuote(reconnect))} to re-authorize.`,
         }
       }
 
+      const isKey = typeof credential === 'string'
       try {
-        await getSites(conn.apiKey)
+        await getSites(credential)
         return {
           status: CheckStatuses.ok,
           code: 'bing.auth.connected',
-          summary: 'Bing API key is valid and can list sites.',
+          summary: isKey ? 'Bing API key is valid and can list sites.' : 'The sign-in to Bing works and can list sites.',
           remediation: null,
         }
       } catch (err) {
+        const signIn = bingSignInFailure(err)
+        if (signIn) {
+          return { status: CheckStatuses.fail, code: SIGN_IN_CODES[signIn.reason], summary: signIn.cause, remediation: signIn.remediation }
+        }
         const message = describeError(err)
         return {
           status: CheckStatuses.fail,
           code: 'bing.auth.verification-failed',
-          summary: 'Bing API key verification failed.',
-          remediation: 'Verify your Bing API key is correct and active in Bing Webmaster Tools.',
+          summary: isKey ? 'Bing API key verification failed.' : `Canonry could not check the sign-in to Bing. ${message}`,
+          remediation: isKey
+            ? 'Verify your Bing API key is correct and active in Bing Webmaster Tools.'
+            : 'Bing did not end the sign-in. Run the check again in a few minutes.',
           details: { error: message },
         }
       }
@@ -161,7 +189,8 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
       }
 
       const conn = store.getConnection(ctx.project.canonicalDomain)
-      if (!conn || !conn.apiKey) {
+      const credential = store.getCredential?.(ctx.project) ?? conn?.apiKey
+      if (!conn || !credential) {
         return {
           status: CheckStatuses.skipped,
           code: 'bing.auth.no-connection',
@@ -180,7 +209,7 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
       }
 
       try {
-        const sites = await getSites(conn.apiKey)
+        const sites = await getSites(credential)
         const match = sites.find((s) => s.Url === conn.siteUrl)
 
         if (!match) {
@@ -191,7 +220,8 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
             remediation: `Add and verify "${conn.siteUrl}" in Bing Webmaster Tools, or pick an existing site using \`canonry bing set-site ${shellQuote(ctx.project.name)} <url>\`.`,
             details: {
               configuredSite: conn.siteUrl,
-              availableSites: sites.map((s) => s.Url),
+              // The rest of the account is for a caller who may list its sites (`bing sites`).
+              ...(ctx.callerIsInstanceAdministrator === false ? {} : { availableSites: sites.map((s) => s.Url) }),
             },
           }
         }
@@ -213,6 +243,14 @@ export const BING_AUTH_CHECKS: readonly CheckDefinition[] = [
           remediation: null,
         }
       } catch (err) {
+        if (bingSignInFailure(err)) {
+          return {
+            status: CheckStatuses.skipped,
+            code: 'bing.auth.token-unresolved',
+            summary: 'Skipped — the sign-in to Bing cannot be used (see bing.auth.connection).',
+            remediation: null,
+          }
+        }
         const message = describeError(err)
         return {
           status: CheckStatuses.fail,

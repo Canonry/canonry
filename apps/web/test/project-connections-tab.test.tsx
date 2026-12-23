@@ -116,14 +116,19 @@ test('a viewer sees what is connected without controls or administrator reads', 
 })
 
 test('disconnecting Google Analytics asks first and names the connection it showed', async () => {
+  const statuses = [
+    { connected: true, propertyId: '123456789', revision: 'rev-7' },
+    { connected: true, propertyId: '987654321', revision: 'rev-8' },
+    { connected: false, revision: 'rev-9' },
+  ]
   const { writes } = open({
-    '/ga/status': { connected: true, propertyId: '123456789', revision: 'rev-7' },
+    '/ga/status': () => statuses[writes().length],
     'DELETE /ga/disconnect': () => new Response(null, { status: 204 }),
   }, null, '#analytics')
   // The link on Activity opens this row, not just the list of connections.
   expect((await screen.findByRole('button', { name: /Google Analytics/ })).getAttribute('aria-expanded')).toBe('true')
   fireEvent.click(button('Disconnect'))
-  expect(screen.getByText(/deletes the saved GA4 reports for harborline/)).toBeTruthy()
+  expect(screen.getByText(/Its saved reports are kept, and return when you connect the same property again/)).toBeTruthy()
   fireEvent.click(button('Keep it'))
   expect(writes()).toEqual([])
 
@@ -132,6 +137,14 @@ test('disconnecting Google Analytics asks first and names the connection it show
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0]).toContain('DELETE /ga/disconnect')
   expect(writes()[0]).toContain('rev-7')
+  // A sign-in that another project made stays, so the row must not just look unchanged.
+  await waitFor(() => expect(screen.getByRole('status').textContent).toContain('still reads property 987654321'))
+
+  fireEvent.click(button('Disconnect'))
+  fireEvent.click(button('Disconnect'))
+  await waitFor(() => expect(screen.queryByText(/still reads property/)).toBeNull())
+  expect(writes()[1]).toContain('rev-8')
+  expect(notConnected().getByRole('button', { name: /Google Analytics/ })).toBeTruthy()
 })
 
 test('disconnecting a shared Business Profile names every project and waits for a second yes', async () => {

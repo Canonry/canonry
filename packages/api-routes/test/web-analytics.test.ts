@@ -37,6 +37,7 @@ function memoryStore(): WebAnalyticsCredentialStore & { entries: WebAnalyticsSto
       return found ? structuredClone(found) : undefined
     },
     list: projectId => entries.filter(entry => entry.projectId === projectId).map(entry => structuredClone(entry)),
+    hasConnection: projectId => entries.some(entry => entry.projectId === projectId),
     upsert: (connection) => {
       const at = index(connection.projectId, connection.provider, connection.targetKey)
       if (at === -1) entries.push(structuredClone(connection))

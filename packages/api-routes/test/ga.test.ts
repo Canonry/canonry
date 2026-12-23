@@ -4,7 +4,7 @@ import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
-import { eq, inArray } from 'drizzle-orm'
+import { and, eq, inArray } from 'drizzle-orm'
 import { calendarDateRange, percentOf, RunKinds, RunStatuses, RunTriggers, formatPercent, ga4AiReferralHistoryEntrySchema, gaAttributionTrendResponseSchema, gaSocialReferralTrendResponseSchema, gaTrafficResponseSchema, type GA4AiReferralHistoryEntry } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { createClient, gaAiReferrals, gaSocialReferrals, gaSyncCoverage, gaTrafficSnapshots, gaTrafficSummaries, gaTrafficWindowSummaries, gaDailyTotals, runs } from '@canonry/canonry-db'
@@ -2743,9 +2743,11 @@ describe('GA4 routes', () => {
     // the tests after this one.
     try {
       // GA4 site totals for January through April, as the daily-totals sync
-      // keeps them; the AI sync reached back only to March 18.
+      // keeps them; the AI sync reached back only to March 18, and with it
+      // landing-page traffic. Nobody came on April 12.
       for (const date of calendarDateRange('2026-01-01', '2026-04-30')) {
-        db.insert(gaDailyTotals).values({ id: crypto.randomUUID(), projectId, date, sessions: 100, users: 90, syncedAt: now, createdAt: now }).run()
+        const sessions = date === '2026-04-12' ? 0 : 100
+        db.insert(gaDailyTotals).values({ id: crypto.randomUUID(), projectId, date, sessions, users: 90, syncedAt: now, createdAt: now }).run()
       }
       for (const date of ['2026-03-18', '2026-04-02', '2026-04-20']) {
         db.insert(gaAiReferrals).values({
@@ -2753,6 +2755,17 @@ describe('GA4 routes', () => {
           channelGroup: 'Referral', trafficClass: 'organic', landingPage: '/', landingPageNormalized: '/', sessions: 5, users: 5, syncedAt: now,
         }).run()
       }
+      const traffic = (from: string, to: string) => {
+        for (const date of calendarDateRange(from, to)) {
+          db.insert(gaTrafficSnapshots).values({
+            id: crypto.randomUUID(), projectId, date, landingPage: '/', sessions: 40, organicSessions: 10, users: 35, syncedAt: now,
+          }).run()
+        }
+      }
+      traffic('2026-03-18', '2026-04-11')
+      traffic('2026-04-13', '2026-04-19')
+      // GA4 withheld the landing pages of April 20, but it named an AI visit.
+      traffic('2026-04-21', '2026-04-30')
       const months = async () => {
         const res = await app.inject({
           method: 'GET',
@@ -2763,9 +2776,7 @@ describe('GA4 routes', () => {
         return body.months.map(m => [m.month, m.sessions, m.complete])
       }
 
-      // With nothing else to go on, the first stored AI row is as far back as the
-      // sync is known to have reached: January and February were never fetched,
-      // and March only from the 18th.
+      // January and February were never fetched, and March only from the 18th.
       expect(await months()).toEqual([
         ['2026-01', null, false],
         ['2026-02', null, false],
@@ -2774,36 +2785,31 @@ describe('GA4 routes', () => {
       ])
 
       // A receipt proves the AI sync fetched all of March, so March is whole.
-      // The same sync pass keeps a traffic receipt for the same days. April
-      // has AI rows but no AI receipt, and receipts began on March 1, so no
-      // AI sync is known to have read all of April: a part month, as the
-      // daily series counts it.
+      // The same sync pass keeps a traffic receipt for the same days.
       db.insert(runs).values({ id: runId, projectId, kind: RunKinds['ga-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).run()
       const receipt = (component: string, from: string, to: string) => {
         for (const date of calendarDateRange(from, to)) {
           db.insert(gaSyncCoverage).values({ projectId, component, syncRunId: runId, date, propertyId: '999888', definition: 'v1', settled: true, syncedAt: now }).run()
         }
       }
-      receipt('ai', '2026-03-01', '2026-03-31')
-      receipt('traffic', '2026-03-01', '2026-03-31')
+      receipt('ai', '2026-03-01', '2026-04-30')
+      receipt('traffic', '2026-03-01', '2026-04-30')
       expect(await months()).toEqual([
         ['2026-01', null, false],
         ['2026-02', null, false],
         ['2026-03', 5, true],
-        ['2026-04', 10, false],
+        ['2026-04', 10, true],
       ])
 
       // Before receipts were kept, one sync fetched landing-page traffic and AI
-      // referrals for the same days: traffic from February 1 means February was
+      // referrals for the same days: traffic in February means February was
       // read, and it had no AI visits.
-      db.insert(gaTrafficSnapshots).values({
-        id: crypto.randomUUID(), projectId, date: '2026-02-01', landingPage: '/', sessions: 40, organicSessions: 10, users: 35, syncedAt: now,
-      }).run()
+      traffic('2026-02-01', '2026-02-28')
       expect(await months()).toEqual([
         ['2026-01', null, false],
         ['2026-02', 0, true],
         ['2026-03', 5, true],
-        ['2026-04', 10, false],
+        ['2026-04', 10, true],
       ])
 
       // Once receipts are kept, a traffic day proves nothing about AI: a sync
@@ -2813,7 +2819,7 @@ describe('GA4 routes', () => {
         ['2026-01', null, false],
         ['2026-02', null, false],
         ['2026-03', 5, true],
-        ['2026-04', 10, false],
+        ['2026-04', 10, true],
       ])
     } finally {
       clear()
@@ -2841,10 +2847,14 @@ describe('GA4 routes', () => {
     clear()
     const runId = crypto.randomUUID()
     try {
-      // GA4 site totals for March and April, as the daily-totals sync keeps
-      // them: it reaches back much further than the AI sync's own days.
+      // GA4 site totals and landing-page traffic for March and April. Site
+      // totals reach back much further than the AI sync's own days, so they
+      // never say on their own that a day was read for AI.
       for (const date of calendarDateRange('2026-03-01', '2026-04-30')) {
         db.insert(gaDailyTotals).values({ id: crypto.randomUUID(), projectId, date, sessions: 100, users: 90, syncedAt: now, createdAt: now }).run()
+        db.insert(gaTrafficSnapshots).values({
+          id: crypto.randomUUID(), projectId, date, landingPage: '/', sessions: 40, organicSessions: 10, users: 35, syncedAt: now,
+        }).run()
       }
       const aiDays = { '2026-03-05': 5, '2026-03-20': 3, '2026-04-20': 4 }
       for (const [date, sessions] of Object.entries(aiDays)) {
@@ -2863,14 +2873,15 @@ describe('GA4 routes', () => {
       const zerosBetween = (from: string, to: string) => calendarDateRange(from, to).filter(date => !(date in aiDays))
       const outage = calendarDateRange('2026-04-01', '2026-04-14')
 
-      // 1. Before receipts were kept, the first stored AI row is as far back
-      // as the AI sync is known to have reached, and every day since counts.
+      // 1. Before receipts were kept, one sync fetched landing-page traffic and
+      // AI referrals for the same days, so every day with traffic counts from
+      // the first stored AI row on.
       expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-04-30'), n: 57 })
 
-      // 2. Receipts start on Mar 15, when the AI sync began keeping them, and
-      // syncs stop after Mar 31. A day before the first receipt is from before
-      // receipts were kept, so it still counts back to the first AI row. A day
-      // after it with no receipt was never read.
+      // 2. Receipts start on Mar 15, when syncs began keeping them, and syncs
+      // stop after Mar 31. A day before the first receipt is from before
+      // receipts were kept, so its traffic still counts. A later day with no
+      // AI receipt was never read, unless it holds an AI row.
       db.insert(runs).values({ id: runId, projectId, kind: RunKinds['ga-sync'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: now }).run()
       const receipt = (component: string, from: string, to: string) => {
         for (const date of calendarDateRange(from, to)) {
@@ -2878,8 +2889,9 @@ describe('GA4 routes', () => {
         }
       }
       receipt('ai', '2026-03-15', '2026-03-31')
-      // 27 March days from the first AI row on the 5th.
-      expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-03-31'), n: 27 })
+      receipt('traffic', '2026-03-15', '2026-03-31')
+      // 27 March days from the first AI row on the 5th, and April 20 with its AI row.
+      expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-03-31'), n: 28 })
 
       // 3. Syncs stopped for two weeks (an expired token) and came back for the
       // second half of April. A traffic-only sync during the outage kept its
@@ -2899,6 +2911,14 @@ describe('GA4 routes', () => {
       // now those days are measured zeros.
       receipt('ai', '2026-04-01', '2026-04-14')
       expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-04-30'), n: 57 })
+
+      // 5. When syncs stop, the last days they read stay as GA4 had them that
+      // morning. GA4 was still filling April 30 on May 1, so that day is a part
+      // reading: no zero, and not in the line. April 29 had settled.
+      db.update(gaSyncCoverage).set({ syncedAt: '2026-05-01T06:00:00.000Z' }).where(and(
+        eq(gaSyncCoverage.projectId, projectId), eq(gaSyncCoverage.component, 'ai'), inArray(gaSyncCoverage.date, ['2026-04-29', '2026-04-30']),
+      )).run()
+      expect(await read()).toEqual({ zeros: zerosBetween('2026-03-06', '2026-04-29'), n: 56 })
     } finally {
       clear()
       db.delete(runs).where(eq(runs.id, runId)).run()

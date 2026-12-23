@@ -9,7 +9,7 @@ import type { ProviderAdapterInfo } from './settings.js'
 import { assertProviderRouteScope, invalidProviderSelections, providerRouteFamilies, pruneProviderDispatchModes, pruneProviderModelsForProviders, validateProviderDispatchModes, validateProviderModels } from './provider-models.js'
 import { requireInstanceAdministrator, requireProjectCreation } from './auth.js'
 import { assertWebsiteSelection, retainedGscSitemap, type GoogleConnectionStore } from './google.js'
-import { retireSearchSiteEvidence } from './search-site-change.js'
+import { assertSearchSiteCanChange, changeSearchSite, moveSearchHistoryToDomain, type SearchSiteLookup } from './search-site-change.js'
 import { writeAuditLog } from './helpers.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
 import { marketNameChanges, readMarketCompetitorNames } from './market-competitor-names.js'
@@ -41,6 +41,8 @@ export interface ApplyRoutesOptions {
   /** See `CompetitorRoutesOptions.onCompetitorAutoAliasRescan`; fired when apply adds a competitor. */
   onCompetitorAutoAliasRescan?: (projectId: string, projectName: string) => void
   googleConnectionStore?: GoogleConnectionStore
+  /** Lets a project's search history follow a change of `canonicalDomain`. */
+  selectedSearchSite?: SearchSiteLookup
   /** Full descriptors from registered adapters — used to reject unknown providers and invalid model overrides. */
   providerAdapters?: ProviderAdapterInfo[]
   /** Allow webhook URLs that resolve to loopback addresses. Defaults to false. */
@@ -242,7 +244,10 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
     const domain = config.spec.canonicalDomain
     const gscConnection = gscStore?.getConnection(domain, 'gsc')
     const gscChange = gscWebsite && gscConnection && gscConnection.propertyId !== gscWebsite
-      ? { previous: gscConnection.propertyId, propertyId: gscWebsite, sitemapUrl: retainedGscSitemap(gscConnection, gscWebsite) }
+      ? {
+          from: { propertyId: gscConnection.propertyId, sitemapUrl: gscConnection.sitemapUrl },
+          to: { propertyId: gscWebsite, sitemapUrl: retainedGscSitemap(gscConnection, gscWebsite) },
+        }
       : null
 
     // All validation done — wrap all SQLite writes in a single transaction.
@@ -313,6 +318,7 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
           configRevision: existing.configRevision + 1,
           updatedAt: now,
         }).where(eq(projects.id, existing.id)).run()
+        moveSearchHistoryToDomain(tx, existing.id, existing.canonicalDomain, domain, opts?.selectedSearchSite, mode)
 
         const diff = {
           ...(!equalIgnoringCase(existing.ownedUrlPrefixes, ownedUrlPrefixes)
@@ -526,7 +532,8 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
         })
       }
 
-      if (gscChange) retireSearchSiteEvidence(tx, 'google', domain, gscChange.previous, gscChange.propertyId)
+      // The history moves below, together with the website save. Refuse here, while nothing is committed.
+      if (gscChange) assertSearchSiteCanChange(tx, 'google', domain, gscChange.from.propertyId, gscChange.to.propertyId)
 
       if (mode === 'preview') {
         const afterState = readProjectConfigState(tx, name, {
@@ -554,19 +561,29 @@ export async function applyRoutes(app: FastifyInstance, opts?: ApplyRoutesOption
       throw error
     }
 
-    // Publish the website only after the evidence retirement commits. Neither
-    // SQLite nor config persistence yields to other requests within this handler.
+    // The project is committed. Now its history moves and the website is saved, or
+    // neither. Nothing here yields to other requests, so no sync can start between.
     let gscSaveError: ReturnType<typeof internalError> | undefined
     if (gscStore && gscChange) {
-      const { propertyId, sitemapUrl } = gscChange
+      const { from, to } = gscChange
+      const save = (website: typeof from) => gscStore.updateConnection(domain, 'gsc', { ...website, updatedAt: now })
       try {
-        if (!gscStore.updateConnection(domain, 'gsc', { propertyId, sitemapUrl, updatedAt: now })) {
-          throw new Error('The Google connection disappeared before saving the website.')
-        }
+        changeSearchSite(app.db, 'google', domain, from.propertyId, to.propertyId, () => {
+          if (!save(to)) throw new Error('The Google connection disappeared before saving the website.')
+        })
       } catch (error) {
         request.log.error({ err: error }, 'Failed to save the Search Console website after project apply')
+        let nextStep = 'Restore config writes and retry apply.'
+        // No history moved, so a website saved just before the commit failed goes back too.
+        try {
+          if (gscStore.getConnection(domain, 'gsc')?.propertyId === to.propertyId) save(from)
+        } catch (putBackError) {
+          // The new website stays selected over the old one's history, and a retry sees no change to make.
+          nextStep = `Its history did not move, but the config names the new website. Set propertyId for ${domain} back to ${from.propertyId}, restart Canonry and retry apply.`
+          request.log.error({ err: putBackError }, nextStep)
+        }
         gscSaveError = internalError(
-          'Project settings were applied, but Canonry could not save the Search Console website. Restore config writes and retry apply.',
+          `Project settings were applied, but Canonry could not save the Search Console website. ${nextStep}`,
           { reason: 'gsc-property-save-failed', projectApplied: true },
         )
       }

@@ -46,17 +46,32 @@ describe('api-routes', () => {
   })
 
   it('PUT /api/v1/projects/:name creates a project', async () => {
-    const res = await app.inject({
-      method: 'PUT',
-      url: '/api/v1/projects/my-site',
-      payload: {
-        displayName: 'My Site',
-        canonicalDomain: 'example.com',
-        ownedDomains: ['docs.example.com'],
-        country: 'US',
-        language: 'en',
-      },
-    })
+    const payload = {
+      displayName: 'My Site',
+      canonicalDomain: 'example.com',
+      ownedDomains: ['docs.example.com'],
+      country: 'US',
+      language: 'en',
+    }
+    // The CLI reads a name that starts with `-` as an option, so no printed
+    // command could name the project. A project stored with one still updates.
+    const refused = await app.inject({ method: 'PUT', url: '/api/v1/projects/-my-site', payload })
+    expect(refused.statusCode).toBe(400)
+    const remediation = 'Choose a name that starts with a letter or number.'
+    expect(refused.json()).toMatchObject({ error: {
+      code: 'VALIDATION_ERROR',
+      message: `A project name cannot start with "-": the CLI reads "-my-site" as an option. ${remediation}`,
+      details: { reason: 'name-leading-dash', remediation, name: '-my-site' },
+    } })
+    expect(db.select().from(projects).all()).toEqual([])
+    const now = new Date().toISOString()
+    db.insert(projects).values({ id: 'stored-dash', name: '-my-site', displayName: 'Stored', canonicalDomain: 'example.com', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
+    const updated = await app.inject({ method: 'PUT', url: '/api/v1/projects/-my-site', payload })
+    expect(updated.statusCode, updated.body).toBe(200)
+    expect(updated.json()).toMatchObject({ name: '-my-site', displayName: 'My Site' })
+    db.delete(projects).where(eq(projects.name, '-my-site')).run()
+
+    const res = await app.inject({ method: 'PUT', url: '/api/v1/projects/my-site', payload })
     expect(res.statusCode).toBe(201)
     const body = JSON.parse(res.payload)
     expect(body.name).toBe('my-site')
@@ -1573,6 +1588,40 @@ describe('api-routes', () => {
       expect(JSON.parse(res.payload)).toEqual({ configured: true })
     } finally {
       await settingsApp.close()
+      fs.rmSync(settingsCtx.tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('PUT /api/v1/settings/bing takes a key, a whole OAuth client, or both', async () => {
+    const saved: unknown[] = []
+    const summary = { configured: true, oauth: { configured: true, redirectUri: 'http://canonry.localhost:4100/api/v1/bing/callback' } }
+    const settingsCtx = buildApp({
+      bingSettingsSummary: summary,
+      onBingSettingsUpdate: (update) => {
+        saved.push(update)
+        return summary
+      },
+    })
+    const put = (payload?: object) => settingsCtx.app.inject({ method: 'PUT', url: '/api/v1/settings/bing', payload })
+    try {
+      const key = { apiKey: 'bing-key' }
+      const client = { clientId: 'bing-client-id', clientSecret: 'bing-client-secret' }
+      const accepted = [key, client, { ...key, ...client }]
+      for (const payload of accepted) {
+        const res = await put(payload)
+        expect(res.statusCode).toBe(200)
+        expect(res.json()).toEqual(summary)
+      }
+      // Half a client would leave an instance that nobody can sign in with.
+      for (const payload of [undefined, {}, { apiKey: '' }, { clientId: 'bing-client-id' }, { ...key, clientSecret: 'bing-client-secret' }]) {
+        const res = await put(payload)
+        expect(res.statusCode).toBe(400)
+        expect(res.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: 'Supply apiKey, or clientId and clientSecret together.' } })
+      }
+      expect(saved).toEqual(accepted)
+      expect((await settingsCtx.app.inject({ method: 'GET', url: '/api/v1/settings' })).json<{ bing: unknown }>().bing).toEqual(summary)
+    } finally {
+      await settingsCtx.app.close()
       fs.rmSync(settingsCtx.tmpDir, { recursive: true, force: true })
     }
   })

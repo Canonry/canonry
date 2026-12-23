@@ -456,6 +456,21 @@ export const ga4StatusDtoSchema = z.object({
   updatedAt: z.string().nullable().optional(),
 })
 export type GA4StatusDto = z.infer<typeof ga4StatusDtoSchema>
+/**
+ * What a disconnect did for the project. A Google sign-in that the caller may not
+ * remove stays, and the project still reads Google Analytics through it.
+ */
+export interface GaDisconnectResult {
+  project: string
+  disconnected: boolean
+  remaining: Pick<GA4StatusDto, 'authMethod' | 'propertyId'> | null
+}
+
+/** What a disconnect left, from the status read right after it. */
+export function gaDisconnectResult(project: string, { connected, authMethod, propertyId }: GA4StatusDto): GaDisconnectResult {
+  return { project, disconnected: !connected, remaining: connected ? { authMethod, propertyId } : null }
+}
+
 /** Legacy alias retained for callers that still import `GaStatusResponse`. */
 export type GaStatusResponse = GA4StatusDto
 
@@ -742,6 +757,14 @@ export const ga4SyncResponseDtoSchema = z.object({
     window: z.enum(WINDOW_SETS.gaOverview),
     error: z.string(),
   })).optional(),
+  /**
+   * The range before the synced window that this sync did not finish. It reads
+   * the days missed while the property was away week by week, and GA4 failed on
+   * the week from `startDate` with this error. Some days up to `endDate` can be
+   * stored already. The window itself synced, and the next sync goes on from
+   * `startDate`. Absent when nothing failed there.
+   */
+  missedDays: z.object({ startDate: z.string(), endDate: z.string(), error: z.string() }).optional(),
 })
 export type GA4SyncResponseDto = z.infer<typeof ga4SyncResponseDtoSchema>
 /** Legacy alias retained for callers that still import `GaSyncResponse`. */
@@ -1249,7 +1272,7 @@ export type GA4AiReferralDailyTrend = z.infer<typeof ga4AiReferralDailyTrendSche
 export const ga4AiReferralMonthSchema = z.object({
   /** `YYYY-MM`, in the property's reporting days. */
   month: z.string(),
-  /** Sessions on the month's days inside the requested range; null when the month has no AI sessions and no day an AI sync read. */
+  /** Sessions on the month's days inside the requested range; null when it has none and no day of it is measured. */
   sessions: z.number().nullable(),
   /**
    * Every day of the month is inside the range, no longer filling, and read by
@@ -1301,9 +1324,11 @@ export const ga4AiReferralDailyDtoSchema = z.object({
   /**
    * Fitted over the window's complete GA4 days, server side so every consumer
    * draws the same line. A day counts on the same rule as `measuredZeroDates`:
-   * GA4 reported the site's daily total for it and an AI sync fetched it, so a
-   * date with no AI row there is a measured zero. Null with fewer than two
-   * such days. Optional so a newer client reads an older API.
+   * GA4 reported the site's daily total for it and a sync read its AI
+   * referrals, so a date with no AI row is a measured zero; days before the
+   * project's first stored AI row, and the last two UTC days (still filling),
+   * are left out. Null with fewer than two such days. Optional so a newer
+   * client reads an older API.
    */
   trend: ga4AiReferralDailyTrendSchema.nullable().optional(),
   /**

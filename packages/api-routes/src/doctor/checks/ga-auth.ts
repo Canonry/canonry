@@ -9,11 +9,14 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   GA4_DATA_API_BASE,
+  GA4ApiError,
   verifyConnection,
   verifyConnectionWithToken,
 } from '@canonry/canonry-integration-google-analytics'
-import { GOOGLE_TOKEN_URL, refreshAccessToken } from '@canonry/canonry-integration-google'
+import { GOOGLE_TOKEN_URL, googleRefreshRepair, refreshAccessToken } from '@canonry/canonry-integration-google'
+import { reconnectProject } from '../../helpers.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
+import { googleApiDisabledResult, googleRefreshUnavailableResult } from './google-api-disabled.js'
 
 /**
  * A GA4 call that got no answer tested neither the credential nor property
@@ -69,6 +72,9 @@ async function checkServiceAccount(conn: NonNullable<ReturnType<NonNullable<Doct
     if (isFetchTransportError(err)) {
       return unreachable({ code: 'ga.auth.verify-unreachable', action: 'verify the GA4 service account' }, err, { propertyId: conn.propertyId, authMethod: 'service-account' })
     }
+    if (err instanceof GA4ApiError && err.disabledApi) {
+      return googleApiDisabledResult('ga.auth.api-disabled', 'GA4', err.disabledApi, { propertyId: conn.propertyId, authMethod: 'service-account' })
+    }
     const message = describeError(err)
     return {
       status: CheckStatuses.fail,
@@ -89,13 +95,13 @@ async function checkServiceAccount(conn: NonNullable<ReturnType<NonNullable<Doct
   }
 }
 
-async function checkOAuthConnection(ctx: DoctorContext, projectName: string, conn: NonNullable<ReturnType<NonNullable<DoctorContext['googleConnectionStore']>['getConnection']>>): Promise<CheckOutput> {
+async function checkOAuthConnection(ctx: DoctorContext, project: NonNullable<DoctorContext['project']>, conn: NonNullable<ReturnType<NonNullable<DoctorContext['googleConnectionStore']>['getConnection']>>): Promise<CheckOutput> {
   if (!conn.propertyId) {
     return {
       status: CheckStatuses.fail,
       code: 'ga.auth.no-property-selected',
       summary: 'GA4 OAuth connection has no property selected.',
-      remediation: `Run \`canonry google connect ${shellQuote(projectName)} --type ga4\` to select a property.`,
+      remediation: `Run \`canonry google connect ${shellQuote(project.name)} --type ga4\` to select a property.`,
     }
   }
   if (!conn.refreshToken) {
@@ -103,7 +109,7 @@ async function checkOAuthConnection(ctx: DoctorContext, projectName: string, con
       status: CheckStatuses.fail,
       code: 'ga.auth.no-refresh-token',
       summary: 'GA4 OAuth connection has no refresh token stored.',
-      remediation: `Run \`canonry google connect ${shellQuote(projectName)} --type ga4\` to re-authorize and capture a refresh token.`,
+      remediation: `Run \`canonry google connect ${shellQuote(project.name)} --type ga4\` to re-authorize and capture a refresh token.`,
       details: { propertyId: conn.propertyId },
     }
   }
@@ -125,11 +131,14 @@ async function checkOAuthConnection(ctx: DoctorContext, projectName: string, con
       return unreachable({ code: 'ga.auth.refresh-unreachable', action: 'refresh the GA4 token', requestUrl: GOOGLE_TOKEN_URL }, err, { propertyId: conn.propertyId, authMethod: 'oauth' })
     }
     const message = describeError(err)
+    const repair = googleRefreshRepair(err, 'ga4', reconnectProject(ctx.db, project, conn))
+    if (!repair) {
+      return googleRefreshUnavailableResult('ga.auth.refresh-unreachable', 'GA4', message, { propertyId: conn.propertyId, authMethod: 'oauth' })
+    }
     return {
       status: CheckStatuses.fail,
       code: 'ga.auth.refresh-failed',
-      summary: 'GA4 OAuth refresh token rejected by Google.',
-      remediation: `Run \`canonry google connect ${shellQuote(projectName)} --type ga4\` to re-authorize.`,
+      ...repair,
       details: { propertyId: conn.propertyId, error: message, authMethod: 'oauth' },
     }
   }
@@ -139,6 +148,9 @@ async function checkOAuthConnection(ctx: DoctorContext, projectName: string, con
     if (isFetchTransportError(err)) {
       return unreachable({ code: 'ga.auth.verify-unreachable', action: 'verify GA4 property access', requestUrl: GA4_DATA_API_BASE }, err, { propertyId: conn.propertyId, authMethod: 'oauth' })
     }
+    if (err instanceof GA4ApiError && err.disabledApi) {
+      return googleApiDisabledResult('ga.auth.api-disabled', 'GA4', err.disabledApi, { propertyId: conn.propertyId, authMethod: 'oauth' })
+    }
     const message = describeError(err)
     return {
       status: CheckStatuses.fail,
@@ -146,7 +158,7 @@ async function checkOAuthConnection(ctx: DoctorContext, projectName: string, con
       summary: 'GA4 OAuth token cannot reach the configured property.',
       remediation:
         `Verify the authorized Google account has access to property ${conn.propertyId}, ` +
-        `or run \`canonry google connect ${shellQuote(projectName)} --type ga4\` to re-authorize.`,
+        `or run \`canonry google connect ${shellQuote(project.name)} --type ga4\` to re-authorize.`,
       details: { propertyId: conn.propertyId, error: message, authMethod: 'oauth' },
     }
   }
@@ -188,7 +200,7 @@ const ga4ConnectionCheck: CheckDefinition = {
     if (saConn) return checkServiceAccount(saConn)
 
     const oauthConn = oauthStore?.getConnection(ctx.project.canonicalDomain, 'ga4')
-    if (oauthConn) return checkOAuthConnection(ctx, ctx.project.name, oauthConn)
+    if (oauthConn) return checkOAuthConnection(ctx, ctx.project, oauthConn)
 
     return {
       status: CheckStatuses.warn,

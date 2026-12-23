@@ -62,6 +62,8 @@ export const HEALTH_CHECK_LABELS: Readonly<Record<string, string>> = {
   'traffic.source.credentials': 'Traffic source sign-in',
   'traffic.source.scopes': 'Traffic source permissions',
   'traffic.source.cache-blindspot': 'Traffic hidden by cache',
+  'traffic.source.sync-schedule': 'Traffic sync not scheduled',
+  'data-refresh.schedule': 'Data refresh not scheduled',
   'backlinks.source.connected': 'Backlinks source',
   'queries.identity.case-variants': 'Query stored in two spellings',
   'content.winnability.coverage': 'Content analysis incomplete',
@@ -85,19 +87,28 @@ export const HEALTH_CHECK_LABELS: Readonly<Record<string, string>> = {
  * rather than named.
  */
 export const HEALTH_FIXED_LINES: Readonly<Record<string, string>> = {
+  'google.auth.api-disabled': 'The Google Search Console API is on again.',
+  'ga.auth.api-disabled': 'The Google Analytics Data API is on again.',
   'google.auth.refresh-unreachable': 'Google is reachable again.',
   'ga.auth.refresh-unreachable': 'Google is reachable again.',
   'gbp.auth.refresh-unreachable': 'Google is reachable again.',
-  'traffic.sync-lag.unrecovered-skip': 'The traffic gap is closed.',
+  // Moving to another source clears this too, with the gap still recorded on the one before.
+  'traffic.sync-lag.unrecovered-skip': 'The traffic gap is closed, or its source is no longer in use.',
   'traffic.source.all-errored-recently': 'Traffic syncs are working again.',
   'traffic.queue-backlog.remaining': 'The traffic backlog is cleared.',
   'traffic.worker-version.stale': 'The Cloudflare worker is up to date.',
+  // Turning a schedule off never lands here: the payload lists that in `scheduleOff`.
+  'traffic.sync-schedule.missing': 'The traffic source has a sync schedule, or no longer needs one.',
+  'traffic.sync-schedule.other-source': 'The traffic source has a sync schedule, or no longer needs one.',
+  'traffic.sync-schedule.invalid': 'The traffic sync schedule is repaired or no longer needed.',
+  'data-refresh.schedule.missing': 'Every connected source has a schedule that refreshes it, or no longer needs one.',
+  'data-refresh.schedule.invalid': 'The data refresh schedule is repaired or no longer needed.',
   'gbp.auth.no-connection': 'Business Profile is connected.',
   'seo.data.refresh-failed': 'SEO refreshes complete again.',
   'seo.data.refresh-partial': 'SEO refreshes complete again.',
   'seo.data.overdue': 'SEO data is current again.',
   'seo.data.schedule-invalid': 'The SEO refresh schedule can run again.',
-  'schedules.cron.unrunnable': 'Every enabled schedule can run again.',
+  'schedules.cron.unrunnable': 'Every enabled schedule can run again, or its own check now reports it.',
   'providers.account.held': "Every AI provider is back in this project's checks.",
   'providers.account.failing': 'AI provider accounts work again.',
 }

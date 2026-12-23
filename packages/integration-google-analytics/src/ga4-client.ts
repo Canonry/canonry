@@ -14,13 +14,16 @@ import {
   escapeRegExp,
   gaOverviewComparisonDaysAgo,
   gaOverviewComparisonRanges,
+  googleApiDisabledRepair,
+  googleRepairText,
   isoDateDaysBeforeInTimeZone,
   inclusiveDayCount,
   parseBoundedRate,
+  readGoogleApiDisabled,
   shiftIsoCalendarDate,
   withRetry,
 } from '@canonry/canonry-contracts'
-import type { GaOverviewWindow, GaSearchLandingWindow } from '@canonry/canonry-contracts'
+import type { GaOverviewWindow, GaSearchLandingWindow, GoogleApiDisabled } from '@canonry/canonry-contracts'
 
 async function fetchWithContext(input: string | URL, init?: RequestInit): Promise<Response> {
   try {
@@ -32,7 +35,9 @@ async function fetchWithContext(input: string | URL, init?: RequestInit): Promis
   }
 }
 import {
+  GA4_ADMIN_API,
   GA4_ADMIN_API_BASE,
+  GA4_DATA_API,
   GA4_DATA_API_BASE,
   GA4_SCOPE,
   GOOGLE_TOKEN_URL,
@@ -308,6 +313,11 @@ async function withGa4Retry<T>(fn: () => Promise<T>, errLabel: string): Promise<
   })
 }
 
+/** The error for an API that is off: it names the API and the page that enables it, because no access to the property fixes it. */
+function apiDisabledError(api: GoogleApiDisabled, status: number, lead = ''): GA4ApiError {
+  return new GA4ApiError(`${lead}${googleRepairText(googleApiDisabledRepair(api))}`, status, undefined, api)
+}
+
 /**
  * Run a GA4 Data API report.
  */
@@ -333,16 +343,15 @@ async function runReport(
 
     if (res.status === 401 || res.status === 403) {
       const body = await res.text().catch(() => '')
+      const disabledApi = readGoogleApiDisabled(body, GA4_DATA_API)
+      if (disabledApi) {
+        ga4Log('error', 'report.api-disabled', { propertyId, httpStatus: res.status, service: disabledApi.service })
+        throw apiDisabledError(disabledApi, res.status)
+      }
       let detail = ''
       try {
-        const parsed = JSON.parse(body) as { error?: { message?: string; status?: string } }
-        if (parsed.error?.status === 'SERVICE_DISABLED') {
-          detail =
-            ' The Google Analytics Data API is not enabled for this GCP project. ' +
-            'Enable it at: https://console.developers.google.com/apis/api/analyticsdata.googleapis.com/overview'
-        } else if (parsed.error?.message) {
-          detail = ` ${parsed.error.message}`
-        }
+        const parsed = JSON.parse(body) as { error?: { message?: string } }
+        if (parsed.error?.message) detail = ` ${parsed.error.message}`
       } catch {
         // not JSON — use raw body if short enough
         if (body.length < 200) detail = ` ${body}`
@@ -404,6 +413,11 @@ async function batchRunReports(
 
     if (res.status === 401 || res.status === 403) {
       const body = await res.text().catch(() => '')
+      const disabledApi = readGoogleApiDisabled(body, GA4_DATA_API)
+      if (disabledApi) {
+        ga4Log('error', 'batch-report.api-disabled', { propertyId, httpStatus: res.status, service: disabledApi.service })
+        throw apiDisabledError(disabledApi, res.status)
+      }
       ga4Log('error', 'batch-report.auth-failed', { propertyId, httpStatus: res.status })
       let sanitizedDetail = body
       if (accessToken) {
@@ -1045,19 +1059,18 @@ export async function listProperties(accessToken: string): Promise<GA4PropertySu
  */
 async function adminApiError(res: Response, accessToken: string, logAction: string, message: string): Promise<GA4ApiError> {
   const raw = await res.text().catch(() => '')
+  const disabledApi = readGoogleApiDisabled(raw, GA4_ADMIN_API)
+  if (disabledApi) {
+    ga4Log('error', logAction, { httpStatus: res.status, service: disabledApi.service })
+    return apiDisabledError(disabledApi, res.status, `${message} `)
+  }
   let detail = ''
   let quotaReason = false
   try {
     const parsed = JSON.parse(raw) as {
       error?: { message?: string; status?: string; errors?: { reason?: string }[] }
     }
-    if (parsed.error?.status === 'SERVICE_DISABLED') {
-      detail =
-        ' The Google Analytics Admin API is not enabled for this GCP project. ' +
-        'Enable it at: https://console.developers.google.com/apis/api/analyticsadmin.googleapis.com/overview'
-    } else if (parsed.error?.message) {
-      detail = ` ${parsed.error.message}`
-    }
+    if (parsed.error?.message) detail = ` ${parsed.error.message}`
     quotaReason = (parsed.error?.errors ?? []).some((e) =>
       e.reason === 'rateLimitExceeded' || e.reason === 'quotaExceeded' || e.reason === 'userRateLimitExceeded',
     ) || parsed.error?.status === 'RESOURCE_EXHAUSTED'

@@ -31,6 +31,7 @@ import { cloudflareWorkerVersionFor } from '../../cloudflare-worker-version.js'
 // Only direct push has no pull watermark; queue pull and future modes take the pull checks.
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import { SYNC_FAILURE_WINDOW, readSyncRunState } from './integration-sync.js'
+import { recordingSources, unlessTrafficSyncOff } from './stored-schedules.js'
 import type { CheckDefinition, CheckOutput, DoctorContext, TrafficSourceProbe } from '../types.js'
 
 /**
@@ -281,14 +282,28 @@ const sourceConnectedCheck: CheckDefinition = {
   },
 }
 
+/**
+ * A check that grades how current the project's sources are. While a person
+ * has the traffic-sync schedule of one of them turned off, what it finds about
+ * that source stands aside under `code`, and `others` are still graded.
+ */
+function gradesSyncedSources(
+  code: string,
+  grade: (ctx: DoctorContext, sources: TrafficSourceProbe[]) => CheckOutput,
+  others: (sources: TrafficSourceProbe[]) => TrafficSourceProbe[] = sources => sources,
+): CheckDefinition['run'] {
+  return ctx => unlessTrafficSyncOff(ctx, loadProbes(ctx), { code, grade: sources => grade(ctx, sources), others })
+}
+
 const recentDataCheck: CheckDefinition = {
   id: 'traffic.source.recent-data',
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Traffic source recent data',
-  run: (ctx) => {
+  // With no schedule syncing the source, stale data is that check's symptom, and its fix names the cause.
+  supersededBy: ['traffic.source.sync-schedule'],
+  run: gradesSyncedSources('traffic.recent-data.schedule-off', (ctx, sources) => {
     if (!ctx.project) return skippedNoProject()
-    const sources = loadProbes(ctx)
     if (sources.length === 0) {
       return {
         status: CheckStatuses.skipped,
@@ -431,7 +446,9 @@ const recentDataCheck: CheckDefinition = {
         : 'Verify the source\'s configuration with `canonry traffic sources <project>` and run a manual sync to confirm credentials + scopes are still valid.',
       details: { sourceCount: activeSources.length, pausedCount: sources.length - activeSources.length },
     }
-  },
+  // One figure for the whole project, so only a source that could still add to it is graded beside the
+  // one turned off. A failed source beside a connected one cannot sync, whatever its age.
+  }, recordingSources),
 }
 
 async function runValidator(
@@ -681,9 +698,10 @@ const syncLagCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Traffic source sync lag',
-  run: (ctx) => {
+  // Lag with no schedule syncing the source is that check's symptom; "shorten the sync schedule" would point at nothing.
+  supersededBy: ['traffic.source.sync-schedule'],
+  run: gradesSyncedSources('traffic.sync-lag.schedule-off', (ctx, allSources) => {
     if (!ctx.project) return skippedNoProject()
-    const allSources = loadProbes(ctx)
     const activeSources = allSources.filter(isActiveSource)
     if (allSources.length > 0 && activeSources.length === 0) {
       return {
@@ -826,7 +844,7 @@ const syncLagCheck: CheckDefinition = {
       summary: `Traffic sources are current — furthest behind is ${worst.displayName} at ${worst.lagMs === null ? 'never synced' : formatLag(worst.lagMs)}.`,
       details,
     }
-  },
+  }),
 }
 
 /** Why the source's most recent recorded Queue sync stopped, or null when none recorded one. */
@@ -902,10 +920,13 @@ const queueBacklogCheck: CheckDefinition = {
   category: CheckCategories.integrations,
   scope: CheckScopes.project,
   title: 'Cloudflare Queue backlog',
-  run: (ctx) => {
+  // With no schedule pulling the Queue, the backlog is the schedule's
+  // finding, and this check's fix (shorten the schedule) would not apply.
+  supersededBy: ['traffic.source.sync-schedule'],
+  run: gradesSyncedSources('traffic.queue-backlog.schedule-off', (ctx, allSources) => {
     if (!ctx.project) return skippedNoProject()
 
-    const sources = loadProbes(ctx).filter(
+    const sources = allSources.filter(
       source => isActiveSource(source) && isCloudflareQueuePull(source),
     )
     if (sources.length === 0) {
@@ -975,7 +996,7 @@ const queueBacklogCheck: CheckDefinition = {
       summary: 'The last observed Cloudflare Queue backlog was empty.',
       details,
     }
-  },
+  }),
 }
 
 /**

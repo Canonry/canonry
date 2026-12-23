@@ -205,7 +205,7 @@ export interface GA4LeadEventReport {
 
 
 export type { AiReferralTrafficClass, GA4SourceDimension } from '@canonry/canonry-contracts'
-import type { AiReferralTrafficClass, GA4SourceDimension, GaOverviewWindow, GaSearchLandingWindow } from '@canonry/canonry-contracts'
+import type { AiReferralTrafficClass, GA4SourceDimension, GaOverviewWindow, GaSearchLandingWindow, GoogleApiDisabled } from '@canonry/canonry-contracts'
 
 export interface GA4AiReferralRow {
   date: string
@@ -235,10 +235,13 @@ export class GA4ApiError extends Error {
   /** Seconds the GA4 API asked us to wait before retrying. Populated from the
    *  `Retry-After` response header on 429 and 5xx responses when present. */
   public retryAfterSeconds?: number
-  constructor(message: string, status: number, retryAfterSeconds?: number) {
+  /** Set when the refusal is that the Data or Admin API is off, not that the account lacks access. */
+  public disabledApi?: GoogleApiDisabled
+  constructor(message: string, status: number, retryAfterSeconds?: number, disabledApi?: GoogleApiDisabled) {
     super(message)
     this.name = 'GA4ApiError'
     this.status = status
     if (retryAfterSeconds !== undefined) this.retryAfterSeconds = retryAfterSeconds
+    if (disabledApi !== undefined) this.disabledApi = disabledApi
   }
 }

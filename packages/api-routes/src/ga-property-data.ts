@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { desc, eq } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import {
   gaAcquisitionDaily,
@@ -18,6 +18,7 @@ import {
   gaWindowMetrics,
   projects,
 } from '@canonry/canonry-db'
+import { hasArchivedHistory, moveConnectionHistory, type HistorySource } from './connection-history.js'
 import type { Ga4CredentialStore } from './ga.js'
 import type { GoogleConnectionStore } from './google.js'
 import { writeAuditLog } from './helpers.js'
@@ -55,39 +56,28 @@ export function resolveCurrentGa4PropertyId(
  * Every table a GA4 sync fills from the project's property. Only coverage and
  * Search Console landing-page windows record their property, so
  * once two properties' rows are stored, nothing tells them apart. The sync
- * state is cleared with them: its timestamps would turn the next sync's full
+ * state moves with them: its timestamps would turn the next property's full
  * backfill into an incremental refresh.
  */
-const GA_PROPERTY_TABLES = [
-  gaTrafficSnapshots,
-  gaTrafficSummaries,
-  gaTrafficWindowSummaries,
-  gaWindowMetrics,
-  gaDailyTotals,
-  gaSyncCoverage,
-  gaAiReferrals,
-  gaSocialReferrals,
-  gaAcquisitionDaily,
-  gaLeadEventsDaily,
-  gaSearchLandingPages,
-  gaSearchLandingWindows,
-  gaPageMetrics,
-  gaPageWindows,
-  gaMeasurementSyncStates,
-] as const
-
-/**
- * Delete everything GA4 syncs stored for the project, sync state included,
- * so every GA read shows it as never synced until the next sync. Runs inside
- * the caller's transaction, beside the audit entry for the change. Returns the
- * number of rows deleted.
- */
-export function clearGaPropertyData(tx: Transaction, projectId: string): number {
-  let deleted = 0
-  for (const table of GA_PROPERTY_TABLES) {
-    deleted += tx.delete(table).where(eq(table.projectId, projectId)).run().changes
-  }
-  return deleted
+const gaHistory: HistorySource = {
+  connection: 'ga4',
+  tables: [
+    gaTrafficSnapshots,
+    gaTrafficSummaries,
+    gaTrafficWindowSummaries,
+    gaWindowMetrics,
+    gaDailyTotals,
+    gaSyncCoverage,
+    gaAiReferrals,
+    gaSocialReferrals,
+    gaAcquisitionDaily,
+    gaLeadEventsDaily,
+    gaSearchLandingPages,
+    gaSearchLandingWindows,
+    gaPageMetrics,
+    gaPageWindows,
+    gaMeasurementSyncStates,
+  ],
 }
 
 /**
@@ -119,40 +109,47 @@ export function readGa4Properties(
 }
 
 /**
- * After a write to a GA4 connection: clear the GA data of every project in
- * `before` that now resolves to another property, or to none, and of every
- * project whose stored landing-page snapshot names a property other than the
- * one it resolves to now. A project still on the same property keeps its data,
- * so a rotated key or a repeated connect changes nothing. Each project that
- * loses rows gets its own `ga4.data-cleared` audit entry, because the write may
- * belong to another project on the same domain.
+ * The property the project's stored rows came from: the one its last sync read,
+ * or else the one it had `selected`. Before syncs recorded coverage, only the
+ * landing-page snapshot named theirs.
  */
-export function clearGaDataOnPropertyChange(
+function storedProperty(tx: Transaction, projectId: string, selected: string | null): string | null {
+  const lastRead = tx.select({ propertyId: gaSyncCoverage.propertyId }).from(gaSyncCoverage)
+    .where(eq(gaSyncCoverage.projectId, projectId)).orderBy(desc(gaSyncCoverage.syncedAt)).limit(1).get()
+    ?? tx.select({ propertyId: gaSearchLandingWindows.propertyId }).from(gaSearchLandingWindows)
+      .where(eq(gaSearchLandingWindows.projectId, projectId)).limit(1).get()
+  return lastRead?.propertyId ?? selected
+}
+
+/**
+ * After a write to a GA4 connection, and before a sync stores its rows: put away
+ * the GA history of every project in `before` whose rows came from another
+ * property than the one it resolves to now, and bring back what was kept for that
+ * one. A project still on the same property keeps its rows, so a rotated key or a
+ * repeated connect changes nothing. Each project that moves gets its own
+ * `ga4.history-moved` audit entry, because the write may belong to another
+ * project on the same domain.
+ */
+export function moveGaHistory(
   tx: Transaction,
   stores: Ga4ConnectionStores,
   before: readonly Ga4PropertyReading[],
   actor = 'api',
 ): void {
-  for (const { project, propertyId: previousPropertyId } of before) {
+  for (const { project, propertyId: selected } of before) {
     const propertyId = resolveCurrentGa4PropertyId(stores, project.name, project.canonicalDomain)
-    const moved = previousPropertyId !== null && previousPropertyId !== propertyId
-    const snapshotOfAnotherProperty = !moved && tx
-      .selectDistinct({ propertyId: gaSearchLandingWindows.propertyId })
-      .from(gaSearchLandingWindows)
-      .where(eq(gaSearchLandingWindows.projectId, project.id))
-      .all()
-      .some((stored) => stored.propertyId !== propertyId)
-    if (!moved && !snapshotOfAnotherProperty) continue
-    // A project with no GA rows loses nothing, so it gets no entry.
-    if (clearGaPropertyData(tx, project.id) === 0) continue
-
-    writeAuditLog(tx, {
+    const previousPropertyId = storedProperty(tx, project.id, selected)
+    if (previousPropertyId === propertyId) continue
+    // Nothing says whose these rows are. They stay, unless this property has history to bring back.
+    if (!previousPropertyId && !hasArchivedHistory(tx, gaHistory, project.id, propertyId)) continue
+    const moved = moveConnectionHistory(tx, gaHistory, project.id, previousPropertyId, propertyId)
+    if (moved.archived || moved.restored) writeAuditLog(tx, {
       projectId: project.id,
       actor,
-      action: 'ga4.data-cleared',
+      action: 'ga4.history-moved',
       entityType: 'ga_connection',
       entityId: propertyId,
-      diff: { previousPropertyId, propertyId },
+      diff: { previousPropertyId, propertyId, ...moved },
     })
   }
 }

@@ -14,7 +14,9 @@ export function webflowSnapshotSourceRevision(db: DatabaseClient, projectId: str
   const from = shiftIsoCalendarDate(to, -90)
   const search = db.select({ rows: count(), latest: max(gscSearchData.createdAt) }).from(gscSearchData)
     .where(and(eq(gscSearchData.projectId, projectId), gte(gscSearchData.date, from), lte(gscSearchData.date, to))).get()
-  const property = db.select({ rows: count(), latest: max(gscDailyTotals.createdAt) }).from(gscDailyTotals)
+  // Every part of a long sync writes its daily totals under one timestamp, so the counters say what changed.
+  const property = db.select({ rows: count(), latest: max(gscDailyTotals.createdAt),
+    clicks: sum(gscDailyTotals.clicks), impressions: sum(gscDailyTotals.impressions) }).from(gscDailyTotals)
     .where(and(eq(gscDailyTotals.projectId, projectId), gte(gscDailyTotals.date, from), lte(gscDailyTotals.date, to))).get()
   const sessions = db.select({ rows: count(), latest: max(gaAcquisitionDaily.syncedAt) }).from(gaAcquisitionDaily)
     .where(and(eq(gaAcquisitionDaily.projectId, projectId), gte(gaAcquisitionDaily.date, from), lte(gaAcquisitionDaily.date, to))).get()

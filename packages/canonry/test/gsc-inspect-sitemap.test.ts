@@ -1,4 +1,6 @@
+import { projects, runs } from '@canonry/canonry-db'
 import { describe, it, expect, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { executeInspectSitemap } from '../src/gsc-inspect-sitemap.js'
 import * as sitemaps from '../src/sitemap-parser.js'
 
@@ -37,10 +39,12 @@ describe('executeInspectSitemap', () => {
     ['https://shop.example.com/catalog', 'https://retail.example.com', 'https://shop.example.com/catalog/sitemap.xml'],
     ['sc-domain:example.com', 'https://shop.example.com/', 'https://shop.example.com/sitemap.xml'],
   ])('fetches the default sitemap inside the selected property %s', async (propertyId, canonicalDomain, expectedSitemap) => {
-    const db = makeDbWithProject({ id: 'p', name: 'test', canonicalDomain })
+    const db = createTestDatabase()
+    db.insert(projects).values({ id: 'p', name: 'test', displayName: 'Test', canonicalDomain, country: 'US', language: 'en', createdAt: '', updatedAt: '' }).run()
+    db.insert(runs).values({ id: 'r', projectId: 'p', kind: 'inspect-sitemap', status: 'queued', trigger: 'manual', createdAt: '' }).run()
     const fetchSitemap = vi.spyOn(sitemaps, 'fetchAndParseSitemap').mockResolvedValue([])
     try {
-      await expect(executeInspectSitemap(db as never, 'r', 'p', { config: {
+      await expect(executeInspectSitemap(db, 'r', 'p', { config: {
         apiUrl: 'http://localhost:4100', database: ':memory:', apiKey: 'cnry_test',
         google: {
           clientId: 'id', clientSecret: 'secret',
@@ -50,6 +54,7 @@ describe('executeInspectSitemap', () => {
       expect(fetchSitemap).toHaveBeenCalledWith(expectedSitemap, propertyId, { beforeRequest: expect.any(Function) })
     } finally {
       fetchSitemap.mockRestore()
+      db.$client.close()
     }
   })
 

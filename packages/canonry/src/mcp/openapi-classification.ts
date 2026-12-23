@@ -255,6 +255,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/runs/{runId}/browser-diff': 'included',
   'GET /api/v1/google/callback': 'excluded-protocol',
   'GET /api/v1/projects/{name}/google/callback': 'excluded-protocol',
+  'GET /api/v1/bing/callback': 'excluded-protocol',
   'POST /api/v1/google-marketing/callback/confirm/{confirmationId}': 'excluded-protocol',
   'GET /api/v1/projects/{name}/google/connections': 'included',
   'POST /api/v1/projects/{name}/google/connect': 'included',
@@ -373,6 +374,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'GET /api/v1/projects/{name}/conversion-tracking/contracts/{contractId}/integrity': 'included',
   // MCP uses the saved install key. Explicit key entry stays in operator setup.
   'POST /api/v1/projects/{name}/bing/connect': 'included',
+  'POST /api/v1/projects/{name}/bing/oauth/connect': 'included',
   'DELETE /api/v1/projects/{name}/bing/disconnect': 'included',
   'GET /api/v1/projects/{name}/bing/status': 'included',
   'GET /api/v1/projects/{name}/bing/sites': 'included',
