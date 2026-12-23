@@ -99,7 +99,7 @@ export async function proveEquivalences(dafny, claims, cwd) {
       output = `${stderr} ${stdout} ${killed ? `${DEADLINE_MINUTES}-minute limit reached` : `exit ${signal ?? code}`}`
     }
     output = output.replace(/\s+/g, ' ').trim()
-    const [, types] = /\(error "[^"]*?: ([^"]*\bsorts?\b[^"]*)"\)/i.exec(output) ?? []
+    const [, types] = /\(error "[^"]*?: ([^"]*(?:\bsorts?\b|\bdeclared:)[^"]*)"\)/i.exec(output) ?? []
     if (types) return `Failed to prove ${name}, which mixes types: ${types}`
     const [, answer, reason, work] = /^(.*) \(:reason-unknown "(.*)"\) \(:rlimit (\d+)\)$/.exec(output) ?? [undefined, output]
     if (answer === 'unsat' && reason === '') return undefined

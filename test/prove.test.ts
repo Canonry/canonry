@@ -136,14 +136,16 @@ it('takes a claim for proved only when Z3 reads the same text and finds no count
     'two terms': ['(+ q 1)', 'q q'],
   }
   const mixed = {
+    'a double beside a whole number': ['x', 'q'],
     'a flag as a number': ['(= flag 1)', 'flag'],
     'a whole number as a double': ['(fp.lt x q)', 'flag'],
+    'a whole number in a double function': ['(divide x q)', 'x'],
   }
   const claims = Object.entries({ good: ['(+ q 1)', '(+ 1 q)'], wrong: ['q', '(+ q 1)'], ...mixed, ...misread })
     .map(([name, [actual, expected]]) => ({ name, variables: { q: 'Int', flag: 'Bool', x: 'Float64' }, actual, expected }))
   const failures = await proveEquivalences(dafny(), claims, dir)
   expect(failures?.sort()).toEqual([
-    ...Object.keys(mixed).map(name => expect.stringMatching(new RegExp(`^Failed to prove ${name}, which mixes types: .*\\bsorts?\\b`, 'i'))),
+    ...Object.keys(mixed).map(name => expect.stringMatching(new RegExp(`^Failed to prove ${name}, which mixes types: .*(?:\\bsorts?\\b|declared:)`, 'i'))),
     expect.stringMatching(/^Failed to prove wrong: sat .*define-fun q/),
     ...Object.keys(misread).map(name => expect.stringMatching(`^Z3 would misread ${name}\\. `)),
   ])
