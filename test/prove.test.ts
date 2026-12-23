@@ -123,6 +123,7 @@ it('refuses a proof text that takes something for granted, and no word outside t
     'type Empty = n: int | n > 9 && n < 5 witness *',
     // None of these quotes opens a string.
     '// 5" wide\nlemma {:axiom} F() ensures false // 6" wide',
+    '// wide\rlemma {:axiom} F() ensures false',
     'const q := \'"\' lemma {:axiom} F() ensures false const r := \'"\'',
     'const q := @"\\" lemma {:axiom} F() ensures false const r := ""',
     '/* " */ lemma {:axiom} F() ensures false // "',

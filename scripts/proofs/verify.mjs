@@ -21,7 +21,7 @@ const problems = {
 }
 
 // Reads a proof text like Dafny's scanner: a comment, string or character, or else a name, which can hold a `'`.
-const PROSE = /(\/\/[^\n]*|\/\*(?:(?!\/\*)[\s\S])*?\*\/|@"(?:[^"]|"")*"|"(?:[^"\\\n]|\\.)*"|'(?:[^\w'?\\\n]|\\'|\\[^'\n]+)')|[\w'?]+/gu
+const PROSE = /(\/\/[^\r\n]*|\/\*(?:(?!\/\*)[\s\S])*?\*\/|@"(?:[^"]|"")*"|"(?:[^"\\\n]|\\.)*"|'(?:[^\w'?\\\n]|\\'|\\[^'\n]+)')|[\w'?]+/gu
 // Dafny takes each of these for granted and ends with exit 0. It refuses others itself, such as a lemma without
 // a body. A type with `witness *` can be empty, and then every lemma about it holds.
 const ASSUMPTION = /\b(?:abstract|assume|[Aa]xiom|expect|include|requires|selective_checking|trait)\b|\b(?:decreases|witness)\s*\*|:verify\s+false|\/\*/
