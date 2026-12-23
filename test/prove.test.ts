@@ -20,6 +20,7 @@ export function reached(n: number): boolean { return n >= LIMIT }
 export function calls(n: number): boolean { return helper(n) }
 export function casts(n: number | null): boolean { return (n as number) < 300 }
 export function narrows(s: string): boolean { return (s as 'a' | 'b') === 'a' }
+export function mixed(s: string): boolean { return s === 1 }
 export function first(n: number): boolean { return second(n) }
 export function second(n: number): boolean { return first(n) }
 export function member(m: string): boolean { return m in ['a', 'b'] }
@@ -76,7 +77,8 @@ type MetricClass = n: int | n > 9
 datatype HealthRow = HealthRow(n: nat := -1)
 method Generated(n: int) returns (m: nat) { m := n; }
 ` })
-  expect(failures.map(failure => failure.replace(file, '').split(/, so|\. Read/)[0])).toEqual([
+  const brief = (messages: string[]) => messages.map(message => message.replace(file, '').split(/, so|\. (?:Read|See)/)[0])
+  expect(brief(failures)).toEqual([
     '#reached (moved): the code breaks this contract.',
     '#tone (loose): the contract allows two different answers for the same input',
     '#tone (empty): the contract allows two different answers for the same input',
@@ -87,11 +89,18 @@ method Generated(n: int) returns (m: nat) { m := n; }
     'the proof model HealthRow in scripts/proofs/health.dfy does not verify',
     'the proof model Generated in scripts/proofs/ does not verify',
   ])
-  // `Open` misses a brace, so Dafny stops at the next declaration.
-  const [open] = await verify([entry('reached(n)', ['outcome === (n >= 50)'])], {
-    models: async () => 'lemma Open(n: int)\n{\n  if n > 0 {\n}\nghost predicate Measured(n: int) { n > 1 }\n',
-  })
-  expect(open).toMatch(/^the proof model Open in scripts\/proofs\/ does not verify\. /)
+  // `Open` misses a brace, and Dafny stops at the next line. `Guilty` is wrong itself, before its name.
+  // A model that Dafny cannot read hides no mistake in a rule, and neither run repeats the other.
+  const [open, guilty] = await Promise.all([
+    verify([entry('mixed(s)', ['outcome === (s === "a")'])], {
+      models: async () => 'lemma Open(n: int)\n{\n  if n > 0 {\n}\nghost predicate Measured(n: int) { n > 1 }\n',
+    }),
+    verify([entry('reached(n)', ['outcome === (n >= 30)'])], {
+      models: async () => 'lemma Holds(n: int) ensures n < n + 1 {}\nghost lemma Guilty(n: int) ensures n < n + 1 {}\n',
+    }),
+  ])
+  expect(brief(open)).toEqual(['#mixed: cannot be modelled', 'the proof model Open in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
+  expect(brief(guilty)).toEqual(['#reached: the code breaks this contract.', 'the proof model Guilty in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
 }, 180_000)
 
 it('refuses a proof text that takes something for granted, and no word outside the code', async () => {

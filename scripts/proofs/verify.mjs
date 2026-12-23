@@ -134,9 +134,9 @@ export async function verify(rules, { program, models, alongside } = {}) {
     const failures = new Map()
     for (const [, name, line, column, error] of runs.flatMap(({ errors }) => errors)) {
       const lines = texts[name].split('\n')
-      // Dafny stops before the name of a declaration when the one above it misses a brace.
+      // When a declaration misses a brace, Dafny finds the mistake before the name of the next one.
       const [start = '', next = ''] = DECLARATION.exec(lines[line - 1]) ?? []
-      const above = Number(column) < start.length - next.length
+      const above = /^(?:\S+ expected|invalid \w+)$/.test(error) && Number(column) < start.length - next.length
       const owner = lines.slice(0, above ? line - 1 : Number(line)).findLast(text => DECLARATION.test(text)) ?? ''
       const [, declared] = DECLARATION.exec(owner) ?? []
       const [, id, kind = 'function'] = /^(\w+?)(?:_(ensures|one_answer))?$/.exec(declared ?? '') ?? []
