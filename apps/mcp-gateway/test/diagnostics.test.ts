@@ -7,6 +7,7 @@ import { gatewayConfigSchema } from '@canonry/canonry-config'
 import Database from 'better-sqlite3'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { holdPort } from '../../../packages/canonry/test/helpers/hold-port.js'
 import { createGateway, type GatewayAuditEvent } from '../src/server.js'
 import { GatewayStore } from '../src/store.js'
 
@@ -61,17 +62,14 @@ async function fixture(failure?: Failure, pendingRevocation = false) {
   upstreamOrigin = `http://127.0.0.1:${upstreamAddress.port}`
   cleanups.push(async () => { await new Promise<void>(resolve => { upstream.close(() => resolve()); upstream.closeAllConnections() }) })
 
-  const reservation = createServer()
-  await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
-  const address = reservation.address()
-  if (!address || typeof address === 'string') throw new Error('Missing gateway listener')
-  await new Promise<void>(resolve => reservation.close(() => resolve()))
-  const issuer = `http://127.0.0.1:${address.port}`
+  const held = await holdPort()
+  cleanups.push(async () => { held.close() })
+  const issuer = `http://127.0.0.1:${held.port}`
   const directory = mkdtempSync(join(tmpdir(), 'canonry-gateway-diagnostics-'))
   const databasePath = join(directory, 'gateway.sqlite')
   const secrets = { vaultKey: randomBytes(32), cookieKeys: [randomBytes(32).toString('hex')] }
   const config = gatewayConfigSchema.parse({
-    issuer, port: address.port, development: true, databasePath,
+    issuer, port: held.port, development: true, databasePath,
     clients: [{ client_id: 'diagnostic-client', client_name: 'Diagnostic client', redirect_uris: ['http://127.0.0.1:47001/callback'] }],
     tenants: [{ id: 'registered-diagnostic-tenant', displayName: 'Diagnostic workspace', origin: upstreamOrigin, issuer: upstreamOrigin,
       resource: `${upstreamOrigin}/api/v1/mcp`, mcpUrl: `${upstreamOrigin}/api/v1/mcp/readonly`, enabled: true,
@@ -90,7 +88,8 @@ async function fixture(failure?: Failure, pendingRevocation = false) {
   }
   const events: GatewayAuditEvent[] = []
   const gateway = createGateway(config, secrets, event => events.push(event))
-  await new Promise<void>(resolve => gateway.server.listen(config.port, '127.0.0.1', resolve))
+  held.server = gateway.server
+  await new Promise<void>(resolve => gateway.server.listen(0, '127.0.0.1', resolve))
   cleanups.push(async () => { await gateway.close(); rmSync(directory, { recursive: true, force: true }) })
   const cookies = new Map<string, string>()
   async function request(path: string, init: RequestInit = {}) {
