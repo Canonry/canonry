@@ -324,11 +324,11 @@ function LocalDailyDelta({
 }) {
   if (previous === null) return <span className="text-secondary">No earlier data</span>
   if (previous === 0) return <span className="text-secondary">Was 0</span>
-  const basis = `in the ${days} days before`
+  const basis = `from the ${days} days before`
   const pct = deltaPercent(current, previous)
   if (pct === null) return <span className="text-secondary">No earlier data</span>
   if (Math.abs(pct) > 999) {
-    return <span className="text-secondary">Was {previous.toLocaleString('en-US')} {basis}</span>
+    return <span className="text-secondary">Was {previous.toLocaleString('en-US')}</span>
   }
   if (pct === 0) {
     return <span className="delta text-secondary">No change {basis}</span>

@@ -191,7 +191,7 @@ function DailyDelta({
   const pct = deltaPercent(current, previous)
   if (pct === null) return <span className="text-secondary">No earlier data</span>
   if (Math.abs(pct) > 999) {
-    return <span className="text-secondary">Was {previous.toLocaleString('en-US')} {basis}</span>
+    return <span className="text-secondary">Was {previous.toLocaleString('en-US')}</span>
   }
   if (pct === 0) {
     return <span className="delta text-secondary">No change {basis}</span>
@@ -986,7 +986,7 @@ function KeyEventsView({
                         <DailyDelta
                           current={row.eventCount}
                           previous={row.prevEventCount}
-                          basis="in the 30 days before"
+                          basis="from the 30 days before"
                         />
                       </td>
                     </tr>
@@ -1339,13 +1339,15 @@ function GoogleAdsView({
   const priorDaily = comparison?.priorDaily ?? []
   const hasPriorDaily = priorDaily.length > 0
 
-  function buildAdsChange(current: number, prior: number | null, neutralOnly: boolean, ratio: number | null): TrendCardChange {
+  function buildAdsChange(
+    current: number, prior: number | null, neutralOnly: boolean, ratio: number | null, format = (value: number) => value.toLocaleString('en-US'),
+  ): TrendCardChange {
     if (!comparison || prior === null) return { kind: 'note', text: 'No earlier data' }
     if (prior === 0) return { kind: 'note', text: 'Was 0' }
-    const basis = `in the ${comparison.days} days before`
+    const basis = `from the ${comparison.days} days before`
     const pct = ratio !== null && Number.isFinite(ratio) ? ratio * 100 : deltaPercent(current, prior)
     if (pct === null || !Number.isFinite(pct)) return { kind: 'note', text: 'No earlier data' }
-    if (Math.abs(pct) > 999) return { kind: 'note', text: `Was ${prior.toLocaleString('en-US')} ${basis}` }
+    if (Math.abs(pct) > 999) return { kind: 'note', text: `Was ${format(prior)}` }
     if (pct === 0) return { kind: 'delta', amount: '0%', direction: 'flat', tone: 'neutral', basis }
     return {
       kind: 'delta',
@@ -1361,7 +1363,7 @@ function GoogleAdsView({
       key: 'spent',
       label: 'Spent',
       value: formatAdsMoney(totals.costMicros, currency),
-      change: buildAdsChange(totals.costMicros, comparison?.prior.totals.costMicros ?? null, true, comparison?.change.costMicros ?? null),
+      change: buildAdsChange(totals.costMicros, comparison?.prior.totals.costMicros ?? null, true, comparison?.change.costMicros ?? null, v => formatAdsMoney(v, currency)),
       series: performance.daily.map((d, index) => ({
         date: d.date,
         current: d.costMicros,

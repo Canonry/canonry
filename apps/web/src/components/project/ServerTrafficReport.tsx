@@ -755,8 +755,8 @@ export function ServerTrafficReport({
   const prevTotals = prevEventsQuery.data?.totals
   const prevAvailable = Boolean(hasRecordedEarlierWindow && prevEventsQuery.data)
   const changeBasis = effectiveWindow === '24h'
-    ? 'in the 24 hours before'
-    : `in the ${WINDOW_WORDS[effectiveWindow]} before`
+    ? 'from the 24 hours before'
+    : `from the ${WINDOW_WORDS[effectiveWindow]} before`
 
   const numberItems = useMemo(() => {
     const crawlerVal = totals?.crawlerContentHits ?? 0

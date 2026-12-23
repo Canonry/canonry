@@ -311,7 +311,7 @@ test('renders connected GBP data: 28-day scorecard, Where people saw it, Searche
   expect(screen.getByText('100')).toBeTruthy()
   expect(screen.getByText('25')).toBeTruthy()
   expect(screen.getAllByText('40').length).toBeGreaterThanOrEqual(1)
-  expect(screen.getByText('No change in the 28 days before')).toBeTruthy()
+  expect(screen.getByText('No change from the 28 days before')).toBeTruthy()
   expect(screen.getByText('4.5')).toBeTruthy()
   expect(screen.getByText('out of 5 on Google')).toBeTruthy()
 
