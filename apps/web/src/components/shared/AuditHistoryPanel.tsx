@@ -72,6 +72,9 @@ const ACTION_PLAIN_LABELS: Readonly<Record<string, string>> = {
   'sentiment.settings.updated': 'Changed sentiment settings',
   'sentiment.job-admitted': 'Rated answers for sentiment',
   'traffic.cloudflare.queue-synced': 'Server logs read',
+  'traffic.cloud-run.synced': 'Server logs read',
+  'traffic.vercel.synced': 'Server logs read',
+  'traffic.wordpress.synced': 'Server logs read',
   'traffic.source.connected': 'Connected server logs',
   'queries.added': 'Added tracked queries',
   'queries.updated': 'Updated tracked queries',
@@ -105,7 +108,6 @@ function actionLabel(action: string): string {
 }
 
 function automaticKindLabel(action: string): string {
-  if (action === 'traffic.cloudflare.queue-synced') return 'Server logs read'
   if (action.startsWith('notification.')) return 'Alerts sent'
   if (action.endsWith('.sync.requested') || action.endsWith('.sync-requested')) return 'Updates started'
   if (action === 'sentiment.job-admitted') return 'Answers rated'
@@ -114,6 +116,16 @@ function automaticKindLabel(action: string): string {
   if (action === 'gtm.workspace-followed') return 'Tag Manager container followed'
   if (action.startsWith('demo.')) return 'Sample data added'
   return actionLabel(action)
+}
+
+/** What ran in a day, most often first. Actions with the same words are one entry, such as the logs of several sources. */
+function automaticKindsText(kinds: HistoryAutomaticDay['kinds']): string {
+  const counts = new Map<string, number>()
+  for (const { action, count } of kinds) {
+    const label = automaticKindLabel(action)
+    counts.set(label, (counts.get(label) ?? 0) + count)
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]).map(([label, count]) => `${label}, ${count.toLocaleString('en-US')}`).join('. ')
 }
 
 const DIFF_FIELD_LABELS: Readonly<Record<string, string>> = {
@@ -412,9 +424,7 @@ export function AuditHistoryPanel({
                 </thead>
                 <tbody>
                   {shownAutoDays.map(dayRow => {
-                    const summary = dayRow.kinds
-                      .map(kind => `${automaticKindLabel(kind.action)}, ${kind.count.toLocaleString('en-US')}`)
-                      .join('. ')
+                    const summary = automaticKindsText(dayRow.kinds)
                     return (
                       <tr key={dayRow.day} className="min-h-15 border-b border-(--line-row)">
                         <td className="py-4 pr-4 text-copy-14 tabular-nums text-secondary">

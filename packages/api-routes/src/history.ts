@@ -825,7 +825,10 @@ function formatAuditEntry(row: {
 }
 
 const AUTOMATIC_AUDIT_ACTORS = ['scheduler', 'system', 'sample-data'] as const
-const AUTOMATIC_AUDIT_ACTIONS = ['traffic.cloudflare.queue-synced'] as const
+/** A schedule reads the logs every few minutes with an API key, and no such row says so. Only a signed-in person is known to have asked. */
+const LOG_READ_AUDIT_ACTIONS = [
+  'traffic.cloudflare.queue-synced', 'traffic.cloud-run.synced', 'traffic.vercel.synced', 'traffic.wordpress.synced',
+] as const
 
 const actorClassSchema = z.enum(['person', 'automatic', 'all'])
 type ActorClass = z.infer<typeof actorClassSchema>
@@ -848,7 +851,7 @@ type HistorySummaryQuery = z.infer<typeof historySummaryQuerySchema>
 function automaticAuditPredicate(): SQL {
   return or(
     inArray(auditLog.actor, AUTOMATIC_AUDIT_ACTORS),
-    inArray(auditLog.action, AUTOMATIC_AUDIT_ACTIONS),
+    and(inArray(auditLog.action, LOG_READ_AUDIT_ACTIONS), not(like(auditLog.actor, 'user:%'))),
     and(
       eq(auditLog.action, 'sentiment.job-admitted'),
       sql`CASE WHEN json_valid(${auditLog.diff}) AND json_extract(${auditLog.diff}, '$.origin') = 'automatic' THEN 1 ELSE 0 END = 1`,

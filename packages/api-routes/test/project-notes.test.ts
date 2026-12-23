@@ -293,6 +293,23 @@ describe('project notes routes', () => {
     expect((JSON.parse(embedSummary.body) as { error: { code: string } }).error.code).toBe('FORBIDDEN')
   })
 
+  it('counts log reads a schedule started with an API key as automatic, and the same read by a signed-in person as theirs', async () => {
+    const ctx = makeContext()
+    closers.push(() => ctx.app.close())
+    await ctx.app.ready()
+    const read = (id: string, actor: string, action = 'traffic.vercel.synced') => ({ id, projectId: ctx.projectAId, actor, action, entityType: 'traffic_source', entityId: 'source-1', createdAt: NOW })
+    ctx.db.insert(auditLog).values([
+      read('scheduled', 'api-key:key-admin'), read('hosted', 'api', 'traffic.wordpress.synced'),
+      read('by-hand', 'user:user-viewer'), read('connected', 'api-key:key-admin', 'traffic.source.connected'),
+    ]).run()
+
+    const headers = { authorization: `Bearer ${ctx.adminToken}` }
+    const summary = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/history/summary', headers })
+    expect(JSON.parse(summary.body)).toMatchObject({ total: 4, person: 2, automatic: 2, automaticDays: [{ day: '2026-10-15', total: 2 }] })
+    const byPeople = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/history?actorClass=person', headers })
+    expect((JSON.parse(byPeople.body) as Array<{ id: string }>).map(entry => entry.id).sort()).toEqual(['by-hand', 'connected'])
+  })
+
   it('counts internal and public notes for operators on history summary', async () => {
     const ctx = makeContext()
     closers.push(() => ctx.app.close())
