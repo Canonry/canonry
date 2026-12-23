@@ -62,14 +62,10 @@ async function loopbackTarget(port: number) {
 }
 
 test('deliverWebhook reports a refused connection as never sent, so a retry cannot duplicate it', async () => {
-  // Nothing listens on a port a closed site just released.
-  const closed = await startRecordingSite((_request, response) => response.writeHead(204).end())
-  const port = closed.port
-  await closed.close()
+  // Nothing listens on port 1. Another process can take a port that a closed site just released.
+  const result = await deliverWebhook(await loopbackTarget(1), { event: 'review.negative' }, null)
 
-  const result = await deliverWebhook(await loopbackTarget(port), { event: 'review.negative' }, null)
-
-  expect(result).toMatchObject({ status: 0, requestSent: false })
+  expect(result).toMatchObject({ status: 0, error: 'connect ECONNREFUSED 127.0.0.1:1', requestSent: false })
 })
 
 test('deliverWebhook reports a receiver that took the request and hung up as sent', async () => {

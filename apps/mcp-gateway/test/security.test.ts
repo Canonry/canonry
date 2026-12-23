@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { gatewayConfigSchema } from '@canonry/canonry-config'
 import { JSDOM } from 'jsdom'
 import { afterEach, describe, expect, it } from 'vitest'
+import { holdPort } from '../../../packages/canonry/test/helpers/hold-port.js'
 import { createGateway } from '../src/server.js'
 
 const redirectUri = 'http://127.0.0.1:47001/callback'
@@ -19,13 +20,10 @@ afterEach(async () => {
 async function fixture(input: { clientName?: string; workspaceName?: string; workspaceOrigin?: string; enabled?: boolean; provisioned?: boolean; redirectUri?: string; extraRedirectUris?: string[]; applicationType?: 'web' | 'native' } = {}) {
   const registeredRedirect = input.redirectUri ?? redirectUri
   const workspaceOrigin = input.workspaceOrigin ?? 'http://127.0.0.1:1'
-  const reservation = createServer()
-  await new Promise<void>(resolve => reservation.listen(0, '127.0.0.1', resolve))
-  const address = reservation.address()
-  if (!address || typeof address === 'string') throw new Error('Missing ephemeral listener')
-  const port = address.port
+  const held = await holdPort()
+  running.push({ close: async () => { held.close() } })
+  const { port } = held
   const issuer = `http://127.0.0.1:${port}`
-  await new Promise<void>((resolve, reject) => reservation.close(error => error ? reject(error) : resolve()))
   const directory = mkdtempSync(join(tmpdir(), 'canonry-gateway-browser-'))
   const config = gatewayConfigSchema.parse({
     issuer, port, development: true, databasePath: join(directory, 'gateway.sqlite'),
@@ -41,9 +39,10 @@ async function fixture(input: { clientName?: string; workspaceName?: string; wor
     }],
   })
   const gateway = createGateway(config, { vaultKey: randomBytes(32), cookieKeys: [randomBytes(32).toString('base64url')] })
+  held.server = gateway.server
   await new Promise<void>((resolve, reject) => {
     gateway.server.once('error', reject)
-    gateway.server.listen(port, '127.0.0.1', resolve)
+    gateway.server.listen(0, '127.0.0.1', resolve)
   })
   const cookies = new Map<string, string>()
   const request = async (path: string, init: RequestInit = {}) => {
