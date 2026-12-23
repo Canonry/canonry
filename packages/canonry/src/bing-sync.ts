@@ -68,7 +68,7 @@ import type { CanonryConfig } from './config.js'
 import { credentialGateKey, sharedRateGate, type SleepFn } from './inspect-rate-gate.js'
 import { createLogger } from './logger.js'
 import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
-import { bingRunFailure, runFailure, startRunOutcome, syncStopped, withOutcomeReason } from './sync-outcome.js'
+import { bingRunFailure, runFailure, startRunOutcome, syncFinalStatus, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('BingSync')
 
@@ -107,6 +107,8 @@ interface SectionResult {
   section: SectionName
   ok: boolean
   rows: number
+  /** It had nothing to ask Bing, such as keyword demand with no query due. */
+  idle?: boolean
   error?: string
   deferred?: boolean
   cause?: unknown
@@ -218,6 +220,9 @@ function mergeWeekly(rows: readonly BingQueryStats[]): Array<{ date: string; key
  * keep it asserted (see `integration-bing/AGENTS.md`). A sign-in that ended, or
  * that somebody replaced meanwhile, fails the run at once with its cause; what
  * the run already stored stays.
+ *
+ * A section with nothing to ask Bing is no success. When all the others failed,
+ * the run read nothing and is `failed`.
  */
 export async function executeBingSync(
   db: DatabaseClient,
@@ -256,11 +261,13 @@ export async function executeBingSync(
     claimSearchSite(db, 'bing', project, siteUrl)
     const gate = sharedRateGate(credentialGateKey('bing', bingAccountKey(credential)))
     let throttled = false
+    let calls = 0
 
     /** Every Bing call is paced and only runs while this run owns the work. */
     async function call<T>(read: () => Promise<T>): Promise<T> {
       requireRunningSync(db, running)
       if (throttled) throw new BingSyncThrottled(new Error('Bing throttled this account earlier in the run'))
+      calls += 1
       phase = OutcomePhases['provider-request']
       await gate.take(BING_SYNC_SPACING_MS, sleep)
       requireRunningSync(db, running)
@@ -286,11 +293,13 @@ export async function executeBingSync(
         return
       }
       let savedRows = 0
+      const callsBefore = calls
       phase = OutcomePhases.persistence
       try {
         const rows = await work((rows) => { savedRows = rows })
-        results.push({ section: name, ok: true, rows })
-        log.info('section.completed', { runId, projectId, section: name, rows })
+        const idle = calls === callsBefore
+        results.push({ section: name, ok: true, rows, idle })
+        log.info('section.completed', { runId, projectId, section: name, rows, idle })
       } catch (err) {
         if (endsRun(err)) throw err
         const error = describeError(err)
@@ -656,11 +665,8 @@ export async function executeBingSync(
 
     const failed = results.filter((r) => !r.ok)
     const lastFailure = [...failed].reverse().find((r) => !r.deferred)
-    const status = failed.length === 0
-      ? RunStatuses.completed
-      : failed.length === results.length
-        ? RunStatuses.failed
-        : RunStatuses.partial
+    const idle = results.filter((r) => r.idle).length
+    const status = syncFinalStatus(results.length - idle - failed.length, failed.length)
     const error = failed.length === 0
       ? null
       : `${throttled ? 'Bing throttled this account; stopped early. ' : ''}${failed.map((r) => `${r.section}: ${r.error}`).join('; ')}`.slice(0, 2000)
@@ -670,8 +676,9 @@ export async function executeBingSync(
 
     const rows = results.reduce((sum, r) => sum + r.rows, 0)
     const deferred = failed.filter((r) => r.deferred).length
-    const counts = { rows, items: results.length, attempts: results.length - deferred, failures: failed.length - deferred, skipped: deferred }
-    log.info('sync.completed', { runId, projectId, status, rows, attemptedSections: counts.attempts, remainingSections: failed.length, deferredSections: deferred, failedSections: failed.filter((r) => !r.deferred).map((r) => r.section) })
+    const skipped = deferred + idle
+    const counts = { rows, items: results.length, attempts: results.length - skipped, failures: failed.length - deferred, skipped }
+    log.info('sync.completed', { runId, projectId, status, rows, attemptedSections: counts.attempts, remainingSections: failed.length, deferredSections: deferred, idleSections: idle, failedSections: failed.filter((r) => !r.deferred).map((r) => r.section) })
     if (status === RunStatuses.completed) {
       reportOutcome({ status: OutcomeStatuses.succeeded, operationKind: OutcomeOperationKinds['data-refresh'], counts, diagnostics: { phase, remainingWork: 0 } })
     } else {
