@@ -8,6 +8,7 @@ import {
 } from '../src/components/project/EvidenceTable.js'
 import type { ApiRunDetail, ApiTimelineEntry } from '../src/api.js'
 import { buildEvidenceFromTimeline } from '../src/build-dashboard.js'
+import { companiesNamed } from '../src/lib/companies-named.js'
 import type { CitationInsightVm, RunHistoryPoint } from '../src/view-models.js'
 
 function point(overrides: Partial<RunHistoryPoint>): RunHistoryPoint {
@@ -44,6 +45,16 @@ function item(history: RunHistoryPoint[], overrides: Partial<CitationInsightVm> 
     ...overrides,
   } as CitationInsightVm
 }
+
+test('one company named in several ways counts once, and two companies stay two', () => {
+  expect(companiesNamed({
+    mentionedCompetitorDomains: ['www.shipwell.example', 'shipwell.example'],
+    mentionedCompetitorTerms: ['Shipwell'],
+    recommendedCompetitors: ['Shipwell Inc.', 'shipwell', 'Harbor Point', 'Harbor-Point', ' HARBOR POINT ', 'Harbor Pointe', ''],
+  })).toEqual(['shipwell.example', 'Harbor Point', 'Harbor Pointe'])
+  // Without a tracked competitor in the answer, the same words are a company of their own.
+  expect(companiesNamed({ recommendedCompetitors: ['Shipwell Inc.', 'shipwell'] })).toEqual(['Shipwell Inc.', 'shipwell'])
+})
 
 test('summarizeSignalHistory detects a new mention independently from citation state', () => {
   const history = [

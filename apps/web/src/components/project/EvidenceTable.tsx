@@ -29,6 +29,7 @@ import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAn
 import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
 import { isEmbed } from '../../api.js'
+import { companiesNamed, companyKey } from '../../lib/companies-named.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
@@ -407,17 +408,8 @@ function namedInsteadForItems(items: readonly CitationInsightVm[]): string[] {
   for (const item of items) {
     if (historicalOnly(item)) continue
     if (mentionDisplayStatus(item) !== MentionStates['not-mentioned']) continue
-    const seenInAnswer = new Set<string>()
-    const candidates = [
-      ...(item.mentionedCompetitorDomains ?? []),
-      ...(item.recommendedCompetitors ?? []),
-    ]
-    for (const raw of candidates) {
-      const label = raw.trim()
-      if (!label) continue
-      const key = label.toLowerCase()
-      if (seenInAnswer.has(key)) continue
-      seenInAnswer.add(key)
+    for (const label of companiesNamed(item)) {
+      const key = companyKey(label)
       const current = counts.get(key)
       if (current) current.count += 1
       else counts.set(key, { label, count: 1 })
@@ -637,11 +629,15 @@ export function tallyEvidenceQueries(
   }
 }
 
-function formatSeveralNames(names: readonly string[]): string {
-  if (names.length === 0) return '—'
-  if (names.length === 1) return names[0]!
-  if (names.length === 2) return `${names[0]}, ${names[1]}`
-  return `${names[0]} and ${names.length - 1} more`
+/** Names on one line. When there is no room, a name is cut, never how many more there are. */
+function SeveralNames({ names }: { names: readonly string[] }) {
+  if (names.length < 3) return <span className="truncate">{names.join(', ') || '—'}</span>
+  return (
+    <>
+      <span className="truncate">{names[0]}</span>
+      <span className="shrink-0 whitespace-pre"> and {names.length - 1} more</span>
+    </>
+  )
 }
 
 /** One engine can answer in several locations. Only measured answers enter each column. */
@@ -981,7 +977,6 @@ function AppQueriesList({
             {visibleRows.map(row => {
               const isExpanded = expandedRows.has(row.key)
               const isNewQuery = added.has(normalizeQueryText(row.phrase))
-              const namedLabel = formatSeveralNames(row.namedInstead)
               const fullNamedTitle = row.namedInstead.length > 2 ? row.namedInstead.join(', ') : undefined
               const currentItems = row.rawItems.filter(item => !historicalOnly(item))
               const fallbackItems = currentItems.length > 0 ? currentItems : row.rawItems
@@ -1061,8 +1056,8 @@ function AppQueriesList({
                     </td>
 
                     <td className="py-3.5 pr-4 align-middle text-copy-14 text-secondary max-lg:hidden">
-                      <span data-quote="" title={fullNamedTitle} className="block max-w-[200px] truncate">
-                        {namedLabel}
+                      <span data-quote="" title={fullNamedTitle} className="flex max-w-[200px]">
+                        <SeveralNames names={row.namedInstead} />
                       </span>
                     </td>
 
@@ -1089,12 +1084,12 @@ function AppQueriesList({
                             const mentionLabel = evalPair.mentionCurrent === true
                               ? 'Mentioned'
                               : evalPair.mentionCurrent === false
-                                ? 'No'
+                                ? 'Not mentioned'
                                 : 'Not checked'
                             const citedLabel = evalPair.citedCurrent === true
                               ? 'Cited'
                               : evalPair.citedCurrent === false
-                                ? 'No'
+                                ? 'Not cited'
                                 : evalPair.citationNotMeasured
                                   ? CITATION_NOT_MEASURED.label
                                   : 'Not checked'
@@ -1141,8 +1136,9 @@ function AppQueriesList({
                                     {evalPair.citedLost && <span className="text-negative text-label-13">Lost</span>}
                                   </span>
                                   {insteadList.length > 0 && (
-                                    <span data-quote="" className="min-w-0 truncate text-copy-14 text-secondary" title={insteadList.join(', ')}>
-                                      Named {formatSeveralNames(insteadList)}
+                                    <span data-quote="" className="flex min-w-0 text-copy-14 text-secondary" title={insteadList.join(', ')}>
+                                      <span className="shrink-0 whitespace-pre">Named </span>
+                                      <SeveralNames names={insteadList} />
                                     </span>
                                   )}
                                 </div>
