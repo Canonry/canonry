@@ -65,8 +65,8 @@ lemma ExactReduction(xs: seq<int>, add: (int, int) -> int)
       FoldForward(xs, 0, add) == ProjectionSum(xs)
   decreases |xs|
 {
-  // Each step keeps its facts to itself. With all of them in view the solver tried the
-  // rule on every three safe numbers, and about one run in 60 ran out of its limit.
+  // Each step keeps its facts to itself. With all of them in view the solver's work
+  // differed from run to run, and about one run in 60 reached the limit.
   if SafePrefixes(xs) && |xs| > 0 {
     var n := |xs|-1;
     var previous := xs[..n];

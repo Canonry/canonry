@@ -194,7 +194,7 @@ is also clearer production code.
 |---|---|
 | `the code breaks this contract` | Compare both with the business rule. Fix the code, or update the contract if the rule changed and say so in the PR. |
 | `the contract allows two different answers` | Add postconditions. |
-| `could not decide` | The solver gave no clear answer. The reason is in parentheses. This is not a proof, and does not show that the code is wrong. At the resource limit, simplify the claim, or raise `WORK_LIMIT` in [smt.mjs](../scripts/proofs/smt.mjs) and say so in the PR. If a lemma runs out only now and then, its search depends on chance: spell out its steps, and compare its work over many seeds with `dafny measure-complexity`. |
+| `could not decide` | The solver gave no clear answer. The reason is in parentheses. This is not a proof, and does not show that the code is wrong. At the resource limit, simplify the claim, or raise `WORK_LIMIT` in [smt.mjs](../scripts/proofs/smt.mjs) and say so in the PR. If a lemma runs out only now and then, its search depends on chance. Spell out its steps, each in its own `assert ... by`, as in `ExactReduction`. |
 | `Z3 would misread` | Z3 reads the claim's text differently from JavaScript, so a false claim could pass. Build that side as one term in printable ASCII, without an escape or a comment. |
 | `Dafny stopped at` | Its solver died, usually because memory ran out. The proofs from there on have no result. Run `pnpm prove` again. |
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
