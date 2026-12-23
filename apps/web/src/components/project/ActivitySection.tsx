@@ -247,25 +247,14 @@ export function ActivitySection({
   onSelectionChange?: (selection: ActivitySelection) => void
 }) {
   const [selection, setSelection] = useState<ActivitySelection>({})
-  const [localList, setLocalList] = useState<ActivityFullList | undefined>(() => parseActivityList(list))
-  const [localPagesBy, setLocalPagesBy] = useState<ActivityPagesSortKey | undefined>(undefined)
 
   const active = parseActivityReport(onSelectionChange ? report : selection.activityReport)
   const range = onSelectionChange ? window : selection.activityWindow
   const trafficWindow = isGaOverviewWindow(range) ? range : '30d'
-  const activeList = list !== undefined ? parseActivityList(list) : localList
-  const activePagesBy = pagesBy !== undefined ? pagesBy : localPagesBy
+  const activeList = parseActivityList(onSelectionChange ? list : selection.activityList)
+  const activePagesBy = onSelectionChange ? pagesBy : selection.activityPagesBy
 
   function change(patch: ActivitySelection) {
-    if ('activityList' in patch) {
-      setLocalList(parseActivityList(patch.activityList))
-    }
-    if ('activityReport' in patch && !('activityList' in patch)) {
-      setLocalList(undefined)
-    }
-    if ('activityPagesBy' in patch) {
-      setLocalPagesBy(patch.activityPagesBy)
-    }
     if (onSelectionChange) onSelectionChange(patch)
     else setSelection(current => ({ ...current, ...patch }))
   }

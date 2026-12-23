@@ -1109,6 +1109,17 @@ test('the traffic range picker survives a disconnected GA4', async () => {
   expect(screen.getByRole('button', { name: 'Last 30 days' })).toBeTruthy()
 })
 
+test('Back closes a full list that the address had opened', async () => {
+  onTestFinished(mockConnectedGa({}))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const section = (list?: string) => <QueryClientProvider client={client}><ActivitySection projectName="test-project" list={list} onSelectionChange={() => {}} /></QueryClientProvider>
+  const { rerender } = render(section('pages'))
+  expect(await screen.findByRole('button', { name: 'Back to Activity' })).toBeTruthy()
+  rerender(section())
+  expect(await screen.findByRole('tablist', { name: 'Site traffic figures' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Back to Activity' })).toBeNull()
+})
+
 /**
  * Regression: this panel took the whole Activity page down in production with
  * "Cannot read properties of undefined (reading 'toLocaleString')".
