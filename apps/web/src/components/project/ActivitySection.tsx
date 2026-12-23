@@ -565,7 +565,7 @@ export function ClickThroughActivity({
 
   const activeReport = reportProp ?? (legacySocialProp ? 'social' : localReport)
   const activeWindow: GaOverviewWindow = isGaOverviewWindow(windowProp) ? windowProp : localWindow
-  const activeList = activeListProp !== undefined ? activeListProp : localList
+  const activeList = onListChange ? activeListProp : localList
 
   const ga = useGaActivity(projectName, activeWindow)
   const canManage = useAccount().canWrite && !isPublicDemo() && !isEmbed()

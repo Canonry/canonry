@@ -1109,11 +1109,20 @@ test('the traffic range picker survives a disconnected GA4', async () => {
   expect(screen.getByRole('button', { name: 'Last 30 days' })).toBeTruthy()
 })
 
-test('Back closes a full list that the address had opened', async () => {
-  onTestFinished(mockConnectedGa({}))
+test('Back closes a full list that a click had opened', async () => {
+  onTestFinished(mockConnectedGa({
+    '/ga/traffic': () => jsonResponse(gaTrafficResponse({
+      ...AI_TRAFFIC,
+      aiReferralLandingPages: Array.from({ length: 6 }, (_, index) => ({ ...AI_TRAFFIC.aiReferralLandingPages[0]!, landingPage: `/page-${index}` })),
+    })),
+  }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  const section = (list?: string) => <QueryClientProvider client={client}><ActivitySection projectName="test-project" list={list} onSelectionChange={() => {}} /></QueryClientProvider>
-  const { rerender } = render(section('pages'))
+  const saved = vi.fn<(selection: { activityList?: string }) => void>()
+  const section = (list?: string) => <QueryClientProvider client={client}><ActivitySection projectName="test-project" list={list} onSelectionChange={saved} /></QueryClientProvider>
+  const { rerender } = render(section())
+  fireEvent.click(await screen.findByRole('button', { name: 'All 6 pages' }))
+  expect(saved.mock.lastCall).toEqual([{ activityList: 'pages' }])
+  rerender(section('pages'))
   expect(await screen.findByRole('button', { name: 'Back to Activity' })).toBeTruthy()
   rerender(section())
   expect(await screen.findByRole('tablist', { name: 'Site traffic figures' })).toBeTruthy()
