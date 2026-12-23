@@ -159,7 +159,8 @@ describe('executeGscSync — days since the last sync', () => {
     db = createTestDatabase()
     seedProject(db)
     db.insert(gscDataWatermarks).values({
-      projectId: 'proj_gsc', dataThroughDate: dayBefore(days), syncedThroughDate: asked === undefined ? null : dayBefore(asked), updatedAt: '2026-01-01T00:00:00Z',
+      projectId: 'proj_gsc', dataThroughDate: dayBefore(days), syncedThroughDate: asked === undefined ? null : dayBefore(asked),
+      updatedAt: new Date(Date.now() - (asked ?? days) * 86_400_000).toISOString(),
     }).run()
   }
 
@@ -276,6 +277,26 @@ describe('executeGscSync — days since the last sync', () => {
     const every = calendarDateRange(start, '2026-11-30')
     expect(storedDays()).toEqual(tables.map(() => every))
     expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: '2026-11-30', syncedThroughDate: '2026-11-30' })
+  })
+
+  test('starts a quiet site no earlier after a sync that stopped halfway', async () => {
+    // No rows for two weeks, and asked about through nine days ago. The first of two reports is answered.
+    away(14, 9)
+    const firstReportEnds = dayBefore(11)
+    const starts = []
+    for (const [id, answeredThrough] of [['run_stopped', firstReportEnds], ['run_next', today]] as const) {
+      const asked: string[] = []
+      fetchSearchAnalyticsMock.mockReset().mockImplementation(async (_token: string, _property: string, report: { startDate: string; endDate: string }) => {
+        asked.push(report.startDate)
+        if (report.endDate > answeredThrough) throw new Error('Search Console refused the report')
+        return []
+      })
+      await sync(id, 7).catch(() => undefined)
+      starts.push(asked.sort()[0])
+      // The doctor check takes the days up to this one for proven quiet, so it is never later than this sync asked.
+      expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: dayBefore(14), syncedThroughDate: answeredThrough })
+    }
+    expect(starts).toEqual([dayBefore(16), dayBefore(15)])
   })
 })
 
