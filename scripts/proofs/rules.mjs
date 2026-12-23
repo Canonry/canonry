@@ -118,6 +118,11 @@ export const rules = [
     '(outcome === "lost") === (before === true && now === false)',
     '(outcome === null) === (before === null || now === null || before === now)',
   ], { output: 'string | null' }),
+  rule(routes + 'status.ts', 'receivedTrafficState(newestAgeDays)', [
+    '(outcome === "never-synced") === (newestAgeDays === null)',
+    '(outcome === "stale") === (newestAgeDays !== null && newestAgeDays >= 7)',
+    '(outcome === "ok") === (newestAgeDays !== null && newestAgeDays < 7)',
+  ]),
   rule(routes + 'results-export.ts', 'recordMentionState(answerMentioned)', [
     '(outcome === null) === (answerMentioned === null)',
     '(outcome === "mentioned") === (answerMentioned === true)',

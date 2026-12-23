@@ -1,4 +1,4 @@
-import { HostedMcpStatuses, HostedMcpUnavailableReasons, type InstanceStatusDto, type LatestProjectRunDto, type McpHealth, type ProjectDto, type RunDto } from '@canonry/canonry-contracts'
+import { HostedMcpStatuses, HostedMcpUnavailableReasons, type InstanceStatusDto, type IntegrationStatusRow, type LatestProjectRunDto, type McpHealth, type ProjectDto, type RunDto } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isEndpointMissing, isMachineFormat, usageError } from '../cli-error.js'
 import { emitJsonl, printJson } from '../cli-output.js'
@@ -28,6 +28,14 @@ function printHostedMcpStatus(mcp: McpHealth | undefined): void {
   console.log(`Hosted MCP: unavailable\n  ${reasons[hosted.reason]}\n`)
 }
 
+/** Traffic sent to Canonry has no sync runs, so its newest request is all there is to say. */
+function describeIntegration(row: IntegrationStatusRow): string {
+  const data = `data through: ${row.dataThrough ?? 'unknown'}; data age: ${row.dataAgeDays === null ? 'unknown' : `${row.dataAgeDays} days`}`
+  return row.latestStatus === null && row.dataThrough !== null
+    ? data
+    : `last success: ${row.lastSuccessAt ?? 'never'}; streak: ${row.consecutiveFailures}; ${data}; latest error: ${row.latestError ?? 'none'}`
+}
+
 export async function showStatus(project: string | undefined, format?: string, options: { all?: boolean; problems?: boolean } = {}): Promise<void> {
   const client = getClient()
   if (options.all) {
@@ -48,7 +56,7 @@ export async function showStatus(project: string | undefined, format?: string, o
       console.log(`  State: ${item.state}`)
       if (item.health) console.log(`  Health: ${item.health.status} ${item.health.summary}`)
       for (const row of item.integrations) {
-        console.log(`  ${row.label}: ${row.state} (last success: ${row.lastSuccessAt ?? 'never'}; streak: ${row.consecutiveFailures}; data through: ${row.dataThrough ?? 'unknown'}; data age: ${row.dataAgeDays === null ? 'unknown' : `${row.dataAgeDays} days`}; latest error: ${row.latestError ?? 'none'})`)
+        console.log(`  ${row.label}: ${row.state} (${describeIntegration(row)})`)
       }
       console.log('')
     }

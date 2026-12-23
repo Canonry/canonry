@@ -11,7 +11,7 @@ import { and, desc, eq, gt, gte, inArray, lt, lte, sql, type SQL } from 'drizzle
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify'
 import { cloudflareWorkerVersionFor } from './cloudflare-worker-version.js'
-import { trafficRecordedThrough } from './traffic-recording.js'
+import { isCloudflareDirectPush, trafficRecordedThrough } from './traffic-recording.js'
 import {
   CLOUDFLARE_QUEUE_BATCH_SIZE,
   DEFAULT_CLOUDFLARE_QUEUE_EMPTY_PULL_BACKOFF_MS,
@@ -5366,6 +5366,13 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         )
       }
       validateTrafficSourceCredential(sourceRow, project.name)
+      // Nothing pulls a Worker that pushes: its time is its newest request, not a cursor.
+      if (isCloudflareDirectPush(sourceRow)) {
+        throw validationError(
+          `Traffic source "${sourceRow.id}" gets its requests from a Cloudflare Worker that pushes them, so there is nothing to reset.`,
+          { reason: 'traffic-source-pushed', sourceType: sourceRow.sourceType },
+        )
+      }
       tx.update(trafficSources)
         .set({
           lastSyncedAt: now,
