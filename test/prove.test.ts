@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, expect, it, onTestFinished, vi } from 'vitest'
-import { binary, exact } from '../scripts/proofs/auto-alias.mjs'
+import { autoAliasClaims, binary } from '../scripts/proofs/auto-alias.mjs'
 import { cacheFolders, dafny, provide } from '../scripts/proofs/dafny.mjs'
 import { proveEquivalences } from '../scripts/proofs/smt.mjs'
 import { parseSignature, translate } from '../scripts/proofs/translate.mjs'
@@ -135,8 +135,13 @@ it('converts a whole number only beside a fraction, and refuses a number that Ja
   // A text is no number, even when a condition beside it has a fraction.
   const status = `(ite ${below} "lowercase" "")`
   expect(binary('=', '"apply"', status)).toBe(`(= "apply" ${status})`)
-  expect([exact(0.25), exact(3)]).toEqual(['0.25', '3'])
-  expect(() => exact(0.07)).toThrow('0.07 is not a whole number of quarters')
+  const code = readFileSync(join(import.meta.dirname, '../packages/contracts/src/competitor-auto-aliases.ts'), 'utf8')
+  const claims = (value: string) => {
+    writeFileSync(join(dir, 'aliases.ts'), code.replace('< AUTO_ALIAS_MIN_NAME_CASED_SHARE *', `< ${value} *`))
+    return autoAliasClaims(join(dir, 'aliases.ts')).map(({ actual }) => actual).join()
+  }
+  expect(claims('0.5')).toContain('(* 0.5 (to_real namingAnswers))')
+  expect(() => claims('0.07')).toThrow('0.07 is not a whole number of quarters')
 })
 
 it('takes a claim for proved only when Z3 reads the same text and finds no counterexample', async () => {

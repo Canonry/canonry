@@ -36,8 +36,8 @@ function local(parent, id) {
   return declaration(variable.parent.parent)[1]
 }
 
-/** JavaScript rounds 0.07, and Z3 does not. Both read a whole number of quarters the same way. */
-export function exact(value) {
+// JavaScript rounds 0.07, and Z3 does not. Both read a whole number of quarters the same way.
+function exact(value) {
   assert.ok(Number.isSafeInteger(value * 4), value + ' is not a whole number of quarters')
   return String(value)
 }
@@ -304,9 +304,10 @@ function compile(tree) {
   return { claims, sites }
 }
 
-function extract() {
-  for (const { tree } of proofSources([{ file }])) return compile(tree)
+function extract(path = file) {
+  for (const { tree } of proofSources([{ file: path }])) return compile(tree)
 }
 
-export function autoAliasClaims() { return extract().claims }
+/** @param {string} [path] a changed copy of the production file, for a test */
+export function autoAliasClaims(path) { return extract(path).claims }
 export function autoAliasSites() { return extract().sites }
