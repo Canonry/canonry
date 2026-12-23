@@ -300,12 +300,13 @@ describe('project notes routes', () => {
     const read = (id: string, actor: string, action = 'traffic.vercel.synced') => ({ id, projectId: ctx.projectAId, actor, action, entityType: 'traffic_source', entityId: 'source-1', createdAt: NOW })
     ctx.db.insert(auditLog).values([
       read('scheduled', 'api-key:key-admin'), read('hosted', 'api', 'traffic.wordpress.synced'),
+      read('queue', 'api', 'traffic.cloudflare.queue-synced'), read('cloud-run', 'api', 'traffic.cloud-run.synced'),
       read('by-hand', 'user:user-viewer'), read('connected', 'api-key:key-admin', 'traffic.source.connected'),
     ]).run()
 
     const headers = { authorization: `Bearer ${ctx.adminToken}` }
     const summary = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/history/summary', headers })
-    expect(JSON.parse(summary.body)).toMatchObject({ total: 4, person: 2, automatic: 2, automaticDays: [{ day: '2026-10-15', total: 2 }] })
+    expect(JSON.parse(summary.body)).toMatchObject({ total: 6, person: 2, automatic: 4, automaticDays: [{ day: '2026-10-15', total: 4 }] })
     const byPeople = await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/alpha/history?actorClass=person', headers })
     expect((JSON.parse(byPeople.body) as Array<{ id: string }>).map(entry => entry.id).sort()).toEqual(['by-hand', 'connected'])
   })

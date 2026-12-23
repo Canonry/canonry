@@ -52,6 +52,8 @@ test('one company named in several ways counts once, and two companies stay two'
     mentionedCompetitorTerms: ['Shipwell'],
     recommendedCompetitors: ['Shipwell Inc.', 'shipwell', 'Harbor Point', 'Harbor-Point', ' HARBOR POINT ', 'Harbor Pointe', ''],
   })).toEqual(['shipwell.example', 'Harbor Point', 'Harbor Pointe'])
+  // An older answer kept no matched name, so the site's own label counts.
+  expect(companiesNamed({ mentionedCompetitorDomains: ['shipwell.example'], recommendedCompetitors: ['Shipwell'] })).toEqual(['shipwell.example'])
   // Without a tracked competitor in the answer, the same words are a company of their own.
   expect(companiesNamed({ recommendedCompetitors: ['Shipwell Inc.', 'shipwell'] })).toEqual(['Shipwell Inc.', 'shipwell'])
 })

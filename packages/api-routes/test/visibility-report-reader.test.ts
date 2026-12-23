@@ -239,6 +239,24 @@ describe('mention coverage over attributable answers', () => {
   })
 })
 
+it('gives a Simple change on the same answers alone: same place, whole checks, and sources both times', () => {
+  type Run = VisibilityReportReaderInput['runs'][number]
+  const change = (previous: Run, current: Run, extra: Run[] = []) => buildVisibilityReport(input({
+    mode: 'simple', activeDefinition: current.definition, runs: [previous, ...extra, current], previousDay: { run: previous },
+    selection: { queryClass: 'non-brand', scope: 'project', location: { kind: 'all' }, limit: 50 },
+  })).populations[0]!.matchedChange
+  const first = citationRun(['cited', 'cited', 'no-sources'], 'run-1', '2026-09-01T12:00:00.000Z')
+  const latest = citationRun(['cited', 'not-cited', 'no-sources'])
+  // The local model gives no sources, so it is no lost citation and not in the total.
+  expect(change(first, latest)).toMatchObject({ state: 'available', citationCoverage: { previous: 2, current: 1, total: 2 } })
+
+  const spot = { ...citationRun(['not-cited', 'not-cited'], 'run-spot', '2026-09-03T12:00:00.000Z'), scoped: true }
+  expect(change(first, latest, [spot])).toMatchObject({ previousRun: { id: 'run-1' }, citationCoverage: { previous: 2, current: 1 } })
+
+  const elsewhere = { ...first, definition: { ...first.definition, slots: first.definition.slots.map(slot => ({ ...slot, location: 'Beta' })) } }
+  expect(change(elsewhere, latest)).toMatchObject({ state: 'unavailable', reason: 'no-shared-answers' })
+})
+
 type CitationAnswer = 'cited' | 'not-cited' | 'unchecked' | 'unchecked-cited' | 'missing' | 'no-sources'
 
 /**
