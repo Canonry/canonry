@@ -31,9 +31,9 @@ export function assumption(text) {
   return ASSUMPTION.exec(text.replace(PROSE, (token, prose) => prose ? ' ' : token))?.[0]
 }
 
-// A line of the proof text that declares something, and its name. Attributes such as `{:axiom}` can come first.
+// A line of the proof text that declares something: what stands before the keyword, and the name. Attributes such as `{:axiom}` can come first.
 const KIND = '(?:datatype|function|lemma|method|predicate|type)(?: \\{:[^}]*\\})*'
-const DECLARATION = new RegExp(`^(?:(?:ghost|opaque) )*${KIND} (\\w+)`)
+const DECLARATION = new RegExp(`^((?:(?:ghost|opaque) )*)${KIND} (\\w+)`)
 
 // Dafny ends each part of a proof at DEADLINE_MINUTES and then prints a line. If its solver
 // has died, for example without memory, it can stay silent for ever.
@@ -127,7 +127,8 @@ export async function verify(rules, { program, models, alongside } = {}) {
       // The progress lines only show that Dafny is alive.
       const report = result.stdout.replace(/^Verified \d+\/\d+ [^\n]*\n/gm, '').trim()
       console.log(report)
-      return { ...result, errors: [...report.matchAll(/^(rules|models)\.dfy\((\d+),(\d+)\): Error:? ?(.*)$/gm)] }
+      // A warning, for example about a lemma without a body, fails the run too.
+      return { ...result, errors: [...report.matchAll(/^(rules|models)\.dfy\((\d+),(\d+)\): (?:Error|Warning):? ?(.*)$/gm)] }
     }
     const [runs, sideFailures = []] = await Promise.all([Promise.all(Object.keys(texts).map(prove)), alongside?.()])
 
@@ -135,11 +136,11 @@ export async function verify(rules, { program, models, alongside } = {}) {
     const failures = new Map()
     for (const [, name, line, column, error] of runs.flatMap(({ errors }) => errors)) {
       const lines = texts[name].split('\n')
-      // When a declaration misses a brace, Dafny finds the mistake before the name of the next one.
-      const [start = '', next = ''] = DECLARATION.exec(lines[line - 1]) ?? []
-      const above = /^(?:\S+ expected|invalid \w+)$/.test(error) && Number(column) < start.length - next.length
+      // When a declaration misses a brace, Dafny finds the mistake at or before the keyword of the next one.
+      const [, modifiers = ''] = DECLARATION.exec(lines[line - 1]) ?? []
+      const above = /^(?:\S+ expected|invalid \w+)$/.test(error) && Number(column) <= modifiers.length
       const owner = lines.slice(0, above ? line - 1 : Number(line)).findLast(text => DECLARATION.test(text)) ?? ''
-      const [, declared] = DECLARATION.exec(owner) ?? []
+      const [, , declared] = DECLARATION.exec(owner) ?? []
       const [, id, kind = 'function'] = /^(\w+?)(?:_(ensures|one_answer))?$/.exec(declared ?? '') ?? []
       const rule = byId.get(id) ?? byId.get(declared)
       const found = rule && byId.get(id) === rule ? kind : 'function'
@@ -157,7 +158,8 @@ export async function verify(rules, { program, models, alongside } = {}) {
     // A body that cannot be modelled makes every later message about it noise.
     const messages = [...failures.values()].flatMap(entry => entry.function ?? Object.values(entry))
     for (const { status, stdout, stderr, errors } of runs) {
-      const [, proof] = /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
+      // In a run that did not finish, the last line names the proof that Dafny was at.
+      const [, proof] = stdout.includes(' finished with ') ? [] : /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
       if (status === 'silent') {
         messages.push(`Dafny stopped at ${proof ?? 'the first proof'}: no output for ${SILENCE_MINUTES} minutes. Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run it again.`)
       } else if (status !== 0 && (status !== 4 || !errors.length)) {

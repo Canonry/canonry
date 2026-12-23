@@ -90,18 +90,25 @@ method Generated(n: int) returns (m: nat) { m := n; }
     'the proof model HealthRow in scripts/proofs/health.dfy does not verify',
     'the proof model Generated in scripts/proofs/ does not verify',
   ])
-  // `Open` misses a brace, and Dafny stops at the next line. `Guilty` is wrong itself, before its name.
-  // A model that Dafny cannot read hides no mistake in a rule, and neither run repeats the other.
-  const [open, guilty] = await Promise.all([
+  // `Open` misses a brace, and Dafny stops at the next line. `Guilty` and `Listed` are wrong themselves, before
+  // their name. `Bare` has no body, which is only a warning. A model that Dafny cannot read hides no mistake in a
+  // rule, and neither run repeats the other.
+  const [open, guilty, listed, bare] = await Promise.all([
     verify([entry('mixed(s)', ['outcome === (s === "a")'])], {
       models: async () => 'lemma Open(n: int)\n{\n  if n > 0 {\n}\nghost predicate Measured(n: int) { n > 1 }\n',
     }),
     verify([entry('reached(n)', ['outcome === (n >= 30)'])], {
       models: async () => 'lemma Holds(n: int) ensures n < n + 1 {}\nghost lemma Guilty(n: int) ensures n < n + 1 {}\n',
     }),
+    ...[
+      'function Count(n: int): int { n }\nlemma {:fuel Count 2} Listed(n: int) ensures n < n + 1 {}\n',
+      'lemma Bare(n: int) ensures n > n + 1\nlemma Holds(n: int) ensures n < n + 1 {}\n',
+    ].map(text => verify([entry('reached(n)', ['outcome === (n >= 50)'])], { models: async () => text })),
   ])
   expect(brief(open)).toEqual(['#mixed: cannot be modelled', 'the proof model Open in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
   expect(brief(guilty)).toEqual(['#reached: the code breaks this contract.', 'the proof model Guilty in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
+  expect(brief(listed)).toEqual(['the proof model Listed in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
+  expect(brief(bare)).toEqual(['the proof model Bare in scripts/proofs/ does not verify', 'Dafny failed with exit 2'])
 }, 180_000)
 
 it('refuses a proof text that takes something for granted, and no word outside the code', async () => {
