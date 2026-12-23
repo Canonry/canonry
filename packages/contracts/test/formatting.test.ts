@@ -22,11 +22,13 @@ import {
   formatSignedPointDelta,
   isoDateDaysBeforeInTimeZone,
   isIsoInstant,
+  isValidTimezone,
   parseInclusiveEndMs,
   relativeChangeRatio,
   shiftIsoCalendarDate,
   startOfDayHourInTimeZone,
   startOfNextDayHourInTimeZone,
+  timeZoneOrUtc,
 } from '../src/formatting.js'
 
 test('percent and point labels retain units, sign and endpoint precision after rounding', () => {
@@ -134,6 +136,16 @@ test('an eastern zone rolls forward while UTC and an unknown zone keep the UTC d
   expect(formatIsoDateInTimeZone(instant, 'Asia/Tokyo')).toBe('2026-01-04')
   expect(formatIsoDateInTimeZone(instant, 'UTC')).toBe('2026-01-03')
   expect(formatIsoDateInTimeZone(instant, 'Not/AZone')).toBe('2026-01-03')
+})
+
+test('a schedule takes a zone the calendar knows, and counts in UTC where the computer names none', () => {
+  for (const zone of ['UTC', 'America/New_York', 'Europe/London']) {
+    expect([isValidTimezone(zone), timeZoneOrUtc(zone)], zone).toEqual([true, zone])
+  }
+  for (const zone of ['Etc/Unknown', 'not/a-zone', 'GMT+25', '']) {
+    expect([isValidTimezone(zone), timeZoneOrUtc(zone)], zone).toEqual([false, 'UTC'])
+  }
+  expect(timeZoneOrUtc(undefined)).toBe('UTC')
 })
 
 test('date formatters distinguish absent dates from unparseable input', () => {

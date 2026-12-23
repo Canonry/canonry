@@ -6,6 +6,7 @@ import {
   TrafficSourceTypes,
   hasOwnCause,
   isScheduleEnabled,
+  isValidTimezone,
   refreshKinds,
   shellQuote,
   type CheckScheduleOff,
@@ -14,7 +15,7 @@ import {
   type SchedulableRunKind,
 } from '@canonry/canonry-contracts'
 import { allSchedules, auditLog, parseJsonColumn } from '@canonry/canonry-db'
-import { TRAFFIC_SYNC_CRON, calendarRecurrence, isValidTimezone, schedulerRefusal, validateCron } from '../../schedule-utils.js'
+import { TRAFFIC_SYNC_CRON, calendarRecurrence, schedulerRefusal, validateCron } from '../../schedule-utils.js'
 import { isCloudflareDirectPush } from '../../traffic-recording.js'
 import type { CheckOutput, DoctorContext, ProjectInfo } from '../types.js'
 

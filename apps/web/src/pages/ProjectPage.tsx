@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
 import { Check, ChevronDown, RefreshCw, Trash2 } from 'lucide-react'
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { useNavigate, useParams, useRouter, useSearch } from '@tanstack/react-router'
 import { Link } from '@tanstack/react-router'
 
 import { carryVisibilitySearch, measurementViewSearch, parseMeasurementViewSearch, parseVisibilitySelection, patchVisibilitySelection, shouldResetMeasurementView } from '../lib/measurement-view-url.js'
@@ -951,7 +951,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
         <Link
           key={item.key}
           to={item.href}
-          search={previous => ({ ...previous, onboarding: undefined })}
+          search={previous => ({ ...previous, onboarding: undefined, scheduleKind: undefined })}
           // AI Visibility is the project root, the parent of every other
           // section. The router's default prefix match would mark it current
           // on every section too, so only an exact match counts; `activeTab`
@@ -968,7 +968,7 @@ export function ProjectSubnav({ items, overflowItems, settingsItem, activeTab }:
         {settingsItem && !settingsInMore && (
           <Link
             to={settingsItem.href}
-            search={previous => ({ ...previous, onboarding: undefined })}
+            search={previous => ({ ...previous, onboarding: undefined, scheduleKind: undefined })}
             className={`project-subnav-link ${activeTab === 'settings' ? 'project-subnav-link-active' : ''}`}
             aria-current={activeTab === 'settings' ? 'page' : undefined}
           >
@@ -1085,7 +1085,7 @@ function ProjectSubnavMore({ items, activeTab }: { items: ProjectTabItem[]; acti
               {item.key === 'settings' && index > 0 && <hr className="my-1 border-default" />}
               <Link
                 to={item.href}
-                search={previous => ({ ...previous, onboarding: undefined })}
+                search={previous => ({ ...previous, onboarding: undefined, scheduleKind: undefined })}
                 activeOptions={{ exact: true }}
                 aria-current={item === currentItem ? 'page' : undefined}
                 role="menuitem"
@@ -1172,6 +1172,8 @@ function ProjectPageContent({
   onRequestOverview: () => void
 }) {
   const navigate = useNavigate()
+  const router = useRouter()
+  const { projectName: routeIdentifier } = useParams({ from: '/projects/$projectName' })
   const queryClient = useQueryClient()
   const { account, canWrite, isAdmin } = useAccount()
   const [sweepConfirmationProject, setSweepConfirmationProject] = useState<string | null>(null)
@@ -1184,6 +1186,7 @@ function ProjectPageContent({
     manageQueries?: boolean
     runId?: string
     siteHealthRunId?: string
+    scheduleKind?: 'answer-visibility' | 'site-audit'
     scope?: string
     class?: string
   }
@@ -1265,7 +1268,12 @@ function ProjectPageContent({
   // Google Business Profile is connected, so the tab is the entry point to
   // connecting one rather than being hidden until after connection.
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const [deleting, setDeleting] = useState(false)
+  const [deletingProject, setDeletingProject] = useState<string | null>(null)
+  const deleting = deletingProject === projectName
+  // Settings can change project in place; an open confirmation would then offer to delete the next one.
+  useEffect(() => {
+    setShowDeleteConfirm(false)
+  }, [projectName])
   const appendQueries = useAppendQueries()
   const updateVisibilitySearch = useCallback((patch: Record<string, unknown>, options?: { replace?: boolean }) => {
     void navigate({ to: '.', search: previous => patchVisibilitySelection(previous, patch), replace: options?.replace === true })
@@ -1897,7 +1905,7 @@ function ProjectPageContent({
   }
 
   async function handleDeleteProject() {
-    setDeleting(true)
+    setDeletingProject(projectName)
     try {
       await apiDeleteProject(projectName)
       addToast({
@@ -1907,11 +1915,13 @@ function ProjectPageContent({
         dedupeKey: `project:delete:${projectName}`,
         dedupeMode: 'drop',
       })
-      await navigate({ to: '/' })
+      // The reader may have opened another page while this project was being deleted.
+      const stillHere = router.matchRoute({ to: '/projects/$projectName', params: { projectName: routeIdentifier } }, { fuzzy: true, includeSearch: false })
+      if (stillHere) await navigate({ to: '/' })
     } catch (err) {
       console.error('Failed to delete project:', err)
     } finally {
-      setDeleting(false)
+      setDeletingProject(current => current === projectName ? null : current)
     }
   }
 
@@ -2677,10 +2687,12 @@ function ProjectPageContent({
           </Button>
         </Card>
       ) : (
-        <>
-          <ProjectSettingsSection key={model.project.id} project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
+        // One key for the whole page: each section holds its project's drafts, and a key repeated on
+        // sibling sections leaves the previous project's section, with working buttons, on this page.
+        <Fragment key={model.project.id}>
+          <ProjectSettingsSection project={{ ...model.project, displayName: model.project.displayName ?? model.project.name, defaultLocation: model.project.defaultLocation ?? null }} onUpdateProject={async (name, updates) => { await handleUpdateProject(name, updates) }} />
           <ProjectEngineSettingsSection project={model.project} onSave={async next => { await handleUpdateProject(model.project.name, next) }} />
-          <SiteHealthScanSettingsSection key={model.project.id} project={model.project} onSave={async settings => { await handleUpdateProject(model.project.name, settings) }} />
+          <SiteHealthScanSettingsSection project={model.project} onSave={async settings => { await handleUpdateProject(model.project.name, settings) }} />
           {canWrite && !isEmbed() ? (
             <section className="page-section-divider">
               <h2 className="text-heading-20 text-heading">Advanced measurement</h2>
@@ -2707,7 +2719,7 @@ function ProjectPageContent({
               )}
             </section>
           ) : null}
-          <ScheduleSection projectName={model.project.name} />
+          <ScheduleSection projectName={model.project.name} initialKind={projectSearchParams.scheduleKind} />
           <NotificationsSection projectName={model.project.name} />
           {/* Deleting the project lives here, at the far end of Settings, rather
               than as an icon in the page header where it sat one misclick from
@@ -2748,7 +2760,7 @@ function ProjectPageContent({
               )}
             </section>
           ) : null}
-        </>
+        </Fragment>
       ) : tab === 'client-queries' && queryLimit !== undefined ? (
         <EmbedQueriesSection projectName={projectName} limit={queryLimit} />
       ) : tab === 'queries' || tab === 'discovery' ? (

@@ -4,6 +4,7 @@ import { competitors, projects, researchRunQueries, researchRuns, type DatabaseC
 import {
   classifyProviderOutcomeError,
   competitorIdentityAliases,
+  dailyLimitMessage,
   determineAnswerMentioned,
   effectiveBrandNames,
   effectiveDomains,
@@ -99,7 +100,9 @@ export async function executeResearchRun(
     })
     if (!quota.reserved) {
       fatalReason = { reasonCode: OutcomeReasonCodes.QUOTA_EXCEEDED }
-      throw new Error(`Daily quota exceeded for ${run.provider}: ${quota.used} queries used today, limit is ${provider.config.quotaPolicy.maxRequestsPerDay}. This batch needs ${run.totalQueries} more.`)
+      throw new Error(dailyLimitMessage({
+        engine: run.provider, used: quota.used, limit: provider.config.quotaPolicy.maxRequestsPerDay, needed: run.totalQueries, work: 'batch',
+      }))
     }
     reserved = run.totalQueries
     reservation = { scope, period }

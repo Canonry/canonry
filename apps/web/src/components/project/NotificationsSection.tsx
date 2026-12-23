@@ -4,6 +4,7 @@ import { NOTIFICATION_EVENT_DESCRIPTIONS, notificationEventSchema, type Notifica
 import { Button } from '../ui/button.js'
 import { Card } from '../ui/card.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
+import { useHashAnchorScroll } from '../../hooks/use-hash-anchor-scroll.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { listNotifications, addNotification, removeNotification, sendTestNotification, isEmbed, isPublicDemo, type ApiNotification } from '../../api.js'
@@ -136,8 +137,10 @@ export function NotificationsSection({ projectName }: { projectName: string }) {
     }
   }
 
+  useHashAnchorScroll('notifications')
+
   return (
-    <section className="page-section-divider">
+    <section id="notifications" className="page-section-divider scroll-mt-24">
       <div className="section-head section-head-inline">
         <div>
           <h2>Notifications</h2>

@@ -1,6 +1,8 @@
 # Google Search Console Setup
 
-Canonry integrates with Google Search Console (GSC) via **OAuth 2.0** to pull search performance data, inspect URL indexing status, and submit pages for indexing. This is separate from the GA4 integration (which uses a service account).
+Canonry integrates with Google Search Console (GSC) via **OAuth 2.0** to pull search performance data, inspect URL indexing status, and submit pages for indexing.
+
+[Connect Search Console, Analytics and SEO rankings](guides/connect-search-data.md) is the shortest way to connect both Google sources. This page has the full reference for Search Console.
 
 You can complete the entire setup via the **web dashboard** or the **CLI** — both are documented below.
 
@@ -16,12 +18,16 @@ You can complete the entire setup via the **web dashboard** or the **CLI** — b
 
 ## Step 1 — Enable the Required APIs
 
+If you want a personal app, do [Step 2](#step-2--create-oauth-client-credentials) first. Google makes a separate project for it, named `personal-mode-app` by default. Then enable the APIs in that project.
+
 Two APIs are needed:
 
 1. **Search Console API** — for search analytics, URL inspection, and coverage data
 2. **Web Search Indexing API** — for submitting URLs for indexing
 
-In Google Cloud Console:
+Open [this page](https://console.cloud.google.com/flows/enableapi?apiid=searchconsole.googleapis.com,indexing.googleapis.com) to enable both APIs at the same time. Select the project that owns your OAuth client.
+
+Or enable them one by one in Google Cloud Console:
 
 1. Navigate to **APIs & Services → Library**
 2. Search for **Google Search Console API** → click **Enable**
@@ -39,14 +45,41 @@ https://console.developers.google.com/apis/api/indexing.googleapis.com/overview?
 
 ## Step 2 — Create OAuth Client Credentials
 
-1. In Google Cloud Console: **APIs & Services → Credentials → Create Credentials → OAuth client ID**
-2. Application type: **Web application**
-3. Name: anything (e.g. `canonry`)
-4. Under **Authorized redirect URIs**, add the callback URL(s) — see below
-5. Click **Create**
-6. Copy the **Client ID** and **Client Secret**
+Choose the type of app first. A personal app cannot become an External or Internal app later, or the reverse.
 
-> If you haven't configured the OAuth consent screen yet, Google will prompt you. For personal use, set it to **External** with **Testing** status and add your Google account as a test user.
+| Type | Who can connect | Choose it when |
+|---|---|---|
+| Personal | Only the Google account that made the app | You connect your own sites |
+| Internal | Members of your Google Workspace organization | Your team shares one Canonry |
+| External, published | Any Google account | A client or a colleague with a different account signs in |
+
+### Personal app
+
+Google does not review a personal app, and shows no warning screen.
+
+1. Open [Google's personal app page](https://console.cloud.google.com/auth/overview/personal?clientType=web) with the Google account that can open your site in Search Console.
+2. Choose **Create a new project**.
+3. For the application type, choose **Web application**.
+4. Add the authorized redirect URI from the next section.
+5. Accept the terms, then choose **Continue**.
+6. Copy the **Client ID** and the **Client secret**. Google shows the full secret one time only.
+
+### External or Internal app
+
+1. Open [Branding](https://console.cloud.google.com/auth/branding) in the Google Cloud project that you want to use. Choose **Get Started**.
+2. Enter an app name and choose a support email. Choose **Next**.
+3. Under **Audience**, choose **Internal** or **External**. **Internal** is available only if the project belongs to your Google Workspace organization. Choose **Next**.
+4. Enter a contact email, then choose **Next**.
+5. Accept the policy, choose **Continue**, then choose **Create**.
+6. Open [Clients](https://console.cloud.google.com/auth/clients) and choose **Create Client**.
+7. For the application type, choose **Web application**.
+8. Under **Authorized redirect URIs**, choose **Add URI**. Add the address from the next section.
+9. Choose **Create**. Then copy the **Client ID** and the **Client secret**.
+10. If the app is External, open [Audience](https://console.cloud.google.com/auth/audience) and choose **Publish app**.
+
+> CAUTION: Do not connect while an External app has the status **Testing**. Google ends each connection seven days after the person allows access.
+
+A published app can connect Search Console without a review by Google. Analytics, Google Ads and Tag Manager are different: Google shows a warning screen until it reviews your app. This is normal for an app that you made. Choose **Advanced**, then **Go to** and the name of your app. Without a review, 100 people at most can connect those three.
 
 ### Which redirect URIs to register
 
@@ -58,7 +91,7 @@ Canonry has two callback paths depending on your setup:
 http://localhost:4100/api/v1/google/callback
 ```
 
-Register this one URI and you're done. For a custom host, replace `localhost:4100` with your server address.
+Register this one URI and you're done. If your browser shows `127.0.0.1`, the URI still starts with `http://localhost`. If the port is different, change it. For a custom host, replace `localhost:4100` with your server address.
 
 **Option B — Per-project callbacks (auto-detect fallback).** If canonry cannot resolve a shared callback from `publicUrl` or a local loopback `apiUrl`, it generates a per-project redirect URI based on the request headers:
 
@@ -79,11 +112,11 @@ This is a one-time setup that tells canonry your Google OAuth app credentials. Y
 ### Web UI
 
 1. Go to **Settings** (gear icon in the sidebar)
-2. Find the **Google Search Console** card
-3. Enter your **Client ID** and **Client Secret**
-4. Click **Configure Google OAuth** (or **Update OAuth app** if already configured)
+2. Find **Google OAuth** and choose **Configure Google OAuth** (or **Update OAuth app** if already configured). On your own computer, the form also shows the exact redirect URIs
+3. Enter your **Client ID** and **Client secret**
+4. Choose **Save Google OAuth app**
 
-The card shows "Ready" when credentials are saved.
+The row shows "Configured" when the credentials are saved.
 
 ### CLI
 
@@ -94,8 +127,10 @@ canonry init --google-client-id <CLIENT_ID> --google-client-secret <CLIENT_SECRE
 
 **After initial setup:**
 ```bash
-canonry settings google --client-id <CLIENT_ID> --client-secret <CLIENT_SECRET>
+canonry settings google --client-id <CLIENT_ID> --client-secret <CLIENT_SECRET> --target server
 ```
+
+`--target server` applies the change to the running server. Without it, Canonry uses the new app after a restart.
 
 **Environment variables (CI/Docker):**
 ```bash
@@ -206,8 +241,8 @@ canonry google submit-sitemap <project> --all-files
 ```
 
 Google accepting a sitemap requests a refetch; it does not guarantee that its
-URLs will be indexed. Existing read-only OAuth connections must disconnect and
-reconnect to grant the full `webmasters` scope required for sitemap submission.
+URLs will be indexed. Existing read-only OAuth connections must connect again
+to grant the full `webmasters` scope required for sitemap submission.
 Use `--all` for the normal large-property case; `--all-files` can submit many
 more files and Canonry batches them in groups of 50.
 
@@ -277,7 +312,8 @@ For a separate Search Console cadence, use `canonry schedule set <project> --kin
 ```bash
 # Sync search analytics data (default: last 30 days)
 canonry google sync <project>
-canonry google sync <project> --days 90 --full --wait
+canonry google sync <project> --days 90 --wait
+canonry google sync <project> --full --wait   # all 16 months that Search Console keeps
 
 # Search performance data (one page, ordered by clicks descending)
 canonry google performance <project>
@@ -330,15 +366,15 @@ canonry google disconnect <project>
 
 ### `Google connection is incomplete — please reconnect`
 
-The OAuth tokens are missing or expired beyond recovery.
+The OAuth tokens are missing or expired beyond recovery. Connect again:
 
-**UI:** On the Search Console tab, click **Disconnect**, then **Connect to Google Search Console** again.
-
-**CLI:**
 ```bash
-canonry google disconnect <project>
 canonry google connect <project>
 ```
+
+Canonry keeps the saved history and the property.
+
+> CAUTION: Do not disconnect first. A disconnect removes the property for every project that uses the connection, and their saved history returns only when the property is selected again.
 
 ### `The Google sign-in ended`
 
@@ -359,6 +395,14 @@ Your Google app is External and its status is **Testing**. Google ends each conn
 
 1. Open [Audience](https://console.cloud.google.com/auth/audience) and choose **Publish app**.
 2. Connect again with `canonry google connect <project>`.
+
+### `Invalid or tampered state parameter`, or `OAuth state is unknown, expired, already used`
+
+Each sign-in link works one time, for 15 minutes. A link that you started in the dashboard works only in that browser. Run `canonry google connect <project>` again and open the new link.
+
+### `client_user_mismatch` error during OAuth
+
+A personal app works only for the Google account that made it. Sign in with that account. If a different person must sign in, make an [External or Internal app](#external-or-internal-app).
 
 ### `redirect_uri_mismatch` error during OAuth
 
@@ -405,7 +449,7 @@ a canonry session error, so your dashboard session stays valid while you fix it.
 
 Either:
 - The Web Search Indexing API isn't enabled in your GCP project
-- The OAuth scopes don't include indexing — disconnect and reconnect to re-authorize
+- The OAuth scopes don't include indexing. Run `canonry google connect <project>` again to re-authorize
 
 ### `No properties found`
 
@@ -415,11 +459,11 @@ Your Google account doesn't have any verified properties in Search Console, or y
 
 Both values are required.
 
-**UI:** Go to **Settings** and check the Google Search Console card — fill in both fields.
+**UI:** In **Settings**, find **Google OAuth** and choose **Configure Google OAuth**. Fill in both fields.
 
 **CLI:**
 ```bash
-canonry settings google --client-id <ID> --client-secret <SECRET>
+canonry settings google --client-id <ID> --client-secret <SECRET> --target server
 ```
 
 ### Popup blocked during OAuth (UI)

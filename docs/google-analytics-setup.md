@@ -2,6 +2,25 @@
 
 Canonry can read a Google Analytics 4 property through Google OAuth or a service account.
 
+[Connect Search Console, Analytics and SEO rankings](guides/connect-search-data.md) is the shortest way to connect both Google sources.
+
+## Connect with the CLI and Google OAuth
+
+Google sign-in is the shortest way for a person. A server that nobody can sign in from can use a service account.
+
+1. Make the Google app and save it in Canonry. [Search Console setup](google-search-console-setup.md#step-2--create-oauth-client-credentials) has the steps. Both sources use the same app.
+2. Enable the Google Analytics Data API and the Google Analytics Admin API in the same Google Cloud project. [This page](https://console.cloud.google.com/flows/enableapi?apiid=analyticsdata.googleapis.com,analyticsadmin.googleapis.com) enables both.
+3. Run `canonry google connect <project> --type ga4`. It opens your browser. Allow access.
+4. After the page shows `Connected successfully!`, choose the property and load its data:
+
+   ```bash
+   canonry ga properties <project>
+   canonry ga connect <project> --property-id <id>
+   canonry ga sync <project> --days 90
+   ```
+
+`<id>` is the number under `PROPERTY ID` in the list, not the measurement ID that starts with `G-`.
+
 ## Connect with MCP and Google OAuth
 
 Use a write-capable MCP connection to an instance with Google OAuth configured.

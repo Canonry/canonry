@@ -86,6 +86,15 @@ describe('query generation preserves the provider failure kind', () => {
     expect(response.json().error.code).toBe('PROVIDER_ERROR')
   })
 
+  it('reports a model the provider no longer offers as its answer, not an internal error', async () => {
+    const response = await generateWith(new Error('OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.'))
+    expect(response.statusCode).toBe(502)
+    expect(response.json().error).toEqual({
+      code: 'PROVIDER_ERROR',
+      message: 'OpenRouter request failed (HTTP 404): No endpoints found for vendor/model-a.',
+    })
+  })
+
   it('still reports an unrecognized failure as ours to explain', async () => {
     const response = await generateWith(new Error('something nobody has classified'))
     expect(response.json().error.code).toBe('INTERNAL_ERROR')

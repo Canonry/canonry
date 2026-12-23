@@ -1,17 +1,18 @@
-import { useId, useState } from 'react'
-import { describeError, formatZonedTimestamp, refreshKinds, SchedulableRunKinds, type RefreshKind, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
+import { useEffect, useId, useState } from 'react'
+import { describeError, formatZonedTimestamp, refreshKinds, SchedulableRunKinds, timeZoneOrUtc, type RefreshKind, type SchedulePreviewRequest } from '@canonry/canonry-contracts'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameSchedulesOptions, getApiV1ProjectsByNameSchedulesQueryKey } from '@canonry/canonry-api-client/react-query'
 
 import { Button } from '../ui/button.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
-import { formatHour, buildPreset, parsePreset, scheduleLabel } from '../../lib/format-helpers.js'
+import { useHashAnchorScroll } from '../../hooks/use-hash-anchor-scroll.js'
+import { formatHour, buildPreset, parsePreset, scheduleTimingLabel } from '../../lib/format-helpers.js'
 import { addToast } from '../../lib/toast-store.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { ApiError, heyClient, saveSchedule, previewSchedule, removeSchedule, isEmbed, isPublicDemo, isDashboardManagedRunKind, type ApiSchedule } from '../../api.js'
 import { formatTrackedRunKind } from '../../lib/run-labels.js'
 import { useAccount } from '../../contexts/account-context.js'
-import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
+import { MANAGED_SCANS_COPY, MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 
 export const SCHEDULE_COPY = { edit: 'Edit schedule', pause: 'Pause', resume: 'Resume', save: 'Save schedule' } as const
 
@@ -47,26 +48,22 @@ const COMMON_TIMEZONES = [
   'Australia/Sydney',
 ] as const
 
-type CalendarRecurrence = NonNullable<ApiSchedule['recurrence']>
-
-function calendarRecurrenceLabel(recurrence: CalendarRecurrence, timezone: string): string {
-  const tzShort = timezone === 'UTC' ? 'UTC' : (timezone.split('/').pop()?.replace(/_/g, ' ') ?? timezone)
-  const date = new Date(`${recurrence.startDate}T00:00:00Z`)
-  const startDate = Number.isNaN(date.getTime())
-    ? recurrence.startDate
-    : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(date)
-  const [hours, minutes] = recurrence.time.split(':').map(Number)
-  const time = Number.isInteger(hours) && Number.isInteger(minutes)
-    ? new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(Date.UTC(1970, 0, 1, hours, minutes)))
-    : recurrence.time
-  return `Every ${recurrence.everyDays} days starting ${startDate} at ${time} · ${tzShort}`
-}
-
-export function ScheduleSection({ projectName }: { projectName: string }) {
-  const [kind, setKind] = useState<EditableScheduleKind>(SchedulableRunKinds['answer-visibility'])
+export function ScheduleSection({
+  projectName,
+  initialKind,
+}: {
+  projectName: string
+  /** The job a link asked for (`?scheduleKind=`); it applies again when the link changes in place. */
+  initialKind?: 'answer-visibility' | 'site-audit'
+}) {
+  const [kind, setKind] = useState<EditableScheduleKind>(initialKind ?? SchedulableRunKinds['answer-visibility'])
   const id = useId()
+  useEffect(() => {
+    if (initialKind !== undefined) setKind(initialKind)
+  }, [initialKind])
+  useHashAnchorScroll('scheduled-runs')
   return (
-    <section className="page-section-divider">
+    <section id="scheduled-runs" className="page-section-divider scroll-mt-24">
       <div className="section-head section-head-inline">
         <h2>Scheduled runs</h2>
       </div>
@@ -86,11 +83,16 @@ export function ScheduleSection({ projectName }: { projectName: string }) {
   )
 }
 
-type EditableScheduleKind = 'answer-visibility' | 'data-refresh' | RefreshKind
-const editableKinds = [SchedulableRunKinds['answer-visibility'], SchedulableRunKinds['data-refresh'], ...refreshKinds] as const
+type EditableScheduleKind = 'answer-visibility' | 'site-audit' | 'data-refresh' | RefreshKind
+const editableKinds = [SchedulableRunKinds['answer-visibility'], SchedulableRunKinds['site-audit'], SchedulableRunKinds['data-refresh'], ...refreshKinds] as const
 
 function scheduleKindLabel(kind: EditableScheduleKind): string {
   return kind === SchedulableRunKinds['data-refresh'] ? 'Combined data refresh' : formatTrackedRunKind(kind)
+}
+
+/** Managed sweeps stay read-only for everyone; managed audit scans stay editable for administrators. */
+export function isManagedScheduleReadOnly(managed: boolean, isSiteAudit: boolean, isAdmin: boolean): boolean {
+  return managed && !(isSiteAudit && isAdmin)
 }
 
 function ScheduleEditor({ projectName, kind }: {
@@ -98,11 +100,13 @@ function ScheduleEditor({ projectName, kind }: {
   kind: EditableScheduleKind
 }) {
   const id = useId()
-  const { canWrite } = useAccount()
+  const { canWrite, isAdmin } = useAccount()
   const managed = isDashboardManagedRunKind(kind)
-  const canManageSchedule = canWrite && !isEmbed() && !isPublicDemo() && !managed
-  const emptyMessage = kind !== SchedulableRunKinds['answer-visibility'] ? 'No schedule configured.'
-    : managed ? MANAGED_SWEEPS_COPY : 'No schedule configured. Set one to automatically trigger AI Visibility checks.'
+  const managedReadOnly = isManagedScheduleReadOnly(managed, kind === SchedulableRunKinds['site-audit'], isAdmin)
+  const canManageSchedule = canWrite && !isEmbed() && !isPublicDemo() && !managedReadOnly
+  const emptyMessage = kind === SchedulableRunKinds['answer-visibility']
+    ? managedReadOnly ? MANAGED_SWEEPS_COPY : 'No schedule configured. Set one to automatically trigger AI Visibility checks.'
+    : kind === SchedulableRunKinds['site-audit'] && managedReadOnly ? MANAGED_SCANS_COPY : 'No schedule configured.'
   const queryClient = useQueryClient()
   const [editing, setEditing] = useState(false)
   const [enableOnSave, setEnableOnSave] = useState(false)
@@ -194,7 +198,7 @@ function ScheduleEditor({ projectName, kind }: {
       setRecurrenceEveryDays(14)
       setRecurrenceStartDate('')
       setRecurrenceTime('00:00')
-      const localTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+      const localTimezone = timeZoneOrUtc(Intl.DateTimeFormat().resolvedOptions().timeZone)
       const isKnownTz = (COMMON_TIMEZONES as readonly string[]).includes(localTimezone)
       setTimezone(isKnownTz ? localTimezone : 'Other')
       setTzOther(!isKnownTz)
@@ -265,7 +269,7 @@ function ScheduleEditor({ projectName, kind }: {
       updateScheduleCache(result)
       addToast({
         title: 'Schedule saved',
-        detail: result.recurrence ? calendarRecurrenceLabel(result.recurrence, result.timezone) : scheduleLabel(result.preset ?? null, result.cronExpr, result.timezone),
+        detail: scheduleTimingLabel(result),
         tone: 'positive',
         dedupeKey: `schedule:${projectName}:${kind}`,
         dedupeMode: 'replace',
@@ -314,7 +318,7 @@ function ScheduleEditor({ projectName, kind }: {
       updateScheduleCache(nextSchedule)
       addToast({
         title: nextSchedule.enabled ? 'Schedule resumed' : 'Schedule paused',
-        detail: nextSchedule.recurrence ? calendarRecurrenceLabel(nextSchedule.recurrence, nextSchedule.timezone) : scheduleLabel(nextSchedule.preset ?? null, nextSchedule.cronExpr, nextSchedule.timezone),
+        detail: scheduleTimingLabel(nextSchedule),
         tone: 'positive',
         dedupeKey: `schedule:toggle:${projectName}:${kind}`,
         dedupeMode: 'replace',
@@ -352,11 +356,13 @@ function ScheduleEditor({ projectName, kind }: {
 
   const details = (
     <div className="min-w-0 basis-full">
-      {kind !== SchedulableRunKinds['answer-visibility'] && <p className="supporting-copy mb-3">{kind === SchedulableRunKinds['data-refresh']
-        ? 'Refreshes connected integrations. New individual schedules take over their jobs while active.'
-        : kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync']
-          ? 'If both schedules existed before the upgrade, both times still run. A shared time runs once.'
-          : 'An active schedule runs this job independently. Pausing or removing it lets the combined data refresh include it again.'}</p>}
+      {kind !== SchedulableRunKinds['answer-visibility'] && !(kind === SchedulableRunKinds['site-audit'] && managedReadOnly) && <p className="supporting-copy mb-3">{kind === SchedulableRunKinds['site-audit']
+        ? 'An active schedule scans the full site, or up to the page budget saved under Agent Readiness audit scans.'
+        : kind === SchedulableRunKinds['data-refresh']
+          ? 'Refreshes connected integrations. New individual schedules take over their jobs while active.'
+          : kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync']
+            ? 'If both schedules existed before the upgrade, both times still run. A shared time runs once.'
+            : 'An active schedule runs this job independently. Pausing or removing it lets the combined data refresh include it again.'}</p>}
 
       {scheduleLoading && <p className="supporting-copy">Loading…</p>}
 
@@ -387,10 +393,9 @@ function ScheduleEditor({ projectName, kind }: {
         <div>
           <div className="flex flex-col items-start justify-between gap-3 sm:flex-row">
             <div className="space-y-1">
-              {managed && kind === SchedulableRunKinds['answer-visibility'] && <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
-              <p className="text-copy-14-strong text-strong">{schedule.recurrence
-                ? calendarRecurrenceLabel(schedule.recurrence, schedule.timezone)
-                : scheduleLabel(schedule.preset ?? null, schedule.cronExpr, schedule.timezone)}</p>
+              {managedReadOnly && kind === SchedulableRunKinds['answer-visibility'] && <p className="text-copy-14 text-secondary">{MANAGED_SWEEPS_COPY}</p>}
+              {managedReadOnly && kind === SchedulableRunKinds['site-audit'] && <p className="text-copy-14 text-secondary">{MANAGED_SCANS_COPY}</p>}
+              <p className="text-copy-14-strong text-strong">{scheduleTimingLabel(schedule)}</p>
 
               {!schedule.recurrence && <details className="text-copy-13 text-muted"><summary className="cursor-pointer">Schedule details</summary><p>Cron: <span className="font-mono">{schedule.cronExpr}</span></p></details>}
               {schedule.enabled && schedule.nextRunAt && (

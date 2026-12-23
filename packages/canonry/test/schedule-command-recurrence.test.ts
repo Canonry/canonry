@@ -2,6 +2,7 @@ import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ScheduleDto } from '@canonry/canonry-contracts'
 import { SCHEDULE_CLI_COMMANDS } from '../src/cli-commands/schedule.js'
+import { CliError } from '../src/cli-error.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 
 const mockGetSchedule = vi.fn()
@@ -47,7 +48,7 @@ describe('schedule command recurrence payloads', () => {
     })
   })
 
-  it('still creates a schedule when none exists yet', async () => {
+  it('creates a schedule when none exists yet, and with --create-only never reads or replaces one', async () => {
     mockGetSchedule.mockRejectedValue(new Error('not found'))
 
     await setSchedule('project', { everyDays: '3650', startDate: '2026-10-01', at: '09:00', timezone: 'UTC' })
@@ -56,6 +57,34 @@ describe('schedule command recurrence payloads', () => {
     expect(payload).toMatchObject({ recurrence: { everyDays: 3650, startDate: '2026-10-01', time: '09:00' }, timezone: 'UTC' })
     // No row to guard against, so a create must not send a CAS version.
     expect(payload).not.toHaveProperty('expectedUpdatedAt')
+
+    vi.clearAllMocks()
+    const create = (...flags: string[]) => dispatchRegisteredCommand(['schedule', 'set', 'project', '--create-only', ...flags], 'json', SCHEDULE_CLI_COMMANDS)
+    await create('--preset', 'weekly')
+    await create('--preset', 'daily', '--kind', 'ga-sync')
+    expect(mockPutSchedule.mock.calls.map(([, sent]) => sent)).toEqual([
+      { preset: 'weekly', expectedUpdatedAt: null },
+      { kind: 'ga-sync', preset: 'daily', enabled: true, expectedUpdatedAt: null },
+    ])
+    // Check flags alone keep the current timing, and a new schedule has none.
+    await expect(create('--kind', 'site-audit', '--default-checks')).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: 'exactly one of schedule preset, cron, or recurrence is required' })
+    expect(mockPutSchedule).toHaveBeenCalledTimes(2)
+    // A saved version would replace the very schedule that --create-only must refuse.
+    await expect(create('--preset', 'weekly', '--expected-updated-at', schedule.updatedAt)).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR' })
+    expect(mockPutSchedule).toHaveBeenCalledTimes(2)
+    // The server asks to reload what this caller never loaded, so the command says what it found instead.
+    const conflict = new CliError({ code: 'SCHEDULE_VERSION_CONFLICT', message: 'The schedule changed since it was loaded. Reload it before saving.', details: { httpStatus: 409 } })
+    mockPutSchedule.mockRejectedValue(conflict)
+    await expect(create('--preset', 'weekly', '--kind', 'site-audit')).rejects.toMatchObject({
+      code: 'SCHEDULE_VERSION_CONFLICT', exitCode: 1, details: { httpStatus: 409 },
+      message: '"project" already has a schedule of kind site-audit, so nothing changed. Show it: cnry schedule show project --kind site-audit',
+    })
+    expect(mockGetSchedule).not.toHaveBeenCalled()
+    await expect(setSchedule('project', { preset: 'weekly' })).rejects.toBe(conflict)
+    // Any other refusal is not about a schedule already there.
+    const refused = new CliError({ code: 'VALIDATION_ERROR', message: 'Invalid timezone "Mars/Olympus"' })
+    mockPutSchedule.mockRejectedValue(refused)
+    await expect(create('--preset', 'weekly')).rejects.toBe(refused)
   })
 
   it('sets recurrence from CLI flags and retains it when toggling with a CAS version', async () => {

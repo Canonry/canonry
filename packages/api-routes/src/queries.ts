@@ -32,6 +32,8 @@ function generationFailure(err: unknown, fallbackMessage: string): AppError {
     // The provider's limit, not the caller's: it passes, so exit 2.
     case 'RATE_LIMITED':
       return providerRateLimited(message)
+    // The provider answered: it cannot run the configured model. The message names it.
+    case 'MODEL_UNAVAILABLE':
     case 'PROVIDER_UNAVAILABLE':
     case 'NETWORK':
     case 'TIMEOUT':

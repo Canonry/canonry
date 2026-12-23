@@ -6,7 +6,7 @@ import { measurementExecutionIdentitySchema, measurementRunScopeRequestSchema, m
 import { retrievalContractSchema, retrievalStatusSchema } from './retrieval.js'
 import { answerEvidenceSchema } from './answer-evidence.js'
 import { mentionIdentitySchema } from './mention-identity.js'
-import { classifyProviderErrorMessage, providerErrorCodeSchema } from './provider-errors.js'
+import { classifyProviderErrorMessage, providerErrorCodeSchema, type EngineFailure } from './provider-errors.js'
 import { pricingTierSchema, providerBatchStatusSchema, providerDispatchModeSchema, snapshotUsageSchema } from './provider-batch.js'
 import { runSyncSummarySchema } from './run-sync-summary.js'
 import { visibilityReportPopulationClassSchema } from './visibility-report.js'
@@ -824,6 +824,27 @@ export const runDetailDtoSchema = runDtoSchema.extend({
 })
 
 export type RunDetailDto = z.infer<typeof runDetailDtoSchema>
+
+/**
+ * What went wrong with each engine a run's error names, for
+ * `providerFailureRemedy`, with how many answers it gave all the same.
+ */
+export function runEngineFailures({ error, snapshots }: Pick<RunDetailDto, 'error' | 'snapshots'>): Array<EngineFailure & { provider: string }> {
+  return Object.entries(error?.providers ?? {}).map(([provider, detail]) => ({
+    ...detail,
+    provider,
+    answers: snapshots?.filter(snapshot => snapshot.provider === provider).length,
+  }))
+}
+
+/**
+ * Whether a run is a partial one of a measurement plan: its missing answers may
+ * still be added to it (`canonry run completeness` says), so advice about it
+ * must not ask for a new check, which asks every query again.
+ */
+export function mayStillBeFilled(run: Pick<RunDetailDto, 'status' | 'measurementPlanVersionId'>): boolean {
+  return run.status === RunStatuses.partial && Boolean(run.measurementPlanVersionId)
+}
 
 export const latestProjectRunDtoSchema = z.object({
   totalRuns: z.number().int().nonnegative(),

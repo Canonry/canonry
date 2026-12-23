@@ -59,7 +59,7 @@ describe('canonry run fill', () => {
 })
 
 describe('canonry run completeness', () => {
-  it('prints the capture status counts of a run with no plan, beside the note that it has nothing to fill', async () => {
+  it('prints the capture status counts of a run with no plan, and whether a plan run can be filled', async () => {
     const lines: string[] = []
     vi.spyOn(console, 'log').mockImplementation((line?: unknown) => { lines.push(String(line)) })
     client.getRunCompleteness.mockResolvedValue({
@@ -86,5 +86,19 @@ describe('canonry run completeness', () => {
       '    openai: 10 complete',
       '    perplexity: 6 complete, 4 not recorded',
     ])
+
+    // A plan run says whether its missing answers can be filled in now. One that has them all has nothing to wait for.
+    for (const [run, fillable] of [
+      [{ ...completeness('partial', null), fillable: true }, 'yes'],
+      [completeness('partial', fill('ours', 'running')), 'not right now (a sweep or another fill is running)'],
+      [completeness('completed', fill('ours', 'completed')), 'no. Nothing is missing.'],
+      // A refusal says more than that.
+      [{ ...completeness('completed', null), refusal: { code: 'manifest_unreadable', message: 'Its stored answers do not map to distinct planned slots.' } }, 'no. Its stored answers do not map to distinct planned slots.'],
+    ] as const) {
+      lines.length = 0
+      client.getRunCompleteness.mockResolvedValue(run)
+      expect(await runCli(['run', 'completeness', 'run-1', '--format', 'text'])).toBe(0)
+      expect(lines).toContain(`  Fillable: ${fillable}`)
+    }
   })
 })

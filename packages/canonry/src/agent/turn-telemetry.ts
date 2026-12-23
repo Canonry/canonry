@@ -8,10 +8,9 @@ import {
   extractProviderHttpStatus,
   bucketDuration,
   classifyProviderErrorMessage,
+  providerErrorOutcomeReason,
   type FeatureCompletedProperties,
-  type OutcomeReasonCode,
   type OutcomeTrigger,
-  type ProviderErrorCode,
   type OutcomePhase,
 } from '@canonry/canonry-contracts'
 import type { OutcomeAttribution } from '@canonry/canonry-api-routes'
@@ -23,17 +22,6 @@ import { createLogger } from '../logger.js'
 const log = createLogger('AeroTurn')
 
 export type AeroTurnStatus = NonNullable<ReturnType<typeof aeroTurnStatus>>
-
-const PROVIDER_ERROR_REASONS: Record<ProviderErrorCode, OutcomeReasonCode> = {
-  PROVIDER_AUTH: 'INVALID_CREDENTIALS',
-  PROVIDER_BILLING: 'BILLING',
-  RATE_LIMITED: 'RATE_LIMITED',
-  PROVIDER_UNAVAILABLE: 'HTTP_5XX',
-  NETWORK: 'NETWORK',
-  TIMEOUT: 'TIMEOUT',
-  PARSE_ERROR: 'UNKNOWN',
-  UNKNOWN: 'UNKNOWN',
-}
 
 type TurnOutcome = Pick<FeatureCompletedProperties, 'status' | 'reasonCode' | 'errorName'>
 
@@ -50,7 +38,7 @@ function turnOutcome(reason: AeroTurnStatus['reason'], error: unknown, providerE
     case 'error':
       if (error !== undefined) return { status: OutcomeStatuses.failed, ...outcomeFailure(error) }
       // A provider failure ends the turn without throwing; classify its text, never send it.
-      return { status: OutcomeStatuses.failed, reasonCode: providerError ? PROVIDER_ERROR_REASONS[classifyProviderErrorMessage(providerError)] : 'UNKNOWN' }
+      return { status: OutcomeStatuses.failed, reasonCode: providerError ? providerErrorOutcomeReason(classifyProviderErrorMessage(providerError)) : 'UNKNOWN' }
   }
 }
 

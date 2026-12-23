@@ -1,24 +1,36 @@
 import {
   AiVisibilitySetupBlockers,
   ProjectSetupNextActions,
+  ProviderNames,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
+  SchedulableRunKinds,
   SetupTrackStates,
+  checkWorthRepeating,
   defaultProviderDisplayName,
+  engineHoldNote,
+  formatSiteAuditPageBudget,
+  missingAnswersRetry,
+  newCheckHelps,
   agentReadinessDiagnosticLines,
   providerConnectionName,
   providerFailureRemedy,
+  scanWorthRepeating,
   shellQuote,
   siteAuditRunPhaseSchema,
+  timeZoneOrUtc,
+  weeklyRecurrenceFrom,
   type AgentReadinessSetupTrack,
   type AiVisibilitySetupBlocker,
   type AiVisibilitySetupTrack,
   type ObservedQueryCounts,
   type ProjectSetupDto,
+  type SetupTrackSchedule,
   type SetupTrackState,
 } from '@canonry/canonry-contracts'
 import { createApiClient } from '../client.js'
 import { isMachineFormat } from '../cli-error.js'
 import { printJson } from '../cli-output.js'
+import { formatNextRun } from './schedule.js'
 
 const TRACK_STATE_LABELS: Readonly<Record<SetupTrackState, string>> = {
   [SetupTrackStates.not_started]: 'Not started',
@@ -45,9 +57,17 @@ export async function showProjectSetup(name: string, format?: string): Promise<v
 function projectSetupLines(setup: ProjectSetupDto): string[] {
   const { agentReadiness, aiVisibility } = setup.tracks
   const brand = setup.project.displayName ?? setup.project.name
+  const project = setup.project.name
   const rows: Array<{ name: string; state: SetupTrackState; lines: string[] }> = [
-    { name: 'Agent Readiness', state: agentReadiness.state, lines: agentReadinessLines(agentReadiness) },
-    { name: 'AI Visibility', state: aiVisibility.state, lines: aiVisibilityLines(aiVisibility) },
+    { name: 'Agent Readiness', state: agentReadiness.state, lines: [
+      ...agentReadinessLines(agentReadiness),
+      ...repeatLines(project, SchedulableRunKinds['site-audit'], agentReadiness, weeklyScanOffer(agentReadiness)),
+    ] },
+    { name: 'AI Visibility', state: aiVisibility.state, lines: [
+      ...aiVisibilityLines(aiVisibility, project),
+      ...repeatLines(project, SchedulableRunKinds['answer-visibility'], aiVisibility,
+        checkWorthRepeating(aiVisibility) ? weeklyCheckOffer(aiVisibility) : null),
+    ] },
   ]
   const badgeWidth = Math.max(...rows.map(row => TRACK_STATE_LABELS[row.state].length)) + 3
   const continuation = ' '.repeat(2 + TRACK_NAME_WIDTH + badgeWidth)
@@ -58,6 +78,33 @@ function projectSetupLines(setup: ProjectSetupDto): string[] {
       : `${continuation}${line}`)),
     `Next: ${nextStep(setup)}`,
   ]
+}
+
+/**
+ * What a track says about repeating it: when its schedule runs next, how to
+ * turn a paused one back on, or the command that repeats it weekly, with what
+ * each run does said first (`offer`, null when there is nothing to repeat). A
+ * schedule someone made meanwhile is never replaced by that command. Nothing
+ * while the track runs, or from a server that does not say what repeats.
+ */
+function repeatLines(
+  projectName: string,
+  kind: 'answer-visibility' | 'site-audit',
+  { state, schedule }: { state: SetupTrackState; schedule?: SetupTrackSchedule | null },
+  offer: string | null,
+): string[] {
+  if (schedule === undefined || state === SetupTrackStates.queued || state === SetupTrackStates.running) return []
+  const isScan = kind === SchedulableRunKinds['site-audit']
+  const target = `${shellQuote(projectName)}${isScan ? ` --kind ${kind}` : ''}`
+  if (schedule === null) {
+    if (offer === null) return []
+    const timezone = timeZoneOrUtc(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    const { everyDays, startDate, time } = weeklyRecurrenceFrom(new Date(), timezone)
+    // The first scan checks links; a repeat that did not would read as links nobody checked.
+    return [`Repeat weekly, ${offer}: cnry schedule set ${target} --create-only --every-days ${everyDays} --start-date ${startDate} --at ${time} --timezone ${shellQuote(timezone)}${isScan ? ' --check-dead-links' : ''}`]
+  }
+  if (!schedule.enabled) return [`Repeat paused. Turn it on: cnry schedule enable ${target}`]
+  return [`Repeats. Next ${isScan ? 'scan' : 'check'}: ${schedule.nextRunAt ? formatNextRun(schedule.nextRunAt, schedule.timezone) : 'none planned'}`]
 }
 
 function agentReadinessLines(track: AgentReadinessSetupTrack): string[] {
@@ -94,10 +141,14 @@ function blockerLine(blocker: AiVisibilitySetupBlocker): string {
     case AiVisibilitySetupBlockers.no_queries:
       return 'Add queries to check.'
     case AiVisibilitySetupBlockers.plan_unpublished:
-      return 'Publish the Advanced Measurement plan before the first check.'
+      return 'Publish the Advanced Measurement plan before running a check.'
     case AiVisibilitySetupBlockers.engines_failing:
       return 'Every AI engine it would ask keeps failing on its account.'
   }
+}
+
+function answersText(count: number): string {
+  return `${count} ${count === 1 ? 'answer' : 'answers'}`
 }
 
 /** The tracked queries, each class counted on its own. */
@@ -117,7 +168,7 @@ function signalCounts(counts: ObservedQueryCounts): string {
 
 function resultLines(result: NonNullable<AiVisibilitySetupTrack['result']>, isBaseline: boolean): string[] {
   // The latest check is the baseline only when the server names it so, as the dashboard says.
-  const lines = [`${isBaseline ? 'Baseline' : 'Latest check'} · ${result.answers} ${result.answers === 1 ? 'answer' : 'answers'} from ${result.engines} ${result.engines === 1 ? 'engine' : 'engines'}`]
+  const lines = [`${isBaseline ? 'Baseline' : 'Latest check'} · ${answersText(result.answers)} from ${result.engines} ${result.engines === 1 ? 'engine' : 'engines'}`]
   if (result.queryCountsByClass) {
     // Branded and non-brand never share a denominator: each is its own line.
     lines.push(`Non-brand queries: ${signalCounts(result.queryCountsByClass.nonBrand)}`)
@@ -137,7 +188,56 @@ function failureLines(track: AiVisibilitySetupTrack): string[] {
     `${engine}: ${failure.failedQueries} ${failure.failedQueries === 1 ? 'query' : 'queries'} failed${failure.stopped ? ', so this check stopped asking it' : ''}. ${failure.message}`)
 }
 
-function aiVisibilityLines(track: AiVisibilitySetupTrack): string[] {
+/** How much one weekly scan reads, null when there is nothing to repeat or the server does not say. */
+function weeklyScanOffer(track: AgentReadinessSetupTrack): string | null {
+  if (track.schedulePageLimit === undefined || !scanWorthRepeating(track)) return null
+  return `scanning ${track.schedulePageLimit === null ? 'the' : 'up to'} ${formatSiteAuditPageBudget(track.schedulePageLimit)}`
+}
+
+/** What one weekly check asks, and whether it uses an account the operator pays for. A measurement plan's own size is known here only by what the last check saved. */
+function weeklyCheckOffer(track: AiVisibilitySetupTrack): string {
+  const engines = track.engines.join(', ')
+  const asks = track.mode === 'advanced'
+    ? `running your measurement plan on ${engines} (${answersText(track.result?.answers ?? 0)} last time)`
+    : `asking ${engines} your ${track.queries.total} ${track.queries.total === 1 ? 'query' : 'queries'}`
+  return `${asks}${track.engines.some(engine => engine !== ProviderNames.local) ? ', using your provider account' : ''}`
+}
+
+/**
+ * Each failed engine's message, then what to do about it, unless answers being
+ * added now may settle that. The account belongs to the connection, so a routed
+ * model names OpenRouter, not the model.
+ */
+function failedEngineLines(track: AiVisibilitySetupTrack): string[] {
+  const retry = missingAnswersRetry(track)
+  return (track.failedEngines ?? []).flatMap((engine) => {
+    const advice = track.filling ? [] : [
+      providerFailureRemedy(engine, defaultProviderDisplayName(providerConnectionName(engine.provider)), retry),
+      engineHoldNote(engine, retry),
+    ]
+    return [`${engine.provider}: ${engine.message}`, ...advice.filter(line => line !== null)]
+  })
+}
+
+/** How a check's missing answers are collected: being added now, the command that adds them, and a new check, which calls an engine on hold only when forced to. A completed check misses none. */
+function retryLines(track: AiVisibilitySetupTrack, project: string): string[] {
+  if (track.runId === null || track.state === SetupTrackStates.completed) return []
+  const run = shellQuote(track.runId)
+  if (track.filling) return [`The missing answers are being added now. See how far it is: cnry run completeness ${run}`]
+  const { blockedBy } = track
+  const check = `cnry run ${shellQuote(project)}${track.runIds.length > 1 ? ' --all-locations' : ''}`
+  const fills = missingAnswersRetry(track) === 'fill'
+  const helps = newCheckHelps(track)
+  const lines = fills ? [`Fill in the missing answers: cnry run fill ${run}`] : []
+  if (blockedBy && (helps || !fills)) lines.push(blockerLine(blockedBy))
+  else if (helps) lines.push(`${fills ? 'Or run the whole check again' : 'Run the check again'}: ${check}`)
+  // A hold is the only thing a forced check gets past.
+  const onHold = blockedBy ? blockedBy === AiVisibilitySetupBlockers.engines_failing : !helps && !!track.failedEngines?.length
+  if (onHold && !fills) lines.push(`Run the check without waiting: ${check} --force`)
+  return lines
+}
+
+function aiVisibilityLines(track: AiVisibilitySetupTrack, project: string): string[] {
   switch (track.state) {
     case SetupTrackStates.not_started:
       if (track.blockedBy) return [blockerLine(track.blockedBy)]
@@ -150,23 +250,27 @@ function aiVisibilityLines(track: AiVisibilitySetupTrack): string[] {
       const engines = track.engines.length > 0 ? `Asking ${track.engines.join(', ')}` : 'Asking engines'
       return [
         planned === null
-          ? `${engines} · ${saved} ${saved === 1 ? 'answer' : 'answers'} saved`
+          ? `${engines} · ${answersText(saved)} saved`
           : `${engines} · ${saved} of ${planned} ${planned === 1 ? 'answer' : 'answers'} saved`,
         ...failureLines(track),
       ]
     }
     case SetupTrackStates.completed:
     case SetupTrackStates.partial:
-      return track.result ? resultLines(track.result, track.runId !== null && track.runId === track.baselineRunId) : ['Result unavailable']
+      return [
+        ...(track.result ? resultLines(track.result, track.runId !== null && track.runId === track.baselineRunId) : ['Result unavailable']),
+        ...failedEngineLines(track),
+        ...(track.error ? [track.error] : []),
+        ...retryLines(track, project),
+      ]
     case SetupTrackStates.failed: {
-      const engines = track.failedEngines ?? []
-      if (engines.length === 0) return [`The check did not finish.${track.error ? ` ${track.error}` : ''}`]
-      // Each engine's message, then what to do about it. The account belongs to
-      // the connection, so a routed model names OpenRouter, not the model.
-      return ['The check did not finish.', ...engines.flatMap((engine) => {
-        const remedy = providerFailureRemedy(engine.code, defaultProviderDisplayName(providerConnectionName(engine.provider)))
-        return [`${engine.provider}: ${engine.message}`, ...(remedy ? [remedy] : [])]
-      })]
+      const engines = failedEngineLines(track)
+      return [
+        // Its one line repeats what its engines say.
+        engines.length > 0 || !track.error ? 'The check did not finish.' : `The check did not finish. ${track.error}`,
+        ...engines,
+        ...retryLines(track, project),
+      ]
     }
     case SetupTrackStates.cancelled:
       return ['The check was cancelled.', ...(track.blockedBy ? [blockerLine(track.blockedBy)] : [])]
@@ -193,7 +297,7 @@ function nextStep(setup: ProjectSetupDto): string {
       return `run the AI Visibility check: cnry run ${project} (\`cnry run preview ${project}\` shows what it will ask)`
     case ProjectSetupNextActions.repair_ai_visibility:
       return aiVisibility.state === SetupTrackStates.failed && aiVisibility.runId
-        ? `see why the check failed, then fix the engine: cnry run show ${shellQuote(aiVisibility.runId)}`
+        ? `see why the check failed and fix it: cnry run show ${shellQuote(aiVisibility.runId)}`
         : 'fix the failing engine\'s key, access or billing, then save it: cnry settings provider <name> --api-key <key>'
     case ProjectSetupNextActions.wait:
       return `wait for the work in progress, then check again: cnry project setup ${project}`

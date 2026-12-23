@@ -22,6 +22,14 @@ ${AGENT_SETUP_RESOURCES}Pick one path and stay on it. Use connected Canonry tool
 6. When the run is \`completed\` or \`partial\`, read \`cnry agent-readiness overview <project> --run-id <run-id> --format json\` first. Read \`termination\` and \`complete\` from that overview. Then read \`cnry agent-readiness score <project> --run-id <run-id> --format json\` and \`cnry agent-readiness page-scores <project> --run-id <run-id> --sort score-asc --limit 10 --format jsonl\`. Read \`cnry agent-readiness issues <project> --run-id <run-id> --limit 3 --format json\` and summarize the findings, affected pages and any recorded fix. Mention any sites that the scan could not reach. Tell me the termination reason in plain words and whether the scan covered the whole site or stopped at a page, link, depth, or time limit. A \`partial\` run may have scored fewer pages or none. Report how many were scored and never present it as a full-site result. If it stopped early, the fix depends on the reason, so say which: a page or depth limit needs a larger budget, a time limit needs a smaller scan (a lower \`--max-pages\` or \`--max-depth\`). If the scan failed or scored no pages, tell me the recorded reason and next step from \`cnry agent-readiness progress <project> --run-id <run-id> --format json\`. If there is no recorded cause, say so. Report cancellations separately.
 7. Summarize only completed evidence, then propose AI Visibility setup. Ask before you add queries, connect providers, start a provider-backed or quota-consuming run, edit files, or publish.`
 
+/** The plugin commands as the README's Quick start lists them; a test keeps the two equal. */
+export const LOCAL_PLUGIN_COMMANDS = [
+  { client: 'Claude Code', command: 'claude plugin marketplace add Canonry/canonry\nclaude plugin install canonry@canonry' },
+  { client: 'Codex', command: 'codex plugin marketplace add Canonry/canonry\ncodex plugin add canonry@canonry' },
+] as const
+
+export const LOCAL_MCP_COMMAND = 'canonry-mcp'
+
 /** The request as copied: without the GitHub guide links when the dashboard hides resource links. */
 export function agentSetupRequest(showResourceLinks: boolean): string {
   return showResourceLinks ? AGENT_SETUP_REQUEST : AGENT_SETUP_REQUEST.replace(AGENT_SETUP_RESOURCES, '')

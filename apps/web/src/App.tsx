@@ -22,7 +22,7 @@ import {
 import { CitationStates, formatModelName, openRouterRouteModel, RunKinds, RunStatuses, embedProjectTabsError, formatRunErrorOneLine } from '@canonry/canonry-contracts'
 
 import { asyncHandler } from './lib/async-handler.js'
-import { ANSWER_CITATION_LABEL, formatErrorLog } from './lib/format-helpers.js'
+import { ANSWER_CITATION_LABEL } from './lib/format-helpers.js'
 import { viewerRoleLabel,
   aeroAllowedFor,
   getEmbedConfig,
@@ -67,6 +67,7 @@ import { Button } from './components/ui/button.js'
 import { Badge } from './components/ui/badge.js'
 import { BrandLockup } from './components/shared/BrandLockup.js'
 import { ProviderBadge } from './components/shared/ProviderBadge.js'
+import { RunErrorNotice } from './components/shared/RunErrorNotice.js'
 import { ThemeSelector } from './components/shared/ThemeSelector.js'
 import { StatusBadge } from './components/shared/StatusBadge.js'
 import { Drawer } from './components/layout/Drawer.js'
@@ -902,6 +903,9 @@ export function RootLayout() {
               <p className="text-copy-14 text-muted">Loading run details…</p>
             ) : runDetail?.snapshots && runDetail.snapshots.length > 0 ? (
               <div className="space-y-2">
+                {runDetail.error && (runDetail.status === RunStatuses.partial || runDetail.status === RunStatuses.failed) ? (
+                  <RunErrorNotice run={runDetail} />
+                ) : null}
                 {runDetail.snapshots.map((snap) => (
                   <div key={snap.id} className="material-base p-3">
                     <div className="flex flex-wrap items-start justify-between gap-2 mb-1">
@@ -976,10 +980,7 @@ export function RootLayout() {
                 Run queued, waiting for execution slot…
               </div>
             ) : runDetail && runDetail.error ? (
-              <div className={`rounded-md border p-3 ${runDetail.status === RunStatuses.partial ? 'border-caution-800/40 bg-caution-950/20 text-caution' : 'border-negative-800/40 bg-negative-950/20 text-negative'}`}>
-                <p className="text-copy-14-strong mb-2">{runDetail.status === RunStatuses.partial ? 'Partly finished' : 'Run failed'}</p>
-                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-copy-13-mono">{formatErrorLog(runDetail.error)}</pre>
-              </div>
+              <RunErrorNotice run={runDetail} />
             ) : selectedRun.kind !== RunKinds['answer-visibility'] ? (
               <p className="text-copy-14 text-secondary">
                 {selectedRun.status === RunStatuses.completed ? 'Run completed.'

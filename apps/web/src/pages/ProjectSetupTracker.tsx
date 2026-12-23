@@ -4,47 +4,68 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight } from 'lucide-react'
 import {
   AiVisibilitySetupBlockers,
+  EngineModelSources,
   ONBOARDING_FLOW_VERSION,
+  ProviderErrorCodes,
   RunKinds,
   SITE_AUDIT_ONBOARDING_PAGE_LIMIT,
+  SchedulableRunKinds,
   SetupTrackStates,
   bucketOnboardingCount,
+  checkWorthRepeating,
+  classifyProviderErrorMessage,
   describeError,
+  engineHoldNote,
+  engineStillAnswers,
   formatLocaleLabel,
+  formatSiteAuditPageBudget,
+  formatZonedTimestamp,
+  isCanonryDailyLimit,
+  missingAnswersRetry,
+  newCheckHelps,
   normalizeProjectDomain,
   providerConnectionName,
   providerFailureRemedy,
   agentReadinessDiagnosticLines,
+  scanWorthRepeating,
   siteAuditRunPhaseSchema,
+  timeZoneOrUtc,
+  weeklyRecurrenceFrom,
   type AgentReadinessSetupTrack,
   type AiVisibilitySetupBlocker,
   type AiVisibilitySetupTrack,
+  type EngineModelSource,
+  type OnboardingNextAction,
   type ProjectSetupDto,
   type RunKind,
+  type SetupTrackSchedule,
   type SetupTrackState,
 } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameOptions,
   getApiV1ProjectsByNameQueriesOptions,
+  getApiV1ProjectsByNameSchedulesQueryKey,
   getApiV1ProjectsByNameSetupOptions,
   getApiV1ProjectsByNameSetupQueryKey,
   getApiV1RunsByIdOptions,
   getApiV1RunsQueryKey,
   postApiV1RunsByIdCancelMutation,
+  putApiV1ProjectsByNameScheduleMutation,
 } from '@canonry/canonry-api-client/react-query'
 
-import { heyClient } from '../api.js'
-import { extractApiErrorInfo } from '../lib/extract-error-message.js'
+import { heyClient, isDashboardManagedRunKind, isEmbed, isLoopbackHostname, isPublicDemo } from '../api.js'
+import { extractApiErrorInfo, extractErrorMessage } from '../lib/extract-error-message.js'
 import { Button } from '../components/ui/button.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { JobProgress } from '../components/shared/JobProgress.js'
-import { NextSteps } from '../components/shared/NextSteps.js'
+import { NextSteps, canWriteFromNextSteps, type LocalAgentWorkflows } from '../components/shared/NextSteps.js'
+import { connectionUsesProviderAccount } from '../components/settings/ProviderConnectionTest.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow, setupRowMark } from '../components/setup/SetupTracker.js'
 import { AiVisibilitySetupPanel, type SetupPanelStep } from '../components/setup/AiVisibilitySetupPanel.js'
 import { FeaturedAnswer, FirstResultTable, featuredSetupAnswer } from '../components/setup/FirstResult.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useOnboardingTelemetry } from '../hooks/use-onboarding-telemetry.js'
-import { formatSweepInstant } from '../lib/format-helpers.js'
+import { formatSweepInstant, scheduleTimingLabel } from '../lib/format-helpers.js'
 import { markOnboardingRunHandled, markOnboardingRunLaunched, onboardingErrorReason, readOnboardingLaunchedRun } from '../lib/onboarding-telemetry.js'
 import { providerDisplayName } from '../lib/visibility-trend-helpers.js'
 import { useTriggerSiteAudit } from '../queries/mutations.js'
@@ -60,9 +81,133 @@ function isActive(state: SetupTrackState): boolean {
   return state === SetupTrackStates.queued || state === SetupTrackStates.running
 }
 
+function hasResult(state: SetupTrackState): boolean {
+  return state === SetupTrackStates.completed || state === SetupTrackStates.partial
+}
+
 /** A row whose next step starts something: never run, cancelled, or failed. */
 function needsStart(state: SetupTrackState): boolean {
   return state === SetupTrackStates.not_started || state === SetupTrackStates.cancelled || state === SetupTrackStates.failed
+}
+
+/**
+ * Whether any Agent Readiness audit scan has finished. The read names only the
+ * latest one: while a newer scan runs or after it fails, a first result that
+ * AI Visibility does not own is still the earlier scan's.
+ */
+export function anyScanFinished(
+  setupComplete: boolean,
+  latestScanFinished: boolean,
+  hasFirstResult: boolean,
+  aiHasResult: boolean,
+): boolean {
+  return setupComplete || latestScanFinished || (hasFirstResult && !aiHasResult)
+}
+
+/**
+ * What a local agent can do about Agent Readiness now. A first scan already
+ * under way, or a viewer with no result to read, leaves nothing to offer. A
+ * scan that scored no page has no issues to inspect, only a reason to find.
+ */
+export function auditWorkflow(
+  canWrite: boolean,
+  scanActive: boolean,
+  scanHasResult: boolean,
+  scanScoredNothing: boolean,
+): LocalAgentWorkflows['audit'] {
+  if (scanScoredNothing) return 'diagnose'
+  if (scanHasResult) return 'inspect'
+  return canWrite && !scanActive ? 'run' : null
+}
+
+/** What a local agent can do about AI Visibility now, by the same rule. */
+export function visibilityWorkflow(
+  canWrite: boolean,
+  checkActive: boolean,
+  aiHasResult: boolean,
+  needsQueries: boolean,
+): LocalAgentWorkflows['visibility'] {
+  if (aiHasResult) return canWrite ? 'review-gaps' : 'summarize'
+  if (!canWrite || checkActive) return null
+  return needsQueries ? 'suggest-queries' : 'first-check'
+}
+
+/** True when this account can schedule at least one primary setup track in Settings. */
+export function canScheduleInSetup(
+  canWrite: boolean,
+  visibilityManaged: boolean,
+  scanManaged: boolean,
+  isAdmin: boolean,
+): boolean {
+  return canWrite && (!visibilityManaged || !(scanManaged && !isAdmin))
+}
+
+/**
+ * Which schedule kind the setup tracker preselects in Settings (`undefined`
+ * opens the check): one that already repeats and this account may change, else
+ * the one the finished track calls for. Never `site-audit` when that scan
+ * schedule is managed and read-only for the current account.
+ */
+export function setupScheduleKind(
+  scanHasResult: boolean,
+  aiHasResult: boolean,
+  scanScheduled: boolean,
+  checkScheduled: boolean,
+  visibilityManaged: boolean,
+  scanManaged: boolean,
+  isAdmin: boolean,
+): 'site-audit' | undefined {
+  if (scanManaged && !isAdmin) return undefined
+  if (checkScheduled && !visibilityManaged) return undefined
+  return scanScheduled || (scanHasResult && !aiHasResult) || visibilityManaged
+    ? SchedulableRunKinds['site-audit']
+    : undefined
+}
+
+/**
+ * What a finished track says about repeating it: the schedule it has, on or
+ * paused, or the offer of a weekly one. Nothing when the server does not report
+ * schedules or the deployment runs this job on its own timing.
+ */
+export function repeatState(
+  reported: boolean,
+  managed: boolean,
+  scheduled: boolean,
+  enabled: boolean,
+  canWrite: boolean,
+  worthRepeating: boolean,
+): 'on' | 'paused' | 'offer' | null {
+  if (!reported || managed) return null
+  if (scheduled) return enabled ? 'on' : 'paused'
+  return canWrite && worthRepeating ? 'offer' : null
+}
+
+/**
+ * What must change before a check's missing answers can come: whether another
+ * model is all of it, and where. The connections hold the keys, endpoints and
+ * daily limits; missing models are replaced where they were chosen, when one
+ * place holds them all. An engine on hold that still answers comes last: only
+ * once nothing else needs a repair. Null when nothing must change: each engine
+ * that failed also answered and is not on hold, or no engine is to blame. Null
+ * too while a fill adds them, since it settles what is still needed.
+ */
+function neededRepair(track: AiVisibilitySetupTrack): { model: boolean; place: EngineModelSource } | null {
+  if (track.filling) return null
+  const failed = track.failedEngines ?? []
+  const broken = failed.filter(engine => !engineStillAnswers(engine))
+  const engines = broken.length > 0 ? broken : failed.filter(engine => engine.heldUntil)
+  // Canonry's own daily limit, or an old check's one line about an engine it does not name.
+  const unnamed = track.error !== null && (isCanonryDailyLimit(track.error)
+    || (track.failedEngines === null && classifyProviderErrorMessage(track.error) !== ProviderErrorCodes.UNKNOWN))
+  if (engines.length === 0 && !unnamed) return null
+  const model = !unnamed && engines.every(engine => engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE)
+  const [place, ...others] = new Set(engines.map(engine => engine.modelChosenIn))
+  return { model, place: model && place && others.length === 0 ? place : EngineModelSources.connection }
+}
+
+/** The repair this account can make: a measurement plan is any writer's to edit, engines and their models an administrator's. */
+export function repairOffer(canWrite: boolean, isAdmin: boolean, place: EngineModelSource | null): EngineModelSource | null {
+  return canWrite && (isAdmin || place === EngineModelSources.plan) ? place : null
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -88,17 +233,20 @@ export function ProjectSetupTracker({
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { canWrite, isAdmin } = useAccount()
+  const { onboardingSessionId: finishSession, emit: emitFinish } = useOnboardingTelemetry('platform')
   const setupQuery = useQuery({
     ...getApiV1ProjectsByNameSetupOptions({ client: heyClient, path: { name: projectName } }),
     retry: false,
     // Fast while a job runs; slowly while setup is unfinished, so work started
     // from the CLI or an agent shows up without a reload. A finished setup reads
-    // again when the window regains focus.
+    // again when the window regains focus, until a read that failed succeeds, and
+    // while it names a command that completes a check from a terminal.
     refetchInterval: ({ state }) => {
-      const data = state.data
-      if (data && (isActive(data.tracks.agentReadiness.state) || isActive(data.tracks.aiVisibility.state))) return 3_000
-      return data?.complete ? false : 15_000
+      const { complete, tracks } = state.data ?? {}
+      if (tracks && (isActive(tracks.agentReadiness.state) || isActive(tracks.aiVisibility.state) || tracks.aiVisibility.filling)) return 3_000
+      return complete && !state.error && !tracks?.aiVisibility.fillable ? false : 15_000
     },
+    refetchOnWindowFocus: 'always',
   })
   const projectQuery = useQuery({
     ...getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: projectName } }),
@@ -135,9 +283,19 @@ export function ProjectSetupTracker({
   const refreshSetup = () => queryClient.invalidateQueries({
     queryKey: getApiV1ProjectsByNameSetupQueryKey({ client: heyClient, path: { name: projectName } }),
   })
+  /** Setup read again after a schedule was saved here, and what it says repeats the track. Settings reads the project's schedules on its own. */
+  const refreshSchedule = async (kind: 'answer-visibility' | 'site-audit') => {
+    const [read] = await Promise.all([
+      setupQuery.refetch(),
+      queryClient.invalidateQueries({ queryKey: getApiV1ProjectsByNameSchedulesQueryKey({ client: heyClient, path: { name: projectName } }) }),
+    ])
+    if (!read.isSuccess) return undefined
+    const { agentReadiness, aiVisibility } = read.data.tracks
+    return (kind === SchedulableRunKinds['site-audit'] ? agentReadiness : aiVisibility).schedule
+  }
   const reportRunStarted = useRunOutcomeTelemetry(projectName, setupQuery.data)
   useRunsListRefreshOnFinish(setupQuery.data)
-  const loaded = setupQuery.isSuccess
+  const loaded = setupQuery.data !== undefined
   useEffect(() => {
     if (loaded) headingRef.current?.focus({ preventScroll: true })
   }, [loaded])
@@ -145,6 +303,8 @@ export function ProjectSetupTracker({
     void navigate({ to: '/setup', search: prev => ({ ...prev, track: next }), replace: true })
   }
   const openAiPanel = (step: SetupPanelStep) => {
+    // The address names the row next, which must not read as a link and replace the step asked for.
+    deepLinkHandled.current = true
     setAiPanelStep(step)
     setOpenTrack('ai-visibility')
   }
@@ -154,8 +314,9 @@ export function ProjectSetupTracker({
   }
 
   if (setupQuery.isPending) return <SetupTrackerSkeleton />
-  if (setupQuery.isError) {
-    const notFound = extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
+  const notFound = setupQuery.isError && extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
+  // A read that fails later keeps the page, and any open step in it.
+  if (notFound || !setupQuery.data) {
     return (
       <div className="page-container max-w-3xl">
         <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
@@ -172,6 +333,10 @@ export function ProjectSetupTracker({
   }
 
   const setup = setupQuery.data
+  const retryRead = async () => {
+    // The button goes with the notice, so focus returns to the heading.
+    if ((await setupQuery.refetch()).isSuccess) headingRef.current?.focus({ preventScroll: true })
+  }
   const project = projectQuery.data
   const brand = setup.project.displayName || setup.project.name
   const domain = normalizeProjectDomain(setup.project.canonicalDomain)
@@ -180,6 +345,49 @@ export function ProjectSetupTracker({
   const ai = setup.tracks.aiVisibility
   const checkStarting = pendingCheck !== null && ai.runId === pendingCheck.listedRunId && ai.runId !== pendingCheck.runId
   const aiPanelOpen = canWrite && aiPanelStep !== null && !isActive(ai.state)
+  // A run stored without a finish time cannot date the first result; complete still means there is one.
+  const hasFirstResult = setup.complete || setup.firstResultAt !== null
+  const aiHasResult = setup.complete || ai.baselineRunId !== null || hasResult(ai.state)
+  const scanHasResult = anyScanFinished(setup.complete, hasResult(scan.state), hasFirstResult, aiHasResult)
+  const visibilityManaged = isDashboardManagedRunKind(SchedulableRunKinds['answer-visibility'])
+  const scanManaged = isDashboardManagedRunKind(SchedulableRunKinds['site-audit'])
+  const canSchedule = canScheduleInSetup(canWrite, visibilityManaged, scanManaged, isAdmin)
+  const canSaveSchedule = canWriteFromNextSteps(canWrite, isEmbed(), isPublicDemo())
+  const scheduleKind = setupScheduleKind(scanHasResult, aiHasResult, Boolean(scan.schedule), Boolean(ai.schedule), visibilityManaged, scanManaged, isAdmin)
+  const reportFinishAction = (nextAction: OnboardingNextAction) => {
+    if (!hasFirstResult) return
+    emitFinish({
+      flowVersion: ONBOARDING_FLOW_VERSION,
+      onboardingSessionId: finishSession,
+      event: 'onboarding.step_completed',
+      step: 'finish',
+      method: 'manual',
+      nextAction,
+    }, `onboarding.step_completed:finish:${nextAction}`)
+  }
+  /** What a track's row says about repeating it, if anything. */
+  const weeklyRepeat = ({ schedule, managed, worthRepeating, ...row }: {
+    kind: 'answer-visibility' | 'site-audit'
+    /** What repeats this track now; undefined from a server that does not say. */
+    schedule: SetupTrackSchedule | null | undefined
+    /** The deployment runs this job on its own timing, which this account cannot change. */
+    managed: boolean
+    worthRepeating: boolean
+    size: string
+  }) => {
+    const state = repeatState(schedule !== undefined, managed, Boolean(schedule), schedule?.enabled === true, canSaveSchedule, worthRepeating)
+    return state === null ? null : (
+      <WeeklyRepeat
+        {...row}
+        projectName={projectName}
+        state={state}
+        schedule={schedule ?? null}
+        canWrite={canSaveSchedule}
+        onChanged={() => refreshSchedule(row.kind)}
+        onScheduled={() => reportFinishAction('set_schedule')}
+      />
+    )
+  }
   // One primary per view: the open panel owns it; otherwise the first row, in
   // order, whose next step starts something.
   const primaryRow: SetupTrackName | null = aiPanelOpen || !canWrite
@@ -198,12 +406,23 @@ export function ProjectSetupTracker({
           <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
         <Button asChild variant={setup.complete ? 'default' : 'ghost'} className="shrink-0">
-          <Link to="/projects/$projectName" params={{ projectName }}>
+          <Link
+            to="/projects/$projectName"
+            params={{ projectName }}
+            onClick={() => reportFinishAction('open_project')}
+          >
             Open project
             {setup.complete ? null : <ArrowRight className="size-4" aria-hidden="true" />}
           </Link>
         </Button>
       </header>
+
+      {setupQuery.isError ? (
+        <div role="alert" className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-caution px-3 py-2">
+          <p className="min-w-0 flex-1 basis-64 text-copy-14 text-primary">Setup status could not be refreshed, so this page may be out of date.</p>
+          <Button type="button" variant="secondary" size="sm" onClick={() => { void retryRead() }}>Retry</Button>
+        </div>
+      ) : null}
 
       <SetupTrackerList label="Setup progress">
         <SetupTrackerRow
@@ -233,6 +452,15 @@ export function ProjectSetupTracker({
             await refreshSetup()
           }}
           onCancelled={refreshSetup}
+          onOpenResult={() => reportFinishAction('review_page_health')}
+          repeat={weeklyRepeat({
+            kind: SchedulableRunKinds['site-audit'],
+            schedule: scan.schedule,
+            managed: scanManaged && !isAdmin,
+            // Without how much a weekly scan reads there is nothing to agree to.
+            worthRepeating: scan.schedulePageLimit !== undefined && scanWorthRepeating(scan),
+            size: weeklyScanSize(scan.schedulePageLimit ?? null),
+          })}
         />
         <AiVisibilityRow
           projectName={projectName}
@@ -250,6 +478,15 @@ export function ProjectSetupTracker({
             void refreshSetup()
           }}
           onCancelled={refreshSetup}
+          onOpenResult={() => reportFinishAction('open_project')}
+          repeat={weeklyRepeat({
+            kind: SchedulableRunKinds['answer-visibility'],
+            schedule: ai.schedule,
+            managed: visibilityManaged,
+            worthRepeating: checkWorthRepeating(ai),
+            size: weeklyCheckSize(ai),
+          })}
+          managed={visibilityManaged}
           primary={primaryRow === 'ai-visibility'}
           canWrite={canWrite}
           isAdmin={isAdmin}
@@ -259,7 +496,27 @@ export function ProjectSetupTracker({
       <p role="status" className="sr-only">{scanStatusLine(scan)}</p>
       <p role="status" className="sr-only">{checkStatusLine(ai, checkStarting ? SetupTrackStates.queued : ai.state)}</p>
 
-      {setup.complete ? <NextSteps projectName={projectName} /> : null}
+      {hasFirstResult ? (
+        <NextSteps
+          projectName={projectName}
+          onboardingSurface="platform"
+          scheduleKind={scheduleKind}
+          canWrite={canWrite}
+          canSchedule={canSchedule}
+          hasSchedule={Boolean(scheduleKind === SchedulableRunKinds['site-audit'] ? scan.schedule : ai.schedule)}
+          inlineAgent={{
+            // Only a finished scan carries a result, so a rescan under way never reads as one that scored nothing.
+            audit: auditWorkflow(canWrite, isActive(scan.state), scanHasResult, scan.result?.pagesScored === 0),
+            visibility: visibilityWorkflow(
+              canWrite,
+              isActive(ai.state) || checkStarting,
+              aiHasResult,
+              // An Advanced project takes its queries from the measurement plan, not this list.
+              ai.mode !== 'advanced' && ai.queries.total === 0,
+            ),
+          }}
+        />
+      ) : null}
     </div>
   )
 }
@@ -393,7 +650,7 @@ function CancelRunAction({ runIds, noun, note, onCancelled }: { runIds: readonly
     // A run of the check that already finished needs no stopping.
     const failure = outcomes.find((outcome): outcome is PromiseRejectedResult =>
       outcome.status === 'rejected' && extractApiErrorInfo(outcome.reason).code !== 'RUN_NOT_CANCELLABLE')
-    if (failure) setError(`The ${noun} could not be stopped. ${describeError(failure.reason)}`)
+    if (failure) setError(`The ${noun} could not be stopped. ${extractErrorMessage(failure.reason)}`)
     // Read setup either way: a job that could not be stopped may have just finished.
     await onCancelled()
   }
@@ -412,6 +669,129 @@ function CancelRunAction({ runIds, noun, note, onCancelled }: { runIds: readonly
         </Button>
       </div>
       {error ? <p role="alert" className="w-full text-right text-copy-14 text-negative">{error}</p> : null}
+    </div>
+  )
+}
+
+/** How much one weekly scan reads: up to the page budget saved with the project, null for the full site. */
+function weeklyScanSize(maxPages: number | null): string {
+  return `Scans ${maxPages === null ? 'the' : 'up to'} ${formatSiteAuditPageBudget(maxPages)} each week. No AI engine needed.`
+}
+
+/** What one weekly check asks, and whose account it uses. A measurement plan's own size is known here only by what the last check saved. */
+function weeklyCheckSize(track: AiVisibilitySetupTrack): string {
+  const engines = plural(track.engines.length, 'engine', 'engines')
+  const asks = track.mode === 'advanced'
+    ? `Runs your measurement plan on ${engines} each week (${plural(track.result?.answers ?? 0, 'answer', 'answers')} last time)`
+    : `Asks ${engines} your ${plural(track.queries.total, 'query', 'queries')} each week`
+  return `${asks}${track.engines.some(connectionUsesProviderAccount) ? ', using your provider account' : ''}.`
+}
+
+/**
+ * Below a finished track's result: one button that repeats it every week, with
+ * the size of each run said first. Once a schedule exists, its timing and where
+ * to change it, whatever the latest run came to. Nothing repeats until someone
+ * presses the button.
+ */
+function WeeklyRepeat({ projectName, kind, state, schedule, canWrite, size, onChanged, onScheduled }: {
+  projectName: string
+  kind: 'answer-visibility' | 'site-audit'
+  state: NonNullable<ReturnType<typeof repeatState>>
+  schedule: SetupTrackSchedule | null
+  canWrite: boolean
+  size: string
+  /** Reads setup again, so the row shows the schedule the server holds: null when there is none, undefined when it could not be read. */
+  onChanged: () => Promise<SetupTrackSchedule | null | undefined>
+  onScheduled: () => void
+}) {
+  const save = useMutation({ ...putApiV1ProjectsByNameScheduleMutation({ client: heyClient }), meta: { skipGlobalErrorToast: true } })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const isScan = kind === SchedulableRunKinds['site-audit']
+  const noun = isScan ? 'scan' : 'check'
+  // The schedule takes the pressed button's place, so focus and what a screen reader hears go with it.
+  const timingRef = useRef<HTMLDivElement>(null)
+  const moveFocus = useRef(false)
+  useEffect(() => {
+    if (!moveFocus.current || !timingRef.current) return
+    moveFocus.current = false
+    if (document.activeElement === null || document.activeElement === document.body) timingRef.current.focus()
+  }, [state])
+
+  const repeatWeekly = async () => {
+    if (saving) return
+    setSaving(true)
+    setError(null)
+    const timezone = timeZoneOrUtc(Intl.DateTimeFormat().resolvedOptions().timeZone)
+    let conflict = false
+    try {
+      await save.mutateAsync({
+        path: { name: projectName },
+        body: {
+          kind,
+          recurrence: weeklyRecurrenceFrom(new Date(), timezone),
+          timezone,
+          enabled: true,
+          providers: [],
+          // The first scan here checks links; a repeat that did not would read as links nobody checked.
+          ...(isScan ? { siteAudit: { checkDeadLinks: true } } : {}),
+          // Create only: a schedule someone else made first is shown, never replaced.
+          expectedUpdatedAt: null,
+        },
+      })
+      onScheduled()
+    } catch (caught) {
+      conflict = extractApiErrorInfo(caught).code === 'SCHEDULE_VERSION_CONFLICT'
+      if (!conflict) {
+        setError(`The weekly ${noun} could not be turned on. ${extractErrorMessage(caught)}`)
+        setSaving(false)
+        return
+      }
+    }
+    moveFocus.current = true
+    if (await onChanged() === null) {
+      // Nothing took the button's place, so focus stays on it.
+      moveFocus.current = false
+      if (conflict) setError('Another schedule was saved first and has since been removed. Try again.')
+    }
+    setSaving(false)
+  }
+
+  if (state === 'offer' || !schedule) {
+    return (
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 first:mt-0">
+        <p className="min-w-0 flex-1 basis-64 text-copy-14 text-secondary">{size}</p>
+        <Button type="button" variant="secondary" className="max-sm:w-full" aria-disabled={saving || undefined} onClick={() => { void repeatWeekly() }}>
+          {saving ? 'Saving…' : isScan ? 'Scan every week' : 'Check every week'}
+        </Button>
+        {error ? <p role="alert" className="w-full text-copy-14 text-negative">{error}</p> : null}
+      </div>
+    )
+  }
+  const next = schedule.nextRunAt ? formatZonedTimestamp(schedule.nextRunAt, schedule.timezone) : null
+  return (
+    <div className="mt-4 flex flex-wrap items-start justify-between gap-x-4 gap-y-2 first:mt-0">
+      <div ref={timingRef} tabIndex={-1} className="min-w-0 flex-1 basis-64 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 focus-visible:ring-offset-2 focus-visible:ring-offset-bg">
+        <p className="text-copy-14 text-primary">{state === 'on' ? 'Repeats' : 'Paused'} · {scheduleTimingLabel(schedule)}</p>
+        {next ? (
+          <p className="mt-1 text-copy-13 text-secondary">
+            Next {noun}: {next}.
+            {/* Canonry starts a missed run once it is back. A server someone else runs is theirs to keep up. */}
+            {isLoopbackHostname(window.location.hostname) ? ` If Canonry is stopped, the ${noun} waits for it.` : null}
+          </p>
+        ) : null}
+      </div>
+      {canWrite ? (
+        <Link
+          className="shrink-0 text-label-14 text-secondary underline underline-offset-4 hover:text-primary"
+          to="/projects/$projectName/settings"
+          params={{ projectName }}
+          search={{ scheduleKind: kind }}
+          hash="scheduled-runs"
+        >
+          Change<span className="sr-only">{` ${noun} schedule`}</span>
+        </Link>
+      ) : null}
     </div>
   )
 }
@@ -539,6 +919,8 @@ function AgentReadinessRow({
   canWrite,
   onStarted,
   onCancelled,
+  onOpenResult,
+  repeat,
 }: {
   projectName: string
   projectId: string | null
@@ -548,6 +930,9 @@ function AgentReadinessRow({
   canWrite: boolean
   onStarted: (runId: string) => Promise<void>
   onCancelled: () => Promise<unknown>
+  onOpenResult: () => void
+  /** What the row says about repeating the scan, null for nothing. */
+  repeat: ReactNode
 }) {
   const siteAudit = useTriggerSiteAudit()
   const { onboardingSessionId, emit } = useOnboardingTelemetry('platform')
@@ -629,6 +1014,7 @@ function AgentReadinessRow({
           <InfoTooltip text={CRAWL_CONSENT_HELP} />
         </span>
       )
+      body = repeat
       action = startButton(state === SetupTrackStates.cancelled ? 'Run audit scan again' : 'Run audit scan')
       break
     case SetupTrackStates.queued:
@@ -674,18 +1060,28 @@ function AgentReadinessRow({
       const result = track.result
       summary = agentReadinessDiagnosticLines(track).join(' ') || null
       // The score carries the same weight as the AI Visibility figures beside it.
-      body = result ? (
-        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-          <span className="text-heading-20 tabular-nums text-heading">{result.score === null ? '–' : Math.round(result.score)}</span>
-          <span className="text-label-14 text-secondary">
-            {result.score === null ? 'Score unavailable' : state === SetupTrackStates.partial ? 'of 100 so far' : 'of 100'}
-            {' · '}{plural(result.pagesScored, 'page scored', 'pages scored')}
-          </span>
-        </p>
-      ) : <p className="text-copy-14 text-secondary">The scan finished.</p>
+      body = (
+        <>
+          {result ? (
+            <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+              <span className="text-heading-20 tabular-nums text-heading">{result.score === null ? '–' : Math.round(result.score)}</span>
+              <span className="text-label-14 text-secondary">
+                {result.score === null ? 'Score unavailable' : state === SetupTrackStates.partial ? 'of 100 so far' : 'of 100'}
+                {' · '}{plural(result.pagesScored, 'page scored', 'pages scored')}
+              </span>
+            </p>
+          ) : <p className="text-copy-14 text-secondary">The scan finished.</p>}
+          {repeat}
+        </>
+      )
       action = (
         <Button asChild variant="ghost">
-          <Link to="/projects/$projectName/agent-readiness" params={{ projectName }} search={{ siteHealthRunId: track.runId ?? undefined }}>
+          <Link
+            to="/projects/$projectName/agent-readiness"
+            params={{ projectName }}
+            search={{ siteHealthRunId: track.runId ?? undefined }}
+            onClick={onOpenResult}
+          >
             Open Agent Readiness
             <ArrowRight className="size-4" aria-hidden="true" />
           </Link>
@@ -696,6 +1092,7 @@ function AgentReadinessRow({
     case SetupTrackStates.failed:
       // A setup error puts its next step on its own line.
       summary = <span className="whitespace-pre-line">{`The scan did not finish.${track.error ? ` ${track.error}` : ''}`}</span>
+      body = repeat
       action = startButton('Run audit scan again')
       break
     default: {
@@ -777,6 +1174,9 @@ function AiVisibilityRow({
   onClosePanel,
   onLaunched,
   onCancelled,
+  onOpenResult,
+  repeat,
+  managed,
   starting,
   primary,
   canWrite,
@@ -791,6 +1191,11 @@ function AiVisibilityRow({
   onClosePanel: () => void
   onLaunched: (runId: string) => void
   onCancelled: () => Promise<unknown>
+  onOpenResult: () => void
+  /** What the row says about repeating the check, null for nothing. */
+  repeat: ReactNode
+  /** The deployment starts the checks, so nobody is offered or told to run one. */
+  managed: boolean
   /** A check queued here that the setup read does not list yet. */
   starting: boolean
   primary: boolean
@@ -799,12 +1204,15 @@ function AiVisibilityRow({
 }) {
   const state = starting ? SetupTrackStates.queued : track.state
   const variant = primary ? 'default' : 'secondary'
+  const repair = neededRepair(track)
   if (panelStep !== null) {
     return (
       <SetupTrackerRow id="setup-ai-visibility" title="AI Visibility" mark={setupRowMark(state)} trailing={<SetupTrackBadge state={state} />} childrenManageFocus>
         <AiVisibilitySetupPanel
           projectName={projectName}
           initialStep={panelStep}
+          // The project's own engines are listed beside the check.
+          replaceModels={repair?.place === EngineModelSources.project}
           hasBaseline={track.baselineRunId !== null}
           onClose={onClosePanel}
           onLaunched={onLaunched}
@@ -812,6 +1220,62 @@ function AiVisibilityRow({
       </SetupTrackerRow>
     )
   }
+
+  const failed = state === SetupTrackStates.failed
+  const failedEngines = track.failedEngines ?? []
+  // A failed check's one line repeats what its engines say; a partial one's names only what no engine is to blame for.
+  const reason = failed && failedEngines.length > 0 ? null : track.error
+  const retry = canWrite && !managed ? missingAnswersRetry(track) : 'none'
+  const offer = repairOffer(canWrite, isAdmin, repair?.place ?? null)
+  // Engine by engine: what to do first, the engine's own words one step away.
+  const failure = failedEngines.length > 0 || reason ? (
+    <div className="space-y-2">
+      {failedEngines.map((engine) => {
+        const name = providerDisplayName(engine.provider)
+        // The account belongs to the connection: a routed model's credit is OpenRouter's. Answers being added now may settle what to do.
+        const remedy = track.filling ? null : providerFailureRemedy(engine, providerDisplayName(providerConnectionName(engine.provider)), retry)
+        const hold = track.filling ? null : engineHoldNote(engine, retry, formatSweepInstant)
+        // Only the engine's message says what went wrong, which model and why, or which requests it refused.
+        const showMessageOpen = engine.code === ProviderErrorCodes.UNKNOWN || engine.code === ProviderErrorCodes.MODEL_UNAVAILABLE
+          || (engine.code === ProviderErrorCodes.PROVIDER_AUTH && engineStillAnswers(engine))
+        return (
+          <div key={engine.provider} className="rounded-md border border-caution px-3 py-2">
+            {remedy
+              ? <p className="text-copy-14 text-primary">{remedy}</p>
+              : <p className="break-words text-copy-14 text-primary">{name}: {engine.message}</p>}
+            {hold ? <p className="mt-1 text-copy-14 text-secondary">{hold}</p> : null}
+            {remedy ? (
+              <details open={showMessageOpen || undefined} className="mt-1">
+                <summary className="cursor-pointer text-label-13 text-secondary">Engine message</summary>
+                <p className="mt-1 break-words text-copy-13 text-secondary">{name}: {engine.message}</p>
+              </details>
+            ) : null}
+          </div>
+        )
+      })}
+      {reason ? <p className="break-words rounded-md border border-caution px-3 py-2 text-copy-14 text-primary">{reason}</p> : null}
+      {retry === 'fill' && track.runId ? (
+        <p className="text-copy-14 text-secondary">
+          Fill in the missing answers from a terminal: <code className="break-all text-copy-13-mono text-heading">{`cnry run fill ${track.runId}`}</code>
+        </p>
+      ) : null}
+      {track.filling ? <p className="text-copy-14 text-secondary">The missing answers are being added now.</p> : null}
+      {repair && offer === null ? (
+        <p className="text-copy-14 text-secondary">Ask an administrator to {repair.model ? 'choose another model' : 'check the AI engine settings'}.</p>
+      ) : null}
+    </div>
+  ) : null
+  const again = canWrite && !managed && newCheckHelps(track)
+  const repairActions = offer || again ? (
+    <>
+      {offer === EngineModelSources.plan
+        ? <Button asChild variant="outline"><Link to="/projects/$projectName/portfolio" params={{ projectName }}>Open measurement plan</Link></Button>
+        : offer
+          ? <Button type="button" variant="outline" onClick={() => onOpenPanel(offer === EngineModelSources.project ? 'first-check' : 'engine')}>Change AI engines</Button>
+          : null}
+      {again ? <Button type="button" variant={variant} onClick={() => onOpenPanel(panelStepFor(track.blockedBy) ?? 'first-check')}>Run check again</Button> : null}
+    </>
+  ) : null
 
   let summary: ReactNode = null
   let body: ReactNode = null
@@ -821,6 +1285,7 @@ function AiVisibilityRow({
     case SetupTrackStates.cancelled: {
       const next = aiVisibilityNextStep(track, brand, domain)
       summary = state === SetupTrackStates.cancelled ? `The last check was cancelled. ${next.line}` : next.line
+      body = repeat
       if (canWrite) {
         const step = next.step
         action = step === 'plan'
@@ -891,68 +1356,40 @@ function AiVisibilityRow({
       summary = result
         ? `${state === SetupTrackStates.partial ? 'Partial results' : isBaseline ? 'Baseline' : 'Latest check'} · ${plural(result.answers, 'answer', 'answers')} from ${plural(result.engines, 'engine', 'engines')}${track.finishedAt ? ` · ${formatSweepInstant(track.finishedAt)}` : ''}`
         : 'The check finished.'
-      body = result ? (
+      body = result || failure ? (
         <>
-          <FirstResultTable
-            byClass={result.queryCountsByClass}
-            pooled={result.queryCounts}
-            caption={isBaseline ? undefined : 'Latest AI Visibility check by query class'}
-          />
-          {isBaseline ? <p className="mt-3 text-copy-13 text-secondary">Later checks are compared with this baseline.</p> : null}
-          {track.runId ? <ExampleAnswer runId={track.runId} projectName={projectName} /> : null}
+          {result ? (
+            <>
+              <FirstResultTable
+                byClass={result.queryCountsByClass}
+                pooled={result.queryCounts}
+                caption={isBaseline ? undefined : 'Latest AI Visibility check by query class'}
+              />
+              {isBaseline ? <p className="mt-3 text-copy-13 text-secondary">Later checks are compared with this baseline.</p> : null}
+              {track.runId ? <ExampleAnswer runId={track.runId} projectName={projectName} /> : null}
+            </>
+          ) : null}
+          {failure ? <div className="mt-4">{failure}</div> : null}
+          {repeat}
         </>
-      ) : null
+      ) : repeat
       action = (
-        <Button asChild variant="ghost">
-          <Link to="/projects/$projectName" params={{ projectName }}>
-            Open AI Visibility
-            <ArrowRight className="size-4" aria-hidden="true" />
-          </Link>
-        </Button>
+        <>
+          {repairActions}
+          <Button asChild variant="ghost">
+            <Link to="/projects/$projectName" params={{ projectName }} onClick={onOpenResult}>
+              Open AI Visibility
+              <ArrowRight className="size-4" aria-hidden="true" />
+            </Link>
+          </Button>
+        </>
       )
       break
     }
     case SetupTrackStates.failed: {
       summary = track.baselineRunId === null ? 'The check did not finish. No baseline was saved.' : 'The check did not finish. Earlier results are unchanged.'
-      const adminNote = isAdmin ? null : <p className="text-copy-14 text-secondary">Ask an administrator to check the AI engine connection.</p>
-      const failedEngines = track.failedEngines ?? []
-      // Engine by engine: what to do first, the engine's own words one step away.
-      body = failedEngines.length > 0 ? (
-        <div className="space-y-2">
-          {failedEngines.map((engine) => {
-            const name = providerDisplayName(engine.provider)
-            // The account belongs to the connection: a routed model's credit is OpenRouter's.
-            const remedy = providerFailureRemedy(engine.code, providerDisplayName(providerConnectionName(engine.provider)))
-            return (
-              <div key={engine.provider} className="rounded-md border border-caution px-3 py-2">
-                {remedy ? (
-                  <>
-                    <p className="text-copy-14 text-primary">{remedy}</p>
-                    <details className="mt-1">
-                      <summary className="cursor-pointer text-label-13 text-secondary">Engine message</summary>
-                      <p className="mt-1 break-words text-copy-13 text-secondary">{name}: {engine.message}</p>
-                    </details>
-                  </>
-                ) : <p className="break-words text-copy-14 text-primary">{name}: {engine.message}</p>}
-              </div>
-            )
-          })}
-          {adminNote}
-        </div>
-      ) : track.error ? (
-        <div className="rounded-md border border-caution px-3 py-2">
-          <p className="break-words text-copy-14 text-primary">{track.error}</p>
-          {adminNote ? <div className="mt-1">{adminNote}</div> : null}
-        </div>
-      ) : null
-      if (canWrite) {
-        action = (
-          <>
-            {isAdmin ? <Button type="button" variant="ghost" onClick={() => onOpenPanel('engine')}>Change AI engines</Button> : null}
-            <Button type="button" variant={variant} onClick={() => onOpenPanel('first-check')}>Run check again</Button>
-          </>
-        )
-      }
+      body = failure && repeat ? <>{failure}{repeat}</> : failure ?? repeat
+      action = repairActions
       break
     }
     default: {

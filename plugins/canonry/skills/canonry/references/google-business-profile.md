@@ -130,7 +130,7 @@ does not change ADC. See [Google's ADC configuration and search order](https://c
 
 ### Create OAuth client credentials
 
-1. Cloud Console → APIs & Services → **OAuth consent screen** → set up consent (External works). Add your own email under "Test users" while the app is in test mode.
+1. Cloud Console → APIs & Services → **OAuth consent screen** → set up consent (External works). Then open **Audience** and choose **Publish app**. In Testing, Google ends each connection after seven days.
 2. Cloud Console → APIs & Services → **Credentials** → **+ Create Credentials** → **OAuth client ID**.
 3. Application type: **Web application**.
 4. Register the exact redirect URI that `canonry gbp connect <project>` prints. A default local install uses `http://localhost:4100/api/v1/google/callback`. Include the base path if your Canonry URL has one.
@@ -337,7 +337,8 @@ Validated against three live businesses of different types (a computer-support s
 |---|---|---|
 | Every API call returns HTTP 403 | Access form not yet approved (0 QPM) | Submit the form; wait for approval email. Check quota in Cloud Console. |
 | `redirect_uri_mismatch` during connect | The OAuth client lacks the Canonry callback URL | Add the exact URI that `canonry gbp connect <project>` prints |
-| "App not verified" warning at consent | Consent screen in test mode | Add the OAuth user to test users, or publish the consent screen |
+| "App not verified" warning at consent | The app is External and its status is **Testing** | Choose **Publish app** on the Audience page. The sign-in needs no review by Google. The access form above is a separate step |
+| The connection stops every seven days | The app is External and its status is **Testing** | Choose **Publish app** on the Audience page, then run `canonry gbp connect <project>` again |
 | Empty accounts list after connect | OAuth user lacks manager access on any profile | Ask the profile owner to add the user at [business.google.com](https://business.google.com) → Users |
 | Lodging endpoint returns 400 `FAILED_PRECONDITION` | Location primary category is not a lodging category | Update the primary category in the GBP UI to `Hotel`, `Resort`, `Motel`, etc. |
 | Lodging returns 200 with only `{ "name": ... }` | The GBP Lodging API returned no readable structured groups. In live testing this happened even when the "Hotel details" panel had amenities set | Not an error, and not proof of a gap. Surface as a verify: have the operator check the "Hotel details" panel; flag only if genuinely unset there |

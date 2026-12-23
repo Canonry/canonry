@@ -63,12 +63,14 @@ function renderProjectSetup(options: {
   panel: boolean
   /** Where the panel opens: the tracker picks it from the server's blocker. */
   panelStep?: SetupPanelStep
+  panelReplaceModels?: boolean
   /** The tracker's `hasBaseline`: the setup read names a baseline run. */
   panelHasBaseline?: boolean
   projectScoped?: boolean
   complete?: boolean
   providerReady?: boolean
   projectProviders?: string[]
+  projectModels?: Record<string, string>
   readyProviderNames?: string[]
   cdpStatus?: { connected?: boolean; browserVersion?: string }
   cdpResponse?: () => Response | Promise<Response>
@@ -104,6 +106,7 @@ function renderProjectSetup(options: {
   }))
   const project = structuredClone(fixture.dashboard.projects[0]!)
   project.project.providers = options.projectProviders ?? project.project.providers
+  project.project.providerModels = options.projectModels ?? project.project.providerModels
   fixture.dashboard.projects = [project]
   fixture.dashboard.runs = options.complete
     ? fixture.dashboard.runs.filter(run => run.projectId === project.project.id)
@@ -187,7 +190,7 @@ function renderProjectSetup(options: {
       <AccountProvider account={null} apiKey={options.apiKey}>
         <DashboardProvider value={fixture}>
           {options.panel
-            ? <AiVisibilitySetupPanel projectName={project.project.name} initialStep={panel.initialStep} hasBaseline={options.panelHasBaseline} onClose={panel.onClose} onLaunched={panel.onLaunched} />
+            ? <AiVisibilitySetupPanel projectName={project.project.name} initialStep={panel.initialStep} replaceModels={options.panelReplaceModels} hasBaseline={options.panelHasBaseline} onClose={panel.onClose} onLaunched={panel.onLaunched} />
             : <SetupPage visibilityProjectName={options.projectScoped === false ? undefined : project.project.name} />}
         </DashboardProvider>
       </AccountProvider>
@@ -340,14 +343,27 @@ test('the tracker panel shows one step at a time under the row: the AI engine, t
 
 test.each([
   { complete: false, heading: 'Run your first AI Visibility check', run: 'Run first check', step: '·3First check' },
-  // A project with a baseline reviews a later check, not its first.
-  { complete: true, heading: 'Run an AI Visibility check', run: 'Run check', step: '·3Check' },
-])('the tracker panel opened at the check review shows it and nothing to skip (saved baseline: $complete)', async ({ complete, heading, run, step }) => {
-  const { panel } = renderProjectSetup({ panel: true, panelStep: 'first-check', complete, panelHasBaseline: complete, queryResponse: () => jsonResponse([{ id: 'query-1', query: 'best local dentist' }]) })
+  // A project with a baseline reviews a later check, not its first. Its engines can be changed, behind a closed list.
+  { complete: true, replaceModels: false, heading: 'Run an AI Visibility check', run: 'Run check', step: '·3Check' },
+  // After a check that failed only because its models are gone, the list to choose others from is open.
+  { complete: false, replaceModels: true, heading: 'Run your first AI Visibility check', run: 'Run first check', step: '·3First check' },
+  // So is a direct engine's model that this project chose itself, with no OpenRouter connected.
+  { complete: false, replaceModels: true, ownModel: 'gemini-gone', heading: 'Run your first AI Visibility check', run: 'Run first check', step: '·3First check' },
+])('the tracker panel opened at the check review shows it and nothing to skip (saved baseline: $complete, models gone: $replaceModels, own model: $ownModel)', async ({ complete, replaceModels, ownModel, heading, run, step }) => {
+  const gemini = { name: 'gemini', displayName: 'Gemini', mode: 'api', modelConfigurable: true, defaultModel: 'gemini-a', knownModels: [{ id: 'gemini-a', displayName: 'Gemini A', tier: 'standard' }], modelValidationPattern: { source: '^gemini-', flags: '' }, modelValidationHint: 'Use a Gemini model ID.' }
+  const engines = ownModel
+    ? { projectProviders: ['gemini'], projectModels: { gemini: ownModel }, settingsResponse: () => jsonResponse({ providers: [{ name: 'gemini', displayName: 'Gemini', configured: true, model: 'gemini-a' }], providerCatalog: [gemini], google: { configured: false }, bing: { configured: false } }) }
+    : { openRouter: replaceModels !== undefined, projectProviders: replaceModels === undefined ? undefined : ['openrouter:vendor/model-a'] }
+  const { panel } = renderProjectSetup({ panel: true, panelStep: 'first-check', complete, panelHasBaseline: complete, panelReplaceModels: replaceModels, ...engines, queryResponse: () => jsonResponse([{ id: 'query-1', query: 'best local dentist' }]) })
 
   expect(await screen.findByRole('heading', { level: 3, name: heading })).toBeTruthy()
   expect(screen.getByRole('button', { name: run })).toBeTruthy()
   expect(within(screen.getByRole('list', { name: 'AI Visibility steps' })).getAllByRole('listitem').at(-1)?.textContent).toBe(step)
+  const engineList = screen.queryByText('Change engines', { selector: 'summary' })
+  expect(engineList?.closest('details')?.open).toBe(replaceModels)
+  // Focus starts where the work is: at the open list, else at the review's heading.
+  await waitFor(() => expect(document.activeElement).toBe(replaceModels ? engineList : screen.getByRole('heading', { level: 3, name: heading })))
+  if (ownModel) expect((await screen.findByRole('textbox', { name: 'Gemini custom model ID' }) as HTMLInputElement).value).toBe(ownModel)
   // A saved baseline does not turn the review into an exit: the tracker asked for a check.
   expect(screen.queryByText(/has saved AI Visibility results/)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Finish without running' })).toBeNull()

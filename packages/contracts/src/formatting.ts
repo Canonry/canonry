@@ -243,6 +243,42 @@ export function formatIsoDateInTimeZone(iso: string, timeZone: string): string {
   }
 }
 
+/** Whether this runtime's calendar knows a timezone by this name. */
+export function isValidTimezone(timeZone: string): boolean {
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone })
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The zone a new schedule takes from this computer or browser. A machine that
+ * cannot tell its own zone names one no calendar has (`Etc/Unknown`), which a
+ * schedule save refuses, so there the schedule counts in UTC.
+ */
+export function timeZoneOrUtc(timeZone: string | undefined): string {
+  return timeZone !== undefined && isValidTimezone(timeZone) ? timeZone : 'UTC'
+}
+
+/**
+ * `HH:mm` on a 24-hour clock for an instant as observed in `timeZone`. Falls
+ * back to UTC as `formatIsoDateInTimeZone` does, so the two always name the
+ * same moment.
+ */
+export function formatTimeInTimeZone(iso: string, timeZone: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return iso
+  try {
+    const { hour, minute } = readZonedParts(zonedClockFormat(timeZone), date)
+    if (hour && minute) return `${hour}:${minute}`
+  } catch {
+    // An unusable zone reads as UTC below.
+  }
+  return date.toISOString().slice(11, 16)
+}
+
 // Ordinals in the four-digit ISO calendar. UTC midnight has no DST gaps.
 // Date.UTC(year, ...) remaps years 0..99 to the twentieth century.
 const DAY_MS = 86_400_000

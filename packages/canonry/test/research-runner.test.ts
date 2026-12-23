@@ -157,7 +157,10 @@ describe('executeResearchRun', () => {
     const now = new Date().toISOString()
     db.insert(usageCounters).values({ id: 'u', scope: 'p:test', period: now.slice(0, 10), metric: 'queries', count: 9, updatedAt: now }).run()
     await executeResearchRun(db, registry, 'r', 'p')
-    expect(db.select().from(researchRuns).get()?.status).toBe('failed')
+    expect(db.select().from(researchRuns).get()).toMatchObject({
+      status: 'failed',
+      error: "Daily quota exceeded for test: 9 queries used today, limit is 10. This batch needs 2 more. Allow more requests per day in the engine's settings, or run again after midnight UTC.",
+    })
     expect(db.select().from(usageCounters).get()?.count).toBe(9)
   })
 

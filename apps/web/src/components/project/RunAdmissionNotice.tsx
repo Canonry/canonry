@@ -45,6 +45,7 @@ function accountFailure(code: ProviderErrorCode): { sentence: (subject: Subject)
     case ProviderErrorCodes.PROVIDER_AUTH:
       return { sentence: subject => `${subject.possessive} key was rejected or access was denied`, label: providerFailureLabel(code) }
     // Never held back for these; named as the API names them.
+    case ProviderErrorCodes.MODEL_UNAVAILABLE:
     case ProviderErrorCodes.RATE_LIMITED:
     case ProviderErrorCodes.PROVIDER_UNAVAILABLE:
     case ProviderErrorCodes.NETWORK:

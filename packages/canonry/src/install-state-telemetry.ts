@@ -3,12 +3,9 @@ import {
   adsConnections,
   auditLog,
   backlinkSummaries,
-  bingConnections,
   competitors,
   discoverySessions,
-  gaConnections,
   googleAdsConnections,
-  googleConnections,
   gtmConnections,
   llmUsageEvents,
   notifications,
@@ -55,7 +52,7 @@ const INSTALL_STATE_INTERVAL_MS = 24 * 60 * 60_000
 
 export interface InstallStateSources {
   db: DatabaseClient
-  /** The running server's config: providers, WordPress, CDP and the Aero settings. */
+  /** The running server's config: providers, Google, GA4, Bing and WordPress connections, CDP and the Aero settings. */
   config: CanonryConfig
   /** Whether Aero runs on this server; its provider and model are reported only then. */
   agentEnabled: boolean
@@ -90,10 +87,10 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
   const projectIds = db.select({ id: projects.id }).from(projects)
   const total = (query: { get: () => { value: number } | undefined }): number => whole(query.get()?.value)
 
-  const googleByType = new Map(db.select({ type: googleConnections.connectionType, value: count() })
-    .from(googleConnections).groupBy(googleConnections.connectionType).all()
-    .map(row => [row.type, whole(row.value)]))
-  const gaServiceAccounts = total(db.select({ value: count() }).from(gaConnections))
+  // These connections are saved in config.yaml. Only the demo fills their database tables.
+  const google = config.google?.connections ?? []
+  const ga4ServiceAccounts = config.ga4?.connections?.length ?? 0
+  const bing = config.bing?.connections?.length ?? 0
   const trafficByType = db.select({ type: trafficSources.sourceType, value: count() })
     .from(trafficSources)
     .where(and(isNull(trafficSources.archivedAt), ne(trafficSources.status, TrafficSourceStatuses.archived)))
@@ -103,7 +100,6 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
     .map(row => (row.config as { source?: unknown }).source)
   const agentWebhooks = webhookSources.filter(source => source === AGENT_WEBHOOK_SOURCE).length
   const webhooks = webhookSources.length - agentWebhooks
-  const bing = total(db.select({ value: count() }).from(bingConnections))
   const openAiAds = total(db.select({ value: count() }).from(adsConnections))
   const googleAdsConnected = total(db.select({ value: count() }).from(googleAdsConnections))
   const backlinkSources = total(db.select({ value: count() }).from(
@@ -120,7 +116,7 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
     webhooks,
     agentWebhooks,
     trafficSources: trafficByType.reduce((sum, row) => sum + whole(row.value), 0),
-    googleConnections: [...googleByType.values()].reduce((sum, value) => sum + value, 0) + gaServiceAccounts,
+    googleConnections: google.length + ga4ServiceAccounts,
     bingConnections: bing,
     backlinkSources,
     adsAccounts: openAiAds
@@ -128,9 +124,8 @@ function buildInstallState(sources: InstallStateSources, now: number, startedAt:
   }
 
   const connected = new Set<IntegrationName>()
-  if ((googleByType.get('gsc') ?? 0) > 0) connected.add(IntegrationNames.gsc)
-  if ((googleByType.get('ga4') ?? 0) > 0 || gaServiceAccounts > 0) connected.add(IntegrationNames.ga4)
-  if ((googleByType.get('gbp') ?? 0) > 0) connected.add(IntegrationNames.gbp)
+  for (const { connectionType } of google) connected.add(IntegrationNames[connectionType])
+  if (ga4ServiceAccounts > 0) connected.add(IntegrationNames.ga4)
   if (bing > 0) connected.add(IntegrationNames.bing)
   if (googleAdsConnected > 0) connected.add(IntegrationNames.google_ads)
   if (total(db.select({ value: count() }).from(gtmConnections)) > 0) connected.add(IntegrationNames.gtm)

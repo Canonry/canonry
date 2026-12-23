@@ -2,7 +2,7 @@ import { afterEach, test, expect, vi } from 'vitest'
 
 afterEach(() => vi.useRealTimers())
 import { createTask } from 'node-cron'
-import { previewScheduleTiming, reconciledRunAt, resolvePreset, validateCron, isValidTimezone, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
+import { previewScheduleTiming, reconciledRunAt, resolvePreset, validateCron, nextRunFromCron, nextRunFromRecurrence, nextRunFromSchedule } from '../src/schedule-utils.js'
 
 // --- resolvePreset ---
 
@@ -65,20 +65,6 @@ test('validateCron rejects invalid cron expressions', () => {
     .toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR', details: expect.objectContaining({ reason: 'cron-unreadable', field: 'minute' }) }))
   expect(previewScheduleTiming(timing, { requireFuture: false, storedCron: cron }).nextRunAt).toBeNull()
   expect(() => previewScheduleTiming(timing, { storedCron: cron })).toThrow(expect.objectContaining({ code: 'VALIDATION_ERROR' }))
-})
-
-// --- isValidTimezone ---
-
-test('isValidTimezone accepts known IANA timezone', () => {
-  expect(isValidTimezone('UTC')).toBe(true)
-  expect(isValidTimezone('America/New_York')).toBe(true)
-  expect(isValidTimezone('Europe/London')).toBe(true)
-})
-
-test('isValidTimezone rejects invalid timezone strings', () => {
-  expect(isValidTimezone('not/a-zone')).toBe(false)
-  expect(isValidTimezone('')).toBe(false)
-  expect(isValidTimezone('GMT+25')).toBe(false)
 })
 
 // --- nextRunFromCron ---

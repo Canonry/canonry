@@ -36,6 +36,7 @@ Start with the [architecture diagrams](architecture.md) to follow a query throug
 | [`owned-url-prefixes.md`](owned-url-prefixes.md) | current | operators, agents | Count citations to repositories, packages and other pages on shared sites |
 | [`query-visibility.md`](query-visibility.md) | current | operators, contributors | Query assignments, research promotion, market scopes, and frozen visibility results |
 | [`google-marketing.md`](google-marketing.md) | current | operators, agents | Google Ads and GTM setup, conversion evidence, integrity states, live-read authority, and v1 safety boundary |
+| [`guides/connect-search-data.md`](guides/connect-search-data.md) | current | operators, agents | Connect Search Console, Google Analytics and an SEO provider, refresh them daily, and turn real searches into tracked queries |
 | [`guides/ai-visibility-json.md`](guides/ai-visibility-json.md) | current | operators, agents | Export mentions, citations and wrong-subject verdicts, then compare branded and non-brand results |
 | [`guides/multi-location.md`](guides/multi-location.md) | current | operators | Track one domain across many cities: locations, sweeps and results by location |
 | [`guides/competitor-citation-gaps.md`](guides/competitor-citation-gaps.md) | current | operators, agents | Queries and exact answers where a tracked competitor is cited and the project is not |

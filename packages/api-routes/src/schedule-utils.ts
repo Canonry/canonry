@@ -6,7 +6,7 @@
 
 import { CronDate, CronExpressionParser } from 'cron-parser'
 import { createTask, parse as parseCron, validate as nodeCronReads, validateDetailed } from 'node-cron'
-import { calendarRecurrenceSchema, describeError, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
+import { calendarRecurrenceSchema, describeError, isValidTimezone, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
 import { cronFields } from './cron-fields.js'
 
 /**
@@ -79,16 +79,6 @@ export function validateCron(expr: string, onInvalid?: (field: string, value: st
     }
   }
   return true
-}
-
-/** Check whether a timezone identifier is valid using the Intl API. */
-export function isValidTimezone(tz: string): boolean {
-  try {
-    Intl.DateTimeFormat(undefined, { timeZone: tz })
-    return true
-  } catch {
-    return false
-  }
 }
 
 /** Older predictions may use either day field or the wrong DST offset.

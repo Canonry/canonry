@@ -10,6 +10,7 @@ describe('provider failures as outcome reasons', () => {
     expect(Object.fromEntries(providerErrorCodeSchema.options.map(code => [code, providerErrorOutcomeReason(code)]))).toEqual({
       PROVIDER_AUTH: 'INVALID_CREDENTIALS',
       PROVIDER_BILLING: 'BILLING',
+      MODEL_UNAVAILABLE: 'NOT_FOUND',
       RATE_LIMITED: 'RATE_LIMITED',
       PROVIDER_UNAVAILABLE: 'HTTP_5XX',
       NETWORK: 'NETWORK',

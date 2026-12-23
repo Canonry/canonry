@@ -1,4 +1,4 @@
-import { citationNotMeasuredLabel, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState, type RunErrorDto } from '@canonry/canonry-contracts'
+import { citationNotMeasuredLabel, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CalendarRecurrence, type CitationState as AnswerCitationState, type RunErrorDto, type ScheduleDto } from '@canonry/canonry-contracts'
 import { CITATION_NOT_MEASURED } from './citation-not-measured-copy.js'
 
 /** Common search-analytics metrics shared across GSC, Bing, etc. */
@@ -188,8 +188,35 @@ export function parsePreset(preset: string | null, cronExpr: string): { freq: st
   return { freq: 'custom', hour: 6, customCron: cronExpr }
 }
 
+function shortTimeZone(timezone: string): string {
+  return timezone === 'UTC' ? 'UTC' : (timezone.split('/').pop()?.replace(/_/g, ' ') ?? timezone)
+}
+
+/** A calendar repeat: by its weekday when weekly, otherwise by the day it counts from. */
+function calendarRecurrenceLabel(recurrence: CalendarRecurrence, timezone: string): string {
+  const tzShort = shortTimeZone(timezone)
+  const start = new Date(`${recurrence.startDate}T00:00:00Z`)
+  const startOn = (options: Intl.DateTimeFormatOptions) => Number.isNaN(start.getTime())
+    ? recurrence.startDate
+    : new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(start)
+  const [hours, minutes] = recurrence.time.split(':').map(Number)
+  const time = Number.isInteger(hours) && Number.isInteger(minutes)
+    ? new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' }).format(new Date(Date.UTC(1970, 0, 1, hours, minutes)))
+    : recurrence.time
+  if (recurrence.everyDays === 1) return `Every day at ${time} · ${tzShort}`
+  if (recurrence.everyDays === 7) return `Every ${startOn({ weekday: 'long' })} at ${time} · ${tzShort}`
+  return `Every ${recurrence.everyDays} days starting ${startOn({ month: 'short', day: 'numeric', year: 'numeric' })} at ${time} · ${tzShort}`
+}
+
+/** A schedule's timing as one phrase: its calendar repeat, its preset, or its cron expression. */
+export function scheduleTimingLabel(schedule: Pick<ScheduleDto, 'recurrence' | 'preset' | 'cronExpr' | 'timezone'>): string {
+  return schedule.recurrence
+    ? calendarRecurrenceLabel(schedule.recurrence, schedule.timezone)
+    : scheduleLabel(schedule.preset ?? null, schedule.cronExpr, schedule.timezone)
+}
+
 export function scheduleLabel(preset: string | null, cronExpr: string, timezone: string): string {
-  const tzShort = timezone === 'UTC' ? 'UTC' : (timezone.split('/').pop()?.replace(/_/g, ' ') ?? timezone)
+  const tzShort = shortTimeZone(timezone)
   if (!preset) return `Custom: ${cronExpr} · ${tzShort}`
   if (preset === 'twice-daily') return `Twice a day (6am & 6pm) · ${tzShort}`
   const dailyMatch = preset.match(/^daily(?:@(\d+))?$/)

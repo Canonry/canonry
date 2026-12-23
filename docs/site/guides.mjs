@@ -9,6 +9,7 @@ export const sections = {
     ['/recipes', 'Recipes', 'docs/site/recipes.md'],
   ],
   'Guides': [
+    ['/guides/connect-search-data', 'Connect your search data'],
     ['/guides/ai-visibility-json', 'AI mentions & citations as JSON'],
     ['/guides/multi-location', 'AI answers by city'],
     ['/guides/competitor-citation-gaps', 'Competitor gaps in AI answers'],

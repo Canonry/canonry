@@ -247,7 +247,8 @@ function latestFillFor(db: DatabaseClient, runId: string): RunFillRow | undefine
     .orderBy(desc(runFills.createdAt), desc(runFills.id)).get()
 }
 
-function activeFillFor(db: DatabaseClient, projectId: string): RunFillRow | undefined {
+/** The project's queued or running fill: at most one, whichever of its runs it fills. */
+export function activeFillFor(db: DatabaseClient, projectId: string): RunFillRow | undefined {
   return db.select().from(runFills)
     .where(and(eq(runFills.projectId, projectId), inArray(runFills.status, [...ACTIVE_STATUSES]))).get()
 }

@@ -4,12 +4,14 @@ import {
   runKindSchema,
   type OnboardingBlockReason,
   type OnboardingStep,
+  type OnboardingSurface,
   type RunKind,
 } from '@canonry/canonry-contracts'
 import type { HealthSnapshot } from '../view-models.js'
 
 const SESSION_KEY = 'canonry.onboarding-session.v1'
 const LAUNCHED_RUN_KEY = 'canonry.onboarding-launched-run.v1'
+const FINISH_SEEN_KEY = 'canonry.onboarding-finish-seen.v1'
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 const STEP_NAMES: readonly OnboardingStep[] = [
@@ -229,6 +231,37 @@ export function clearOnboardingRunLaunched(): void {
     }
   } catch {
     // Same as above: best effort.
+  }
+}
+
+const finishSeenFallback = new Set<string>()
+
+function parseSeenFinishList(raw: string | null): string[] {
+  if (!raw) return []
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((value): value is string => typeof value === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Claims the once-per-browser-session finish-step start for one project on a
+ * surface so revisiting or reloading setup does not double-count `finish`.
+ */
+export function claimOnboardingFinishStart(surface: OnboardingSurface, projectName: string): boolean {
+  const key = `${surface}:${projectName}`
+  try {
+    if (typeof window === 'undefined') return true
+    const seen = parseSeenFinishList(window.sessionStorage.getItem(FINISH_SEEN_KEY))
+    if (seen.includes(key)) return false
+    window.sessionStorage.setItem(FINISH_SEEN_KEY, JSON.stringify([...seen.slice(-49), key]))
+    return true
+  } catch {
+    if (finishSeenFallback.has(key)) return false
+    finishSeenFallback.add(key)
+    return true
   }
 }
 

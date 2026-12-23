@@ -150,7 +150,7 @@ engine accounts.
   (CLI: `--all-locations`); the preview counts only the default location, so
   multiply its requests by the number of locations. An Advanced plan sets each
   location itself: its preview already covers them, and it rejects
-  `allLocations`. The first check runs once and creates no schedule.
+  `allLocations`.
 - Before reading numbers, confirm the run finished (`canonry_run_get`). A
   partial run is a capture failure, not a low reading. Read a few branded
   answers to confirm each mention is about this business.
@@ -188,6 +188,9 @@ none tracked, propose some); branded answers should name the business almost
 every time. Asked why AI leaves the business out, give several possible
 factors (page content, links, listings on cited sites, entrenched
 competitors, each engine's habits), never one cause.
+
+Then propose a weekly repeat (stage 7) of each finished track whose `schedule`
+is null in `canonry_project_setup`.
 
 ## 5. Make the first plan
 
@@ -251,11 +254,10 @@ back. For a single gap, use `orchestration` Workflow 4.
 
 ## 7. Watch on a cadence
 
-- A check that runs only when someone remembers it is not monitoring. Each
-  schedule is standing approval for recurring work, so propose it with its
-  size: the requests per check from `canonry_run_preview` times the checks a
-  month. `canonry_schedule_preview` shows when it runs; `canonry_schedule_set`
-  saves it.
+- A schedule is standing approval for recurring work. Before you set or resume
+  one, propose it with its size: requests per check (`canonry_run_preview`)
+  times checks a month. `canonry_schedule_preview` shows when it runs;
+  `canonry_schedule_set` saves it.
 - **AI visibility checks.** Pick a cadence the operator can afford and keep it
   steady. More checks a month give tighter monthly comparisons; a month with
   fewer than 5 completed runs is too thin to call a move (`lowRunCount`).

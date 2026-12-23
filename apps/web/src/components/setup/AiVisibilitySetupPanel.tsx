@@ -92,10 +92,12 @@ function usePanelReads(projectName: string) {
  * tracker shows the check's progress and result from the server, so the panel
  * ends once the check is queued.
  */
-export function AiVisibilitySetupPanel({ projectName, initialStep, hasBaseline = false, onClose, onLaunched }: {
+export function AiVisibilitySetupPanel({ projectName, initialStep, replaceModels = false, hasBaseline = false, onClose, onLaunched }: {
   projectName: string
   /** Where the panel opens: the step that clears the server's blocker. */
   initialStep: SetupPanelStep
+  /** The last check failed only because its models are gone, so the list to choose others from starts open. */
+  replaceModels?: boolean
   /** The project already has a baseline (the setup read's `baselineRunId`), so this check is not its first. */
   hasBaseline?: boolean
   /** Back from the AI engine step: the tracker closes the panel. */
@@ -123,6 +125,7 @@ export function AiVisibilitySetupPanel({ projectName, initialStep, hasBaseline =
       settings={reads.settings}
       refresh={reads.refresh}
       initialStep={initialStep}
+      replaceModels={replaceModels}
       hasBaseline={hasBaseline}
       onClose={onClose}
       onLaunched={onLaunched}
@@ -130,11 +133,12 @@ export function AiVisibilitySetupPanel({ projectName, initialStep, hasBaseline =
   )
 }
 
-function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onClose, onLaunched }: {
+function PanelSteps({ project, settings, refresh, initialStep, replaceModels, hasBaseline, onClose, onLaunched }: {
   project: ApiProject
   settings: SettingsVm
   refresh: () => Promise<void>
   initialStep: SetupPanelStep
+  replaceModels: boolean
   hasBaseline: boolean
   onClose: () => void
   onLaunched: (runId: string) => void
@@ -213,7 +217,8 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
   const panelFocusPending = useRef(true)
   useEffect(() => {
     // The tracker replaces the button that opened this panel with the panel, so
-    // focus left on nothing moves to the panel's first heading once it shows.
+    // focus left on nothing moves to the panel once it shows: to a list opened
+    // for the operator, else to the first heading.
     // Focus the operator already moved elsewhere stays where it is.
     if (!panelFocusPending.current) return
     const active = document.activeElement
@@ -221,9 +226,14 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
       panelFocusPending.current = false
       return
     }
+    const openList = panelRef.current?.querySelector<HTMLElement>('details[open] > summary')
     const heading = panelRef.current?.querySelector<HTMLElement>('h3')
     if (!heading) return
     panelFocusPending.current = false
+    if (openList) {
+      openList.focus()
+      return
+    }
     heading.tabIndex = -1
     heading.focus()
   })
@@ -348,7 +358,7 @@ function PanelSteps({ project, settings, refresh, initialStep, hasBaseline, onCl
           </div>
         ) : (
           <>
-            <ChangeEngines engines={engines} />
+            <ChangeEngines engines={engines} startOpen={replaceModels} />
             <div className="space-y-3">
               <div className="section-head">
                 <div>

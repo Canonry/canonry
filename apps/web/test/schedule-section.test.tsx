@@ -1,4 +1,5 @@
-import { MANAGED_SWEEPS_COPY } from '../src/components/project/ManagedSweepStatus.js'
+import { MANAGED_SCANS_COPY, MANAGED_SWEEPS_COPY } from '../src/components/project/ManagedSweepStatus.js'
+import { scheduleUpsertRequestSchema, WILDCARD_SCOPE } from '@canonry/canonry-contracts'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
@@ -6,6 +7,7 @@ import { getApiV1ProjectsByNameSchedulesQueryKey } from '@canonry/canonry-api-cl
 
 import { ScheduleSection, SCHEDULE_COPY } from '../src/components/project/ScheduleSection.js'
 import { heyClient, type ApiSchedule } from '../src/api.js'
+import { AccountProvider } from '../src/contexts/account-context.js'
 import { createQueryClient } from '../src/queries/query-client.js'
 import { jsonResponse, mockFetch as baseMockFetch } from './mock-fetch.js'
 
@@ -737,4 +739,110 @@ test('requires a matching server preview before enabling a new local-time schedu
   expect(await screen.findByRole('alert')).toHaveProperty('textContent', 'Schedule timing could not be calculated')
   expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(true)
   expect(writes).toEqual([])
+})
+
+test('anchors the scheduled runs section for the NextSteps link', async () => {
+  const originalUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`
+  const scrollIntoView = vi.fn()
+  const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView')
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView })
+  onTestFinished(() => {
+    if (descriptor) Object.defineProperty(Element.prototype, 'scrollIntoView', descriptor)
+    else Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+    window.history.replaceState(null, '', originalUrl)
+  })
+  window.history.replaceState(null, '', '/settings#scheduled-runs')
+  const restore = mockFetch(() => jsonResponse([]))
+  onTestFinished(restore)
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
+  const { rerender } = render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" initialKind="site-audit" /></QueryClientProvider>)
+
+  const section = document.getElementById('scheduled-runs')
+  expect(section?.tagName).toBe('SECTION')
+  expect(section?.classList.contains('scroll-mt-24')).toBe(true)
+  expect(scrollIntoView).toHaveBeenCalledWith({ block: 'start' })
+  expect((screen.getByLabelText('Scheduled job') as HTMLSelectElement).value).toBe('site-audit')
+  expect(screen.getByText('An active schedule scans the full site, or up to the page budget saved under Agent Readiness audit scans.')).toBeTruthy()
+
+  // Router-driven initialKind updates sync the selector in place.
+  rerender(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" initialKind="answer-visibility" /></QueryClientProvider>)
+  expect((screen.getByLabelText('Scheduled job') as HTMLSelectElement).value).toBe('answer-visibility')
+})
+
+test('schedules the Agent Readiness audit scan with its own copy', async () => {
+  // A computer that cannot tell its zone names one no calendar has, and a save refuses that name.
+  const resolvedOptions = Intl.DateTimeFormat.prototype.resolvedOptions
+  const zone = vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions')
+    .mockImplementation(function (this: Intl.DateTimeFormat) { return { ...resolvedOptions.call(this), timeZone: 'Etc/Unknown' } })
+  onTestFinished(() => zone.mockRestore())
+  const previews: unknown[] = []
+  const writes: unknown[] = []
+  onTestFinished(baseMockFetch((url, init) => {
+    if (url.endsWith('/schedule/preview')) {
+      const timing = JSON.parse(String(init?.body)) as { timezone: string }
+      previews.push(timing)
+      return jsonResponse({ cronExpr: '0 6 * * *', recurrence: null, timezone: timing.timezone, nextRunAt: '2026-08-07T06:00:00.000Z' })
+    }
+    if (init?.method === 'PUT') {
+      writes.push(JSON.parse(String(init.body)))
+      return jsonResponse(makeSchedule({ kind: 'site-audit', id: 'schedule-site-audit' }))
+    }
+    return jsonResponse([])
+  }))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
+  render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
+
+  const job = screen.getByLabelText('Scheduled job') as HTMLSelectElement
+  expect([...job.options].find(option => option.value === 'site-audit')?.textContent).toBe('Agent Readiness audit scan')
+  fireEvent.change(job, { target: { value: 'site-audit' } })
+  expect((screen.getByLabelText('Scheduled job') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('Agent Readiness audit scan')
+  // Setup's first look stops at 100 pages; a scheduled scan does not, so the page says what it covers.
+  expect(await screen.findByText('An active schedule scans the full site, or up to the page budget saved under Agent Readiness audit scans.')).toBeTruthy()
+  expect(await screen.findByText('No schedule configured.')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Set schedule' }))
+  await waitFor(() => expect((screen.getByRole('button', { name: SCHEDULE_COPY.save }) as HTMLButtonElement).disabled).toBe(false))
+  expect(previews).toHaveLength(1)
+  expect(previews[0]).toMatchObject({ preset: 'daily@6', timezone: 'UTC' })
+  fireEvent.click(screen.getByRole('button', { name: SCHEDULE_COPY.save }))
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0]).toMatchObject({ kind: 'site-audit', enabled: true, expectedUpdatedAt: null })
+  expect(scheduleUpsertRequestSchema.safeParse(writes[0]).success).toBe(true)
+})
+
+test('a managed Agent Readiness schedule stays read-only for non-admins and says who runs it', async () => {
+  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
+  onTestFinished(mockFetch(() => jsonResponse([])))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
+  // A project-scoped write key has canWrite=true and isAdmin=false, proving the
+  // managedReadOnly gate independently of canWrite.
+  render(
+    <QueryClientProvider client={client}>
+      <AccountProvider
+        account={null}
+        apiKey={{ id: 'key-1', scopes: [WILDCARD_SCOPE], projectId: 'project-1', readOnly: false }}
+      >
+        <ScheduleSection projectName="citypoint" />
+      </AccountProvider>
+    </QueryClientProvider>,
+  )
+  fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: 'site-audit' } })
+  expect(await screen.findByText(MANAGED_SCANS_COPY)).toBeTruthy()
+  expect(screen.queryByText('An active schedule scans the full site, or up to the page budget saved under Agent Readiness audit scans.')).toBeNull()
+  expect(screen.queryByRole('button', { name: /Set schedule|Edit schedule|Pause|Resume|Remove|Save schedule/ })).toBeNull()
+})
+
+test('a managed Agent Readiness schedule keeps next-scan settings for administrators', async () => {
+  window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds: ['site-audit'] } }
+  onTestFinished(mockFetch(() => jsonResponse([])))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  onTestFinished(() => client.clear())
+  render(<QueryClientProvider client={client}><ScheduleSection projectName="citypoint" /></QueryClientProvider>)
+  fireEvent.change(screen.getByLabelText('Scheduled job'), { target: { value: 'site-audit' } })
+  expect(await screen.findByText('No schedule configured.')).toBeTruthy()
+  expect(screen.queryByText(MANAGED_SCANS_COPY)).toBeNull()
+  expect(screen.getByRole('button', { name: '+ Set schedule' })).toBeTruthy()
 })

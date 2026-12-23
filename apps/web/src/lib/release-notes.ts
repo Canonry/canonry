@@ -36,6 +36,30 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
+    version: '7.205.0',
+    // Read-only accounts have no link to a project's setup page and cannot open its
+    // settings. A hosted deployment may time the scans and checks itself.
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [
+      {
+        title: 'Next steps after your first result',
+        text: 'Your setup page now suggests what to do once either the Agent Readiness audit scan or the first AI Visibility check has a result.',
+        bullets: [
+          whatsNewOnly ? 'Set up your agent' : 'Set up your agent, with prompts to copy on a local install',
+          'Find Server traffic, SEO data, Search Console, and Google Analytics in one list',
+          ...(whatsNewOnly ? [] : ['Repeat a scan or check every week with one click']),
+        ],
+      },
+      ...(whatsNewOnly ? [] : [{
+        title: 'A schedule for Agent Readiness audit scans',
+        text: 'Project settings now include a schedule for the Agent Readiness audit scan.',
+      }]),
+      {
+        title: 'What to do when an engine fails',
+        text: 'Your setup page and a run’s details now say what to do about each engine that failed, for example when it can no longer run the model you chose.',
+      },
+    ] : [],
+  },
+  {
     version: '7.204.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Doctor checks every connected source and schedule',

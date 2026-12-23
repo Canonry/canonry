@@ -447,6 +447,15 @@ describe('review follow-ups', () => {
     expect(refused).toMatchObject({ kind: 'refused', code: 'quota_insufficient' })
     if (refused.kind === 'refused') expect(refused.message).toMatch(/999 of its 1000.*needs 2.*max-per-day/)
     expect(evaluateRunFill(db, runRow(db, runId), { dailyLimits: { openai: 1001 } }).kind).toBe('fillable')
+
+    // One admitted before the limit ran out leaves the same fix on the run it could not complete.
+    const admitted = queueRunFill(db, runId)
+    if (admitted.kind !== 'queued') throw new Error(admitted.kind)
+    await new JobRunner(db, registry([adapter('openai', [])])).executeRunFill(admitted.fill.id)
+    expect(parseRunError(runRow(db, runId).error)?.providers?.openai).toMatchObject({
+      code: 'RATE_LIMITED',
+      message: "Daily quota exceeded for openai: 999 queries used today, limit is 1000. This fill needs 2 more. Allow more requests per day in the engine's settings, or fill again after midnight UTC.",
+    })
   })
 
   it('reports an unreadable manifest as unknown, not as nothing missing', async () => {

@@ -3900,7 +3900,7 @@ function openProjectMenu(nav: HTMLElement) {
 test.each(['simple', 'advanced'] as const)('%s project keeps Project settings in More and preserves the dashboard URL state', async mode => {
   const dashboardState = { queryClass: 'branded', measurementScope: 'market', measurementScopeKey: 'metro-alpha' }
   const { page, router, projectName } = await renderScopeRoute(
-    `/projects/project_citypoint?${new URLSearchParams({ ...dashboardState, onboarding: 'first-run' })}`,
+    `/projects/project_citypoint?${new URLSearchParams({ ...dashboardState, onboarding: 'first-run', scheduleKind: 'site-audit' })}`,
     projectSettingsReads(mode),
     { accountRole: 'admin' },
   )
@@ -3909,8 +3909,9 @@ test.each(['simple', 'advanced'] as const)('%s project keeps Project settings in
   fireEvent.click(menu.getByRole('menuitem', { name: 'Project settings' }))
   await waitFor(() => expect(decodeURIComponent(router.state.location.pathname)).toBe(`/projects/${projectName}/settings`))
   expect(router.state.location.search).toMatchObject(dashboardState)
-  // A one-shot onboarding trigger is not dashboard state.
+  // A one-shot onboarding trigger or schedule link is not dashboard state.
   expect(router.state.location.search.onboarding).toBeUndefined()
+  expect(router.state.location.search.scheduleKind).toBeUndefined()
   await page.findByRole('heading', { name: 'Project settings' })
   fireEvent.change(page.getByLabelText('Scheduled job'), { target: { value: 'bing-inspect-sitemap' } })
   fireEvent.click(await page.findByRole('button', { name: '+ Set schedule' }))
@@ -3923,6 +3924,57 @@ test.each(['simple', 'advanced'] as const)('%s project keeps Project settings in
   const settings = within(nav).getByRole('menuitem', { name: 'Project settings', current: 'page' })
   expect(document.activeElement).toBe(settings)
   expect(within(nav).getAllByRole('menuitem', { current: 'page' })).toEqual([settings])
+})
+
+test.each(['simple', 'advanced'] as const)('%s Settings opens the schedule a link names, then shows only the next project after an in-place move', async mode => {
+  let finishDelete = () => {}
+  const deleted = new Promise<void>(resolve => { finishDelete = resolve })
+  const reads = projectSettingsReads(mode)
+  const { page, router, projectName } = await renderScopeRoute(
+    '/projects/project_citypoint/settings?scheduleKind=site-audit',
+    url => decodeURIComponent(url.pathname) === '/api/v1/projects/Citypoint Dental NYC'
+      ? deleted.then(() => new Response(null, { status: 204 }))
+      : reads(url),
+    { accountRole: 'admin' },
+  )
+  const scheduledJobs = () => page.getAllByLabelText('Scheduled job').map(job => (job as HTMLSelectElement).value)
+  const sections = () => page.getAllByRole('heading', { level: 2 }).map(heading => heading.textContent)
+  await page.findByRole('heading', { name: 'Scheduled runs' })
+  expect(scheduledJobs()).toEqual(['site-audit'])
+  const settingsSections = sections()
+  fireEvent.click(page.getByRole('button', { name: 'Delete project' }))
+  fireEvent.click(page.getByRole('button', { name: 'Yes, delete project' }))
+  expect((await page.findByRole('button', { name: 'Deleting...' }) as HTMLButtonElement).disabled).toBe(true)
+
+  // Several steps back in history moves between two projects' Settings without a reload. A section
+  // left behind would show the first project's values, and its buttons would still change that project.
+  await act(() => router.navigate({ to: '/projects/$projectName/settings', params: { projectName: 'project_harbor' }, search: {} }))
+  await waitFor(() => expect(page.getByRole('heading', { level: 1 }).textContent).toBe('Harbor Legal Group'))
+  expect(sections()).toEqual(settingsSections)
+  expect(page.getByRole('main').textContent).not.toContain('citypointdental.com')
+  // Nobody asked to delete this one, and the delete still running is not its own.
+  expect(page.queryByRole('heading', { name: 'Delete project?' })).toBeNull()
+  fireEvent.click(page.getByRole('button', { name: 'Delete project' }))
+  expect((page.getByRole('button', { name: 'Yes, delete project' }) as HTMLButtonElement).disabled).toBe(false)
+  await act(async () => { finishDelete(); await deleted })
+  expect(await page.findByText('Citypoint Dental NYC was removed.')).toBeTruthy()
+  expect(page.getByRole('heading', { level: 1 }).textContent).toBe('Harbor Legal Group')
+  // The link named a job for the first project only, and a job it cannot name is ignored.
+  expect(scheduledJobs()).toEqual(['answer-visibility'])
+  await act(() => router.navigate({ to: '/projects/$projectName/settings', params: { projectName }, search: { scheduleKind: 'data-refresh' } as never }))
+  await waitFor(() => expect(page.getByRole('heading', { level: 1 }).textContent).toBe('Citypoint Dental NYC'))
+  expect(scheduledJobs()).toEqual(['answer-visibility'])
+  // Deleting the project on screen still leaves it.
+  fireEvent.click(page.getByRole('button', { name: 'Delete project' }))
+  fireEvent.click(page.getByRole('button', { name: 'Yes, delete project' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+
+  // The preselected job belongs to the link, so leaving through a tab drops it.
+  await act(() => router.navigate({ to: '/projects/$projectName/settings', params: { projectName }, search: { scheduleKind: 'site-audit' } }))
+  await waitFor(() => expect(scheduledJobs()).toEqual(['site-audit']))
+  fireEvent.click(within(page.getByRole('navigation', { name: 'Project sections' })).getByRole('link', { name: 'Agent Readiness' }))
+  await waitFor(() => expect(router.state.location.pathname).toMatch(/\/agent-readiness$/))
+  expect(router.state.location.search.scheduleKind).toBeUndefined()
 })
 
 test.each(['simple', 'advanced'] as const)('%s project hides Settings navigation and configuration from a viewer', async mode => {
