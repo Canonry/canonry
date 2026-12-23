@@ -127,8 +127,8 @@ export async function verify(rules, { program, models, alongside } = {}) {
       const refuted = rule
         ? `${subject}: ${owner.startsWith('method ') && found === 'function' ? problems.ensures : problems[found]}`
         : `${subject} does not verify. Read its lemma and the production code that file binds it to.`
-      // Every outcome without an answer starts this way: a limit, a solver exception or "inconclusive".
-      const message = error.startsWith('Verification ') ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
+      // A limit, a solver exception or "inconclusive". An internal error is a solver that died.
+      const message = /^(?:Verification|Internal error) /.test(error) ? `Dafny could not decide ${subject} (${error.trim()}). ${UNDECIDED}` : refuted
       const key = rule ? (rule.id ?? rule.name) : declared ?? line
       failures.set(key, { ...failures.get(key), [found]: message })
     }
@@ -137,8 +137,9 @@ export async function verify(rules, { program, models, alongside } = {}) {
     if (stopped) {
       const [, waiting = 'the first proof'] = /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
       messages.push(`Dafny stopped at ${waiting}: no output for ${SILENCE_MINUTES} minutes. Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run it again.`)
-    } else if (!messages.length) {
-      messages.push([`Dafny failed with exit ${status}`, report ? '' : stderr.trim().split('\n').at(-1)].filter(Boolean).join(': '))
+    } else if (status !== 4 || !messages.length) {
+      // Exit 4 is a finished run with failed proofs. Any other one can hide proofs without a result.
+      messages.push([`Dafny failed with exit ${status}`, stderr.trim().split('\n')[0]].filter(Boolean).join(': '))
     }
     return [...sideFailures, ...messages]
   } finally {
