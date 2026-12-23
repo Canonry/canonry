@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import {
@@ -48,16 +48,18 @@ import { DataTableSearch, ShowMoreRows } from '../components/shared/DataTableCon
 import { FailedReads } from '../components/shared/FailedReads.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
 import { PageHead } from '../components/project/page-head.js'
-import { PeriodMenu, type PeriodRange } from '../components/shared/PeriodMenu.js'
+import { PeriodMenu } from '../components/shared/PeriodMenu.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../components/shared/SegmentedRadioGroup.js'
 import { Field, Fields, Saves } from '../components/shared/SettingRows.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../components/shared/TrendCard.js'
 import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet.js'
 import { useAccount } from '../contexts/account-context.js'
+import { usePageChoice, usePagePeriod } from '../hooks/use-page-choice.js'
 import { useProjectNotes } from '../hooks/use-project-notes.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
+import { patchVisibilitySelection } from '../lib/measurement-view-url.js'
 import { addToast } from '../lib/toast-store.js'
 import { cn } from '../lib/utils.js'
 import { resultsPerDay } from '../lib/visibility-checks.js'
@@ -442,31 +444,29 @@ export function CompetitorsPage(props: {
   const embedded = isEmbed()
   const canManage = canWrite && !embedded && !isPublicDemo()
 
-  const initialQueryClass: CompetitorQueryClass = searchParams.queryClass === QueryClasses.branded
+  // The query type, engine and market are the ones AI Visibility writes, so a link between the two pages keeps them.
+  const inAddress = (name: string): string | null => {
+    const value = searchParams[name]
+    return typeof value === 'string' && value.trim() ? value.trim() : null
+  }
+  const queryClass: CompetitorQueryClass = searchParams.queryClass === QueryClasses.branded
     ? QueryClasses.branded
     : QueryClasses['non-brand']
+  const selectedProvider = inAddress('measurementProvider')
+  const selectedModel = inAddress('measurementModel')
+  const selectedGroupKey = searchParams.measurementScope === 'group' ? inAddress('measurementScopeKey') : null
+  const select = useCallback((patch: Record<string, string | undefined>) => {
+    void navigate({
+      to: '.',
+      search: (previous: Record<string, unknown>) => patchVisibilitySelection(previous, patch),
+      replace: true,
+      resetScroll: false,
+    })
+  }, [navigate])
+  const { preset: periodPreset, range: customRange, pick: pickPeriod } = usePagePeriod<PeriodPreset>('competitorsPeriod', '90d', ['30d', '90d'])
 
-  const [queryClass, setQueryClass] = useState<CompetitorQueryClass>(initialQueryClass)
-  const [selectedProvider, setSelectedProvider] = useState<string | null>(
-    typeof searchParams.measurementProvider === 'string' && searchParams.measurementProvider.trim()
-      ? searchParams.measurementProvider.trim()
-      : null,
-  )
-  const [selectedModel, setSelectedModel] = useState<string | null>(
-    typeof searchParams.measurementModel === 'string' && searchParams.measurementModel.trim()
-      ? searchParams.measurementModel.trim()
-      : null,
-  )
-  const [selectedGroupKey, setSelectedGroupKey] = useState<string | null>(
-    searchParams.measurementScope === 'group' && typeof searchParams.measurementScopeKey === 'string'
-      ? searchParams.measurementScopeKey
-      : null,
-  )
-  const [periodPreset, setPeriodPreset] = useState<PeriodPreset | null>('90d')
-  const [customRange, setCustomRange] = useState<PeriodRange | null>(null)
-
-  const [metric, setMetric] = useState<CompetitorTrendMetric>('share')
-  const [activeTab, setActiveTab] = useState<CompetitorListTab>('rows')
+  const [metric, setMetric] = usePageChoice<CompetitorTrendMetric>('competitorsShow', 'share', ['share', 'mentioned', 'cited'])
+  const [activeTab, setActiveTab] = usePageChoice<CompetitorListTab>('competitorsList', 'rows', ['rows', 'names', 'sites'])
   const [searchText, setSearchText] = useState('')
   const [visibleRowsLimit, setVisibleRowsLimit] = useState(INITIAL_VISIBLE_ROWS)
 
@@ -484,14 +484,6 @@ export function CompetitorsPage(props: {
   const showMoreRef = useRef<HTMLButtonElement>(null)
   const listHeadingId = useId()
   const tabsId = useId()
-
-  useEffect(() => {
-    if (searchParams.queryClass === QueryClasses.branded) {
-      setQueryClass(QueryClasses.branded)
-    } else if (searchParams.queryClass === QueryClasses['non-brand']) {
-      setQueryClass(QueryClasses['non-brand'])
-    }
-  }, [searchParams.queryClass])
 
   useEffect(() => () => {
     if (undoTimerRef.current !== null) clearTimeout(undoTimerRef.current)
@@ -689,10 +681,7 @@ export function CompetitorsPage(props: {
         key: 'all-engines',
         label: 'All engines',
         selected: selectedProvider === null,
-        onSelect: () => {
-          setSelectedProvider(null)
-          setSelectedModel(null)
-        },
+        onSelect: () => select({ measurementProvider: undefined, measurementModel: undefined }),
       },
     ]
 
@@ -704,10 +693,7 @@ export function CompetitorsPage(props: {
         label: display,
         icon: <ConnectionMark id={providerMarkId(provider)} fallback={Bot} />,
         selected: isProviderSelected,
-        onSelect: () => {
-          setSelectedProvider(provider)
-          setSelectedModel(null)
-        },
+        onSelect: () => select({ measurementProvider: provider, measurementModel: undefined }),
       })
       if (models.size > 1) {
         for (const model of [...models].sort()) {
@@ -715,16 +701,13 @@ export function CompetitorsPage(props: {
             key: `provider:${provider}:model:${model}`,
             label: `${display}, ${model}`,
             selected: selectedProvider === provider && selectedModel === model,
-            onSelect: () => {
-              setSelectedProvider(provider)
-              setSelectedModel(model)
-            },
+            onSelect: () => select({ measurementProvider: provider, measurementModel: model }),
           })
         }
       }
     }
     return items
-  }, [engineSourceLandscape?.modelComparison?.groups, project?.providers, selectedProvider, selectedModel])
+  }, [engineSourceLandscape?.modelComparison?.groups, project?.providers, select, selectedProvider, selectedModel])
 
   const engineTriggerLabel = useMemo(() => {
     if (!selectedProvider) return 'All engines'
@@ -1159,16 +1142,9 @@ export function CompetitorsPage(props: {
   }
 
   function handleQueryClassChange(next: CompetitorQueryClass) {
-    setQueryClass(next)
     setExpandedCompetitor(null)
     setExpandedSite(null)
-    void navigate({
-      search: (prev: Record<string, unknown>) => ({
-        ...prev,
-        queryClass: next === QueryClasses['non-brand'] ? undefined : next,
-      }),
-      replace: true,
-    } as never)
+    select({ queryClass: next === QueryClasses['non-brand'] ? undefined : next })
   }
 
   if (embedded) {
@@ -1278,7 +1254,7 @@ export function CompetitorsPage(props: {
                     label: 'All markets',
                     selected: activeGroupKey === null,
                     onSelect: () => {
-                      setSelectedGroupKey(null)
+                      select({ measurementScope: 'project' })
                       setExpandedCompetitor(null)
                     },
                   },
@@ -1287,7 +1263,7 @@ export function CompetitorsPage(props: {
                     label: group.label,
                     selected: activeGroupKey === group.stableKey,
                     onSelect: () => {
-                      setSelectedGroupKey(group.stableKey)
+                      select({ measurementScope: 'group', measurementScopeKey: group.stableKey })
                       setExpandedCompetitor(null)
                     },
                   })),
@@ -1315,17 +1291,11 @@ export function CompetitorsPage(props: {
             <PeriodMenu
               presets={['30d', '90d'] as const}
               value={customRange ? null : periodPreset}
-              onChange={(next) => {
-                setPeriodPreset(next)
-                setCustomRange(null)
-              }}
+              onChange={pickPeriod}
               allowCustomRange
               from={customRange?.from}
               to={customRange?.to}
-              onCustomRangeChange={(range) => {
-                setPeriodPreset(null)
-                setCustomRange(range)
-              }}
+              onCustomRangeChange={pickPeriod}
               align="right"
             />
           </div>

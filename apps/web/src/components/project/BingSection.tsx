@@ -47,6 +47,7 @@ import { CHART_SERIES_COLORS, CHART_TONE, MultiAxisTrendChart, formatChartDateLa
 import { TrendCard, levelTrendChange, sharedLevelBasis, type TrendCardChange, type TrendCardFigure, type TrendCardGroup } from '../shared/TrendCard.js'
 import { KpiRow, type KpiItem } from './ActivityParts.js'
 import { SitemapsCard } from './SitemapsCard.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { gscComparisonBasisText, gscTrendChange } from './GscSection.js'
 import { formatTimestamp } from '../../lib/format-helpers.js'
@@ -494,9 +495,9 @@ function BingWorkspace({
   onDisconnect: () => Promise<void>
   error: string | null
 }) {
-  const [range, setRange] = useState<MetricsWindow>('30d')
+  const [range, setRange] = usePageChoice<MetricsWindow>('bingPeriod', '30d', BING_WINDOWS)
   const reportId = useId()
-  const [report, setReport] = useState('performance')
+  const [report, setReport] = usePageChoice<string>('bingReport', 'performance', ['performance', 'index', 'sitemaps', 'demand', 'settings'])
   const demo = isPublicDemo()
   const path = { name: projectName }
   const traffic = useQuery({
@@ -749,7 +750,8 @@ function BingPerformanceCard({
     placeholderData: keepPreviousData,
   })
   // One figure at a time, so the chart keeps one scale.
-  const [selected, setSelected] = useState<BingChartKey[]>(['clicks'])
+  const [shown, setShown] = usePageChoice<BingChartKey>('bingShow', 'clicks')
+  const selected = [shown]
   const [showTrend, setShowTrend] = useState(true)
 
   const data = traffic.data
@@ -877,7 +879,7 @@ function BingPerformanceCard({
           groups={indexedGroup ? [performanceGroup, indexedGroup] : [performanceGroup]}
           selected={selected}
           refreshing={traffic.isFetching && traffic.isPlaceholderData}
-          onSelect={(key) => setSelected([key as BingChartKey])}
+          onSelect={(key) => setShown(key as BingChartKey)}
           chart={
             chartRows.length > 0 ? (
               <MultiAxisTrendChart
@@ -934,7 +936,7 @@ function BingPerformanceCard({
 type SearchTab = 'queries' | 'pages'
 
 function BingSearchTable({ projectName, siteUrl, range }: { projectName: string; siteUrl: string; range: MetricsWindow }) {
-  const [tab, setTab] = useState<SearchTab>('queries')
+  const [tab, setTab] = usePageChoice<SearchTab>('bingList', 'queries', ['queries', 'pages'])
   const tabsId = useId()
   const [search, setSearch] = useState('')
   // The filter settles once typing pauses, so each keystroke is not a read.
@@ -1430,7 +1432,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
     staleTime: GSC_STALE_MS,
     enabled: !demo,
   })
-  const [tab, setTab] = useState<IndexTab>('not-indexed')
+  const [tab, setTab] = usePageChoice<IndexTab>('bingIndexList', 'not-indexed', ['not-indexed', 'unknown', 'indexed', 'inspections', 'crawl'])
   const tabsId = useId()
   const [submitting, setSubmitting] = useState(false)
   const [inspectionUrl, setInspectionUrl] = useState('')

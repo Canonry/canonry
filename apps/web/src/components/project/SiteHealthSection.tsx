@@ -53,6 +53,7 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 
 import { ApiError, heyClient, isDashboardManagedRunKind, isEmbed, isPublicDemo } from '../../api.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
@@ -1633,8 +1634,8 @@ export function SiteHealthSection({
   const [releasedRescanRunId, setReleasedRescanRunId] = useState<string | null>(null)
   const previousInitialRunId = useRef(initialRunId)
 
-  const [primaryView, setPrimaryView] = useState<PrimaryView>('score')
-  const [requestedTab, setRequestedTab] = useState<ListTabId | null>(null)
+  const [primaryView, setPrimaryView] = usePageChoice<PrimaryView>('readinessShow', 'score', ['score', 'pages'])
+  const [requestedTab, setRequestedTab] = usePageChoice<ListTabId | ''>('readinessList', '')
   const [searchByTab, setSearchByTab] = useState<Partial<Record<ListTabId, string>>>({})
   const [visibleRowsByTab, setVisibleRowsByTab] = useState<Partial<Record<ListTabId, number>>>({})
   const [openRowKey, setOpenRowKey] = useState<string | null>(null)

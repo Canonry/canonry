@@ -8,6 +8,7 @@ import { getEmbedConfig, heyClient } from '../api.js'
 import { resolveProjectPageTab } from '../embed.js'
 import type { ProjectPageTab } from '../pages/ProjectPage.js'
 import { projectSections } from './sections.js'
+import { PAGE_CHOICES, type PageChoiceName } from '../hooks/use-page-choice.js'
 import { RUNS_STALE_MS } from '../queries/query-client.js'
 import { getApiV1ProjectsQueryKey, getApiV1ProjectsOptions, getApiV1RunsOptions } from '@canonry/canonry-api-client/react-query'
 import { cloudRunTrafficSetupSchema, seoTrendDaysSchema, seoTrendKeywordSchema, seoTrendMetricSchema, type CloudRunTrafficSetup, type SeoTrendDays, type SeoTrendMetric } from '@canonry/canonry-contracts'
@@ -44,7 +45,7 @@ export interface RouterContext {
   queryClient: QueryClient
 }
 
-type SearchParams = {
+type SearchParams = Partial<Record<PageChoiceName, string>> & {
   overviewView?: 'charts' | 'table'
   list?: string
   /** Opens the project's query manager after a navigation, so setup can hand off to it. */
@@ -86,7 +87,6 @@ type SearchParams = {
   /** Ranked searches position band and keyword-gap category deep links from Overview. */
   seoBand?: string
   seoGroup?: 'pages'
-  seoGapKind?: string
   evidenceId?: string
   evidenceTab?: 'sources'
   runView?: 'attention'
@@ -169,7 +169,6 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
     seoQ: typeof search.seoQ === 'string' && search.seoQ ? search.seoQ : undefined,
     seoGroup: search.seoGroup === 'pages' ? 'pages' : undefined,
     seoBand: typeof search.seoBand === 'string' && search.seoBand ? search.seoBand : undefined,
-    seoGapKind: typeof search.seoGapKind === 'string' && search.seoGapKind ? search.seoGapKind : undefined,
     evidenceId: typeof search.evidenceId === 'string' ? search.evidenceId : undefined,
     evidenceTab: typeof search.evidenceId === 'string' && search.evidenceTab === 'sources' ? 'sources' : undefined,
     runView: search.runView === 'attention' ? 'attention' : undefined,
@@ -197,6 +196,7 @@ export const rootRoute = createRootRouteWithContext<RouterContext>()({
       'measurementRevision', 'measurementRunId', 'measurementQueryKey', 'measurementAnswer',
       'journeyView', 'journeyDays', 'journeyVisitor', 'journeyEngine', 'journeyReturned', 'journeyOffset', 'agentHours',
       'trafficSource', 'activitySocialSource', 'activityReport', 'activityWindow', 'activitySource', 'activityTargetKey',
+      ...PAGE_CHOICES,
     ].map(key => [key, typeof search[key] === 'string' && search[key] ? search[key] : undefined])),
   }),
 })

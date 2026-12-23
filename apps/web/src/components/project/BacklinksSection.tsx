@@ -8,6 +8,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameBacklinksDomains } from '@canonry/canonry-api-client'
 
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { asyncHandler } from '../../lib/async-handler.js'
@@ -157,8 +158,8 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
   const [extracting, setExtracting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const [selectedMetric, setSelectedMetric] = useState<BacklinkMetric>('score')
-  const [activeTab, setActiveTab] = useState<BacklinkListTab>('all')
+  const [selectedMetric, setSelectedMetric] = usePageChoice<BacklinkMetric>('backlinksShow', 'score', ['score', 'sites'])
+  const [activeTab, setActiveTab] = usePageChoice<BacklinkListTab>('backlinksList', 'all', ['all', 'new', 'gone'])
   // `null` when a count could not be read: its tab stays, without a number.
   const [newTotal, setNewTotal] = useState<number | null>(0)
   const [goneTotal, setGoneTotal] = useState<number | null>(0)

@@ -1,3 +1,4 @@
+import { usePageChoice, usePagePeriod } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { useEffect, useId, useRef, useState } from 'react'
 import { MetricsWindowPicker } from '../shared/MetricsWindowPicker.js'
@@ -259,6 +260,7 @@ export function sitemapPathLabel(url: string, propertyId: string | null | undefi
 }
 
 
+type GscCoverageTab = 'all' | 'indexed' | 'notIndexed' | 'deindexed'
 type GscSectionProps = { projectName: string; refreshNonce: number }
 
 export function GscSection(props: GscSectionProps) {
@@ -285,13 +287,15 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const [inspectionUrl, setInspectionUrl] = useState('')
   const [syncDays, setSyncDays] = useState('30')
   const [fullSync, setFullSync] = useState(false)
-  const [gscWindow, setGscWindow] = useState<MetricsWindow>('30d')
-  const [range, setRange] = useState(EMPTY_RANGE)
+  const period = usePagePeriod<MetricsWindow>('googlePeriod', '30d', ['7d', '30d', '90d', 'all'], true)
+  const gscWindow = period.preset ?? '30d'
+  const range = period.range ? { startDate: period.range.from, endDate: period.range.to } : EMPTY_RANGE
   const [editingRange, setEditingRange] = useState(false)
   const hasRange = Boolean(range.startDate || range.endDate)
   const performanceHeading = useRef<HTMLHeadingElement>(null)
   // One figure at a time, so the chart keeps one scale.
-  const [chartMetrics, setChartMetrics] = useState<GscChartKey[]>(['clicks'])
+  const [chartMetric, setChartMetric] = usePageChoice<GscChartKey>('googleShow', 'clicks')
+  const chartMetrics = [chartMetric]
   const [showTrend, setShowTrend] = useState(true)
   const [performanceOpen, setPerformanceOpen] = useState(true)
   const [coverageOpen, setCoverageOpen] = useState(true)
@@ -307,7 +311,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
   const [exactUrl, setExactUrl] = useState('')
   const [inspectionState, setInspectionState] = useState('')
   const [referrer, setReferrer] = useState('')
-  const [coverageTab, setCoverageTab] = useState<'all' | 'indexed' | 'notIndexed' | 'deindexed'>('all')
+  const [coverageTab, setCoverageTab] = usePageChoice<GscCoverageTab>('googleList', 'all', ['all', 'indexed', 'notIndexed', 'deindexed'])
   const [selectedReason, setSelectedReason] = useState('')
   const coverageTabsId = useId()
   const path = { name: projectName }
@@ -1003,8 +1007,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                       onChange={next => {
                         if (next === 'custom') { setEditingRange(open => !open); return }
                         setEditingRange(false)
-                        setGscWindow(next)
-                        setRange(EMPTY_RANGE)
+                        period.pick(next)
                         setDrillDay(null)
                         resetPages()
                       }}
@@ -1022,7 +1025,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                   </div>
                 </div>
                 {editingRange && <GscCustomPeriod allowOpenRange range={range} apply={next => {
-                  setRange(next)
+                  period.pick(next.startDate || next.endDate ? { from: next.startDate, to: next.endDate } : gscWindow)
                   setEditingRange(false)
                   setDrillDay(null)
                   resetPages()
@@ -1149,7 +1152,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                         selected={selected}
                         // Pressing a figure draws its line in place of the last one:
                         // two figures would need two scales, and the chart keeps one.
-                        onSelect={key => setChartMetrics([key as GscChartKey])}
+                        onSelect={key => setChartMetric(key as GscChartKey)}
                         chart={(
                           <MultiAxisTrendChart
                             height={180}

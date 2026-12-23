@@ -35,6 +35,7 @@ import {
 
 import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { likelyFakeAgentHitsNote } from '../../lib/agent-trust-copy.js'
@@ -494,10 +495,10 @@ export function ServerTrafficReport({
   const canConnect = canWrite && !embedded && !isPublicDemo()
   const animate = !prefersReducedMotion()
 
-  const [localWindow, setLocalWindow] = useState<TrafficWindow | null>(null)
-  const [selectedMetric, setSelectedMetric] = useState<ServerTrafficMetricKey>('crawlerContentHits')
+  const [localWindow, setLocalWindow] = usePageChoice<TrafficWindow | ''>('trafficPeriod', '', TRAFFIC_WINDOWS)
+  const [selectedMetric, setSelectedMetric] = usePageChoice<ServerTrafficMetricKey>('trafficShow', 'crawlerContentHits', METRIC_ORDER)
   const [railExpanded, setRailExpanded] = useState(false)
-  const [activeTab, setActiveTab] = useState<ServerTrafficListTab>('pages')
+  const [activeTab, setActiveTab] = usePageChoice<ServerTrafficListTab>('trafficList', 'pages', ['pages', 'missing', 'requests'])
   const [searchQuery, setSearchQuery] = useState('')
   const [visibleRowsLimit, setVisibleRowsLimit] = useState(INITIAL_VISIBLE_ROWS)
   const [connectOpen, setConnectOpen] = useState<boolean | undefined>(initialCloudRunTarget ? true : undefined)
@@ -543,7 +544,7 @@ export function ServerTrafficReport({
   }, [needsSetup])
 
   // Snap window boundaries to whole UTC hours so /traffic/events and /traffic/pages align.
-  const explicitWindow = isTrafficWindow(requestedWindow) ? requestedWindow : localWindow
+  const explicitWindow = isTrafficWindow(requestedWindow) ? requestedWindow : localWindow || null
   const provisionalWindow: TrafficWindow = explicitWindow ?? '30d'
   const provisionalSpanHours = WINDOW_HOURS[provisionalWindow]
 

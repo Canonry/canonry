@@ -36,6 +36,7 @@ import {
   getApiV1ProjectsByNameVisibilityReportQueryKey,
 } from '@canonry/canonry-api-client/react-query'
 import { apiErrorDetails, fetchAnalyticsMetrics, heyClient, isDashboardManagedSweeps, isEmbed } from '../../api.js'
+import { usePageChoice, usePagePeriod } from '../../hooks/use-page-choice.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
@@ -46,7 +47,7 @@ import { selectedScopeOption } from '../../lib/project-scope.js'
 import { Button } from '../ui/button.js'
 import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
 import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
-import { PeriodMenu, type PeriodRange } from '../shared/PeriodMenu.js'
+import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
 import { FailedReads } from '../shared/FailedReads.js'
@@ -1724,7 +1725,6 @@ export function VisibilityOverview({ competitorHistory, competitorsLink, hasPage
   </>
 }
 
-type V8MetricKey = 'mentioned' | 'cited' | 'mentionShare' | 'favorable' | 'propertyReach'
 type V8ChartMetricKey = 'mentioned' | 'cited' | 'mentionShare'
 type V8PeriodPreset = '30d' | '90d'
 type V8RailTab = 'brands' | 'engines'
@@ -2055,13 +2055,12 @@ function V8AiVisibilitySection({
   // Controls state (Simple reads/holds local state; Advanced syncs with URL selection when provided)
   const [localClass, setLocalClass] = useState<'non-brand' | 'branded'>('non-brand')
   const [localProvider, setLocalProvider] = useState<string>('')
-  const [localModel, setLocalModel] = useState<string>('')
+  const [localModel, setLocalModel] = usePageChoice<string>('visibilityModel', '')
   const [localLocation, setLocalLocation] = useState<string>('')
-  const [periodPreset, setPeriodPreset] = useState<V8PeriodPreset | null>('90d')
-  const [customRange, setCustomRange] = useState<PeriodRange | null>(null)
+  const { preset: periodPreset, range: customRange, pick: pickPeriod } = usePagePeriod<V8PeriodPreset>('visibilityPeriod', '90d', ['30d', '90d'])
 
-  const [selectedMetric, setSelectedMetric] = useState<V8MetricKey>('mentioned')
-  const [railTab, setRailTab] = useState<V8RailTab>('brands')
+  const [selectedMetric, setSelectedMetric] = usePageChoice<V8ChartMetricKey>('visibilityShow', 'mentioned', ['mentioned', 'cited', 'mentionShare'])
+  const [railTab, setRailTab] = usePageChoice<V8RailTab>('visibilityList', 'brands', ['brands', 'engines'])
   const [pickedRival, setPickedRival] = useState<string | null>(null)
   const [showAllBrands, setShowAllBrands] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -2497,11 +2496,7 @@ function V8AiVisibilitySection({
   const noRivals = periodCompetitors?.reason === 'no-competitors' || periodCompetitors?.reason === 'insufficient-observed'
 
   // Resolve active chart metric (fallback to mentioned if current metric is hidden)
-  const chartMetric: V8ChartMetricKey = selectedMetric === 'mentionShare' && activeClass === 'unknown'
-    ? 'mentioned'
-    : selectedMetric === 'favorable' || selectedMetric === 'propertyReach'
-      ? 'mentioned'
-      : selectedMetric
+  const chartMetric: V8ChartMetricKey = selectedMetric === 'mentionShare' && activeClass === 'unknown' ? 'mentioned' : selectedMetric
 
   // Matched-answer comparison for Mentioned & Cited
   const sameModelsForChange = evidenceTally
@@ -3222,8 +3217,6 @@ function V8AiVisibilitySection({
           presets={['30d', '90d'] as const}
           value={customRange ? null : periodPreset}
           onChange={(next) => {
-            setPeriodPreset(next)
-            setCustomRange(null)
             if (mode === 'advanced') {
               onSelectionChange?.({
                 measurementFrom: `${v8CalendarDaysAgo(next === '30d' ? 30 : 90)}T00:00:00.000Z`,
@@ -3231,13 +3224,12 @@ function V8AiVisibilitySection({
                 measurementRunId: undefined,
               })
             }
+            pickPeriod(next)
           }}
           allowCustomRange
           from={customRange?.from}
           to={customRange?.to}
           onCustomRangeChange={(range) => {
-            setPeriodPreset(null)
-            setCustomRange(range)
             if (mode === 'advanced') {
               onSelectionChange?.({
                 measurementFrom: `${range.from}T00:00:00.000Z`,
@@ -3245,6 +3237,7 @@ function V8AiVisibilitySection({
                 measurementRunId: undefined,
               })
             }
+            pickPeriod(range)
           }}
           align="right"
         />

@@ -26,6 +26,7 @@ import { Button } from '../components/ui/button.js'
 import { Card } from '../components/ui/card.js'
 import { CitationBadge } from '../components/shared/CitationBadge.js'
 import { useDrawer } from '../hooks/use-drawer.js'
+import { PageChoices, usePageChoice } from '../hooks/use-page-choice.js'
 import * as Dialog from '@radix-ui/react-dialog'
 import { WriteButton } from '../components/shared/AccessControls.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
@@ -215,7 +216,7 @@ function SearchConsoleSection({
 }) {
   const tabsId = useId()
   const queryClient = useQueryClient()
-  const [workspace, setWorkspace] = useState<SearchConsoleWorkspace>('google')
+  const [workspace, setWorkspace] = usePageChoice<SearchConsoleWorkspace>('searchEngine', 'google', ['google', 'bing'])
   const [loading, setLoading] = useState(true)
   const [refreshState, setRefreshState] = useState<'idle' | 'syncing' | 'reloading'>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -755,7 +756,7 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
     )
   }
 
-  return <ProjectPageContent
+  return <PageChoices><ProjectPageContent
     model={model}
     refetch={refetch}
     latestVisibilityRevision={latestVisibilityRevision}
@@ -768,7 +769,7 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
     overviewRequested={overviewRequested}
     onRequestOverview={requestOverview}
     {...props}
-  />
+  /></PageChoices>
 }
 
 type ProjectNavigationProps = {
@@ -1222,8 +1223,9 @@ function ProjectPageContent({
   const [querySaving, setQuerySaving] = useState(false)
   const [removingQuery, setRemovingQuery] = useState<string | null>(null)
   const [competitorLandscapeWindow, setCompetitorLandscapeWindow] = useState<CompetitorLandscapeWindow>('30d')
-  const [locationFilter, setLocationFilter] = useState<string | undefined>(undefined)
-  const [evidenceProvider, setEvidenceProvider] = useState('')
+  const [place, setPlace] = usePageChoice<string>('visibilityPlace', '')
+  const locationFilter = place || undefined
+  const [evidenceProvider, setEvidenceProvider] = usePageChoice<string>('visibilityEngine', '')
   // Scope and query class come from the URL so a market is a place you can
   // link, bookmark and reload — at hundreds of markets, re-picking one after
   // every navigation IS the interaction. `search` stays local: it changes on
@@ -2318,7 +2320,7 @@ function ProjectPageContent({
               provider={evidenceProvider}
               onProviderChange={setEvidenceProvider}
               location={locationFilter ?? ''}
-              onLocationChange={location => setLocationFilter(location || undefined)}
+              onLocationChange={setPlace}
               competitorsLink={competitorsLink}
               hasPageTitle={Boolean(sectionTitle)}
             />}
@@ -2461,7 +2463,6 @@ function ProjectPageContent({
           projectId={model.project.id}
           projectDomain={model.project.canonicalDomain}
           hasPageTitle={Boolean(sectionTitle)}
-          onSelectionChange={selection => updateVisibilitySearch({ ...selection })}
         />
       ) : tab === 'history' ? (
         <ProjectHistorySection projectName={model.project.name} />
@@ -2474,6 +2475,8 @@ function ProjectPageContent({
           targetKey={projectSearchParams.activityTargetKey}
           report={projectSearchParams.activityReport}
           window={projectSearchParams.activityWindow}
+          list={projectSearchParams.activityList}
+          pagesBy={projectSearchParams.activityPagesBy}
           onSelectionChange={updateVisibilitySearch}
         />
       ) : tab === 'traffic' ? (

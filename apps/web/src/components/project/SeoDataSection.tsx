@@ -81,6 +81,7 @@ import {
   isEmbed,
   isPublicDemo,
 } from '../../api.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
@@ -2272,7 +2273,7 @@ function TrackedQueriesView({
   const marketKey = search.seoMarket
   const legacySort = seoMarketRankingSortSchema.safeParse(search.seoSort).data ?? SeoMarketRankingSorts.rank
 
-  const [activeTab, setActiveTab] = useState<TrackedFilterTab>(() => parseLegacyTrackedShow(search.seoShow) ?? 'all')
+  const [activeTab, setActiveTab] = usePageChoice<TrackedFilterTab>('seoTracked', parseLegacyTrackedShow(search.seoShow) ?? 'all', ['all', 'first', 'lower', 'none', 'ahead'])
   const [searchInput, setSearchInput] = useState(search.seoQ ?? '')
   const debouncedQuery = useDebouncedValue(searchInput)
   const [rows, setRows] = useState<SeoMarketRankingRow[]>([])
@@ -2762,12 +2763,7 @@ function KeywordGapsView({
   gapCounts?: SeoOverview['keywordGapCounts']
 }) {
   const search = useSearch({ strict: false }) as RankingsSearchParams
-  const [activeTab, setActiveTab] = useState<SeoKeywordGapKind>(() => {
-    if (search.seoGapKind === SeoKeywordGapKinds.missing) return SeoKeywordGapKinds.missing
-    if (search.seoGapKind === SeoKeywordGapKinds.outranked) return SeoKeywordGapKinds.outranked
-    if (search.seoGapKind === SeoKeywordGapKinds.shared) return SeoKeywordGapKinds.shared
-    return SeoKeywordGapKinds.missing
-  })
+  const [activeTab, setActiveTab] = usePageChoice<SeoKeywordGapKind>('seoGapKind', SeoKeywordGapKinds.missing, Object.values(SeoKeywordGapKinds))
   const [searchInput, setSearchInput] = useState(search.seoQ ?? '')
   const debouncedQuery = useDebouncedValue(searchInput)
   const [rows, setRows] = useState<SeoKeywordGap[]>([])
@@ -3018,7 +3014,7 @@ function SearchCompetitorsView({
   const headingId = useId()
   const hasTrackedSites = overview.domainIntelligenceCount > 0
   const hasDiscovered = overview.competitorCount > 0
-  const [activeTab, setActiveTab] = useState<RivalsTab>(hasTrackedSites ? 'sites' : 'found')
+  const [activeTab, setActiveTab] = usePageChoice<RivalsTab>('seoRivals', hasTrackedSites ? 'sites' : 'found', ['sites', 'found'])
   const [searchInput, setSearchInput] = useState('')
   const needle = searchInput.trim().toLowerCase()
 

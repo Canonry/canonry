@@ -28,6 +28,7 @@ import { ActionMenu } from '../shared/ActionMenu.js'
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured } from './SentimentSection.js'
 import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { isEmbed } from '../../api.js'
 import { companiesNamed, companyKey } from '../../lib/companies-named.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
@@ -802,7 +803,7 @@ function AppQueriesList({
   const headingId = useId()
   const sectionRef = useRef<HTMLElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const [activeTab, setActiveTab] = useState<QueriesFilterTab>('all')
+  const [activeTab, setActiveTab] = usePageChoice<QueriesFilterTab>('visibilityQueries', 'all', ['all', 'lost', 'gained', 'not-mentioned', 'not-cited'])
   const [search, setSearch] = useState('')
   const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set())
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_QUERIES)

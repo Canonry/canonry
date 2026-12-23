@@ -4,6 +4,7 @@ import { Plus } from 'lucide-react'
 import { getApiV1ProjectsByNameHistorySummaryOptions } from '@canonry/canonry-api-client/react-query'
 
 import { getEmbedConfig, heyClient, isEmbed, isPublicDemo } from '../../api.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { effectiveEmbedProjectTabs, isEmbedProjectTabAllowed } from '../../embed.js'
 import { cn } from '../../lib/utils.js'
@@ -49,8 +50,8 @@ export function ProjectHistorySection({
   const embedded = isEmbed()
   const canAddNote = canWrite && !embedded && !isPublicDemo()
 
-  const [view, setView] = useState<ProjectHistoryTab>(() => initialHistoryTab(initialView))
-  const [windowState, setWindowState] = useState<HistoryWindow>('90d')
+  const [view, setView] = usePageChoice<ProjectHistoryTab>('historyList', initialHistoryTab(initialView), ['made', 'auto', 'notes'])
+  const [windowState, setWindowState] = usePageChoice<HistoryWindow>('historyPeriod', '90d', HISTORY_WINDOW_PRESETS)
   const [addNoteOpen, setAddNoteOpen] = useState(false)
 
   const embedNotesAllowed = useMemo(() => {

@@ -90,6 +90,7 @@ import type {
   ApiProject,
   GA4AiReferralDailyDto,
 } from '../../api.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
@@ -944,7 +945,7 @@ function ActivityVisitorsReport({
   onOpenList: (list: ActivityFullList) => void
   syncPrompt?: ReactNode
 }) {
-  const [selectedMetric, setSelectedMetric] = useState<VisitorMetricKey>('sessions')
+  const [selectedMetric, setSelectedMetric] = usePageChoice<VisitorMetricKey>('activityShow', 'sessions', ['sessions', 'organicSessions', 'ai', 'engagementRate', 'keyEvents'])
   const effectiveMetric: VisitorMetricKey = isGaStale && (selectedMetric === 'engagementRate' || selectedMetric === 'keyEvents')
     ? 'sessions'
     : selectedMetric

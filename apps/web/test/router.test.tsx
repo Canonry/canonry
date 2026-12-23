@@ -229,10 +229,25 @@ test('/projects/$id/search-console renders the search engines tab', async () => 
   expect(container.querySelector('.project-subnav-current')?.textContent).toBe('Search engines')
 })
 
-test('/projects/$id/conversions renders the conversion integrity workspace', async () => {
-  const { container } = await renderRoute('/projects/project_citypoint/conversions')
+test('/projects/$id/conversions switches to Google Ads, and Back and a new visit bring the choice back', async () => {
+  const { container, router } = await renderRoute('/projects/project_citypoint/conversions')
   expect(container.innerHTML).toMatch(/Citypoint Dental NYC/)
-  expect(container.textContent).toMatch(/Loading conversions…/)
+  const report = (name: string) => screen.findByRole('radio', { name })
+  expect((await report('Key events')).getAttribute('aria-checked')).toBe('true')
+
+  fireEvent.click(await report('Google Ads'))
+  await waitFor(async () => expect((await report('Google Ads')).getAttribute('aria-checked')).toBe('true'))
+  expect(router.state.location.search.conversionsReport).toBe('ads')
+
+  await act(() => router.navigate({ to: '/runs' }))
+  await act(async () => { router.history.back() })
+  await waitFor(async () => expect((await report('Google Ads')).getAttribute('aria-checked')).toBe('true'))
+
+  // The normal choice stays out of the address, and one the page does not offer reads as the normal one.
+  fireEvent.click(await report('Key events'))
+  await waitFor(() => expect(router.state.location.search).not.toHaveProperty('conversionsReport', 'ads'))
+  await act(() => router.navigate({ to: '.', search: { conversionsReport: 'nothing-like-it' } }))
+  expect((await report('Key events')).getAttribute('aria-checked')).toBe('true')
 })
 
 test('retired report URLs redirect to AI Visibility without reading the report API', async () => {

@@ -48,6 +48,7 @@ import {
 } from '@canonry/canonry-contracts'
 
 import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
@@ -571,8 +572,8 @@ export function GbpSection({
   const [uncontrolledPlace, setUncontrolledPlace] = useState<string | null>(() => readInitialLocalPlace())
   const scopeLocation = localPlaceProp !== undefined ? localPlaceProp : uncontrolledPlace
 
-  const [selectedMetric, setSelectedMetric] = useState<LocalMetricKey>('shown')
-  const [requestedTab, setRequestedTab] = useState<LocalListTab | null>(null)
+  const [selectedMetric, setSelectedMetric] = usePageChoice<LocalMetricKey>('localShow', 'shown', ['shown', 'site', 'calls', 'way'])
+  const [requestedTab, setRequestedTab] = usePageChoice<LocalListTab | ''>('localList', '')
   const [searchQ, setSearchQ] = useState('')
   const [visibleRowsCount, setVisibleRowsCount] = useState(INITIAL_ROWS)
   const [expandedReview, setExpandedReview] = useState<string | null>(null)
@@ -1002,7 +1003,7 @@ export function GbpSection({
     ...(reviewTotal > 0 ? [['rev', `Reviews ${reviewTotal}`] as const] : []),
     ...(profileRows.length > 0 ? [['prof', 'Profile'] as const] : []),
   ]
-  const activeTab: LocalListTab | null = availableTabs.some(([key]) => key === requestedTab)
+  const activeTab: LocalListTab | null = requestedTab && availableTabs.some(([key]) => key === requestedTab)
     ? requestedTab
     : (availableTabs[0]?.[0] ?? null)
 

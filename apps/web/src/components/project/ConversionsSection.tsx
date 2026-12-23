@@ -17,8 +17,6 @@ import {
   formatPercent,
   GA_OVERVIEW_WINDOW_DAYS,
   GA_OVERVIEW_WINDOWS,
-  googleAdsMetricsWindowSchema,
-  isGaOverviewWindow,
   isRealDailyChange,
   ProviderNames,
   RatioUnits,
@@ -47,6 +45,7 @@ import {
 } from '@canonry/canonry-api-client/react-query'
 
 import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
+import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
@@ -90,22 +89,10 @@ type AdsChartMetric = 'spent' | 'clicks' | 'conversions'
 type ChannelSortKey = 'channel' | 'events' | 'rate' | 'change'
 type SortDir = 'asc' | 'desc'
 
-export interface ConversionsSelection {
-  conversionsReport?: string
-  conversionsWindow?: string
-  conversionsList?: string
-  conversionsQ?: string
-}
-
 export interface ConversionsSectionProps {
   projectName: string
   projectId?: string
   projectDomain?: string
-  report?: unknown
-  window?: unknown
-  list?: unknown
-  q?: unknown
-  onSelectionChange?: (selection: ConversionsSelection) => void
   hasPageTitle?: boolean
 }
 
@@ -132,23 +119,6 @@ const ENGINE_CONNECTION_MARK: Record<string, string> = {
   perplexity: `provider-${ProviderNames.perplexity}`,
   claude: `provider-${ProviderNames.claude}`,
   gemini: `provider-${ProviderNames.gemini}`,
-}
-
-function parseReport(raw: unknown): ConversionsReport {
-  return raw === 'ads' ? 'ads' : ''
-}
-
-function parseGaWindow(raw: unknown): GaOverviewWindow {
-  return isGaOverviewWindow(raw) ? raw : '30d'
-}
-
-function parseAdsWindow(raw: unknown): GoogleAdsMetricsWindow {
-  const parsed = googleAdsMetricsWindowSchema.safeParse(raw)
-  return parsed.success ? parsed.data : '30d'
-}
-
-function parseAdsListTab(raw: unknown): AdsListTab | null {
-  return raw === 'camps' || raw === 'linked' || raw === 'actions' || raw === 'tags' ? raw : null
 }
 
 function formatDateSpan(start: string, end: string): string {
@@ -1210,7 +1180,7 @@ function GoogleAdsView({
   const { canWrite } = useAccount()
   const canManage = canWrite && !isEmbed() && !isPublicDemo()
   const tabsId = useId()
-  const [selectedMetric, setSelectedMetric] = useState<AdsChartMetric>('spent')
+  const [selectedMetric, setSelectedMetric] = usePageChoice<AdsChartMetric>('conversionsShow', 'spent', ['spent', 'clicks', 'conversions'])
   const [expandedRow, setExpandedRow] = useState<string | null>(null)
   const [visibleRowsCount, setVisibleRowsCount] = useState(INITIAL_ROWS)
   const [lastUnlinked, setLastUnlinked] = useState<{ name: string; body: ConversionTrackingContractWriteRequest } | null>(null)
@@ -2028,31 +1998,20 @@ function GoogleAdsView({
 export function ConversionsSection({
   projectName,
   projectDomain,
-  report: reportProp,
-  window: windowProp,
-  list: listProp,
-  q: qProp,
-  onSelectionChange,
   hasPageTitle = false,
 }: ConversionsSectionProps) {
   const { canWrite } = useAccount()
   const canManage = canWrite && !isEmbed() && !isPublicDemo()
 
-  const [localReport, setLocalReport] = useState<ConversionsReport>(() => parseReport(reportProp))
-  const [localGaWindow, setLocalGaWindow] = useState<GaOverviewWindow>(() => parseGaWindow(windowProp))
-  const [localAdsWindow, setLocalAdsWindow] = useState<GoogleAdsMetricsWindow>(() => parseAdsWindow(windowProp))
-  const [localListTab, setLocalListTab] = useState<AdsListTab | null>(() => parseAdsListTab(listProp))
-  const [localQ, setLocalQ] = useState<string>(() => (typeof qProp === 'string' ? qProp : ''))
+  const [report, setReport] = usePageChoice<ConversionsReport>('conversionsReport', '', ['ads'])
+  const [gaWindow, setGaWindow] = usePageChoice<GaOverviewWindow>('conversionsWindow', '30d', GA_OVERVIEW_WINDOWS)
+  const [adsWindow, setAdsWindow] = usePageChoice<GoogleAdsMetricsWindow>('conversionsWindow', '30d', ADS_WINDOWS)
+  const [listTab, setListTab] = usePageChoice<AdsListTab | ''>('conversionsList', '')
+  const [searchQ, setSearchQ] = useState('')
 
   const [linkSheetOpen, setLinkSheetOpen] = useState(false)
   const [editingContract, setEditingContract] = useState<ConversionTrackingContract | null>(null)
   const linkOpenerRef = useRef<HTMLElement | null>(null)
-
-  const report = reportProp !== undefined ? parseReport(reportProp) : localReport
-  const gaWindow = windowProp !== undefined ? parseGaWindow(windowProp) : localGaWindow
-  const adsWindow = windowProp !== undefined ? parseAdsWindow(windowProp) : localAdsWindow
-  const listTab = listProp !== undefined ? parseAdsListTab(listProp) : localListTab
-  const searchQ = typeof qProp === 'string' ? qProp : localQ
 
   const projectQuery = useQuery({
     ...getApiV1ProjectsByNameOptions({ client: heyClient, path: { name: projectName } }),
@@ -2105,40 +2064,14 @@ export function ConversionsSection({
   })()
 
   function handleReportChange(next: ConversionsReport) {
-    if (onSelectionChange) {
-      onSelectionChange({
-        conversionsReport: next === 'ads' ? 'ads' : undefined,
-        conversionsList: undefined,
-        conversionsQ: undefined,
-      })
-    } else {
-      setLocalReport(next)
-      setLocalListTab(null)
-      setLocalQ('')
-    }
-  }
-
-  function handleGaWindowChange(next: GaOverviewWindow) {
-    if (onSelectionChange) onSelectionChange({ conversionsWindow: next })
-    else setLocalGaWindow(next)
-  }
-
-  function handleAdsWindowChange(next: GoogleAdsMetricsWindow) {
-    if (onSelectionChange) onSelectionChange({ conversionsWindow: next })
-    else setLocalAdsWindow(next)
+    setReport(next)
+    setListTab('')
+    setSearchQ('')
   }
 
   function handleTabChange(next: AdsListTab) {
-    if (onSelectionChange) onSelectionChange({ conversionsList: next, conversionsQ: undefined })
-    else {
-      setLocalListTab(next)
-      setLocalQ('')
-    }
-  }
-
-  function handleQChange(next: string) {
-    if (onSelectionChange) onSelectionChange({ conversionsQ: next || undefined })
-    else setLocalQ(next)
+    setListTab(next)
+    setSearchQ('')
   }
 
   function openLinkSheet(contract: ConversionTrackingContract | null, opener?: HTMLElement | null) {
@@ -2193,7 +2126,7 @@ export function ConversionsSection({
             <PeriodMenu
               presets={GA_OVERVIEW_WINDOWS}
               value={gaWindow}
-              onChange={handleGaWindowChange}
+              onChange={setGaWindow}
               label="Time period"
             />
           </div>
@@ -2202,7 +2135,7 @@ export function ConversionsSection({
           <PeriodMenu
             presets={ADS_WINDOWS}
             value={adsWindow}
-            onChange={handleAdsWindowChange}
+            onChange={setAdsWindow}
             label="Time period"
           />
         ) : null}
@@ -2213,16 +2146,16 @@ export function ConversionsSection({
           projectName={projectName}
           gaWindow={gaWindow}
           searchQ={searchQ}
-          onSearchQChange={handleQChange}
+          onSearchQChange={setSearchQ}
         />
       ) : (
         <GoogleAdsView
           projectName={projectName}
           adsWindow={adsWindow}
-          requestedTab={listTab}
+          requestedTab={listTab || null}
           onTabChange={handleTabChange}
           searchQ={searchQ}
-          onSearchQChange={handleQChange}
+          onSearchQChange={setSearchQ}
           linkSheetOpen={linkSheetOpen}
           editingContract={editingContract}
           onOpenLinkSheet={openLinkSheet}
