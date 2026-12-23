@@ -156,12 +156,12 @@ export async function verify(rules, { program, models, alongside } = {}) {
     // A body that cannot be modelled makes every later message about it noise.
     const messages = [...failures.values()].flatMap(entry => entry.function ?? Object.values(entry))
     for (const { status, stdout, stderr, errors } of runs) {
+      const [, proof] = /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
       if (status === 'silent') {
-        const [, waiting = 'the first proof'] = /.*Waiting for (.+) to verify/s.exec(stdout) ?? []
-        messages.push(`Dafny stopped at ${waiting}: no output for ${SILENCE_MINUTES} minutes. Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run it again.`)
+        messages.push(`Dafny stopped at ${proof ?? 'the first proof'}: no output for ${SILENCE_MINUTES} minutes. Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run it again.`)
       } else if (status !== 0 && (status !== 4 || !errors.length)) {
         // Exit 4 is a finished run with failed proofs. Any other one can hide proofs without a result.
-        messages.push([`Dafny failed with exit ${status}`, stderr.trim().split('\n')[0]].filter(Boolean).join(': '))
+        messages.push([`Dafny failed with exit ${status}${proof ? ` at ${proof}` : ''}`, stderr.trim().split('\n')[0]].filter(Boolean).join(': '))
       }
     }
     // Both runs read the rules, so a mistake in their text fails both.

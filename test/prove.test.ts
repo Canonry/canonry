@@ -151,9 +151,10 @@ it('takes a claim for proved only when Z3 reads the same text and finds no count
 
 it.skipIf(process.platform === 'win32')('stops Dafny after 11 silent minutes, not after 11 minutes, and names the proof', async () => {
   // A wrapper script whose child holds the output open. One solver died and Dafny saw it.
-  // Then each proof lasts until its file is gone.
+  // Then each proof lasts until its file is gone. The run for the models ends at once, without an error line.
   writeFileSync(join(dir, 'hangs'), `#!/bin/sh
 [ "$1" = --version ] && exec echo 4.11.0
+case "$*" in *models.dfy) echo 'Verified 0/1 symbols. Waiting for Model to verify.'; exit 4;; esac
 (echo 'rules.dfy(99,1): Error: Internal error occurred during verification: Pipe is broken.'
 for proof in First Second Third; do
   echo "Verified 0/3 symbols. Waiting for $proof to verify."
@@ -164,7 +165,7 @@ exit 1`, { mode: 0o755 })
   vi.stubEnv('DAFNY_PATH', join(dir, 'hangs'))
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   onTestFinished(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
-  const failures = verify([entry('reached(n)', ['outcome === (n >= 50)'])])
+  const failures = verify([entry('reached(n)', ['outcome === (n >= 50)'])], { models: async () => 'lemma Model() {}' })
   // The first count comes within a minute, so 12 of them are at least 11 minutes.
   for (const [proof, counts] of [['First', 11], ['Second', 11], ['Third', 12]] as const) {
     await vi.waitFor(() => statSync(join(dir, proof)), 60_000)
@@ -173,6 +174,7 @@ exit 1`, { mode: 0o755 })
     if (proof === 'Third') expect(await failures).toEqual([
       expect.stringContaining(`Dafny could not decide ${file}#reached (Internal error `),
       expect.stringMatching(/^Dafny stopped at Third: no output for 11 minutes\. /),
+      'Dafny failed with exit 4 at Model',
     ])
     rmSync(join(dir, proof))
   }
