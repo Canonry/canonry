@@ -62,6 +62,10 @@ const ACTION_PLAIN_LABELS: Readonly<Record<string, string>> = {
   'schedule.updated': 'Changed a schedule',
   'schedule.deleted': 'Removed a schedule',
   'gsc.sitemap.submitted': 'Sent the sitemap to Google',
+  // A disconnect or another property put saved history away, or brought it back.
+  'gsc.history-moved': 'Moved saved Search Console history',
+  'bing.history-moved': 'Moved saved Bing history',
+  'ga4.history-moved': 'Moved saved Google Analytics history',
   'run.started': 'Started an AI check',
   'run.triggered': 'Started an AI check',
   'sentiment.updated': 'Changed sentiment settings',
