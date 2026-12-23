@@ -127,7 +127,7 @@ const registry = [
   api('doctor/checks/agent.ts', 'skillsCurrentCheck.run', 'behind', { newFiles: 'missing.length', updatedFiles: 'stale.length' }),
   api('doctor/checks/agent.ts', 'skillsTriggerSurfaceCheck.run', 'skills', { totalLength: 'length' }),
   api('doctor/checks/report-daily-data.ts', 'reportDailyDataCheck.run', 'sources', { unknown: 'unknownDays' }),
-  api('doctor/checks/traffic-source.ts', 'queueBacklogCheck.run', 'remaining', { total: 'queueBacklogCount' }),
+  api('doctor/checks/traffic-source.ts', 'queueBacklogCheck.gradesSyncedSources traffic.queue-backlog.schedule-off', 'remaining', { total: 'queueBacklogCount' }),
   api('indexnow.ts', 'indexNowRoutes.post /projects/:name/indexnow/submit', 'hosts', { '.summary.selected': 'urls.length' }),
   api('technical-aeo.ts', 'technicalAeoRoutes.inventorySummaryFor', 'groups', { total: 'pages' }),
   cli('bing-sync.ts', 'executeBingSync', 'results', { rows: 'rows' }),

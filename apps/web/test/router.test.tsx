@@ -493,8 +493,8 @@ test('run detail replaces stale queued status, says why an engine failed and sho
   expect(dialog.queryByText('Queued', { exact: true })).toBeNull()
   // What to do about the engines that failed, once when two failed the same way. A skipped engine's own message already says it,
   // and an engine whose answers are below has a working key.
-  expect(dialog.getByText('Partial results').parentElement!.textContent)
-    .toBe('Partial resultsGemini refused some requests but answered others. Read the engine message for the cause.OpenRouter cannot run the chosen model. Choose another model.'
+  expect(dialog.getByText('Partly finished').parentElement!.textContent)
+    .toBe('Partly finishedGemini refused some requests but answered others. Read the engine message for the cause.OpenRouter cannot run the chosen model. Choose another model.'
       + 'Missing answers: cnry run completeness run_citypoint_001 says whether they can still be filled in.'
       + `[gemini] 403 Your input was flagged.\n\n${MISSING_MODEL_LOG}\n\n[openrouter:vendor/model-b] ${MISSING_MODEL.message}\n\n[openai] Not called: openai failed on its account.`)
   const cited = within(dialog.getByText('Cited-only result').closest<HTMLElement>('.material-base')!)
@@ -514,7 +514,7 @@ test.each([
   [RunKinds['answer-visibility'], RunStatuses.failed, `Run failed${MISSING_MODEL_REMEDY}${MISSING_MODEL_LOG}`],
   // Where the deployment starts the checks, nobody is told to run one, or to fill one in.
   [RunKinds['answer-visibility'], RunStatuses.failed, `Run failedOpenRouter cannot run the chosen model. Choose another model.${MISSING_MODEL_LOG}`, [RunKinds['answer-visibility']]],
-  [RunKinds['answer-visibility'], RunStatuses.partial, `Partial resultsOpenRouter cannot run the chosen model. Choose another model.${MISSING_MODEL_LOG}`, [RunKinds['answer-visibility']]],
+  [RunKinds['answer-visibility'], RunStatuses.partial, `Partly finishedOpenRouter cannot run the chosen model. Choose another model.${MISSING_MODEL_LOG}`, [RunKinds['answer-visibility']]],
 ])('run drawer describes %s %s without query snapshots', async (kind, status, expected, managedRunKinds: SchedulableRunKind[] = []) => {
   window.__CANONRY_CONFIG__ = { dashboard: { managedRunKinds } }
   onTestFinished(() => { delete window.__CANONRY_CONFIG__ })

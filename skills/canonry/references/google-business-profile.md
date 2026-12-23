@@ -224,7 +224,7 @@ canonry doctor --project <name> --check 'gbp.*'
 - `gbp.auth.scopes` — granted scope includes `business.manage`.
 - `gbp.account.access` — the tracked account is still listable. A `gbp.account.quota-pending` **warn** means the API access form is still pending Google approval (0 QPM) — auth is fine, the API just isn't enabled yet.
 - `gbp.places.api-key` — Places API readiness for the listing cross-reference (#648). **Warns** when GBP is connected but no Places key is set, or when no selected location carries a Maps place id (re-run `gbp locations discover`). Skipped when Places is disabled (`places.tier: off`) or GBP isn't connected.
-- `gbp.data.recent-sync` — a selected location synced in the last 7d (warn) / 30d (fail); warns when never synced.
+- `gbp.data.recent-sync` — a selected location synced in the last 4d (warn) / 30d (fail); warns when never synced. **Skipped** (`gbp.data.schedule-off`) while you have the schedule that syncs it turned off.
 
 ## Insights (after a `gbp-sync` run)
 

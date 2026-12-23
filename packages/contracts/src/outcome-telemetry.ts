@@ -149,6 +149,7 @@ export const FEATURE_OPERATIONS = {
   reports: ['download'],
   data_refresh: ['refresh'],
   web_analytics: ['sync'],
+  seo: ['sync'],
   server: ['start', 'crash'],
 } as const satisfies Record<string, readonly string[]>
 export type FeatureName = keyof typeof FEATURE_OPERATIONS
@@ -286,8 +287,50 @@ const errorNameSchema = z.string().regex(/^[A-Z_$][\w$]{0,39}$/i)
 const agentSlugSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,39}$/)
 const providerNameSchema = z.enum(PROVIDER_NAMES)
 /** Model ids are public catalog names (`gemini-flash-latest`), bounded and character-limited. */
-const modelIdSchema = z.string().regex(/^[A-Z0-9][\w.:/@-]{0,99}$/i).refine(v => !v.includes('://'), 'a model id is never a URL')
-const slugSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,31}$/)
+export const modelIdSchema = z.string().regex(/^[A-Z0-9][\w.:/@-]{0,99}$/i).refine(v => !v.includes('://'), 'a model id is never a URL')
+/** Provider slugs in telemetry (`claude`, `openai`, `openrouter`, `zai`). */
+export const modelProviderSchema = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,31}$/)
+/** Alias kept for existing callers: slugSchema and modelProviderSchema are the same rule. */
+export const slugSchema = modelProviderSchema
+
+/** Public suffix tokens a provider appends to a catalog id (snapshots, dated previews). */
+const PUBLIC_MODEL_VARIANT_SUFFIXES = [
+  'latest', 'preview', 'beta', 'alpha', 'experimental', 'mini', 'nano', 'micro', 'flash', 'pro', 'lite',
+  'thinking', 'reasoning', 'instruct', 'chat', 'fast', 'search', 'online', 'high', 'medium', 'low',
+  'max', 'plus', 'turbo', 'vision', 'codex', 'coder',
+] as const
+const PUBLIC_MODEL_SUFFIX = new RegExp(
+  `^(?:${PUBLIC_MODEL_VARIANT_SUFFIXES.join('|')}|20\\d{2}[-_.]?\\d{2}[-_.]?\\d{2}|\\d{8})`
+  + `(?:[-_.@:](?:${PUBLIC_MODEL_VARIANT_SUFFIXES.join('|')}|20\\d{2}[-_.]?\\d{2}[-_.]?\\d{2}|\\d{8})){0,2}$`,
+  'i',
+)
+
+/** The public catalog a provider publishes for telemetry allowlisting. */
+export interface PublicModelCatalog {
+  defaultModel?: string | null
+  knownModels?: readonly { id: string }[] | null
+}
+
+/**
+ * Whether a served model id is public: exactly a catalog id, or that id plus
+ * a dated snapshot or fixed public variant suffix. Private aliases and
+ * fine-tune ids (e.g. `ft:gpt-5:acme:...`) are never public.
+ */
+export function isPublicCatalogModel(value: string, catalog: PublicModelCatalog | null | undefined): boolean {
+  if (!catalog || !modelIdSchema.safeParse(value).success) return false
+  const candidate = value.toLowerCase()
+  const ids = [catalog.defaultModel, ...(catalog.knownModels ?? []).map(model => model.id)]
+  for (const raw of ids) {
+    if (typeof raw !== 'string' || !modelIdSchema.safeParse(raw).success) continue
+    const known = raw.toLowerCase()
+    if (candidate === known) return true
+    if (!candidate.startsWith(known)) continue
+    const rest = candidate.slice(known.length)
+    if (!/^[-_.@:]/.test(rest)) continue
+    if (PUBLIC_MODEL_SUFFIX.test(rest.slice(1))) return true
+  }
+  return false
+}
 
 export const integrationConnectionPropertiesSchema = z
   .object({
@@ -337,7 +380,7 @@ export const featureCompletedPropertiesSchema = z
     statusClass: statusClassSchema.optional(),
     provider: providerNameSchema.optional(),
     model: modelIdSchema.optional(),
-    modelProvider: slugSchema.optional(),
+    modelProvider: modelProviderSchema.optional(),
     sampleRate: z.number().int().min(1).max(1_000_000).optional(),
     droppedBefore: z.number().int().min(0).max(MAX_COUNT).optional(),
     domainHash: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -411,7 +454,9 @@ export const installStatePropertiesSchema = z
     counts: fixedKeyCounts(INSTALL_STATE_COUNT_KEYS),
     usage24h: fixedKeyCounts(INSTALL_STATE_USAGE_KEYS),
     providerCalls24h: fixedKeyCounts(PROVIDER_NAMES).optional(),
-    agentProvider: slugSchema.optional(),
+    /** Saved third-party SEO profiles; top-level so the nested counts stay within the collector's 12-key limit. */
+    seoProfiles: countValueSchema.optional(),
+    agentProvider: modelProviderSchema.optional(),
     agentModel: modelIdSchema.optional(),
     uptimeBucket: durationBucketSchema.optional(),
     installSource: installSourceSchema.optional(),

@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { emptySeoResults, RunStatuses, SeoAdapterOutcomes, SeoCapabilities, SeoProviders, SeoRunStatuses, type SeoTarget, type WebflowSnapshotObservationDto } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { backlinkDomains, backlinkSummaries, projects, SeoRepository, seoTasks, WebflowSnapshotRepository } from '@canonry/canonry-db'
+import { backlinkDomains, backlinkSummaries, gscDailyTotals, projects, SeoRepository, seoTasks, WebflowSnapshotRepository } from '@canonry/canonry-db'
 import { extractWebflowHtml } from '../src/webflow-seo-extract.js'
 import { captureWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 import { seedSeoEvidence, seoProfileFixture } from './seo-fixture.js'
@@ -266,7 +266,7 @@ test('missing analytics leaves complete HTML changes visible while truncated HTM
   expect(diffWebflowSnapshots([before], [after], true)).toEqual([])
 })
 
-test('pins in-place backlink updates even with unchanged row counts and timestamps', () => {
+test('pins in-place backlink and search total updates even with unchanged row counts and timestamps', () => {
   const db = testDatabase()
   const base = { projectId: scope.projectId, release: 'cc-main-2026-aug-sep-oct', targetDomain: 'example.test', createdAt: time }
   db.insert(backlinkSummaries).values({ ...base, id: 'summary', queriedAt: time,
@@ -279,6 +279,14 @@ test('pins in-place backlink updates even with unchanged row counts and timestam
   expect(revised).not.toEqual(original)
   db.update(backlinkDomains).set({ numHosts: 3 }).run()
   expect(revision()).not.toEqual(revised)
+  // Every part of a long search sync writes its daily totals under one timestamp.
+  db.insert(gscDailyTotals).values({ id: 'day', projectId: scope.projectId, date: later.slice(0, 10), clicks: 1, impressions: 2, position: '1', createdAt: time }).run()
+  const collected = revision()
+  db.update(gscDailyTotals).set({ clicks: 2 }).run()
+  const clicked = revision()
+  expect(clicked).not.toEqual(collected)
+  db.update(gscDailyTotals).set({ impressions: 3 }).run()
+  expect(revision()).not.toEqual(clicked)
 })
 
 test('operator reconciliation invalidates pinned ranking inputs even when completion times did not change', () => {

@@ -6,8 +6,17 @@
 
 import { CronDate, CronExpressionParser } from 'cron-parser'
 import { createTask, parse as parseCron, validate as nodeCronReads, validateDetailed } from 'node-cron'
-import { describeError, isValidTimezone, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
+import { calendarRecurrenceSchema, describeError, isValidTimezone, validationError, type CalendarRecurrence, type SchedulePreviewRequest, type SchedulePreviewDto } from '@canonry/canonry-contracts'
 import { cronFields } from './cron-fields.js'
+
+/**
+ * Cadence for the traffic-sync schedule auto-created on connect, and the one
+ * the doctor offers when none syncs the source. Every 30
+ * minutes keeps each sync's window tight (well inside upstream log retention)
+ * so the watermark never drifts far enough to wedge a pull. Operators can
+ * retune via `canonry schedule set <project> --kind traffic-sync --cron ...`.
+ */
+export const TRAFFIC_SYNC_CRON = '*/30 * * * *'
 
 const DAY_MAP: Record<string, string> = {
   sun: '0', mon: '1', tue: '2', wed: '3', thu: '4', fri: '5', sat: '6',
@@ -263,6 +272,47 @@ function unreadableCron(cronExpr: string, refused?: { field: string; value?: str
       ...(label ? { field: refused!.field, value: refused!.value } : {}),
       remediation: CRON_FORMAT_STEP,
     },
+  }
+}
+
+/** A stored calendar as this version reads it, or null when it cannot: another version may have saved fields this one refuses. */
+export function calendarRecurrence(stored: unknown): CalendarRecurrence | null {
+  return calendarRecurrenceSchema.safeParse(stored).data ?? null
+}
+
+const CALENDAR_FORMAT_STEP = 'It takes only a whole number of days from 1 to 3650, a start date (`2026-01-31`) and a time (`06:00`).'
+
+/** Why the scheduler never fires a stored calendar, or null when it does. The zone comes first, as for a cron: no other fix helps until it is known. */
+function calendarRefusalReason(zoneKnown: boolean, readable: boolean, hasNextDate: boolean): 'timezone-unknown' | 'calendar-unreadable' | 'calendar-never-runs' | null {
+  if (!zoneKnown) return 'timezone-unknown'
+  if (!readable) return 'calendar-unreadable'
+  return hasNextDate ? null : 'calendar-never-runs'
+}
+
+/** Why the scheduler never fires a stored schedule, whichever timing it holds. */
+export interface SchedulerRefusal {
+  reason: SchedulerCronRefusal['details']['reason'] | NonNullable<ReturnType<typeof calendarRefusalReason>>
+  message: string
+}
+
+/**
+ * Null when the scheduler fires this stored schedule (packages/canonry/src/scheduler.ts).
+ * It logs `calendar.invalid` for a calendar the strict schema refuses, and
+ * registers one in a timezone it does not know, which then never fires.
+ * `schedule-cron-scheduler-parity.test.ts` holds this and the scheduler together.
+ */
+export function schedulerRefusal({ cronExpr, timezone, recurrence }: { cronExpr: string; timezone: string; recurrence?: unknown }): SchedulerRefusal | null {
+  if (!recurrence) {
+    const refusal = schedulerCronRefusal(cronExpr, timezone)
+    return refusal && { reason: refusal.details.reason, message: refusal.message }
+  }
+  const calendar = calendarRecurrence(recurrence)
+  const reason = calendarRefusalReason(isValidTimezone(timezone), calendar !== null, calendar !== null && nextRunFromRecurrence(calendar, timezone) !== null)
+  switch (reason) {
+    case null: return null
+    case 'timezone-unknown': return { reason, message: `The scheduler does not know the timezone \`${timezone}\`. ${CRON_TIMEZONE_STEP}` }
+    case 'calendar-unreadable': return { reason, message: `The scheduler cannot read the stored calendar. ${CALENDAR_FORMAT_STEP}` }
+    case 'calendar-never-runs': return { reason, message: `None of the calendar's coming dates has that time in ${timezone}. Choose another time.` }
   }
 }
 

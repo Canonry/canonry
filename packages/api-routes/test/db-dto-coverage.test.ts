@@ -1410,6 +1410,14 @@ const COVERAGE: Record<string, CoverageEntry> = {
     kind: 'internal-only',
     reason: 'Lookup store for cited links (a YouTube video\'s title and channel). /projects/:name/citations/social projects it into each row\'s title, account and owner.',
   },
+  archivedConnectionHistory: {
+    kind: 'internal-only',
+    reason: 'History of a site or property the project no longer has selected. No route reads it: selecting the property again moves the rows back into the Search Console, Bing and GA4 tables above.',
+  },
+  storedSearchSites: {
+    kind: 'internal-only',
+    reason: 'The site each project\'s stored Search Console and Bing rows came from. No route reads it: jobs and site changes compare it with the selected site before rows are stored or moved.',
+  },
   projectSearchDocs: {
     kind: 'internal-only',
     reason: 'Projected search document table backing the project_search_fts FTS5 virtual table; /projects/:name/search hydrates snapshots, insights, research, social mentions, and reviews into ProjectSearchResponseDto.',

@@ -1,4 +1,4 @@
-import { GSC_API_BASE, URL_INSPECTION_API, GSC_MAX_ROWS_PER_REQUEST, INDEXING_API_BASE, GOOGLE_REQUEST_TIMEOUT_MS, GSC_MAX_PAGES } from './constants.js'
+import { GSC_API_BASE, URL_INSPECTION_API, GSC_MAX_ROWS_PER_REQUEST, INDEXING_API, INDEXING_API_BASE, SEARCH_CONSOLE_API, GOOGLE_REQUEST_TIMEOUT_MS, GSC_MAX_PAGES } from './constants.js'
 import {
   describeFetchError, gscPlatformPropertyIdSchema, GscReportDimensions, GscReportScopes, gscReportValidationError,
   inclusiveDayCount, isRetryableHttpError, retryAfterDelayMs, withRetry,
@@ -154,7 +154,8 @@ async function gscFetchResponse(accessToken: string, url: string, opts?: { metho
     if (accessToken) {
       sanitizedDetail = sanitizedDetail.replace(new RegExp(escapeRegExp(accessToken), 'g'), '***')
     }
-    throw new GoogleApiError(`GSC API error (${res.status}): ${sanitizedDetail}`, res.status, res.headers.get('retry-after'))
+    const api = url.startsWith(INDEXING_API_BASE) ? INDEXING_API : SEARCH_CONSOLE_API
+    throw new GoogleApiError(`GSC API error (${res.status}): ${sanitizedDetail}`, res.status, res.headers.get('retry-after'), api)
   }
 
   return res

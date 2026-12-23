@@ -5,12 +5,13 @@ import type {
   GscSubmitSitemapsResponseDto,
   GscUrlInspectionDto,
   IndexingRequestResultDto,
+  RunDetailDto,
 } from '@canonry/canonry-contracts'
 import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
-import { formatPercent, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, shellQuote } from '@canonry/canonry-contracts'
+import { formatPercent, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -36,20 +37,20 @@ async function waitForRunStatus(
     intervalMs: number
     progressLabel: string
     successStatuses: string[]
-    failureStatuses: string[]
     timeoutCode: string
     failureCode: string
     timeoutMessage: string
-    failureMessage: string
+    /** The work, as a failure names it: "GSC sync" gives "GSC sync failed: <the run's own reason>". */
+    subject: string
     details?: Record<string, unknown>
   },
-): Promise<{ status: string }> {
+): Promise<RunDetailDto> {
   const start = Date.now()
   process.stderr.write(config.progressLabel)
 
   while (Date.now() - start < config.timeoutMs) {
     await new Promise((resolve) => setTimeout(resolve, config.intervalMs))
-    const current = await client.getRun(runId) as { status: string }
+    const current = await client.getRun(runId)
     process.stderr.write('.')
 
     if (config.successStatuses.includes(current.status)) {
@@ -57,12 +58,14 @@ async function waitForRunStatus(
       return current
     }
 
-    if (config.failureStatuses.includes(current.status)) {
+    // Someone can cancel the run from the dashboard while this waits.
+    if (current.status === RunStatuses.failed || current.status === RunStatuses.cancelled) {
       process.stderr.write('\n')
+      const message = withRunError(`${config.subject} ${current.status}`, current)
       throw new CliError({
         code: config.failureCode,
-        message: config.failureMessage,
-        displayMessage: config.failureMessage,
+        message,
+        displayMessage: message,
         details: {
           runId,
           status: current.status,
@@ -82,6 +85,22 @@ async function waitForRunStatus(
       ...(config.details ?? {}),
     },
   })
+}
+
+/** A sentence about a finished run, with the reason the run stored when it has one. */
+function withRunError(sentence: string, run: RunDetailDto): string {
+  return run.error ? `${sentence}: ${formatRunErrorOneLine(run.error)}` : `${sentence}.`
+}
+
+/** The fields a finished run changes in the answer that queued it, where its times, cause and summary are still null. */
+function finishedRunFields(run: RunDetailDto) {
+  return {
+    status: run.status,
+    startedAt: run.startedAt ?? null,
+    finishedAt: run.finishedAt ?? null,
+    error: run.error ?? null,
+    syncSummary: run.syncSummary ?? null,
+  }
 }
 
 export async function googleConnect(project: string, opts: { type: string; publicUrl?: string; format?: string }): Promise<void> {
@@ -281,16 +300,15 @@ export async function googleSync(project: string, opts: {
       intervalMs: 2000,
       progressLabel: 'Waiting for sync to complete',
       successStatuses: ['completed'],
-      failureStatuses: ['failed'],
       timeoutCode: 'GOOGLE_SYNC_TIMEOUT',
       failureCode: 'GOOGLE_SYNC_FAILED',
       timeoutMessage: 'Timed out waiting for GSC sync to complete.',
-      failureMessage: 'GSC sync failed.',
+      subject: 'GSC sync',
       details: { project },
     })
 
     if (isMachineFormat(opts.format)) {
-      printJson({ ...run, status: current.status })
+      printJson({ ...run, ...finishedRunFields(current) })
       return
     }
 
@@ -958,21 +976,20 @@ export async function googleInspectSitemap(project: string, opts: {
       intervalMs: 3000,
       progressLabel: 'Waiting for sitemap inspection to complete',
       successStatuses: ['completed', 'partial'],
-      failureStatuses: ['failed'],
       timeoutCode: 'GOOGLE_INSPECT_SITEMAP_TIMEOUT',
       failureCode: 'GOOGLE_INSPECT_SITEMAP_FAILED',
       timeoutMessage: 'Timed out waiting for sitemap inspection to complete.',
-      failureMessage: 'Sitemap inspection failed.',
+      subject: 'Sitemap inspection',
       details: { project },
     })
 
     if (isMachineFormat(opts.format)) {
-      printJson({ ...run, status: current.status })
+      printJson({ ...run, ...finishedRunFields(current) })
       return
     }
 
-    if (current.status === 'partial') {
-      console.log('Sitemap inspection completed with some errors.')
+    if (current.status === RunStatuses.partial) {
+      console.log(withRunError('Sitemap inspection completed with some errors', current))
       return
     }
 
@@ -1051,27 +1068,23 @@ export async function googleDiscoverSitemaps(project: string, opts: { wait?: boo
       intervalMs: 3000,
       progressLabel: 'Waiting for sitemap inspection to complete',
       successStatuses: ['completed', 'partial'],
-      failureStatuses: ['failed'],
       timeoutCode: 'GOOGLE_DISCOVER_SITEMAPS_TIMEOUT',
       failureCode: 'GOOGLE_DISCOVER_SITEMAPS_FAILED',
       timeoutMessage: 'Timed out waiting for sitemap inspection to complete.',
-      failureMessage: 'Sitemap inspection failed.',
+      subject: 'Sitemap inspection',
       details: { project },
     })
 
     if (isMachineFormat(opts.format)) {
       printJson({
         ...result,
-        run: {
-          ...result.run,
-          status: current.status,
-        },
+        run: { ...result.run, ...finishedRunFields(current) },
       })
       return
     }
 
-    if (current.status === 'partial') {
-      console.log('Sitemap inspection completed with some errors.')
+    if (current.status === RunStatuses.partial) {
+      console.log(withRunError('Sitemap inspection completed with some errors', current))
       return
     }
 
@@ -1257,11 +1270,10 @@ export async function googleRefresh(project: string, format?: string): Promise<v
     intervalMs: 2000,
     progressLabel: '',
     successStatuses: ['completed', 'partial'],
-    failureStatuses: ['failed'],
     timeoutCode: 'GOOGLE_REFRESH_TIMEOUT',
     failureCode: 'GOOGLE_REFRESH_FAILED',
     timeoutMessage: 'Timed out waiting for GSC refresh to complete.',
-    failureMessage: 'GSC refresh failed.',
+    subject: 'GSC refresh',
     details: { project },
   })
 

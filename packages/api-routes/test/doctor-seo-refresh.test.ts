@@ -104,6 +104,8 @@ describe('seo.data.recent-refresh', () => {
     // Paused schedules spend nothing and can miss no cadence.
     expect(await grade('2026-12-10T12:00:00.000Z')).toEqual({
       status: 'skipped', code: 'seo.data.not-scheduled', summary: 'The SEO refresh schedule is disabled.', remediation: null,
+      // So an alert open on it closes as a schedule turned off, not as current data.
+      details: { scheduleOff: { kind: 'seo-sync' } },
     })
   })
 

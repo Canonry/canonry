@@ -214,10 +214,14 @@ hosts run them in sequence. Dafny uses at most two workers.
 
 `pnpm install` pins LemmaScript 0.6.23, which translates the production code.
 That translation is trusted. The first run downloads Dafny 4.11.0 with its
-solver, checks its SHA-256 and unpacks it into `node_modules/.cache`. This works
-on macOS arm64/x64, Linux x64 and Windows x64. Elsewhere or offline, set
-`DAFNY_PATH` to an installed Dafny 4.11.0 executable, and `Z3_PATH` to Z3
-4.14.1 if its `z3/bin` folder lacks the bundled solver.
+solver, checks its SHA-256 and unpacks it into `~/.cache/canonry` in your
+account's home folder, one copy for all your worktrees (`$XDG_CACHE_HOME/canonry`
+if set, `%LOCALAPPDATA%\canonry` on Windows). If that folder cannot take it, as in
+a container whose user has no account, the checkout keeps its own copy in
+`node_modules/.cache`. For containers you throw away, set `XDG_CACHE_HOME` to a
+folder you keep. This works on macOS arm64/x64, Linux x64 and Windows x64.
+Elsewhere or offline, set `DAFNY_PATH` to an installed Dafny 4.11.0 executable,
+and `Z3_PATH` to Z3 4.14.1 if its `z3/bin` folder lacks the bundled solver.
 
 #### Numbers
 

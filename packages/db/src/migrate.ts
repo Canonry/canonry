@@ -6256,6 +6256,60 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
        BEGIN SELECT RAISE(ABORT, 'Site crawl request requires a run'); END`,
     ],
   },
+  {
+    version: 242,
+    name: 'index-project-delete-foreign-keys',
+    // SQLite looks up the rows pointing at every row it deletes. Without an
+    // index it reads the whole child table once per deleted parent, so deleting
+    // a project with thousands of runs blocked the server.
+    statements: [
+      ...[
+        'ads_ad_groups', 'ads_ads', 'ads_campaigns', 'ads_insights_daily', 'bing_crawl_stats', 'bing_keyword_demand',
+        'bing_page_stats', 'bing_query_stats', 'bing_site_snapshots', 'bing_sitemaps', 'bing_traffic_daily',
+        'ga_acquisition_daily', 'ga_lead_events_daily', 'gbp_attributes_snapshots', 'gbp_daily_metrics',
+        'gbp_keyword_impressions', 'gbp_keyword_monthly', 'gbp_lodging_snapshots', 'gbp_place_actions', 'gbp_place_details',
+        'gbp_review_ratings', 'gbp_reviews', 'gsc_sitemaps', 'sitemap_list_syncs',
+      ].map(table => `CREATE INDEX IF NOT EXISTS idx_${table}_run ON ${table}(sync_run_id)`),
+      ...['agent_journey_capture_days', 'agent_journey_events', 'journey_events']
+        .map(table => `CREATE INDEX IF NOT EXISTS idx_${table}_source ON ${table}(source_id)`),
+      // Traffic status reads one source since an hour. An index on the source
+      // alone wins that plan and reads the source's whole history.
+      ...[
+        'ai_referral_events_hourly', 'ai_user_fetch_events_hourly', 'crawler_events_hourly', 'social_referral_events_hourly',
+        'unrecognized_agent_events_hourly',
+      ].map(table => `CREATE INDEX IF NOT EXISTS idx_${table}_source_ts ON ${table}(source_id, ts_hour)`),
+      `CREATE INDEX IF NOT EXISTS idx_journey_visits_source_started ON journey_visits(source_id, started_at)`,
+      `CREATE INDEX IF NOT EXISTS idx_provider_batches_project_run ON provider_batches(project_id, run_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_social_connections_project ON social_connections(project_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_ads_activation_grants_approver_key ON ads_activation_grants(approver_api_key_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_ads_activation_grants_executor_key ON ads_activation_grants(executor_api_key_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_review_webhook_deliveries_notification ON review_webhook_deliveries(notification_id)`,
+      `CREATE INDEX IF NOT EXISTS idx_measurement_query_set_items_query ON measurement_query_set_items(query_id)`,
+    ],
+  },
+  {
+    version: 243,
+    name: 'archived-connection-history',
+    statements: [
+      `CREATE TABLE IF NOT EXISTS archived_connection_history (
+        id          INTEGER PRIMARY KEY,
+        project_id  TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        connection  TEXT NOT NULL,
+        property_id TEXT NOT NULL,
+        table_name  TEXT NOT NULL,
+        columns     TEXT NOT NULL,
+        rows        TEXT NOT NULL,
+        archived_at TEXT NOT NULL
+      )`,
+      `CREATE INDEX IF NOT EXISTS idx_archived_connection_history_property ON archived_connection_history(project_id, connection, property_id)`,
+      `CREATE TABLE IF NOT EXISTS stored_search_sites (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        engine     TEXT NOT NULL,
+        site       TEXT NOT NULL
+      )`,
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_stored_search_sites_project_engine ON stored_search_sites(project_id, engine)`,
+    ],
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

@@ -38,8 +38,8 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
   },
   {
     path: ['schedule', 'set'],
-    usage: `canonry schedule set <project> (--preset <preset> | --cron <expr> | --every-days <n> --start-date <YYYY-MM-DD> --at <HH:mm>) [--create-only] [--kind ${scheduleKinds}] [--source <id>] [--timezone <tz>] [--provider <name>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--default-checks] [--format json]`,
-    help: 'Create or replace a schedule. Use --create-only to refuse a project that already has one of that kind, so nothing is replaced. A new integration schedule takes that job out of data-refresh while enabled. Existing GBP and ChatGPT Ads pairs keep both times. Give exactly one timing (--preset, --cron, or --every-days with --start-date and --at); anything not given is kept from the current schedule. For --kind site-audit, --check-dead-links, --include-geo and --no-agent-skills set what every scheduled scan checks (any of them sets the whole list), and --default-checks resets them. Check flags alone keep the current timing.',
+    usage: `canonry schedule set <project> (--preset <preset> | --cron <expr> | --every-days <n> --start-date <YYYY-MM-DD> --at <HH:mm>) [--create-only | --expected-updated-at <timestamp>] [--kind ${scheduleKinds}] [--source <id>] [--timezone <tz>] [--provider <name>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--default-checks] [--format json]`,
+    help: 'Create or replace a schedule. Use --create-only to refuse a project that already has one of that kind, so nothing is replaced. A new integration schedule takes that job out of data-refresh while enabled. Existing GBP and ChatGPT Ads pairs keep both times. Give exactly one timing (--preset, --cron, or --every-days with --start-date and --at); anything not given is kept from the current schedule. For --kind site-audit, --check-dead-links, --include-geo and --no-agent-skills set what every scheduled scan checks (any of them sets the whole list), and --default-checks resets them. Check flags alone keep the current timing. --expected-updated-at refuses the save if the schedule changed or was removed since that saved time.',
     options: {
       'create-only': { type: 'boolean', default: false },
       preset: stringOption(),
@@ -58,10 +58,11 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       'include-geo': { type: 'boolean', default: false },
       'no-agent-skills': { type: 'boolean', default: false },
       'default-checks': { type: 'boolean', default: false },
+      'expected-updated-at': stringOption(),
     },
     run: async (input) => {
       const { setSchedule } = await import('../commands/schedule.js')
-      const usage = `canonry schedule set <project> (--preset <preset> | --cron <expr> | --every-days <n> --start-date <YYYY-MM-DD> --at <HH:mm>) [--create-only] [--kind ${scheduleKinds}] [--source <id>] [--timezone <tz>] [--provider <name>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--default-checks] [--format json]`
+      const usage = `canonry schedule set <project> (--preset <preset> | --cron <expr> | --every-days <n> --start-date <YYYY-MM-DD> --at <HH:mm>) [--create-only | --expected-updated-at <timestamp>] [--kind ${scheduleKinds}] [--source <id>] [--timezone <tz>] [--provider <name>...] [--check-dead-links] [--include-geo] [--no-agent-skills] [--default-checks] [--format json]`
       const project = requireProject(input, 'schedule.set', usage)
       const preset = getString(input.values, 'preset')
       const cron = getString(input.values, 'cron')
@@ -71,6 +72,13 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
       const recurrenceFlags = [everyDays, startDate, at].filter(Boolean)
       const kind = getString(input.values, 'kind')
       const createOnly = getBoolean(input.values, 'create-only')
+      const expectedUpdatedAt = getString(input.values, 'expected-updated-at')
+      if (createOnly && expectedUpdatedAt !== undefined) {
+        throw usageError('Error: --create-only cannot be combined with --expected-updated-at', {
+          message: 'create-only needs a project without this schedule; expected-updated-at needs a saved one',
+          details: { command: 'schedule.set', usage },
+        })
+      }
       const checkDeadLinks = getBoolean(input.values, 'check-dead-links')
       const includeGeo = getBoolean(input.values, 'include-geo')
       const noAgentSkills = getBoolean(input.values, 'no-agent-skills')
@@ -115,6 +123,7 @@ export const SCHEDULE_CLI_COMMANDS: readonly CliCommandSpec[] = [
         at,
         timezone: getString(input.values, 'timezone'),
         providers: getStringArray(input.values, 'provider'),
+        expectedUpdatedAt,
         format: input.format,
       })
     },

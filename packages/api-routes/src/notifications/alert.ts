@@ -36,6 +36,7 @@ export const AlertFieldLabels = {
   next: 'Next',
   alsoOpen: 'Also open',
   fixed: 'Fixed',
+  scheduleOff: 'Schedule off',
   event: 'Event',
   run: 'Run',
   changes: 'Changes',
@@ -145,6 +146,9 @@ function healthView(payload: HealthWebhookPayload): AlertView {
     timestamp: health.checkedAt,
   }
 
+  // Closed by a schedule somebody turned off, so never shown as fixed. One schedule can close several checks with the same words.
+  const scheduleOff = [...new Set((health.scheduleOff ?? []).map(check => check.summary))]
+
   if (recovered) {
     const fixed = fixedLines(health.cleared ?? [])
     if (website) {
@@ -158,11 +162,22 @@ function healthView(payload: HealthWebhookPayload): AlertView {
       // body already names what resolved, so no "Fixed" list repeats it.
       const eased = health.summary.startsWith(HEALTH_NO_LONGER_URGENT)
       const several = (health.cleared?.length ?? 0) > 1
+      const resolved = eased ? health.summary.slice(HEALTH_NO_LONGER_URGENT.length).trim() : health.summary
       return {
         ...base,
-        severity: AlertSeverities.success,
+        severity: scheduleOff.length > 0 ? AlertSeverities.info : AlertSeverities.success,
         title: `${project.name}: ${eased || several ? 'No longer urgent' : 'Urgent problem fixed'}`,
-        body: firstSentence(eased ? health.summary.slice(HEALTH_NO_LONGER_URGENT.length) : health.summary) ?? 'The urgent problem is resolved.',
+        body: (scheduleOff.length > 0 ? resolved : firstSentence(resolved)) ?? 'The urgent problem is resolved.',
+        fields: [],
+      }
+    }
+    if (scheduleOff.length > 0) {
+      return {
+        ...base,
+        severity: AlertSeverities.info,
+        // The website check reports on its own, so this never says that nothing is wrong.
+        title: `${project.name}: Alerts closed`,
+        body: [...fixed, ...scheduleOff].join(' '),
         fields: [],
       }
     }
@@ -211,6 +226,7 @@ function healthView(payload: HealthWebhookPayload): AlertView {
   }
   const fixed = fixedLines(health.cleared ?? [])
   if (fixed.length > 0) fields.push({ label: AlertFieldLabels.fixed, value: fixed.map(line => `• ${line}`).join('\n') })
+  if (scheduleOff.length > 0) fields.push({ label: AlertFieldLabels.scheduleOff, value: scheduleOff.map(line => `• ${line}`).join('\n') })
 
   const label = website ? 'Website down' : copy.label
   return {

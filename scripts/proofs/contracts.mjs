@@ -124,6 +124,11 @@ export const contractsRules = [
   contract('indexnow.ts', 'indexNowOutcomeTookUrls(submission)', [
     'outcome === (submission in ["accepted", "pending-key-validation"])',
   ], { strings: ['IndexNowSubmissionOutcome'] }),
+  contract('bing.ts', 'bingAuthMethod(hasApiKey, hasSignIn)', [
+    '(outcome === "api-key") === hasApiKey',
+    '(outcome === "oauth") === (!hasApiKey && hasSignIn)',
+    'outcome === null || outcome === "api-key" || outcome === "oauth"',
+  ], { output: 'string | null' }),
   contract('indexnow.ts', 'indexNowSubmissionOutcome(httpStatus)', [
     '(outcome === "pending-key-validation") === (httpStatus === 202)',
     '(outcome === "accepted") === (httpStatus !== null && httpStatus >= 200 && httpStatus < 300 && httpStatus !== 202)',

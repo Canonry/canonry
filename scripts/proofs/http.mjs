@@ -14,6 +14,7 @@ const queryFlag = [
 const declaredGrant = '(declared !== undefined && declared !== "" && declared in scopes)'
 const operatorAllowed = '(!operatorOnly || operatorAccess)'
 const adsGrant = '("ads.activate" in scopes || "ads.approve" in scopes || "ads.write" in scopes)'
+const mayReplaceBing = 'isCurrent && projectKeepsDomain && !ownedByAnotherProject && (!needsAdministrator || instanceAdministrator)'
 const sitemapErrors = '(row.errors !== null && row.errors > 0)'
 const sitemapWarnings = '(row.warnings !== null && row.warnings > 0)'
 
@@ -92,20 +93,61 @@ export const httpRules = [
   ], { id: 'exportFormat', output: 'string | null' }),
   route('results-export.ts', 'parseIncludeProbes(value)', queryFlag, { output: 'boolean | null' }),
   route('google.ts', 'parseReviewNegativeFlag(value)', queryFlag, { output: 'boolean | null' }),
-  route('google.ts', 'canStartGoogleOAuthFlow(activeCount, replacesExisting)', [
+  route('oauth-flow.ts', 'canStartOAuthFlow(activeCount, replacesExisting)', [
     'outcome === (activeCount < 256 || replacesExisting)',
   ]),
-  route('google.ts', 'googleOAuthCanBindBrowserCookie(viaCookie, sameHostname, redirectIsHttps, requestIsHttps)', [
+  route('oauth-flow.ts', 'oauthCanBindBrowserCookie(viaCookie, sameHostname, redirectIsHttps, requestIsHttps)', [
     'outcome === (viaCookie && sameHostname && redirectIsHttps === requestIsHttps)',
   ]),
-  route('google.ts', 'googleOAuthPendingFlowAction(hasFlow, requiresBrowserBinding, browserCookieMatches, isCurrentGeneration, fieldsMatch, expired)', [
+  route('oauth-flow.ts', 'oauthPendingFlowAction(hasFlow, requiresBrowserBinding, browserCookieMatches, isCurrentGeneration, fieldsMatch, expired)', [
     '(outcome === "missing") === !hasFlow',
     '(outcome === "preserve-unmatched-browser") === (hasFlow && requiresBrowserBinding && !browserCookieMatches)',
     '(outcome === "accept") === (hasFlow && (!requiresBrowserBinding || browserCookieMatches) && isCurrentGeneration && fieldsMatch && !expired)',
     'outcome in ["missing", "preserve-unmatched-browser", "reject-and-burn", "accept"]',
   ]),
+  // A sign-in to Bing is saved only while it is the newest one, on a project that
+  // still has its domain, over no other project's connection. A connection that
+  // another project made or uses changes only with an administrator's authority,
+  // and an account without the connection's site never replaces one that has it.
+  route('bing-sign-in.ts', 'bingSignInAction(isCurrent, projectKeepsDomain, ownedByAnotherProject, needsAdministrator, instanceAdministrator, accountLacksSite)', [
+    `(outcome === "save") === (${mayReplaceBing} && !accountLacksSite)`,
+    `(outcome === "wrong-account") === (${mayReplaceBing} && accountLacksSite)`,
+    '(outcome === "replaced") === !isCurrent',
+    '(outcome === "project-changed") === (isCurrent && !projectKeepsDomain)',
+    '(outcome === "owned-elsewhere") === (isCurrent && projectKeepsDomain && ownedByAnotherProject)',
+    'outcome in ["replaced", "project-changed", "owned-elsewhere", "needs-administrator", "wrong-account", "save"]',
+  ]),
+  // While Bing does not list the account's sites, nobody can say that one is missing.
+  route('bing-sign-in.ts', 'bingAccountLacksSite(hasChosenSite, sitesListed, siteIsVerified)', [
+    'outcome === (hasChosenSite && sitesListed && !siteIsVerified)',
+  ]),
+  // Signing in never moves a site that is already chosen. Without an
+  // administrator it selects the project's own, unshared site or nothing.
+  route('bing-sign-in.ts', 'bingSiteChoice(hasChosenSite, hasOwnSite, ownSiteIsShared, sitesOnHost, instanceAdministrator)', [
+    '(outcome === "keep") === hasChosenSite',
+    '(outcome === "own") === (!hasChosenSite && hasOwnSite && (!ownSiteIsShared || instanceAdministrator))',
+    '(outcome === "only-on-host") === (!hasChosenSite && !hasOwnSite && instanceAdministrator && sitesOnHost === 1)',
+    'outcome in ["keep", "own", "only-on-host", "none"]',
+  ]),
+  // A URL that Bing cannot have got is never reported as sent.
+  route('bing.ts', 'bingMayHaveActed(gotCall, isThrottle, sentByStatus)', [
+    'outcome === (gotCall && !isThrottle && sentByStatus)',
+  ]),
   route('google.ts', 'googleOAuthDisconnectShouldRevoke(hasExistingConnection, isAdmin, sharingProjectCount)', [
     'outcome === (hasExistingConnection || isAdmin || sharingProjectCount <= 1)',
+  ]),
+  route('ga.ts', 'ga4DisconnectOutcome(hasServiceAccount, hasSignIn, madeElsewhere, isAdmin, ownsAlone)', [
+    '(outcome === "not-connected") === (!hasServiceAccount && !hasSignIn)',
+    '(outcome === "everything") === ((hasSignIn && !madeElsewhere && (isAdmin || ownsAlone)) || (hasServiceAccount && !hasSignIn))',
+    '(outcome === "service-account-only") === (hasServiceAccount && hasSignIn && (madeElsewhere || (!isAdmin && !ownsAlone)))',
+    '(outcome === "owned-elsewhere") === (!hasServiceAccount && hasSignIn && madeElsewhere)',
+    '(outcome === "administrator-only") === (!hasServiceAccount && hasSignIn && !madeElsewhere && !isAdmin && !ownsAlone)',
+  ]),
+  route('helpers.ts', 'isAnotherProjectsConnection(projectId, madeBy, makerHasDomain)', [
+    'outcome === (madeBy !== null && madeBy !== undefined && madeBy !== "" && madeBy !== projectId && makerHasDomain)',
+  ]),
+  route('helpers.ts', 'isOwnUnsharedConnection(projectId, madeBy, sharedWithOthers)', [
+    'outcome === ((madeBy === null || madeBy === undefined || madeBy === "" || madeBy === projectId) && !sharedWithOthers)',
   ]),
 
   route('sitemap-coverage.ts', 'googleSitemapState(row)', [
@@ -157,6 +199,64 @@ export const httpRules = [
     '(outcome === 60) === (window === "60d")',
     'outcome === 30 || outcome === 60 || outcome === 90',
   ], { id: 'gaMeasurementWindowDays', strings: ['GaMeasurementAnalysisWindow'], output: 'number' }),
+  route('doctor/checks/sync-schedules.ts', 'scheduleState(stored, syncsThis, enabled, runs)', [
+    // Only a schedule that exists, syncs this data, is on and can run passes. The first thing wrong names the fix.
+    '(outcome === "ok") === (stored && syncsThis && enabled && runs)',
+    '(outcome === "missing") === !stored',
+    '(outcome === "other-source") === (stored && !syncsThis)',
+    '(outcome === "disabled") === (stored && syncsThis && !enabled)',
+    '(outcome === "invalid") === (stored && syncsThis && enabled && !runs)',
+  ]),
+  route('doctor/checks/stored-schedules.ts', 'pausedFor(enabled, savedFor, source)', [
+    'enabled ? !outcome : true',
+    // Turned off for another source, then moved here: nobody chose it for this one.
+    'savedFor !== null && savedFor !== source ? !outcome : true',
+    // With no record of the save, nothing says it moved.
+    '!enabled && (savedFor === null || savedFor === source) ? outcome : true',
+  ]),
+  route('doctor/checks/stored-schedules.ts', 'standsAside(status, ownCause)', [
+    // A recorded traffic gap is reported whatever its schedule does.
+    'ownCause ? !outcome : true',
+    'status in ["ok", "skipped"] ? !outcome : true',
+    '!ownCause && status in ["warn", "fail"] ? outcome : true',
+    '!(status in ["ok", "warn", "fail", "skipped"]) ? !outcome : true',
+  ], { strings: ['CheckStatus'] }),
+  route('answerability.ts', 'staleByAge(runs, enabled, ageDays, limitDays)', [
+    // Only a schedule that runs stops the age from counting: one that is on but cannot run is reported, never trusted.
+    '(outcome === "current") === (runs || limitDays === null || ageDays <= limitDays)',
+    '(outcome === "cannot-run") === (!runs && enabled && limitDays !== null && ageDays > limitDays)',
+    '(outcome === "unscheduled") === (!runs && !enabled && limitDays !== null && ageDays > limitDays)',
+  ]),
+  route('doctor/checks/stored-schedules.ts', 'reliesOnCombinedRefresh(takesBack, ownStored, ownOn)', [
+    // A job with no schedule of its own has nothing else. One somebody turned off counts only while a combined refresh takes it back.
+    '!ownStored ==> outcome',
+    'ownStored && ownOn ==> !outcome',
+    'ownStored && !ownOn ==> outcome === takesBack',
+  ]),
+  route('doctor/checks/stored-schedules.ts', 'refreshFix(anyOff, combinedOn)', [
+    // A combined refresh restarts every job that is off, so it is offered only while none is. A broken one never stays on beside the jobs' own schedules.
+    '(outcome === "combined") === !anyOff',
+    '(outcome === "own-and-remove") === (anyOff && combinedOn)',
+    '(outcome === "own") === (anyOff && !combinedOn)',
+  ]),
+  route('schedule-utils.ts', 'calendarRefusalReason(zoneKnown, readable, hasNextDate)', [
+    // A calendar fires only with all three. An unknown zone is named first, because no other fix helps until it is known.
+    '(outcome === null) === (zoneKnown && readable && hasNextDate)',
+    '(outcome === "timezone-unknown") === !zoneKnown',
+    '(outcome === "calendar-unreadable") === (zoneKnown && !readable)',
+    '(outcome === "calendar-never-runs") === (zoneKnown && readable && !hasNextDate)',
+  ], { output: 'string | null' }),
+  route('doctor/checks/schedules.ts', 'offeredFix(needed, pausable)', [
+    // Only a row `canPause` accepts is offered a pause, and a schedule nothing needs is never set again.
+    '(outcome === "remove") === !needed',
+    '(outcome === "set-or-pause") === (needed && pausable)',
+    '(outcome === "set-or-remove") === (needed && !pausable)',
+  ]),
+  route('doctor/checks/schedules.ts', 'suggestedPreset(kind)', [
+    // A suggested cadence never puts a paid sweep, a site scan or a backlink sync on a daily timer.
+    '(outcome === "weekly") === (kind === "answer-visibility" || kind === "site-audit" || kind === "backlinks-sync")',
+    'outcome === "weekly" || outcome === "daily"',
+  ]),
   route('content.ts', 'winnabilityClassRank(winnabilityClass)', [
     'winnabilityClass !== "ownable" ? outcome === 1 : outcome === 0',
   ], { strings: ['WinnabilityClass'], output: 'number' }),

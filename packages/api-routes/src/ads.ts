@@ -2436,6 +2436,8 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
     const row = app.db.select().from(adsConnections)
       .where(eq(adsConnections.projectId, project.id)).get()
 
+    // The key first: if config.yaml cannot be saved, the connection stays whole and a retry works.
+    const removedFromConfig = opts.adsCredentialStore?.removeConnection(project.name) ?? false
     if (row) {
       app.db.transaction((tx) => {
         tx.delete(adsConnections).where(eq(adsConnections.id, row.id)).run()
@@ -2448,7 +2450,6 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
         }))
       })
     }
-    const removedFromConfig = opts.adsCredentialStore?.removeConnection(project.name) ?? false
     verificationCache.delete(project.id)
 
     const response: AdsDisconnectResponse = { disconnected: Boolean(row) || removedFromConfig }

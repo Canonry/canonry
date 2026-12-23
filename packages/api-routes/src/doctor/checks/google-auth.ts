@@ -14,10 +14,14 @@ import {
   GSC_READONLY_SCOPE,
   INDEXING_SCOPE,
   GoogleApiError,
+  disabledSearchConsoleApi,
+  googleRefreshRepair,
   listSites,
   refreshAccessToken,
 } from '@canonry/canonry-integration-google'
+import { reconnectProject } from '../../helpers.js'
 import type { CheckDefinition, CheckOutput, DoctorContext } from '../types.js'
+import { googleApiDisabledResult, googleRefreshUnavailableResult } from './google-api-disabled.js'
 
 interface ResolvedToken {
   accessToken: string
@@ -101,13 +105,16 @@ async function resolveAccessToken(ctx: DoctorContext): Promise<{ ok: true; token
       }
     }
     const message = describeError(err)
+    const repair = googleRefreshRepair(err, 'gsc', reconnectProject(ctx.db, ctx.project, conn))
+    if (!repair) {
+      return { ok: false, output: googleRefreshUnavailableResult('google.auth.refresh-unreachable', 'Search Console', message, { domain: conn.domain }) }
+    }
     return {
       ok: false,
       output: {
         status: CheckStatuses.fail,
         code: 'google.auth.refresh-failed',
-        summary: 'Refresh token rejected by Google.',
-        remediation: `Run \`canonry google connect ${shellQuote(ctx.project.name)} --type gsc\` to re-authorize. Refresh tokens are revoked if the user changes their password or the OAuth client is rotated.`,
+        ...repair,
         details: { domain: conn.domain, error: message },
       },
     }
@@ -186,6 +193,8 @@ const propertyAccessCheck: CheckDefinition = {
     try {
       sites = await listSites(resolved.token.accessToken)
     } catch (err) {
+      const disabledApi = disabledSearchConsoleApi(err)
+      if (disabledApi) return googleApiDisabledResult('google.auth.api-disabled', 'Search Console', disabledApi)
       if (err instanceof GoogleApiError && err.status === 403) {
         return {
           status: CheckStatuses.fail,

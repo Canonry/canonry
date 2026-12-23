@@ -18,7 +18,7 @@ import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
 import { WEB_ANALYTICS_WINDOWS, webAnalyticsAiReferralsResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { aiReferralEngineSchema, parseTrafficPagesPathClasses, TRAFFIC_PAGES_MAX_LIMIT, TRAFFIC_PAGES_PATH_CLASS_HINT, trafficPagesSortSchema } from '@canonry/canonry-contracts'
 import { RunStatuses, type RunDetailDto, type RunDto, type RunStatus } from '@canonry/canonry-contracts'
-import { bingConnectResponseDtoSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
+import { bingConnectResponseDtoSchema, bingOAuthStartResponseSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
 import { indexNowKeySetRequestSchema, indexNowStatusDtoSchema, indexNowSubmissionsResponseDtoSchema, indexNowSubmitRequestSchema, indexNowSubmitResponseDtoSchema } from '@canonry/canonry-contracts'
 import {
   gbpReviewReplyLookupSchema,
@@ -649,7 +649,7 @@ const gscSyncInputSchema = z.object({
   wait: z.boolean().optional().describe('False returns the queued run immediately. Default true waits for its summary.'),
   project: projectNameSchema,
   days: z.number().int().positive().max(180).optional()
-    .describe('Days of history to refresh, 1 to 180. Defaults to 30. For more, use full.'),
+    .describe('Days of history to refresh, 1 to 180. Defaults to 30, and reaches back to the last stored day when that is older. For more, use full.'),
   full: z.boolean().optional()
     .describe('Re-read the 16 months Search Console keeps (480 days), the backfill after connecting a site. Do not combine with days.'),
 })
@@ -3431,7 +3431,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_set_property',
     title: 'Select Search Console property',
-    description: 'Save a website siteUrl selected from canonry_gsc_properties. Requires an instance administrator. Changing the property clears stored Search Console history for projects sharing this connection. Wait for active Search Console syncs or inspections to finish before changing properties.',
+    description: 'Save a website siteUrl selected from canonry_gsc_properties. Requires an instance administrator. Changing the property archives its stored Search Console history for projects sharing this connection and brings back any kept for the selected one. Wait for active Search Console syncs or inspections to finish before changing properties.',
     access: 'write',
     tier: 'gsc',
     inputSchema: projectInputSchema.extend({ siteUrl: z.string().min(1).describe('Exact domain or URL-prefix property returned by Google, including sc-domain: when present.') }).strict(),
@@ -3571,6 +3571,15 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.bingConnect(input.project, { useSavedKey: true }),
   }),
   defineTool({
+    name: 'canonry_bing_sign_in',
+    title: 'Sign in to Bing Webmaster Tools',
+    description: 'Start a sign-in to Bing for the project instead of using an API key. Give authUrl to the operator to open and approve in a browser. After that, read the selected site with canonry_bing_status. An administrator can select another one with canonry_bing_sites and canonry_bing_set_site. If this instance has no Bing OAuth client yet, the refusal says how the operator saves one.',
+    access: 'write', tier: 'bing', inputSchema: projectInputSchema.strict(), outputSchema: bingOAuthStartResponseSchema,
+    annotations: writeAnnotations({ idempotentHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/bing/oauth/connect'],
+    handler: (client, input) => client.bingSignIn(input.project),
+  }),
+  defineTool({
     requiredScope: WILDCARD_SCOPE, requiresInstance: true,
     name: 'canonry_bing_sites',
     title: 'List sites in the connected Bing account',
@@ -3583,7 +3592,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_bing_set_site',
     title: 'Select a Bing site for the project',
-    description: 'Save the exact verified site URL returned by canonry_bing_connect or canonry_bing_sites for the owning project. Changing the site clears its previous Bing history and requires active Bing syncs or inspections to finish. A project-scoped writer can select only the exact configured project site on an exclusive connection.',
+    description: 'Save the exact verified site URL returned by canonry_bing_connect or canonry_bing_sites for the owning project. Changing the site archives the Bing history of the previous one, brings back any kept for the selected one, and requires active Bing syncs or inspections to finish. A project-scoped writer can select only the exact configured project site on an exclusive connection.',
     access: 'write', tier: 'bing', inputSchema: projectInputSchema.extend({ siteUrl: bingSiteUrlSchema }),
     outputSchema: bingSetSiteResponseDtoSchema, annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
     openApiOperations: ['POST /api/v1/projects/{name}/bing/set-site'],
@@ -3759,7 +3768,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_bing_site',
     title: 'Get Bing site settings',
-    description: 'Get the stored Bing site settings (no call to Bing): URL and content submission quotas LEFT today and this month, crawl settings, crawl issues, blocked URLs, page preview blocks, sitelink blocks, URL parameters, geo-targeting, Fetch as Bingbot history, connected pages and user roles. status is unauthorized for owner-only settings this key cannot read. A blocked URL or preview block keeps a page out of Bing and Copilot answers.',
+    description: 'Get the stored Bing site settings (no call to Bing): URL and content submission quotas LEFT today and this month, crawl settings, crawl issues, blocked URLs, page preview blocks, sitelink blocks, URL parameters, geo-targeting, Fetch as Bingbot history, connected pages and user roles. status is unauthorized for owner-only settings this account cannot read. A blocked URL or preview block keeps a page out of Bing and Copilot answers.',
     access: 'read',
     tier: 'bing',
     inputSchema: bingSiteInputSchema,
@@ -3931,7 +3940,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_sync',
     title: 'Sync GA4 data',
-    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates.',
+    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow or the property was away for months. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates; missedDays names the range from time away that this sync did not finish, where the next one goes on.',
     access: 'write',
     tier: 'ga',
     inputSchema: gaSyncInputSchema,
@@ -3967,7 +3976,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_connect',
     title: 'Connect a Google Analytics 4 property',
-    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties clears stored GA4 data for projects using the previous property on this shared connection. Check canonry_ga_status for the effective property.',
+    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties archives stored GA4 data for projects using the previous property on this shared connection; it returns when that property is selected again. Check canonry_ga_status for the effective property.',
     access: 'write',
     tier: 'ga',
     inputSchema: projectInputSchema.extend({ propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.') }).strict(),

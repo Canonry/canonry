@@ -13,8 +13,8 @@ Use this workflow in three cases:
 1. The person does each step on a Google or DataForSEO page.
 2. The person enters each credential in the dashboard, in their own terminal or in their own editor. Never ask for a client secret, an API password or a sign-in code in chat. Never put one in a command that you run or in a tool argument. Never open `config.yaml`, because it holds every credential.
 3. Before each part, ask for approval one time. Name what you will read, save and start, and what it costs. An approval does not cover the next part.
-4. Never disconnect to repair a connection. `cnry google disconnect` and `cnry ga disconnect` delete the saved history. A new sign-in keeps it.
-5. Never replace a saved property without approval. A different property deletes the saved history of every project that shares the connection.
+4. Never disconnect to repair a connection. A new sign-in keeps the property and its history. `cnry google disconnect` and `cnry ga disconnect` remove the property, and its history returns only when somebody selects that property again.
+5. Never replace a saved property without approval. A different property puts the saved history away for every project that shares the connection. The history returns only when somebody selects the first property again.
 6. Give one step at a time, with its link. Make sure that it worked before you give the next step.
 
 ## 1. Look at what is there

@@ -99,7 +99,7 @@ describe('discovery run outcome telemetry', () => {
     } } })
     await executeDiscoveryRun(h.runOptions)
     expect(trackEvent.mock.calls).toEqual([
-      ['feature.completed', { ...discovered, status: 'succeeded', counts: { queries: 3, snapshots: 3, domains: 2 } }, undefined],
+      ['feature.completed', { ...discovered, provider: 'gemini', modelProvider: 'gemini', model: 'gemini-fixture', status: 'succeeded', counts: { queries: 3, snapshots: 3, domains: 2 } }, undefined],
     ])
   })
 
@@ -114,5 +114,36 @@ describe('discovery run outcome telemetry', () => {
       ['feature.completed', { ...discovered, status: 'failed', reasonCode: 'NOT_CONNECTED', errorName: 'Error' }, { errorCode: 'NOT_CONNECTED' }],
     ])
     expect(JSON.stringify(trackEvent.mock.calls)).not.toContain('acme-prod')
+  })
+
+  it('reports the primary served model and omits an unusable model id', async () => {
+    const served = nativeDiscoveryFixture({ providers: { gemini: {
+      model: 'gemini-requested',
+      servedModel: 'gemini-fixture-2026-03-01',
+      seed: { answerText: 'a q\nb q', citedDomains: [] },
+      probes: { 'a q': { answerText: 'Compare.', citedDomains: ['random.com'] }, 'b q': { answerText: 'Compare.', citedDomains: ['random.com'] } },
+    } } })
+    await executeDiscoveryRun(served.runOptions)
+    const invalid = nativeDiscoveryFixture({ providers: { gemini: {
+      model: 'https://models.example/gemini',
+      seed: { answerText: 'a q', citedDomains: [] },
+      probes: { 'a q': { answerText: 'Compare.', citedDomains: ['random.com'] } },
+    } } })
+    await executeDiscoveryRun(invalid.runOptions)
+    const privateAlias = nativeDiscoveryFixture({ providers: { gemini: {
+      model: 'gemini-fixture',
+      servedModel: 'gemini-fixture-acme-merger-internal',
+      seed: { answerText: 'a q', citedDomains: [] },
+      probes: { 'a q': { answerText: 'Compare.', citedDomains: ['random.com'] } },
+    } } })
+    await executeDiscoveryRun(privateAlias.runOptions)
+
+    expect(trackEvent.mock.calls.map(([, props]) => props)).toEqual([
+      expect.objectContaining({ feature: 'discovery', operation: 'run', trigger: 'manual', provider: 'gemini', modelProvider: 'gemini', model: 'gemini-fixture-2026-03-01', status: 'succeeded', counts: { queries: 2, snapshots: 2, domains: 1 } }),
+      expect.objectContaining({ feature: 'discovery', operation: 'run', trigger: 'manual', provider: 'gemini', modelProvider: 'gemini', status: 'succeeded', counts: { queries: 1, snapshots: 1, domains: 1 } }),
+      expect.objectContaining({ feature: 'discovery', operation: 'run', trigger: 'manual', provider: 'gemini', modelProvider: 'gemini', status: 'succeeded', counts: { queries: 1, snapshots: 1, domains: 1 } }),
+    ])
+    expect(trackEvent.mock.calls[1]![1]).not.toHaveProperty('model')
+    expect(trackEvent.mock.calls[2]![1]).not.toHaveProperty('model')
   })
 })

@@ -144,6 +144,8 @@ describe('buildAllTools', () => {
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_results_clear)
     // A provider connection test spends on the operator's provider account.
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_provider_test)
+    // Only the operator starts the authorization of an account.
+    expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_bing_sign_in)
     // Account-wide live reports cannot run under Aero's project context.
     expect(tools.map((t) => t.name)).not.toContain(CanonryMcpToolNames.canonry_gsc_report)
     expect(tools.map((t) => t.name)).toContain(CanonryMcpToolNames.canonry_gsc_performance)

@@ -6,8 +6,9 @@ import path from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq, inArray } from 'drizzle-orm'
 import { RunStatuses, serializeRunError } from '@canonry/canonry-contracts'
+import { enablePage, googleApiOff, GOOGLE_SIGN_IN_ENDED, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
 import { createTestDatabase } from '../../db/test/fixture.js'
-import { gscCoverageSnapshots, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
+import { gscCoverageSnapshots, gscDailyTotals, gscDataWatermarks, gscQueryDailyTotals, gscSearchData, gscUrlInspections, projects, runs } from '@canonry/canonry-db'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import type { CanonryConfig } from '../src/config.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
@@ -65,8 +66,9 @@ function setup(options: { trigger?: 'manual' | 'scheduled'; kind?: 'gsc-sync' | 
   onTestFinished(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
   const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   onTestFinished(() => { db.$client.close() })
-  db.insert(projects).values({
-    id: 'proj_gsc', name: 'harborline', displayName: 'Harborline', canonicalDomain: DOMAIN,
+  // Two projects of one domain, which share its connection.
+  for (const [id, name] of [['proj_gsc', 'harborline'], ['another-project', 'sibling']] as const) db.insert(projects).values({
+    id, name, displayName: name, canonicalDomain: DOMAIN,
     country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
   }).run()
   db.insert(runs).values({
@@ -76,7 +78,7 @@ function setup(options: { trigger?: 'manual' | 'scheduled'; kind?: 'gsc-sync' | 
   return db
 }
 
-function config(connection: { propertyId?: string | null; tokenExpiresAt?: string } = {}): CanonryConfig {
+function config(connection: { propertyId?: string | null; tokenExpiresAt?: string; madeBy?: string } = {}): CanonryConfig {
   return {
     google: {
       clientId: 'cid',
@@ -88,6 +90,7 @@ function config(connection: { propertyId?: string | null; tokenExpiresAt?: strin
         refreshToken: 'rt',
         tokenExpiresAt: connection.tokenExpiresAt ?? new Date(Date.now() + 3_600_000).toISOString(),
         propertyId: connection.propertyId === undefined ? PROPERTY : connection.propertyId,
+        createdByProjectId: connection.madeBy,
         scopes: [],
         createdAt: NOW,
         updatedAt: NOW,
@@ -95,6 +98,24 @@ function config(connection: { propertyId?: string | null; tokenExpiresAt?: strin
     },
   } as unknown as CanonryConfig
 }
+
+/** What the client throws while the Search Console API is off, and what the run then says. */
+const apiOff = () => new GoogleApiError(`GSC API error (403): ${JSON.stringify(googleApiOff(SEARCH_CONSOLE_API))}`, 403)
+const API_OFF = 'The Google Search Console API is not enabled for your Google Cloud project (project 123456789). '
+  + `Enable it on this page, wait a few minutes, then try again: ${enablePage(SEARCH_CONSOLE_API.service)}`
+
+/** What the refresh throws after the sign-in ended, and what a run of each project on the domain then says. */
+const signInEnded = () => new GoogleAuthError(
+  `Token refresh failed (400): ${GOOGLE_SIGN_IN_ENDED.error}: ${GOOGLE_SIGN_IN_ENDED.error_description}`, undefined, GOOGLE_SIGN_IN_ENDED.error,
+)
+const SIGN_IN_ENDED = [
+  { madeBy: 'proj_gsc', stored: 'The Google sign-in ended. Reconnect Google Search Console from the project. From the CLI: `canonry google connect harborline`. The saved data and property stay.' },
+  {
+    madeBy: 'another-project',
+    stored: 'The Google sign-in ended. Reconnect Google Search Console from the project that made the connection, which is another project with this domain. '
+      + 'From the CLI: `canonry google connect <project>`. The saved data and property stay.',
+  },
+]
 
 function searchRow(page: string) {
   return { keys: ['harborline coatings', page, 'usa', 'DESKTOP', '2026-10-01'], clicks: 3, impressions: 40, ctr: 0.075, position: 4.2 }
@@ -287,11 +308,10 @@ describe('search_console sync outcome', () => {
     ])
   })
 
-  it.each([0, 1, 2])('stops paging Search Console once its run is cancelled during request %i of 3', async (cancelAt) => {
+  it.each([0, 1, 2])('stops paging Search Console and saves no late answer once its run is cancelled during request %i of 3', async (cancelAt) => {
     const db = setup()
     let call = 0
-    // What the check before the cancelled request's next page did. The sync
-    // catches whatever the request throws, so this is asserted after the run.
+    // What the check before the cancelled request's next page did.
     let nextPage: unknown = 'never checked'
     fetchSearchAnalyticsMock.mockImplementation(async (_token: string, _property: string, opts: { dimensions?: string[]; beforeRequest?: () => void }) => {
       if (!opts.beforeRequest) throw new Error('Each Search Console request must check its run before every page')
@@ -303,12 +323,14 @@ describe('search_console sync outcome', () => {
           nextPage = 'requested'
         } catch (err) {
           nextPage = err
-          throw err
         }
       }
-      return opts.dimensions ? [] : [searchRow('https://harborline.example.com/')]
+      const row = searchRow('https://harborline.example.com/')
+      return [opts.dimensions ? { ...row, keys: opts.dimensions.map(name => name === 'date' ? row.keys[4]! : row.keys[0]!) } : row]
     })
     await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect([gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks].map(table => db.select().from(table).all().length))
+      .toEqual([0, 1, 2, 2].map(report => report < cancelAt ? 1 : 0))
     expect(nextPage).toBeInstanceOf(SyncRunStopped)
     expect(fetchSearchAnalyticsMock).toHaveBeenCalledTimes(cancelAt + 1)
     expect(db.select().from(runs).where(eq(runs.id, 'run_1')).get()).toMatchObject({ status: RunStatuses.cancelled, finishedAt: NOW })
@@ -332,27 +354,31 @@ describe('search_console sync outcome', () => {
     ])
   })
 
-  it('reports an unselected property, a revoked grant and a refused property by reason', async () => {
-    const cases: Array<{ config: CanonryConfig; arrange?: () => void; reasonCode: string; errorName: string }> = [
-      { config: config({ propertyId: null }), reasonCode: 'PROPERTY_NOT_FOUND', errorName: 'Error' },
-      {
-        config: config({ tokenExpiresAt: '2026-01-01T00:00:00.000Z' }),
-        arrange: () => refreshAccessTokenMock.mockRejectedValue(new GoogleAuthError('Token refresh failed (400): invalid_grant')),
+  it('reports an unselected property, a sign-in that ended, a refused property and an API that is off by reason, and stores the cause on the run', async () => {
+    const cases: Array<{ config: CanonryConfig; arrange?: () => void; reasonCode: string; errorName: string; stored: string }> = [
+      { config: config({ propertyId: null }), reasonCode: 'PROPERTY_NOT_FOUND', errorName: 'Error', stored: expect.stringMatching(/^No GSC property selected\. /) },
+      ...SIGN_IN_ENDED.map(({ madeBy, stored }) => ({
+        config: config({ tokenExpiresAt: '2026-01-01T00:00:00.000Z', madeBy }),
+        arrange: () => refreshAccessTokenMock.mockRejectedValue(signInEnded()),
         reasonCode: 'INVALID_CREDENTIALS',
         errorName: 'GoogleAuthError',
-      },
+        stored,
+      })),
       {
         config: config(),
         arrange: () => fetchSearchAnalyticsMock.mockRejectedValue(new GoogleApiError('GSC API error (403): no access', 403)),
         reasonCode: 'PERMISSION_MISSING',
         errorName: 'GoogleApiError',
+        stored: 'GSC API error (403): no access',
       },
+      { config: config(), arrange: () => fetchSearchAnalyticsMock.mockRejectedValue(apiOff()), reasonCode: 'PERMISSION_MISSING', errorName: 'GoogleApiError', stored: API_OFF },
     ]
     for (const testCase of cases) {
       trackEvent.mockReset()
       const db = setup()
       testCase.arrange?.()
       await expect(executeGscSync(db, 'run_1', 'proj_gsc', { config: testCase.config })).rejects.toThrow()
+      expect(db.select().from(runs).get()).toMatchObject({ status: 'failed', error: testCase.stored })
       expect(featureCompleted()).toEqual([
         {
           operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'search_console', operation: 'sync', trigger: 'manual', status: 'failed',
@@ -384,7 +410,7 @@ describe('search_console inspect outcome', () => {
     ])
   })
 
-  it('reports URLs Google refused as partial with the refusal class', async () => {
+  it('reports URLs Google refused as partial with the refusal class, and as failed with the stored cause when it refused them all', async () => {
     const db = setup({ kind: 'inspect-sitemap' })
     fetchAndParseSitemapMock.mockResolvedValue(urls(3))
     inspectUrlMock.mockImplementation(async (_token: string, url: string) => {
@@ -401,6 +427,20 @@ describe('search_console inspect outcome', () => {
       },
       { errorCode: 'HTTP_4XX' },
     ])
+    expect(db.select().from(runs).get()).toMatchObject({ status: 'partial', error: 'GSC API error (400): invalid url' })
+
+    // Three pages are too few to trip the breaker, so the run itself has to say why.
+    const refused = setup({ kind: 'inspect-sitemap' })
+    inspectUrlMock.mockRejectedValue(new GoogleApiError('GSC API error (400): invalid url', 400))
+    await executeInspectSitemap(refused, 'run_1', 'proj_gsc', { config: config() })
+    expect(refused.select().from(runs).get()).toMatchObject({ status: 'failed', error: 'GSC API error (400): invalid url' })
+  })
+
+  it.each(SIGN_IN_ENDED)('stores where an ended sign-in is renewed: made by $madeBy', async ({ madeBy, stored }) => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    refreshAccessTokenMock.mockRejectedValue(signInEnded())
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config({ tokenExpiresAt: '2026-01-01T00:00:00.000Z', madeBy }) })).rejects.toThrow()
+    expect(db.select().from(runs).get()).toMatchObject({ status: 'failed', error: stored })
   })
 
   it('reports a sitemap past the daily inspection budget as partial on quota', async () => {
@@ -419,19 +459,30 @@ describe('search_console inspect outcome', () => {
     ])
   })
 
-  it('reports a throttled sweep the breaker stopped by the throttle, not the wrapper error', async () => {
+  // An API that is off refuses every page alike. The sweep stops at the first
+  // one, and must not guess at the quota or the property's access.
+  it.each([
+    {
+      cause: 'a throttle', refusal: () => new GoogleApiError('Google API rate limit exceeded', 429), stopsAtFirst: false, reasonCode: 'RATE_LIMITED',
+      stored: expect.stringMatching(/^URL inspection aborted after .*likely .*quota.* Last error: Google API rate limit exceeded$/),
+    },
+    { cause: 'an API that is off', refusal: apiOff, stopsAtFirst: true, reasonCode: 'PERMISSION_MISSING', stored: API_OFF },
+  ])('reports a stopped sweep by its cause, not the wrapper error: $cause', async ({ refusal, stopsAtFirst, reasonCode, stored }) => {
     const db = setup({ kind: 'inspect-sitemap' })
+    paced.concurrency = 1
     fetchAndParseSitemapMock.mockResolvedValue(urls(5))
-    inspectUrlMock.mockRejectedValue(new GoogleApiError('Google API rate limit exceeded', 429))
+    inspectUrlMock.mockRejectedValue(refusal())
 
-    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).rejects.toThrow(/aborted/)
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).rejects.toThrow()
 
+    expect(inspectUrlMock.mock.calls.length === 1).toBe(stopsAtFirst)
+    expect(db.select().from(runs).get()).toMatchObject({ status: 'failed', error: stored })
     expect(featureCompleted()).toEqual([
       {
-        operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'search_console', operation: 'inspect', trigger: 'manual', status: 'failed', reasonCode: 'RATE_LIMITED',
+        operationId: expect.stringMatching(/^[0-9a-f-]{36}$/), feature: 'search_console', operation: 'inspect', trigger: 'manual', status: 'failed', reasonCode,
         errorName: 'GoogleApiError', durationBucket: 'under_1s',
       },
-      { errorCode: 'RATE_LIMITED' },
+      { errorCode: reasonCode },
     ])
   })
 

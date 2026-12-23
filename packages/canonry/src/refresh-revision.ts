@@ -4,6 +4,7 @@ import { adsConnections, gbpLocations, googleAdsConnections, gtmConnections, mea
 import { and, asc, eq } from 'drizzle-orm'
 import { getOpenAiAdsConnection } from './ads-config.js'
 import type { CanonryConfig, GoogleConnectionType } from './config.js'
+import { getBingConnection } from './bing-config.js'
 import { getGa4Connection } from './ga4-config.js'
 import { getGoogleAdsConnection } from './google-ads-config.js'
 import { getGoogleConnection } from './google-config.js'
@@ -31,8 +32,8 @@ function refreshScope(db: DatabaseClient, projectId: string, kind: RefreshKind, 
       return googleScope('gsc')
     case RunKinds['bing-inspect-sitemap']:
     case RunKinds['bing-sync']: {
-      const conn = config.bing?.connections?.find(connection => connection.domain === domain)
-      // Bing writes this timestamp on key or site changes, never during a sync.
+      const conn = getBingConnection(config, domain)
+      // Bing writes this timestamp on key, sign-in or site changes, never when a sync renews a sign-in.
       return conn ? [conn.siteUrl ?? null, conn.createdByProjectId ?? null, conn.createdAt, conn.updatedAt] : null
     }
     case RunKinds['ga-sync']: {

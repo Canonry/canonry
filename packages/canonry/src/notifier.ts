@@ -15,7 +15,7 @@ import { isWithinAlertWindow } from './gbp-reviews.js'
 import { projectsWithRecentUnrecognizedAgents, recordUnrecognizedAgentDecisions, undecidedUnrecognizedAgents, UnrecognizedAgentNotifyStates } from './unrecognized-agent-alerts.js'
 import { recordSentimentAlertRuns, SentimentAlertStates, settledSentimentRuns, undecidedSentimentRuns } from './sentiment-alerts.js'
 import { newSiteHealthIssues, readSiteHealthNotifyState, readSiteHealthScan, settledSiteHealthKeys, writeSiteHealthNotifyState } from './site-health-alerts.js'
-import { CHECK_RUNTIME_ERROR_SUFFIX, CheckNotificationPolicies, CheckStatuses, compareText, describeError, notificationEventSchema, statusClassOf, type CheckNotificationPolicy, type OutcomeReasonCode, type StatusClass } from '@canonry/canonry-contracts'
+import { CHECK_RUNTIME_ERROR_SUFFIX, CheckNotificationPolicies, CheckStatuses, compareText, describeError, hasOwnCause, notificationEventSchema, readCheckScheduleOff, statusClassOf, type CheckNotificationPolicy, type OutcomeReasonCode, type StatusClass } from '@canonry/canonry-contracts'
 import { createOutcomeSampler, outcomeFailure, startOutcomeTimer, trackFeatureCompleted } from './outcome-telemetry.js'
 import { PACKAGE_VERSION } from './package-version.js'
 
@@ -151,6 +151,22 @@ function isNews(now: Breach, was: Breach | undefined): boolean {
 
 const breachCodes = (breaches: Iterable<Breach>): string[] => [...new Set([...breaches].map(b => b.code))]
 
+/**
+ * What became of a problem an earlier pass or alert reported. One with its own
+ * cause is never set aside, so it has cleared once its check stands aside for
+ * something else. For any other, a symptom the runner set aside under its
+ * failing cause is still open, and one whose schedule a person turned off is
+ * closed, but nobody fixed it. A check skipped for any other reason was not
+ * graded, so nothing says what became of its problem.
+ */
+function earlierProblem(failing: boolean, ownCause: boolean, superseded: boolean, scheduleOff: boolean, skipped: boolean): 'open' | 'schedule-off' | 'unknown' | 'cleared' {
+  if (failing) return 'open'
+  if (superseded) return ownCause ? 'cleared' : 'open'
+  if (scheduleOff) return ownCause ? 'cleared' : 'schedule-off'
+  return skipped ? 'unknown' : 'cleared'
+}
+
+type ScheduleOffItem = NonNullable<HealthWebhookPayload['health']['scheduleOff']>[number]
 type GeneralHealthEvent = 'health.degraded' | 'health.recovered'
 type UrgentHealthEvent = 'health.urgent' | 'health.urgent-resolved'
 
@@ -425,7 +441,12 @@ export class Notifier {
    * transient blip produced two alerts and neither said what had changed. It
    * is stored and logged as `health.improved`; the next alert lists what
    * cleared since the last one delivered. `health.recovered` is sent when
-   * every check passes again.
+   * no check fails any more.
+   *
+   * A check a turned-off schedule set aside (`details.scheduleOff`) closes its
+   * alert like a cleared one, but is listed in `scheduleOff`, never as
+   * cleared: nobody fixed it. It is out of the stored sets from then on, so
+   * the same problem alerts again once the schedule is back on.
    *
    * Checks are compared by id, not by code: a check changes its code when its
    * severity changes, so by code an easing check reads as one entry cleared
@@ -496,6 +517,7 @@ export class Notifier {
     // failure this channel exists to catch: a green signal produced by an
     // instrument that measured nothing. Absence of a signal is not health.
     const noSignal = graded.length === 0
+    const findingsOff = healthChecks.filter(c => readCheckScheduleOff(c)?.finding).length
     const status: 'ok' | 'warn' | 'fail' = noSignal
       ? 'warn'
       : worst
@@ -504,7 +526,7 @@ export class Notifier {
     const code = noSignal ? HEALTH_NO_SIGNAL_CODE : (worst?.code ?? 'health.ok')
     const summary = noSignal
       ? `No health check produced a result (${healthChecks.length} skipped) — health is unknown, not confirmed.`
-      : (worst?.summary ?? `All ${graded.length} health check(s) passing.`)
+      : (worst?.summary ?? `All ${graded.length} health check(s) passing.${findingsOff > 0 ? ` ${findingsOff} finding(s) set aside while a schedule is turned off.` : ''}`)
 
     const previous = this.db.select().from(doctorHealthState)
       .where(eq(doctorHealthState.projectId, projectId)).get()
@@ -575,20 +597,36 @@ export class Notifier {
     const added = newBreaches === null ? null : breachCodes(failingNow.filter(b => newsIds.has(b.id)))
 
     // A check that left the failing set is cleared, unless the runner only set
-    // it aside under its failing cause: that symptom is hidden, not fixed.
+    // it aside under its failing cause (hidden, not fixed), or a person turned
+    // off the schedule that feeds it (closed, not fixed). Both are indexed by
+    // check id and by the code they would have reported. Nor is a check that
+    // this pass skipped for any other reason, such as one that needs a sign-in
+    // that has ended since: it was not graded.
+    const skipped = new Set(healthChecks.filter(c => c.status === CheckStatuses.skipped).map(c => c.id))
     const hidden = new Set<string>()
+    const scheduleOff = new Map<string, (typeof healthChecks)[number]>()
     for (const c of healthChecks) {
+      const off = readCheckScheduleOff(c)
+      if (off) scheduleOff.set(c.id, c)
+      if (off?.finding) scheduleOff.set(off.finding.code, c)
       if (c.status !== CheckStatuses.skipped || typeof c.details?.supersededCode !== 'string') continue
       hidden.add(c.id)
       hidden.add(c.details.supersededCode)
     }
-    const goneFrom = (earlier: ReadonlyMap<string, Breach>): string[] => breachCodes(
-      [...earlier]
-        .filter(([key]) => !current.has(key) && !hidden.has(key))
-        .map(([, was]) => was)
-        .sort((a, b) => b.rank - a.rank || a.code.localeCompare(b.code)),
-    )
-    const clearedThisPass = before === null ? [] : goneFrom(before)
+    const scheduleOffItem = (key: string, code: string): ScheduleOffItem => {
+      const check = scheduleOff.get(key)!
+      return { id: check.id, code, summary: check.summary, remediation: check.remediation ?? null }
+    }
+    const closedSince = (earlier: ReadonlyMap<string, Breach>) => {
+      const problems = [...earlier]
+        .map(([key, was]) => ({ key, was, now: earlierProblem(current.has(key), hasOwnCause(was.code), hidden.has(key), scheduleOff.has(key), was.id !== null && skipped.has(was.id)) }))
+        .sort((a, b) => b.was.rank - a.was.rank || a.was.code.localeCompare(b.was.code))
+      return {
+        cleared: breachCodes(problems.filter(p => p.now === 'cleared').map(p => p.was)),
+        scheduleOff: problems.filter(p => p.now === 'schedule-off').map(p => scheduleOffItem(p.key, p.was.code)),
+      }
+    }
+    const closedThisPass = before && closedSince(before)
     const easedThisPass = before === null
       ? []
       : breachCodes([...current].filter(([key, now]) => now.rank < (before.get(key)?.rank ?? 0)).map(([, now]) => now))
@@ -606,7 +644,7 @@ export class Notifier {
     // now. Reading only the pass before would drop a check that cleared on a
     // quiet pass in between, which no alert ever mentioned. A pass that
     // graded nothing cleared nothing, so it reports none.
-    const cleared = before === null || noSignal ? null : goneFrom(new Map([...before, ...(notified ?? [])]))
+    const closed = before === null || noSignal ? null : closedSince(new Map([...before, ...(notified ?? [])]))
 
     // Urgent problems, worst first: the failing checks whose output is marked
     // urgent, and any urgent symptom the runner set aside under its failing
@@ -652,12 +690,15 @@ export class Notifier {
         : []
       // Skipped, omitted and errored checks reached no verdict. Unknown checks
       // do not hold later resolutions back when an integration is disconnected.
+      // One a turned-off schedule set aside is not unknown: it closes, and
+      // leaves the record, so it is urgent news again once the schedule is on.
       const urgentCleared = urgentTold.filter(b => conclusive.has(b.id) && !urgentById.has(b.id))
-      const urgentUnknown = urgentTold.filter(b => !conclusive.has(b.id) && !urgentById.has(b.id))
+      const urgentOff = urgentTold.filter(b => scheduleOff.has(b.id)).map(b => scheduleOffItem(b.id, b.code))
+      const urgentUnknown = urgentTold.filter(b => !conclusive.has(b.id) && !urgentById.has(b.id) && !scheduleOff.has(b.id))
       const urgentOpen = urgentTold.filter(b => urgentById.has(b.id) || hidden.has(b.id))
       const toldIds = new Set(urgentTold.map(b => b.id))
       const urgentNew = urgentItems.filter(item => !toldIds.has(item.id))
-      const urgentEvent = urgentDoctorEvent(urgentNew.length, urgentCleared.length, urgentOpen.length)
+      const urgentEvent = urgentDoctorEvent(urgentNew.length, urgentCleared.length + urgentOff.length, urgentOpen.length)
       const urgentNotifs = urgentEvent ? group.subscribers.filter(n => receivesHealthEvent(listedEvents(n), urgentEvent)) : []
       const urgentSettled: Breach[] = urgentEvent === 'health.urgent-resolved' ? [] : [...urgentUnknown, ...urgentItems]
       // Persist debt before delivery; refusal retains the same decision. An
@@ -666,7 +707,7 @@ export class Notifier {
         ? [...urgentUnknown, ...urgentItems.filter(item => toldIds.has(item.id))]
         : urgentNotifs.length > 0 ? urgentTold : urgentSettled
       recordUrgentReceipts(urgentReceipts, group.subscribers, formatUrgentBreaches(urgentBefore) || null)
-      return { ...group, urgentTold, urgentCleared, urgentNew, urgentEvent, urgentNotifs, urgentSettled }
+      return { ...group, urgentTold, urgentCleared, urgentOff, urgentNew, urgentEvent, urgentNotifs, urgentSettled }
     })
 
     const notifs = generalEvent ? enabled.filter(n => receivesHealthEvent(listedEvents(n), generalEvent)) : []
@@ -705,18 +746,22 @@ export class Notifier {
     }
 
     for (const group of urgentGroups) {
-      const { urgentEvent, urgentTold, urgentNew, urgentCleared, urgentNotifs, urgentSettled } = group
+      const { urgentEvent, urgentTold, urgentNew, urgentCleared, urgentOff, urgentNotifs, urgentSettled } = group
       if (!urgentEvent) continue
       const toldRank = urgentTold.reduce((worstRank, b) => Math.max(worstRank, b.rank), 0)
       const previousUrgent = toldRank === 0 ? 'ok' : toldRank === 2 ? 'fail' : 'warn'
       const lead = urgentNew[0]
       // One resolved problem reads best as what its check says now ("GA4 data
-      // is current through ..."). A check that only eased back to a warning
-      // is no longer urgent, not fixed, and says so.
+      // is current through ..."). A check that only eased back to a warning,
+      // or whose schedule a person turned off, is no longer urgent, not fixed,
+      // and says so.
       const onlyCleared = urgentCleared.length === 1 ? graded.find(c => c.id === urgentCleared[0]!.id) : undefined
-      const resolvedSummary = onlyCleared
-        ? (onlyCleared.status === 'ok' ? onlyCleared.summary : `${HEALTH_NO_LONGER_URGENT} ${onlyCleared.summary}`)
-        : `${urgentCleared.length} urgent problems are resolved.`
+      const notFixed = urgentOff.length > 0 || (onlyCleared !== undefined && onlyCleared.status !== 'ok')
+      const resolvedSummary = [
+        ...(notFixed ? [HEALTH_NO_LONGER_URGENT] : []),
+        ...(urgentCleared.length > 0 ? [onlyCleared?.summary ?? `${urgentCleared.length} urgent problems are resolved.`] : []),
+        ...new Set(urgentOff.map(item => item.summary)),
+      ].join(' ')
       const urgentHealth: HealthWebhookPayload['health'] = urgentEvent === 'health.urgent' && lead
         ? {
             status: lead.status,
@@ -728,6 +773,7 @@ export class Notifier {
             failing: urgentItems.map(item => ({ id: item.id, status: item.status, code: item.code, summary: item.summary, remediation: item.remediation, ...(item.alert ? { alert: item.alert } : {}) })),
             added: breachCodes(urgentNew),
             ...(urgentCleared.length > 0 ? { cleared: breachCodes(urgentCleared) } : {}),
+            ...(urgentOff.length > 0 ? { scheduleOff: urgentOff } : {}),
           }
         : {
             status: 'ok',
@@ -738,6 +784,7 @@ export class Notifier {
             previousStatus: previousUrgent,
             failing: [],
             cleared: breachCodes(urgentCleared),
+            ...(urgentOff.length > 0 ? { scheduleOff: urgentOff } : {}),
           }
       const urgentPayload: HealthWebhookPayload = {
         source: 'canonry',
@@ -761,14 +808,19 @@ export class Notifier {
         log.info('health.urgent-notified', {
           projectId, event: urgentEvent,
           codes: urgentEvent === 'health.urgent' ? breachCodes(urgentNew) : breachCodes(urgentCleared),
+          ...(urgentOff.length > 0 ? { scheduleOff: urgentOff.map(item => item.code) } : {}),
           subscribers: urgentNotifs.length, delivered: accepted,
         })
       }
     }
 
     if (!event) {
-      if (clearedThisPass.length > 0 || easedThisPass.length > 0) {
-        log.info('health.improved', { projectId, status, code, cleared: clearedThisPass, eased: easedThisPass })
+      const { cleared = [], scheduleOff: turnedOff = [] } = closedThisPass ?? {}
+      if (cleared.length > 0 || easedThisPass.length > 0 || turnedOff.length > 0) {
+        log.info('health.improved', {
+          projectId, status, code, cleared, eased: easedThisPass,
+          ...(turnedOff.length > 0 ? { scheduleOff: turnedOff.map(item => item.code) } : {}),
+        })
       } else {
         log.info('health.unchanged', { projectId, status, code })
       }
@@ -788,7 +840,8 @@ export class Notifier {
         previousStatus,
         failing: failing.map(c => ({ id: c.id, status: c.status, code: c.code, summary: c.summary, remediation: c.remediation ?? null, ...(c.alert ? { alert: c.alert } : {}) })),
         ...(added ? { added } : {}),
-        ...(cleared ? { cleared } : {}),
+        ...(closed ? { cleared: closed.cleared } : {}),
+        ...(closed && closed.scheduleOff.length > 0 ? { scheduleOff: closed.scheduleOff } : {}),
       },
       dashboardUrl: `${this.serverUrl}/projects/${project.name}`,
     }
@@ -816,7 +869,8 @@ export class Notifier {
     log.info('health.notified', {
       projectId, event, status, code,
       ...(added ? { added } : {}),
-      ...(cleared ? { cleared } : {}),
+      ...(closed ? { cleared: closed.cleared } : {}),
+      ...(closed && closed.scheduleOff.length > 0 ? { scheduleOff: closed.scheduleOff.map(item => item.code) } : {}),
       subscribers: notifs.length, delivered,
     })
     return event

@@ -3,7 +3,7 @@ import { createApiClient } from '../client.js'
 import { formatValidationIssues, gaAcquisitionQuerySchema, type GaAcquisitionQuery } from '@canonry/canonry-contracts'
 import { CliError, isMachineFormat, usageError } from '../cli-error.js'
 import { emitJsonl, printJson, printJsonLine } from '../cli-output.js'
-import { GA_SEARCH_LANDING_WINDOW_DAYS, GaMoverChangeBases, describeError, formatPercent, gaSearchLandingHasSearchData, gaSearchLandingPageLabel, shellQuote } from '@canonry/canonry-contracts'
+import { GA_SEARCH_LANDING_WINDOW_DAYS, GaMoverChangeBases, describeError, formatPercent, gaDisconnectResult, gaSearchLandingHasSearchData, gaSearchLandingPageLabel, shellQuote } from '@canonry/canonry-contracts'
 import { GA_OVERVIEW_METRICS, GA_OVERVIEW_METRIC_ORDER, RatioUnits, formatGaOverviewValue, formatSignedPercent, isGaOverviewWindow, type GaOverviewResponse } from '@canonry/canonry-contracts'
 
 function getClient() {
@@ -117,12 +117,19 @@ export async function gaConnect(project: string, opts: {
 export async function gaDisconnect(project: string, format?: string): Promise<void> {
   const client = getClient()
   await client.gaDisconnect(project)
+  const result = gaDisconnectResult(project, await client.gaStatus(project))
 
   if (isMachineFormat(format)) {
-    printJson({ project, disconnected: true })
+    printJson(result)
     return
   }
 
+  if (result.remaining) {
+    console.log(`Removed the GA4 service account of project "${project}".`)
+    console.log(`The project still reads property ${result.remaining.propertyId} through the Google sign-in that the projects on its domain share.`)
+    console.log('To remove that sign-in, disconnect the project that made it with an administrator key. If that project is gone, disconnect this one again.')
+    return
+  }
   console.log(`GA4 disconnected from project "${project}".`)
 }
 
@@ -231,6 +238,10 @@ export async function gaSync(project: string, opts?: { days?: number; only?: str
   }
   for (const kept of result.keptWindows ?? []) {
     console.log(`  ${kept.window} totals: GA4 did not answer, kept the earlier totals: ${kept.error}`)
+  }
+  if (result.missedDays) {
+    const { startDate, endDate, error } = result.missedDays
+    console.log(`  Earlier days:  stopped at ${startDate}, the next sync goes on from there to ${endDate}: ${error}`)
   }
   console.log(`  Synced at:   ${result.syncedAt}`)
 }

@@ -149,6 +149,8 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | **bing_url_inspections** | URL inspection results from Bing |
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
+| **archived_connection_history** | Search Console, Bing and GA4 rows of a site or property the project no longer has selected (migration 243), as JSON chunks of up to 500 rows per table. Selecting it again moves them back. An empty `property_id` marks rows that never return: their site or property is unknown, or newer rows replaced them. |
+| **stored_search_sites** | The site a project's live Search Console (`google`) or Bing (`bing`) rows came from (migration 243). The config file names the selected site and can change outside the product, so each job compares the two before it stores rows, and each site change moves the rows by this record. |
 
 ### Integrations — IndexNow
 
@@ -158,14 +160,14 @@ A change in pages or links alone cannot establish that an issue has cleared.
 
 ### Integrations — Google Analytics
 
-Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry clears its sync data and state. The next sync backfills acquisition and lead events in full.
+Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry puts its sync data and state away in `archived_connection_history`, and brings back what it kept for the property the project has now. The first sync of a property without kept history backfills acquisition and lead events in full.
 
 | Table | Purpose |
 |-------|---------|
 | **ga_connections** | GA4 property connection (1:1 with project) |
 | **ga_traffic_snapshots** | Per-page daily traffic snapshots. Includes `sessions`, `organic_sessions`, and `direct_sessions` (nullable; populated by GA4 sync) — supports per-channel landing-page breakdowns. |
 | **ga_daily_totals** | GA4 property totals by date. GA4 deduplicates users within each date. `SUM(users)` over `ga_traffic_snapshots` overcounts visitors who land on multiple pages. v116 adds nullable `engagement_rate` and `new_users`. v188 adds nullable `active_users`, `organic_sessions`, `views`, `event_count`, `key_events`, `engagement_seconds`, and `bounce_rate`. The sync plans 360 complete days plus the current day in the property's reporting time zone. It replaces the date ranges that the coverage plan requests. Unique key `(project_id, date)`. |
-| **ga_sync_coverage** | Successful sync dates by project and report component, including dates with no rows. Canonry reuses older coverage for the same property and report definition for 30 days. Each sync refreshes the latest 14 days in scope. Primary key `(project_id, component, date)`. |
+| **ga_sync_coverage** | Successful sync dates by project and report component, including dates with no rows. Canonry reuses older coverage for the same property and report definition for 30 days. Each sync refreshes the latest 14 days in scope. It also reads the days before its scope, from the first day ever read and at most 180 days back, that no sync read or that the last one read before GA4 had `settled` them. Where landing pages are older than coverage, the days they span count as read. Primary key `(project_id, component, date)`. |
 | **ga_window_metrics** | GA4 totals for each overview window (`7d` / `30d` / `90d` / `180d`) and the preceding period of equal length. Both use complete days in the property's reporting time zone. Each sync replaces the `current` and `previous` rows together (v188). GA4 computes distinct users and rates over each whole period. Figures are nullable because GA4 can return no row for a period. Unique key `(project_id, window_key, period)`. |
 | **ga_traffic_summaries** | Aggregated traffic summaries |
 | **ga_ai_referrals** | AI engine referral tracking. `traffic_class` splits `paid` AI traffic (paid/cpc/sponsored UTM values or GA4 paid channel groups, including tagged ChatGPT ads) from `organic`/non-paid AI referrals. Unique: `(projectId, date, source, medium, sourceDimension, channelGroup, landingPage)` |

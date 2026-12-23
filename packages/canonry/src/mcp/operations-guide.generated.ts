@@ -582,12 +582,13 @@ export const OPERATIONS_GUIDE = {
         "canonry_ga_oauth_start",
         "canonry_ga_connect",
         "canonry_bing_connect",
+        "canonry_bing_sign_in",
         "canonry_traffic_connect_cloud_run"
       ],
       "playbooks": [
         "getting-started"
       ],
-      "guidance": "Check the project's saved connections first. Use an offered action for the approved project and source. The operator completes Google consent in the browser and enters new keys in the dashboard. Report any missing permission or credential."
+      "guidance": "Check the project's saved connections first. Use an offered action for the approved project and source. The operator completes Google or Bing consent in the browser and enters new keys in the dashboard. Report any missing permission or credential."
     },
     "seo": {
       "keywords": [

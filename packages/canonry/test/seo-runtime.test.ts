@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForDispatch } from './helpers/wait-for-dispatch.js'
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { and, eq } from 'drizzle-orm'
 import { queries, seoBudgets, seoJobs, seoTasks } from '@canonry/canonry-db'
 import type { SeoMarketRanking, SeoTask } from '@canonry/canonry-contracts'
@@ -7,12 +8,17 @@ import type { SeoInstallConfig } from '@canonry/canonry-config'
 import { SeoRuntime } from '../src/seo-runtime.js'
 import { createSeoHarness, seoProfileFixture } from '../../api-routes/test/seo-fixture.js'
 
+const trackEvent = captureTelemetryEvents()
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map(close => close())); vi.unstubAllGlobals(); vi.useRealTimers() })
-async function setup(dailyLimit = 1_000_000, read?: (config: SeoInstallConfig) => SeoInstallConfig, fingerprint?: () => string) {
+async function setup(dailyLimit = 1_000_000, read?: (config: SeoInstallConfig) => SeoInstallConfig, fingerprint?: () => string, captureRouteOutcomes = false) {
   const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { primary: { provider: 'dataforseo', label: 'SEO data', enabled: true, login: 'operator@example.com', password: 'test-secret' } } }
   config.policy.accountDailyLimitMicros = dailyLimit
-  const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
+  const h = createSeoHarness({
+    getSeoRuntime: () => runtime.getRuntime(),
+    onSeoRunRequested: () => runtime.wake(),
+    ...(captureRouteOutcomes ? { onOutcome: event => trackEvent(event.event, event.properties, event.errorCode ? { errorCode: event.errorCode } : undefined) } : {}),
+  })
   const runtime = new SeoRuntime(h.db, () => read ? read(config) : config, fingerprint)
   cleanups.push(async () => { await runtime.stop(); await h.close() })
   const base = '/api/v1/projects/alpha/seo'
@@ -50,6 +56,33 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     h.runtime.start()
     await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('emits one cancelled outcome when a queued job is cancelled while another job is in flight', async () => {
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const fetch = vi.fn(async () => {
+      if (fetch.mock.calls.length === 1) await gate
+      return success()
+    })
+    vi.stubGlobal('fetch', fetch)
+    const h = await setup(1_000_000, undefined, undefined, true)
+    const intent = (await h.app.inject({ method: 'POST', url: `${h.base}/refresh-intents`, payload: { profileId: 'main' } })).json()
+    const queued = await h.app.inject({ method: 'POST', url: `${h.base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'runtime-two' } })
+    expect(queued.statusCode, queued.body).toBe(202)
+    const secondId = queued.json().id as string
+
+    h.runtime.start()
+    await waitForDispatch(() => expect(fetch).toHaveBeenCalledTimes(1))
+    expect((await h.app.inject({ method: 'POST', url: `${h.base}/runs/${secondId}/cancel` })).statusCode).toBe(200)
+    release()
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
+    await h.runtime.stop()
+
+    const seoOutcomes = trackEvent.mock.calls
+      .filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo')
+      .map(([, props]) => (props as { status?: string }).status)
+    expect(seoOutcomes.sort()).toEqual(['cancelled', 'succeeded'])
   })
 
   it('retains the exact successful response across storage failure and shutdown without another paid call', async () => {
@@ -104,10 +137,15 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     h.runtime.start()
     await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('completed'))
     h.runtime.wake()
-    expect(fetch).toHaveBeenCalledTimes(1)
+    await waitForDispatch(() => expect(fetch).toHaveBeenCalledTimes(1))
     const rows = (await h.app.inject({ url: `${h.base}/keyword-metrics?profileId=main` })).json()
     expect(rows.items[0]).toMatchObject({ keyword: 'solar installer', searchVolume: 0, cpcUsd: null, keywordDifficulty: 25 })
     expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 12120], [0, 12120], [0, 12120]])
+    expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo')).toEqual([
+      ['feature.completed', expect.objectContaining({
+        feature: 'seo', operation: 'sync', status: 'succeeded', trigger: 'manual', counts: { targets: 1, costMicros: 12120 },
+      }), undefined],
+    ])
   })
 
   it('moves yesterday’s queued hold under the current cap and dispatches later projects without blocking', async () => {
@@ -145,8 +183,51 @@ describe('durable SEO runtime with the real upstream adapter', () => {
     else h.db.update(seoTasks).set({ catalogRevision: 'previous-release-catalog' }).run()
     h.runtime.start()
     await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, h.id)).get()?.status).toBe('cancelled'))
+    await waitForDispatch(() => expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo')).toHaveLength(1))
     expect(fetch).not.toHaveBeenCalled()
     expect(h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros])).toEqual([[0, 0], [0, 0], [0, 0]])
+    const expectedReason = changed === 'catalog'
+      ? 'VALIDATION'
+      : changed === 'account'
+        ? 'NOT_CONNECTED'
+        : 'QUOTA_EXCEEDED'
+    expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo')).toEqual([
+      ['feature.completed', expect.objectContaining({
+        feature: 'seo', operation: 'sync', status: 'cancelled', reasonCode: expectedReason,
+      }), expect.objectContaining({ errorCode: expectedReason })],
+    ])
+  })
+
+  it('reports a budget-stopped partial refresh with the quota reason, never user cancellation', async () => {
+    const gapSuccess = () => Response.json({ status_code: 20000, tasks: [{ id: 'remote-1', status_code: 20000, cost: 0.01212, result: [{ target1: 'beta.com', target2: 'alpha.com', location_code: 2840, language_code: 'en', items: [] }] }] })
+    const fetch = vi.fn(async () => {
+      // Lower the daily budget after the first paid search succeeds.
+      h.config.policy.accountDailyLimitMicros = 1
+      return gapSuccess()
+    })
+    vi.stubGlobal('fetch', fetch)
+    const h = await setup()
+    const twoTasks = {
+      ...seoProfileFixture,
+      capabilities: ['keyword-gaps'],
+      targets: [{ kind: 'domain' as const, value: 'alpha.com', includeSubdomains: true }],
+      competitors: [{ kind: 'domain' as const, value: 'beta.com', includeSubdomains: true }],
+      keywords: [],
+    }
+    expect((await h.app.inject({ method: 'PUT', url: `${h.base}/profiles/main`, payload: twoTasks })).statusCode).toBe(200)
+    const intent = (await h.app.inject({ method: 'POST', url: `${h.base}/refresh-intents`, payload: { profileId: 'main' } })).json()
+    // The setup helper already queued one single-task refresh; queue a two-task one and run only it.
+    const second = await h.app.inject({ method: 'POST', url: `${h.base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'partial-budget' } })
+    expect(second.statusCode, second.body).toBe(202)
+    const partialId = second.json().id as string
+    // Cancel the setup job so the partial job runs first.
+    expect((await h.app.inject({ method: 'POST', url: `${h.base}/runs/${h.id}/cancel` })).statusCode).toBe(200)
+    h.runtime.start()
+    await waitForDispatch(() => expect(h.db.select().from(seoJobs).where(eq(seoJobs.id, partialId)).get()?.status).toBe('partial'))
+    await waitForDispatch(() => expect(trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo' && (props as { status?: string }).status === 'partial')).toHaveLength(1))
+    const partial = trackEvent.mock.calls.filter(([event, props]) => event === 'feature.completed' && (props as { feature?: string }).feature === 'seo' && (props as { status?: string }).status === 'partial')[0]![1]
+    expect(partial).toMatchObject({ feature: 'seo', operation: 'sync', status: 'partial', reasonCode: 'QUOTA_EXCEEDED' })
+    expect(partial).not.toMatchObject({ reasonCode: 'CANCELLED_BY_USER' })
   })
 
   it('records an unexpected charge without clamping it and blocks further account admission', async () => {

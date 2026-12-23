@@ -10,7 +10,7 @@ import type { GroundingSource, ProviderAdapter, ProviderConfig, RawQueryResult, 
 import { ProviderRegistry } from '../src/provider-registry.js'
 
 export interface LiteralAnswer { answerText: string; citedDomains: string[]; groundingSources?: GroundingSource[]; searchQueries?: string[] }
-export interface LiteralProvider { seed: LiteralAnswer | Error; probes?: Record<string, LiteralAnswer>; classification?: string | Error }
+export interface LiteralProvider { seed: LiteralAnswer | Error; probes?: Record<string, LiteralAnswer>; classification?: string | Error; model?: string; servedModel?: string }
 export type EmbeddingReply = 'success' | 'hang' | 'network' | 400 | 429 | 503
 const embeddingBody = z.object({ requests: z.array(z.object({ content: z.object({ parts: z.array(z.object({ text: z.string() })) }) })) })
 const BASIS = [[1, 0, 0, 0, 0, 0], [0, 1, 0, 0, 0, 0], [0, 0, 1, 0, 0, 0], [0, 0, 0, 1, 0, 0], [0, 0, 0, 0, 1, 0], [0, 0, 0, 0, 0, 1]]
@@ -40,7 +40,7 @@ export function nativeDiscoveryFixture(options: {
   for (const [name, responses] of Object.entries(options.providers ?? { gemini: { seed: { answerText: '', citedDomains: [] } } })) {
     let seedQuery: string | undefined
     const raw = (answer: LiteralAnswer): RawQueryResult => {
-      const result: RawQueryResult = { provider: name, model: name + '-fixture', rawResponse: { answerText: answer.answerText, citedDomains: answer.citedDomains }, groundingSources: answer.groundingSources ?? [], searchQueries: answer.searchQueries ?? [], retrievalStatus: 'used', retrievalContract: 'search-required-v1' }
+      const result: RawQueryResult = { provider: name, model: responses.model ?? name + '-fixture', ...(responses.servedModel === undefined ? {} : { servedModel: responses.servedModel }), rawResponse: { answerText: answer.answerText, citedDomains: answer.citedDomains }, groundingSources: answer.groundingSources ?? [], searchQueries: answer.searchQueries ?? [], retrievalStatus: 'used', retrievalContract: 'search-required-v1' }
       rawResponses.set(result, { provider: name, answerText: answer.answerText, citedDomains: answer.citedDomains, searchQueries: answer.searchQueries ?? [], groundingSources: answer.groundingSources ?? [], retrievalStatus: 'used' })
       return result
     }

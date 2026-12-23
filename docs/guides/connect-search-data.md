@@ -93,7 +93,7 @@ Copy the property for your site exactly. If the list has both types, use the one
 cnry google set-property acme sc-domain:acme.example
 ```
 
-> CAUTION: Do not choose a different property later without a reason. Canonry then deletes the saved Search Console history of the first one.
+> CAUTION: Do not choose a different property later without a reason. Canonry then puts the saved Search Console history of the first one away. The history returns only when you choose that property again.
 
 ## 5. Load your search history
 
@@ -143,7 +143,7 @@ cnry ga sync acme --days 90
 cnry ga overview acme
 ```
 
-> CAUTION: Do not choose a different property later without a reason. Canonry then deletes the saved Analytics data of the first one.
+> CAUTION: Do not choose a different property later without a reason. Canonry then puts the saved Analytics data of the first one away. The data returns only when you choose that property again.
 
 A server that nobody can sign in from can use a [service account](../google-analytics-setup.md) instead.
 
@@ -322,7 +322,7 @@ Start with `cnry doctor --project acme`. It tests the Google connections and sho
 
 If a connection stops every seven days, your app is External and its status is **Testing**. Publish the app, then connect again.
 
-> CAUTION: Do not disconnect to repair a connection. `cnry google disconnect` and `cnry ga disconnect` delete the saved history. If you connect again, Canonry keeps the history and the property.
+> CAUTION: Do not disconnect to repair a connection. Connect again, because Canonry then keeps the history and the property. `cnry google disconnect` and `cnry ga disconnect` remove the property. Its saved history returns only when you choose that property again.
 
 ## Limits
 

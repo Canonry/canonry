@@ -8,7 +8,8 @@ import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 const mockGetSchedule = vi.fn()
 const mockPutSchedule = vi.fn()
 const mockPreviewSchedule = vi.fn()
-mockApiClient(() => ({ getSchedule: mockGetSchedule, putSchedule: mockPutSchedule, previewSchedule: mockPreviewSchedule }))
+const mockDeleteSchedule = vi.fn()
+mockApiClient(() => ({ getSchedule: mockGetSchedule, putSchedule: mockPutSchedule, previewSchedule: mockPreviewSchedule, deleteSchedule: mockDeleteSchedule }))
 
 const { disableSchedule, enableSchedule, setSchedule } = await import('../src/commands/schedule.js')
 
@@ -68,6 +69,9 @@ describe('schedule command recurrence payloads', () => {
     // Check flags alone keep the current timing, and a new schedule has none.
     await expect(create('--kind', 'site-audit', '--default-checks')).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR', message: 'exactly one of schedule preset, cron, or recurrence is required' })
     expect(mockPutSchedule).toHaveBeenCalledTimes(2)
+    // A saved version would replace the very schedule that --create-only must refuse.
+    await expect(create('--preset', 'weekly', '--expected-updated-at', schedule.updatedAt)).rejects.toMatchObject({ code: 'CLI_USAGE_ERROR' })
+    expect(mockPutSchedule).toHaveBeenCalledTimes(2)
     // The server asks to reload what this caller never loaded, so the command says what it found instead.
     const conflict = new CliError({ code: 'SCHEDULE_VERSION_CONFLICT', message: 'The schedule changed since it was loaded. Reload it before saving.', details: { httpStatus: 409 } })
     mockPutSchedule.mockRejectedValue(conflict)
@@ -119,5 +123,10 @@ describe('schedule command recurrence payloads', () => {
     }
     expect(mockPutSchedule.mock.calls[1]![1]).toMatchObject({ enabled: true })
     expect(mockPutSchedule.mock.calls[2]![1]).toMatchObject({ enabled: false })
+
+    // The doctor prints a remove with the row's version. Dropping it here would
+    // let one run late, from an old alert, delete a schedule repaired since.
+    await dispatchRegisteredCommand(['schedule', 'remove', 'project', '--kind', 'traffic-sync', '--expected-updated-at', schedule.updatedAt], 'json', SCHEDULE_CLI_COMMANDS)
+    expect(mockDeleteSchedule).toHaveBeenCalledExactlyOnceWith('project', 'traffic-sync', schedule.updatedAt)
   })
 })

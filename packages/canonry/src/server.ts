@@ -22,7 +22,7 @@ const { version: PKG_VERSION } = _require("../package.json") as {
 };
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions } from "@canonry/canonry-api-routes";
+import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions, type BingProject } from "@canonry/canonry-api-routes";
 import {
   apiKeys,
   auditLog,
@@ -84,11 +84,15 @@ import {
   adsConversionEventSettingListResponseSchema,
   GoogleMarketingProviders,
   FeatureNames,
+  isAgentProviderId,
   OutcomeReasonCodes,
+  OutcomeStatuses,
+  OutcomeSurfaces,
   OPERATION_ACCESS_HEADER,
   OperationAccesses,
   type AdsCampaignBiddingType,
   type AdsAdGroupBillingEventType,
+  type BingSettingsUpdateRequest,
   type ProviderAdapter,
   type ProviderSummaryEntryDto,
   type AgentPluginState,
@@ -111,6 +115,7 @@ import {
   PROVIDER_SETUP_STEPS,
 } from "@canonry/canonry-contracts";
 import type {
+  BingConnectionConfigEntry,
   CanonryConfig,
   CloudRunConnectionConfigEntry,
   CloudflareTrafficConnectionConfigEntry,
@@ -121,6 +126,7 @@ import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbe
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
 import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
 import { getPlacesConfig } from "./places-config.js";
+import { BING_LOCAL_HOST, bingCredentialFor, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
 import {
   getGoogleAuthConfig,
   getGoogleConnection,
@@ -285,7 +291,7 @@ import {
 } from "@canonry/canonry-db";
 import { ProviderRegistry, type RegisteredProvider } from "./provider-registry.js";
 import { batchEligibleProviderNames, providersWithUnsupportedBatch } from "./provider-batch-config.js";
-import { handleRouteOutcome, outcomeAttribution } from "./outcome-telemetry.js";
+import { handleRouteOutcome, outcomeAttribution, trackFeatureCompleted } from "./outcome-telemetry.js";
 import { startInstallStateTelemetry } from "./install-state-telemetry.js";
 import { trackTrafficIngested, trackTrafficSynced } from "./traffic-telemetry.js";
 import { reportUnstartedRun } from "./sync-outcome.js";
@@ -310,7 +316,7 @@ import { IntelligenceService } from "./intelligence-service.js";
 import { RunCoordinator } from "./run-coordinator.js";
 import { SessionRegistry } from "./agent/session-registry.js";
 import { ViewerAeroSessions } from "./agent/viewer-sessions.js";
-import { buildAgentProvidersResponse, resolveApiKeyFor } from "./agent/providers.js";
+import { buildAgentProvidersResponse, isAgentModelAvailable, resolveApiKeyFor } from "./agent/providers.js";
 import { describeAgentPin } from "./agent/session.js";
 import { registerMcpHttpRoutes, mcpTransportPaths, mcpHttpHealth } from "./mcp-http.js";
 import { ChatGptAccounts } from "@canonry/canonry-api-routes";
@@ -880,7 +886,7 @@ function buildAllowedHosts(
   bindHost: string | undefined,
   ...configuredUrls: (string | undefined)[]
 ): Set<string> {
-  const allowed = new Set<string>(["localhost", "127.0.0.1", "::1"]);
+  const allowed = new Set<string>(["localhost", BING_LOCAL_HOST, "127.0.0.1", "::1"]);
   if (bindHost) {
     const normalized = bindHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
     if (normalized && !isLoopbackBindHost(normalized)) {
@@ -1722,16 +1728,9 @@ export async function createServer(opts: {
       adAccountId?: string | null;
       createdAt: string;
       updatedAt: string;
-    }) => {
-      const updated = upsertOpenAiAdsConnection(opts.config, connection);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    removeConnection: (projectName: string) => {
-      const removed = removeOpenAiAdsConnection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    }) => saveConnections("openaiAds", draft => upsertOpenAiAdsConnection(draft, connection)),
+    removeConnection: (projectName: string) =>
+      saveConnections("openaiAds", draft => removeOpenAiAdsConnection(draft, projectName)),
   };
 
   const normalizeAdsAccount = (account: Awaited<ReturnType<typeof getAdAccount>>) =>
@@ -2250,6 +2249,14 @@ export async function createServer(opts: {
         for (const outcome of outcomes) {
           if (outcome.status === "skipped") {
             app.log.warn({ projectId, profileId: outcome.profileId, runId: outcome.runId, reason: outcome.reason, detail: outcome.detail }, "Scheduled SEO refresh did not start");
+            trackFeatureCompleted({
+              feature: FeatureNames.seo,
+              operation: 'sync',
+              status: OutcomeStatuses.failed,
+              trigger: OutcomeTriggers.scheduled,
+              surface: OutcomeSurfaces.system,
+              reasonCode: outcome.reasonCode ?? OutcomeReasonCodes.UNKNOWN,
+            });
           } else {
             app.log.info({ projectId, profileId: outcome.profileId, runId: outcome.runId, status: outcome.status }, "Scheduled SEO refresh admitted");
           }
@@ -2267,19 +2274,30 @@ export async function createServer(opts: {
       opts.config.google?.clientId && opts.config.google?.clientSecret,
     ),
   };
+  // Read from the config each time, because a save or a sign-in changes it.
   const bingSettingsSummary = {
-    // Treat Bing as configured if there is at least one connection with an API key,
+    // Treat Bing as configured if there is at least one usable connection,
     // OR if a global bing.apiKey is set. The CLI stores keys per-connection
     // (bing.connections[].apiKey), so checking only bing.apiKey missed existing connections.
-    configured: Boolean(
-      opts.config.bing?.apiKey ||
-      opts.config.bing?.connections?.some((c) => c.apiKey),
-    ),
+    get configured() {
+      return Boolean(
+        opts.config.bing?.apiKey ||
+        opts.config.bing?.connections?.some((c) => c.apiKey || c.oauth),
+      );
+    },
+    get oauth() {
+      return { configured: getBingOAuthClient(opts.config) !== undefined, redirectUri: bingReturnAddress ?? null };
+    },
   };
 
-  // Keep the previous site live if its config write fails and the evidence
-  // transaction rolls back. A retry must still see the previous site.
-  function saveSearchConnection<K extends "bing" | "google", T>(
+  // Save one section of connections, the file first. If the write fails, the
+  // previous connection stays live and a retry still sees it. The patch names
+  // the section, so a removed last connection leaves the file too: saving the
+  // whole config without that section keeps the saved one.
+  function saveConnections<
+    K extends "bing" | "cloudflareTraffic" | "ga4" | "google" | "openaiAds" | "vercelTraffic" | "wordpressTraffic",
+    T,
+  >(
     section: K,
     change: (draft: CanonryConfig) => T,
   ): T {
@@ -2287,7 +2305,8 @@ export async function createServer(opts: {
     const result = change(draft);
     if (result) {
       persistConfigPatch({ [section]: draft[section] });
-      opts.config[section] = draft[section];
+      if (draft[section]) opts.config[section] = draft[section];
+      else delete opts.config[section];
     }
     return result;
   }
@@ -2299,17 +2318,9 @@ export async function createServer(opts: {
   // Bing connection store — stores connections in ~/.canonry/config.yaml
   const bingConnectionStore = {
     getSavedApiKey: () => opts.config.bing?.apiKey,
-    getConnection: (domain: string) => {
-      return opts.config.bing?.connections?.find((c) => c.domain === domain);
-    },
-    upsertConnection: (connection: {
-      domain: string;
-      apiKey: string;
-      siteUrl?: string | null;
-      createdByProjectId?: string | null;
-      createdAt: string;
-      updatedAt: string;
-    }) => saveSearchConnection("bing", (draft) => {
+    getConnection: (domain: string) => getBingConnection(opts.config, domain),
+    getCredential: (project: BingProject) => bingCredentialFor(opts.db, opts.config, project, change => saveConnections("bing", change)),
+    upsertConnection: (connection: BingConnectionConfigEntry) => saveConnections("bing", (draft) => {
       if (!draft.bing) draft.bing = {};
       if (!draft.bing.connections) draft.bing.connections = [];
       const idx = draft.bing.connections.findIndex(
@@ -2328,20 +2339,14 @@ export async function createServer(opts: {
     }),
     updateConnection: (
       domain: string,
-      patch: Partial<{
-        apiKey: string;
-        siteUrl: string | null;
-        updatedAt: string;
-      }>,
-    ) => saveSearchConnection("bing", (draft) => {
-      const conn = draft.bing?.connections?.find(
-        (c) => c.domain === domain,
-      );
+      patch: Partial<Omit<BingConnectionConfigEntry, "domain">>,
+    ) => saveConnections("bing", (draft) => {
+      const conn = getBingConnection(draft, domain);
       if (!conn) return undefined;
       Object.assign(conn, patch);
       return conn;
     }),
-    deleteConnection: (domain: string) => saveSearchConnection("bing", (draft) => {
+    deleteConnection: (domain: string) => saveConnections("bing", (draft) => {
       if (!draft.bing?.connections) return false;
       const idx = draft.bing.connections.findIndex(
         (c) => c.domain === domain,
@@ -2364,16 +2369,9 @@ export async function createServer(opts: {
       privateKey: string;
       createdAt: string;
       updatedAt: string;
-    }) => {
-      const updated = upsertGa4Connection(opts.config, connection);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    deleteConnection: (projectName: string) => {
-      const removed = removeGa4Connection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    }) => saveConnections("ga4", draft => upsertGa4Connection(draft, connection)),
+    deleteConnection: (projectName: string) =>
+      saveConnections("ga4", draft => removeGa4Connection(draft, projectName)),
   } as const;
 
   // Cloud Run credential store — stores SA keys / OAuth tokens in ~/.canonry/config.yaml
@@ -2402,19 +2400,9 @@ export async function createServer(opts: {
       applicationPassword: string;
       createdAt: string;
       updatedAt: string;
-    }) => {
-      const updated = upsertWordpressTrafficConnection(opts.config, record);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    deleteConnection: (projectName: string) => {
-      const removed = removeWordpressTrafficConnection(
-        opts.config,
-        projectName,
-      );
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    }) => saveConnections("wordpressTraffic", draft => upsertWordpressTrafficConnection(draft, record)),
+    deleteConnection: (projectName: string) =>
+      saveConnections("wordpressTraffic", draft => removeWordpressTrafficConnection(draft, projectName)),
   } as const;
 
   // Vercel traffic credential store — stores Vercel API tokens in
@@ -2431,16 +2419,9 @@ export async function createServer(opts: {
       environment: "production" | "preview";
       createdAt: string;
       updatedAt: string;
-    }) => {
-      const updated = upsertVercelTrafficConnection(opts.config, record);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    deleteConnection: (projectName: string) => {
-      const removed = removeVercelTrafficConnection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    }) => saveConnections("vercelTraffic", draft => upsertVercelTrafficConnection(draft, record)),
+    deleteConnection: (projectName: string) =>
+      saveConnections("vercelTraffic", draft => removeVercelTrafficConnection(draft, projectName)),
   } as const;
 
   // Cloudflare Worker traffic credential store — stores per-source bearer
@@ -2454,24 +2435,12 @@ export async function createServer(opts: {
     getConnectionBySourceId: (sourceId: string) => {
       return getCloudflareTrafficConnectionBySourceId(opts.config, sourceId);
     },
-    upsertConnection: (record: CloudflareTrafficConnectionConfigEntry) => {
-      const updated = upsertCloudflareTrafficConnection(opts.config, record);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    deleteConnection: (projectName: string) => {
-      const removed = removeCloudflareTrafficConnection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
-    deleteConnectionBySourceId: (sourceId: string) => {
-      const removed = removeCloudflareTrafficConnectionBySourceId(
-        opts.config,
-        sourceId,
-      );
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    upsertConnection: (record: CloudflareTrafficConnectionConfigEntry) =>
+      saveConnections("cloudflareTraffic", draft => upsertCloudflareTrafficConnection(draft, record)),
+    deleteConnection: (projectName: string) =>
+      saveConnections("cloudflareTraffic", draft => removeCloudflareTrafficConnection(draft, projectName)),
+    deleteConnectionBySourceId: (sourceId: string) =>
+      saveConnections("cloudflareTraffic", draft => removeCloudflareTrafficConnectionBySourceId(draft, sourceId)),
   } as const;
 
   const googleStateSecret =
@@ -2494,7 +2463,7 @@ export async function createServer(opts: {
       createdByProjectId?: string | null;
       createdAt: string;
       updatedAt: string;
-    }) => saveSearchConnection("google", draft => upsertGoogleConnection(draft, connection)),
+    }) => saveConnections("google", draft => upsertGoogleConnection(draft, connection)),
     updateConnection: (
       domain: string,
       connectionType: "gsc" | "ga4" | "gbp",
@@ -2507,11 +2476,11 @@ export async function createServer(opts: {
         scopes?: string[];
         updatedAt: string;
       }>,
-    ) => saveSearchConnection("google", draft => patchGoogleConnection(draft, domain, connectionType, patch)),
+    ) => saveConnections("google", draft => patchGoogleConnection(draft, domain, connectionType, patch)),
     deleteConnection: (
       domain: string,
       connectionType: "gsc" | "ga4" | "gbp",
-    ) => saveSearchConnection("google", draft => removeGoogleConnection(draft, domain, connectionType)),
+    ) => saveConnections("google", draft => removeGoogleConnection(draft, domain, connectionType)),
   } as const;
 
   const webflowConnectionStore = createWebflowConnectionStore(
@@ -2627,6 +2596,7 @@ export async function createServer(opts: {
   })
 
   const googlePublicUrl = resolveGooglePublicUrl(opts.config, basePath);
+  const bingReturnAddress = bingRedirectUri(googlePublicUrl);
   // The OAuth issuer is an ORIGIN, never a base path: RFC 9728 inserts the
   // well-known segment between host and path, so the document lives at the
   // root of the host regardless of where the resource itself is mounted.
@@ -3522,6 +3492,7 @@ export async function createServer(opts: {
     ...(embed.enabled && embed.projectTabs ? { embedProjectTabs: embed.projectTabs } : {}),
     explainContentRecommendation,
     briefContentRecommendation,
+    isPublicTelemetryModel: (provider, model) => isAgentProviderId(provider) && isAgentModelAvailable(provider, model),
     briefPromptVersion: RECOMMENDATION_BRIEF_PROMPT_VERSION,
     // On-disk paths the daemon depends on. The api-routes plugin uses these
     // to fail loud (HTTP 503) when the operator wipes the DB or config out
@@ -3904,18 +3875,20 @@ export async function createServer(opts: {
     googleSettingsSummary,
     bingSettingsSummary,
     bingConnectionStore,
+    bingSignIn: { client: () => getBingOAuthClient(opts.config), redirectUri: bingReturnAddress },
     indexNowKeyStore,
     onBingInspectSitemapRequested: (
       runId: string,
       projectId: string,
       inspectOpts?: { sitemapUrl?: string },
     ) => {
-      // One Bing job per API key at a time, syncs first: see bing-job-lane.ts.
+      // One Bing job per Bing account at a time, as far as Canonry can tell the accounts apart, syncs first: see bing-job-lane.ts.
       refreshQueue.track(runBingJob(opts.db, opts.config, projectId, "inspect", async () => {
         if (!refreshQueue.canStart(runId)) return false;
         return executeBingInspectSitemap(opts.db, runId, projectId, {
           ...inspectOpts,
           config: opts.config,
+          getCredential: bingConnectionStore.getCredential,
         });
       })
         .then((claimed) => {
@@ -3952,7 +3925,7 @@ export async function createServer(opts: {
     onBingSyncRequested: (runId: string, projectId: string) => {
       refreshQueue.track(runBingJob(opts.db, opts.config, projectId, "sync", async () => {
         if (!refreshQueue.canStart(runId)) return false;
-        return executeBingSync(opts.db, runId, projectId, { config: opts.config });
+        return executeBingSync(opts.db, runId, projectId, { config: opts.config, getCredential: bingConnectionStore.getCredential });
       }).catch((err: unknown) => {
         app.log.error({ runId, err }, "Bing sync failed");
       }));
@@ -4074,15 +4047,12 @@ export async function createServer(opts: {
         return null;
       }
     },
-    onBingSettingsUpdate: (apiKey: string) => {
+    onBingSettingsUpdate: (update: BingSettingsUpdateRequest) => {
       try {
-        if (!opts.config.bing) opts.config.bing = {};
-        opts.config.bing.apiKey = apiKey;
-        persistConfigPatch(opts.config);
-        bingSettingsSummary.configured = true;
+        saveConnections("bing", draft => Object.assign(draft.bing ??= {}, update));
         return { ...bingSettingsSummary };
       } catch (err) {
-        app.log.error({ err }, "Failed to save Bing API key config");
+        app.log.error({ err }, "Failed to save the Bing settings");
         return null;
       }
     },

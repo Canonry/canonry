@@ -7,7 +7,8 @@ import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, sql } fr
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { recordSentimentCompletion, parseJsonColumn, providerBatches, providerBatchRequests, runFills, runs, queries, competitors, projects, querySnapshots, siteCrawlAttempts, usageCounters } from '@canonry/canonry-db'
 import type { PricingTier, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchResultLine, ProviderBatchStatus, ProviderBatchSubmitResult, ProviderDispatchMode, ProviderErrorCode, ProviderName, LocationContext, MeasurementRunManifestV1, RawQueryResult, RunCompletionOrigin, RunFillStatus, RunProviderErrorDto, RunStatus, TrackedQueryRequest } from '@canonry/canonry-contracts'
-import { AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RunFillStatuses, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, ownValue, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
+import {
+  modelIdSchema, type PublicModelCatalog, AppError, PricingTiers, ProviderBatchRequestOutcomes, ProviderBatchStatuses, ProviderBatchSubmitError, ProviderDispatchModes, RunFillStatuses, RUN_FILL_PROVIDER_BREAKER, buildSnapshotUsage, formatRunErrorOneLine, noProvider, ownValue, parseRunError, resolveProviderModel } from '@canonry/canonry-contracts'
 import { CITED_URL_CAPTURE_VERSION, ONBOARDING_FLOW_VERSION, RunKinds, RunStatuses, RunTriggers, competitorIdentityAliases, competitorLabelFromDomain, computeCompetitorOverlap, extractRecommendedCompetitors, type CompetitorIdentityInput, bucketOnboardingCount, buildSimpleMeasurementDefinition, classifyProviderErrorMessage, dailyLimitMessage, mostActionableProviderErrorCode, withSkippedProviders, buildProviderRunError, buildRunErrorFromMessages, determineAnswerMentioned, isSearchLocationIgnored, isBrowserProvider, normalizeMeasurementExecutionQueryText, parseMeasurementRunManifestV1, providerSupportsLocationContext, serializeRunError, describeError } from '@canonry/canonry-contracts'
 import { answerIdentityChanged, answerIdentityFrom, backfillProjectAnswerMentions, captureSimpleMeasurementDefinition, createRunCompetitorResolver, measurementRunSlotState, measurementSlotKey, newerFullSweep, readAnswerIdentity, readMarketCompetitorNames, type AnswerIdentityFingerprint, type RunCompetitors } from '@canonry/canonry-api-routes'
 import type { ProviderRegistry, RegisteredProvider } from './provider-registry.js'
@@ -1623,6 +1624,7 @@ export class JobRunner {
                 location: executionContext.location,
                 answers: this.runAnswerUsage(runId),
                 callLatencies,
+                allowedModels: this.telemetryModelAllowlist(),
               }),
               ...describeRunFailure(err, runFailureSite(providerCallStart, providerCallEnd)),
               ...sampling.props,
@@ -1731,6 +1733,7 @@ export class JobRunner {
             location: executionContext.location,
             answers: this.runAnswerUsage(runId),
             callLatencies: input.callLatencies,
+            allowedModels: this.telemetryModelAllowlist(),
           }),
           ...buildProviderOutcomeProps(executionContext.providers, providerErrors, Object.keys(skippedProviders)),
           ...sampling.props,
@@ -3170,11 +3173,37 @@ export class JobRunner {
     providerReservations.clear()
   }
 
+  /** Public model catalogs by telemetry connection, from the registered adapters. */
+  private telemetryModelAllowlist(): Map<string, PublicModelCatalog> {
+    const byConnection = new Map<string, PublicModelCatalog>()
+    for (const { adapter } of this.registry.getAll()) {
+      const connection = telemetryConnectionName(adapter.name)
+      const registry = adapter.modelRegistry
+      if (!registry) continue
+      const known = new Map<string, { id: string }>()
+      for (const id of [registry.defaultModel, ...(registry.knownModels ?? []).map(model => model.id)]) {
+        const parsed = modelIdSchema.safeParse(id)
+        if (parsed.success) known.set(parsed.data, { id: parsed.data })
+      }
+      if (known.size === 0) continue
+      const existing = byConnection.get(connection)
+      const merged = new Map<string, { id: string }>([
+        ...(existing?.knownModels ?? []).map(model => [model.id, { id: model.id }] as const),
+        ...known,
+      ])
+      byConnection.set(connection, {
+        defaultModel: existing?.defaultModel ?? registry.defaultModel,
+        knownModels: [...merged.values()],
+      })
+    }
+    return byConnection
+  }
+
   /** The answers a run stored, for `run.completed`. Telemetry only: a failed read reports none. */
   private runAnswerUsage(runId: string): RunAnswerUsage[] {
     try {
       return this.db
-        .select({ provider: querySnapshots.provider, usage: querySnapshots.usage, dispatchMode: querySnapshots.dispatchMode })
+        .select({ provider: querySnapshots.provider, usage: querySnapshots.usage, dispatchMode: querySnapshots.dispatchMode, model: querySnapshots.model, servedModel: querySnapshots.servedModel })
         .from(querySnapshots)
         .where(eq(querySnapshots.runId, runId))
         .all()
@@ -3318,6 +3347,7 @@ export class JobRunner {
         location: context.location,
         answers: this.runAnswerUsage(runId),
         callLatencies,
+        allowedModels: this.telemetryModelAllowlist(),
       }),
       { errorCode: 'RUN_CANCELLED' },
     )

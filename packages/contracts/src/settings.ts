@@ -230,14 +230,33 @@ export const providerCatalogEntryDtoSchema = z.object({
 export type ProviderCatalogEntryDto = z.infer<typeof providerCatalogEntryDtoSchema>
 
 /**
- * Lightweight Google/Bing settings summary — both currently expose only
- * `configured`, but the wrapper object exists so the spec can grow new
- * fields (e.g. account email, redirect URI) without breaking consumers.
+ * Lightweight Google/Bing settings summary. Google exposes only `configured`,
+ * but the wrapper object exists so the spec can grow new fields (e.g. account
+ * email, redirect URI) without breaking consumers, as Bing's did.
  */
 export const integrationSettingsSummaryDtoSchema = z.object({
   configured: z.boolean(),
 })
 export type IntegrationSettingsSummaryDto = z.infer<typeof integrationSettingsSummaryDtoSchema>
+
+/** Bing's settings: whether a key or a connection is saved, and the app people sign in through. Never a secret. */
+export const bingSettingsSummaryDtoSchema = integrationSettingsSummaryDtoSchema.extend({
+  oauth: z.object({
+    configured: z.boolean().describe('Whether an OAuth client ID and secret are saved, so people can sign in to Bing.'),
+    redirectUri: z.string().nullable()
+      .describe('The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.'),
+  }).optional(),
+})
+export type BingSettingsSummaryDto = z.infer<typeof bingSettingsSummaryDtoSchema>
+
+/** Save the instance's Bing API key, its OAuth client, or both. Omitted values stay as they are. */
+export const bingSettingsUpdateRequestSchema = z.object({
+  apiKey: z.string().min(1).optional(),
+  clientId: z.string().trim().min(1).optional(),
+  clientSecret: z.string().trim().min(1).optional(),
+}).refine(({ apiKey, clientId, clientSecret }) =>
+  (clientId === undefined) === (clientSecret === undefined) && (apiKey !== undefined || clientId !== undefined))
+export type BingSettingsUpdateRequest = z.infer<typeof bingSettingsUpdateRequestSchema>
 
 /**
  * Why `GET /settings` returned `providerConnectionsUnavailable` instead of
@@ -271,6 +290,6 @@ export const settingsDtoSchema = z.object({
   providerConnectionsUnavailable: providerConnectionsUnavailableDtoSchema.optional()
     .describe('Present instead of providerConnections, for the same install administrator, when the host could not build that list. Every other settings field is still returned.'),
   google: integrationSettingsSummaryDtoSchema,
-  bing: integrationSettingsSummaryDtoSchema,
+  bing: bingSettingsSummaryDtoSchema,
 })
 export type SettingsDto = z.infer<typeof settingsDtoSchema>

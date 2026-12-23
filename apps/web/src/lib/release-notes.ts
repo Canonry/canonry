@@ -36,7 +36,7 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.202.0',
+    version: '7.205.0',
     // Read-only accounts have no link to a project's setup page and cannot open its
     // settings. A hosted deployment may time the scans and checks itself.
     highlights: ({ canWrite, whatsNewOnly }) => canWrite ? [
@@ -58,6 +58,22 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         text: 'Your setup page and a run’s details now say what to do about each engine that failed, for example when it can no longer run the model you chose.',
       },
     ] : [],
+  },
+  {
+    version: '7.204.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Doctor checks every connected source and schedule',
+      text: 'Doctor now also warns when Business Profile, ChatGPT Ads, Google Ads, Tag Manager or web analytics is connected with nothing scheduled to refresh it, and when a calendar schedule can never run.',
+      command: 'canonry doctor --project <project>',
+    }] : [],
+  },
+  {
+    version: '7.202.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Doctor flags data that nothing keeps syncing',
+      text: 'Doctor now fails a traffic source with no sync schedule, warns when Search Console, GA4 or Bing has no refresh schedule, and names the command that adds one.',
+      command: 'canonry doctor --project <project>',
+    }] : [],
   },
   {
     version: '7.201.0',

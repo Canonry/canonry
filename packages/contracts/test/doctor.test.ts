@@ -5,6 +5,7 @@ import {
   CheckCategories,
   checkResultSchema,
   doctorReportSchema,
+  readCheckScheduleOff,
   summarizeCheckResults,
   type CheckResultDto,
 } from '../src/doctor.js'
@@ -66,6 +67,20 @@ describe('checkResultSchema', () => {
       durationMs: 1,
     })
     expect(result.remediation).toBeNull()
+  })
+})
+
+describe('readCheckScheduleOff', () => {
+  it('reads the marker of a skipped result, and nothing it cannot trust', () => {
+    const scheduleOff = { kind: 'data-refresh', finding: { status: 'warn', code: 'ga.data.stale' } }
+    expect(readCheckScheduleOff({ status: 'skipped', details: { ageDays: 6, scheduleOff } })).toEqual(scheduleOff)
+    // The schedule's own check has no finding to name.
+    expect(readCheckScheduleOff({ status: 'skipped', details: { scheduleOff: { kind: 'data-refresh' } } })).toEqual({ kind: 'data-refresh' })
+    // A result that still warns is open, whatever its details carry.
+    expect(readCheckScheduleOff({ status: 'warn', details: { scheduleOff } })).toBeNull()
+    for (const details of [undefined, {}, { scheduleOff: null }, { scheduleOff: 'data-refresh' }, { scheduleOff: { finding: scheduleOff.finding } }]) {
+      expect(readCheckScheduleOff({ status: 'skipped', details })).toBeNull()
+    }
   })
 })
 

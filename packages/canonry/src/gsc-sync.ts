@@ -1,15 +1,17 @@
 import crypto from 'node:crypto'
-import { eq, and, sql } from 'drizzle-orm'
+import { eq, and, min, sql } from 'drizzle-orm'
+import { claimSearchSite, reconnectProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gscSearchData, gscDailyTotals, gscQueryDailyTotals, gscDataWatermarks, gscSitemaps, sitemapListSyncs } from '@canonry/canonry-db'
 import {
+  describeGoogleFailure,
   fetchSearchAnalytics,
   listSitemaps,
   GSC_DATA_LAG_DAYS,
   GSC_REPORTING_TIME_ZONE,
   type GscSitemap,
 } from '@canonry/canonry-integration-google'
-import { formatIsoDateInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
+import { formatIsoDateInTimeZone, inclusiveDayCount, isoDateDaysBeforeInTimeZone, shiftIsoCalendarDate, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, type GscSyncSummary } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
@@ -30,6 +32,10 @@ const log = createLogger('GscSync')
  * call; an index past the cap keeps the files a previous sync stored.
  */
 export const GSC_SITEMAP_INDEX_MAX_PER_SYNC = 20
+
+const DEFAULT_SYNC_DAYS = 30
+/** About the 16 months Search Console keeps. */
+const MAX_SYNC_DAYS = 480
 
 function countOrNull(value: string | undefined): number | null {
   if (value === undefined || value === '') return null
@@ -130,6 +136,7 @@ export async function executeGscSync(
   if (!claimSyncRun(db, runId, projectId, kind)) return false
   const running = syncRunInState(runId, projectId, kind, RunStatuses.running)
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.search_console, 'sync')
+  let reconnectFrom: string | null | undefined
 
   try {
     const { clientId: googleClientId, clientSecret: googleClientSecret } = getGoogleAuthConfig(opts.config)
@@ -144,6 +151,7 @@ export async function executeGscSync(
     }
 
     const conn = getGoogleConnection(opts.config, project.canonicalDomain, 'gsc')
+    reconnectFrom = reconnectProject(db, project, conn)
     if (!conn || !conn.refreshToken) {
       throw withOutcomeReason(new Error('No GSC connection found or connection is incomplete'), OutcomeReasonCodes.NOT_CONNECTED)
     }
@@ -155,6 +163,7 @@ export async function executeGscSync(
       )
     }
     const propertyId = conn.propertyId
+    claimSearchSite(db, 'google', project, propertyId)
 
     const assertRunning = () => requireRunningSync(db, running)
     const accessToken = await gscJobAccessToken(opts, conn, googleClientId, googleClientSecret, assertRunning)
@@ -177,200 +186,228 @@ export async function executeGscSync(
     // day out for a third of the clock.
     const lagOffset = GSC_DATA_LAG_DAYS
     const endDate = formatIsoDateInTimeZone(new Date().toISOString(), GSC_REPORTING_TIME_ZONE)
-    const days = opts.full ? 480 : (opts.days ?? 30) // 480 days ≈ 16 months (GSC max)
+    // Reach back at least to the last day collected. Days skipped while disconnected
+    // or failing would stay empty for good, and read as days without traffic.
+    const last = db.select().from(gscDataWatermarks).where(eq(gscDataWatermarks.projectId, projectId)).get()
+    // A quiet site has no rows for days the last sync asked about, though Google had
+    // published those up to `lagOffset` days before that sync ran.
+    const collectedBy = (sync: typeof gscDataWatermarks.$inferSelect) => {
+      const asked = sync.syncedThroughDate ?? sync.dataThroughDate
+      const published = isoDateDaysBeforeInTimeZone(sync.updatedAt, lagOffset, GSC_REPORTING_TIME_ZONE)
+      const quietThrough = asked < published ? asked : published
+      return quietThrough > sync.dataThroughDate ? quietThrough : sync.dataThroughDate
+    }
+    // Without a watermark no sync has stored all three reports, so start over from the first stored
+    // day. A site whose queries Google withholds has it in the daily totals only.
+    const firstStoredDay = (table: typeof gscSearchData | typeof gscDailyTotals) =>
+      db.select({ date: min(table.date) }).from(table).where(eq(table.projectId, projectId)).get()?.date ?? endDate
+    const collectedThrough = last
+      ? collectedBy(last)
+      : [firstStoredDay(gscSearchData), firstStoredDay(gscDailyTotals)].sort()[0]!
+    const daysSinceCollected = inclusiveDayCount(collectedThrough, endDate) ?? 0
+    const requestedDays = opts.days && opts.days > 0 ? Math.trunc(opts.days) : DEFAULT_SYNC_DAYS
+    const days = opts.full ? MAX_SYNC_DAYS : Math.min(MAX_SYNC_DAYS, Math.max(requestedDays, daysSinceCollected))
     const startDate = shiftIsoCalendarDate(endDate, -(days + lagOffset))
-
-    // Fetch search analytics with pagination
-    log.info('fetch.start', { runId, projectId, propertyId: conn.propertyId, startDate, endDate })
-    const rows = await fetchSearchAnalytics(accessToken, conn.propertyId, {
-      startDate,
-      endDate,
-      beforeRequest: assertRunning,
-    })
-
-    log.info('fetch.complete', { runId, projectId, rowCount: rows.length })
-
-    // Atomically replace rows for this project in the same date range using
-    // batched multi-row inserts inside a single transaction (keeps each batch
-    // well below SQLITE_MAX_VARIABLE_NUMBER: 400 rows × 13 cols = 5,200 vars).
-    const insertNow = new Date().toISOString()
+    // A report over the row limit fails whole. Collect a longer range in slices no
+    // longer than a usual sync, or than the shorter one asked for, so a site that
+    // syncs day to day can always catch up.
+    const sliceDays = Math.min(requestedDays, DEFAULT_SYNC_DAYS) + lagOffset + 1
+    const sliceEnds = Array.from({ length: Math.ceil((days + lagOffset + 1) / sliceDays) }, (_, index) => shiftIsoCalendarDate(endDate, -index * sliceDays))
+    // Go on from the last day collected to today, then back from it. Wherever a sync
+    // stops, the stored days have no hole, which would read as days without traffic.
+    const forward = sliceEnds.filter(to => to >= collectedThrough).reverse()
+    // One timestamp for every slice's daily totals and the watermark: readers tell
+    // by it which days a single sync covered.
+    const syncedAt = new Date().toISOString()
     const batchSize = 400
-    db.transaction((tx) => {
-      requireRunningSync(tx, running)
-      tx.delete(gscSearchData)
-        .where(
-          and(
-            eq(gscSearchData.projectId, projectId),
-            sql`${gscSearchData.date} >= ${startDate}`,
-            sql`${gscSearchData.date} <= ${endDate}`,
-          ),
-        )
-        .run()
+    const pages = new Set<string>()
+    let searchRows = 0
+    let dailyTotals = 0
+    let queryTotals = 0
+    let dataThroughDate: string | null = null
+    let askedThrough = ''
 
-      for (let i = 0; i < rows.length; i += batchSize) {
-        const batch = rows.slice(i, i + batchSize).map((row) => {
-          // keys order matches dimensions: query, page, country, device, date
-          const [query, page, country, device, date] = row.keys
-          return {
-            id: crypto.randomUUID(),
-            projectId,
-            syncRunId: runId,
-            date: date ?? '',
-            query: query ?? '',
-            page: page ?? '',
-            country: country ?? null,
-            device: device ?? null,
-            clicks: row.clicks,
-            impressions: row.impressions,
-            ctr: String(row.ctr),
-            position: String(row.position),
-            createdAt: insertNow,
+    log.info('fetch.start', { runId, projectId, propertyId, startDate, endDate, sliceDays })
+    for (const to of [...forward, ...sliceEnds.slice(forward.length)]) {
+      const sliceStart = shiftIsoCalendarDate(to, 1 - sliceDays)
+      const from = sliceStart > startDate ? sliceStart : startDate
+      if (to > askedThrough) askedThrough = to
+      /** One report for this slice, by query, page, country, device and date unless told otherwise. */
+      const fetchReport = (dimensions?: string[]) => {
+        assertRunning()
+        return fetchSearchAnalytics(accessToken, propertyId, { startDate: from, endDate: to, dimensions, beforeRequest: assertRunning })
+      }
+
+      const rows = await fetchReport()
+      log.info('fetch.complete', { runId, projectId, from, to, rowCount: rows.length })
+
+      // Atomically replace rows for this project in the same date range using
+      // batched multi-row inserts inside a single transaction (keeps each batch
+      // well below SQLITE_MAX_VARIABLE_NUMBER: 400 rows × 13 cols = 5,200 vars).
+      const insertNow = new Date().toISOString()
+      db.transaction((tx) => {
+        requireRunningSync(tx, running)
+        tx.delete(gscSearchData)
+          .where(
+            and(
+              eq(gscSearchData.projectId, projectId),
+              sql`${gscSearchData.date} >= ${from}`,
+              sql`${gscSearchData.date} <= ${to}`,
+            ),
+          )
+          .run()
+
+        for (let i = 0; i < rows.length; i += batchSize) {
+          const batch = rows.slice(i, i + batchSize).map((row) => {
+            // keys order matches dimensions: query, page, country, device, date
+            const [query, page, country, device, date] = row.keys
+            return {
+              id: crypto.randomUUID(),
+              projectId,
+              syncRunId: runId,
+              date: date ?? '',
+              query: query ?? '',
+              page: page ?? '',
+              country: country ?? null,
+              device: device ?? null,
+              clicks: row.clicks,
+              impressions: row.impressions,
+              ctr: String(row.ctr),
+              position: String(row.position),
+              createdAt: insertNow,
+            }
+          })
+          if (batch.length > 0) {
+            tx.insert(gscSearchData).values(batch).run()
           }
-        })
-        if (batch.length > 0) {
-          tx.insert(gscSearchData).values(batch).run()
         }
-      }
-    }, { behavior: 'immediate' })
+      }, { behavior: 'immediate' })
 
-    // Property-level daily totals (no query/page dimensions). Summing the
-    // dimensioned rows above does NOT equal Google's property total: the `page`
-    // dimension over-counts impressions and the dropped anonymized rare queries
-    // under-count clicks. Fetch the un-dimensioned daily figure so the headline
-    // totals + daily trend match the GSC UI. Shares the main fetch's try block —
-    // a failure fails the sync, which is acceptable because the dimensioned data
-    // is already persisted and a re-sync recovers the totals.
-    assertRunning()
-    const totalRows = await fetchSearchAnalytics(accessToken, propertyId, {
-      startDate,
-      endDate,
-      dimensions: ['date'],
-      beforeRequest: assertRunning,
-    })
+      // Property-level daily totals (no query/page dimensions). Summing the
+      // dimensioned rows above does NOT equal Google's property total: the `page`
+      // dimension over-counts impressions and the dropped anonymized rare queries
+      // under-count clicks. Fetch the un-dimensioned daily figure so the headline
+      // totals + daily trend match the GSC UI.
+      const totalRows = await fetchReport(['date'])
 
-    // Advance the monotonic data watermark.
-    //
-    // The furthest date this sync SAW, never lower than what a previous sync
-    // already recorded. Search Analytics omits zero-data days, so the observed
-    // max walks backward across a quiet stretch; letting the anchor follow it
-    // would slide every window into the past and move its totals. Monotonic is
-    // the property that makes this usable as a frontier at all.
-    //
-    // `syncedThroughDate` records how far we ASKED, so the gap between the two
-    // is attributable rather than mysterious.
-    const observedThrough = totalRows
-      .map((row) => row.keys[0] ?? '')
-      .filter((date) => date !== '')
-      .reduce<string | null>((max, date) => (max === null || date > max ? date : max), null)
-    const dailyTotalsNow = new Date().toISOString()
-    const dataThroughDate = db.transaction((tx) => {
-      requireRunningSync(tx, running)
-      tx.delete(gscDailyTotals)
-        .where(
-          and(
-            eq(gscDailyTotals.projectId, projectId),
-            sql`${gscDailyTotals.date} >= ${startDate}`,
-            sql`${gscDailyTotals.date} <= ${endDate}`,
-          ),
-        )
-        .run()
+      const observedThrough = totalRows
+        .map((row) => row.keys[0] ?? '')
+        .filter((date) => date !== '')
+        .reduce<string | null>((max, date) => (max === null || date > max ? date : max), null)
+      db.transaction((tx) => {
+        requireRunningSync(tx, running)
+        tx.delete(gscDailyTotals)
+          .where(
+            and(
+              eq(gscDailyTotals.projectId, projectId),
+              sql`${gscDailyTotals.date} >= ${from}`,
+              sql`${gscDailyTotals.date} <= ${to}`,
+            ),
+          )
+          .run()
 
-      for (let i = 0; i < totalRows.length; i += batchSize) {
-        const batch = totalRows.slice(i, i + batchSize).map((row) => {
-          const [date] = row.keys
-          return {
-            id: crypto.randomUUID(),
-            projectId,
-            date: date ?? '',
-            clicks: row.clicks,
-            impressions: row.impressions,
-            position: String(row.position),
-            createdAt: dailyTotalsNow,
+        for (let i = 0; i < totalRows.length; i += batchSize) {
+          const batch = totalRows.slice(i, i + batchSize).map((row) => {
+            const [date] = row.keys
+            return {
+              id: crypto.randomUUID(),
+              projectId,
+              date: date ?? '',
+              clicks: row.clicks,
+              impressions: row.impressions,
+              position: String(row.position),
+              createdAt: syncedAt,
+            }
+          })
+          if (batch.length > 0) {
+            tx.insert(gscDailyTotals).values(batch).run()
           }
-        })
-        if (batch.length > 0) {
-          tx.insert(gscDailyTotals).values(batch).run()
         }
-      }
+      }, { behavior: 'immediate' })
 
-      const existing = tx.select().from(gscDataWatermarks)
-        .where(eq(gscDataWatermarks.projectId, projectId)).get()
-      const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
-        .filter((d): d is string => d !== null)
-        .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
-      if (nextThrough !== null) {
-        tx.insert(gscDataWatermarks).values({
-          projectId,
-          dataThroughDate: nextThrough,
-          syncedThroughDate: endDate,
-          updatedAt: dailyTotalsNow,
-        }).onConflictDoUpdate({
-          target: gscDataWatermarks.projectId,
-          set: { dataThroughDate: nextThrough, syncedThroughDate: endDate, updatedAt: dailyTotalsNow },
-        }).run()
-      }
-      return nextThrough
-    }, { behavior: 'immediate' })
-
-    log.info('daily-totals.complete', {
-      runId, projectId, rowCount: totalRows.length, observedThrough, syncedThrough: endDate,
-    })
-
-    // Per-query daily totals (no `page` dimension). Same reason as above,
-    // applied one level down: summing `gsc_search_data` by query multiplies
-    // impressions by how many of the site's pages ranked on the same SERP.
-    // That error is ~0% for a query with one ranking page and ~500% for
-    // brand+category terms where several rank together, so it reorders a
-    // top-queries table rather than merely inflating it. Google deduplicates
-    // when `page` is absent, and also returns its own per-query `position`.
-    assertRunning()
-    const queryTotalRows = await fetchSearchAnalytics(accessToken, propertyId, {
-      startDate,
-      endDate,
-      dimensions: ['date', 'query'],
-      beforeRequest: assertRunning,
-    })
-
-    const queryTotalsNow = new Date().toISOString()
-    const validQueryTotals = queryTotalRows
-      .map((row) => {
-        // keys order matches dimensions: date, query
-        const [date, query] = row.keys
-        if (!date || !query) return null
-        return {
-          id: crypto.randomUUID(),
-          projectId,
-          date,
-          query,
-          clicks: row.clicks,
-          impressions: row.impressions,
-          position: String(row.position),
-          syncedAt: queryTotalsNow,
-          syncRunId: runId,
-          createdAt: queryTotalsNow,
-        }
+      log.info('daily-totals.complete', {
+        runId, projectId, rowCount: totalRows.length, observedThrough, syncedThrough: to,
       })
-      .filter((row): row is NonNullable<typeof row> => row !== null)
-    const queryTotalsStored = validQueryTotals.length
 
-    db.transaction((tx) => {
-      requireRunningSync(tx, running)
-      tx.delete(gscQueryDailyTotals)
-        .where(
-          and(
-            eq(gscQueryDailyTotals.projectId, projectId),
-            sql`${gscQueryDailyTotals.date} >= ${startDate}`,
-            sql`${gscQueryDailyTotals.date} <= ${endDate}`,
-          ),
-        )
-        .run()
+      // Per-query daily totals (no `page` dimension). Same reason as above,
+      // applied one level down: summing `gsc_search_data` by query multiplies
+      // impressions by how many of the site's pages ranked on the same SERP.
+      // That error is ~0% for a query with one ranking page and ~500% for
+      // brand+category terms where several rank together, so it reorders a
+      // top-queries table rather than merely inflating it. Google deduplicates
+      // when `page` is absent, and also returns its own per-query `position`.
+      const queryTotalRows = await fetchReport(['date', 'query'])
 
-      for (let i = 0; i < validQueryTotals.length; i += batchSize) {
-        tx.insert(gscQueryDailyTotals).values(validQueryTotals.slice(i, i + batchSize)).run()
-      }
-    }, { behavior: 'immediate' })
+      const queryTotalsNow = new Date().toISOString()
+      const validQueryTotals = queryTotalRows
+        .map((row) => {
+          // keys order matches dimensions: date, query
+          const [date, query] = row.keys
+          if (!date || !query) return null
+          return {
+            id: crypto.randomUUID(),
+            projectId,
+            date,
+            query,
+            clicks: row.clicks,
+            impressions: row.impressions,
+            position: String(row.position),
+            syncedAt: queryTotalsNow,
+            syncRunId: runId,
+            createdAt: queryTotalsNow,
+          }
+        })
+        .filter((row): row is NonNullable<typeof row> => row !== null)
 
-    log.info('query-totals.complete', { runId, projectId, rowCount: queryTotalRows.length })
+      dataThroughDate = db.transaction((tx) => {
+        requireRunningSync(tx, running)
+        tx.delete(gscQueryDailyTotals)
+          .where(
+            and(
+              eq(gscQueryDailyTotals.projectId, projectId),
+              sql`${gscQueryDailyTotals.date} >= ${from}`,
+              sql`${gscQueryDailyTotals.date} <= ${to}`,
+            ),
+          )
+          .run()
+
+        for (let i = 0; i < validQueryTotals.length; i += batchSize) {
+          tx.insert(gscQueryDailyTotals).values(validQueryTotals.slice(i, i + batchSize)).run()
+        }
+
+        // Advance the monotonic data watermark, now that all three reports have
+        // this slice. The next sync starts from it, so advancing any earlier would
+        // leave a hole in the report that failed.
+        //
+        // The furthest date this sync SAW, never lower than what a previous sync
+        // already recorded. Search Analytics omits zero-data days, so the observed
+        // max walks backward across a quiet stretch; letting the anchor follow it
+        // would slide every window into the past and move its totals. Monotonic is
+        // the property that makes this usable as a frontier at all.
+        //
+        // `syncedThroughDate` records how far this sync ASKED, so the gap between the two
+        // is attributable rather than mysterious. A sync that stops halfway can move it back:
+        // `report.daily-data` counts days up to it as asked about by this very sync.
+        const existing = tx.select().from(gscDataWatermarks)
+          .where(eq(gscDataWatermarks.projectId, projectId)).get()
+        const nextThrough = [existing?.dataThroughDate ?? null, observedThrough]
+          .filter((d): d is string => d !== null)
+          .reduce<string | null>((max, d) => (max === null || d > max ? d : max), null)
+        if (nextThrough !== null) {
+          const watermark = { dataThroughDate: nextThrough, syncedThroughDate: askedThrough, updatedAt: syncedAt }
+          tx.insert(gscDataWatermarks).values({ projectId, ...watermark })
+            .onConflictDoUpdate({ target: gscDataWatermarks.projectId, set: watermark }).run()
+        }
+        return nextThrough
+      }, { behavior: 'immediate' })
+
+      log.info('query-totals.complete', { runId, projectId, rowCount: queryTotalRows.length })
+
+      searchRows += rows.length
+      dailyTotals += totalRows.length
+      queryTotals += validQueryTotals.length
+      for (const row of rows) pages.add(row.keys[1] ?? '')
+    }
 
     // The sitemap list rides along with the sync so nothing has to ask Google
     // live to show it. A failure here keeps the last stored list and does not
@@ -413,9 +450,9 @@ export async function executeGscSync(
       days,
       startDate,
       endDate,
-      searchRows: rows.length,
-      dailyTotals: totalRows.length,
-      queryTotals: queryTotalsStored,
+      searchRows,
+      dailyTotals,
+      queryTotals,
       sitemaps: sitemapsStored,
       dataThroughDate,
     }
@@ -428,15 +465,15 @@ export async function executeGscSync(
     })
     if (coverage === null) return syncStopped(reportOutcome)
 
-    log.info('sync.completed', { runId, projectId, searchDataRows: rows.length, indexed: coverage.indexed, notIndexed: coverage.notIndexed, unknown: coverage.unknown, verifiedByInspection: coverage.verifiedByInspection })
-    const counts = { rows: rows.length, urls: new Set(rows.map((row) => row.keys[1] ?? '')).size }
-    reportOutcome(rows.length === 0
+    log.info('sync.completed', { runId, projectId, searchDataRows: searchRows, indexed: coverage.indexed, notIndexed: coverage.notIndexed, unknown: coverage.unknown, verifiedByInspection: coverage.verifiedByInspection })
+    const counts = { rows: searchRows, urls: pages.size }
+    reportOutcome(searchRows === 0
       ? { status: OutcomeStatuses.skipped, reasonCode: OutcomeReasonCodes.NO_DATA, counts }
       : { status: OutcomeStatuses.succeeded, counts })
     return true
   } catch (err) {
     if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
-    const errorMsg = describeError(err)
+    const errorMsg = describeGoogleFailure(err, 'gsc', reconnectFrom)
     const finished = db.update(runs)
       .set({ status: RunStatuses.failed, error: errorMsg, finishedAt: new Date().toISOString() })
       .where(running).run()

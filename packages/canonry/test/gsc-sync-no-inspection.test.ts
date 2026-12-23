@@ -1,4 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+import { gscCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { executeGscSync } from '../src/gsc-sync.js'
 
 /**
@@ -18,40 +21,28 @@ import { executeGscSync } from '../src/gsc-sync.js'
 
 const GSC_INSPECT_ENDPOINT = 'urlInspection/index:inspect'
 
-function makeDb(project: unknown) {
-  const runUpdates: Array<{ status?: string }> = []
-  const inserted: unknown[] = []
-  const emptyRows = {
-    get: () => undefined,
-    all: () => [],
-    limit: () => ({ get: () => undefined, all: () => [] }),
-    orderBy: () => ({ limit: () => ({ get: () => undefined, all: () => [] }), get: () => undefined, all: () => [] }),
-  }
-  const db = {
-    runUpdates,
-    inserted,
-    update: () => ({ set: (vals: { status?: string }) => ({ where: () => ({ run: () => { runUpdates.push(vals); return { changes: 1 } } }) }) }),
-    // `where()` must also answer the ordered/limited form the coverage writer
-    // uses to find the latest site audit.
-    select: () => ({
-      from: () => ({
-        where: () => ({ ...emptyRows, get: () => project }),
-        innerJoin: () => ({ where: () => emptyRows }),
-      }),
-    }),
-    // `onConflictDoUpdate` is part of the real drizzle insert builder (the
-    // documented pattern for atomic upserts), so the stand-in has to answer it
-    // or it lies about the surface it is standing in for.
-    insert: () => ({
-      values: (v: unknown) => ({
-        run: () => { inserted.push(v); return { changes: 1 } },
-        onConflictDoUpdate: () => ({ run: () => { inserted.push(v); return { changes: 1 } } }),
-      }),
-    }),
-    delete: () => ({ where: () => ({ run: () => ({ changes: 0 }) }) }),
-    transaction: <T>(fn: (tx: unknown) => T): T => fn(db),
-  }
+function makeDb() {
+  const db = createTestDatabase()
+  const createdAt = new Date().toISOString()
+  db.insert(projects).values({
+    id: 'proj-1', name: 'example', displayName: 'Example', canonicalDomain: 'example.com',
+    country: 'US', language: 'en', createdAt, updatedAt: createdAt,
+  }).run()
+  db.insert(runs).values({ id: 'run-1', projectId: 'proj-1', kind: RunKinds['gsc-sync'], status: RunStatuses.queued, createdAt }).run()
   return db
+}
+
+const statusOf = (db: ReturnType<typeof makeDb>) => db.select({ status: runs.status }).from(runs).get()?.status
+
+/** Google answers a report with the dimensions it was asked for, in that order. */
+function searchAnalyticsResponse(init: RequestInit | undefined, pages: Array<{ query: string; page: string; clicks: number; impressions: number; position: number }>): Response {
+  const { dimensions } = JSON.parse(String(init?.body)) as { dimensions: string[] }
+  const rows = pages.map(({ query, page, ...metrics }) => {
+    const values: Record<string, string> = { query, page, country: 'US', device: 'DESKTOP', date: '2026-08-01' }
+    return { keys: dimensions.map(name => values[name]), ...metrics }
+  })
+  // The property total has one row a day.
+  return Response.json({ rows: dimensions.length === 1 ? rows.slice(0, 1) : rows })
 }
 
 const CONFIG = {
@@ -81,7 +72,7 @@ describe('gsc-sync does not inspect URLs', () => {
   })
 
   it('never calls the URL Inspection endpoint, even with pages that would rank', async () => {
-    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
 
@@ -90,17 +81,15 @@ describe('gsc-sync does not inspect URLs', () => {
       }
       // searchanalytics — three pages that all earned clicks, i.e. exactly the
       // set the old top-50-by-clicks selection would have inspected.
-      return new Response(JSON.stringify({
-        rows: [
-          { keys: ['q1', 'https://example.com/a', 'US', 'DESKTOP', '2026-08-01'], clicks: 9, impressions: 90, position: 3 },
-          { keys: ['q2', 'https://example.com/b', 'US', 'DESKTOP', '2026-08-01'], clicks: 5, impressions: 50, position: 5 },
-          { keys: ['q3', 'https://example.com/c', 'US', 'DESKTOP', '2026-08-01'], clicks: 2, impressions: 20, position: 8 },
-        ],
-      }), { status: 200 })
+      return searchAnalyticsResponse(init, [
+        { query: 'q1', page: 'https://example.com/a', clicks: 9, impressions: 90, position: 3 },
+        { query: 'q2', page: 'https://example.com/b', clicks: 5, impressions: 50, position: 5 },
+        { query: 'q3', page: 'https://example.com/c', clicks: 2, impressions: 20, position: 8 },
+      ])
     }) as unknown as typeof globalThis.fetch
 
-    const db = makeDb({ id: 'proj-1', canonicalDomain: 'example.com' })
-    await executeGscSync(db as never, 'run-1', 'proj-1', { config: CONFIG as never })
+    const db = makeDb()
+    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never })
 
     const inspectCalls = requested.filter((u) => u.includes(GSC_INSPECT_ENDPOINT))
     expect(
@@ -110,53 +99,47 @@ describe('gsc-sync does not inspect URLs', () => {
       'Coverage belongs to inspect-sitemap.',
     ).toEqual([])
 
-    expect(db.runUpdates.some((u) => u.status === 'completed')).toBe(true)
-    expect(db.runUpdates.some((u) => u.status === 'failed')).toBe(false)
+    expect(statusOf(db)).toBe(RunStatuses.completed)
   })
 
   it('still fetches the search-analytics data it is responsible for', async () => {
-    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
       if (url.includes('oauth2') || url.includes('token')) {
         return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 })
       }
-      return new Response(JSON.stringify({ rows: [] }), { status: 200 })
+      return searchAnalyticsResponse(init, [])
     }) as unknown as typeof globalThis.fetch
 
-    const db = makeDb({ id: 'proj-1', canonicalDomain: 'example.com' })
-    await executeGscSync(db as never, 'run-1', 'proj-1', { config: CONFIG as never })
+    const db = makeDb()
+    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never })
 
     // Removing inspection must not have removed the work the run exists for:
     // the dimensioned fetch, the property-level daily totals, and the
     // per-query totals are three distinct searchanalytics calls.
     expect(requested.filter((u) => u.includes('searchAnalytics')).length).toBe(3)
-    expect(db.runUpdates.some((u) => u.status === 'completed')).toBe(true)
+    expect(statusOf(db)).toBe(RunStatuses.completed)
   })
 
   it('still writes a coverage snapshot, carrying the derived columns', async () => {
-    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = String(input)
       requested.push(url)
       if (url.includes('oauth2') || url.includes('token')) {
         return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 })
       }
-      return new Response(JSON.stringify({
-        rows: [{ keys: ['q1', 'https://example.com/a', 'US', 'DESKTOP', '2026-08-01'], clicks: 9, impressions: 90, position: 3 }],
-      }), { status: 200 })
+      return searchAnalyticsResponse(init, [{ query: 'q1', page: 'https://example.com/a', clicks: 9, impressions: 90, position: 3 }])
     }) as unknown as typeof globalThis.fetch
 
-    const db = makeDb({ id: 'proj-1', canonicalDomain: 'example.com' })
-    await executeGscSync(db as never, 'run-1', 'proj-1', { config: CONFIG as never })
+    const db = makeDb()
+    await executeGscSync(db, 'run-1', 'proj-1', { config: CONFIG as never })
 
-    const snapshot = db.inserted.find((row) => row && typeof row === 'object' && 'unknownPages' in row)
-
-    // Shape only. `writeCoverageSnapshot` reads impressions back out of
-    // gsc_search_data, which this hand-rolled mock cannot represent, so the
-    // derived NUMBERS are asserted in gsc-coverage-single-writer.test.ts
-    // against a real database — where the two writers can also be run against
-    // each other, which is where the interesting bug lived.
-    expect(snapshot, 'gsc-sync should still write a coverage snapshot').toBeDefined()
+    // The derived NUMBERS are asserted in gsc-coverage-single-writer.test.ts,
+    // where the two writers also run against each other, which is where the
+    // interesting bug lived.
+    const snapshots = db.select({ unknownPages: gscCoverageSnapshots.unknownPages }).from(gscCoverageSnapshots).all()
+    expect(snapshots, 'gsc-sync should still write a coverage snapshot').toHaveLength(1)
     expect(requested.filter((u) => u.includes(GSC_INSPECT_ENDPOINT))).toEqual([])
   })
 })

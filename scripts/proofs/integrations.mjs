@@ -11,6 +11,9 @@ const traffic = 'traffic/src/rollup'
 const amplitude = 'web-analytics/src/providers/amplitude/index'
 const modelMatches = '(provider === "openrouter" ? model === "typesafe/jev-1.13" : model === "jev-1.13.0")'
 
+const bingClientRefused = '(code !== null && code in ["invalid_client", "unauthorized_client"])'
+const bingIsBusy = '(passes || (code !== null && code in ["temporarily_unavailable", "server_error"]))'
+
 const verified = '("ip-in-published-list" in reasons)'
 const suspicious = '("scanner-path" in reasons || "scanner-burst" in reasons || "unusual-user-agent" in reasons)'
 const documented = '(("no-ip" in reasons || "no-published-list" in reasons) && "documented-user-agent" in reasons)'
@@ -30,11 +33,32 @@ export const integrationsRules = [
     '(outcome === "provider-unavailable") === (retryable && !(status in [401, 403, 413, 429]))',
     '(outcome === "provider-rejected") === (!retryable && !(status in [401, 403, 413, 429]))',
   ]),
+  // Waiting helps only while Bing is away or busy. Any other refusal is about the
+  // instance's own client, or else the person has to sign in again.
+  rule('bing/src/oauth', 'tokenRefusal(passes, status, code)', [
+    '(outcome === "client") === (' + bingClientRefused + ' || (!' + bingIsBusy + ' && code === null && status === 401))',
+    '(outcome === "bing") === (!' + bingClientRefused + ' && ' + bingIsBusy + ')',
+    'outcome in ["bing", "client", "grant"]',
+  ]),
+  // An odd lifetime never makes a token that lasts for days, or a date that does not exist.
+  rule('bing/src/oauth', 'tokenLifetimeSeconds(seconds)', [
+    'outcome === (seconds > 0 && seconds <= 86400 ? seconds : 3599)',
+  ]),
+  // A token that Bing refused is never used again, and one that ends within a minute is renewed first.
+  rule('bing/src/sign-in', 'tokenIsUsable(wasRefused, expiresAt, now)', [
+    'outcome === (!wasRefused && expiresAt - 60000 > now)',
+  ]),
   rule('wordpress-traffic/src/client', 'inWordpressWindow(at, since, until)', [
     '!outcome === ((since !== undefined && at < since) || (until !== undefined && at >= until))',
   ]),
   rule('cloudflare-queue/src/client', 'completeQueueAck(ack, retry, expectedAck, expectedRetry)', [
     '!outcome === ((ack !== undefined && ack !== expectedAck) || (retry !== undefined && retry !== expectedRetry))',
+  ]),
+  rule('google/src/failures', 'googleRefreshFailure(status, refreshError)', [
+    '(outcome === "rate-limited") === (status === 429)',
+    '(outcome === "sign-in-ended") === (status !== 429 && refreshError === "invalid_grant")',
+    '(outcome === "app-refused") === (refreshError !== "invalid_grant" && status !== null && status !== 429 && status >= 400 && status < 500)',
+    '(outcome === "unavailable") === (refreshError !== "invalid_grant" && (status === null || status < 400 || status >= 500))',
   ]),
   rule(webflow, 'webflowPageError(cursor, offset, previousTotal, total)', [
     '(outcome === "upstream") === (cursor !== offset)',
