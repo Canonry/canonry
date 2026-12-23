@@ -32,9 +32,10 @@ function run(command, args, cwd) {
     let silent = 0
     // Counts minutes. One long timer would also end the run after the computer was asleep.
     const clock = setInterval(() => {
-      if (++silent < SILENCE_MINUTES) return
+      // The first count can come right after a line, so one more makes them full minutes.
+      if (++silent <= SILENCE_MINUTES) return
       child.kill('SIGKILL')
-      // Behind a wrapper script, Dafny itself still holds them open.
+      // Behind a wrapper script, Dafny itself still holds the output open.
       child.stdout.destroy()
       child.stderr.destroy()
     }, 60_000).unref()
@@ -43,7 +44,7 @@ function run(command, args, cwd) {
     child.once('error', reject)
     child.once('close', (status, signal) => {
       clearInterval(clock)
-      resolve({ status: silent < SILENCE_MINUTES ? status ?? signal : 'silent', stdout, stderr })
+      resolve({ status: silent <= SILENCE_MINUTES ? status ?? signal : 'silent', stdout, stderr })
     })
   })
 }

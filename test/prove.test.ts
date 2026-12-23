@@ -113,10 +113,11 @@ exit 1`, { mode: 0o755 })
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   onTestFinished(() => { vi.useRealTimers(); vi.unstubAllEnvs() })
   const failures = verify([entry('reached(n)', ['outcome === (n >= 50)'])])
-  for (const [proof, minutes] of [['First', 9], ['Second', 9], ['Third', 11]] as const) {
+  // The first count comes within a minute, so 12 of them are at least 11 minutes.
+  for (const [proof, counts] of [['First', 11], ['Second', 11], ['Third', 12]] as const) {
     await vi.waitFor(() => statSync(join(dir, proof)), 60_000)
     await new Promise(setImmediate) // The line above the file has now been read.
-    vi.advanceTimersByTime(minutes * 60_000)
+    for (let count = 0; count < counts; count++) vi.advanceTimersToNextTimer()
     if (proof === 'Third') expect(await failures).toEqual([
       expect.stringContaining(`Dafny could not decide ${file}#reached (Internal error `),
       expect.stringMatching(/^Dafny stopped at Third: no output for 11 minutes\. /),
