@@ -961,7 +961,7 @@ export function ProjectConnectionsTab({
               {editable && isAdmin && confirmDisconnect === 'c-gsc' ? (
                 <>
                   <p>
-                    Disconnects Google Search Console for {projectName}. Its saved history is kept, and returns when you select the same property again.
+                    Disconnects Google Search Console for {projectName} and for every other project on its domain. The saved history is kept, and returns when you select the same property again.
                   </p>
                   <Saves
                     destructive
@@ -1099,7 +1099,7 @@ export function ProjectConnectionsTab({
               {editable && isAdmin && confirmDisconnect === 'c-ga' ? (
                 <>
                   <p>
-                    Disconnects GA4 property {gaStatus.propertyId} for {projectName}. Its saved reports are kept, and return when you connect the same property again.
+                    Disconnects GA4 property {gaStatus.propertyId} for {projectName}. A Google sign-in made here serves every project on its domain, so those are disconnected too. The saved reports are kept, and return when you connect the same property again.
                   </p>
                   <Saves
                     destructive
@@ -1313,7 +1313,7 @@ export function ProjectConnectionsTab({
               {editable && confirmDisconnect === 'c-bing' ? (
                 <>
                   <p>
-                    Disconnects Bing Webmaster Tools for {projectName}. Its saved history is kept, and returns when you select the same site again.
+                    Disconnects Bing Webmaster Tools for {projectName} and for every other project on its domain. The saved history is kept, and returns when you select the same site again.
                   </p>
                   <Saves
                     destructive

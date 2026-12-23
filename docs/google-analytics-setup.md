@@ -25,7 +25,7 @@ Before changing or disconnecting a shared property, read `revision` from `canonr
 
 The connected row has **Events that count as leads**, **Change property** and **Disconnect**.
 
-Changing a shared property clears saved reports for projects that use it. Disconnecting removes this project’s service account, its saved GA4 reports and the domain’s shared GA4 sign-in. Check the affected projects before confirming.
+Saved reports belong to their property. They are kept when you change the property or disconnect, and return when you connect that property again. Disconnecting removes this project’s service account and, when this project made it, the domain’s shared GA4 sign-in. That disconnects every other project on the domain, so check them before confirming.
 
 The next steps cover the service account option.
 

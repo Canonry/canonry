@@ -128,7 +128,7 @@ test('disconnecting Google Analytics asks first and names the connection it show
   // The link on Activity opens this row, not just the list of connections.
   expect((await screen.findByRole('button', { name: /Google Analytics/ })).getAttribute('aria-expanded')).toBe('true')
   fireEvent.click(button('Disconnect'))
-  expect(screen.getByText(/Its saved reports are kept, and return when you connect the same property again/)).toBeTruthy()
+  expect(screen.getByText(/serves every project on its domain, so those are disconnected too\. The saved reports are kept, and return when you connect the same property again/)).toBeTruthy()
   fireEvent.click(button('Keep it'))
   expect(writes()).toEqual([])
 
