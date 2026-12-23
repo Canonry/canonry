@@ -194,10 +194,16 @@ is also clearer production code.
 |---|---|
 | `the code breaks this contract` | Compare both with the business rule. Fix the code, or update the contract if the rule changed and say so in the PR. |
 | `the contract allows two different answers` | Add postconditions. |
+| `could not decide` | The solver gave no clear answer. The reason is in parentheses. This is not a proof, and does not show that the code is wrong. At the resource limit, simplify the claim, or raise `WORK_LIMIT` in [smt.mjs](../scripts/proofs/smt.mjs) and say so in the PR. If a lemma runs out only now and then, its search depends on chance. Spell out its steps, each in its own `assert ... by`, as in `ExactReduction`. |
+| `Z3 would misread` | Z3 reads the claim's text differently from JavaScript, so a false claim could pass. Build that side as one term in printable ASCII, with a space between two values. Write any other character by its code, for example `(str.from_code 183)`. |
+| `mixes types` | One side is, for example, a boolean and the other a number, as in `flag === 1`. If the production code compares them like that, fix it. If only the claim does, convert the value there: `(ite flag 1 0)` for a boolean, `(to_real n)` for a whole number beside a fraction. |
+| `would rest on an assumption` | The proof text has the named word, and Dafny would take something for granted there. Prove it instead. `requires` usually comes from `%` in the production code. |
+| `Dafny warns about` | Dafny's own warning follows, for example about a lemma without a body. It does not show that the code is wrong, but it fails the run. Change that lemma or contract. The runner refuses `{:axiom}`, even if the warning suggests it. |
+| `Dafny stopped at` | Its solver has probably died, for example because memory ran out. The proofs from there on have no result. Run `pnpm prove` again. |
 | `The parameters are now` | Check the argument order at every caller, then update the entry. |
 | `PROOF_COUNT_CHANGED` | Restore the proof, or change `proofs` and explain why in the PR. |
 | `cannot be modelled`, `not supported` | Check the limits above. |
-| `the proof model X in <file> does not verify` | A [model](#models-beyond-the-registry) no longer holds for the code it binds. Read its lemma in that file, then the production code its extractor names. |
+| `the proof model X in <file> does not verify` | A [model](#models-beyond-the-registry) no longer holds for the code it binds. Read `X` in that file, then the production code its extractor names. |
 | `<file>:<line> no longer matches the production code it reads` | A model's extractor no longer recognises the code. Read that line, then update the code or the model together. The other proofs still run. |
 
 Never loosen a contract or delete a proof to get a passing run.
@@ -210,7 +216,16 @@ so run `pnpm prove` at final validation. To see whether a function is proved,
 run `pnpm proof:inventory` or search for its name under `scripts/proofs`.
 
 Z3 runs beside LemmaScript and Dafny on hosts with four or more CPUs; smaller
-hosts run them in sequence. Dafny uses at most two workers.
+hosts run them in sequence. Dafny runs twice side by side, once for the rules and
+once for the models, because it needs longer for each proof when it has more text
+loaded. Each run has two workers, or one on hosts with fewer than eight CPUs. Each
+Z3 claim has its own process, and the processes use a third of the cores.
+
+Each proof has a limit on solver work, not on time, so a busy machine makes the
+proofs slower and does not change the result. The 10-minute limit for each proof
+is only for a solver that hangs. Dafny can wait for ever if its solver dies, so
+the run also ends after 11 minutes without a line from it. The longest silence
+seen in a healthy run is 12 seconds.
 
 `pnpm install` pins LemmaScript 0.6.23, which translates the production code.
 That translation is trusted. The first run downloads Dafny 4.11.0 with its

@@ -1,6 +1,5 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 
@@ -10,6 +9,7 @@ import type { FastifyInstance } from 'fastify'
 import { SchedulableRunKinds } from '@canonry/canonry-contracts'
 
 import type { CanonryConfig } from '../src/config.js'
+import { holdPort } from './helpers/hold-port.js'
 import { handoffTarget } from './oauth-handoff.js'
 
 export interface SyntheticMcpInstance {
@@ -27,19 +27,6 @@ export interface SyntheticMcpInstance {
   redirectUri: string
   restart: () => Promise<void>
   close: () => Promise<void>
-}
-
-/** Reserve an ephemeral port before createServer captures its loopback API URL. */
-async function unusedPort(): Promise<number> {
-  const server = net.createServer()
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
-  const address = server.address()
-  if (!address || typeof address === 'string') throw new Error('Fixture listener has no TCP address')
-  await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
-  return address.port
 }
 
 function openMigratedDatabase(filename: string): DatabaseClient {
@@ -73,8 +60,9 @@ export async function startSyntheticMcpInstance(input: {
   let db = process.env.VITEST
     ? (await import('../../db/test/fixture.js')).createTestDatabase(filename)
     : openMigratedDatabase(filename)
-  const port = await unusedPort()
-  const origin = `http://127.0.0.1:${port}`
+  // createServer captures its loopback API URL, and a restart must keep it.
+  const held = await holdPort()
+  const origin = `http://127.0.0.1:${held.port}`
   const basePath = input.basePath ? `/${input.basePath.replace(/^\/+|\/+$/g, '')}` : ''
   const publicOrigin = input.publicOrigin ?? origin
   const rootKey = `cnry_${crypto.randomBytes(24).toString('hex')}`
@@ -106,11 +94,13 @@ export async function startSyntheticMcpInstance(input: {
       process.env.CANONRY_BASE_PATH = basePath
       const { createServer, waitForServerRuntimeStartup } = await import('../src/server.js')
       app = await createServer({ config, db, logger: false, host: '127.0.0.1' })
-      await app.listen({ host: '127.0.0.1', port })
+      held.server = app.server
+      await app.listen({ host: '127.0.0.1', port: 0 })
       await waitForServerRuntimeStartup(app)
       return app
     } catch (error) {
       await app?.close()
+      held.close()
       db.$client.close()
       fs.rmSync(directory, { recursive: true, force: true })
       throw error
@@ -148,6 +138,7 @@ export async function startSyntheticMcpInstance(input: {
     },
     close: async () => {
       await runningApp.close()
+      held.close()
       db.$client.close()
       fs.rmSync(directory, { recursive: true, force: true })
     },
