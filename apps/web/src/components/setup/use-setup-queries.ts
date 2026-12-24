@@ -54,6 +54,11 @@ function uniqueQueryLines(text: string): string[] {
   return uniqueQueryTexts(text.split('\n'))
 }
 
+/** The saved query set a draft starts from, so a later read can tell whether that set changed. */
+export function savedQueriesBase(queries: readonly string[]): string {
+  return JSON.stringify([...new Set(queries)].sort())
+}
+
 /** Generated suggestions the list does not hold yet, and how many it already held. */
 function newQuerySuggestions(currentText: string, suggestions: readonly string[]): { added: string[]; skipped: number } {
   const known = new Set(uniqueQueryLines(currentText).map(normalizeQueryText))
@@ -115,7 +120,7 @@ export function useSetupQueries({
   // view, but cannot rebase a draft onto queries the operator never reviewed.
   const current = (savedQueries ?? []).map(row => row.query)
   const savedText = current.join('\n')
-  const base = JSON.stringify([...new Set(current)].sort())
+  const base = savedQueriesBase(current)
   const [edit, setEdit] = useState(() => draft.queriesText === undefined
     ? null
     : { text: draft.queriesText, base: draft.queriesBase })

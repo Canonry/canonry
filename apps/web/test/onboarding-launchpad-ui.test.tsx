@@ -10,6 +10,7 @@ import { onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetu
 
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { heyClient } from '../src/api.js'
+import { readOnboardingDraft } from '../src/lib/onboarding-draft.js'
 import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { preloadSetupShell } from './preload-setup-shell.js'
@@ -334,6 +335,60 @@ test('saving the website creates the project and advances in place to Google wit
   cleanup()
   await renderSetup('/setup?experience=platform')
   expect((await screen.findByRole('textbox', { name: 'Website URL' }) as HTMLInputElement).value).toBe('')
+})
+
+/** Creates example.com, skips Google, and types both lists in the AI Visibility step. */
+async function typeListsInNewProject() {
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Website URL' }), { target: { value: 'example.com' } })
+  fireEvent.click(screen.getByRole('checkbox', { name: /Scan the site for Agent Readiness/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  fireEvent.click(await within(rowOf('Google')).findByRole('button', { name: 'Skip' }))
+  const row = rowOf('AI Visibility')
+  fireEvent.change(await within(row).findByRole('textbox', { name: /Competitors/ }), { target: { value: 'rival.example' } })
+  fireEvent.change(within(row).getByRole('textbox', { name: 'Queries' }), { target: { value: 'best example tool\nexample pricing' } })
+  return row
+}
+
+test('following the Settings link saves the typed lists and starts no check', async () => {
+  const api = mockSetupApi()
+  const { router } = await renderSetup('/setup')
+  const row = await typeListsInNewProject()
+
+  fireEvent.click(within(row).getByRole('link', { name: 'Connect an AI engine in Settings' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/settings'))
+
+  expect(nonTelemetryWrites(api.requests)).toEqual([
+    'POST /api/v1/projects',
+    'PUT /api/v1/projects/example-com/competitors',
+    'PUT /api/v1/projects/example-com/queries',
+  ])
+  const queries = api.requests.find(request => request.method === 'PUT' && request.path.endsWith('/queries'))!
+  expect(JSON.parse(queries.body!)).toEqual({ queries: ['best example tool', 'example pricing'] })
+  // The project holds the lists now, so no draft shadows them.
+  expect(readOnboardingDraft('wizard:example-com')).toEqual({})
+})
+
+test('a failed save keeps the typed lists on screen, and a reload keeps them for the project’s setup', async () => {
+  mockSetupApi({
+    route: (path, init) => init?.method === 'PUT' && path.endsWith('/queries')
+      ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'temporary outage' } }, 503)
+      : undefined,
+  })
+  const { router } = await renderSetup('/setup')
+  const row = await typeListsInNewProject()
+
+  fireEvent.click(within(row).getByRole('link', { name: 'Connect an AI engine in Settings' }))
+  expect((await within(row).findByRole('alert')).textContent).toContain('temporary outage')
+  expect(router.state.location.pathname).toBe('/setup')
+  expect((within(row).getByRole('textbox', { name: 'Queries' }) as HTMLTextAreaElement).value).toBe('best example tool\nexample pricing')
+  cleanup()
+
+  // The project exists, so /setup opens its tracker. Its AI Visibility step starts from the typed queries.
+  await renderSetup('/setup', { dashboardProjects: ['example-com'] })
+  fireEvent.click(await within(await findRow('AI Visibility')).findByRole('button', { name: 'Add queries' }))
+  const restored = await within(rowOf('AI Visibility')).findByRole('button', { name: 'Save 2 queries' })
+  expect(restored).toHaveProperty('disabled', false)
+  expect(readOnboardingDraft('wizard:example-com').competitorsText).toBe('rival.example')
 })
 
 test('adding a project creates it and advances to Google without the first-run frame', async () => {

@@ -55,6 +55,7 @@ import {
 } from '../api.js'
 import { ConnectionMark } from '../components/settings/ConnectionMark.js'
 import { YamlApplyPanel } from '../components/project/YamlApplyPanel.js'
+import { savedQueriesBase } from '../components/setup/use-setup-queries.js'
 import { AdminOnly } from '../components/shared/AccessControls.js'
 import { Field, Fields, Saves, Tick, Ticks } from '../components/shared/SettingRows.js'
 import { Button } from '../components/ui/button.js'
@@ -596,6 +597,18 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
     })
   }, [createdProject, domain, projectName, displayName, country, language, competitorsText, queriesText])
 
+  // Once the project exists, /setup opens its tracker instead of this page. Keep
+  // the lists typed here where the tracker's AI Visibility step looks for them.
+  const savedBaseRef = useRef(savedQueriesBase([]))
+  const listDraftScope = createdProject ? `wizard:${createdProject.name}` : null
+  useEffect(() => {
+    if (!listDraftScope) return
+    writeOnboardingDraft(listDraftScope, {
+      ...(queriesText.trim() ? { queriesText, queriesBase: savedBaseRef.current } : {}),
+      ...(competitorsText.trim() ? { competitorsText } : {}),
+    })
+  }, [competitorsText, listDraftScope, queriesText])
+
   // Connected AI engines inventory
   const availableEngines = useMemo(() => {
     const providers = (settingsQuery.data?.providers ?? []).filter(
@@ -908,14 +921,21 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
     }
   }
 
-  const saveStep3Config = async (): Promise<ApiProject> => {
-    if (!createdProject) throw new Error('Create the website step first.')
+  /** Saves the typed competitors and queries. The project then holds them, so their draft goes. */
+  const saveTypedLists = async (project: ApiProject): Promise<void> => {
     if (parsedCompetitors.length > 0) {
-      await setCompetitors(createdProject.name, parsedCompetitors, { acknowledgeBulkAdd: true })
+      await setCompetitors(project.name, parsedCompetitors, { acknowledgeBulkAdd: true })
     }
     if (parsedQueries.length > 0) {
-      await setQueries(createdProject.name, parsedQueries)
+      const saved = await setQueries(project.name, parsedQueries)
+      savedBaseRef.current = savedQueriesBase(saved.map(row => row.query))
     }
+    clearOnboardingDraft(`wizard:${project.name}`)
+  }
+
+  const saveStep3Config = async (): Promise<ApiProject> => {
+    if (!createdProject) throw new Error('Create the website step first.')
+    await saveTypedLists(createdProject)
     let updated = createdProject
     if (selectedEngines.length > 0) {
       updated = await updateProject(createdProject.name, { providers: selectedEngines })
@@ -955,6 +975,20 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
         search: { project: project.name, ...(firstRun ? { onboarding: 'first-run' as const } : {}) },
         replace: true,
       })
+    } catch (err) {
+      setStep3Error(extractErrorMessage(err))
+      setStep3Busy(false)
+    }
+  }
+
+  /** Leaves for Settings with the typed lists saved. Starts no check and saves no schedule. */
+  const handleConnectEngine = async () => {
+    if (!createdProject || step3Busy) return
+    setStep3Busy(true)
+    setStep3Error(null)
+    try {
+      await saveTypedLists(createdProject)
+      await navigate({ to: '/settings' })
     } catch (err) {
       setStep3Error(extractErrorMessage(err))
       setStep3Busy(false)
@@ -1490,7 +1524,18 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
             ) : (
               <p className="text-copy-14 text-secondary">
                 No AI engines connected yet.{' '}
-                <Link to="/settings" className="text-link hover:underline">Connect an AI engine in Settings</Link>{' '}
+                <Link
+                  to="/settings"
+                  className="text-link hover:underline"
+                  onClick={(event) => {
+                    // A new tab leaves this page, and what was typed, in place.
+                    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+                    event.preventDefault()
+                    void handleConnectEngine()
+                  }}
+                >
+                  Connect an AI engine in Settings
+                </Link>{' '}
                 or finish later.
               </p>
             )}
