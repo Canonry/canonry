@@ -1130,14 +1130,16 @@ export function OverviewPage() {
               </>
             )
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[780px] border-collapse table-fixed">
+            // `relative` keeps the visually hidden labels inside the box that scrolls. Without it they widen the page.
+            <div className="relative overflow-x-auto">
+              {/* The project column takes what the others leave, so the least width leaves room for a name. */}
+              <table className="w-full min-w-[916px] border-collapse table-fixed max-xl:min-w-[720px] max-sm:min-w-[650px]">
                 <colgroup>
                   <col />
-                  <col className="w-[136px]" />
-                  <col className="w-[128px]" />
-                  <col className="w-[184px]" />
-                  <col className="w-[224px]" />
+                  <col className="w-[136px] max-xl:w-[98px]" />
+                  <col className="w-[128px] max-xl:w-[98px]" />
+                  <col className="w-[184px] max-xl:w-[130px]" />
+                  <col className="w-[224px] max-xl:w-[150px]" />
                   <col className="w-11" />
                 </colgroup>
                 <thead>
@@ -1448,7 +1450,7 @@ function OverviewTableRow({
         <div className="flex min-w-0 items-center gap-3.5">
           <span
             aria-hidden="true"
-            className="grid size-8 shrink-0 place-items-center rounded-lg bg-(--picked) text-copy-13 font-semibold text-primary"
+            className="grid size-8 shrink-0 place-items-center rounded-lg bg-(--picked) text-copy-13 font-semibold text-primary max-sm:hidden"
           >
             {projectInitials(row.displayName)}
           </span>
@@ -1458,7 +1460,7 @@ function OverviewTableRow({
             search={destination.search}
             data-quote=""
             title={row.displayName}
-            className="shrink-0 max-w-[calc(100%-3rem)] truncate text-copy-15 font-medium text-primary group-hover:underline group-hover:underline-offset-3"
+            className="shrink-0 max-w-[calc(100%-3rem)] truncate text-copy-15 font-medium text-primary group-hover:underline group-hover:underline-offset-3 max-sm:max-w-full"
           >
             {row.displayName}
           </Link>
