@@ -1781,6 +1781,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       isMobileFriendly: r.isMobileFriendly,
       richResults: r.richResults,
       referringUrls: r.referringUrls,
+      localBlocked: r.localBlocked,
+      localBlockReason: r.localBlockReason,
       inspectedAt: r.inspectedAt,
     }))
   })
@@ -1917,6 +1919,8 @@ export async function googleRoutes(app: FastifyInstance, opts: GoogleRoutesOptio
       isMobileFriendly: r.isMobileFriendly,
       richResults: r.richResults,
       referringUrls: r.referringUrls,
+      localBlocked: r.localBlocked,
+      localBlockReason: r.localBlockReason,
       inspectedAt: r.inspectedAt,
     })
 

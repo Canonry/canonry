@@ -440,6 +440,8 @@ describe('Bing routes', () => {
         documentSize: 0,
         anchorCount: null,
         discoveryDate: null,
+        localBlocked: true,
+        localBlockReason: 'robots-disallow',
       },
       {
         id: crypto.randomUUID(),
@@ -454,6 +456,11 @@ describe('Bing routes', () => {
         documentSize: 0,
         anchorCount: 3,
         discoveryDate: '2026-03-18T09:00:00Z',
+      },
+      // An inconclusive later answer keeps Bing's earlier verdict, but not the site's earlier setting.
+      {
+        id: crypto.randomUUID(), projectId, url: 'https://example.com/indexed', httpCode: 200, inIndex: null,
+        inspectedAt: '2026-03-20T13:00:00Z', createdAt: now, localBlocked: true, localBlockReason: 'meta-noindex',
       },
     ]).run()
 
@@ -477,14 +484,16 @@ describe('Bing routes', () => {
       unknown: 1,
       percentage: 33.333333,
     })
-    expect(body.indexed.map((row) => row.url)).toEqual(['https://example.com/indexed'])
-    expect(body.notIndexed.map((row) => row.url)).toEqual(['https://example.com/not-indexed'])
+    expect(body.indexed).toMatchObject([{ url: 'https://example.com/indexed', localBlocked: true, localBlockReason: 'meta-noindex' }])
+    const blocked = { url: 'https://example.com/not-indexed', localBlocked: true, localBlockReason: 'robots-disallow' }
+    expect(body.notIndexed).toMatchObject([blocked])
     expect(body.unknown.map((row) => row.url)).toEqual(['https://example.com/unknown'])
 
     const inspections = await app.inject('/projects/test-project/bing/inspections?limit=1.5')
     expect(inspections.json<Array<{ url: string }>>().map(row => row.url)).toEqual([
-      'https://example.com/unknown', 'https://example.com/not-indexed', 'https://example.com/indexed',
+      'https://example.com/indexed', 'https://example.com/unknown', 'https://example.com/not-indexed', 'https://example.com/indexed',
     ])
+    expect(inspections.json()).toMatchObject([{ localBlocked: true }, { localBlocked: null, localBlockReason: null }, blocked, { localBlocked: null }])
   })
 
   it('performance returns stored weekly query rows newest first, without calling Bing', async () => {

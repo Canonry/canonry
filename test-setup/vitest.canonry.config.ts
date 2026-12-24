@@ -55,7 +55,8 @@ const runtimeSuites = new Set([
 // No shared runtime state, e.g. a local HTTP stub named createServer.
 const statelessSuites = new Set([
   'agent-request-headers', 'cli-connection-telemetry', 'client-measurement-v2',
-  'competitor-older-server-cli', 'daemon', 'discover-older-server-cli', 'health-webhook-delivery',
+  'competitor-older-server-cli', 'daemon', 'discover-older-server-cli', 'discoverability',
+  'health-webhook-delivery',
   'job-runner-competitors', 'mcp-server-instructions', 'mcp-telemetry-compat',
   'provider-failure-breaker', 'provider-healthcheck-abort', 'provider-location-capability',
   'provider-model-discovery', 'provider-registration', 'provider-settings-cli-output',

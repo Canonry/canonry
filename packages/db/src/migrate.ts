@@ -6312,6 +6312,20 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   },
   {
     version: 244,
+    name: 'inspection-local-block',
+    // A legacy database that resumes past the migrations creating these tables
+    // may lack them, so each column is added only where its table exists.
+    statements: [],
+    run: (db) => {
+      for (const table of ['gsc_url_inspections', 'bing_url_inspections']) {
+        if (!tableExists(db, table)) continue
+        if (!columnExists(db, table, 'local_blocked')) db.run(sql.raw(`ALTER TABLE ${table} ADD COLUMN local_blocked INTEGER`))
+        if (!columnExists(db, table, 'local_block_reason')) db.run(sql.raw(`ALTER TABLE ${table} ADD COLUMN local_block_reason TEXT`))
+      }
+    },
+  },
+  {
+    version: 245,
     name: 'create-project-notes',
     statements: [
       `CREATE TABLE IF NOT EXISTS project_notes (
@@ -6330,7 +6344,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 245,
+    version: 246,
     name: 'ga-page-metrics',
     statements: [
       `CREATE TABLE IF NOT EXISTS ga_page_windows (
@@ -6377,7 +6391,7 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
     ],
   },
   {
-    version: 246,
+    version: 247,
     name: 'add-backlink-domain-ranks',
     statements: [
       `CREATE TABLE IF NOT EXISTS backlink_domain_ranks (
@@ -6392,6 +6406,22 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE INDEX IF NOT EXISTS idx_backlink_domain_ranks_release
         ON backlink_domain_ranks (release_id)`,
     ],
+  },
+  {
+    version: 248,
+    name: 'v8-preview-repair',
+    // v242, v243 and v244 again. v8's own three migrations were numbered from
+    // 242, then from 243 and from 244, until each of those shipped on main.
+    // Only versions above the highest applied one run, so a database that
+    // opened a v8 preview skipped one to three of them. Everywhere else their
+    // tables, columns and indexes exist: a no-op.
+    statements: [],
+    run: (db) => {
+      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version <= 244)) {
+        for (const statement of skipped.statements) db.run(sql.raw(statement))
+        skipped.run?.(db)
+      }
+    },
   },
 ]
 

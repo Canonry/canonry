@@ -19,6 +19,7 @@ const inspectUrlMock = vi.hoisted(() => vi.fn())
 const refreshAccessTokenMock = vi.hoisted(() => vi.fn())
 const fetchAndParseSitemapMock = vi.hoisted(() => vi.fn())
 const listSitemapsMock = vi.hoisted(() => vi.fn())
+const fetchSiteUrlMock = vi.hoisted(() => vi.fn(async (_url: string) => new Response('', { status: 404 })))
 /** Every wait a sweep asks for (each rate slot, each retry backoff), and a worker count a test can pin. */
 const paced = vi.hoisted(() => ({ waits: [] as number[], concurrency: undefined as number | undefined }))
 
@@ -35,6 +36,12 @@ vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
   refreshAccessToken: refreshAccessTokenMock,
 }))
 vi.mock('../src/sitemap-parser.js', () => ({ fetchAndParseSitemap: fetchAndParseSitemapMock }))
+// The sweep also reads each page of the site, whose host does not resolve. A test that gives it no page gets a 404.
+vi.mock('../src/sitemap-fetch.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/sitemap-fetch.js')>()
+  const fetchSiteUrl: typeof actual.fetchSiteUrl = (url, ...rest) => url.includes('.example.com') ? fetchSiteUrlMock(url) : actual.fetchSiteUrl(url, ...rest)
+  return { ...actual, fetchSiteUrl }
+})
 // Instant pacing and a five-URL budget, so a sweep, its retries and an over-budget sitemap run in milliseconds.
 vi.mock('../src/gsc-inspect-paced.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/gsc-inspect-paced.js')>()
@@ -408,6 +415,43 @@ describe('search_console inspect outcome', () => {
       },
       undefined,
     ])
+  })
+
+  it('stores on its own rows whether the site blocks each page, and an unread page as unknown', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    const page = (name: string) => `https://harborline.example.com/${name}`
+    db.insert(gscUrlInspections).values({ id: 'earlier', projectId: 'proj_gsc', url: page('hidden'), inspectedAt: '2026-01-01', createdAt: '2026-01-01' }).run()
+    fetchAndParseSitemapMock.mockResolvedValue(['hidden', 'open', 'gone'].map(page))
+    inspectUrlMock.mockResolvedValue(indexed)
+    fetchSiteUrlMock.mockImplementation(async (url) => {
+      if (url.endsWith('/robots.txt')) return new Response('User-agent: googlebot\nDisallow: /hidden\nUser-agent: *\nDisallow: /')
+      return new Response('', { status: url.endsWith('/open') ? 200 : 404 })
+    })
+    onTestFinished(() => { fetchSiteUrlMock.mockImplementation(async () => new Response('', { status: 404 })) })
+
+    await executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })
+
+    const rows = db.select({ run: gscUrlInspections.syncRunId, url: gscUrlInspections.url, blocked: gscUrlInspections.localBlocked, reason: gscUrlInspections.localBlockReason })
+      .from(gscUrlInspections).orderBy(gscUrlInspections.url, gscUrlInspections.inspectedAt).all()
+    expect(rows).toEqual([
+      { run: 'run_1', url: page('gone'), blocked: null, reason: null },
+      { run: null, url: page('hidden'), blocked: null, reason: null },
+      { run: 'run_1', url: page('hidden'), blocked: true, reason: 'robots-disallow' },
+      { run: 'run_1', url: page('open'), blocked: false, reason: null },
+    ])
+  })
+
+  it('stops a cancel that lands while it reads the site, and writes no coverage', async () => {
+    const db = setup({ kind: 'inspect-sitemap' })
+    fetchAndParseSitemapMock.mockResolvedValue(urls(3))
+    inspectUrlMock.mockResolvedValue(indexed)
+    fetchSiteUrlMock.mockImplementationOnce(async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: '2026-01-01T00:00:00.000Z' }).run()
+      return new Response('', { status: 404 })
+    })
+    await expect(executeInspectSitemap(db, 'run_1', 'proj_gsc', { config: config() })).resolves.toBe(false)
+    expect(db.select().from(runs).get()).toMatchObject({ status: RunStatuses.cancelled, error: null })
+    expect(db.select().from(gscCoverageSnapshots).all()).toEqual([])
   })
 
   it('reports URLs Google refused as partial with the refusal class, and as failed with the stored cause when it refused them all', async () => {

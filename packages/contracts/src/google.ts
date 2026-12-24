@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-item-errors.js'
+import { localBlockReasonSchema } from './discoverability.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
 
@@ -508,6 +509,13 @@ export const gscUrlInspectionDtoSchema = z.object({
   // anything else reading from this DTO) lost the data silently. Adding
   // here restores end-to-end visibility.
   referringUrls: z.array(z.string()).default([]),
+  /**
+   * Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+   * blocks this page for the engine's crawler. Null when it was not checked or
+   * could not be read, never "not blocked". Not the engine's verdict.
+   */
+  localBlocked: z.boolean().nullable().optional(),
+  localBlockReason: localBlockReasonSchema.nullable().optional(),
   inspectedAt: z.string(),
 })
 export type GscUrlInspectionDto = z.infer<typeof gscUrlInspectionDtoSchema>

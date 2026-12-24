@@ -55,6 +55,14 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
     }],
   },
   {
+    version: '7.205.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See when your own site blocks a page from search',
+      text: 'Google and Bing sitemap inspections now also read each page’s robots.txt rules, robots meta tag and X-Robots-Tag header. The inspection list shows which one blocks the page, or “?” when it could not be read.',
+      command: 'canonry google inspections <project>',
+    }] : [],
+  },
+  {
     version: '7.204.0',
     highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
       title: 'Doctor checks every connected source and schedule',

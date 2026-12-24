@@ -1223,6 +1223,14 @@ cnry google inspect <project> <url>                    # inspect specific URL
 cnry google inspect-sitemap <project> --wait           # bulk inspect all sitemap URLs
 cnry google inspections <project>                      # inspection history
 cnry google inspections <project> --url <url>          # filter by URL
+# `inspect-sitemap` (Google and Bing) also reads the site itself: does its
+# robots.txt, a robots meta tag or an X-Robots-Tag header block the page for
+# Googlebot or Bingbot? BLOCKED in `inspections` shows `robots`, `meta`,
+# `header`, `No`, or `?` when it was not checked or could not be read. In JSON,
+# also in `coverage`: `localBlocked` (true, false or null) and `localBlockReason`
+# (`robots-disallow`, `meta-noindex`, `x-robots-tag-noindex`). Null is never
+# "not blocked". This is the site's own setting, not the engine's verdict.
+# `inspect` (one URL) does not read it.
 cnry google deindexed <project>                        # pages that lost indexing
 
 cnry google request-indexing <project> <url>           # push URL to Google

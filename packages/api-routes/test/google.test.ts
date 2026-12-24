@@ -757,6 +757,8 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
       isMobileFriendly: true,
       richResults: [],
       referringUrls: [],
+      localBlocked: true,
+      localBlockReason: 'meta-noindex',
       inspectedAt: inspectionTime,
       createdAt: inspectionTime,
     }).run()
@@ -780,6 +782,9 @@ describe('googleRoutes: GET /projects/:name/google/gsc/coverage', () => {
     const body = res.json() as { lastInspectedAt: string | null; lastSyncedAt: string | null }
     expect(body.lastInspectedAt).toBe(inspectionTime)
     expect(body.lastSyncedAt).toBe(syncTime)
+    const siteBlock = { localBlocked: true, localBlockReason: 'meta-noindex' }
+    expect(body).toMatchObject({ indexed: [siteBlock] })
+    expect((await app.inject('/projects/covproj/google/gsc/inspections')).json()).toMatchObject([siteBlock])
   })
 
   it('uses the most recent snapshot when several exist for different dates', async () => {
