@@ -143,6 +143,17 @@ For non-brand queries, show mixed and unfavorable counts only. **View answers** 
 
 4. Keep a query draft through reload and a visit to Settings. When another editor saves changes, let the operator reconcile before saving. In Advanced, distinguish saved queries from published ones. Show the preview’s queries, assignments and requests separately. Link to the missing engine or assignment step. Preserve working frozen engines and explicit overrides if the default engine is unavailable. Refresh the preview when a temporary hold ends. Warn about possible charges even if a paid engine is on hold.
 
+## Advanced setup
+
+**Put the choice first and the bookkeeping after it.** At `/projects/$projectName/portfolio`, four steps stand in one line: Import, Properties, Queries and Review. Each shows a tick or its number, and beside its name a count such as **8 of 8 assigned** or what it needs, such as **2 to fix**. A step opens as soon as there is something to do in it.
+
+1. **Import** asks for the sitemap and lists its folders with page counts. Ticking a folder is the choice, so its pages arrive included. Keep the URL pattern in a disclosure, and adding by hand as the other way in.
+2. **Properties** is one list with its groups as filters. Tick Properties and act from the bar at the bottom: add to a group, leave out, include. Show the names that count as a mention in the row, and edit them there. Mark a name that two Properties share where it stands.
+3. **Queries** are ticked first, then checked for a group, every Property or single ones. Say what the choice adds to each run before **Assign**. One query can also change in its own row.
+4. **Review** has one row per step and what each run asks for. The server checks after every saved change, so there is nothing to start. Show a problem in the row of the step that fixes it, with the edit in place, and enable **Publish setup** only for the version that was checked.
+
+Viewers walk the same steps without the controls. On a phone the step line wraps, rows stack into labeled lines and the bar keeps its close button beside the first line.
+
 ## Settings
 
 **B · Keep the index beside one editor.** At the admin-only `/settings`, group the searchable index into AI providers, Model gateways, SEO sources, Search and browser, and System. Use a 250–305px column. Show selection independently of connection status. Below 730px of available width, open details in place of the list. **All settings** restores search, scroll and focus to the opener. Guard unsaved edits when changing selection or leaving.

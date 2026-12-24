@@ -50,7 +50,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         'Backlinks shows a Domain authority score from 0 to 100, worked out from Common Crawl’s public link data.',
         'In Rankings, compare searches with their ranking pages and filter search gaps. In Agent Readiness, open the score to find fixes and inspect affected pages.',
         'Where available, open Ask Aero from a project to discuss the report. On wide screens, the report stays beside the conversation.',
-        ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'Connect Google Analytics 4 or Amplitude in Project settings → Connections.'] : []),
+        ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'Advanced measurement setup takes four steps: tick your sitemap’s folders, group the Properties, assign queries and publish.', 'Connect Google Analytics 4 or Amplitude in Project settings → Connections.'] : []),
       ],
     }],
   },
