@@ -32,8 +32,9 @@ export function useRebase<Saved>(saved: Saved, rebase: (before: Saved, latest: S
  */
 export function useFocusAfter(open: boolean, openerRef: RefObject<HTMLElement | null>, listRef?: RefObject<HTMLElement | null>): void {
   const wasOpen = useRef(false)
-  useEffect(() => {
-    // The button is there, and enabled again, only once the closed form has rendered.
+  // The button is there, and enabled again, only once the closed form has rendered. A layout effect runs right then,
+  // so no key press can fall in between.
+  useLayoutEffect(() => {
     if (wasOpen.current && !open && document.activeElement === document.body) {
       const opener = openerRef.current
       ;(opener?.isConnected ? opener : listRef?.current)?.focus()
