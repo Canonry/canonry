@@ -1277,7 +1277,7 @@ Agent Readiness audit scans, backlinks, configuration, audit records, and usage 
 
 ### Public sample server
 
-`canonry demo` starts a separate in-memory, synthetic, view-only runtime. It must never use the normal server factory, personal config/database paths, provider callbacks, or background workers. The exact GET/HEAD allowlist in `src/demo/access.ts` is intentional; new route registrations are denied until explicitly audited. Startup has no MCP parity because it controls a host listener. See `docs/public-demo.md`.
+`canonry demo` starts a separate in-memory, synthetic, view-only runtime. It must never use the normal server factory, personal config/database paths, provider callbacks, or background workers. The exact GET/HEAD allowlist in `src/demo/access.ts` is intentional; new route registrations are denied until explicitly audited. `test/demo-access.test.ts` fails when the dashboard starts using a read that the demo neither serves nor refuses on purpose: open it with sample data, or list it there with the reason. `src/demo/requests.ts` is the sample websites' request log; `src/demo/traffic.ts` records it through `writeTrafficEventBatch`, so the traffic pages agree with each other. Startup has no MCP parity because it controls a host listener. See `docs/public-demo.md`.
 
 
 Native `agent ask` supports `--context <json>`, `--max-tool-calls`, and
