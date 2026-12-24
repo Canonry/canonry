@@ -1,7 +1,7 @@
 {
   "name": "@canonry/canonry",
   "mcpName": "io.github.Canonry/canonry",
-  "version": "7.205.0",
+  "version": "7.205.1",
   "type": "module",
   "description": "Self-hosted AI visibility (AEO) platform: track how ChatGPT, Claude, Gemini, and Perplexity cite your domain, join it with Search Console, GA4, server-side traffic, and paid media, and fix what you find through agent tools (CLI, REST, MCP). Local SQLite.",
   "keywords": [
@@ -29,7 +29,7 @@
     "cli"
   ],
   "license": "MIT",
-  "homepage": "https://canonry.ai",
+  "homepage": "https://docs.canonry.ai/",
   "repository": {
     "type": "git",
     "url": "https://github.com/Canonry/canonry.git",
