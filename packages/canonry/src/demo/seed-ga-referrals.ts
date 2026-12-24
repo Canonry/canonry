@@ -24,6 +24,9 @@ interface ReferralSeed {
   every?: number
 }
 
+/** Each row starts on its own day, so the small ones never all land on the same day. */
+const fallsOn = (day: number, index: number, every = 1): boolean => (day + index) % every === 0
+
 const SOCIAL_ROWS: readonly ReferralSeed[] = [
   { source: 'ig', medium: 'social', channelGroup: 'Organic Social', daily: 3 },
   { source: 'Pinterest', medium: 'PaidSocial', channelGroup: 'Paid Social', daily: 2 },
@@ -101,7 +104,7 @@ export function seedGaReferrals(
   const count = (date: string, sessions: number) => { visitsByDay.set(date, (visitsByDay.get(date) ?? 0) + sessions) }
   for (const [day, date] of dates.entries()) {
     for (const [index, row] of SOCIAL_ROWS.entries()) {
-      if (day % (row.every ?? 1) !== 0) continue
+      if (!fallsOn(day, index, row.every)) continue
       const sessions = row.daily + (day % 3 === 0 ? 1 : 0)
       count(date, sessions)
       db.insert(gaSocialReferrals).values({
@@ -123,7 +126,7 @@ export function seedGaReferrals(
       acquisition(`${prefix}-ga-acquisition-platform-${day}-${index}`, date, row, row.daily + (day % 2))
     }
     for (const [index, row] of PLATFORM_LEAD_ROWS.entries()) {
-      if (day % row.leadEvery !== 0) continue
+      if (!fallsOn(day, index, row.leadEvery)) continue
       db.insert(gaLeadEventsDaily).values({
         id: `${prefix}-ga-lead-platform-${day}-${index}`,
         projectId,
@@ -143,7 +146,7 @@ export function seedGaReferrals(
       }).run()
     }
     for (const [index, row] of AI_ROWS.entries()) {
-      if (day % (row.every ?? 1) !== 0) continue
+      if (!fallsOn(day, index, row.every)) continue
       const landingPage = row.medium === 'cpc'
         ? '/?utm_source=chatgpt&utm_medium=cpc'
         : AI_LANDING_PAGES[(day + index) % AI_LANDING_PAGES.length]!

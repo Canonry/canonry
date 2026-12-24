@@ -12,6 +12,7 @@ import {
   gaAcquisitionDaily,
   gaAiReferrals,
   gaDailyTotals,
+  gaLeadEventsDaily,
   gaTrafficSnapshots,
   gaWindowMetrics,
   gbpDailyMetrics,
@@ -92,9 +93,21 @@ describe('seedDemoSignals', () => {
       for (const row of db.select().from(gaAcquisitionDaily).where(eq(gaAcquisitionDaily.projectId, project.id)).all()) {
         visitsBySource.set(row.date, (visitsBySource.get(row.date) ?? 0) + row.sessions)
       }
-      expect(visitsBySource.size).toBe(14)
+      // Two 30-day periods, so no channel's conversions read "Was 0" beside months of visits.
+      expect(visitsBySource.size).toBe(60)
       const siteVisits = db.select().from(gaTrafficSnapshots).where(eq(gaTrafficSnapshots.projectId, project.id)).all()
-      expect(siteVisits.filter(day => visitsBySource.get(day.date)! > day.sessions)).toEqual([])
+      expect(siteVisits.filter(day => visitsBySource.get(day.date)! > day.sessions || day.directSessions! < 0)).toEqual([])
+      // The channels split the same visits the overview counts, and conversions are some of its key events.
+      const overviewDays = new Map(db.select().from(gaDailyTotals).where(eq(gaDailyTotals.projectId, project.id)).all().map(day => [day.date, day]))
+      expect(siteVisits.filter(day => day.sessions !== overviewDays.get(day.date)!.sessions)).toEqual([])
+      const conversions = db.select().from(gaLeadEventsDaily).where(eq(gaLeadEventsDaily.projectId, project.id)).all()
+      const latestStart = siteVisits.map(day => day.date).sort()[30]!
+      for (const inPeriod of [(date: string) => date < latestStart, (date: string) => date >= latestStart]) {
+        const counted = conversions.filter(row => inPeriod(row.date)).reduce((sum, row) => sum + row.eventCount, 0)
+        const keyEvents = siteVisits.filter(day => inPeriod(day.date)).reduce((sum, day) => sum + overviewDays.get(day.date)!.keyEvents!, 0)
+        expect(counted).toBeGreaterThan(0)
+        expect(counted).toBeLessThan(keyEvents)
+      }
       expect(db.select().from(siteCrawlSnapshots).where(eq(siteCrawlSnapshots.projectId, project.id)).get()?.complete).toBe(true)
       expect(db.select().from(siteCrawlGraphNodes).where(eq(siteCrawlGraphNodes.projectId, project.id)).all().length).toBeGreaterThan(2)
       expect(db.select().from(siteCrawlFindings).where(eq(siteCrawlFindings.projectId, project.id)).all().length).toBeGreaterThan(1)

@@ -52,7 +52,7 @@ import {
 import { DEMO_GA4_PROPERTY_ID, type DemoSeedContext, type DemoSeedProject } from './types.js'
 import { seedSiteCrawl } from './seed-site-crawl.js'
 import { seedGaReferrals } from './seed-ga-referrals.js'
-import { seedGaOverview } from './seed-ga-overview.js'
+import { demoDays, seedGaOverview } from './seed-ga-overview.js'
 import { harborResortsInventory } from './site-inventories/harbor-resorts.js'
 import { summitRoofingInventory } from './site-inventories/summit-roofing.js'
 
@@ -163,14 +163,6 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
     ? ['roof replacement costs', 'emergency roof repair options']
     : ['family resorts near the coast', 'coastal resort amenities']
   const dates = Array.from({ length: 14 }, (_, i) => day(now, i - 14))
-  const referralVisits = seedGaReferrals(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, dates, hostName: project.domain })
-  // Google counts every visit once, so a day's total is its search, direct and referral visits together.
-  const visits = dates.map((date, i) => {
-    const organic = 39 + i * 2
-    const direct = 14 + i
-    return { organic, direct, total: organic + direct + (referralVisits.get(date) ?? 0) }
-  })
-  const sumOf = (key: 'organic' | 'direct' | 'total') => visits.reduce((sum, entry) => sum + entry[key], 0)
   for (const [i, date] of dates.entries()) {
     const clicks = 34 + i * 3 + variant * 5
     const impressions = 620 + i * 31 + variant * 55
@@ -181,23 +173,19 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
       db.insert(gscQueryDailyTotals).values({ id: `${prefix}-gsc-query-${i}-${termIndex}`, projectId: project.id, date, query, clicks: queryClicks, impressions: queryImpressions, position: (7.1 + termIndex + i * 0.03).toFixed(2), syncedAt: nowIso, syncRunId: gscRunId, createdAt: at(date) }).run()
       db.insert(gscSearchData).values({ id: `${prefix}-gsc-page-${i}-${termIndex}`, projectId: project.id, syncRunId: gscRunId, date, query, page: termIndex === 0 ? root : `${root}services/`, country: 'usa', device: 'DESKTOP', clicks: queryClicks, impressions: queryImpressions, ctr: (queryClicks / queryImpressions).toFixed(4), position: (7.1 + termIndex).toFixed(2), createdAt: at(date) }).run()
     }
-    db.insert(gaTrafficSnapshots).values({ id: `${prefix}-ga-page-${date}`, projectId: project.id, date, landingPage: '/', landingPageNormalized: '/', sessions: visits[i]!.total, organicSessions: visits[i]!.organic, directSessions: visits[i]!.direct, users: 48 + i * 2, syncedAt: nowIso, syncRunId: gaRunId }).run()
-    db.insert(gaAcquisitionDaily).values({ id: `${prefix}-ga-acquisition-${date}`, projectId: project.id, date, channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: project.domain, landingPage: '/', landingPageNormalized: '/', sessions: visits[i]!.organic, syncedAt: nowIso, syncRunId: gaRunId, createdAt: at(date) }).run()
-    db.insert(gaLeadEventsDaily).values({ id: `${prefix}-ga-lead-${date}`, projectId: project.id, date, eventName: 'generate_lead', channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName: project.domain, landingPage: '/', landingPageNormalized: '/', attributionScope: 'landing-page', eventCount: 3 + (i % 4), syncedAt: nowIso, syncRunId: gaRunId, createdAt: at(date) }).run()
     db.insert(bingCoverageSnapshots).values({ id: `${prefix}-bing-coverage-${date}`, projectId: project.id, syncRunId: bingRunId, date, indexed: 48 + i, notIndexed: 3, unknown: 2, createdAt: at(date) }).run()
   }
   // Every daily total the sync keeps, and each window's GA4 totals for the overview.
   seedGaOverview(db, { projectId: project.id, prefix, syncRunId: gaRunId, now, variant })
+  seedGaChannels(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant, hostName: project.domain })
   db.insert(gscDataWatermarks).values({ projectId: project.id, dataThroughDate: dates.at(-1)!, syncedThroughDate: dates.at(-1)!, updatedAt: nowIso }).run()
   db.insert(gscCoverageSnapshots).values({ id: `${prefix}-gsc-coverage`, projectId: project.id, syncRunId: gscRunId, date: dates.at(-1)!, indexed: 1, notIndexed: 0, unknownPages: 0, verifiedByInspection: 1, derivedFromImpressions: 0, reasonBreakdown: {}, createdAt: nowIso }).run()
   db.insert(gscUrlInspections).values({ id: `${prefix}-gsc-inspection`, projectId: project.id, syncRunId: gscRunId, url: `${root}services/`, indexingState: 'INDEXING_ALLOWED', verdict: 'PASS', coverageState: 'Submitted and indexed', pageFetchState: 'SUCCESSFUL', robotsTxtState: 'ALLOWED', crawlTime: nowIso, lastCrawlResult: 'SUCCESSFUL', isMobileFriendly: true, richResults: ['Sample FAQ'], referringUrls: [root], inspectedAt: nowIso, createdAt: nowIso }).run()
   db.insert(bingKeywordStats).values(searchTerms.map((query, i) => ({ id: `${prefix}-bing-keyword-${i}`, projectId: project.id, query, impressions: 310 - i * 70, clicks: 22 - i * 4, ctr: '0.071', averagePosition: String(6 + i), syncedAt: nowIso, createdAt: nowIso }))).run()
   db.insert(bingUrlInspections).values({ id: `${prefix}-bing-inspection`, projectId: project.id, url: root, httpCode: 200, inIndex: true, lastCrawledDate: dates.at(-2)!, inIndexDate: dates.at(-8)!, inspectedAt: nowIso, syncRunId: bingRunId, createdAt: nowIso, documentSize: 24120, anchorCount: 18, discoveryDate: dates[0]! }).run()
-  db.insert(gaMeasurementSyncStates).values({ projectId: project.id, acquisitionStatus: 'ready', acquisitionSyncedAt: nowIso, leadStatus: 'ready', leadSyncedAt: nowIso, leadAttributionScope: 'landing-page', searchLandingStatus: 'ready', searchLandingSyncedAt: nowIso, searchLandingAttemptedAt: nowIso, updatedAt: nowIso }).run()
+  db.insert(gaMeasurementSyncStates).values({ projectId: project.id, acquisitionStatus: 'ready', acquisitionSyncedAt: nowIso, leadStatus: 'ready', leadSyncedAt: nowIso, leadAttributionScope: 'landing-page', leadEventNames: ['generate_lead'], keyEventNames: ['form_start', 'generate_lead'], searchLandingStatus: 'ready', searchLandingSyncedAt: nowIso, searchLandingAttemptedAt: nowIso, updatedAt: nowIso }).run()
   seedSearchLandingPages(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant })
   seedGaPageMetrics(db, { projectId: project.id, prefix, syncRunId: gaRunId, nowIso, now, variant })
-  db.insert(gaTrafficSummaries).values({ id: `${prefix}-ga-summary`, projectId: project.id, periodStart: dates[0]!, periodEnd: dates.at(-1)!, totalSessions: sumOf('total'), totalOrganicSessions: sumOf('organic'), totalUsers: Math.round(sumOf('total') * 0.75), syncedAt: nowIso, syncRunId: gaRunId }).run()
-  db.insert(gaTrafficWindowSummaries).values({ id: `${prefix}-ga-window`, projectId: project.id, windowKey: '30d', periodStart: dates[0]!, periodEnd: dates.at(-1)!, totalSessions: sumOf('total'), totalOrganicSessions: sumOf('organic'), totalDirectSessions: sumOf('direct'), totalUsers: Math.round(sumOf('total') * 0.75), syncedAt: nowIso, syncRunId: gaRunId }).run()
 
   const inventory = variant === 0 ? summitRoofingInventory() : harborResortsInventory()
   const crawl = await seedSiteCrawl(db, { project, prefix, root, crawlRunId, attemptId, nowIso, inventory })
@@ -247,6 +235,46 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
       updatedAt: timestamp,
     }
   })).run()
+}
+
+/** Two 30-day periods, so every channel has an earlier period to compare with. */
+const GA_CHANNEL_DAYS = 60
+
+/**
+ * Visits and conversions by channel. Google counts every visit once, so each
+ * day's search, direct and referral visits add up to the overview's total for
+ * that day, and its conversions are part of the overview's key events.
+ */
+function seedGaChannels(
+  db: DatabaseClient,
+  input: { projectId: string; prefix: string; syncRunId: string; nowIso: string; now: Date; variant: number; hostName: string },
+): void {
+  const { projectId, prefix, syncRunId, nowIso, now, variant, hostName } = input
+  const synced = { syncedAt: nowIso, syncRunId }
+  const landing = { landingPage: '/', landingPageNormalized: '/' }
+  const overviewDays = demoDays(now, GA_CHANNEL_DAYS, variant)
+  const referralVisits = seedGaReferrals(db, { projectId, prefix, syncRunId, nowIso, dates: overviewDays.map(entry => entry.date), hostName })
+  const visits = overviewDays.map(entry => ({
+    ...entry,
+    directSessions: entry.sessions - entry.organicSessions - (referralVisits.get(entry.date) ?? 0),
+  }))
+  const search = { channelGroup: 'Organic Search', source: 'google', medium: 'organic', hostName, ...landing }
+  for (const { date, sessions, organicSessions, directSessions, users, keyEvents } of visits) {
+    db.insert(gaTrafficSnapshots).values({ id: `${prefix}-ga-page-${date}`, projectId, date, ...landing, sessions, organicSessions, directSessions, users, ...synced }).run()
+    db.insert(gaAcquisitionDaily).values({ id: `${prefix}-ga-acquisition-${date}`, projectId, date, ...search, sessions: organicSessions, ...synced, createdAt: at(date) }).run()
+    db.insert(gaLeadEventsDaily).values({ id: `${prefix}-ga-lead-${date}`, projectId, date, ...search, eventName: 'generate_lead', attributionScope: 'landing-page', eventCount: Math.round(keyEvents * 0.6), ...synced, createdAt: at(date) }).run()
+  }
+  const sum = (days: typeof visits, key: 'sessions' | 'organicSessions' | 'directSessions') => days.reduce((total, entry) => total + entry[key], 0)
+  const summary = (days: typeof visits) => ({
+    periodStart: days[0]!.date,
+    periodEnd: days.at(-1)!.date,
+    totalSessions: sum(days, 'sessions'),
+    totalOrganicSessions: sum(days, 'organicSessions'),
+    totalUsers: Math.round(sum(days, 'sessions') * 0.75),
+  })
+  const latest = visits.slice(-30)
+  db.insert(gaTrafficSummaries).values({ id: `${prefix}-ga-summary`, projectId, ...summary(visits), ...synced }).run()
+  db.insert(gaTrafficWindowSummaries).values({ id: `${prefix}-ga-window`, projectId, windowKey: '30d', ...summary(latest), totalDirectSessions: sum(latest, 'directSessions'), ...synced }).run()
 }
 
 function seedGaPageMetrics(

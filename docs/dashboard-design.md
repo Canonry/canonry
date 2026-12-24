@@ -213,6 +213,10 @@ Use [ActivitySection](../apps/web/src/components/project/ActivitySection.tsx) an
 
 Social counts visits with GA4. Social arrivals in the site’s logs stay on `cnry traffic events <project> --kind social-referral`. Never add requests or arrivals to GA4 sessions.
 
+## Conversions
+
+Two counts live on this page, so give them two names. **Key events** is Google Analytics' own total, and leads the page. **Conversions** are the events Canonry counts: the configured lead events and the key events that are not a funnel step. The channel table, the search and AI figures and the rail count conversions. Name the counted events beside the table's dates, with the ignored ones one step deeper.
+
 ## Search engines
 
 Keep **AI performance** beside **Performance**. Apply custom dates to the Google report from its period selector. Clearing table filters preserves the dates. Keep the selector available after an empty range.

@@ -1,7 +1,7 @@
 import { GA_OVERVIEW_HISTORY_DAYS, GA_OVERVIEW_WINDOWS, GaOverviewPeriods, gaOverviewComparisonRanges, type GaOverviewWindow } from '@canonry/canonry-contracts'
 import { gaDailyTotals, gaWindowMetrics, type DatabaseClient } from '@canonry/canonry-db'
 
-interface DemoDay {
+export interface DemoDay {
   date: string
   sessions: number
   users: number
@@ -62,6 +62,11 @@ function demoDay(now: Date, daysAgo: number, variant: number): DemoDay {
   }
 }
 
+/** The last `count` complete days of a demo project, oldest first. */
+export function demoDays(now: Date, count: number, variant: number): DemoDay[] {
+  return Array.from({ length: count }, (_, i) => demoDay(now, count - i, variant))
+}
+
 /**
  * The GA4 overview's stored rows for one demo project: every daily total the
  * sync keeps (GA_OVERVIEW_HISTORY_DAYS of complete days), and each window's
@@ -73,8 +78,7 @@ export function seedGaOverview(
 ): void {
   const { projectId, prefix, syncRunId, now, variant } = input
   const nowIso = now.toISOString()
-  const days: DemoDay[] = []
-  for (let daysAgo = GA_OVERVIEW_HISTORY_DAYS; daysAgo >= 1; daysAgo--) days.push(demoDay(now, daysAgo, variant))
+  const days = demoDays(now, GA_OVERVIEW_HISTORY_DAYS, variant)
 
   for (const row of days) {
     db.insert(gaDailyTotals).values({

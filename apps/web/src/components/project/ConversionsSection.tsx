@@ -51,6 +51,7 @@ import { asyncHandler } from '../../lib/async-handler.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
 import { addToast } from '../../lib/toast-store.js'
 import { cn } from '../../lib/utils.js'
+import { joinWithAnd } from '../../lib/visibility-trend-helpers.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
@@ -392,6 +393,28 @@ function KeyEventsChart({
   )
 }
 
+/** How many counted events the note beside the channels names before it counts the rest. */
+const NAMED_EVENTS = 3
+
+/**
+ * The events the conversions figures count, most frequent first. Google's key
+ * events also include steps such as `add_to_cart`, so the two totals differ,
+ * and the note says why.
+ */
+export function countedEventsNote(leads: GaMeasurementAnalysisDto['leads']): { text: string; detail: string } | null {
+  const names = leads.events.filter((event) => event.measured).map((event) => event.eventName)
+  if (names.length === 0) return null
+  const rest = names.length - NAMED_EVENTS
+  const shown = rest > 1 ? [...names.slice(0, NAMED_EVENTS), `${rest} more`] : names
+  const steps = leads.countedEvents.ignoredKeyEvents
+  return {
+    text: `Counts ${joinWithAnd(shown)}`,
+    detail: steps.length > 0
+      ? `Key events, at the top, also include steps on the way to a conversion: ${joinWithAnd(steps)}.`
+      : 'Key events, at the top, are all the events Google Analytics marks as key. Conversions are the ones Canonry counts for this project.',
+  }
+}
+
 interface ChannelRowVm {
   key: string
   label: string
@@ -534,7 +557,7 @@ function KeyEventsView({
     return (
       <EmptyPanel
         title="Google Analytics is not connected"
-        body="Connect it to see the key events each channel and AI assistant brings"
+        body="Connect it to see key events, and the conversions each channel and AI assistant brings"
         action={canManage ? (
           <SettingsConnectionsLink
             projectName={projectName}
@@ -682,6 +705,7 @@ function KeyEventsView({
   const { rows: channelRows, latestBlock: channelsBlock } = analysis
     ? buildChannelRows(analysis)
     : { rows: [] as ChannelRowVm[], latestBlock: null }
+  const countedEvents = analysis ? countedEventsNote(analysis.leads) : null
 
   const normalizedQ = searchQ.trim().toLocaleLowerCase()
   const filteredChannels = normalizedQ
@@ -783,7 +807,7 @@ function KeyEventsView({
           </div>
 
           <div className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6">
-            <span className="text-copy-15 font-medium text-secondary">From search</span>
+            <span className="text-copy-15 font-medium text-secondary">Conversions from search</span>
             <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap">
               {notSyncedYet || leadsNeverSynced ? (
                 <span className="soft v8-soft self-center">Not read yet</span>
@@ -808,7 +832,7 @@ function KeyEventsView({
           </div>
 
           <div className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6">
-            <span className="text-copy-15 font-medium text-secondary">From AI assistants</span>
+            <span className="text-copy-15 font-medium text-secondary">Conversions from AI</span>
             <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap">
               {notSyncedYet || leadsNeverSynced ? (
                 <span className="soft v8-soft self-center">Not read yet</span>
@@ -846,14 +870,14 @@ function KeyEventsView({
             items={aiItems}
             empty={
               analysisQuery.isLoading ? 'Loading AI assistants…'
-                : 'No key events from AI assistants'
+                : 'No conversions from AI assistants'
             }
             footer={
               <>
                 <span>
                   {gaWindow !== '30d' && blockStart
-                    ? `Key events from ${formatCalendarDay(blockStart)}`
-                    : 'Key events, 30 days'}
+                    ? `Conversions from ${formatCalendarDay(blockStart)}`
+                    : 'Conversions, 30 days'}
                 </span>
                 {sortedAiRows.length > 6 ? (
                   <button
@@ -878,6 +902,9 @@ function KeyEventsView({
               {formatDateSpan(channelsBlock.startDate, channelsBlock.endDate)}
             </span>
           ) : null}
+          {channelsBlock && countedEvents ? (
+            <InfoTooltip text={countedEvents.detail} className="min-w-0 text-copy-14 text-secondary">{countedEvents.text}</InfoTooltip>
+          ) : null}
           <span className="flex-1" />
           {(channelRows.length > INITIAL_ROWS || searchQ.trim().length > 0) ? (
             <DataTableSearch
@@ -899,19 +926,19 @@ function KeyEventsView({
             Could not load channels: {extractErrorMessage(analysisQuery.error)}
           </p>
         ) : analysis?.leads.status === 'never-synced' ? (
-          <p className="py-6 text-copy-15 text-secondary">Key events are not read yet</p>
+          <p className="py-6 text-copy-15 text-secondary">Conversions are not read yet</p>
         ) : analysis?.leads.status === 'error' ? (
           <p className="py-6 text-copy-15 text-negative" title={analysis.leads.error ?? undefined}>
             Failed
           </p>
         ) : sortedChannels.length === 0 ? (
           <p className="py-6 text-copy-15 text-secondary">
-            {searchQ.trim() ? 'No matches' : 'No channel key events recorded yet'}
+            {searchQ.trim() ? 'No matches' : 'No conversions recorded yet'}
           </p>
         ) : (
           <>
             <div className="stack-table overflow-x-auto">
-              <table className="w-full table-fixed border-collapse">
+              <table aria-labelledby="channels-list-heading" className="w-full table-fixed border-collapse">
                 <thead>
                   <tr>
                     <th
@@ -937,7 +964,7 @@ function KeyEventsView({
                         onClick={() => toggleChannelSort('events')}
                         className="inline-flex items-center gap-1 text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
                       >
-                        Key events
+                        Conversions
                       </button>
                     </th>
                     <th
@@ -974,7 +1001,7 @@ function KeyEventsView({
                       <td className="h-15 border-b border-(--line-row) pr-4 text-copy-15 font-medium text-primary">
                         <span data-quote="" className="block truncate" title={row.label}>{row.label}</span>
                       </td>
-                      <td data-label="Key events" className="h-15 border-b border-(--line-row) pr-4 text-copy-15 tabular-nums text-primary">
+                      <td data-label="Conversions" className="h-15 border-b border-(--line-row) pr-4 text-copy-15 tabular-nums text-primary">
                         {row.eventCount.toLocaleString('en-US')}
                       </td>
                       <td data-label="Per 100 visits" className="h-15 border-b border-(--line-row) pr-4 text-copy-15 tabular-nums text-primary">
