@@ -3,7 +3,7 @@ export const sections = {
   'Get started': [
     ['/', 'Overview', 'docs/site/overview.md'],
     ['/quickstart', 'Installation', 'docs/site/quickstart.md'],
-    ['/features', 'All features', 'docs/site/features.md'],
+    ['/features', 'All features & integrations', 'docs/site/features.md'],
     ['/directory', 'Docs directory'],
     ['/agents', 'For AI agents', 'docs/site/agents.md'],
     ['/recipes', 'Recipes', 'docs/site/recipes.md'],
@@ -50,7 +50,8 @@ export const sections = {
     ['/server-traffic', 'Server-side traffic', 'skills/canonry/references/server-side-traffic.md'],
     ['/traffic', 'AI traffic tracking', 'skills/canonry/references/ai-traffic-tracking.md'],
     ['/cloudflare-traffic-setup', 'Cloudflare'], ['/google-search-console-setup', 'Search Console'],
-    ['/google-analytics-setup', 'Google Analytics 4'], ['/bing-webmaster-setup', 'Bing Webmaster Tools'],
+    ['/google-analytics-setup', 'Google Analytics 4'], ['/web-analytics', 'Web analytics providers'],
+    ['/web-analytics/amplitude', 'Amplitude'], ['/bing-webmaster-setup', 'Bing Webmaster Tools'],
     ['/indexing', 'Indexing', 'skills/canonry/references/indexing.md'],
   ],
   'Content, local & ads': [
