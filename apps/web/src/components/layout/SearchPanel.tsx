@@ -1,79 +1,28 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType, type RefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import {
-  Activity,
-  Bot,
-  ChartSpline,
-  CircleDollarSign,
-  Earth,
-  Gauge,
-  History,
-  Link2,
-  ListChecks,
-  MapPin,
-  MessageSquareText,
-  MousePointerClick,
-  Route,
-  Search,
-  Server,
-  Settings2,
-  Users,
-} from 'lucide-react'
+import { ArrowUpRight, BookOpen, MessageSquareText, MousePointerClick, Search } from 'lucide-react'
 import {
   getApiV1ProjectsByNameQueriesOptions,
   getApiV1ProjectsOptions,
 } from '@canonry/canonry-api-client/react-query'
 import type { QueryDto } from '@canonry/canonry-contracts'
 
-import { heyClient, isEmbed, type ApiProject } from '../../api.js'
+import { heyClient, isEmbed, shouldShowDashboardResourceLinks, type ApiProject } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
-import { projectSections } from '../../router/sections.js'
-import type { ProjectPageTab } from '../../pages/ProjectPage.js'
+import { DOCS_LINKS } from '../../lib/docs-links.js'
+import { menuOf, readMenuOrder } from '../../lib/menu-order.js'
 import type { DashboardVm } from '../../view-models.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
-import { projectNavigation, type ProjectTabItem } from './ProjectSidebarLinks.js'
+import { projectNavigation, sectionIcons } from './ProjectSidebarLinks.js'
 import { ProjectInitialsBadge } from './TrackedProjects.js'
-
-const SEARCH_PAGE_ORDER: readonly ProjectPageTab[] = [
-  'overview',
-  'search-console',
-  'queries',
-  'activity',
-  'settings',
-  'agent-readiness',
-  'seo-data',
-  'competitors',
-  'traffic',
-  'journeys',
-  'conversions',
-  'local',
-  'backlinks',
-  'history',
-]
-
-const PAGE_ICONS: Partial<Record<ProjectPageTab, ComponentType<{ className?: string; 'aria-hidden'?: boolean | 'true' | 'false' }>>> = {
-  overview: ChartSpline,
-  'search-console': Earth,
-  'seo-data': Gauge,
-  activity: Activity,
-  'agent-readiness': Bot,
-  journeys: Route,
-  traffic: Server,
-  queries: ListChecks,
-  conversions: CircleDollarSign,
-  local: MapPin,
-  backlinks: Link2,
-  history: History,
-  settings: Settings2,
-}
 
 const MAX_PROJECTS_EMPTY = 5
 const MAX_PROJECTS_MATCH = 6
-const MAX_PAGES_EMPTY = 5
-const MAX_PAGES_MATCH = 6
 const MAX_QUERY_HITS = 8
 const MIN_QUERY_CHARS = 3
+/** What someone may type to find the documentation. */
+const DOCS_WORDS = ['documentation', 'docs', 'help', 'guide']
 
 type ProjectEntry = {
   id: string
@@ -193,28 +142,13 @@ export function SearchPanel({
 
   const pageMatches = useMemo(() => {
     if (!targetProject) return []
-    const nav = projectNavigation(targetProject.name, { account, canWrite })
-    const allAllowed = [...nav.items, ...nav.overflowItems]
-    const byKey = new Map<string, ProjectTabItem>()
-    for (const item of allAllowed) {
-      if (item.key in projectSections) byKey.set(item.key, item)
-    }
-
-    const ordered: ProjectTabItem[] = []
-    for (const key of SEARCH_PAGE_ORDER) {
-      const found = byKey.get(key)
-      if (found) ordered.push(found)
-    }
-    for (const item of allAllowed) {
-      if (item.key in projectSections && !ordered.some(existing => existing.key === item.key)) {
-        ordered.push(item)
-      }
-    }
-
-    const filtered = q
-      ? ordered.filter(item => item.label.toLowerCase().includes(q))
-      : ordered
-    return filtered.slice(0, q ? MAX_PAGES_MATCH : MAX_PAGES_EMPTY)
+    const { items, overflowItems } = projectNavigation(targetProject.name, { account, canWrite })
+    const pages = new Map([...items, ...overflowItems].map(item => [item.key as string, item]))
+    // The sidebar's own order, with a reader's changes to it.
+    const { main, more, settings } = menuOf([...pages.keys()], readMenuOrder())
+    return [...main, ...more, ...(settings ? [settings] : [])]
+      .flatMap(key => pages.get(key) ?? [])
+      .filter(page => page.label.toLowerCase().includes(q))
   }, [account, canWrite, q, targetProject])
 
   const shouldSearchQueries = open && trimmed.length >= MIN_QUERY_CHARS && projects.length > 0
@@ -260,10 +194,28 @@ export function SearchPanel({
     void navigate({ to, search })
   }
 
+  const showDocs = shouldShowDashboardResourceLinks() && (!q || DOCS_WORDS.some(word => word.startsWith(q)))
+
+  /** Up and Down move through the results, and Enter in the field opens the first one. */
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const results = [...event.currentTarget.querySelectorAll<HTMLElement>('.hits > *')]
+    const at = results.findIndex(result => result === document.activeElement)
+    if (event.key === 'Enter' && at < 0 && q && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      results[0]?.click()
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const next = at + (event.key === 'ArrowDown' ? 1 : -1)
+      if (next < 0) inputRef.current?.focus()
+      else results[Math.min(next, results.length - 1)]?.focus()
+    }
+  }
+
   const targetProjectLabel = targetProject ? targetProject.displayName || targetProject.name : null
   const noMatches =
     projectMatches.length === 0
     && pageMatches.length === 0
+    && !showDocs
     && (!shouldSearchQueries || (!queriesLoading && queryMatches.length === 0))
 
   return (
@@ -289,7 +241,7 @@ export function SearchPanel({
           </SheetDescription>
         </SheetHeader>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5" onKeyDown={onKeyDown}>
           <div className="find wide flex h-12 w-full items-center gap-3 rounded-lg border border-(--line-control) px-3.5 text-secondary focus-within:border-(--you)">
             <Search className="size-4 shrink-0" aria-hidden="true" />
             <input
@@ -341,9 +293,7 @@ export function SearchPanel({
                 </h3>
                 <div className="hits flex flex-col">
                   {pageMatches.map(page => {
-                    const Icon =
-                      PAGE_ICONS[page.key] ??
-                      ((page.key as string) === 'competitors' ? Users : MousePointerClick)
+                    const Icon = sectionIcons[page.key] ?? MousePointerClick
                     return (
                       <button
                         key={page.key}
@@ -395,6 +345,25 @@ export function SearchPanel({
                     ))}
                   </div>
                 )}
+              </section>
+            )}
+
+            {showDocs && (
+              <section aria-label="Help">
+                <h3 className="mb-2 text-label-13 font-medium text-secondary">Help</h3>
+                <div className="hits flex flex-col">
+                  <a
+                    href={DOCS_LINKS.home}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => setOpen(false)}
+                    className="flex min-h-11 w-full items-center gap-3 rounded-lg px-2.5 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-(--you)"
+                  >
+                    <BookOpen className="size-[18px] shrink-0 text-secondary" aria-hidden="true" />
+                    <span className="min-w-0 flex-1 truncate">Documentation</span>
+                    <ArrowUpRight className="size-4 shrink-0 text-secondary" aria-hidden="true" />
+                  </a>
+                </div>
               </section>
             )}
 

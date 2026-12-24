@@ -310,9 +310,9 @@ function DataSourcesTab({
               </li>
             ))}
           </ul>
-        ) : (
+        ) : shouldShowDashboardResourceLinks() ? (
           <p><a href={DOCS_LINKS.searchData} target="_blank" rel="noopener noreferrer">See how to add an account</a></p>
-        )}
+        ) : null}
       </SettingRow>
 
       <SettingRow
@@ -491,6 +491,7 @@ function SystemTab({
           .join(' · ')
 
   const helpLinks = [
+    ...(resourceLinksVisible ? [{ label: 'Documentation', href: DOCS_LINKS.home }] : []),
     ...(communityLinksVisible ? [{ label: 'Discord', href: CANONRY_COMMUNITY_LINKS.discord }] : []),
     ...(resourceLinksVisible ? [{ label: 'GitHub', href: 'https://github.com/Canonry/canonry' }] : []),
     ...(communityLinksVisible ? [

@@ -8,7 +8,7 @@ import {
   getApiV1ProjectsByNameSeoProfilesOptions,
   putApiV1ProjectsByNameSeoProfilesByIdMutation,
 } from '@canonry/canonry-api-client/react-query'
-import { heyClient } from '../../api.js'
+import { heyClient, shouldShowDashboardResourceLinks } from '../../api.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { DOCS_LINKS } from '../../lib/docs-links.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
@@ -86,7 +86,7 @@ export function RankingsStart({ projectName, site, context, canStart, onSaved }:
       <EmptyState
         title="No search data yet"
         action={ready ? <Button type="button" size="lg" onClick={() => setOpen(true)}>Get search data</Button>
-          : canStart && (
+          : canStart && shouldShowDashboardResourceLinks() && (
             <Button asChild size="lg" variant="outline">
               <a href={DOCS_LINKS.searchData} target="_blank" rel="noopener noreferrer">{sources.length ? 'See how to set it up' : 'See how to add an account'}</a>
             </Button>

@@ -1,12 +1,13 @@
 import { useId, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, CircleUserRound, LogOut, Monitor, Moon, PanelLeft, Sun } from 'lucide-react'
+import { ArrowUpRight, BookOpen, Check, CircleUserRound, LogOut, Monitor, Moon, PanelLeft, Sun } from 'lucide-react'
 import { describeError } from '@canonry/canonry-contracts'
 
-import { signOutOfAccount, viewerRoleLabel } from '../../api.js'
+import { shouldShowDashboardResourceLinks, signOutOfAccount, viewerRoleLabel } from '../../api.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { useThemePreference } from '../../contexts/theme-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
+import { DOCS_LINKS } from '../../lib/docs-links.js'
 import { addToast } from '../../lib/toast-store.js'
 import { Button } from '../ui/button.js'
 import { useAnchoredMenu } from '../shared/use-anchored-menu.js'
@@ -50,6 +51,7 @@ export function AccountMenu({ onEditMenu, mobile = false, className }: AccountMe
   const roleLabel = isAdmin ? 'Workspace admin' : viewerRoleLabel()
   const displayName = account?.name ?? roleLabel
   const showRoleLine = Boolean(account)
+  const showDocs = shouldShowDashboardResourceLinks()
 
   const handleSignOut = asyncHandler(async () => {
     try {
@@ -105,6 +107,18 @@ export function AccountMenu({ onEditMenu, mobile = false, className }: AccountMe
             <PanelLeft className="size-[18px] shrink-0 text-secondary" aria-hidden="true" />
             <span>Edit menu</span>
           </button>
+          {showDocs && (
+            <a
+              href={DOCS_LINKS.home}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-2 text-copy-15-strong text-primary transition-colors hover:bg-(--picked)"
+            >
+              <BookOpen className="size-[18px] shrink-0 text-secondary" aria-hidden="true" />
+              <span className="flex-1">Documentation</span>
+              <ArrowUpRight className="size-4 shrink-0 text-secondary" aria-hidden="true" />
+            </a>
+          )}
         </div>
 
         {account && (
@@ -222,6 +236,21 @@ export function AccountMenu({ onEditMenu, mobile = false, className }: AccountMe
             <PanelLeft className="size-[18px] shrink-0 text-secondary" aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate">Edit menu</span>
           </button>
+          {showDocs && (
+            <a
+              href={DOCS_LINKS.home}
+              target="_blank"
+              rel="noopener noreferrer"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={() => close(false)}
+              className="flex min-h-10 w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:bg-(--picked) focus-visible:outline-none pointer-coarse:min-h-11"
+            >
+              <BookOpen className="size-[18px] shrink-0 text-secondary" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">Documentation</span>
+              <ArrowUpRight className="size-4 shrink-0 text-secondary" aria-hidden="true" />
+            </a>
+          )}
 
           {account && (
             <>

@@ -225,6 +225,58 @@ test('unknown path renders the not-found page', async () => {
   expect(container.innerHTML).toMatch(/not found/i)
 })
 
+// ── Search ──
+
+test('Search lists every page of the project in the sidebar’s order, and the keyboard opens one', async () => {
+  localStorage.setItem('canonry:menu', JSON.stringify({ main: ['queries', 'overview'], more: ['history'] }))
+  onTestFinished(() => localStorage.removeItem('canonry:menu'))
+  const { router } = await renderRoute('/projects/project_citypoint')
+  fireEvent.keyDown(window, { key: 'k', ctrlKey: true })
+  const panel = within(await screen.findByRole('dialog', { name: 'Search' }))
+  const pages = () => within(panel.getByRole('region', { name: 'In Citypoint Dental NYC' })).getAllByRole('button').map(page => page.textContent)
+  // The reader moved Queries to the top. Every page is there, also those under More reports.
+  expect(pages()).toEqual(['Queries', 'AI Visibility', 'Agent Readiness', 'Search engines', 'Activity', 'Server traffic', 'Competitors',
+    'Change history', 'Rankings', 'Conversions', 'Local presence', 'Journeys', 'Backlinks', 'Project settings'])
+
+  const field = panel.getByRole('searchbox', { name: 'Search projects, pages and queries' })
+  fireEvent.keyDown(field, { key: 'ArrowDown' })
+  expect(document.activeElement?.textContent).toContain('Citypoint Dental NYC')
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+  expect(document.activeElement).toBe(field)
+
+  fireEvent.change(field, { target: { value: 'rank' } })
+  expect(pages()).toEqual(['Rankings'])
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await waitFor(() => expect(router.state.location.pathname).toBe('/projects/Citypoint Dental NYC/seo-data'))
+  expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull()
+})
+
+test.each([
+  { showResourceLinks: undefined, found: true },
+  { showResourceLinks: false, found: false },
+])('Search and the account menu lead to the documentation unless the operator hides outside links ($showResourceLinks)', async ({ showResourceLinks, found }) => {
+  window.__CANONRY_CONFIG__ = { dashboard: { showResourceLinks } } as typeof window.__CANONRY_CONFIG__
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  onTestFinished(() => { delete window.__CANONRY_CONFIG__; vi.unstubAllGlobals() })
+  await renderRoute('/projects/project_citypoint')
+  const address = (link: HTMLElement | null) => link?.getAttribute('href') ?? null
+  const docs = found ? 'https://docs.canonry.ai/' : null
+
+  fireEvent.click(await screen.findByRole('button', { name: /Workspace admin/ }))
+  const menu = within(await screen.findByRole('menu', { name: 'Account menu' }))
+  expect(address(menu.queryByRole('menuitem', { name: 'Documentation' }))).toBe(docs)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  const panel = within(await screen.findByRole('dialog', { name: 'Search' }))
+  expect(address(panel.queryByRole('link', { name: 'Documentation' }))).toBe(docs)
+  // Somebody who types "help" finds it, or reads that nothing matches.
+  fireEvent.change(panel.getByRole('searchbox'), { target: { value: 'help' } })
+  expect(address(panel.queryByRole('link', { name: 'Documentation' }))).toBe(docs)
+  if (found) expect(panel.queryByText('No matches')).toBeNull()
+  else expect(await panel.findByText('No matches')).toBeTruthy()
+})
+
 // ── Project tab navigation ──
 
 test('/projects/$id/search-console renders the search engines tab', async () => {

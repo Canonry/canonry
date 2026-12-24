@@ -75,6 +75,9 @@ const AeroBarHost = lazyRouteComponent(() => import('./components/shared/AeroBar
 const EvidenceDrawer = lazyRouteComponent(() => import('./components/layout/EvidenceDetailModal.js'), 'EvidenceDrawer')
 const AnswerMarkdown = lazyRouteComponent(() => import('./components/shared/AnswerMarkdown.js'), 'AnswerMarkdown')
 
+/** The shortcut of Search, as this computer writes it. */
+const SEARCH_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K'
+
 /** The server-rendered fixtures cannot wait for a suspended drawer or agent bar. */
 export function preloadShellDetails() {
   return Promise.all([AeroBarHost.preload?.(), EvidenceDrawer.preload?.(), AnswerMarkdown.preload?.()])
@@ -642,10 +645,12 @@ export function RootLayout() {
                 type="button"
                 className="gap-2 text-secondary hover:text-primary"
                 aria-label="Search"
+                aria-keyshortcuts="Meta+K Control+K"
                 onClick={() => setSearchOpen(true)}
               >
                 <Search className="size-4" aria-hidden="true" />
                 <span className="hidden sm:inline">Search</span>
+                <kbd className="hidden font-sans text-label-13 text-secondary sm:inline pointer-coarse:hidden" aria-hidden="true">{SEARCH_KEYS}</kbd>
               </Button>
             )}
             {agentBarVisible && !focusSetup ? (
