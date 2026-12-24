@@ -33,6 +33,7 @@ import { excludedAnswersLabel, formatSweepDay, formatSweepInstant, type Excluded
 import { shouldNavigateFromRowClick } from '../lib/row-navigation.js'
 import { cn } from '../lib/utils.js'
 import { Button } from '../components/ui/button.js'
+import { EmptyState } from '../components/shared/EmptyState.js'
 import { ActionMenu } from '../components/shared/ActionMenu.js'
 import { DataTableSearch } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
@@ -1031,7 +1032,7 @@ export function OverviewPage() {
               ]}
             />
             {canCreate && (
-              <Button asChild size="lg" className="h-10 rounded-lg px-4 text-copy-15-strong">
+              <Button asChild size="lg">
                 <Link to="/setup" search={{ experience: 'platform' }}>
                   <Plus className="size-4" aria-hidden="true" />
                   Add project
@@ -1043,13 +1044,10 @@ export function OverviewPage() {
       </header>
 
       {projects.length === 0 ? (
-        <div className="grid place-items-center gap-3 rounded-2xl bg-(--card) p-12 text-center">
-          <h2 className="text-heading-18 text-primary">{model.emptyState?.title ?? 'No projects yet'}</h2>
-          <p className="max-w-[480px] text-copy-15 text-secondary">
-            {model.emptyState?.detail ?? 'Add your site to track how AI answers mention and cite your brand.'}
-          </p>
-          {canCreate && (
-            <Button asChild size="lg" className="mt-2 h-10 rounded-lg px-4 text-copy-15-strong">
+        <EmptyState
+          title={model.emptyState?.title ?? 'No projects yet'}
+          action={canCreate && (
+            <Button asChild size="lg">
               <Link
                 to={model.emptyState?.ctaHref === '/setup' || !model.emptyState?.ctaHref ? '/setup' : '/'}
                 search={{ experience: 'platform' }}
@@ -1058,7 +1056,9 @@ export function OverviewPage() {
               </Link>
             </Button>
           )}
-        </div>
+        >
+          {model.emptyState?.detail ?? 'Add your site to track how AI answers mention and cite your brand.'}
+        </EmptyState>
       ) : (
         <>
           <div className="mb-10 flex flex-wrap items-center gap-3">

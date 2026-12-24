@@ -15,11 +15,11 @@ import {
 import { heyClient } from '../../api.js'
 import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
 import { DataTableSearch, MiddleTruncatedText, ShowMoreRows, urlSearchText } from '../shared/DataTableControls.js'
+import { EmptyState } from '../shared/EmptyState.js'
 import { SortableHeader } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
 import {
   activityDailyCountChange,
-  ActivityEmptyState,
   ActivityErrorState,
   activityPageLabel,
   activityRelativeRatioChange,
@@ -148,10 +148,7 @@ export function ActivityPagesReport({
 
   if (overview && totals?.views === 0) {
     return (
-      <ActivityEmptyState
-        title="No page views in these days"
-        description="Google Analytics recorded no visits to this site"
-      />
+      <EmptyState title="No page views in these days">Google Analytics recorded no visits to this site</EmptyState>
     )
   }
 

@@ -481,7 +481,7 @@ test('share of voice separates non-brand from branded answers and compares track
 
   fireEvent.click(shareTab)
   expect(await screen.findByRole('heading', { name: 'Share of voice at each check' })).toBeTruthy()
-  const rivalRow = within(screen.getByRole('list', { name: 'Brands' })).getByRole('button', { name: /pbjmarketing/ })
+  const rivalRow = within(screen.getByRole('list', { name: 'Brands' })).getByRole('button', { name: /PBJ Marketing/ })
   fireEvent.click(rivalRow)
 
   const tip = screen.getByTestId('trend-tooltip').textContent ?? ''

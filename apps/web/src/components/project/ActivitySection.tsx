@@ -12,10 +12,10 @@ import {
   urlSearchText,
   useClientTable,
 } from '../shared/DataTableControls.js'
+import { EmptyState } from '../shared/EmptyState.js'
 import { AnalyticsSources, type SourceSelection } from './AnalyticsSources.js'
 import {
   activityDailyCountChange,
-  ActivityEmptyState,
   ActivityErrorState,
   ActivityLoadingState,
   activityPageLabel,
@@ -750,20 +750,16 @@ export function ClickThroughActivity({
     body = <ActivityLoadingState />
   } else if (!connected) {
     body = (
-      <ActivityEmptyState
+      <EmptyState
         title="Google Analytics is not connected"
-        description="Connect it to see visits, and which AI assistants send them"
-        action={canManage ? (
-          <Link
-            to="/projects/$projectName/settings"
-            params={{ projectName }}
-            hash="analytics"
-            className="inline-flex h-10 items-center justify-center rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-          >
-            Connect Google Analytics
-          </Link>
-        ) : undefined}
-      />
+        action={canManage && (
+          <Button asChild size="lg">
+            <Link to="/projects/$projectName/settings" params={{ projectName }} hash="analytics">Connect Google Analytics</Link>
+          </Button>
+        )}
+      >
+        Connect it to see visits, and which AI assistants send them
+      </EmptyState>
     )
   } else if (ga.loading && !ga.traffic && !ga.overview) {
     body = <ActivityLoadingState />
@@ -777,21 +773,17 @@ export function ClickThroughActivity({
     )
   } else if (neverSynced) {
     body = (
-      <ActivityEmptyState
+      <EmptyState
         title="No Google Analytics data yet"
-        description="Sync your Google Analytics property to see visits, pages, and AI assistant referrals."
-        action={canManage ? (
-          <button
-            type="button"
-            disabled={ga.syncing || ga.loading}
-            onClick={asyncHandler(ga.handleSync)}
-            className="inline-flex h-10 cursor-pointer items-center justify-center gap-2 rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-          >
+        action={canManage && (
+          <Button type="button" size="lg" disabled={ga.syncing || ga.loading} onClick={asyncHandler(ga.handleSync)}>
             <RefreshCw className={`size-4 ${ga.syncing ? 'animate-spin' : ''}`} aria-hidden="true" />
             <span>{ga.syncing ? 'Syncing…' : 'Sync from GA4'}</span>
-          </button>
-        ) : undefined}
-      />
+          </Button>
+        )}
+      >
+        Sync your Google Analytics property to see visits, pages, and AI assistant referrals.
+      </EmptyState>
     )
   } else if (activeReport === 'pages') {
     body = (
@@ -1612,10 +1604,9 @@ function ActivitySocialReport({
 
   if (socialSessions === 0) {
     return (
-      <ActivityEmptyState
-        title={unread ? 'Social visits not read yet' : 'No visits from social platforms'}
-        description={span ? `Between ${span.replace(' to ', ' and ')}` : `Last ${GA_OVERVIEW_WINDOW_DAYS[window]} days`}
-      />
+      <EmptyState title={unread ? 'Social visits not read yet' : 'No visits from social platforms'}>
+        {span ? `Between ${span.replace(' to ', ' and ')}` : `Last ${GA_OVERVIEW_WINDOW_DAYS[window]} days`}
+      </EmptyState>
     )
   }
 

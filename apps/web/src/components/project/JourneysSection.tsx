@@ -21,6 +21,7 @@ import { heyClient, isEmbed } from '../../api.js'
 import { useKeepInWindow } from '../../hooks/use-keep-in-window.js'
 import { TRAFFIC_SOURCE_NAMES as SOURCE_LABELS } from '../server-traffic/TrafficSourceTable.js'
 import { Button } from '../ui/button.js'
+import { EmptyState } from '../shared/EmptyState.js'
 import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
 import { Fold } from '../shared/Fold.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
@@ -126,12 +127,14 @@ export function JourneysSection({ projectName, projectDomain }: { projectName: s
   // Without logs nobody was counted, so there is no 0 to show. An archived source still has its visitors.
   if (logs.data?.sources.length === 0) {
     return (
-      <section aria-labelledby="journeys-heading" className="grid place-items-center gap-3 py-16 text-center">
-        <h2 id="journeys-heading" className="text-heading-18 text-primary">Server logs are not connected</h2>
-        <p className="max-w-[480px] text-copy-15 text-secondary">Connect the site’s host to see who arrives from an AI answer, who comes back, and which pages AI agents open</p>
-        <Button asChild className="mt-2 h-10 rounded-lg px-4 text-copy-15-strong">
-          <Link to="/projects/$projectName/traffic" params={{ projectName }}>Connect server logs</Link>
-        </Button>
+      <section aria-labelledby="journeys-heading">
+        <EmptyState
+          id="journeys-heading"
+          title="Server logs are not connected"
+          action={<Button asChild size="lg"><Link to="/projects/$projectName/traffic" params={{ projectName }}>Connect server logs</Link></Button>}
+        >
+          Connect the site’s host to see who arrives from an AI answer, who comes back, and which pages AI agents open
+        </EmptyState>
       </section>
     )
   }
@@ -234,17 +237,6 @@ function Loading({ children, rows = 0 }: { children: string; rows?: number }) {
   )
 }
 
-/** Why a view has nothing to list, and the one step that helps. */
-function EmptyView({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
-  return (
-    <div className="grid place-items-center gap-3 py-16 text-center">
-      <h3 className="text-heading-18 text-primary">{title}</h3>
-      <p className="max-w-[480px] text-copy-15 text-secondary">{children}</p>
-      {action}
-    </div>
-  )
-}
-
 function Caution({ children }: { children: ReactNode }) {
   return <p className="flex items-center gap-2 text-copy-14 text-primary"><AlertTriangle className="size-3.5 shrink-0 text-caution" aria-hidden="true" />{children}</p>
 }
@@ -331,13 +323,13 @@ function VisitorJourneys({ projectName, projectDomain, viewChoice }: { projectNa
 
       <div className="mt-10">
         {nobody && summaryQuery.data?.aiVisitors === null ? (
-          <EmptyView title="Visitors can’t be measured here" action={(
-            <Button className="mt-2 h-10 rounded-lg px-4 text-copy-15-strong" variant="outline" onClick={() => onFilter({ journeyMatching: JourneyKeyBases.ua })}>Show browser groups</Button>
-          )}>{NOT_MEASURABLE_HELP}</EmptyView>
+          <EmptyState as="h3" title="Visitors can’t be measured here" action={(
+            <Button size="lg" variant="outline" onClick={() => onFilter({ journeyMatching: JourneyKeyBases.ua })}>Show browser groups</Button>
+          )}>{NOT_MEASURABLE_HELP}</EmptyState>
         ) : nobody ? (
-          <EmptyView title="No AI-referred visitors in this period" action={(
-            <Button asChild variant="outline" className="mt-2 h-10 rounded-lg px-4 text-copy-15-strong"><Link to="/projects/$projectName/traffic" params={{ projectName }}>Review traffic sources</Link></Button>
-          )}>Visitors appear after a connected traffic source records an AI referral. Try a longer period.</EmptyView>
+          <EmptyState as="h3" title="No AI-referred visitors in this period" action={(
+            <Button asChild variant="outline" size="lg"><Link to="/projects/$projectName/traffic" params={{ projectName }}>Review traffic sources</Link></Button>
+          )}>Visitors appear after a connected traffic source records an AI referral. Try a longer period.</EmptyState>
         ) : (
           <section aria-label="AI-referred visitors" className="min-w-0">
             <VisitorListHeader data={data} engines={summaryQuery.data?.byEngine.map(item => item.engine) ?? []} engine={engine} returned={returned} matching={matching} onFilter={onFilter} />
@@ -769,7 +761,7 @@ function AgentRequests({ projectName, projectDomain, viewChoice }: { projectName
             <>
               <AgentSummary context={data} />
               {data.journeys.length === 0 ? (
-                <EmptyView title="No agent requests in this period">{filtered ? 'Try a longer period or clear filters' : 'Try a longer period'}</EmptyView>
+                <EmptyState as="h3" title="No agent requests in this period">{filtered ? 'Try a longer period or clear filters' : 'Try a longer period'}</EmptyState>
               ) : (
                 <section aria-label="Agent visits" className="mt-10 min-w-0">
                   <div className="mb-3 flex min-h-10 flex-wrap items-center gap-3">

@@ -53,6 +53,7 @@ import {
 } from '../shared/ChartPrimitives.js'
 import { Button } from '../ui/button.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
+import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
@@ -557,31 +558,25 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
           </Button>
         </div>
       ) : !summary ? (
-        <div className="empty grid min-h-[260px] content-center justify-items-start gap-2 border-t border-(--line-row) py-10">
-          <h2 className="text-heading-18 text-primary">No release read yet</h2>
-          <p className="max-w-lg text-copy-15 text-secondary">
-            Canonry looks up who links to this site each time a new public copy of the web comes out, about once a month
-          </p>
-          {canEdit && (
+        <EmptyState
+          title="No release read yet"
+          action={canEdit && (
             installStatus && !installStatus.duckdbInstalled ? (
-              <a
-                href={publicPath('/settings#backlinks')}
-                className="mt-3 inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-              >
-                Read the newest release
-              </a>
+              <Button asChild size="lg"><a href={publicPath('/settings#backlinks')}>Read the newest release</a></Button>
             ) : (
-              <button
+              <Button
                 type="button"
+                size="lg"
                 disabled={extracting || Boolean(activeRun) || runningSync}
                 onClick={asyncHandler(handleReadNewestRelease)}
-                className="mt-3 inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11"
               >
                 {activeRun || runningSync ? 'Reading release…' : extracting ? 'Starting…' : 'Read the newest release'}
-              </button>
+              </Button>
             )
           )}
-        </div>
+        >
+          Canonry looks up who links to this site each time a new public copy of the web comes out, about once a month
+        </EmptyState>
       ) : (
         <>
           <div>

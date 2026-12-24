@@ -1,6 +1,5 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useRouter } from '@tanstack/react-router'
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -75,12 +74,15 @@ import {
   shouldConnectSeries,
   v8TooltipClassName,
 } from '../shared/ChartPrimitives.js'
+import { ConnectionsLink } from '../shared/ConnectionsLink.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
+import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { Field, Fields, Saves } from '../shared/SettingRows.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
+import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 
 type LocalMetricKey = 'shown' | 'site' | 'calls' | 'way'
@@ -245,48 +247,6 @@ async function sha256Hex(value: string): Promise<string> {
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
-}
-
-function SettingsConnectionsLink({
-  projectName,
-  children,
-  className,
-}: {
-  projectName: string
-  children: ReactNode
-  className: string
-}) {
-  const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
-  if (!hasRouter) {
-    return (
-      <a href={`/projects/${encodeURIComponent(projectName)}/settings#connections`} className={className}>
-        {children}
-      </a>
-    )
-  }
-  return (
-    <Link to="/projects/$projectName/settings" params={{ projectName }} hash="connections" className={className}>
-      {children}
-    </Link>
-  )
-}
-
-function EmptyPanel({
-  title,
-  body,
-  action,
-}: {
-  title: string
-  body?: string
-  action?: ReactNode
-}) {
-  return (
-    <div className="mt-6 grid min-h-[360px] place-content-center justify-items-center gap-3 rounded-2xl bg-(--card) px-12 py-12 text-center">
-      <h2 className="text-heading-18 text-primary">{title}</h2>
-      {body ? <p className="max-w-[480px] text-copy-15 text-secondary">{body}</p> : null}
-      {action ? <div className="mt-2">{action}</div> : null}
-    </div>
-  )
 }
 
 function LocalSkeleton() {
@@ -784,19 +744,14 @@ export function GbpSection({
     return (
       <section className="min-w-0" aria-labelledby="local-presence-title">
         {pageHeader}
-        <EmptyPanel
+        <EmptyState
           title="Could not load Google Business Profile"
-          body={extractErrorMessage(connectionsQuery.error)}
           action={(
-            <button
-              type="button"
-              onClick={() => void connectionsQuery.refetch()}
-              className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked)"
-            >
-              Try again
-            </button>
+            <Button type="button" size="lg" variant="outline" onClick={() => void connectionsQuery.refetch()}>Try again</Button>
           )}
-        />
+        >
+          {extractErrorMessage(connectionsQuery.error)}
+        </EmptyState>
       </section>
     )
   }
@@ -805,18 +760,16 @@ export function GbpSection({
     return (
       <section className="min-w-0" aria-labelledby="local-presence-title">
         {pageHeader}
-        <EmptyPanel
+        <EmptyState
           title="Google Business Profile is not connected"
-          body="Connect it to see how people find this business on Google Search and Maps"
-          action={canManage ? (
-            <SettingsConnectionsLink
-              projectName={projectName}
-              className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse hover:opacity-90"
-            >
-              Connect Business Profile
-            </SettingsConnectionsLink>
-          ) : undefined}
-        />
+          action={canManage && (
+            <Button asChild size="lg">
+              <ConnectionsLink projectName={projectName}>Connect Business Profile</ConnectionsLink>
+            </Button>
+          )}
+        >
+          Connect it to see how people find this business on Google Search and Maps
+        </EmptyState>
       </section>
     )
   }
@@ -834,19 +787,14 @@ export function GbpSection({
     return (
       <section className="min-w-0" aria-labelledby="local-presence-title">
         {pageHeader}
-        <EmptyPanel
+        <EmptyState
           title="Could not load places"
-          body={extractErrorMessage(locationsQuery.error)}
           action={(
-            <button
-              type="button"
-              onClick={() => void locationsQuery.refetch()}
-              className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked)"
-            >
-              Try again
-            </button>
+            <Button type="button" size="lg" variant="outline" onClick={() => void locationsQuery.refetch()}>Try again</Button>
           )}
-        />
+        >
+          {extractErrorMessage(locationsQuery.error)}
+        </EmptyState>
       </section>
     )
   }
@@ -855,18 +803,16 @@ export function GbpSection({
     return (
       <section className="min-w-0" aria-labelledby="local-presence-title">
         {pageHeader}
-        <EmptyPanel
+        <EmptyState
           title="No place is followed yet"
-          body="Choose which Business Profile locations this project tracks."
-          action={canManage ? (
-            <SettingsConnectionsLink
-              projectName={projectName}
-              className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse hover:opacity-90"
-            >
-              Choose places
-            </SettingsConnectionsLink>
-          ) : undefined}
-        />
+          action={canManage && (
+            <Button asChild size="lg">
+              <ConnectionsLink projectName={projectName}>Choose places</ConnectionsLink>
+            </Button>
+          )}
+        >
+          Choose which Business Profile locations this project tracks.
+        </EmptyState>
       </section>
     )
   }
@@ -884,19 +830,14 @@ export function GbpSection({
     return (
       <section className="min-w-0" aria-labelledby="local-presence-title">
         {pageHeader}
-        <EmptyPanel
+        <EmptyState
           title="Local presence did not load"
-          body={summaryQuery.error ? extractErrorMessage(summaryQuery.error) : 'Try again in a moment.'}
           action={(
-            <button
-              type="button"
-              onClick={() => void summaryQuery.refetch()}
-              className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked)"
-            >
-              Try again
-            </button>
+            <Button type="button" size="lg" variant="outline" onClick={() => void summaryQuery.refetch()}>Try again</Button>
           )}
-        />
+        >
+          {summaryQuery.error ? extractErrorMessage(summaryQuery.error) : 'Try again in a moment.'}
+        </EmptyState>
       </section>
     )
   }

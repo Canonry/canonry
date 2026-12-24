@@ -68,6 +68,7 @@ import { Tick, Ticks } from '../components/shared/SettingRows.js'
 import { StoppedUpdates } from '../components/shared/StoppedUpdates.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
 import { Button } from '../components/ui/button.js'
+import { EmptyState } from '../components/shared/EmptyState.js'
 import {
   Sheet,
   SheetContent,
@@ -2146,21 +2147,16 @@ export function RunsPage() {
       )}
 
       {projects.length === 0 ? (
-        <div className="grid min-h-[320px] place-items-center rounded-2xl bg-(--card) p-12 text-center">
-          <div className="space-y-3">
-            <h2 className="text-heading-18 text-primary">No projects yet</h2>
-            <p className="max-w-[480px] text-copy-15 text-secondary">
-              Add a project to run AI checks, Agent Readiness audit scans, and data updates.
-            </p>
-            {canOperate ? (
-              <div className="pt-2">
-                <Button asChild className="h-10 rounded-lg text-copy-15-strong">
-                  <Link to="/setup" search={{ experience: 'platform' }}>Add project</Link>
-                </Button>
-              </div>
-            ) : null}
-          </div>
-        </div>
+        <EmptyState
+          title="No projects yet"
+          action={canOperate && (
+            <Button asChild size="lg">
+              <Link to="/setup" search={{ experience: 'platform' }}>Add project</Link>
+            </Button>
+          )}
+        >
+          Add a project to run AI checks, Agent Readiness audit scans, and data updates.
+        </EmptyState>
       ) : (
         <>
           <div className="mb-10 flex flex-wrap items-center gap-3">

@@ -800,25 +800,6 @@ export function activityPointDeltaChange(
   }
 }
 
-/** Frameless v8 empty state block (`.empty` in `parts.css`). */
-export function ActivityEmptyState({
-  title,
-  description,
-  action,
-}: {
-  title: string
-  description?: string
-  action?: ReactNode
-}) {
-  return (
-    <div className="grid min-h-[360px] content-center justify-items-center gap-3 rounded-2xl bg-(--card) p-12 text-center">
-      <p className="text-heading-18 text-primary">{title}</p>
-      {description ? <p className="mb-2 max-w-[480px] text-copy-15 text-secondary">{description}</p> : null}
-      {action}
-    </div>
-  )
-}
-
 /** Loading placeholder matching the v8 numbers strip and daily chart shape (`.ghost`). */
 export function ActivityLoadingState({ label = 'Loading Google Analytics…' }: { label?: string }) {
   return (

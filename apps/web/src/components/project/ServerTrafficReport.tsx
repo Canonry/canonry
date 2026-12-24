@@ -90,6 +90,7 @@ import {
 } from '../shared/ChartPrimitives.js'
 import { CountTabs, type CountTab } from '../shared/CountTabs.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
+import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
@@ -1181,22 +1182,16 @@ export function ServerTrafficReport({
       ) : isLoadingReport ? (
         <TrafficReportSkeleton />
       ) : activeSources.length === 0 ? (
-        <div className="grid place-items-center gap-3 py-16 text-center">
-          <h2 className="text-heading-18 text-primary">Server logs are not connected</h2>
-          <p className="max-w-[480px] text-copy-15 text-secondary">
-            Connect the site’s host to see which AI companies read it, and who arrives from their answers
-          </p>
-          {canConnect ? (
-            <Button
-              ref={connectOpener}
-              type="button"
-              className="mt-2 h-10 rounded-lg px-4 text-copy-15-strong"
-              onClick={() => setConnectOpen(true)}
-            >
+        <EmptyState
+          title="Server logs are not connected"
+          action={canConnect && (
+            <Button ref={connectOpener} type="button" size="lg" onClick={() => setConnectOpen(true)}>
               Connect server logs
             </Button>
-          ) : null}
-        </div>
+          )}
+        >
+          Connect the site’s host to see which AI companies read it, and who arrives from their answers
+        </EmptyState>
       ) : (
         <>
           <div className="mb-8 flex flex-wrap items-center justify-end gap-4">

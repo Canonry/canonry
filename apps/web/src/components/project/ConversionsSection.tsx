@@ -1,6 +1,5 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useRouter } from '@tanstack/react-router'
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -73,7 +72,9 @@ import {
   shouldConnectSeries,
   v8TooltipClassName,
 } from '../shared/ChartPrimitives.js'
+import { ConnectionsLink } from '../shared/ConnectionsLink.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
+import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
@@ -83,6 +84,7 @@ import { Field, Fields, Saves } from '../shared/SettingRows.js'
 import { SortableHeader, type SortDir } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
+import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 
 type ConversionsReport = '' | 'ads'
@@ -152,30 +154,6 @@ function isOtherChannelName(name: string): boolean {
   return normalized === '(other)' || normalized === 'other'
 }
 
-function SettingsConnectionsLink({
-  projectName,
-  children,
-  className,
-}: {
-  projectName: string
-  children: ReactNode
-  className: string
-}) {
-  const hasRouter = Boolean(useRouter({ warn: false }) as unknown)
-  if (!hasRouter) {
-    return (
-      <a href={`/projects/${encodeURIComponent(projectName)}/settings#connections`} className={className}>
-        {children}
-      </a>
-    )
-  }
-  return (
-    <Link to="/projects/$projectName/settings" params={{ projectName }} hash="connections" className={className}>
-      {children}
-    </Link>
-  )
-}
-
 function DailyDelta({
   current,
   previous,
@@ -206,24 +184,6 @@ function DailyDelta({
       <span>{formatPercent(Math.abs(pct), RatioUnits.percent)}</span>
       <span className="font-normal text-secondary">{basis}</span>
     </span>
-  )
-}
-
-function EmptyPanel({
-  title,
-  body,
-  action,
-}: {
-  title: string
-  body?: string
-  action?: ReactNode
-}) {
-  return (
-    <div className="mt-6 grid min-h-[360px] place-content-center justify-items-center gap-3 rounded-2xl bg-(--card) px-12 py-12 text-center">
-      <h2 className="text-heading-18 text-primary">{title}</h2>
-      {body ? <p className="max-w-[480px] text-copy-15 text-secondary">{body}</p> : null}
-      {action ? <div className="mt-2">{action}</div> : null}
-    </div>
   )
 }
 
@@ -537,36 +497,29 @@ function KeyEventsView({
 
   if (gaStatusQuery.isError) {
     return (
-      <EmptyPanel
+      <EmptyState
         title="Could not load Google Analytics status"
-        body={extractErrorMessage(gaStatusQuery.error)}
         action={(
-          <button
-            type="button"
-            onClick={() => void gaStatusQuery.refetch()}
-            className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked)"
-          >
-            Try again
-          </button>
+          <Button type="button" size="lg" variant="outline" onClick={() => void gaStatusQuery.refetch()}>Try again</Button>
         )}
-      />
+      >
+        {extractErrorMessage(gaStatusQuery.error)}
+      </EmptyState>
     )
   }
 
   if (!gaConnected) {
     return (
-      <EmptyPanel
+      <EmptyState
         title="Google Analytics is not connected"
-        body="Connect it to see key events, and the conversions each channel and AI assistant brings"
-        action={canManage ? (
-          <SettingsConnectionsLink
-            projectName={projectName}
-            className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse hover:opacity-90"
-          >
-            Connect Google Analytics
-          </SettingsConnectionsLink>
-        ) : undefined}
-      />
+        action={canManage && (
+          <Button asChild size="lg">
+            <ConnectionsLink projectName={projectName}>Connect Google Analytics</ConnectionsLink>
+          </Button>
+        )}
+      >
+        Connect it to see key events, and the conversions each channel and AI assistant brings
+      </EmptyState>
     )
   }
 
@@ -574,22 +527,24 @@ function KeyEventsView({
 
   if (overviewQuery.isError || !overviewQuery.data) {
     return (
-      <EmptyPanel
+      <EmptyState
         title="Key events did not load"
-        body={overviewQuery.error ? extractErrorMessage(overviewQuery.error) : 'Try again in a moment.'}
         action={(
-          <button
+          <Button
             type="button"
+            size="lg"
+            variant="outline"
             onClick={() => {
               void overviewQuery.refetch()
               void analysisQuery.refetch()
             }}
-            className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked)"
           >
             Try again
-          </button>
+          </Button>
         )}
-      />
+      >
+        {overviewQuery.error ? extractErrorMessage(overviewQuery.error) : 'Try again in a moment.'}
+      </EmptyState>
     )
   }
 
@@ -1225,36 +1180,29 @@ function GoogleAdsView({
 
   if (googleAdsStatusQuery.isError) {
     return (
-      <EmptyPanel
+      <EmptyState
         title="Could not load Google Ads status"
-        body={extractErrorMessage(googleAdsStatusQuery.error)}
         action={(
-          <button
-            type="button"
-            onClick={() => void googleAdsStatusQuery.refetch()}
-            className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked)"
-          >
-            Try again
-          </button>
+          <Button type="button" size="lg" variant="outline" onClick={() => void googleAdsStatusQuery.refetch()}>Try again</Button>
         )}
-      />
+      >
+        {extractErrorMessage(googleAdsStatusQuery.error)}
+      </EmptyState>
     )
   }
 
   if (!adsConnected) {
     return (
-      <EmptyPanel
+      <EmptyState
         title="Google Ads is not connected"
-        body="Connect it to see what ads cost and which conversions they bring"
-        action={canManage ? (
-          <SettingsConnectionsLink
-            projectName={projectName}
-            className="inline-flex h-10 items-center rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse hover:opacity-90"
-          >
-            Connect Google Ads
-          </SettingsConnectionsLink>
-        ) : undefined}
-      />
+        action={canManage && (
+          <Button asChild size="lg">
+            <ConnectionsLink projectName={projectName}>Connect Google Ads</ConnectionsLink>
+          </Button>
+        )}
+      >
+        Connect it to see what ads cost and which conversions they bring
+      </EmptyState>
     )
   }
 
@@ -1262,19 +1210,14 @@ function GoogleAdsView({
 
   if (performanceQuery.isError || !performanceQuery.data) {
     return (
-      <EmptyPanel
+      <EmptyState
         title="Google Ads data did not load"
-        body={performanceQuery.error ? extractErrorMessage(performanceQuery.error) : 'Try again in a moment.'}
         action={(
-          <button
-            type="button"
-            onClick={() => void performanceQuery.refetch()}
-            className="inline-flex h-10 items-center rounded-lg border border-(--line-control) px-4 text-copy-15-strong text-primary hover:bg-(--picked)"
-          >
-            Try again
-          </button>
+          <Button type="button" size="lg" variant="outline" onClick={() => void performanceQuery.refetch()}>Try again</Button>
         )}
-      />
+      >
+        {performanceQuery.error ? extractErrorMessage(performanceQuery.error) : 'Try again in a moment.'}
+      </EmptyState>
     )
   }
 
@@ -1543,12 +1486,9 @@ function GoogleAdsView({
   return (
     <>
       {!source ? (
-        <EmptyPanel title="Google Ads data is not read yet" />
+        <EmptyState title="Google Ads data is not read yet" />
       ) : totals.costMicros === 0 ? (
-        <EmptyPanel
-          title={`No ads ran in the last ${adsDays} days`}
-          body="Spend and conversions show here once an ad runs"
-        />
+        <EmptyState title={`No ads ran in the last ${adsDays} days`}>Spend and conversions show here once an ad runs</EmptyState>
       ) : (
         <TrendCard
           variant="v8"
@@ -1904,12 +1844,12 @@ function GoogleAdsView({
               <div className="space-y-4">
                 <p className="text-copy-15 text-secondary">{missingConnectionMessage}</p>
                 {canManage ? (
-                  <SettingsConnectionsLink
+                  <ConnectionsLink
                     projectName={projectName}
                     className="link text-copy-15-strong"
                   >
                     Project settings, Connections
-                  </SettingsConnectionsLink>
+                  </ConnectionsLink>
                 ) : null}
               </div>
             ) : (

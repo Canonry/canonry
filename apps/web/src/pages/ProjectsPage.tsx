@@ -5,9 +5,9 @@ import { Plus } from 'lucide-react'
 import { Link, useNavigate } from '@tanstack/react-router'
 
 import { Button } from '../components/ui/button.js'
+import { EmptyState } from '../components/shared/EmptyState.js'
 import { isEmbed } from '../api.js'
 import { shouldNavigateFromRowClick } from '../lib/row-navigation.js'
-import { Card } from '../components/ui/card.js'
 import { StatusBadge } from '../components/shared/StatusBadge.js'
 import { YamlApplyPanel } from '../components/project/YamlApplyPanel.js'
 import { useAccount } from '../contexts/account-context.js'
@@ -169,12 +169,12 @@ export function ProjectsPage() {
           totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="projects" />}
         </>
       ) : (
-        <Card className="surface-card empty-card">
-          <h3>No projects yet</h3>
-          <p className="supporting-copy">Add your site to track how AI answers mention and cite your brand.</p>
-          {isAdmin ? (
+        <EmptyState
+          title="No projects yet"
+          action={isAdmin && (
             <Button
               type="button"
+              size="lg"
               onClick={() => {
                 void navigate({
                   to: '/setup',
@@ -182,11 +182,13 @@ export function ProjectsPage() {
                 })
               }}
             >
-              <Plus className="size-4 mr-1.5" />
+              <Plus className="size-4" aria-hidden="true" />
               Add a project
             </Button>
-          ) : null}
-        </Card>
+          )}
+        >
+          Add your site to track how AI answers mention and cite your brand.
+        </EmptyState>
       )}
 
     </div>
