@@ -186,7 +186,7 @@ export function setupErrorMessage(error: unknown, fallback: string): string {
 
 /** Exposes only validation messages the API explicitly marks as operator-safe. */
 export function assignmentPreviewErrorMessage(error: unknown): string | { needsEngine: true } {
-  const fallback = 'Could not calculate assignment impact.'
+  const fallback = 'Could not check what this adds.'
   if (!(error instanceof ApiError) || error.code !== 'VALIDATION_ERROR' || error.details?.displayToOperator !== true) return fallback
   // Empty project providers can also mean automatic selection. Only the
   // server's compiled draft can tell us whether an engine is missing.

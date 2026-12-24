@@ -722,7 +722,7 @@ test('a failed setup read blocks setup instead of looking planless', async () =>
   await waitFor(() => {
     expect(screen.getByText('Could not load advanced measurement setup.')).toBeTruthy()
   })
-  expect(screen.queryByRole('button', { name: 'Review sitemap' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Read sitemap' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Publish setup' })).toBeNull()
 })
 
@@ -804,8 +804,6 @@ test('cached setup and queries remain usable when their background refresh fails
   expect(screen.getByRole('heading', { name: 'Properties' })).toBeTruthy()
   expect(screen.queryByText('Could not load the active measurement setup.')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Continue with 1 Property' }))
-  await waitFor(() => expect(screen.getByRole('heading', { name: 'Groups' })).toBeTruthy())
-  fireEvent.click(screen.getByRole('button', { name: 'Continue without groups' }))
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Queries' })).toBeTruthy())
   expect(screen.getByText('old service query')).toBeTruthy()
 })

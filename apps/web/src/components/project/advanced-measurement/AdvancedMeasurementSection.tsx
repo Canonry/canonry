@@ -1042,9 +1042,7 @@ export function AdvancedMeasurementSection({
               ? assignmentImpactFor(assignmentPreview)
               : null,
             assignmentError: assignmentPreviewError && typeof assignmentPreviewError !== 'string'
-              ? engineSettingsLink
-                ? <>Check assignment overrides, then retry. {engineSettingsLink}</>
-                : 'Check the engine for these assignments. If none is available, ask an admin to connect one, then retry.'
+              ? <>No answer engine is available for some assignments. {engineSettingsLink ?? 'Ask an administrator to connect one.'}</>
               : assignmentPreviewError,
             onRetryAssignment: () => { void retryFromLatest(setAssignmentPreviewRetry) },
             onAssign: () => { void assignSelectedQueries() },
