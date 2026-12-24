@@ -39,9 +39,10 @@ type Formatter = (value: unknown) => unknown
 const captured: {
   data: Array<Record<string, unknown>>
   tickFormatters: Formatter[]
-  labelFormatters: Formatter[]
   tooltipContents: React.ReactElement[]
-} = { data: [], tickFormatters: [], labelFormatters: [], tooltipContents: [] }
+  /** What the many-sided chart shows on hover, as the function it hands to Recharts. */
+  hovers: Array<(hover: { active: boolean; label: string; payload: unknown[] }) => React.ReactNode>
+} = { data: [], tickFormatters: [], tooltipContents: [], hovers: [] }
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
@@ -57,9 +58,9 @@ vi.mock('recharts', () => {
       if (tickFormatter) captured.tickFormatters.push(tickFormatter)
       return null
     },
-    Tooltip: ({ labelFormatter, content }: { labelFormatter?: Formatter; content?: React.ReactElement }) => {
-      if (labelFormatter) captured.labelFormatters.push(labelFormatter)
-      if (content) captured.tooltipContents.push(content)
+    Tooltip: ({ content }: { content?: React.ReactElement | (typeof captured.hovers)[number] }) => {
+      if (typeof content === 'function') captured.hovers.push(content)
+      else if (content) captured.tooltipContents.push(content)
       return null
     },
     YAxis: () => null,
@@ -87,8 +88,8 @@ afterEach(() => {
   cleanup()
   captured.data = []
   captured.tickFormatters = []
-  captured.labelFormatters = []
   captured.tooltipContents = []
+  captured.hovers = []
 })
 
 test('the pinned timezone really is west of UTC (guards every assertion below)', () => {
@@ -104,6 +105,14 @@ function scoreChartTooltipDate(row: Record<string, unknown>): string | null {
     { active: true, payload: [{ payload: row }] },
   )
   const { container, unmount } = render(tooltip)
+  const heading = container.querySelector('p')?.textContent ?? null
+  unmount()
+  return heading
+}
+
+/** The day the latest drawn chart names while the pointer is on it. */
+function hoverDate(day: string): string | null {
+  const { container, unmount } = render(<>{captured.hovers.at(-1)!({ active: true, label: day, payload: [{ name: 'Visits', value: 1 }] })}</>)
   const heading = container.querySelector('p')?.textContent ?? null
   unmount()
   return heading
@@ -358,9 +367,9 @@ test('a day-only chart hover names its calendar day in the one date style', asyn
   const { unmount } = render(<AnalyticsReport report={report} />)
   // The sync ran at 9:30 PM on Mar 31 in New York.
   expect(screen.getByText('Mar 30 to Mar 31 · Last sync Mar 31')).toBeTruthy()
-  expect([...new Set(captured.labelFormatters.map(label => label('2026-03-31')))]).toEqual(['Mar 31'])
+  expect(hoverDate('2026-03-31')).toBe('Mar 31')
   unmount()
-  captured.labelFormatters = []
+  captured.hovers = []
 
   onTestFinished(mockFetch((url) => {
     if (!pathOf(url).startsWith('/api/v1/projects/test-project/traffic/events')) throw new Error(`Unexpected fetch: ${url}`)
@@ -382,7 +391,6 @@ test('a day-only chart hover names its calendar day in the one date style', asyn
   await screen.findByText('Daily social arrivals')
   // Server days are UTC days, so these two times keep saying UTC.
   expect(screen.getByText(/^Social tracking started /).textContent).toBe('Social tracking started Mar 29, 1:00 AM UTC. Latest server data through Mar 31, 6:00 PM UTC.')
-  const hover = captured.labelFormatters.at(-1)!
-  expect(hover('2026-03-30')).toBe('Mar 30')
-  expect(hover('2026-03-31')).toBe('Mar 31 · Partial')
+  expect(hoverDate('2026-03-30')).toBe('Mar 30')
+  expect(hoverDate('2026-03-31')).toBe('Mar 31 · Partial')
 })

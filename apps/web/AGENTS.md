@@ -602,7 +602,15 @@ the period picker. Commit a range on Apply dates. Clearing text or URL filters
 keeps the applied range. Empty results must leave period controls reachable.
 Keep AI shares beside the trend in `ReportFacts` with distinct bases.
 
-Use one active Google report at a time. Keep the range and totals independent from table filters. Use `GscReportTable` for column order, narrow sort controls, page size and direct navigation. Show loaded-subset limits for local sorts, distinguish referring URLs from an inspection method and require deliberate live reads. See the [report matrix](../../docs/dashboard-design.md#table-behavior-for-every-report).
+Use one active Google report at a time. Keep the range and totals independent from table filters. Show loaded-subset limits for local sorts, distinguish referring URLs from an inspection method and require deliberate live reads. See the [report matrix](../../docs/dashboard-design.md#table-behavior-for-every-report).
+
+Both engines share the lists in `components/project/GscReportTable.tsx`. `useReportTable`
+searches, sorts and cuts the rows, with missing readings last in either direction.
+`ReportRows` draws them on one line each: ten at first, then more below them. A row's
+details open in a `RowSheet`, never in extra columns. `GscPerformance.tsx` lists one row a
+query (`/gsc/query-totals`), one row a page (`/gsc/top-pages`), or the saved rows by day.
+Only that last list goes page by page, because the server cuts it. A day picked on the
+chart narrows the lists and leaves the figures alone.
 
 ### Activity page
 
@@ -703,17 +711,17 @@ with the API's `periodComparison` and `trends`), `/bing/queries?groupBy=week`
 (the position figure, its `comparison`, and its weekly line), the `index-coverage`
 trend for Bing indexed pages, keyword demand, coverage, inspections, crawl stats,
 sitemaps and site settings. A query or page row opens on its own stored weeks
-(`match=exact&groupBy=week`); the other side of the pair (`/bing/query-pages`,
+(`match=exact&groupBy=week`) in a sheet; the other side of the pair (`/bing/query-pages`,
 `/bing/page-queries`) is a live Bing read behind "Load … from Bing", never
-automatic and absent in embeds. A refused live read shows a caution label with
-Bing's reason in the tooltip and a Retry. Before the first `bing-sync` the
-performance card becomes one "Sync Bing data now" card and demand, sitemaps and
-settings stay hidden. That card reads the latest `bing-sync` run (polling while it
+automatic and absent in embeds. A refused live read is a caution `Notice` with
+Bing's reason and "Try again". Before the first `bing-sync` the
+performance report is an `EmptyState` with "Sync Bing data now", and demand, sitemaps and
+settings stay hidden. It reads the latest `bing-sync` run (polling while it
 is queued or running), not its own state, so a sync still reads as running after
 leaving the tab or when Refresh search data started it; a failed run shows its
-error, and a run that finished after Bing's data was read reloads it; index coverage from inspections always shows. Lists show
-ten rows a page. The latest crawl day is the first row of Crawl by day, with a
-crawl-error caution on the card header, not a second figure row. Site settings is
+error, and a run that finished after Bing's data was read reloads it; index coverage from inspections always shows.
+The latest crawl day is the first row of Crawl by day, and its
+crawl errors are a caution `Notice` above the list, not a second figure row. Site settings is
 one row per setting (a value, or a count that opens to its rows); owner-only
 settings read "Owner key needed", never a failure. Every figure and change is the
 API's; the component counts list rows and lays out, nothing more.
@@ -734,8 +742,8 @@ embeds or the public demo, where the CLI steps remain the setup guide.
 
 Google's and Bing's sitemap cards are one `SitemapsCard` over the stored
 `GET /sitemaps` read (`canonry sitemaps`). Each shows the engine's list and,
-first, what it is missing (a caution count beside the title, and a "Missing"
-row saying where it was seen with a visible "Add to Google" / "Add to Bing").
+first until a column is sorted, what it is missing (a caution count beside the title, and a
+"Missing" row saying where it was seen with a visible "Add to Google" / "Add to Bing").
 The comparison is the API's; the card only lays it out. A row sent from here
 reads "Sent" until the next sync lists it. Typing a URL is "Add another".
 Rows (`SitemapTable`) show the path, one status badge (issue counts beside it),
@@ -1087,11 +1095,18 @@ boundary. Use spacing there, and plain disclosures inside bounded cards.
 The shared topbar's `ThemeSelector` uses icon options in `SegmentedRadioGroup`
 for Light/Dark/System and saves the choice in `canonry:theme`. Preserve its
 accessible names, tooltips, roving focus, and arrow-key selection.
-`WorkspaceTabs` drives the Search engines, History, Search Console coverage,
-both Bing lists, and the Queries, Research and discovery workspace tabs: one tab
-stop, Left/Right and Home/End activation, and a named `tabpanel` connected to
-the selected tab. Styles only unselected tabs take, such as a hover state, go in
-`inactiveTabClassName`. Use it for a new tab group.
+There are two kinds of tabs and no third. `WorkspaceTabs` switches between whole
+views (the reports of a page, Research, a site's Pages and Map). `CountTabs` shows
+the parts of one list, each with its count (Needs a fix, Passing). Both have one
+tab stop, Left/Right and Home/End activation, and a named `tabpanel` connected to
+the selected tab. With `menuOnPhone` a group that does not fit one phone line
+becomes a menu. `SegmentedRadioGroup` picks how one view is drawn or which source it
+reads, and has no panel.
+
+A list grows below its rows with `ShowMoreRows`. One that the server cuts goes page
+by page with `DataTablePagination`. Use a `ChoiceMenu` for a new filter, an
+`ActionMenu` for a set of commands and a `PeriodMenu` for a period. A native select
+belongs in a form's `Field`.
 `ThemeProvider` wraps `AuthGate`, applies the resolved mode to the document root,
 and follows OS/storage changes; Dark remains the initial default. The inline
 bootstrap in `index.html` resolves the same preference before paint, after the

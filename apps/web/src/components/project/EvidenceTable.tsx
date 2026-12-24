@@ -25,6 +25,7 @@ import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { MergedSources, SourceLink } from '../shared/SourceLink.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
 import { CountTabs, type CountTab } from '../shared/CountTabs.js'
+import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured } from './SentimentSection.js'
 import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
@@ -1201,7 +1202,7 @@ function EmbeddedEvidenceTable({
   onProviderSelectionChange?: (provider: string) => void
   addedQueries: readonly string[]
 }) {
-  const panelId = useId()
+  const viewId = useId()
   const optionsId = useId()
   const optionsButton = useRef<HTMLButtonElement>(null)
   const [optionsOpen, setOptionsOpen] = useState(false)
@@ -1298,29 +1299,7 @@ function EmbeddedEvidenceTable({
         onKeyDown={closeOptionsOnEscape}>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-label-13 text-secondary">History and previews</span>
-          <div className="query-evidence-tabs" role="tablist" aria-label="History and previews">
-            {(['mentions', 'citations'] as const).map(value => (
-              <button
-                key={value}
-                id={`${panelId}-${value}`}
-                type="button"
-                role="tab"
-                aria-controls={panelId}
-                aria-selected={mode === value}
-                tabIndex={mode === value ? 0 : -1}
-                onClick={() => setMode(value)}
-                onKeyDown={event => {
-                  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-                  event.preventDefault()
-                  const next = event.key === 'Home' ? 'mentions' : event.key === 'End' ? 'citations' : value === 'mentions' ? 'citations' : 'mentions'
-                  setMode(next)
-                  document.getElementById(`${panelId}-${next}`)?.focus()
-                }}
-              >
-                {value === 'mentions' ? 'Mentions' : 'Citations'}
-              </button>
-            ))}
-          </div>
+          <WorkspaceTabs id={viewId} label="History and previews" options={[['mentions', 'Mentions'], ['citations', 'Citations']]} value={mode} onChange={setMode} />
           <InfoTooltip text="Mentions track your brand or domain in answer text. Citations track your domain in source links. Each signal is measured independently." />
         </div>
         <div className="query-evidence-display-controls">
@@ -1348,7 +1327,7 @@ function EmbeddedEvidenceTable({
           </Button>
         </div>
       </div>
-      <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${mode}`}>
+      <div id={`${viewId}-panel`} role="tabpanel" aria-labelledby={`${viewId}-${mode}`}>
         <div className="query-evidence-table-wrap">
           <table className="evidence-table query-evidence-table @max-[48rem]:block @max-[48rem]:w-full @max-[48rem]:min-w-0">
             <thead className="@max-[48rem]:sr-only">

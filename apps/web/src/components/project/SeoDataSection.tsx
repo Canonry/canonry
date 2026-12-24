@@ -80,7 +80,9 @@ import {
   isEmbed,
   isPublicDemo,
 } from '../../api.js'
+import { useDebouncedValue } from '../../hooks/use-debounced-value.js'
 import { usePageChoice } from '../../hooks/use-page-choice.js'
+import { useRowRevealFocus } from '../../hooks/use-row-reveal-focus.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
@@ -93,6 +95,7 @@ import { trackUiFilterChange } from '../../lib/ui-telemetry.js'
 import { cn } from '../../lib/utils.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { ActionMenu } from '../shared/ActionMenu.js'
+import { CountTabs } from '../shared/CountTabs.js'
 import { DataTableSearch, DEFAULT_SHOW_MORE_STEP, MiddleTruncatedText, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
@@ -367,127 +370,12 @@ function parseLegacyTrackedShow(seoShow: string | undefined): TrackedFilterTab |
   }
 }
 
-function useDebouncedValue(value: string, delayMs = 250): string {
-  const [debounced, setDebounced] = useState(value.trim())
-  const trimmed = value.trim()
-  useEffect(() => {
-    if (trimmed === '') {
-      setDebounced('')
-      return
-    }
-    const timer = window.setTimeout(() => setDebounced(trimmed), delayMs)
-    return () => window.clearTimeout(timer)
-  }, [trimmed, delayMs])
-  return trimmed === '' ? '' : debounced
-}
-
-/** Moves keyboard focus to the first newly revealed row on Show more, or back to the control on Show fewer. */
-function useRowRevealFocus(rowCount: number) {
-  const tbodyRef = useRef<HTMLTableSectionElement>(null)
-  const buttonRef = useRef<HTMLButtonElement>(null)
-  const pendingFocusIndexRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    const focusIndex = pendingFocusIndexRef.current
-    if (focusIndex === null || rowCount <= focusIndex) return
-    pendingFocusIndexRef.current = null
-    const row = tbodyRef.current?.querySelectorAll<HTMLTableRowElement>('tr')[focusIndex]
-    const target = row?.querySelector<HTMLElement>('button, a, th, td') ?? row
-    if (target) {
-      if (!target.hasAttribute('tabindex') && target.tagName !== 'BUTTON' && target.tagName !== 'A') {
-        target.setAttribute('tabindex', '-1')
-      }
-      target.focus()
-    }
-  }, [rowCount])
-
-  const expectRevealAt = useCallback((index: number) => {
-    pendingFocusIndexRef.current = index
-  }, [])
-
-  const restoreControlFocus = useCallback(() => {
-    queueMicrotask(() => buttonRef.current?.focus())
-  }, [])
-
-  return { tbodyRef, buttonRef, expectRevealAt, restoreControlFocus }
-}
-
 const primaryBtnClass =
   'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11'
 const secondaryBtnClass =
   'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11'
-const countTabBaseClass =
-  'inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-copy-15 font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11'
 const selectFieldClass =
   'h-10 w-full rounded-lg border border-(--line-control) bg-bg px-3 text-copy-15 text-primary outline-none focus:border-(--you) focus:ring-1 focus:ring-(--you) disabled:opacity-50 pointer-coarse:min-h-11'
-
-function CountTabs<T extends string>({
-  tabs,
-  active,
-  onChange,
-  label,
-}: {
-  /** A tab whose count is not known yet shows its name alone. */
-  tabs: ReadonlyArray<{ key: T; label: string; count?: number }>
-  active: T
-  onChange: (key: T) => void
-  label: string
-}) {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-    const idx = tabs.findIndex(item => item.key === active)
-    if (idx < 0) return
-    let next: number | null = null
-    if (event.key === 'ArrowRight') next = (idx + 1) % tabs.length
-    else if (event.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length
-    else if (event.key === 'Home') next = 0
-    else if (event.key === 'End') next = tabs.length - 1
-    if (next === null) return
-    event.preventDefault()
-    onChange(tabs[next]!.key)
-    containerRef.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus()
-  }
-
-  return (
-    <div
-      ref={containerRef}
-      role="tablist"
-      aria-label={label}
-      onKeyDown={handleKeyDown}
-      className="flex min-w-0 flex-wrap items-center gap-0.5"
-    >
-      {tabs.map(tab => {
-        const selected = tab.key === active
-        return (
-          <button
-            key={tab.key}
-            type="button"
-            role="tab"
-            aria-selected={selected}
-            tabIndex={selected ? 0 : -1}
-            onClick={() => onChange(tab.key)}
-            className={cn(
-              countTabBaseClass,
-              selected
-                ? 'bg-(--picked) text-primary'
-                : 'text-secondary hover:text-primary',
-            )}
-          >
-            <span>{tab.label}</span>
-            {tab.count !== undefined && (
-              <>
-                {' '}
-                <em className="not-italic font-normal text-secondary tabular-nums">
-                  {INTEGER.format(tab.count)}
-                </em>
-              </>
-            )}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
 
 function RankingsError({ what, error, retry }: { what: string; error: unknown; retry: () => void }) {
   return (
@@ -1828,7 +1716,7 @@ function RankedSearchesAndPagesList({
       <div className="listhead flex flex-wrap items-center gap-4">
         <CountTabs
           label="Ranked items"
-          active={subTab}
+          value={subTab}
           onChange={next => {
             setSearchInput('')
             updateSearchParams({
@@ -2448,7 +2336,7 @@ function TrackedQueriesView({
           <CountTabs
             label="Query position filters"
             tabs={filterTabs}
-            active={effectiveTab}
+            value={effectiveTab}
             onChange={setActiveTab}
           />
           <div className="ml-auto">
@@ -2864,7 +2752,7 @@ function KeywordGapsView({
         <CountTabs
           label="Search gap categories"
           tabs={tabs}
-          active={effectiveTab}
+          value={effectiveTab}
           onChange={next => setActiveTab(next)}
         />
         <div className="ml-auto">
@@ -3148,7 +3036,7 @@ function SearchCompetitorsView({
           <CountTabs
             label="Competitor sets"
             tabs={tabs}
-            active={effectiveTab}
+            value={effectiveTab}
             onChange={setActiveTab}
           />
         ) : (

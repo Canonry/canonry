@@ -65,14 +65,13 @@ import { cn } from '../../lib/utils.js'
 import { useTriggerSiteAudit } from '../../queries/mutations.js'
 import { STATIC_VISIBILITY_STALE_MS } from '../../queries/query-client.js'
 import { WriteButton } from '../shared/AccessControls.js'
-import { ActionMenu } from '../shared/ActionMenu.js'
 import { formatObservedInstantLabel, observedInstant } from '../shared/ChartPrimitives.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { Field, Fields, Saves, Tick, Ticks } from '../shared/SettingRows.js'
-import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
+import { CountTabs } from '../shared/CountTabs.js'
 import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 import { MANAGED_SCANS_COPY, ManagedSweepStatus } from './ManagedSweepStatus.js'
@@ -3454,40 +3453,14 @@ export function SiteHealthSection({
       {availableTabs.length > 0 && activeTab && (
         <section ref={listHeadingRef} aria-label="Agent Readiness details" className="pt-4">
           <div className="listhead mb-3 flex flex-wrap items-center justify-between gap-4">
-            {/* Desktop count tabs */}
-            <div className="hidden min-[640px]:block">
-              <WorkspaceTabs
-                id={listTabsId}
-                label="Agent Readiness lists"
-                value={activeTab}
-                onChange={selectListTab}
-                options={availableTabs.map(([id, label, count]) => [
-                  id,
-                  `${label} ${count.toLocaleString('en-US')}`,
-                ])}
-                className="counts flex flex-wrap items-center gap-0.5"
-                tabClassName="h-9 rounded-lg px-3 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                activeTabClassName="bg-(--picked) text-primary"
-                inactiveTabClassName="text-secondary hover:text-primary"
-              />
-            </div>
-
-            {/* Narrow / mobile count menu */}
-            <div className="min-[640px]:hidden">
-              <ActionMenu
-                label={(() => {
-                  const active = availableTabs.find(([id]) => id === activeTab)!
-                  return `${active[1]} ${active[2].toLocaleString('en-US')}`
-                })()}
-                menuLabel="Agent Readiness lists"
-                items={availableTabs.map(([id, label, count]) => ({
-                  key: id,
-                  label: `${label} (${count.toLocaleString('en-US')})`,
-                  selected: id === activeTab,
-                  onSelect: () => selectListTab(id),
-                }))}
-              />
-            </div>
+            <CountTabs
+              id={listTabsId}
+              label="Agent Readiness lists"
+              tabs={availableTabs.map(([key, label, count]) => ({ key, label, count }))}
+              value={activeTab}
+              onChange={selectListTab}
+              menuOnPhone
+            />
 
             {activeTab !== 'fixed' && (
               <DataTableSearch

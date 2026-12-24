@@ -21,11 +21,13 @@ export interface PeriodMenuProps<TPeriod extends string = string> {
   formatPreset?: (preset: TPeriod) => string
   /** Offer an `"Other dates"` option with inline `From` and `To` date inputs. */
   allowCustomRange?: boolean
+  /** One day is enough: everything from it on, or everything up to it. */
+  openEnded?: boolean
   /** Active custom start date (`YYYY-MM-DD`). */
   from?: string
   /** Active custom end date (`YYYY-MM-DD`). */
   to?: string
-  /** Called automatically once both `from` and `to` are valid (`from <= to`). */
+  /** Called automatically once both `from` and `to` are valid (`from <= to`), or either of them with `openEnded`. */
   onCustomRangeChange?: (range: PeriodRange) => void
   /** Optional minimum date (`YYYY-MM-DD`) for custom range inputs. */
   minDate?: string
@@ -85,6 +87,7 @@ export function PeriodMenu<TPeriod extends string = string>({
   label = 'Time period',
   formatPreset,
   allowCustomRange = false,
+  openEnded = false,
   from = '',
   to = '',
   onCustomRangeChange,
@@ -103,7 +106,9 @@ export function PeriodMenu<TPeriod extends string = string>({
   const fromId = useId()
   const toId = useId()
 
-  const isCustomActive = allowCustomRange && ISO_DATE_RE.test(from) && ISO_DATE_RE.test(to)
+  const isRange = (first: string, last: string) => (openEnded ? Boolean(first || last) : Boolean(first && last))
+    && [first, last].every(day => !day || ISO_DATE_RE.test(day))
+  const isCustomActive = allowCustomRange && isRange(from, to)
 
   useEffect(() => {
     setDraftFrom(from)
@@ -124,7 +129,11 @@ export function PeriodMenu<TPeriod extends string = string>({
   const formatOption = formatPreset ?? formatPeriodPresetLabel
 
   const triggerLabel = useMemo(() => {
-    if (isCustomActive) return `${formatDateOnlyLabel(from)} to ${formatDateOnlyLabel(to)}`
+    if (isCustomActive) {
+      if (!to) return `From ${formatDateOnlyLabel(from)}`
+      if (!from) return `Through ${formatDateOnlyLabel(to)}`
+      return `${formatDateOnlyLabel(from)} to ${formatDateOnlyLabel(to)}`
+    }
     if (value !== null) return formatOption(value)
     return 'Other dates'
   }, [isCustomActive, from, to, value, formatOption])
@@ -163,9 +172,8 @@ export function PeriodMenu<TPeriod extends string = string>({
     setDraftFrom(nextFrom)
     setDraftTo(nextTo)
     if (
-      ISO_DATE_RE.test(nextFrom)
-      && ISO_DATE_RE.test(nextTo)
-      && nextFrom <= nextTo
+      isRange(nextFrom, nextTo)
+      && !(nextFrom && nextTo && nextFrom > nextTo)
       && (nextFrom !== from || nextTo !== to)
     ) {
       trackUiFilterChange('window')

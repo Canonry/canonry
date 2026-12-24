@@ -2,6 +2,7 @@ import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { GscQueryTotalsDto, GscTopPageRow } from '@canonry/canonry-contracts'
 
 // Recharts is stubbed out: this suite is about the metric selector and the
 // values on the tiles, which are the parts a person actually operates. The
@@ -31,6 +32,8 @@ vi.mock('recharts', () => {
 })
 
 import { GscSection } from '../src/components/project/GscSection.js'
+import { pinClockIn2026 } from './date-display.js'
+import { choose, chooseDates } from './menu.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(() => {
@@ -122,7 +125,12 @@ const COVERAGE_TREND = {
 
 function renderSection(
   daily: Record<string, unknown> = performanceDaily(),
-  opts: { trends?: (query: URLSearchParams) => Response | Promise<Response>; onRows?: (query: URLSearchParams) => void } = {},
+  opts: {
+    trends?: (query: URLSearchParams) => Response | Promise<Response>
+    onRows?: (query: URLSearchParams) => void
+    queries?: Partial<GscQueryTotalsDto>
+    pages?: GscTopPageRow[]
+  } = {},
 ) {
   const restoreFetch = mockFetch((url) => {
     const path = pathOf(url)
@@ -155,9 +163,12 @@ function renderSection(
       opts.onRows?.(new URLSearchParams(path.split('?')[1] ?? ''))
       return jsonResponse({ rows: [], totalMatching: 0, truncated: false, latestAvailableDate: '2026-07-04' })
     }
-    if (path.includes('/google/gsc/sitemaps')) {
-      return jsonResponse({ sitemaps: [], summary: { total: 0, indexes: 0, files: 0 }, preferredSubmissionUrls: [] })
+    if (path.includes('/google/gsc/query-totals')) {
+      const rows = opts.queries?.rows ?? []
+      return jsonResponse({ rows, totalMatching: rows.length, truncated: false, window: { startDate: null, endDate: null, earliestDataDate: '2026-07-01' }, ...opts.queries })
     }
+    if (path.includes('/google/gsc/top-pages')) return jsonResponse({ rows: opts.pages ?? [], totals: null, totalsSource: 'property-daily', rankedFrom: null, rankedThrough: null })
+    if (path.endsWith('/test-project/sitemaps')) return jsonResponse({ site: { scannedAt: null, runId: null, sitemaps: [] }, google: null, bing: null })
     if (path.includes('/google/gsc/inspections')) return jsonResponse([])
     if (path.includes('/google/gsc/deindexed')) return jsonResponse([])
     if (path.includes('/google/gsc/coverage/history')) return jsonResponse([])
@@ -176,6 +187,9 @@ function renderSection(
     </QueryClientProvider>,
   )
 }
+
+/** The help beside the figures, whose name is its whole text. */
+const COMPARISON_HELP = /^Tile percentages compare/
 
 function tile(label: string): HTMLButtonElement {
   return screen.getByRole('button', { name: new RegExp(`^${label}`) }) as HTMLButtonElement
@@ -211,7 +225,7 @@ test('Search Console tiles report totals, selected metrics and prior-period chan
   // Position FALLING is good news, the case a naive arrow gets backwards: the
   // arrow follows the number down, and the words and colour call it better.
   expect(position.getAttribute('aria-label')).toBe('Avg position 10.5, down 2.0 vs prior 2 days, an improvement')
-  expect(within(position).getByText('2.0').className).toContain('text-positive')
+  expect(within(position).getByText('2.0').closest('.delta')!.className).toContain('text-positive')
 })
 
 test('renders a flat period as no change, and a zero baseline as new rather than a percentage', async () => {
@@ -273,9 +287,9 @@ test('says so plainly when the server predates the comparison field', async () =
   // a flat reading that implies the metric did not move.
   expect(tile('Clicks').textContent).toContain('No comparison period')
   expect(tile('Clicks').textContent).not.toMatch(/Infinity|NaN|0%/)
-  const label = screen.getByRole('button', { name: /case-insensitive substrings/ }).getAttribute('aria-label')
+  const label = screen.getByRole('button', { name: COMPARISON_HELP }).getAttribute('aria-label')
   expect(label).toMatch(/compare the selected window with the equal-length period before it/)
-  expect(label).toMatch(/Click any day to filter/)
+  expect(label).toMatch(/Click any day to narrow the lists below to it/)
 })
 
 test('preserves tiny movement and marks a rising average position as worse', async () => {
@@ -301,7 +315,7 @@ test('preserves tiny movement and marks a rising average position as worse', asy
   // Position ROSE, a worse rank. A server without `difference` falls back to
   // the ratio; the arrow follows the number up and the words call it a decline.
   expect(tile('Avg position').getAttribute('aria-label')).toBe('Avg position 10.5, up 25.0% vs prior 2 days, a decline')
-  expect(within(tile('Avg position')).getByText('25.0%').className).toContain('text-negative')
+  expect(within(tile('Avg position')).getByText('25.0%').closest('.delta')!.className).toContain('text-negative')
 })
 
 test('adds indexed pages from the stored coverage trend as figures that chart in place of the others', async () => {
@@ -327,27 +341,27 @@ test('a position change under a tenth of a place reads <0.1, never 0.0', async (
 })
 
 test('indexed pages follow the chart\u2019s custom date range, not the window', async () => {
+  pinClockIn2026()
   const requests: Array<Record<string, string>> = []
   renderSection(performanceDaily(), { trends: (query) => { requests.push(Object.fromEntries(query)); return jsonResponse(COVERAGE_TREND) } })
   await waitFor(() => screen.getByRole('button', { name: /^Google 44/ }))
   expect(requests.at(-1)).toEqual({ surface: 'index-coverage', window: '30d' })
 
-  const period = within(screen.getByRole('group', { name: 'Search Console time period' }))
-  fireEvent.click(period.getByRole('button', { name: 'Custom' }))
-  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-07-02' } })
-  fireEvent.change(screen.getByLabelText('Through'), { target: { value: '2026-07-03' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Apply dates' }))
+  // One day is a range of its own: everything from it on.
+  chooseDates('Last 30 days', { from: '2026-07-02' })
+  await waitFor(() => expect(requests.at(-1)).toEqual({ surface: 'index-coverage', startDate: '2026-07-02' }))
+  chooseDates('From Jul 2', { to: '2026-07-03' })
   await waitFor(() => expect(requests.at(-1)).toEqual({ surface: 'index-coverage', startDate: '2026-07-02', endDate: '2026-07-03' }))
 
   // Clearing a search for individual rows must leave the shared chart period intact.
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Filter search queries' }), { target: { value: 'coatings' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Apply filters' }))
+  const search = screen.getByRole('searchbox', { name: 'Find a query' }) as HTMLInputElement
+  expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull()
+  fireEvent.change(search, { target: { value: 'coatings' } })
   fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
-  const custom = period.getByRole('button', { name: 'Custom' })
-  expect(custom.getAttribute('aria-pressed')).toBe('true')
-  fireEvent.click(custom)
+  expect(search.value).toBe('')
+  fireEvent.click(screen.getByRole('button', { name: 'Jul 2 to Jul 3' }))
   expect((screen.getByLabelText('From') as HTMLInputElement).value).toBe('2026-07-02')
-  expect((screen.getByLabelText('Through') as HTMLInputElement).value).toBe('2026-07-03')
+  expect((screen.getByLabelText('To') as HTMLInputElement).value).toBe('2026-07-03')
 })
 
 test('a window change keeps the indexed pages on screen until the new figures arrive', async () => {
@@ -359,7 +373,7 @@ test('a window change keeps the indexed pages on screen until the new figures ar
   })
   await waitFor(() => screen.getByRole('button', { name: /^Google 44/ }))
 
-  fireEvent.click(within(screen.getByRole('group', { name: 'Search Console time period' })).getByRole('button', { name: '90d' }))
+  choose('Last 30 days', 'Last 90 days')
   await waitFor(() => expect(release).toBeDefined())
   // The 30-day figures stay while the 90-day read is in flight, so the row never jumps.
   expect(screen.getByRole('button', { name: /^Google 44/ })).toBeTruthy()
@@ -417,29 +431,29 @@ test('the tooltip explains filters and the comparison survives hiding fitted tre
 })
 
 test('clicking a day drills the table into that date, and clicking it again clears', async () => {
+  pinClockIn2026()
   const reads: URLSearchParams[] = []
   renderSection(performanceDaily(), { onRows: query => reads.push(query) })
   const day = await screen.findByRole('button', { name: 'Chart day 2026-07-03' })
-  const filter = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Filter the table to a single day' })
-  expect(filter.value).toBe('')
+  expect(screen.getByRole('button', { name: 'All days' })).not.toBeNull()
   fireEvent.click(day)
   await waitFor(() => expect(reads.at(-1)?.get('startDate')).toBe('2026-07-03'))
   expect(reads.at(-1)?.get('endDate')).toBe('2026-07-03')
-  expect(filter.value).toBe('2026-07-03')
+  expect(screen.getByRole('button', { name: 'Jul 3' })).not.toBeNull()
   fireEvent.click(day)
-  expect(filter.value).toBe('')
+  expect(screen.getByRole('button', { name: 'All days' })).not.toBeNull()
   expect(tile('Clicks').textContent).toContain('50')
 })
 
-test('the filter explanation is a tooltip, not a paragraph on the page', async () => {
+test('the comparison explanation is a tooltip, not a paragraph on the page', async () => {
   renderSection()
   await waitFor(() => expect(tile('Clicks')).not.toBeNull())
 
   // The prose used to sit under the filter row. It must not be body copy.
-  expect(screen.queryByText(/match case-insensitive substrings/)).toBeNull()
-  // It survives on the heading's tooltip trigger, so nothing is lost for
+  expect(screen.queryByText(COMPARISON_HELP)).toBeNull()
+  // It survives on the tooltip trigger beside the figures, so nothing is lost for
   // assistive tech or for tests that look it up by accessible name.
-  const trigger = screen.getByRole('button', { name: /case-insensitive substrings/ })
+  const trigger = screen.getByRole('button', { name: COMPARISON_HELP })
   expect(trigger).not.toBeNull()
   // Both ranges by name. "vs prior 2d" on a tile does not say WHICH two days,
   // and a reader who cannot see the periods cannot check the percentage.
@@ -449,9 +463,9 @@ test('the filter explanation is a tooltip, not a paragraph on the page', async (
   // This fixture sends no `basis` — a server older than the field. It never
   // claimed the window was split, so the tooltip must not claim it either.
   expect(trigger.getAttribute('aria-label')).not.toMatch(/trailing half of the selected window/)
-  expect(trigger.getAttribute('aria-label')).toMatch(/optional trend line shows the fitted direction/)
+  expect(trigger.getAttribute('aria-label')).toMatch(/trend line shows the fitted direction/)
   expect(trigger.getAttribute('aria-label')).not.toMatch(/fitted trend's relative change/)
-  expect(trigger.getAttribute('aria-label')).toMatch(/Click any day to filter/)
+  expect(trigger.getAttribute('aria-label')).toMatch(/Click any day to narrow the lists below to it/)
 })
 
 test('survives a response from a server that predates position/trends/window', async () => {
@@ -478,16 +492,23 @@ test('says so when the position figure covers only part of the window', async ()
 })
 
 test('exposes a keyboard-reachable control for every day the chart can drill into', async () => {
+  pinClockIn2026()
   renderSection()
-  const picker = await screen.findByRole('combobox', { name: 'Filter the table to a single day' }) as HTMLSelectElement
-  expect([...picker.options].map(option => option.value)).toEqual(['', ...DAILY.map(day => day.date)])
-  fireEvent.change(picker, { target: { value: '2026-07-03' } })
-  expect(picker.value).toBe('2026-07-03')
-  fireEvent.click(within(screen.getByRole('group', { name: 'Search Console time period' })).getByRole('button', { name: '7d' }))
-  expect(picker.value).toBe('')
+  await waitFor(() => expect(tile('Clicks')).not.toBeNull())
+  // The latest day first, and each says how much there is to see.
+  expect(choose('All days', /^Jul 3/)).toEqual([
+    'All days',
+    'Jul 4, 20 clicks, shown 400 times', 'Jul 3, 15 clicks, shown 600 times',
+    'Jul 2, 10 clicks, shown 800 times', 'Jul 1, 5 clicks, shown 1,000 times',
+  ])
+  expect(screen.getByRole('button', { name: 'Jul 3' })).not.toBeNull()
+  // A new period drops the day, which may lie outside it.
+  choose('Last 30 days', 'Last 7 days')
+  expect(await screen.findByRole('button', { name: 'All days' })).not.toBeNull()
 })
 
 test('plots one row per calendar day, so a quiet gap is not compressed', async () => {
+  pinClockIn2026()
   // Four dates across a ten-day span. The server fits over the CALENDAR, so the
   // chart has to plot the calendar too — against the four measured rows the
   // trend line traversed a third of its range and ended on the wrong value.
@@ -529,8 +550,65 @@ test('plots one row per calendar day, so a quiet gap is not compressed', async (
   expect(screen.getByText('vs prior 5 days')).not.toBeNull()
   // The drill controls stay on the MEASURED days — an empty day is nothing to
   // drill into — which is how we can tell the two series apart.
-  const picker = screen.getByRole('combobox', { name: 'Filter the table to a single day' }) as HTMLSelectElement
-  expect([...picker.options].map(option => option.value)).toEqual(['', '2026-04-01', '2026-04-02', '2026-04-03', '2026-04-10'])
+  const days = screen.getAllByRole('button', { name: /^Chart day / })
+  expect(days).toHaveLength(10)
+  expect(choose('All days', 'All days')).toEqual([
+    'All days', 'Apr 10, 7 clicks, shown 70 times', 'Apr 3, 8 clicks, shown 80 times', 'Apr 2, 9 clicks, shown 90 times', 'Apr 1, 10 clicks, shown 100 times',
+  ])
+})
+
+/** Two queries: the first has the clicks, the second the better rank. */
+const QUERY_TOTALS: GscQueryTotalsDto['rows'] = [
+  { query: 'epoxy flooring', clicks: 30, impressions: 900, ctr: 1 / 30, position: 8.4, days: 4, source: 'google' },
+  { query: 'garage coating', clicks: 12, impressions: 100, ctr: 0.12, position: 2.1, days: 3, source: 'google' },
+]
+
+function listed(table: string): string[][] {
+  return within(screen.getByRole('table', { name: table })).getAllByRole('row').slice(1)
+    .map(row => within(row).getAllByRole('cell').map(cell => cell.textContent ?? ''))
+}
+
+test('lists one row for each query and each page, whatever days they were seen on', async () => {
+  renderSection(performanceDaily(), {
+    queries: { rows: QUERY_TOTALS },
+    pages: [{ page: 'https://example.com/floors/', clicks: 42, impressions: 1000, ctr: 0.042 }],
+  })
+  expect(await screen.findByRole('tab', { name: 'Queries 2', selected: true })).not.toBeNull()
+  // Most clicks first, as in Search Console.
+  expect(listed('Queries')).toEqual([
+    ['epoxy flooring', '30', '900', '3.3%', '8.4'],
+    ['garage coating', '12', '100', '12.0%', '2.1'],
+  ])
+  // The best rank is the smallest number, so one press on Avg position puts it on top.
+  fireEvent.click(within(screen.getByRole('table', { name: 'Queries' })).getByRole('button', { name: /^Avg position/ }))
+  expect(listed('Queries').map(([query]) => query)).toEqual(['garage coating', 'epoxy flooring'])
+  choose('Any position', 'Beyond 10')
+  expect(screen.getByText('No rows match these filters.')).not.toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }))
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a query' }), { target: { value: 'EPOXY' } })
+  expect(await screen.findByRole('tab', { name: 'Queries 1' })).not.toBeNull()
+  expect(listed('Queries')).toHaveLength(1)
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Pages 1' }))
+  expect(listed('Pages')).toEqual([['example.com/floors/', '42', '1,000', '4.2%']])
+  expect(screen.getByRole('link', { name: 'example.com/floors/' }).getAttribute('href')).toBe('https://example.com/floors/')
+  // Google keeps no position for a page here, so the list offers no filter by it.
+  expect(screen.queryByRole('button', { name: 'Any position' })).toBeNull()
+})
+
+test('says what the list of queries leaves out, and nothing when it is whole', async () => {
+  pinClockIn2026()
+  renderSection(performanceDaily(), { queries: { rows: QUERY_TOTALS } })
+  await screen.findByRole('table', { name: 'Queries' })
+  expect(screen.queryByText(/most clicks of|Saved queries start|counts twice/)).toBeNull()
+  cleanup()
+
+  renderSection(performanceDaily(), { queries: {
+    rows: [...QUERY_TOTALS, { ...QUERY_TOTALS[1]!, query: 'garage floor', source: 'mixed' }], totalMatching: 1_240, truncated: true,
+    window: { startDate: '2026-07-01', endDate: '2026-07-04', earliestDataDate: '2026-07-03' },
+  } })
+  await screen.findByRole('tab', { name: 'Queries 1,240' })
+  expect(screen.getByText(/The 500 queries with the most clicks of 1,240\. Search and sorting cover these\. Saved queries start Jul 3\. On days without Google’s own total for a query, one search that showed two pages counts twice\./)).not.toBeNull()
 })
 
 // Where the rest of the section's explanatory copy lives is asserted in
@@ -582,7 +660,7 @@ test('the tooltip names both compared periods when they are the window and the o
   }))
   await waitFor(() => expect(tile('Clicks')).not.toBeNull())
 
-  const label = screen.getByRole('button', { name: /case-insensitive substrings/ }).getAttribute('aria-label')
+  const label = screen.getByRole('button', { name: COMPARISON_HELP }).getAttribute('aria-label')
   expect(label).toMatch(
     /Tile percentages compare these 4 days \(2026-07-03 to 2026-07-04\) with the 4 days before them \(2026-07-01 to 2026-07-02\)\./,
   )
@@ -596,7 +674,7 @@ test('the tooltip explains a split window instead of leaving the halved length u
   }))
   await waitFor(() => expect(tile('Clicks')).not.toBeNull())
 
-  const label = screen.getByRole('button', { name: /case-insensitive substrings/ }).getAttribute('aria-label')
+  const label = screen.getByRole('button', { name: COMPARISON_HELP }).getAttribute('aria-label')
   // Same two ranges first — the reader still gets the dates behind the number.
   expect(label).toMatch(
     /Tile percentages compare these 2 days \(2026-07-03 to 2026-07-04\) with the 2 days before them \(2026-07-01 to 2026-07-02\)\./,

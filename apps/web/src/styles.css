@@ -3374,18 +3374,6 @@
     @apply mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-y border-subtle py-1;
   }
 
-  .query-evidence-tabs {
-    @apply flex gap-3;
-  }
-
-  .query-evidence-tabs > button {
-    @apply min-h-9 border-b-2 border-transparent py-2 text-secondary transition-colors hover:text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 text-button-14 pointer-coarse:min-h-11;
-  }
-
-  .query-evidence-tabs > button[aria-selected='true'] {
-    @apply border-strong text-heading;
-  }
-
   .query-evidence-display-controls {
     @apply flex flex-wrap items-center gap-x-5 gap-y-1;
   }
@@ -4236,14 +4224,6 @@
 
   /* On phones keep each page and its Google readings in the same viewport. */
   @media (width < 40rem) {
-    [data-gsc-report] .segmented-option {
-      @apply min-h-10 px-2;
-    }
-
-    [data-gsc-report] .info-tooltip-trigger {
-      @apply min-h-7 min-w-7;
-    }
-
     .gsc-report-table,
     .gsc-report-table tbody {
       @apply block;

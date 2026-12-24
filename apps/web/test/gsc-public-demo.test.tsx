@@ -1,7 +1,7 @@
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
 vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
@@ -61,10 +61,9 @@ test('public demo opens synthetic AI reports while configuration and live sitema
 
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Search performance' })).not.toBeNull())
   fireEvent.click(screen.getByRole('tab', { name: 'Inspections' }))
-  const inspectionFilter = screen.getByRole('textbox', { name: 'Filter exact URL' })
-  fireEvent.change(inspectionFilter, { target: { value: 'https://example.com/saved-page' } })
-  expect(screen.getByLabelText('Filter exact URL')).toBe(inspectionFilter)
-  expect(screen.getByText('Filter exact URL').textContent).toBe('Filter exact URL')
+  // A whole address also asks for that page's own inspections, which can be older than the latest hundred.
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a page' }), { target: { value: 'https://example.com/saved-page' } })
+  await waitFor(() => expect(requests.some(path => path.includes('/google/gsc/inspections?') && path.includes('url=https%3A%2F%2Fexample.com%2Fsaved-page'))).toBe(true))
   expect(requests).not.toContain('/api/v1/settings')
   expect(requests.some((path) => path.includes('/google/properties'))).toBe(false)
   expect(requests.some((path) => path.includes('/google/gsc/sitemaps'))).toBe(false)
@@ -72,9 +71,9 @@ test('public demo opens synthetic AI reports while configuration and live sitema
   expect(screen.queryByRole('heading', { name: 'Sitemaps' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Add another' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Inspect URL' })).toBeNull()
-  expect(screen.queryByText('Setup & Configuration')).toBeNull()
+  expect(screen.queryByRole('heading', { name: 'Setup' })).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'AI performance' }))
-  await screen.findByRole('link', { name: 'https://example.com/roofing/' })
+  expect((await screen.findByRole('link', { name: 'example.com/roofing/' })).getAttribute('href')).toBe('https://example.com/roofing/')
   expect(requests.some(path => path.includes('/google/gsc/report?') && path.includes('scope=generativeAi'))).toBe(true)
   expect(requests.some(path => path.includes('/google/gsc/sitemaps'))).toBe(false)
   expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
@@ -125,14 +124,17 @@ test.each([
   fireEvent.click(screen.getByRole('tab', { name: 'Inspections' }))
   expect(screen.getByRole('heading', { name: 'Inspection log' })).toBeTruthy()
   if (access.apiKey?.projectId) {
-    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
+    // The site belongs to the whole account, so a project writer sees no row to change it.
+    expect(within(screen.getByRole('region', { name: 'Setup' })).getAllByRole('button').map(row => row.textContent)).toEqual(['Import30 days', 'Connectionexample.comAuthorized'])
+    fireEvent.click(screen.getByRole('button', { name: /^Import/ }))
     expect(screen.getByRole('button', { name: 'Queue sync' }).hasAttribute('disabled')).toBe(true)
-    expect(screen.queryByRole('combobox', { name: 'Property URL' })).toBeNull()
+    expect(screen.getByText('Ask an administrator to select a Search Console property.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /^Connection/ }))
+    expect(screen.getByRole('button', { name: 'Disconnect' })).toBeTruthy()
   } else {
     expect(screen.queryByRole('button', { name: 'Inspect URL' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Setup & Configuration' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Setup' })).toBeNull()
   }
   expect(requests.filter(path => /\/google\/(?:properties|gsc\/report)|\/settings/.test(path))).toEqual([])
 })

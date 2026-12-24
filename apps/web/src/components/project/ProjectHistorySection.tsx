@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type KeyboardEvent } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Plus } from 'lucide-react'
 import { getApiV1ProjectsByNameHistorySummaryOptions } from '@canonry/canonry-api-client/react-query'
@@ -7,7 +7,6 @@ import { getEmbedConfig, heyClient, isEmbed, isPublicDemo } from '../../api.js'
 import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { effectiveEmbedProjectTabs, isEmbedProjectTabAllowed } from '../../embed.js'
-import { cn } from '../../lib/utils.js'
 import {
   AuditHistoryPanel,
   formatHistoryWindowPreset,
@@ -15,6 +14,7 @@ import {
   sinceForHistoryWindow,
   type HistoryWindow,
 } from '../shared/AuditHistoryPanel.js'
+import { CountTabs } from '../shared/CountTabs.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { AddTeamNoteSheet, TeamNotes } from './TeamNotes.js'
 
@@ -119,60 +119,10 @@ export function ProjectHistorySection({
     { key: 'notes', label: 'Team notes', count: summaryQuery.data?.notes },
   ]
 
-  function handleTabKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const index = tabs.findIndex(tab => tab.key === view)
-    let next: number | null = null
-    switch (event.key) {
-      case 'ArrowRight': next = (index + 1) % tabs.length; break
-      case 'ArrowLeft': next = (index - 1 + tabs.length) % tabs.length; break
-      case 'Home': next = 0; break
-      case 'End': next = tabs.length - 1; break
-      default: return
-    }
-    event.preventDefault()
-    setView(tabs[next]!.key)
-    event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]!.focus()
-  }
-
   return (
     <div className="mt-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div
-          role="tablist"
-          aria-label="Project history views"
-          className="flex flex-wrap items-center gap-1"
-          onKeyDown={handleTabKeyDown}
-        >
-          {tabs.map(tab => {
-            const active = view === tab.key
-            return (
-              <button
-                key={tab.key}
-                id={`${tabsId}-${tab.key}`}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                aria-controls={`${tabsId}-panel`}
-                tabIndex={active ? 0 : -1}
-                onClick={() => setView(tab.key)}
-                className={cn(
-                  'inline-flex h-9 items-center gap-2 rounded-lg px-3 text-copy-14 transition-colors pointer-coarse:min-h-11',
-                  'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)',
-                  active
-                    ? 'bg-(--picked) font-medium text-primary'
-                    : 'text-secondary hover:bg-(--picked)/50 hover:text-primary',
-                )}
-              >
-                <span>{tab.label}</span>
-                {tab.count !== undefined ? (
-                  <span className="tabular-nums text-secondary">
-                    {tab.count.toLocaleString('en-US')}
-                  </span>
-                ) : null}
-              </button>
-            )
-          })}
-        </div>
+        <CountTabs id={tabsId} menuOnPhone label="Project history views" tabs={tabs} value={view} onChange={setView} />
 
         <div className="flex flex-wrap items-center gap-3">
           <PeriodMenu

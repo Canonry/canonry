@@ -11,6 +11,8 @@ vi.mock('recharts', () => {
 import { GscSection } from '../src/components/project/GscSection.js'
 import { createQueryClient } from '../src/queries/query-client.js'
 import { invalidateProjectQueryDomain } from '../src/queries/query-invalidation.js'
+import { pinClockIn2026 } from './date-display.js'
+import { choose, chooseDates } from './menu.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
 afterEach(cleanup)
@@ -62,14 +64,21 @@ function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'lis
       bing: null,
     })
     if (path.endsWith('/google/gsc/performance/daily')) return jsonResponse({ totals: { clicks: 0, impressions: 0, ctr: 0 }, daily: [] })
+    const previous = propertyId === 'sc-domain:previous.example'
     if (path.endsWith('/google/gsc/performance')) {
       if (performance) return performance(new URL(url).searchParams)
-      const rows = propertyId === 'sc-domain:previous.example' ? [{
+      const rows = previous ? [{
         date: '2026-11-02', query: 'previous site query', page: 'https://previous.example/guide',
         clicks: 20, impressions: 500, ctr: 0.04, position: 6,
       }] : []
       return reply({ rows, totalMatching: rows.length, truncated: false, latestAvailableDate: rows[0]?.date ?? null })
     }
+    if (path.endsWith('/google/gsc/query-totals')) return reply({
+      rows: previous ? [{ query: 'previous site query', clicks: 20, impressions: 500, ctr: 0.04, position: 6, days: 1, source: 'google' }] : [],
+      totalMatching: previous ? 1 : 0, truncated: false, window: { startDate: null, endDate: null },
+    })
+    if (path.endsWith('/google/gsc/top-pages')) return reply({ rows: [], totals: null, totalsSource: 'property-daily', rankedFrom: null, rankedThrough: null })
+    if (path.endsWith('/trends')) return jsonResponse({ project: 'sample', surface: 'index-coverage', window: '30d', startDate: null, endDate: null, groups: [] })
     if (path.endsWith('/google/gsc/coverage')) return jsonResponse(null)
     if (['/inspections', '/deindexed', '/coverage/history'].some(suffix => path.endsWith(suffix))) return jsonResponse([])
     throw new Error(`Unexpected fetch: ${path}`)
@@ -83,6 +92,12 @@ function mountSection({ propertyId = 'sc-domain:example.com', sitemapList = 'lis
   const mounted = render(section('sample'))
   return { client, requests, ...mounted, switchProject: (name: string) => mounted.rerender(section(name)),
     refreshStoredData: (nonce: number) => mounted.rerender(section('sample', nonce)) }
+}
+
+/** The setup row that holds the Search Console property, and the picker inside it. */
+const PROPERTY = {
+  row: () => screen.getByRole('button', { name: /^Property/ }),
+  picker: () => screen.getByRole<HTMLSelectElement>('combobox', { name: 'Search Console property' }),
 }
 
 test('connected mount reads the stored sitemap list, never Google live', async () => {
@@ -113,6 +128,7 @@ test('the last Search Console row remains reachable when just one row spills ont
     return jsonResponse({ rows: rows.slice(offset, offset + limit), totalMatching: rows.length, truncated: offset + limit < rows.length, latestAvailableDate: '2026-11-02' })
   } })
 
+  fireEvent.click(await screen.findByRole('tab', { name: 'By day 11' }))
   await screen.findByText('roof repair district 10')
   expect(screen.queryByText('roof repair district 11')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Next' }))
@@ -133,10 +149,10 @@ test('an embedded dashboard never offers live AI reports even with an admin sess
 test('opening setup loads properties once and reopening uses the minute cache', async () => {
   const { requests } = mountSection()
   await screen.findByRole('heading', { name: 'Search performance' })
-  fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
-  await waitFor(() => expect((screen.getByRole('combobox', { name: 'Property URL' }) as HTMLSelectElement).value).toBe('sc-domain:example.com'))
-  fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
+  fireEvent.click(PROPERTY.row())
+  await waitFor(() => expect(PROPERTY.picker().value).toBe('sc-domain:example.com'))
+  fireEvent.click(PROPERTY.row())
+  fireEvent.click(PROPERTY.row())
   await waitFor(() => expect((screen.getByRole('button', { name: 'Refresh properties' }) as HTMLButtonElement).disabled).toBe(false))
   expect(requests.filter(path => path.endsWith('/google/properties'))).toHaveLength(1)
 })
@@ -156,8 +172,8 @@ test('a missing website requires an explicit choice before replacing saved histo
   await screen.findByRole('heading', { name: 'Search performance' })
   fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(await screen.findByTitle('https://sample.example.com/sitemap.xml')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
-  const picker = screen.getByRole('combobox', { name: 'Property URL' })
+  fireEvent.click(PROPERTY.row())
+  const picker = PROPERTY.picker()
   await within(picker).findByRole('option', { name: /sc-domain:example.com/ })
   const save = screen.getByRole('button', { name: 'Save property' }) as HTMLButtonElement
   expect(save.disabled).toBe(true)
@@ -167,13 +183,13 @@ test('a missing website requires an explicit choice before replacing saved histo
   expect(screen.getByText('previous site query')).toBeTruthy()
   siteChanged = true
   fireEvent.click(save)
-  await screen.findByText('No performance rows match the current filters yet.')
+  await screen.findByText('No rows in this period.')
   expect(screen.queryByText('previous site query')).toBeNull()
   fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
   expect(screen.queryByTitle('https://sample.example.com/sitemap.xml')).toBeNull()
   expect(screen.queryByRole('button', { name: 'Resubmit all' })).toBeNull()
   await act(async () => { replacementSitemaps.resolve() })
-  await screen.findByText(/Google's sitemap list arrives with the next Google sync/)
+  await screen.findByRole('heading', { name: 'No sitemap list yet' })
 })
 
 test('a failed website refresh cannot submit a previously selected site', async () => {
@@ -184,8 +200,8 @@ test('a failed website refresh cannot submit a previously selected site', async 
       ? jsonResponse({ error: { code: 'PROVIDER_ERROR', message: 'Property list unavailable' } }, 502)
       : response,
   })
-  fireEvent.click(await screen.findByRole('button', { name: 'Setup & Configuration' }))
-  const picker = screen.getByRole('combobox', { name: 'Property URL' })
+  fireEvent.click(await screen.findByRole('button', { name: /^Property/ }))
+  const picker = PROPERTY.picker()
   await within(picker).findByRole('option', { name: /sc-domain:example.com/ })
   const save = screen.getByRole('button', { name: 'Save property' }) as HTMLButtonElement
   fireEvent.change(picker, { target: { value: 'sc-domain:example.com' } })
@@ -214,19 +230,19 @@ test('late connection and performance reads cannot restore a shared site after a
     expect(sampleReads('gsc/performance')).toHaveLength(1)
   })
   switchProject('second-sample')
-  fireEvent.click(await screen.findByRole('button', { name: 'Setup & Configuration' }))
-  const picker = screen.getByRole('combobox', { name: 'Property URL' })
+  fireEvent.click(await screen.findByRole('button', { name: /^Property/ }))
+  const picker = PROPERTY.picker()
   await within(picker).findByRole('option', { name: /sc-domain:example.com/ })
   fireEvent.change(picker, { target: { value: 'sc-domain:example.com' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save property' }))
-  await screen.findByText('No performance rows match the current filters yet.')
+  await screen.findByText('No rows in this period.')
   delayed.resolve()
   await waitFor(() => expect(client.isFetching()).toBe(0))
   switchProject('sample')
   await screen.findByRole('heading', { name: 'Search performance' })
   expect(screen.queryByText('previous site query')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
-  const refreshed = screen.getByRole('combobox', { name: 'Property URL' }) as HTMLSelectElement
+  fireEvent.click(PROPERTY.row())
+  const refreshed = PROPERTY.picker()
   await within(refreshed).findByRole('option', { name: /sc-domain:example.com/ })
   expect(refreshed.value).toBe('sc-domain:example.com')
 })
@@ -236,13 +252,14 @@ test('a connection awaiting property selection still loads its picker on mount',
   await screen.findByRole('heading', { name: 'Search performance' })
   expect(requests.filter(path => path.endsWith('/google/properties'))).toHaveLength(1)
   expect(requests.filter(path => path.endsWith('/google/gsc/sitemaps'))).toHaveLength(0)
-  fireEvent.click(screen.getByRole('button', { name: 'Setup & Configuration' }))
-  const picker = screen.getByRole('combobox', { name: 'Property URL' }) as HTMLSelectElement
+  fireEvent.click(PROPERTY.row())
+  const picker = PROPERTY.picker()
   await waitFor(() => expect(picker.value).toBe('sc-domain:example.com'))
   expect(Array.from(picker.options, option => option.value)).toEqual(['sc-domain:example.com'])
 })
 
 test('a platform dashboard works without a website and never becomes the synced site', async () => {
+  pinClockIn2026()
   const queryLog: URLSearchParams[] = []
   const { requests, switchProject } = mountSection({ propertyId: null, report: query => {
     queryLog.push(query)
@@ -253,21 +270,19 @@ test('a platform dashboard works without a website and never becomes the synced 
     })
   } })
   fireEvent.click(await screen.findByRole('tab', { name: 'AI performance' }))
-  expect((await screen.findByRole('option', { name: 'YouTube · @sample' }) as HTMLOptionElement).value).toBe(profile)
-  fireEvent.change(screen.getByRole('combobox', { name: 'Search type' }), { target: { value: 'webMultimodal' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
-  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } })
-  fireEvent.change(screen.getByLabelText('Through'), { target: { value: '2026-11-30' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Apply dates' }))
+  expect(await screen.findByRole('heading', { name: 'Choose a property' })).toBeTruthy()
+  choose('Web', 'Multimodal search')
+  chooseDates('Last 28 days', { from: '2026-11-01', to: '2026-11-30' })
+  expect(screen.getByRole('button', { name: 'Nov 1 to Nov 30' })).toBeTruthy()
   expect(queryLog).toHaveLength(0)
-  fireEvent.change(screen.getByRole('combobox', { name: 'Report property' }), { target: { value: profile } })
+  expect(choose('Choose a property', 'YouTube · @sample')).toEqual(['YouTube · @sample'])
   const table = await screen.findByRole('table', { name: 'Live Search Console report' })
   expect(queryLog.map(query => Object.fromEntries(query))).toEqual([{
     siteUrl: profile, scope: 'generativeAi', type: 'webMultimodal', dimension: 'page', view: 'dashboard',
     startDate: '2026-11-01', endDate: '2026-11-30', limit: '25', offset: '0',
   }])
   expect(screen.queryByRole('tab', { name: 'Queries' })).toBeNull()
-  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['https://youtube.com/watch?v=abcd', '42', '1,250', '3.4%'])
+  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['youtube.com/watch?v=abcd', '42', '1,250', '3.4%'])
   expect(requests.some(path => path.endsWith('/connections/gsc/property'))).toBe(false)
   switchProject('second-sample')
   await screen.findByRole('tab', { name: 'AI performance' })
@@ -309,8 +324,8 @@ test('dashboard figures stay tied to the whole website window while exploring pa
   fireEvent.click(screen.getByRole('button', { name: 'Times shown 500' }))
   expect(clicks.getAttribute('aria-pressed')).toBe('false')
   expect(screen.getByRole('button', { name: 'Times shown 500' }).getAttribute('aria-pressed')).toBe('true')
-  fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
-  await screen.findByText('https://example.com/boots')
+  fireEvent.click(screen.getByRole('button', { name: 'Load more from Google' }))
+  await screen.findByTitle('https://example.com/boots')
   expect(screen.getByRole('button', { name: 'Click rate 13.8%' })).toBeTruthy()
   fireEvent.click(screen.getByRole('tab', { name: 'Dates' }))
   expect(screen.getByText('29.0%')).toBeTruthy()
@@ -330,7 +345,7 @@ test('dashboard figures stay tied to the whole website window while exploring pa
   expect(reads).toHaveLength(3)
   fireEvent.click(screen.getByRole('tab', { name: 'Countries' }))
   await waitFor(() => expect(reads.at(-1)?.get('dimension')).toBe('country'))
-  fireEvent.click(screen.getByRole('button', { name: '7d' }))
+  choose('Last 28 days', 'Last 7 days')
   await screen.findByRole('button', { name: 'Clicks 69' })
   expect(screen.getByRole('tab', { name: 'Countries' }).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByRole('button', { name: 'Clicks 69' }).getAttribute('aria-pressed')).toBe('false')
@@ -345,7 +360,7 @@ test('offline report attempts fail in place and do not spend when the project ha
   onTestFinished(() => onlineManager.setOnline(true))
   onlineManager.setOnline(false)
   fireEvent.click(tab)
-  await screen.findByRole('button', { name: 'Retry', exact: true })
+  await screen.findByRole('button', { name: 'Try again', exact: true })
   expect(report).toHaveBeenCalledTimes(1)
   unmount()
   await act(async () => {
@@ -379,17 +394,17 @@ test('a stored refresh preserves the live report until a grant changes or discon
     },
   })
   fireEvent.click(await screen.findByRole('tab', { name: 'AI performance' }))
-  await screen.findByRole('option', { name: 'YouTube · @sample' })
-  fireEvent.change(screen.getByRole('combobox', { name: 'Report property' }), { target: { value: profile } })
-  await screen.findByRole('link', { name: 'https://www.youtube.com/watch?v=grant-example' })
-  fireEvent.click(screen.getByRole('button', { name: '7d' }))
-  await screen.findByRole('link', { name: 'https://www.youtube.com/watch?v=grant-example' })
+  await screen.findByRole('tab', { name: 'Compare properties' })
+  choose('example.com', 'YouTube · @sample')
+  await screen.findByRole('link', { name: 'www.youtube.com/watch?v=grant-example' })
+  choose('Last 28 days', 'Last 7 days')
+  await screen.findByRole('link', { name: 'www.youtube.com/watch?v=grant-example' })
   fireEvent.click(screen.getByRole('tab', { name: 'Total' }))
   const liveRequestCount = report.mock.calls.length
   const assertSelectedReport = () => {
     expect(screen.getByRole('tab', { name: 'AI performance', selected: true })).toBeTruthy()
-    expect((screen.getByRole('combobox', { name: 'Report property' }) as HTMLSelectElement).value).toBe(profile)
-    expect(screen.getByRole('button', { name: '7d', pressed: true })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'YouTube · @sample' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Last 7 days' })).toBeTruthy()
     expect(screen.getByRole('tab', { name: 'Total', selected: true })).toBeTruthy()
     expect(within(screen.getByRole('table', { name: 'Live Search Console report' })).getByText('73')).toBeTruthy()
   }
@@ -422,7 +437,7 @@ test('a stored refresh preserves the live report until a grant changes or discon
   await screen.findByRole('table', { name: 'Live Search Console report' })
   connectionState.result = 'disconnected'
   refreshStoredData(4)
-  await screen.findByRole('heading', { name: 'Domain authorization' })
+  await screen.findByRole('heading', { name: 'Google Search Console is not connected' })
   expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
 })
 
@@ -458,12 +473,12 @@ test.each([
   delaySettings = false
   lostAccess = true
   refreshStoredData(2)
-  await screen.findByRole('heading', { name: 'Domain authorization' })
+  await screen.findByRole('heading', { name: 'Google Search Console is not connected' })
   expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
 
   await act(async () => { earlierSettings.resolve() })
   expect(screen.queryByRole('tab', { name: 'AI performance' })).toBeNull()
-  expect(screen.getByRole('heading', { name: 'Domain authorization' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Google Search Console is not connected' })).toBeTruthy()
 })
 
 test('preset windows track Pacific midnight on open and refresh while custom dates stay fixed', async () => {
@@ -483,9 +498,8 @@ test('preset windows track Pacific midnight on open and refresh while custom dat
   vi.setSystemTime(new Date('2026-12-10T08:01:00Z'))
   fireEvent.click(screen.getByRole('button', { name: 'Refresh report' }))
   await loaded()
-  fireEvent.click(screen.getByRole('button', { name: 'Custom' }))
-  fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-11-01' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Apply dates' }))
+  // One of the two days is enough: the other keeps the day the preset had.
+  chooseDates('Last 28 days', { from: '2026-11-01', to: '2026-12-07' })
   await loaded()
   vi.setSystemTime(new Date('2026-12-11T08:01:00Z'))
   fireEvent.click(screen.getByRole('button', { name: 'Refresh report' }))
@@ -513,8 +527,8 @@ test('a late AI response cannot replace overall results after changing scope', a
   fireEvent.click(await screen.findByRole('tab', { name: 'AI performance' }))
   await waitFor(() => expect(report).toHaveBeenCalledTimes(1))
   expect(report.mock.calls[0][0].has('siteUrl')).toBe(false)
-  fireEvent.change(screen.getByRole('combobox', { name: 'Performance' }), { target: { value: 'overall' } })
-  await screen.findByText('https://example.com/overall')
+  fireEvent.click(screen.getByRole('radio', { name: 'Overall traffic' }))
+  await screen.findByTitle('https://example.com/overall')
   await act(async () => {
     pending.resolve(jsonResponse({ siteUrl: 'sc-domain:example.com', scope: 'generativeAi', type: 'web', dimension: 'page',
       startDate: '2026-11-01', endDate: '2026-11-30', limit: 25, offset: 0, nextOffset: null, responseAggregationType: 'byPage',
@@ -522,8 +536,8 @@ test('a late AI response cannot replace overall results after changing scope', a
     await pending.promise
   })
   await waitFor(() => expect(client.isMutating()).toBe(0))
-  expect(screen.queryByText('https://example.com/ai')).toBeNull()
-  expect(screen.getByText('https://example.com/overall')).toBeTruthy()
+  expect(screen.queryByTitle('https://example.com/ai')).toBeNull()
+  expect(screen.getByTitle('https://example.com/overall')).toBeTruthy()
   expect(screen.getByRole('tab', { name: 'Queries' })).toBeTruthy()
   // The daily series can exist even when Google omits the period aggregate.
   const position = screen.getByRole('button', { name: 'Avg position Not recorded' })
@@ -539,7 +553,8 @@ test('an empty stored list reads as none, and an unread one says when it arrives
   cleanup()
   mountSection({ sitemapList: 'unread' })
   fireEvent.click(await screen.findByRole('tab', { name: 'Sitemaps' }))
-  expect(await screen.findByText(/Google's sitemap list arrives with the next Google sync/)).not.toBeNull()
+  expect(await screen.findByRole('heading', { name: 'No sitemap list yet' })).not.toBeNull()
+  expect(screen.getByText(/^Google's list arrives with the next Google sync\./)).not.toBeNull()
 })
 
 test('a saved failed sync remains visible without testing Google access on mount', async () => {

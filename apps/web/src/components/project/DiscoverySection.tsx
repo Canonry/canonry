@@ -165,10 +165,6 @@ export function QueriesSection({
         label="Query workspace"
         value={queryWorkspace}
         onChange={selectWorkspace}
-        className="flex flex-wrap items-center gap-1"
-        tabClassName="inline-flex h-9 items-center rounded-lg px-3.5 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-        activeTabClassName="bg-(--picked) text-primary"
-        inactiveTabClassName="text-secondary hover:text-primary"
         options={showResearchWorkspace ? [['tracked', 'Tracked'], ['research', 'Research']] : [['tracked', 'Tracked']]}
       />
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${queryWorkspace}`} tabIndex={0} className={queryWorkspace === 'tracked' ? 'mt-4' : 'mt-6'}>
@@ -287,9 +283,6 @@ function QueryResearchWorkspace({
         label="Research workspace"
         value={mode}
         onChange={onModeChange}
-        className="segmented"
-        tabClassName="segmented-option pointer-coarse:min-h-11"
-        activeTabClassName="segmented-option-active"
         options={[
           ['find', 'Find queries'],
           ['test', 'Test queries'],
@@ -2487,10 +2480,6 @@ export function DiscoverySection({ projectName }: { projectName: string }) {
         label="Query discovery workflow"
         value={workflow}
         onChange={setWorkflow}
-        className="inline-flex material-base p-1"
-        tabClassName="rounded px-3 py-1.5 text-button-14 transition-colors"
-        activeTabClassName="bg-bg-elevated text-heading shadow-sm"
-        inactiveTabClassName="text-muted hover:text-strong"
         options={[
           ['find', 'Find queries'],
           ['research', 'Research queries'],

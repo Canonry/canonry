@@ -1,6 +1,6 @@
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback, useId } from 'react'
 import { createPortal } from 'react-dom'
-import { PageHeadTarget } from '../components/project/page-head.js'
+import { PageHead, PageHeadTarget } from '../components/project/page-head.js'
 import { ChartNoAxesColumn, Check, ChevronDown, RefreshCw } from 'lucide-react'
 import { ProjectSidebarLinks, projectNavigation, sectionSearch, type ProjectTabItem } from '../components/layout/ProjectSidebarLinks.js'
 import { ProjectNavigationSlot } from '../contexts/dashboard-context.js'
@@ -30,6 +30,7 @@ import { PageChoices, usePageChoice } from '../hooks/use-page-choice.js'
 import * as Dialog from '@radix-ui/react-dialog'
 import { WriteButton } from '../components/shared/AccessControls.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
+import { Notice } from '../components/shared/Notice.js'
 import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
 import {
   VisibilityOverview, VisibilityTrendSection, AdvancedMeasurementLanding, CompetitorLandscape, SentimentScopeProvider, EvidenceTable, CitationVisibilitySection, TopicVisibilitySection,
@@ -465,40 +466,35 @@ function SearchConsoleSection({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <WorkspaceTabs
-          id={tabsId}
-          label="Search engine workspaces"
-          value={workspace}
-          onChange={setWorkspace}
-          className="flex flex-wrap gap-2"
-          tabClassName="project-subnav-link"
-          activeTabClassName="project-subnav-link-active"
-          options={[
-            ['google', 'Google'],
-            ['bing', 'Bing'],
-          ]}
-        />
-        {!isEmbed() && (
-          <WriteButton
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-label="Refresh search data"
-            disabled={loading || refreshState !== 'idle'}
-            onClick={() => void handleRefresh()}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshState !== 'idle' ? 'animate-spin' : ''}`} aria-hidden="true" />
-            {loading ? 'Loading…' : refreshState === 'syncing' ? 'Refreshing search data…' : refreshState === 'reloading' ? 'Reloading workspaces…' : 'Refresh search data'}
-          </WriteButton>
-        )}
-      </div>
+      <PageHead line={[]} actions={(
+        <>
+          <WorkspaceTabs
+            id={tabsId}
+            label="Search engine workspaces"
+            value={workspace}
+            onChange={setWorkspace}
+            options={[
+              ['google', 'Google'],
+              ['bing', 'Bing'],
+            ]}
+          />
+          {!isEmbed() && (googleConnection || bingConnection?.connected) && (
+            <WriteButton
+              type="button"
+              variant="outline"
+              size="lg"
+              aria-label="Refresh search data"
+              disabled={loading || refreshState !== 'idle'}
+              onClick={() => void handleRefresh()}
+            >
+              <RefreshCw className={`size-4 ${refreshState !== 'idle' ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {loading ? 'Loading…' : refreshState === 'syncing' ? 'Refreshing search data…' : refreshState === 'reloading' ? 'Reloading workspaces…' : 'Refresh search data'}
+            </WriteButton>
+          )}
+        </>
+      )} />
 
-      {error && (
-        <div className="rounded-md border border-negative-800/40 bg-negative-950/20 px-3 py-2 text-label-14 text-negative">
-          {error}
-        </div>
-      )}
+      {error && <Notice tone="negative" role="alert">{error}</Notice>}
 
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${workspace}`} tabIndex={0}>
       {workspace === 'google' && (
@@ -2158,11 +2154,9 @@ function ProjectPageContent({
                   <span ref={setHeadLine} className="peer" />
                   {/* A report with a line of its own (site, source, dates) shows that instead. */}
                   <span className="peer-[:not(:empty)]:hidden">
-                    {model.project.displayName || model.project.name}
-                    {activeMeasurementPlan?.plan.schemaVersion === 2
-                      ? <> · Advanced Measurement · {advancedProjectTagDetail(activeMeasurementPlan.plan)}</>
-                      : model.project.canonicalDomain && model.project.canonicalDomain !== (model.project.displayName || model.project.name)
-                        ? <> · {model.project.canonicalDomain}</> : null}
+                    {/* The breadcrumb names the project already. */}
+                    {model.project.canonicalDomain || model.project.displayName || model.project.name}
+                    {activeMeasurementPlan?.plan.schemaVersion === 2 && <> · Advanced Measurement · {advancedProjectTagDetail(activeMeasurementPlan.plan)}</>}
                   </span>
                 </div>
               )}

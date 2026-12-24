@@ -229,7 +229,7 @@ test('unknown path renders the not-found page', async () => {
 
 test('/projects/$id/search-console renders the search engines tab', async () => {
   const { container, router } = await renderRoute('/projects/project_citypoint/search-console')
-  expect(container.innerHTML).toMatch(/Google Search Console/)
+  expect((await screen.findByRole('tab', { name: 'Google' })).getAttribute('aria-selected')).toBe('true')
   const nav = container.querySelector('.project-subnav')
   const tabs = [...(nav?.querySelectorAll('.project-subnav-link') ?? [])]
     .filter(link => !link.closest('.project-subnav-measure'))

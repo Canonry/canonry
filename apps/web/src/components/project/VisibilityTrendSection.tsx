@@ -910,28 +910,32 @@ function useReportPaging(projectName: string, query: GetApiV1ProjectsByNameVisib
 
 type ReportPaging = Pick<ReturnType<typeof useReportPaging>, 'page' | 'limit' | 'move'>
 
-function ReportPager({ paging, collection, nextCursor, total, loading }: {
+function ReportPager({ paging, collection, nextCursor, total, visible, summary, loading }: {
   paging?: ReportPaging
   collection: 'queries' | 'answers'
   nextCursor?: string | null
   total: number
+  visible: number
+  summary?: ReactNode
   loading?: boolean
 }) {
-  if (!paging || (paging.page === 1 && !nextCursor)) return null
-  const move = (button: HTMLButtonElement, cursor: string | null) => {
+  const place = useRef<HTMLDivElement>(null)
+  if (!paging || (paging.page === 1 && !nextCursor)) return summary ? <p className="mt-3 text-copy-14 text-secondary">{summary}</p> : null
+  const turn = (page: number) => {
     // Changing page length otherwise strands the reader midway through the new results.
     const start = collection === 'queries'
-      ? button.closest('details[data-query-results]')?.querySelector('summary')
-      : button.closest('section')
+      ? place.current?.closest('details[data-query-results]')?.querySelector('summary')
+      : place.current?.closest('section')
     start?.focus({ preventScroll: true })
     start?.scrollIntoView?.({ block: 'start' })
-    paging.move(cursor)
+    paging.move(page > paging.page ? nextCursor ?? null : null)
   }
-  return <div className="mt-3 flex flex-wrap items-center gap-2">
-    <Button size="sm" variant="outline" disabled={loading || paging.page === 1} aria-label={`Previous ${collection}`} onClick={event => move(event.currentTarget, null)}>Previous</Button>
-    <span role="status" className="text-label-13 tabular-nums text-secondary">{loading ? 'Loading…' : `Page ${paging.page} of ${Math.ceil(total / paging.limit)}`}</span>
-    <Button size="sm" variant="outline" disabled={loading || !nextCursor} aria-label={`Next ${collection}`} onClick={event => { if (nextCursor) move(event.currentTarget, nextCursor) }}>Next</Button>
-  </div>
+  return (
+    <div ref={place}>
+      <DataTablePagination page={paging.page} pageSize={paging.limit} visibleRows={visible} totalRows={total} hasNextPage={Boolean(nextCursor)}
+        itemLabel={collection} listName={collection} summary={summary} loading={loading} onPageChange={turn} />
+    </div>
+  )
 }
 
 export interface VisibilityReportViewProps {
@@ -1364,8 +1368,9 @@ export function VisibilityReportView({ resultsOnly = false, movedQueries, revisi
             {queryGroups.map((group, index) => <QueryResultGroup key={group.queryKey} selected={selected} sentimentReady={showSentiment} group={group} queryClass={population.queryClass} marketHeading={group.marketLabel !== queryGroups[index - 1]?.marketLabel ? group.marketLabel : undefined} advanced={selection.mode === 'advanced'} targetLabels={targetLabels} movedSince={movedQueries?.since} onViewAnswers={(row, trigger) => { answerTrigger.current = { row, element: trigger }; onSelectionChange({ measurementQueryKey: row.queryKey, measurementAnswer: JSON.stringify({ queryKey: row.queryKey, queryClass: population.queryClass, provider: row.provider, model: row.model, location: row.location, runId: selection.run.id, revision: selection.revision } satisfies VisibilityAnswerSelection) }) }} />)}
           </table>
         </div>
-        {population.queries.items.length === 0 ? <p className="py-4 text-copy-14 text-secondary">{!search.trim() && movedQueries && movedQueries.shown !== 'all' ? `No query ${movedQueries.shown} an answer since ${formatSweepDay(movedQueries.since)}.` : 'No measured queries match this selection.'}</p> : <p className="mt-3 text-copy-14 text-secondary">{queryGroups.length} {queryGroups.length === 1 ? 'query' : 'queries'} · {population.queries.items.length} {population.queries.items.length === 1 ? 'engine result' : 'engine results'} shown of {population.queries.total} results</p>}
-        <ReportPager collection="queries" paging={queryPaging} total={population.queries.total} nextCursor={population.queries.nextCursor} loading={isRefreshing} />
+        {population.queries.items.length === 0 ? <p className="py-4 text-copy-14 text-secondary">{!search.trim() && movedQueries && movedQueries.shown !== 'all' ? `No query ${movedQueries.shown} an answer since ${formatSweepDay(movedQueries.since)}.` : 'No measured queries match this selection.'}</p> : null}
+        <ReportPager collection="queries" paging={queryPaging} total={population.queries.total} visible={population.queries.items.length} nextCursor={population.queries.nextCursor} loading={isRefreshing}
+          summary={population.queries.items.length > 0 ? `${queryGroups.length} ${queryGroups.length === 1 ? 'query' : 'queries'} · ${population.queries.items.length} ${population.queries.items.length === 1 ? 'engine result' : 'engine results'} shown of ${population.queries.total} results` : null} />
         </div>
       {queryKey && answerClasses.includes(population.queryClass) ? <section tabIndex={-1} className="measurement-answer-pane" aria-label={VISIBILITY_ANSWERS_LABEL} aria-busy={isEvidenceLoading}
         onKeyDown={event => {
@@ -1400,7 +1405,7 @@ export function VisibilityReportView({ resultsOnly = false, movedQueries, revisi
           </details> : null}
         </article>)}
         {answers.items.length === 0 ? <p className="py-4 text-copy-14 text-secondary">{answers.nextCursor ? 'No matching answers on this page. Continue to the next answers.' : 'No matching saved answers on this page.'}</p> : null}
-        <ReportPager collection="answers" paging={answerPaging} total={answers.total} nextCursor={answers.nextCursor} />
+        <ReportPager collection="answers" paging={answerPaging} total={answers.total} visible={answers.items.length} nextCursor={answers.nextCursor} />
         </>}
       </section> : null}
         </div>

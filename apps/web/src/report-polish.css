@@ -22,10 +22,4 @@
       @apply h-11;
     }
   }
-
-  @media (width >= 40rem) {
-    .data-table.gsc-report-table > tbody > tr {
-      @apply h-11;
-    }
-  }
 }

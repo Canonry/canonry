@@ -18,6 +18,7 @@ vi.mock('recharts', () => {
 })
 
 import { GscSection } from '../src/components/project/GscSection.js'
+import { choose } from './menu.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(() => {
@@ -83,12 +84,12 @@ function renderSection(coverage: GscCoverageSummaryDto, requests: unknown[] = []
 test('the coverage summary prints both server shares, never the counts divided here', async () => {
   renderSection(COVERAGE)
   fireEvent.click(await screen.findByRole('tab', { name: 'Index coverage' }))
-  await waitFor(() => expect(screen.getByText('>99.9%')).toBeTruthy())
+  expect(await screen.findByText('>99.9% of 4 inspected pages')).toBeTruthy()
   expect(screen.getByText('<0.1%')).toBeTruthy()
-  expect(screen.queryByText('75.0%')).toBeNull()
+  expect(screen.queryByText(/75(?:\.0)?%/)).toBeNull()
 })
 
-test('bulk indexing sends only the project URLs in the displayed preview even when viewing indexed pages', async () => {
+test('bulk indexing sends only the project URLs in the displayed preview, and stands where unindexed pages are listed', async () => {
   const requests: unknown[] = []
   renderSection({
     ...COVERAGE, summary: { ...COVERAGE.summary, total: 5, notIndexed: 2 },
@@ -96,8 +97,12 @@ test('bulk indexing sends only the project URLs in the displayed preview even wh
     indexingUrls: ['https://example.com/d'],
   }, requests)
   fireEvent.click(await screen.findByRole('tab', { name: 'Index coverage' }))
-  fireEvent.click(await screen.findByRole('tab', { name: 'Indexed (3)' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Request indexing for all unindexed project URLs (1)' }))
+  const request = { name: 'Request indexing for all unindexed project URLs (1)' }
+  expect(await screen.findByRole('button', request)).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab', { name: 'Indexed 3' }))
+  expect(screen.queryByRole('button', request)).toBeNull()
+  fireEvent.click(screen.getByRole('tab', { name: 'Not indexed 2' }))
+  fireEvent.click(screen.getByRole('button', request))
   await waitFor(() => expect(requests).toEqual([{ urls: ['https://example.com/d'] }]))
 })
 
@@ -112,31 +117,35 @@ test('the coverage status tabs take one tab stop and switch lists from the keybo
   })
 
   fireEvent.click(await screen.findByRole('tab', { name: 'Index coverage' }))
-  const all = await screen.findByRole('tab', { name: 'All (4)' })
+  const all = await screen.findByRole('tab', { name: 'All 4' })
   fireEvent.keyDown(all, { key: 'ArrowRight' })
-  const indexed = await screen.findByRole('tab', { name: 'Indexed (3)' })
-  const notIndexed = screen.getByRole('tab', { name: 'Not indexed (1)' })
-  const deindexed = screen.getByRole('tab', { name: 'Deindexed (1)' })
+  const indexed = await screen.findByRole('tab', { name: 'Indexed 3' })
+  const notIndexed = screen.getByRole('tab', { name: 'Not indexed 1' })
+  const deindexed = screen.getByRole('tab', { name: 'Deindexed 1' })
   expect([indexed, notIndexed, deindexed].map(tab => tab.tabIndex)).toEqual([0, -1, -1])
-  expect(within(screen.getByRole('tabpanel', { name: 'Indexed (3)' })).getByText('https://example.com/a')).toBeTruthy()
+  expect(within(screen.getByRole('tabpanel', { name: 'Indexed 3' })).getByTitle('https://example.com/a').textContent).toBe('example.com/a')
 
   indexed.focus()
   fireEvent.keyDown(indexed, { key: 'ArrowRight' })
   expect(document.activeElement).toBe(notIndexed)
   expect([indexed, notIndexed, deindexed].map(tab => tab.tabIndex)).toEqual([-1, 0, -1])
   // Open one reason's pages, then leave the tab from the keyboard.
-  fireEvent.change(screen.getByRole('combobox', { name: 'Coverage reason' }), { target: { value: 'Blocked by robots.txt' } })
+  expect(choose('All reasons', 'Blocked by robots.txt (1)')).toEqual(['All reasons', 'Blocked by robots.txt (1)'])
   expect(screen.getByRole('button', { name: 'Request indexing for reason (1)' })).toBeTruthy()
-  expect(within(screen.getByRole('tabpanel', { name: 'Not indexed (1)' })).getByText(blocked.url)).toBeTruthy()
+  expect(within(screen.getByRole('tabpanel', { name: 'Not indexed 1' })).getByTitle(blocked.url)).toBeTruthy()
 
   fireEvent.keyDown(notIndexed, { key: 'End' })
   expect(document.activeElement).toBe(deindexed)
-  expect(within(screen.getByRole('tabpanel', { name: 'Deindexed (1)' })).getByText('https://example.com/e')).toBeTruthy()
+  const lost = within(screen.getByRole('tabpanel', { name: 'Deindexed 1' }))
+  expect(lost.getByTitle('https://example.com/e')).toBeTruthy()
+  // Google's own names for a state read as words.
+  expect(lost.getByRole('cell', { name: 'Indexing allowed' })).toBeTruthy()
+  expect(lost.getByRole('cell', { name: 'Blocked' })).toBeTruthy()
 
   // Coming back shows the reason list again, as a click on the tab does.
   fireEvent.keyDown(deindexed, { key: 'ArrowLeft' })
   expect(document.activeElement).toBe(notIndexed)
-  expect((screen.getByRole('combobox', { name: 'Coverage reason' }) as HTMLSelectElement).value).toBe('')
+  expect(screen.getByRole('button', { name: 'All reasons' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Request indexing for reason (1)' })).toBeNull()
 
   fireEvent.keyDown(notIndexed, { key: 'Home' })

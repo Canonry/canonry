@@ -140,7 +140,7 @@ test('a list or history of linking sites that did not load is an error with a re
   expect(await screen.findByRole('tab', { name: 'Sites linking to you 17' })).toBeTruthy()
   const alert = await screen.findByText('Could not load the linking sites: Database is busy')
   // A count that did not load is not a count of none, so its tab stays, without a number.
-  await waitFor(() => expect(within(screen.getByRole('tablist', { name: 'Sites filter' })).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All17', 'New', 'Gone']))
+  await waitFor(() => expect(within(screen.getByRole('tablist', { name: 'Sites filter' })).getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All 17', 'New', 'Gone']))
   expect(screen.queryByText('No sites link here in this release')).toBeNull()
   answer = () => linkingSites()
   fireEvent.click(within(alert.closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Try again' }))

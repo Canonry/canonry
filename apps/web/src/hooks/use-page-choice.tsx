@@ -14,7 +14,7 @@ export const PAGE_CHOICES = [
   'activityList', 'activityPagesBy', 'activityShow',
   'trafficPeriod', 'trafficShow', 'trafficList',
   'conversionsReport', 'conversionsWindow', 'conversionsList', 'conversionsShow',
-  'searchEngine', 'googlePeriod', 'googleShow', 'googleList', 'bingPeriod', 'bingReport', 'bingShow', 'bingList', 'bingIndexList',
+  'searchEngine', 'googlePeriod', 'googleShow', 'googleRows', 'googleList', 'bingPeriod', 'bingReport', 'bingShow', 'bingList', 'bingIndexList',
   'readinessShow', 'readinessList', 'seoTracked', 'seoGapKind', 'seoRivals',
   'localShow', 'localList', 'backlinksShow', 'backlinksList', 'historyList', 'historyPeriod',
 ] as const

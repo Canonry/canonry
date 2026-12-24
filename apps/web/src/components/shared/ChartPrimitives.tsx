@@ -575,9 +575,10 @@ export interface TrendChartSeries {
  * statistics — a caller passes `trend` endpoints that the API already fitted,
  * which is what keeps the drawn line identical to the one the CLI reports.
  *
- * At most two axes render ticks (first left, second right); further axes still
- * scale their series independently but stay hidden, because a third and fourth
- * gutter of numbers costs more legibility than it buys.
+ * One scale stands on the right, as in every trend card. Of several, the first
+ * stands on the left and the second on the right; further axes still scale their
+ * series independently but stay hidden, because a third and fourth gutter of
+ * numbers costs more legibility than it buys.
  */
 export function MultiAxisTrendChart({
   data,
@@ -608,6 +609,8 @@ export function MultiAxisTrendChart({
 }) {
   const axisIds = [...new Set(series.map((s) => s.axisId))]
   const formatters = new Map(series.map((s) => [s.label, s.formatValue]))
+  // Every reading shows as a point until they would run into one another.
+  const everyPoint = data.length <= 45
 
   // Recharts draws a line from row fields, so the fit is materialized as two
   // synthetic fields interpolated across the row count. A straight segment
@@ -637,7 +640,7 @@ export function MultiAxisTrendChart({
         data={rows}
         accessibilityLayer={accessibilityLayer}
         aria-label={ariaLabel}
-        margin={{ top: 8, right: 8, bottom: 4, left: 0 }}
+        margin={{ top: 8, right: 0, bottom: 0, left: 4 }}
         // Recharts reports the active row on the CHART, not per-dot, so a click
         // anywhere in a day's column selects it — a 2px dot is not a target.
         onClick={onSelectX ? (state?: { activeLabel?: string | number } | null) => {
@@ -645,7 +648,7 @@ export function MultiAxisTrendChart({
         } : undefined}
         style={onSelectX ? { cursor: 'pointer' } : undefined}
       >
-        <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 3" vertical={false} />
+        <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
         {/* Marks the drilled-into day so the chart and the table below agree
             about what is being shown. */}
         {selectedX != null && (
@@ -660,9 +663,13 @@ export function MultiAxisTrendChart({
         <XAxis
           dataKey={xKey}
           tick={CHART_AXIS_TICK}
-          stroke={CHART_AXIS_STROKE}
+          tickLine={false}
+          axisLine={{ stroke: CHART_AXIS_STROKE }}
           tickFormatter={xTickFormatter}
-          minTickGap={24}
+          minTickGap={32}
+          tickMargin={8}
+          height={36}
+          padding={{ left: 12, right: 12 }}
         />
         {axisIds.map((axisId, index) => {
           const owner = series.find((s) => s.axisId === axisId)!
@@ -670,7 +677,7 @@ export function MultiAxisTrendChart({
             <YAxis
               key={axisId}
               yAxisId={axisId}
-              orientation={index === 1 ? 'right' : 'left'}
+              orientation={index === 0 && axisIds.length > 1 ? 'left' : 'right'}
               hide={index > 1}
               reversed={owner.inverted ?? false}
               // Rank 0 does not exist. Letting the axis run to 0 reserves a
@@ -678,8 +685,9 @@ export function MultiAxisTrendChart({
               // into the top half of the plot.
               domain={owner.inverted ? [1, 'auto'] : [0, 'auto']}
               tick={CHART_AXIS_TICK}
-              stroke={CHART_AXIS_STROKE}
-              width={48}
+              tickLine={false}
+              axisLine={false}
+              width={52}
               // Recharts' default (decimals allowed) is required, not cosmetic:
               // forcing integer ticks snaps a fractional domain like CTR's
               // 0–0.05 up to 0–1, which flattens the series onto the baseline —
@@ -689,15 +697,30 @@ export function MultiAxisTrendChart({
           )
         })}
         <RechartsTooltip
-          {...CHART_TOOLTIP_STYLE}
-          labelFormatter={(label) => {
-            const text = typeof label === 'string' || typeof label === 'number' ? String(label) : ''
-            return labelFormatter ? labelFormatter(text) : text
-          }}
-          formatter={(value, name) => {
-            const key = String(name ?? '')
-            if (typeof value !== 'number') return [String(value ?? ''), key]
-            return [formatters.get(key)?.(value) ?? value.toLocaleString(), key]
+          cursor={{ stroke: CHART_NEUTRAL.textFaint, strokeWidth: 1 }}
+          wrapperStyle={{ outline: 'none' }}
+          content={({ active, payload, label }) => {
+            if (!active || !payload.length) return null
+            const day = typeof label === 'string' || typeof label === 'number' ? String(label) : ''
+            return (
+              <div className={v8TooltipClassName}>
+                <p className="mb-1.5 font-semibold text-primary">{labelFormatter ? labelFormatter(day) : day}</p>
+                {payload.filter((entry) => entry.type !== 'none').map((entry) => {
+                  const name = String(entry.name ?? '')
+                  return (
+                    <p key={name} className="flex items-center justify-between gap-6">
+                      <span className="flex items-center gap-2 text-secondary">
+                        {series.length > 1 && <span aria-hidden="true" className="size-2 shrink-0 rounded-full" style={{ backgroundColor: entry.color }} />}
+                        {name}
+                      </span>
+                      <span className="tabular-nums text-primary">
+                        {typeof entry.value === 'number' ? formatters.get(name)?.(entry.value) ?? entry.value.toLocaleString() : 'Not recorded'}
+                      </span>
+                    </p>
+                  )
+                })}
+              </div>
+            )
           }}
         />
         {/* Fits render first so a real series is never hidden behind its own trend. */}
@@ -726,9 +749,9 @@ export function MultiAxisTrendChart({
             dataKey={s.dataKey}
             name={s.label}
             stroke={s.color}
-            strokeWidth={2}
-            dot={s.showPoints ? { r: 2, strokeWidth: 0, fill: s.color } : false}
-            activeDot={{ r: 3 }}
+            strokeWidth={2.25}
+            dot={s.showPoints || everyPoint ? { r: everyPoint ? 3 : 2, strokeWidth: 0, fill: s.color } : false}
+            activeDot={{ r: 5, strokeWidth: 2, stroke: s.color, fill: 'var(--color-bg)' }}
             connectNulls={s.connectNulls ?? connectNullsPolicy('per-day')}
             isAnimationActive={false}
           />

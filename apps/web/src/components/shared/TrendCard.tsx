@@ -240,7 +240,8 @@ function ChangeLine({ change, hideBasis, variant = 'classic', inline = false }: 
   if (!change) return null
   if (variant === 'v8') {
     const sizeClass = inline ? 'text-copy-14 wide:text-copy-15' : 'text-copy-14'
-    if (change.kind === 'note') return <span className={`delta ${sizeClass} text-secondary`}>{change.text}</span>
+    // A sentence breaks where the cell lets it. Only a change ("12 since Dec 10") stays on one line.
+    if (change.kind === 'note') return <span className={`delta [white-space:inherit]! ${sizeClass} text-secondary`}>{change.text}</span>
     if (change.direction === 'flat') {
       return <span className={`delta ${sizeClass} font-medium text-secondary`}>No change{hideBasis ? '' : ` ${change.basis}`}</span>
     }

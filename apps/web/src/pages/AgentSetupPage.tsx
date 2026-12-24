@@ -272,10 +272,6 @@ This Canonry dashboard is already running at ${instanceUrl}. Work only with the 
       <WorkspaceTabs
         id={tabsId} label="Local client" value={client} onChange={setClient}
         options={[['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'Other MCP clients']]}
-        className="flex flex-wrap gap-x-4 border-b border-default"
-        tabClassName="border-b-2 py-2 text-button-14 pointer-coarse:min-h-11"
-        activeTabClassName="border-strong text-heading"
-        inactiveTabClassName="border-transparent text-secondary hover:text-heading"
       />
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${client}`} className="space-y-3">
         {plugin ? <CopyText key={client} label={`Copy ${plugin.client} commands`} value={plugin.command} showText secondary /> : (

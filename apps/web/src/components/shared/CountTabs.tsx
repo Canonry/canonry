@@ -12,14 +12,24 @@ export interface CountTab<T extends string> {
 
 const TAB_CLASS = 'inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-copy-15-strong whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11'
 
-function rowCount({ count }: CountTab<string>): string {
+/** The look of one of them, also for a form's own filter, whose choices are no tabs. */
+export function countTabClass(selected: boolean): string {
+  return cn(TAB_CLASS, selected ? 'bg-(--picked) text-primary' : 'text-secondary hover:bg-(--row-fill) hover:text-primary')
+}
+
+function rowCount({ count }: Pick<CountTab<string>, 'count'>): string {
   return typeof count === 'number' ? count.toLocaleString('en-US') : count ?? ''
+}
+
+export function CountTabLabel({ label, count }: Pick<CountTab<string>, 'label' | 'count'>) {
+  const rows = rowCount({ count })
+  return rows ? <>{`${label} `}<span className="font-normal tabular-nums text-secondary">{rows}</span></> : label
 }
 
 /**
  * The parts of one list with how many rows each holds: "All 12 | Lost 8 | Gained 2".
- * Every list of the app wears these tabs. A switch between whole views is a
- * `SegmentedRadioGroup` instead, so the two never look alike.
+ * Every list of the app wears these tabs. A switch between whole views is
+ * `WorkspaceTabs` instead, so the two never look alike.
  */
 export function CountTabs<T extends string>({
   id,
@@ -75,9 +85,9 @@ export function CountTabs<T extends string>({
             aria-controls={id && `${id}-panel`}
             tabIndex={selected ? 0 : -1}
             onClick={() => onChange(tab.key)}
-            className={cn(TAB_CLASS, selected ? 'bg-(--picked) text-primary' : 'text-secondary hover:bg-(--row-fill) hover:text-primary')}
+            className={countTabClass(selected)}
           >
-            {rowCount(tab) ? <>{`${tab.label} `}<span className="font-normal tabular-nums text-secondary">{rowCount(tab)}</span></> : tab.label}
+            <CountTabLabel label={tab.label} count={tab.count} />
           </button>
         )
       })}

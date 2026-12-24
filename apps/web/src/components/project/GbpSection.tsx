@@ -75,13 +75,13 @@ import {
   v8TooltipClassName,
 } from '../shared/ChartPrimitives.js'
 import { ConnectionsLink } from '../shared/ConnectionsLink.js'
+import { CountTabs, type CountTab } from '../shared/CountTabs.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { Field, Fields, Saves } from '../shared/SettingRows.js'
-import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 
@@ -933,14 +933,14 @@ export function GbpSection({
   })
   const missingProfileRows = profileRows.filter((row) => row.missingCount > 0).length
 
-  const availableTabs: Array<readonly [LocalListTab, string]> = [
-    ...(keywordTotal > 0 ? [['kw', `Searches ${keywordTotal}`] as const] : []),
-    ...(reviewTotal > 0 ? [['rev', `Reviews ${reviewTotal}`] as const] : []),
-    ...(profileRows.length > 0 ? [['prof', 'Profile'] as const] : []),
+  const availableTabs: CountTab<LocalListTab>[] = [
+    ...(keywordTotal > 0 ? [{ key: 'kw' as const, label: 'Searches', count: keywordTotal }] : []),
+    ...(reviewTotal > 0 ? [{ key: 'rev' as const, label: 'Reviews', count: reviewTotal }] : []),
+    ...(profileRows.length > 0 ? [{ key: 'prof' as const, label: 'Profile' }] : []),
   ]
-  const activeTab: LocalListTab | null = requestedTab && availableTabs.some(([key]) => key === requestedTab)
+  const activeTab: LocalListTab | null = requestedTab && availableTabs.some(({ key }) => key === requestedTab)
     ? requestedTab
-    : (availableTabs[0]?.[0] ?? null)
+    : (availableTabs[0]?.key ?? null)
 
   const normalizedQ = searchQ.trim().toLocaleLowerCase()
   const filteredKeywords = normalizedQ
@@ -956,17 +956,6 @@ export function GbpSection({
       ? (allReviews.length > INITIAL_ROWS || searchQ.trim().length > 0)
       : false
 
-  const tabMenuItems: ActionMenuItem[] = availableTabs.map(([key, label]) => ({
-    key,
-    label,
-    selected: key === activeTab,
-    onSelect: () => {
-      setRequestedTab(key)
-      setSearchQ('')
-      setVisibleRowsCount(INITIAL_ROWS)
-      setExpandedReview(null)
-    },
-  }))
 
   function openAnswerSheet(review: GbpReviewDto, opener: HTMLElement | null) {
     answerOpenerRef.current = opener
@@ -1163,31 +1152,19 @@ export function GbpSection({
       {availableTabs.length > 0 && activeTab !== null ? (
         <section aria-label="Local presence details" className="mt-[72px]">
           <div className="mb-3 flex min-h-10 flex-wrap items-center gap-4">
-            <div className="hidden sm:block">
-              <WorkspaceTabs
-                id={tabsId}
-                label="Local presence lists"
-                options={availableTabs}
-                value={activeTab}
-                onChange={(next) => {
-                  setRequestedTab(next)
-                  setSearchQ('')
-                  setVisibleRowsCount(INITIAL_ROWS)
-                  setExpandedReview(null)
-                }}
-                className="flex flex-none items-center gap-0.5 whitespace-nowrap"
-                tabClassName="inline-flex h-9 items-center rounded-lg px-3 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-                activeTabClassName="bg-(--picked) text-primary"
-                inactiveTabClassName="text-secondary hover:text-primary"
-              />
-            </div>
-            <div className="sm:hidden">
-              <ActionMenu
-                label={availableTabs.find(([key]) => key === activeTab)?.[1] ?? ''}
-                menuLabel="Local presence lists"
-                items={tabMenuItems}
-              />
-            </div>
+            <CountTabs
+              id={tabsId}
+              label="Local presence lists"
+              tabs={availableTabs}
+              value={activeTab}
+              menuOnPhone
+              onChange={(next) => {
+                setRequestedTab(next)
+                setSearchQ('')
+                setVisibleRowsCount(INITIAL_ROWS)
+                setExpandedReview(null)
+              }}
+            />
             {activeTab === 'kw' && keywordPeriodNote ? (
               <span className="text-copy-14 text-secondary">{keywordPeriodNote}</span>
             ) : null}

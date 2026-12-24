@@ -21,6 +21,7 @@ import { heyClient, isEmbed } from '../../api.js'
 import { useKeepInWindow } from '../../hooks/use-keep-in-window.js'
 import { TRAFFIC_SOURCE_NAMES as SOURCE_LABELS } from '../server-traffic/TrafficSourceTable.js'
 import { Button } from '../ui/button.js'
+import { DataTablePagination } from '../shared/DataTableControls.js'
 import { EmptyState } from '../shared/EmptyState.js'
 import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
 import { Fold } from '../shared/Fold.js'
@@ -72,7 +73,6 @@ const LINK_CLASS = `rounded-sm text-copy-14 font-medium text-link underline-offs
 const HEAD_ROW = 'border-b border-(--line-control) text-left text-copy-14 text-secondary'
 const HEAD_CELL = 'h-11 pr-4 font-normal'
 const NESTED_HEAD_CELL = 'h-9 pr-4 font-normal'
-const PAGER_BUTTON = 'h-10 rounded-lg px-4 text-copy-15-strong'
 
 const ENTRY_LABELS: Record<JourneyEntryClass, string> = {
   ai: 'AI referral', search: 'Search', social: 'Social', paid: 'Paid', referral: 'Referral', direct: 'Direct',
@@ -516,12 +516,8 @@ function VisitorTable({ projectName, data, groups, openKey, onToggle, onPage }: 
           </table>
         </div>
       )}
-      {(data.totalVisitors > data.limit || data.offset > 0) && (
-        <div className="flex justify-end gap-2 pt-5">
-          <Button variant="outline" className={PAGER_BUTTON} disabled={data.offset === 0} onClick={() => onPage(Math.max(0, data.offset - data.limit))}>Previous</Button>
-          <Button variant="outline" className={PAGER_BUTTON} disabled={data.offset + data.limit >= data.totalVisitors} onClick={() => onPage(data.offset + data.limit)}>Next visitors</Button>
-        </div>
-      )}
+      <DataTablePagination page={data.offset / data.limit + 1} pageSize={data.limit} visibleRows={data.visitors.length} totalRows={data.totalVisitors}
+        listName="visitors" summary={null} onPageChange={page => onPage((page - 1) * data.limit)} />
     </>
   )
 }
@@ -567,12 +563,8 @@ function VisitorDetail({ projectName, visitorKey, partialSources }: { projectNam
         onToggle={id => { if (id) trackUiAction('journeys.visit_open'); setOpenVisitId(id) }}
         onToggleEvents={() => setEvents(events === JourneyEventFilters.pages ? JourneyEventFilters.all : JourneyEventFilters.pages)} />
       {partialSource && <p className="text-copy-14 text-secondary">Later visits are not recorded by {SOURCE_LABELS[partialSource.sourceType] ?? partialSource.sourceType}</p>}
-      {(detail.totalVisits > detail.limit || detail.offset > 0) && (
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" size="sm" disabled={detail.offset === 0 || query.isFetching} onClick={() => { setOffset(Math.max(0, detail.offset - detail.limit)); setOpenVisitId(null) }}>Earlier visits</Button>
-          <Button variant="outline" size="sm" disabled={loadedAll || query.isFetching} onClick={() => { setOffset(detail.offset + detail.limit); setOpenVisitId(null) }}>Later visits</Button>
-        </div>
-      )}
+      <DataTablePagination className="pt-0" page={detail.offset / detail.limit + 1} pageSize={detail.limit} visibleRows={detail.visits.length} totalRows={detail.totalVisits}
+        itemLabel="visits" labels={['Earlier visits', 'Later visits']} loading={query.isFetching} onPageChange={page => { setOffset((page - 1) * detail.limit); setOpenVisitId(null) }} />
 
       <Fold summary="Technical details">
         <dl className="max-w-[640px] space-y-2 [&_dd]:text-primary">
@@ -811,10 +803,8 @@ function AgentRequests({ projectName, projectDomain, viewChoice }: { projectName
                   </div>
                 </section>
               )}
-              {(data.totalJourneys > data.limit || data.offset > 0) && <div className="flex justify-end gap-2 pt-5">
-                <Button variant="outline" className={PAGER_BUTTON} disabled={data.offset === 0 || query.isFetching} onClick={() => { setOffset(Math.max(0, data.offset - data.limit)); setSelectedId(null) }}>Previous</Button>
-                <Button variant="outline" className={PAGER_BUTTON} disabled={data.offset + data.limit >= data.totalJourneys || query.isFetching} onClick={() => { setOffset(data.offset + data.limit); setSelectedId(null) }}>Next agent visits</Button>
-              </div>}
+              <DataTablePagination page={data.offset / data.limit + 1} pageSize={data.limit} visibleRows={data.journeys.length} totalRows={data.totalJourneys}
+                listName="agent visits" summary={null} loading={query.isFetching} onPageChange={page => { setOffset((page - 1) * data.limit); setSelectedId(null) }} />
               <Fold summary="About this data" className="mt-10"><AgentCoverage context={data} /></Fold>
             </>
           ) : null}
@@ -879,12 +869,8 @@ function AgentSequence({ projectName, journey, selection, onSelectAgent }: { pro
                   </table>
                 </div>
               )}
-              {(query.data.totalEvents > query.data.limit || query.data.offset > 0) && (
-                <div className="flex justify-end gap-2">
-                  <Button variant="outline" size="sm" disabled={query.data.offset === 0 || query.isFetching} onClick={() => setOffset(Math.max(0, query.data!.offset - query.data!.limit))}>Earlier requests</Button>
-                  <Button variant="outline" size="sm" disabled={query.data.offset + query.data.limit >= query.data.totalEvents || query.isFetching} onClick={() => setOffset(query.data!.offset + query.data!.limit)}>Later requests</Button>
-                </div>
-              )}
+              <DataTablePagination className="pt-0" page={query.data.offset / query.data.limit + 1} pageSize={query.data.limit} visibleRows={query.data.events.length} totalRows={query.data.totalEvents}
+                itemLabel="requests" labels={['Earlier requests', 'Later requests']} loading={query.isFetching} onPageChange={page => setOffset((page - 1) * query.data!.limit)} />
             </>
           )}
     </div>

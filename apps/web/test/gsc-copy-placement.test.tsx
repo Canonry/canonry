@@ -1,7 +1,8 @@
 import React from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import type { GscCoverageSummaryDto } from '@canonry/canonry-contracts'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 // Recharts is irrelevant here and expensive to render; this suite is about
 // WHERE explanatory copy lives, not about the chart.
@@ -33,15 +34,23 @@ afterEach(() => {
   cleanup()
 })
 
+/** One page Google left out, so the report offers to request its indexing. */
+const COVERAGE: GscCoverageSummaryDto = {
+  summary: { total: 1, indexed: 0, notIndexed: 1, deindexed: 0, percentage: 0, indexedShare: 0, notIndexedShare: 1 },
+  lastInspectedAt: '2026-07-04T00:00:00.000Z', lastSyncedAt: '2026-07-04T00:00:00.000Z',
+  indexed: [], deindexed: [], reasonGroups: [], indexingUrls: ['https://example.com/a'],
+  notIndexed: [{ id: 'a', url: 'https://example.com/a', indexingState: 'BLOCKED_BY_META_TAG', coverageState: null, richResults: [], referringUrls: [], inspectedAt: '2026-07-04T00:00:00.000Z' }],
+}
+
 /**
  * The copy under test lives in THREE different render states, and a test that
  * only ever arranges one of them is unfalsifiable for the other two:
  *
  *   - the data sections render when a connection exists
- *   - the property picker is inside a COLLAPSED "Setup & Configuration"
- *     disclosure, so it is absent until something clicks it open
- *   - the connect-state line renders only with NO connection and NO configured
- *     OAuth app
+ *   - the property picker is inside a CLOSED "Property" row under Setup, so
+ *     it is absent until something clicks it open
+ *   - the connect-state line renders only with NO connection, and its other
+ *     half only with NO configured OAuth app
  *
  * Asserting "this paragraph is gone" against a state that never rendered it
  * passes identically before and after the change.
@@ -80,13 +89,14 @@ function renderSection({ connected, googleConfigured = true, viewer = false }: {
     if (path.includes('/google/gsc/performance')) {
       return jsonResponse({ rows: [], totalMatching: 0, truncated: false, latestAvailableDate: null })
     }
-    if (path.includes('/google/gsc/sitemaps')) {
-      return jsonResponse({ sitemaps: [], summary: { total: 0, indexes: 0, files: 0 }, preferredSubmissionUrls: [] })
-    }
+    if (path.includes('/google/gsc/query-totals')) return jsonResponse({ rows: [], totalMatching: 0, truncated: false, window: { startDate: null, endDate: null } })
+    if (path.includes('/google/gsc/top-pages')) return jsonResponse({ rows: [], totals: null, totalsSource: 'property-daily', rankedFrom: null, rankedThrough: null })
+    if (path.split('?')[0]?.endsWith('/trends')) return jsonResponse({ project: 'test-project', surface: 'index-coverage', window: '30d', startDate: null, endDate: null, groups: [] })
+    if (path.endsWith('/test-project/sitemaps')) return jsonResponse({ site: { scannedAt: null, runId: null, sitemaps: [] }, google: null, bing: null })
     if (path.includes('/google/gsc/inspections')) return jsonResponse([])
     if (path.includes('/google/gsc/deindexed')) return jsonResponse([])
     if (path.includes('/google/gsc/coverage/history')) return jsonResponse([])
-    if (path.includes('/google/gsc/coverage')) return jsonResponse(null)
+    if (path.includes('/google/gsc/coverage')) return jsonResponse(COVERAGE)
     throw new Error(`Unexpected fetch: ${path}`)
   })
   onTestFinished(restoreFetch)
@@ -117,14 +127,14 @@ const MOVED = [
   { heading: 'Sitemaps', phrase: /Submitting asks Google to read a sitemap/ },
 ] as const
 
-test('connected Search Console places help beside the headings, including the expanded property picker', async () => {
+test('connected Search Console places help beside the controls it explains', async () => {
   renderSection({ connected: true })
   await screen.findByRole('heading', { name: 'Search performance' })
 
   for (const { heading, phrase } of MOVED) {
     fireEvent.click(screen.getByRole('tab', { name: heading }))
+    expect(await screen.findByRole('button', { name: phrase })).not.toBeNull()
     expect(screen.queryByText(phrase), `${phrase} must not be body copy`).toBeNull()
-    expect(screen.getByRole('button', { name: phrase })).not.toBeNull()
   }
   for (const heading of ['Search performance', ...MOVED.map((m) => m.heading)]) {
     fireEvent.click(screen.getByRole('tab', { name: heading === 'Search performance' ? 'Performance' : heading }))
@@ -134,28 +144,34 @@ test('connected Search Console places help beside the headings, including the ex
     expect(el.textContent?.trim(), `${heading} accessible name`).toBe(heading)
     expect(el.querySelector('button'), `${heading} must not contain the trigger`).toBeNull()
   }
-  // Prove the disclosure starts closed, so the expansion below is what puts
-  // the card on the page and the assertions are not passing on absence.
-  expect(screen.queryByText('Pick the Search Console property')).toBeNull()
-  fireEvent.click(screen.getByText(/Setup & Configuration/))
-  await waitFor(() => expect(screen.queryByText('Pick the Search Console property')).not.toBeNull())
-
-  expect(screen.queryByText(/used for future syncs and URL inspections/)).toBeNull()
-  expect(screen.getByRole('button', { name: /used for future syncs and URL inspections/ })).not.toBeNull()
-  const heading = screen.getByRole('heading', { name: 'Pick the Search Console property' })
-  expect(heading.textContent?.trim()).toBe('Pick the Search Console property')
 })
 
-test('the connect-state line stays inline, asserted in the state that renders it', async () => {
-  // Onboarding states are exempt from the tooltip rule: this line is the only
-  // content of the not-yet-connected card, and the reader needs it where they
-  // are looking. It renders ONLY with no connection AND no configured OAuth
-  // app, so a connected fixture cannot tell "kept inline" from "not rendered".
-  renderSection({ connected: false, googleConfigured: false })
-  await waitFor(() => expect(screen.queryByText('Domain authorization')).not.toBeNull())
+test('a setup row says what its choice does once it is open, as every settings row does', async () => {
+  renderSection({ connected: true })
+  // Prove the row starts closed, so the click below is what puts the sentence
+  // on the page and the assertions are not passing on absence.
+  const row = await screen.findByRole('button', { name: /^Property/, expanded: false })
+  expect(screen.queryByText('Syncs and URL inspections of this project use it.')).toBeNull()
+  fireEvent.click(row)
+  expect(screen.getByText('Syncs and URL inspections of this project use it.')).not.toBeNull()
+  expect(await screen.findByRole('combobox', { name: 'Search Console property' })).not.toBeNull()
+})
 
-  expect(screen.getByText(/shared across all projects/)).not.toBeNull()
-  expect(screen.queryByRole('button', { name: /shared across all projects/ })).toBeNull()
+test('a page without a connection says so, and gives the one next step', async () => {
+  // Onboarding states are exempt from the tooltip rule: the reader needs these
+  // lines where they are looking. Without the install's Google app there is
+  // nothing to sign in to yet, so the step is a different one.
+  renderSection({ connected: false, googleConfigured: false })
+  expect(await screen.findByRole('heading', { name: 'Google Search Console is not connected' })).not.toBeNull()
+  expect(screen.getByText(/One app serves every project\./)).not.toBeNull()
+  expect(screen.getByRole('link', { name: 'Add the Google app details' }).getAttribute('href')).toBe('/settings')
+  expect(screen.queryByRole('button', { name: /^Connect/ })).toBeNull()
+  cleanup()
+
+  renderSection({ connected: false })
+  expect(await screen.findByRole('button', { name: 'Connect Google Search Console' })).not.toBeNull()
+  expect(screen.getByText(/^It brings the queries people search before they reach your site/)).not.toBeNull()
+  expect(screen.queryByText(/OAuth|scope|authoriz/i)).toBeNull()
 })
 
 

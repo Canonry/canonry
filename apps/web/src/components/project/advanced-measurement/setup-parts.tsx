@@ -2,6 +2,8 @@ import { useContext, type ComponentProps, type ReactNode } from 'react'
 import { Check, X } from 'lucide-react'
 
 import { cn } from '../../../lib/utils.js'
+import { ActionMenu } from '../../shared/ActionMenu.js'
+import { CountTabLabel, countTabClass } from '../../shared/CountTabs.js'
 import { DataTableSearch } from '../../shared/DataTableControls.js'
 import { TickBox } from '../../shared/SettingRows.js'
 import { ToneBadge } from '../../shared/ToneBadge.js'
@@ -79,23 +81,17 @@ export function CountedFilter<Id extends string>({ label, options, value, onChan
 }) {
   // A row of choices stops being quick to read once a setup has more than a few groups.
   if (options.length > 6) {
+    const shown = options.find(option => option.id === value)
     return (
-      <select aria-label={label} value={value} onChange={event => onChange(event.currentTarget.value as Id)} className={SELECT}>
-        {options.map(option => <option key={option.id} value={option.id}>{option.label} ({option.count})</option>)}
-      </select>
+      <ActionMenu menuLabel={label} label={shown ? `${shown.label} ${shown.count.toLocaleString('en-US')}` : label}
+        items={options.map(option => ({ key: option.id, label: `${option.label} ${option.count.toLocaleString('en-US')}`, selected: option.id === value, onSelect: () => onChange(option.id) }))} />
     )
   }
   return (
-    <div className="segmented" role="group" aria-label={label}>
+    <div className="flex min-w-0 flex-wrap items-center gap-1" role="group" aria-label={label}>
       {options.map(option => (
-        <button
-          key={option.id}
-          type="button"
-          aria-pressed={option.id === value}
-          onClick={() => onChange(option.id)}
-          className={cn('segmented-option pointer-coarse:min-h-11', option.id === value && 'segmented-option-active')}
-        >
-          {option.label} <span className="ml-0.5 font-normal tabular-nums text-secondary">{option.count}</span>
+        <button key={option.id} type="button" aria-pressed={option.id === value} onClick={() => onChange(option.id)} className={countTabClass(option.id === value)}>
+          <CountTabLabel label={option.label} count={option.count} />
         </button>
       ))}
     </div>

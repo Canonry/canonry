@@ -6,10 +6,10 @@ import {
   type WebAnalyticsAiReferralsResponse, type WebAnalyticsLandingPage,
 } from '@canonry/canonry-contracts'
 import { formatSweepDay } from '../../lib/format-helpers.js'
-import { CHART_SERIES_COLORS, MultiAxisTrendChart } from '../shared/ChartPrimitives.js'
+import { MultiAxisTrendChart } from '../shared/ChartPrimitives.js'
 import { DataTableSearch } from '../shared/DataTableControls.js'
-import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
-import { ReportPager, ReportRows, ReportSort, TrendToggle, useReportTable, type ReportColumn } from './GscReportTable.js'
+import { CountTabs } from '../shared/CountTabs.js'
+import { ReportRows, TrendToggle, useReportTable, type ReportColumn } from './GscReportTable.js'
 
 const UNITS = {
   [WebAnalyticsCountUnits.page_views]: 'Page views',
@@ -21,7 +21,9 @@ const SIGNALS = {
   [WebAnalyticsSignals.utm]: 'Campaign tag',
   [WebAnalyticsSignals.source]: 'Provider attribution',
 }
-const VIEWS = [['engines', 'Engines'], ['sources', 'Sources'], ['pages', 'Landing pages'], ['days', 'Days']] as const
+const VIEWS = [
+  { key: 'engines', label: 'Engines' }, { key: 'sources', label: 'Sources' }, { key: 'pages', label: 'Landing pages' }, { key: 'days', label: 'Days' },
+] as const
 const number = new Intl.NumberFormat('en-US')
 const count = (value: number | null) => value === null ? 'Unavailable' : number.format(value)
 
@@ -41,28 +43,24 @@ function AnalyticsEvidence<Row>({ rows, columns, label, rowKey, search }: {
   const table = useReportTable(rows, columns, { search })
   if (!rows.length) return <p className="report-empty">No {label.toLowerCase()} in this period.</p>
   return <>
-    <div className="mt-3 flex flex-wrap items-center gap-2">
-      {search && <DataTableSearch label={`Search ${label.toLowerCase()}`} value={table.query} onChange={table.setQuery} className="min-w-0 grow sm:max-w-sm" />}
-      <ReportSort columns={columns} order={table.order} sort={table.sort} />
-    </div>
-    {table.rows.length ? <>
-      <ReportRows table={table} rowKey={rowKey} label={label} />
-      <ReportPager {...table} visibleRows={table.rows.length} label={label.toLowerCase()} />
-    </> : <p role="status" className="report-empty">No matches. Clear the search to see all rows.</p>}
+    {search && <div className="mt-3 flex justify-end">
+      <DataTableSearch label={`Search ${label.toLowerCase()}`} value={table.query} onChange={table.setQuery} className="max-sm:w-full" />
+    </div>}
+    {table.rows.length ? <ReportRows table={table} rowKey={rowKey} label={label} itemLabel={label.toLowerCase()} /> : <p role="status" className="report-empty">No matches. Clear the search to see all rows.</p>}
   </>
 }
 
 export function AnalyticsReport({ report, property }: { report: WebAnalyticsAiReferralsResponse; property?: string }) {
   const id = useId()
-  const [view, setView] = useState<typeof VIEWS[number][0]>(report.measuredDays > 0 ? 'engines' : 'days')
+  const [view, setView] = useState<typeof VIEWS[number]['key']>(report.measuredDays > 0 ? 'engines' : 'days')
   const [expanded, setExpanded] = useState(true)
   const { range, totals, measuredDays, incompleteDays, unattributedAiReferrals, days } = report
   const matched = report.attribution === WebAnalyticsAttributions['url-matchers']
   const lowerBound = matched && Boolean(unattributedAiReferrals)
   const unit = UNITS[report.countUnit]
   const metric = `AI-referred ${unit.toLowerCase()}`
-  const amount: ReportColumn<{ count: number }> = { key: 'count', label: metric, right: true, value: row => row.count, render: row => count(row.count) }
-  const share: ReportColumn<{ share: number }> = { key: 'share', label: 'Share of AI referrals', right: true, value: row => row.share, render: row => formatPercent(row.share, RatioUnits.fraction) }
+  const amount: ReportColumn<{ count: number }> = { key: 'count', label: metric, number: true, width: 'w-[180px]', value: row => row.count, render: row => count(row.count) }
+  const share: ReportColumn<{ share: number }> = { key: 'share', label: 'Share of AI referrals', number: true, width: 'w-[180px]', value: row => row.share, render: row => formatPercent(row.share, RatioUnits.fraction) }
   const scope = report.targetKey ? `Property · ${property ?? report.targetKey}` : 'Project-wide'
   return <section aria-label={`${report.displayName} AI referrals`} className="min-w-0 space-y-4 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -93,10 +91,9 @@ export function AnalyticsReport({ report, property }: { report: WebAnalyticsAiRe
       </dl>
       {expanded && <MultiAxisTrendChart data={days} xKey="date" xTickFormatter={day => formatCalendarDay(day)} labelFormatter={day => formatCalendarDay(day)}
         ariaLabel={`Daily ${metric}. Exact values in Days.`} height={220}
-        series={[{ dataKey: 'aiReferrals', axisId: 'count', label: metric, color: CHART_SERIES_COLORS[0], formatValue: count, formatTick: formatAxisNumber, showPoints: true }]} />}
+        series={[{ dataKey: 'aiReferrals', axisId: 'count', label: metric, color: 'var(--you)', formatValue: count, formatTick: formatAxisNumber, showPoints: true }]} />}
     </>}
-    <WorkspaceTabs id={id} label="AI referral evidence" options={VIEWS} value={view} onChange={setView}
-      className="flex flex-wrap gap-x-3 border-b border-default" tabClassName="project-subnav-link" activeTabClassName="project-subnav-link-active" />
+    <CountTabs id={id} label="AI referral evidence" tabs={VIEWS} value={view} onChange={setView} />
     <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-${view}`}>
       {view === 'engines' && <AnalyticsEvidence<WebAnalyticsAiReferralsResponse['engines'][number]> rows={report.engines} label="Engines" rowKey={row => row.engine}
         columns={[{ key: 'label', label: 'Engine', value: row => row.label }, amount, share]} />}
@@ -116,8 +113,8 @@ export function AnalyticsReport({ report, property }: { report: WebAnalyticsAiRe
       {view === 'days' && <AnalyticsEvidence rows={days} label="Days" rowKey={row => row.date} columns={[
         { key: 'date', label: 'Date', value: row => row.date, render: row => formatCalendarDay(row.date) },
         { key: 'coverage', label: 'Coverage', value: row => row.complete ? 'Complete' : row.measured ? 'Partial' : 'Missing' },
-        { key: 'ai', label: metric, right: true, value: row => row.aiReferrals, render: row => count(row.aiReferrals) },
-        { key: 'total', label: `Site ${unit.toLowerCase()}`, right: true, value: row => row.siteTotal, render: row => count(row.siteTotal) },
+        { key: 'ai', label: metric, number: true, width: 'w-[180px]', value: row => row.aiReferrals, render: row => count(row.aiReferrals) },
+        { key: 'total', label: `Site ${unit.toLowerCase()}`, number: true, width: 'w-[180px]', value: row => row.siteTotal, render: row => count(row.siteTotal) },
         { key: 'engines', label: 'Engines', value: row => row.complete ? report.engines.filter(item => item.engine in row.byEngine).map(item => `${item.label} ${count(row.byEngine[item.engine]!)}`).join(' · ') || 'None' : 'Unavailable' },
       ]} />}
     </div>

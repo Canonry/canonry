@@ -53,7 +53,6 @@ import { cn } from '../../lib/utils.js'
 import { joinWithAnd } from '../../lib/visibility-trend-helpers.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { ConnectionMark } from '../settings/ConnectionMark.js'
-import { ActionMenu, type ActionMenuItem } from '../shared/ActionMenu.js'
 import {
   CHART_AXIS_STROKE,
   CHART_AXIS_TICK,
@@ -73,6 +72,7 @@ import {
   v8TooltipClassName,
 } from '../shared/ChartPrimitives.js'
 import { ConnectionsLink } from '../shared/ConnectionsLink.js'
+import { CountTabs, type CountTab } from '../shared/CountTabs.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
@@ -83,7 +83,6 @@ import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { Field, Fields, Saves } from '../shared/SettingRows.js'
 import { SortableHeader, type SortDir } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
-import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Button } from '../ui/button.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
 
@@ -1232,15 +1231,15 @@ function GoogleAdsView({
   const tagsById = new Map(tags.map((item) => [item.id, item]))
 
   const sortedCampaigns = [...performance.campaigns].sort((a, b) => b.totals.costMicros - a.totals.costMicros)
-  const availableTabs: Array<readonly [AdsListTab, string]> = [
-    ...(sortedCampaigns.length > 0 ? [['camps', `Campaigns ${sortedCampaigns.length}`] as const] : []),
-    ...(contracts.length > 0 ? [['linked', `Linked conversions ${contracts.length}`] as const] : []),
-    ...(actions.length > 0 ? [['actions', `In Google Ads ${actions.length}`] as const] : []),
-    ...(tags.length > 0 ? [['tags', `Website tags ${tags.length}`] as const] : []),
+  const availableTabs: CountTab<AdsListTab>[] = [
+    ...(sortedCampaigns.length > 0 ? [{ key: 'camps' as const, label: 'Campaigns', count: sortedCampaigns.length }] : []),
+    ...(contracts.length > 0 ? [{ key: 'linked' as const, label: 'Linked conversions', count: contracts.length }] : []),
+    ...(actions.length > 0 ? [{ key: 'actions' as const, label: 'In Google Ads', count: actions.length }] : []),
+    ...(tags.length > 0 ? [{ key: 'tags' as const, label: 'Website tags', count: tags.length }] : []),
   ]
-  const activeTab: AdsListTab | null = availableTabs.some(([key]) => key === requestedTab)
+  const activeTab: AdsListTab | null = availableTabs.some(({ key }) => key === requestedTab)
     ? requestedTab
-    : (availableTabs[0]?.[0] ?? null)
+    : (availableTabs[0]?.key ?? null)
 
   const normalizedQ = searchQ.trim().toLocaleLowerCase()
   const filteredCampaigns = normalizedQ
@@ -1362,16 +1361,6 @@ function GoogleAdsView({
     : activeTab === 'actions' ? 'Find an action'
       : 'Find a tag'
 
-  const tabMenuItems: ActionMenuItem[] = availableTabs.map(([key, label]) => ({
-    key,
-    label,
-    selected: key === activeTab,
-    onSelect: () => {
-      setExpandedRow(null)
-      setVisibleRowsCount(INITIAL_ROWS)
-      onTabChange(key)
-    },
-  }))
 
   const adsStatus = googleAdsStatusQuery.data
   const gtmStatus = gtmStatusQuery.data
@@ -1537,30 +1526,18 @@ function GoogleAdsView({
       {availableTabs.length > 0 && activeTab !== null ? (
         <section aria-label="Google Ads details" className="mt-[72px]">
           <div className="mb-3 flex min-h-10 flex-wrap items-center gap-4">
-            <div className="hidden sm:block">
-              <WorkspaceTabs
-                id={tabsId}
-                label="Google Ads lists"
-                options={availableTabs}
-                value={activeTab}
-                onChange={(next) => {
-                  setExpandedRow(null)
-                  setVisibleRowsCount(INITIAL_ROWS)
-                  onTabChange(next)
-                }}
-                className="flex flex-none items-center gap-0.5 whitespace-nowrap"
-                tabClassName="inline-flex h-9 items-center rounded-lg px-3 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
-                activeTabClassName="bg-(--picked) text-primary"
-                inactiveTabClassName="text-secondary hover:text-primary"
-              />
-            </div>
-            <div className="sm:hidden">
-              <ActionMenu
-                label={availableTabs.find(([key]) => key === activeTab)?.[1] ?? ''}
-                menuLabel="Google Ads lists"
-                items={tabMenuItems}
-              />
-            </div>
+            <CountTabs
+              id={tabsId}
+              label="Google Ads lists"
+              tabs={availableTabs}
+              value={activeTab}
+              menuOnPhone
+              onChange={(next) => {
+                setExpandedRow(null)
+                setVisibleRowsCount(INITIAL_ROWS)
+                onTabChange(next)
+              }}
+            />
             <span className="flex-1" />
             {showSearchForTab ? (
               <DataTableSearch

@@ -112,7 +112,7 @@ export function ActionMenu({
   }, [open, trigger, controlledOpen, onOpenChange])
 
   return (
-    <div className={cn('relative inline-flex', className)} ref={ref}>
+    <div className={cn('relative inline-flex max-w-full', className)} ref={ref}>
       <button
         ref={trigger}
         type="button"
@@ -122,7 +122,7 @@ export function ActionMenu({
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((current) => !current)}
         className={cn(
-          'inline-flex items-center rounded-lg transition-colors hover:bg-(--picked) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--you) focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:pointer-events-none disabled:opacity-50',
+          'inline-flex min-w-0 items-center rounded-lg transition-colors hover:bg-(--picked) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--you) focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:pointer-events-none disabled:opacity-50',
           dots
             ? 'size-8 justify-center text-secondary hover:text-primary pointer-coarse:size-11'
             : 'h-10 gap-2 whitespace-nowrap border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary pointer-coarse:min-h-11',
@@ -134,7 +134,7 @@ export function ActionMenu({
               {icon}
             </span>
           ) : null}
-          <span>{label}</span>
+          <span className="min-w-0 truncate">{label}</span>
           <ChevronDown className="ml-0.5 size-3.5 shrink-0 text-secondary" aria-hidden="true" />
         </>}
       </button>

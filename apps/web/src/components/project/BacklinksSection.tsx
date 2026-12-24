@@ -52,6 +52,7 @@ import {
   YAxis,
 } from '../shared/ChartPrimitives.js'
 import { Button } from '../ui/button.js'
+import { CountTabs } from '../shared/CountTabs.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
@@ -814,36 +815,7 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
             <section className="pt-4" aria-label="Sites linking to you">
               <div className="flex flex-wrap items-center justify-between gap-4 pb-4">
                 {listTabs.length > 1 ? (
-                  <div role="tablist" aria-label="Sites filter" className="flex flex-wrap items-center gap-1">
-                    {listTabs.map((tab) => {
-                      const selected = effectiveTab === tab.key
-                      return (
-                        <button
-                          key={tab.key}
-                          id={`${tabsId}-${tab.key}`}
-                          type="button"
-                          role="tab"
-                          aria-selected={selected}
-                          aria-controls={`${tabsId}-panel`}
-                          onClick={() => setActiveTab(tab.key)}
-                          className={cn(
-                            'inline-flex h-9 items-center gap-2 rounded-lg px-3 text-copy-14 transition-colors pointer-coarse:min-h-11',
-                            'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)',
-                            selected
-                              ? 'bg-(--picked) font-medium text-primary'
-                              : 'text-secondary hover:bg-(--picked)/50 hover:text-primary',
-                          )}
-                        >
-                          <span>{tab.label}</span>
-                          {tab.count === null ? null : (
-                            <span className="tabular-nums text-secondary">
-                              {tab.count.toLocaleString('en-US')}
-                            </span>
-                          )}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <CountTabs id={tabsId} label="Sites filter" tabs={listTabs} value={effectiveTab} onChange={setActiveTab} />
                 ) : (
                   <h2 className="text-heading-18 text-primary">Sites</h2>
                 )}
