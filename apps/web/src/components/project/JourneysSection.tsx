@@ -17,7 +17,7 @@ import {
   getApiV1ProjectsByNameTrafficAgentJourneysByJourneyIdOptions,
   getApiV1ProjectsByNameTrafficAgentJourneysOptions,
 } from '@canonry/canonry-api-client/react-query'
-import { heyClient, isEmbed, isPublicDemo } from '../../api.js'
+import { heyClient, isEmbed } from '../../api.js'
 import { TRAFFIC_SOURCE_NAMES as SOURCE_LABELS } from '../server-traffic/TrafficSourceTable.js'
 import { Button } from '../ui/button.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
@@ -101,20 +101,10 @@ function useJourneysSearch() {
 export function JourneysSection({ projectName }: { projectName: string }) {
   const { account } = useAccount()
   const { search, update } = useJourneysSearch()
-  const readable = !isEmbed() && !isPublicDemo() && account?.role !== UserRoles.viewer
+  const readable = !isEmbed() && account?.role !== UserRoles.viewer
   const logs = useServerTrafficStatus(readable ? projectName : null)
   if (isEmbed() || account?.role === UserRoles.viewer) {
     return <p className="py-6 text-copy-14 text-secondary">Journeys are unavailable for view-only accounts and embedded reports.</p>
-  }
-  if (isPublicDemo()) {
-    return (
-      <div className="space-y-3 text-copy-14 text-secondary">
-        <p>The view-only demo doesn’t include individual visitor journeys or agent requests.</p>
-        <Link to="/projects/$projectName/traffic" params={{ projectName }} className="inline-flex items-center gap-1 text-link hover:underline">
-          View server traffic <ChevronRight className="size-4" aria-hidden="true" />
-        </Link>
-      </div>
-    )
   }
   // Without logs nobody was counted, so there is no 0 to show. An archived source still has its visitors.
   if (logs.data?.sources.length === 0) {

@@ -380,7 +380,7 @@ function TrackedQueriesWorkspace({
   const { canWrite } = useAccount()
   const editable = canWrite && !isEmbed() && !isPublicDemo()
   // Topics group a Simple project's queries. Advanced portfolios and embeds show none.
-  const topicsEnabled = workspace.mode === 'simple' && !isEmbed() && !isPublicDemo()
+  const topicsEnabled = workspace.mode === 'simple' && !isEmbed()
   const topicsQuery = useQuery({
     ...getApiV1ProjectsByNameTopicsOptions({ client: heyClient, path: { name: projectName } }),
     enabled: topicsEnabled,

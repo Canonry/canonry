@@ -417,14 +417,11 @@ test.each(['viewer', 'embed'])('journeys make no private requests in %s mode', a
   expect(reads).toEqual([])
 })
 
-test.each(['visitors', 'agents'])('the demo links from %s to the same project’s server traffic without issuing unavailable reads', async view => {
+test.each([['visitors', 'AI-referred visitors'], ['agents', 'Agent visits']])('the demo shows the sample website’s %s', async (view, table) => {
   window.__CANONRY_CONFIG__ = { demo: { enabled: true, readOnly: true, sampleData: true } }
-  const reads = visitorResponses()
+  visitorResponses()
   await mount(`/projects/example/journeys?journeyView=${view}`)
-  expect((await screen.findByRole('link', { name: 'View server traffic' })).getAttribute('href')).toBe('/projects/example/traffic')
-  expect(screen.getByText(/view-only demo/)).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
-  expect(reads).toEqual([])
+  await screen.findByRole('table', { name: table })
 })
 
 test.each(['visitors', 'agents'])('project-scoped read keys can inspect the %s view', async view => {
