@@ -18,7 +18,7 @@
   <sub>MIT licensed · Self-hosted · Bring your own keys</sub>
 </p>
 
-<h3 align="center"><a href="https://custom-demo.canonry.ai/projects/summit-roofing"><ins>Try the live demo</ins></a> &nbsp;·&nbsp; <a href="#quick-start"><ins>Quick start</ins></a></h3>
+<h3 align="center"><a href="https://custom-demo.canonry.ai/projects/summit-roofing"><ins>Try the live demo</ins></a> &nbsp;·&nbsp; <a href="#quick-start"><ins>Quick start</ins></a> &nbsp;·&nbsp; <a href="https://docs.canonry.ai"><ins>Docs</ins></a></h3>
 
 <p align="center">
   <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero.png" alt="Across six checks of non-brand queries, Summit Roofing’s mention and citation rates rose. In the latest check, 14 of 24 answers mention the brand and 10 cite its site. Summit Roofing accounts for 41.2% of tracked brand mentions." width="100%" /></picture></a>
@@ -365,7 +365,7 @@ For a configured portfolio destination, select one `--market <key>` or `--proper
 <a id="self-hosting-and-api"></a>
 
 ## Documentation
-- **Doc Site:** docs.canonry.ai
+- **Doc Site:** [docs.canonry.ai](https://docs.canonry.ai)
 - **New to Canonry:** [Getting started: the first-run loop and questions to ask](skills/aero/references/getting-started.md)
 - **Operate Canonry:** [CLI reference](skills/canonry/references/canonry-cli.md) · [Agent Plugin](docs/plugins.md) · [MCP](docs/mcp.md)
 - **Use built-in Aero:** [Setup and analysis workflows](skills/aero/SKILL.md)
