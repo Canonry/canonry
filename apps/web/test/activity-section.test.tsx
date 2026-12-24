@@ -397,7 +397,16 @@ test('channels and landing pages read the same complete days the Site traffic ca
       // 30-day window runs through today instead.
       const startDate = url.searchParams.get('startDate') ?? '2026-03-02'
       const endDate = url.searchParams.get('endDate') ?? '2026-03-31'
-      return jsonResponse(gaTrafficResponse({ windowStart: startDate, windowEnd: endDate, periodStart: startDate, periodEnd: endDate }))
+      // The AI table has no row for a day without an AI visit: here the last one came on Mar 20.
+      const slice = { from: startDate, to: endDate, complete: true, capped: false, returnedCount: 0, totalCount: 0 }
+      const lastAiVisit = { from: '2026-03-04', to: '2026-03-20' }
+      return jsonResponse(gaTrafficResponse({
+        windowStart: startDate, windowEnd: endDate, periodStart: startDate, periodEnd: endDate,
+        listCoverage: {
+          traffic: { from: startDate, to: endDate }, ai: lastAiVisit, social: null,
+          channels: slice, aiAssistants: { ...slice, ...lastAiVisit }, landingPages: slice,
+        },
+      }))
     },
   }))
 
