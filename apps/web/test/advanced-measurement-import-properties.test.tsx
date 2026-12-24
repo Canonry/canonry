@@ -207,7 +207,7 @@ describe('SetupImportProperties Properties step', () => {
     expect(urlCoverage?.open).toBe(false)
     expect(within(urlCoverage!).getByText('https://north.example.com')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /confirm selected/i })).toBeNull()
-    expect(screen.getByLabelText('Select North Office').className).toContain('size-6')
+    expect(screen.getByLabelText('Select North Office').closest('label')?.className).toContain('size-11')
     expect(screen.getByLabelText('Select South Office')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Select all shown' }))
@@ -325,7 +325,7 @@ describe('SetupImportProperties Properties step', () => {
         onReturnToImport={onReturnToImport}
       />,
     )
-    expect(screen.getByText('No Properties were found.')).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'No Properties were found' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Review sitemap' }))
     expect(onReturnToImport).toHaveBeenCalledTimes(1)
   })

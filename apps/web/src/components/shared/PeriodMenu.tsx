@@ -39,6 +39,7 @@ export interface PeriodMenuProps<TPeriod extends string = string> {
 }
 
 const PRESET_LABELS: Record<string, string> = {
+  '1h': 'Last hour',
   '24h': 'Last 24 hours',
   '7d': 'Last 7 days',
   '14d': 'Last 14 days',
@@ -74,7 +75,7 @@ function formatDateOnlyLabel(dateStr: string): string {
 
 /**
  * Standardized period picker built on `ActionMenu`. Supports caller-configured
- * presets (`24h`, `7d`, `14d`, `30d`, `90d`, `180d`, `all`) and optional inline
+ * presets (`1h`, `24h`, `7d`, `14d`, `30d`, `90d`, `180d`, `all`) and optional inline
  * `From` / `To` date-range inputs under `"Other dates"`.
  */
 export function PeriodMenu<TPeriod extends string = string>({

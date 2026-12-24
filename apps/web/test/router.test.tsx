@@ -1,4 +1,4 @@
-import { test, expect, beforeAll, afterEach, onTestFinished } from 'vitest'
+import { test, expect, beforeAll, afterEach, onTestFinished, vi } from 'vitest'
 import React from 'react'
 import { render, screen, waitFor, act, cleanup, fireEvent, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -190,16 +190,27 @@ test('/settings renders the settings page', async () => {
   expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeTruthy()
 })
 
+test('pages without a menu item still name themselves', async () => {
+  onTestFinished(mockFetch(() => jsonResponse({ error: { message: 'Not needed for titles' } }, 503)))
+  // A desktop screen, so the app draws its sidebar and the page shows its own title.
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const { router } = await renderRoute('/projects/project_citypoint/discovery')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Queries' })).toBeTruthy()
+  await act(async () => { await router.navigate({ to: '/projects/project_citypoint/portfolio' as never }) })
+  expect(await screen.findByRole('heading', { level: 1, name: 'Advanced measurement setup' })).toBeTruthy()
+})
+
 test('Journeys is a project tab with no global page or sidebar link', async () => {
   const restore = mockFetch(() => jsonResponse({ error: { message: 'Not needed for navigation' } }, 503))
   onTestFinished(restore)
   const { router } = await renderRoute('/projects/project_citypoint/journeys')
-  expect(await screen.findByRole('navigation', { name: 'Journey view' })).toBeTruthy()
+  expect(await screen.findByRole('radiogroup', { name: 'Journey view' })).toBeTruthy()
   const links = screen.getAllByRole('link', { name: 'Journeys', exact: true })
   expect(links).toHaveLength(1)
   expect(links[0]!.getAttribute('href')).toMatch(/^\/projects\/[^/]+\/journeys$/)
   await act(async () => { await router.navigate({ to: '/journeys' as never }) })
-  expect(screen.queryByRole('navigation', { name: 'Journey view' })).toBeNull()
+  expect(screen.queryByRole('radiogroup', { name: 'Journey view' })).toBeNull()
 })
 
 test('/setup legacy rescue renders the established setup page', async () => {

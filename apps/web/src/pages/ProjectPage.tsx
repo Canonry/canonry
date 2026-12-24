@@ -1863,7 +1863,9 @@ function ProjectPageContent({
 
   const { items: projectTabItems, overflowItems: projectOverflowTabItems, settingsItem, canViewProjectSettings, queryLimit } =
     projectNavigation(model.project.name, { account, canWrite })
-  const sectionTitle = projectNavSlot && [...projectTabItems, ...projectOverflowTabItems].find(item => item.key === tab)?.label
+  // Research opens from Queries and Advanced setup from Project settings, so neither has a menu item to take its title from.
+  const sectionTitle = projectNavSlot && (tab === 'discovery' ? 'Queries' : tab === 'portfolio' ? 'Advanced measurement setup'
+    : [...projectTabItems, ...projectOverflowTabItems].find(item => item.key === tab)?.label)
 
   const competitorsLink = isEmbed() ? null : (
     <Link
@@ -2492,7 +2494,7 @@ function ProjectPageContent({
       ) : tab === 'seo-data' ? (
         <SeoDataSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} hasPageTitle={Boolean(sectionTitle)} />
       ) : tab === 'journeys' ? (
-        <JourneysSection key={model.project.id} projectName={model.project.name} />
+        <JourneysSection key={model.project.id} projectName={model.project.name} projectDomain={model.project.canonicalDomain} />
       ) : tab === 'local' ? (
         // Local presence (Google Business Profile + Places). GbpSection
         // self-gates on the connection and renders its own empty state.

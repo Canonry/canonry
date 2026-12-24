@@ -106,6 +106,12 @@ const visitorResponses = (overrides: { list?: (url: URL) => unknown; detail?: (u
   return json(overrides.list?.(url) ?? visitors)
 })
 
+/** Opens a menu by its button and picks one of its choices. */
+function pick(button: string, choice: string) {
+  fireEvent.click(screen.getByRole('button', { name: button }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: choice }))
+}
+
 function JourneysRoute() {
   const { projectName } = useParams({ strict: false }) as { projectName: string }
   return <JourneysSection projectName={projectName} />
@@ -125,7 +131,7 @@ async function mount(location = '/projects/example/journeys', account: SignedInA
 }
 const lastRead = (reads: URL[], suffix: string) => reads.filter(url => url.pathname.endsWith(suffix)).at(-1)
 
-test('the headline reads the API: visitors, came back with the rate in its tooltip, median return and return visits by channel', async () => {
+test('the headline reads the API: visitors, came back with its rate, median return and return visits by channel', async () => {
   visitorResponses()
   await mount()
   await screen.findByRole('table', { name: 'AI-referred visitors' })
@@ -133,13 +139,13 @@ test('the headline reads the API: visitors, came back with the rate in its toolt
   expect(screen.getByText('AI-referred visitors').nextElementSibling?.textContent).toBe('27')
   expect(screen.getByRole('button', { name: '3 more visitors matched by browser only are not counted: one browser version can be many people.' })).not.toBeNull()
   const cameBack = screen.getByText('Came back', { selector: 'dt' }).nextElementSibling!
-  expect(cameBack.textContent).toBe('9 of 27, a 33.3% return rate')
-  expect(screen.getByRole('button', { name: '33.3% came back in a later visit.' })).not.toBeNull()
+  expect(cameBack.textContent).toBe('9')
+  expect(cameBack.nextElementSibling?.textContent).toBe('33.3% of 27 visitors')
   expect(screen.getByText('Median time to return').nextElementSibling?.textContent).toBe('2.5 days')
   const channels = screen.getByText('Return visits by channel').nextElementSibling!
   expect(channels.textContent).toBe('Search 8Direct 4AI referral 3Referral 1')
   expect(within(channels as HTMLElement).queryByText(/Social|Paid/)).toBeNull()
-  const note = screen.getByText('Later visits are not recorded for Cloudflare.').closest('li')!
+  const note = screen.getByText('Later visits are not recorded for Cloudflare').closest('li')!
   expect(within(note).getByRole('button', { name: 'This source has not enabled page-view forwarding.' })).not.toBeNull()
   expect(within(note).getByRole('link', { name: 'Review source' }).getAttribute('href')).toBe('/traffic/example/edge')
 })
@@ -158,7 +164,7 @@ test('with browser-only visitors alone, visitors and returns are not measurable,
     list: url => url.searchParams.get('keyBasis') === 'ua' ? { ...visitors, totalVisitors: 21 } : { ...visitors, totalVisitors: 0, visitors: [] },
   })
   const router = await mount()
-  await screen.findByText("Visitors can't be measured here.")
+  await screen.findByRole('heading', { name: 'Visitors can’t be measured here' })
   expect(screen.getByText('AI-referred visits').nextElementSibling?.textContent).toBe('38')
   expect(screen.getByText('Visitors and returns').nextElementSibling?.textContent).toBe('Not measurable')
   expect(screen.queryByText('AI-referred visitors', { selector: 'dt' })).toBeNull()
@@ -166,7 +172,7 @@ test('with browser-only visitors alone, visitors and returns are not measurable,
   expect(lastRead(reads, '/journeys')?.searchParams.get('keyBasis')).toBe('ip-ua')
   fireEvent.click(screen.getByRole('button', { name: 'Show browser groups' }))
   await waitFor(() => expect(router.state.location.search).toMatchObject({ journeyMatching: 'ua' }))
-  await screen.findByText("Each row is everyone on one browser version, so its visits are not one person's.")
+  await screen.findByText('Each row is everyone on one browser version, so its visits are not one person’s')
   expect(lastRead(reads, '/journeys')?.searchParams.get('keyBasis')).toBe('ua')
   expect(screen.getByText('1 to 1 of 21 browser groups')).not.toBeNull()
 })
@@ -214,28 +220,24 @@ test('filters, paging and period go into the URL and the requests, while the hea
   fireEvent.click(screen.getByRole('button', { name: 'Next visitors' }))
   await waitFor(() => expect(lastRead(reads, '/journeys')?.searchParams.get('offset')).toBe('20'))
   expect(router.state.location.search).toMatchObject({ journeyOffset: '20' })
-  fireEvent.click(screen.getByText('Filter'))
-  fireEvent.change(screen.getByRole('combobox', { name: 'First AI engine' }), { target: { value: 'ChatGPT' } })
-  fireEvent.change(screen.getByRole('combobox', { name: 'Came back' }), { target: { value: 'true' } })
+  pick('All engines', 'ChatGPT')
+  await waitFor(() => expect(router.state.location.search).toMatchObject({ journeyEngine: 'ChatGPT' }))
+  pick('All visitors', 'Came back')
   await waitFor(() => expect(Object.fromEntries(lastRead(reads, '/journeys')!.searchParams)).toMatchObject({ engine: 'ChatGPT', returned: 'true', offset: '0' }))
   expect(router.state.location.search).toMatchObject({ journeyEngine: 'ChatGPT', journeyReturned: 'true' })
   expect((router.state.location.search as Record<string, unknown>).journeyOffset).toBeUndefined()
   await screen.findByText('1 to 1 of 7 visitors')
   expect(screen.getByText('AI-referred visitors').nextElementSibling?.textContent).toBe('27')
   for (const summary of reads.filter(url => url.pathname.endsWith('/summary'))) expect([...summary.searchParams.keys()].sort()).toEqual(['since', 'until'])
-  fireEvent.click(screen.getByRole('radio', { name: '7d' }))
+  pick('Last 30 days', 'Last 7 days')
   await waitFor(() => {
     const summary = lastRead(reads, '/summary')!
     expect(Date.parse(summary.searchParams.get('until')!) - Date.parse(summary.searchParams.get('since')!)).toBe(7 * 86_400_000)
   })
   expect(router.state.location.search).toMatchObject({ journeyDays: '7' })
-  expect(screen.getByRole('radio', { name: '7d' }).getAttribute('aria-checked')).toBe('true')
-  // One tab stop; arrow keys move the period like any radio group.
-  const periods = screen.getByRole('radiogroup', { name: 'First AI visit within' })
-  expect(within(periods).getAllByRole('radio').map(radio => radio.tabIndex)).toEqual([0, -1, -1, -1])
-  fireEvent.keyDown(within(periods).getByRole('radio', { name: '7d' }), { key: 'ArrowRight' })
+  // The default period leaves the URL.
+  pick('Last 7 days', 'Last 30 days')
   await waitFor(() => expect((router.state.location.search as Record<string, unknown>).journeyDays).toBeUndefined())
-  expect(within(periods).getByRole('radio', { name: '30d' }).getAttribute('aria-checked')).toBe('true')
   fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
   await waitFor(() => expect(lastRead(reads, '/journeys')?.searchParams.has('engine')).toBe(false))
 })
@@ -254,8 +256,8 @@ test('no visitor opens by default; an opened one lists its visits top to bottom,
   expect(Object.fromEntries(lastRead(reads, '/visitor-one')!.searchParams)).toEqual({ limit: '12', offset: '0', events: 'pages' })
   const rows = within(visits).getAllByRole('row').slice(1)
   expect(rows.map(row => [...row.querySelectorAll('td')].slice(1).map(cell => cell.textContent))).toEqual([
-    ['ChatGPT · AI referral', '/rooms', '4'],
-    ['Google · Search', '/', '9'],
+    ['ChatGPT · AI referral', '/rooms', '4', ''],
+    ['Google · Search', '/', '9', ''],
   ])
   fireEvent.click(within(rows[1]!).getByRole('button'))
   const requests = await screen.findByRole('list', { name: 'Google visit requests' })
@@ -271,14 +273,14 @@ test('a visitor opened from a link who is not on this page of the list still ope
   const reads = responses(url => url.pathname.endsWith('/journeys/visitor-two') ? json(offPage)
     : url.pathname.endsWith('/journeys/summary') ? json(visitorSummary) : json(visitors))
   const router = await mount('/projects/example/journeys?journeyVisitor=visitor-two')
-  await screen.findByText('This visitor is not on this page of the list.')
+  await screen.findByText('This visitor is not on this page of the list')
   const visits = await screen.findByRole('table', { name: 'Visits in time order' })
   expect(lastRead(reads, '/visitor-two')).toBeDefined()
   // An unnamed paid search says its class once.
   expect(within(visits).getAllByRole('row')[1]!.querySelectorAll('td')[1]!.textContent).toBe('Search · Paid')
   fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   await waitFor(() => expect((router.state.location.search as Record<string, unknown>).journeyVisitor).toBeUndefined())
-  expect(screen.queryByText('This visitor is not on this page of the list.')).toBeNull()
+  expect(screen.queryByText('This visitor is not on this page of the list')).toBeNull()
 })
 
 test('show all requests switches the server filter, and later visits page the open visitor', async () => {
@@ -306,9 +308,9 @@ test('an open visitor discloses matching, capped days, identity and a missing la
   expect(screen.getByText('Matched by browser only')).not.toBeNull()
   expect(screen.getByText('2 visits')).not.toBeNull()
   expect(screen.getByRole('button', { name: 'May combine people who use the same browser version.' })).not.toBeNull()
-  expect(screen.getByText('Some requests are missing on 2 days.')).not.toBeNull()
+  expect(screen.getByText('Some requests are missing on 2 days')).not.toBeNull()
   expect(screen.getByRole('button', { name: /^At most [\d,]+ requests per visitor are kept each day\.$/ })).not.toBeNull()
-  expect(screen.getByText('Later visits are not recorded by Cloudflare.')).not.toBeNull()
+  expect(screen.getByText('Later visits are not recorded by Cloudflare')).not.toBeNull()
   fireEvent.click(screen.getByText('Technical details'))
   expect(screen.getByText('Synthetic Safari browser')).not.toBeNull()
   expect(screen.getByText('visitor-one')).not.toBeNull()
@@ -333,7 +335,7 @@ test('agent visits open and page through the SDK with the server window and coun
   // Likely fakes are counted by the API and never listed.
   expect(screen.getByText('Fake, not shown', { selector: 'dt' }).nextElementSibling?.textContent).toBe('3')
   expect(screen.getByRole('button', { name: 'Bots posing as an AI assistant, such as scanners looking for secret files.' })).not.toBeNull()
-  expect(screen.getByText('Some requests are missing: a source reached its daily limit.')).not.toBeNull()
+  expect(screen.getByText('Some requests are missing: a source reached its daily limit')).not.toBeNull()
   const opener = within(table).getByRole('button', { name: /ChatGPT-User visit/ })
   fireEvent.click(opener)
   const requests = await screen.findByRole('table', { name: 'ChatGPT-User recorded requests' })
@@ -349,7 +351,7 @@ test('agent visits open and page through the SDK with the server window and coun
   expect(screen.getByText('42 ms')).not.toBeNull()
   expect(within(screen.getByRole('table', { name: 'ChatGPT-User recorded requests' })).getAllByRole('row')[1]!.querySelectorAll('td')[1]!.textContent).toBe('POST example.com/booking')
   expect(lastRead(reads, '/request-one')?.searchParams.get('offset')).toBe('50')
-  fireEvent.click(screen.getByRole('radio', { name: '7d' }))
+  pick('Last 24 hours', 'Last 7 days')
   await waitFor(() => expect(router.state.location.search).toMatchObject({ journeyView: 'agents', agentHours: '168' }))
 })
 
@@ -358,7 +360,8 @@ test('Advanced Property, source and trust filters reach list and detail without 
   const reads = responses(url => {
     const scope: AgentJourneyContext['scope'] = { ...context.scope, mode: 'advanced', planRevision: 8, attribution: 'current-plan-url', targetKey: url.searchParams.get('targetKey'), sourceId: url.searchParams.get('sourceId'), trust: 'verified' }
     // The API has no likely fake count for a Property.
-    const coverage = { ...context.coverage, likelyFakeRequests: url.searchParams.has('targetKey') ? null : 3 }
+    const sources = [...context.coverage.sources, { sourceId: 'origin', sourceType: 'vercel' as const, label: 'Origin logs', limitations: [] }]
+    const coverage = { ...context.coverage, sources, likelyFakeRequests: url.searchParams.has('targetKey') ? null : 3 }
     return json(url.pathname.endsWith('/request-one')
       ? { ...detail, scope, coverage, properties, events: [{ ...detail.events[0]!, targetKey: 'cafe', attribution: 'matched' }] }
       : { ...journeys, scope, coverage, properties })
@@ -366,17 +369,17 @@ test('Advanced Property, source and trust filters reach list and detail without 
   await mount('/projects/example/journeys?journeyView=agents')
   await screen.findByRole('table', { name: 'Agent visits' })
   expect(screen.getByText('Fake, not shown', { selector: 'dt' }).nextElementSibling?.textContent).toBe('3')
-  fireEvent.click(screen.getByText('Filter'))
-  fireEvent.click(screen.getByText('Property: All properties'))
+  fireEvent.click(screen.getByRole('button', { name: 'All properties' }))
   fireEvent.change(screen.getByRole('searchbox', { name: 'Find a property' }), { target: { value: 'cafe' } })
   fireEvent.click(screen.getByRole('button', { name: 'Cafe' }))
-  fireEvent.change(screen.getByRole('combobox', { name: 'Source' }), { target: { value: 'edge' } })
-  const trust = screen.getByRole('combobox', { name: 'Trust' })
+  pick('All sources', 'Website edge')
+  fireEvent.click(screen.getByRole('button', { name: 'All trust levels' }))
   // Likely fakes are never listed, so they are not a filter choice.
-  expect(within(trust).getAllByRole('option').map(option => option.textContent)).toEqual(['All trust levels', 'Verified', 'Likely real', 'Unknown'])
-  fireEvent.change(trust, { target: { value: 'verified' } })
+  expect(within(screen.getByRole('menu', { name: 'Trust' })).getAllByRole('menuitemradio').map(option => option.textContent)).toEqual(['All trust levels', 'Verified', 'Likely real', 'Unknown'])
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Verified' }))
   await waitFor(() => expect(reads.some(url => url.searchParams.get('targetKey') === 'cafe' && url.searchParams.get('sourceId') === 'edge' && url.searchParams.get('trust') === 'verified')).toBe(true))
-  expect(screen.getByText('Trust:')).not.toBeNull()
+  // Each menu's button names its choice.
+  for (const name of ['Cafe', 'Website edge', 'Verified']) expect(screen.getByRole('button', { name })).not.toBeNull()
   // A site-wide count would read as this Property's, so it is hidden.
   expect(screen.queryByText('Fake, not shown')).toBeNull()
   fireEvent.click(await screen.findByRole('button', { name: /ChatGPT-User visit/ }))
@@ -387,7 +390,7 @@ test('Advanced Property, source and trust filters reach list and detail without 
   expect(request.searchParams.has('marketKey')).toBe(false)
   fireEvent.click(screen.getByText('About this data'))
   expect(screen.getByText('Property attribution uses URL matches in plan revision 8.')).not.toBeNull()
-  expect(screen.getByText(/do not show the person's task, market/)).not.toBeNull()
+  expect(screen.getByText(/do not show the person’s task, market/)).not.toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Only ChatGPT-User' }))
   await waitFor(() => expect(reads.at(-1)?.searchParams.get('agentId')).toBe('chatgpt-user'))
   expect(reads.at(-1)?.searchParams.get('offset')).toBe('0')
@@ -397,13 +400,13 @@ test('the view switch lives in the URL and mounts only the active evidence', asy
   const reads = visitorResponses()
   const router = await mount()
   await screen.findByRole('table', { name: 'AI-referred visitors' })
-  expect(screen.getByRole('button', { name: 'Visitors' }).getAttribute('aria-current')).toBe('page')
+  expect(screen.getByRole('radio', { name: 'Visitors' }).getAttribute('aria-checked')).toBe('true')
   expect(reads.some(url => url.pathname.includes('/traffic/agent-journeys'))).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'Agent requests' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Agent requests' }))
   await screen.findByRole('table', { name: 'Agent visits' })
   expect(router.state.location.search).toMatchObject({ journeyView: 'agents' })
   expect(screen.queryByRole('table', { name: 'AI-referred visitors' })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Visitors' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Visitors' }))
   await screen.findByRole('table', { name: 'AI-referred visitors' })
   expect((router.state.location.search as Record<string, unknown>).journeyView).toBeUndefined()
 })
@@ -413,7 +416,7 @@ test.each(['viewer', 'embed'])('journeys make no private requests in %s mode', a
   const reads = responses(() => json(journeys))
   await mount('/projects/example/journeys', mode === 'viewer' ? { name: 'Viewer', role: 'viewer' } : null)
   await screen.findByText('Journeys are unavailable for view-only accounts and embedded reports.')
-  expect(screen.queryByRole('navigation', { name: 'Journey view' })).toBeNull()
+  expect(screen.queryByRole('radiogroup', { name: 'Journey view' })).toBeNull()
   expect(reads).toEqual([])
 })
 
@@ -441,7 +444,7 @@ test('summary, list and detail failures recover independently without becoming e
   await mount()
   await screen.findByText(/Could not load the visitor summary/)
   await screen.findByText(/Could not load visitors/)
-  expect(screen.queryByText('No AI-referred visitors in this period.')).toBeNull()
+  expect(screen.queryByText('No AI-referred visitors in this period')).toBeNull()
   failures.delete('summary')
   fireEvent.click(within(screen.getByText(/Could not load the visitor summary/).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Retry' }))
   await screen.findByText('Median time to return')
@@ -461,12 +464,12 @@ test('an empty cohort keeps unavailable values distinct from zero and keeps sour
     list: () => ({ ...visitors, totalVisitors: 0, visitors: [] }),
   })
   await mount()
-  await screen.findByText('No AI-referred visitors in this period.')
+  await screen.findByText('No AI-referred visitors in this period')
   expect(screen.getByText('Median time to return').nextElementSibling?.textContent).toBe('Not available')
   expect(screen.getByText('Return visits by channel').nextElementSibling?.textContent).toBe('None yet')
   expect(screen.queryByText(/return rate/)).toBeNull()
   expect(screen.queryByText('0%')).toBeNull()
-  expect(screen.getByText('Later visits are not recorded for Cloudflare.')).not.toBeNull()
+  expect(screen.getByText('Later visits are not recorded for Cloudflare')).not.toBeNull()
   fireEvent.click(screen.getByText('About this data'))
   expect(screen.getByText('4 AI-referred visits started in this period, including visits from earlier visitors.')).not.toBeNull()
 })
@@ -477,7 +480,7 @@ test.each(['', '?journeyView=agents'])('with no logs connected nobody was counte
     : url.pathname.endsWith('/journeys/summary') ? { ...visitorSummary, aiVisitors: 0, aiVisits: 0 } : { ...visitors, totalVisitors: 0, visitors: [] }), new Promise(resolve => { answer = resolve }))
   await mount(`/projects/example/journeys${view}`)
   // Until the server says which logs are connected, the page does not say none are.
-  expect(await screen.findByRole('navigation', { name: 'Journey view' })).toBeTruthy()
+  expect(await screen.findByRole('radiogroup', { name: 'Journey view' })).toBeTruthy()
   expect(screen.queryByRole('heading', { name: 'Server logs are not connected' })).toBeNull()
   answer([])
   expect(await screen.findByRole('heading', { name: 'Server logs are not connected' })).toBeTruthy()
@@ -499,9 +502,9 @@ test('a failed agent read has retry, and disabled capture does not claim an abse
     : json({ ...journeys, journeys: [], totalJourneys: 0, observedRequests: 0, coverage: { ...context.coverage, recordingEnabled: false, cappedSourceDays: [] } }))
   await mount('/projects/example/journeys?journeyView=agents')
   await screen.findByRole('alert')
-  expect(screen.queryByText('No agent requests in this period.')).toBeNull()
+  expect(screen.queryByText('No agent requests in this period')).toBeNull()
   failed = false
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-  await screen.findByText('No agent requests in this period.')
-  expect(screen.getByText('Recording is off on this instance.')).not.toBeNull()
+  await screen.findByText('No agent requests in this period')
+  expect(screen.getByText('Recording is off on this instance')).not.toBeNull()
 })

@@ -4,7 +4,7 @@ import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode, RefObject } from 'react'
 import { useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, ChevronRight, CircleCheck, CircleMinus, FolderInput, FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Bot, ChevronRight, CircleCheck, CircleMinus, FolderInput, FolderPlus, Pencil, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import type {
   DiscoveryBucket,
   DiscoverySessionDto,
@@ -65,6 +65,7 @@ import { SourceLink } from '../shared/SourceLink.js'
 import { Card } from '../ui/card.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { Field, Fields } from '../shared/SettingRows.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { ResearchQueriesSection, type ResearchTemplateOption } from './ResearchQueriesSection.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
@@ -164,13 +165,13 @@ export function QueriesSection({
         label="Query workspace"
         value={queryWorkspace}
         onChange={selectWorkspace}
-        className="flex border-b border-default"
-        tabClassName={UNDERLINE_TAB_CLASS}
-        activeTabClassName={UNDERLINE_TAB_ACTIVE_CLASS}
-        inactiveTabClassName={UNDERLINE_TAB_INACTIVE_CLASS}
+        className="flex flex-wrap items-center gap-1"
+        tabClassName="inline-flex h-9 items-center rounded-lg px-3.5 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11"
+        activeTabClassName="bg-(--picked) text-primary"
+        inactiveTabClassName="text-secondary hover:text-primary"
         options={showResearchWorkspace ? [['tracked', 'Tracked'], ['research', 'Research']] : [['tracked', 'Tracked']]}
       />
-      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${queryWorkspace}`} tabIndex={0} className="mt-4">
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${queryWorkspace}`} tabIndex={0} className={queryWorkspace === 'tracked' ? 'mt-4' : 'mt-6'}>
         {queryWorkspace === 'tracked' ? (
           <TrackedQueriesSection
             projectName={projectName}
@@ -197,11 +198,6 @@ export function QueriesSection({
     </section>
   )
 }
-
-// The Query and Research workspaces share one underline tab style.
-const UNDERLINE_TAB_CLASS = '-mb-px border-b-2 px-3 py-2 text-button-14 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500 focus-visible:ring-inset'
-const UNDERLINE_TAB_ACTIVE_CLASS = 'border-mono-400 text-heading'
-const UNDERLINE_TAB_INACTIVE_CLASS = 'border-transparent text-muted hover:border-strong hover:text-strong'
 
 function QueryResearchWorkspace({
   projectName,
@@ -291,16 +287,15 @@ function QueryResearchWorkspace({
         label="Research workspace"
         value={mode}
         onChange={onModeChange}
-        className="flex border-b border-default"
-        tabClassName={UNDERLINE_TAB_CLASS}
-        activeTabClassName={UNDERLINE_TAB_ACTIVE_CLASS}
-        inactiveTabClassName={UNDERLINE_TAB_INACTIVE_CLASS}
+        className="segmented"
+        tabClassName="segmented-option pointer-coarse:min-h-11"
+        activeTabClassName="segmented-option-active"
         options={[
           ['find', 'Find queries'],
           ['test', 'Test queries'],
         ]}
       />
-      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${mode}`} tabIndex={0} className="mt-4">
+      <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${mode}`} tabIndex={0} className="mt-8">
         {mode === 'find' ? (
           <FindQueriesSection
             projectName={projectName}
@@ -2610,100 +2605,97 @@ function FindQueriesSection({
   }
 
   return (
-    <>
-      <div className="section-head section-head-inline">
-        <div className="flex flex-wrap items-center gap-2">
-          <h2>Describe your customer</h2>
-          <InfoTooltip text="Generate questions your customers might ask, check current visibility, then choose which queries to track." />
-          <ToneBadge tone="neutral">Runs on Gemini</ToneBadge>
+    <div className="min-w-0">
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex items-center gap-1">
+            <h2 className="text-heading-18 text-primary">Describe your customer</h2>
+            <InfoTooltip text="Generate questions your customers might ask, check current visibility, then choose which queries to track." />
+          </span>
+          <span className="text-copy-14 text-secondary">Runs on Gemini</span>
         </div>
         <Button
           type="button"
           variant="outline"
-          size="sm"
+          className="h-10 rounded-lg px-4 text-copy-15-strong"
           disabled={sessionsQuery.isFetching}
           onClick={() => void handleRefreshSessions()}
         >
-          <RefreshCw className={`size-3.5 ${sessionsQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw className={`size-4 ${sessionsQuery.isFetching ? 'animate-spin' : ''}`} aria-hidden="true" />
           Refresh
         </Button>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-        <div className="space-y-4">
-          <Card className="surface-card">
-            <div className="space-y-3">
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="discovery-customer-profile" className="text-label-14 text-secondary">Who is your ideal customer?</label>
-                  <InfoTooltip text="Leave blank to use the customer profile saved on this project." />
-                </div>
-                <textarea
-                  id="discovery-customer-profile"
-                  className="mt-1 min-h-24 w-full rounded border border-strong bg-transparent px-3 py-2 text-copy-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                  placeholder="e.g. Small e-commerce stores that want AI-powered customer support."
-                  value={icpDescription}
-                  onChange={(event) => setIcpDescription(event.target.value)}
-                />
-              </div>
-              <div>
-                <div className="flex items-center gap-1.5">
-                  <label htmlFor="discovery-probe-limit" className="text-label-14 text-secondary">Questions to test</label>
-                  <InfoTooltip text="More questions means broader coverage but a longer run. The default is 100." />
-                </div>
-                <input
-                  id="discovery-probe-limit"
-                  className="mt-1 w-full rounded border border-strong bg-transparent px-3 py-2 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                  inputMode="numeric"
-                  value={maxProbes}
-                  onChange={(event) => setMaxProbes(event.target.value)}
-                />
-              </div>
-              {!isEmbed() && (
-                <WriteButton
-                  type="button"
-                  size="sm"
-                  disabled={startMutation.isPending}
-                  onClick={() => startMutation.mutate()}
-                >
-                  <Play size={14} />
-                  {startMutation.isPending ? 'Starting…' : 'Find queries'}
-                </WriteButton>
-              )}
-            </div>
-          </Card>
+      <div className="grid grid-cols-1 gap-12 xl:grid-cols-[344px_minmax(0,1fr)] xl:gap-16">
+        <div className="min-w-0">
+          <Fields one>
+            <Field
+              htmlFor="discovery-customer-profile"
+              label="Who is your ideal customer?"
+              help="Leave blank to use the customer profile saved on this project"
+            >
+              <textarea
+                id="discovery-customer-profile"
+                rows={4}
+                placeholder="e.g. Small e-commerce stores that want AI-powered customer support."
+                value={icpDescription}
+                onChange={(event) => setIcpDescription(event.target.value)}
+              />
+            </Field>
+            <Field
+              htmlFor="discovery-probe-limit"
+              label="Questions to test"
+              help="More questions cover more but take longer. The default is 100."
+            >
+              <input
+                id="discovery-probe-limit"
+                inputMode="numeric"
+                value={maxProbes}
+                onChange={(event) => setMaxProbes(event.target.value)}
+              />
+            </Field>
+          </Fields>
+          {!isEmbed() && (
+            <WriteButton
+              type="button"
+              className="mt-5 h-10 rounded-lg px-4 text-copy-15-strong"
+              disabled={startMutation.isPending}
+              onClick={() => startMutation.mutate()}
+            >
+              <Play size={16} aria-hidden="true" />
+              {startMutation.isPending ? 'Starting…' : 'Find queries'}
+            </WriteButton>
+          )}
 
-          {(sessions.length > 0 || sessionsQuery.isPending || sessionsQuery.isError) && <section>
-            <div className="section-head section-head-inline">
-              <h3>Recent runs</h3>
-              {sessionsQuery.isFetching && <ToneBadge tone="neutral">Loading</ToneBadge>}
+          {(sessions.length > 0 || sessionsQuery.isPending || sessionsQuery.isError) && <section className="mt-12">
+            <div className="mb-2 flex items-center gap-3">
+              <h3 className="text-heading-18 text-primary">Recent runs</h3>
+              {sessionsQuery.isFetching && <span className="text-copy-14 text-secondary">Loading</span>}
             </div>
             {sessionsQuery.isError ? (
-              <p role="alert" className="text-copy-14 text-negative">Could not load discovery runs. Refresh to try again.</p>
+              <p role="alert" className="text-copy-15 text-negative">Could not load discovery runs. Refresh to try again.</p>
             ) : sessions.length === 0 ? (
-              <p role="status" className="text-copy-14 text-muted">Loading discovery runs…</p>
+              <p role="status" className="text-copy-15 text-secondary">Loading discovery runs…</p>
             ) : (
-              <div className="space-y-2">
+              // Pulled out by its own padding, so the names stay on the column's edge.
+              <div className="-mx-3 grid gap-0.5">
                 {sessions.map(session => (
                   <button
                     key={session.id}
                     type="button"
-                    className={`w-full rounded-md border px-3 py-2 text-left transition-colors ${
-                      selectedSessionId === session.id
-                        ? 'border-mono-600 bg-bg-elevated/70'
-                        : 'border-default bg-bg/40 hover:border-strong hover:bg-bg-elevated/40'
-                    }`}
+                    aria-pressed={selectedSessionId === session.id}
+                    className="grid w-full gap-1 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-(--picked) aria-pressed:bg-(--picked) focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--you)"
                     onClick={() => setSelectedSessionId(session.id)}
                   >
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-label-14-strong text-heading">{shortId(session.id)}</span>
-                      <ToneBadge tone={toneForSession(session.status)}>{session.status}</ToneBadge>
-                    </div>
-                    <div className="mt-2 grid grid-cols-3 gap-2 text-label-14 text-secondary">
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="text-copy-15 font-medium text-primary">{shortId(session.id)}</span>
+                      <ToneBadge tone={toneForSession(session.status)}>{sessionStatusLabel(session.status)}</ToneBadge>
+                    </span>
+                    <span className="flex flex-wrap gap-x-4 text-copy-14 tabular-nums text-secondary">
                       <span>Cited queries {session.citedCount ?? 0}</span>
                       <span>Worth tracking {session.aspirationalCount ?? 0}</span>
                       <span>Skip {session.wastedCount ?? 0}</span>
-                    </div>
+                    </span>
                   </button>
                 ))}
               </div>
@@ -2711,96 +2703,96 @@ function FindQueriesSection({
           </section>}
         </div>
 
-        <div className="space-y-4">
+        <div className="min-w-0">
           {!activeSession ? (
-            <div className="px-4 py-8 text-center">
-              <h3 className="text-heading-16 text-heading">Results will appear here</h3>
-              <p className="mt-2 text-copy-14 text-secondary">Find queries to review their answers and choose what to track.</p>
+            <div className="grid place-items-center gap-3 py-16 text-center">
+              <h3 className="text-heading-18 text-primary">Results will appear here</h3>
+              <p className="max-w-[480px] text-copy-15 text-secondary">Find queries to review their answers and choose what to track.</p>
             </div>
           ) : (
             <>
               <section>
-                <div className="section-head section-head-inline">
-                  <h3>Run {shortId(activeSession.id)}</h3>
-                  <ToneBadge tone={toneForSession(activeSession.status)}>{activeSession.status}</ToneBadge>
+                <div className="flex flex-wrap items-center gap-3">
+                  <h3 className="text-heading-18 text-primary">Run {shortId(activeSession.id)}</h3>
+                  <ToneBadge tone={toneForSession(activeSession.status)}>{sessionStatusLabel(activeSession.status)}</ToneBadge>
                 </div>
 
-                  <div className="space-y-4">
-                    <div className="grid gap-3 sm:grid-cols-4">
-                      <DiscoveryMetric label="Questions tested" value={activeSession.probeCount ?? 0} />
-                      <DiscoveryMetric label="Cited queries" value={activeSession.citedCount ?? 0} tone="positive" />
-                      <DiscoveryMetric label="Worth tracking" value={activeSession.aspirationalCount ?? 0} tone="caution" />
-                      <DiscoveryMetric label="Skip" value={activeSession.wastedCount ?? 0} tone="negative" />
+                <dl className="mt-5 flex flex-wrap gap-x-10 gap-y-6 border-b border-(--line-row) pb-7">
+                  <DiscoveryMetric label="Questions tested" value={activeSession.probeCount ?? 0} />
+                  <DiscoveryMetric label="Cited queries" value={activeSession.citedCount ?? 0} />
+                  <DiscoveryMetric label="Worth tracking" value={activeSession.aspirationalCount ?? 0} />
+                  <DiscoveryMetric label="Skip" value={activeSession.wastedCount ?? 0} />
+                </dl>
+
+                <div className="mt-6 grid gap-5 empty:hidden">
+                  {activeSession.error && (
+                    <p className="flex items-start gap-2 text-copy-14 text-negative">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />{activeSession.error}
+                    </p>
+                  )}
+
+                  {activeSession.warning && (
+                    <p className="flex items-start gap-2 text-copy-14 text-primary">
+                      <AlertTriangle className="mt-0.5 size-4 shrink-0 text-caution" aria-hidden="true" />{activeSession.warning}
+                    </p>
+                  )}
+
+                  {activeSession.icpDescription && (
+                    <div>
+                      <p className="text-copy-14 text-secondary">Customer profile</p>
+                      <p className="mt-1 max-w-[640px] text-copy-15 text-primary">{activeSession.icpDescription}</p>
                     </div>
+                  )}
 
-                    {activeSession.error && (
-                      <div className="rounded-md border border-negative-800/40 bg-negative-950/20 px-3 py-2 text-label-14 text-negative">
-                        {activeSession.error}
+                  {activeSession.competitorMap.length > 0 && (
+                    <div>
+                      <p className="text-copy-14 text-secondary">Sites that keep getting cited</p>
+                      <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-copy-15 text-primary">
+                        {activeSession.competitorMap.slice(0, 8).map(entry => (
+                          <span key={entry.domain} className="wrap-anywhere">
+                            {entry.domain} <span className="tabular-nums text-secondary">{entry.hits}</span>
+                          </span>
+                        ))}
                       </div>
-                    )}
-
-                    {activeSession.warning && (
-                      <div className="rounded-md border border-caution-800/40 bg-caution-950/20 px-3 py-2 text-label-14 text-caution">
-                        {activeSession.warning}
-                      </div>
-                    )}
-
-                    {activeSession.icpDescription && (
-                      <div className="material-base px-3 py-2">
-                        <p className="text-label-12 normal-case text-muted">Customer profile</p>
-                        <p className="mt-1 text-copy-14 text-neutral">{activeSession.icpDescription}</p>
-                      </div>
-                    )}
-
-                    {activeSession.competitorMap.length > 0 && (
-                      <div>
-                        <p className="mb-2 text-copy-14-strong text-secondary">Sites that keep getting cited</p>
-                        <div className="flex flex-wrap gap-2">
-                          {activeSession.competitorMap.slice(0, 8).map(entry => (
-                            <span key={entry.domain} className="rounded-md border border-default bg-bg px-2 py-1 text-label-12 text-neutral">
-                              {entry.domain} <span className="text-muted">{entry.hits}</span>
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
+                    </div>
+                  )}
+                </div>
               </section>
 
-              <section className="border-t border-default pt-4">
-                <div className="section-head section-head-inline">
-                  <div className="flex items-center gap-1.5">
-                    <h3>Results</h3>
+              <section className="mt-12">
+                <div className="mb-3 flex items-center gap-3">
+                  <span className="flex items-center gap-1">
+                    <h3 className="text-heading-18 text-primary">Results</h3>
                     <InfoTooltip text="Choose a Cited query or Worth tracking result to review for tracking. The review keeps its saved discovery source and lets you choose scope before confirming. Research does not add competitors or start a check." />
-                  </div>
-                  {detailQuery.isFetching && <ToneBadge tone="neutral">Loading</ToneBadge>}
+                  </span>
+                  {detailQuery.isFetching && <span className="text-copy-14 text-secondary">Loading</span>}
                 </div>
                 {probeRows.length === 0 ? (
-                  <p className="text-copy-14 text-muted">Results show up here once the run starts testing questions.</p>
+                  <p className="border-t border-(--line-control) py-10 text-copy-15 text-secondary">Results show up here once the run starts testing questions.</p>
                 ) : (
-                  <div className="evidence-table-wrap">
-                    <table className="evidence-table">
+                  <div className="stack-table overflow-x-auto">
+                    <table className="w-full table-fixed border-collapse">
                       <thead>
-                        <tr>
-                          <th>Question</th>
-                          <th>Result</th>
-                          <th>Sites cited</th>
-                          <th><span className="sr-only">Tracking review</span></th>
+                        <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                          <th scope="col" className="h-11 pr-4 font-normal">Question</th>
+                          <th scope="col" className="h-11 w-[150px] pr-4 font-normal">Result</th>
+                          <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Sites cited</th>
+                          <th scope="col" className="h-11 w-[170px]"><span className="sr-only">Tracking review</span></th>
                         </tr>
                       </thead>
                       <tbody>
                         {probeRows.map(probe => (
-                          <tr key={probe.id}>
-                            <td className="text-label-14-strong text-heading">{probe.query}</td>
-                            <td>
+                          <tr key={probe.id} className="h-15 border-b border-(--line-row) text-copy-15 text-primary">
+                            <td className="py-2 pr-4 font-medium wrap-anywhere">{probe.query}</td>
+                            <td data-label="Result" className="py-2 pr-4">
                               <ToneBadge tone={toneForBucket(probe.bucket)}>{bucketLabel(probe.bucket)}</ToneBadge>
                             </td>
-                            <td className="text-secondary">
+                            <td data-label="Sites cited" className="py-2 pr-4 text-secondary wrap-anywhere">
                               {probe.citedDomains.length > 0 ? probe.citedDomains.slice(0, 3).join(', ') : 'None'}
                             </td>
-                            <td className="whitespace-nowrap text-right">
+                            <td data-label="Tracking" className="py-2 text-right whitespace-nowrap">
                               {!isEmbed() && onReviewDiscoveryProbe && (probe.bucket === 'cited' || probe.bucket === 'aspirational') && (
-                                <WriteButton type="button" variant="ghost" size="sm" onClick={() => onReviewDiscoveryProbe(probe.id)}>
+                                <WriteButton type="button" variant="outline" size="sm" onClick={() => onReviewDiscoveryProbe(probe.id)}>
                                   Review for tracking
                                 </WriteButton>
                               )}
@@ -2816,27 +2808,21 @@ function FindQueriesSection({
           )}
         </div>
       </div>
-    </>
+    </div>
   )
 }
 
-function DiscoveryMetric({
-  label,
-  value,
-  tone = 'neutral',
-}: {
-  label: string
-  value: number
-  tone?: 'positive' | 'caution' | 'negative' | 'neutral'
-}) {
-  const valueClass =
-    tone === 'positive' ? 'text-positive' : tone === 'caution' ? 'text-caution' : tone === 'negative' ? 'text-negative' : 'text-heading'
+function DiscoveryMetric({ label, value }: { label: string; value: number }) {
   return (
-    <div className="material-base px-4 py-3">
-      <p className="text-label-12 normal-case text-muted">{label}</p>
-      <p className={`mt-1 text-copy-24-strong tabular-nums ${valueClass}`}>{value}</p>
+    <div className="min-w-[110px]">
+      <dt className="text-copy-15 font-medium text-secondary">{label}</dt>
+      <dd className="mt-1.5 text-heading-32 tabular-nums text-primary">{value.toLocaleString('en-US')}</dd>
     </div>
   )
+}
+
+function sessionStatusLabel(status: DiscoverySessionDto['status']): string {
+  return status.charAt(0).toUpperCase() + status.slice(1)
 }
 
 function toneForSession(status: DiscoverySessionDto['status']) {

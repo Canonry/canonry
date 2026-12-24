@@ -1,7 +1,13 @@
 import { useEffect, useId, useRef, useState } from 'react'
+
+import { cn } from '../../../lib/utils.js'
 import { Button } from '../../ui/button.js'
-import { ToneBadge } from '../../shared/ToneBadge.js'
+import { DataTableSearch } from '../../shared/DataTableControls.js'
+import { Fold } from '../../shared/Fold.js'
 import { InfoTooltip } from '../../shared/InfoTooltip.js'
+import { Field, Fields, TickBox } from '../../shared/SettingRows.js'
+import { ToneBadge } from '../../shared/ToneBadge.js'
+import { ACTION, CELL, HEAD_CELL, HEAD_ROW, ROW, StepActions, StepHeading, TABLE, ViewerNotice } from './setup-parts.js'
 
 export type AdvancedMeasurementSetupStep = 'import' | 'properties'
 export type AdvancedMeasurementReviewState = 'idle' | 'reviewing' | 'error'
@@ -67,12 +73,11 @@ function PropertyUrls({ property }: { property: AdvancedMeasurementProperty }) {
   const urls = property.urls ?? [property.url]
   if (urls.length <= 1) return <span>{urls[0] ?? 'No URL'}</span>
   return (
-    <details>
-      <summary className="cursor-pointer text-label-12-strong text-primary">{urls.length} URLs</summary>
-      <ul className="mt-2 space-y-1">
-        {urls.map(url => <li key={url} className="break-all text-label-12-mono text-secondary">{url}</li>)}
+    <Fold summary={`${urls.length} URLs`}>
+      <ul className="space-y-1">
+        {urls.map(url => <li key={url} className="break-all">{url}</li>)}
       </ul>
-    </details>
+    </Fold>
   )
 }
 
@@ -108,122 +113,116 @@ function ImportStep({
   }
 
   return (
-    <section aria-labelledby="advanced-measurement-import-heading" aria-busy={reviewState === 'reviewing'}>
-      <div>
-        <h2 id="advanced-measurement-import-heading" className="text-heading-20 text-heading">Add Properties</h2>
-      </div>
+    <section aria-labelledby="advanced-measurement-import-heading" aria-busy={reviewState === 'reviewing'} className="max-w-[664px] space-y-6">
+      <StepHeading id="advanced-measurement-import-heading">Add Properties</StepHeading>
 
-      {!canEdit ? (
-        <div className="mt-4 flex items-center gap-2 text-label-14 text-secondary">
-          <ToneBadge tone="neutral">Viewer access</ToneBadge>
-          <span>You can inspect this setup.</span>
-        </div>
-      ) : null}
+      {!canEdit ? <ViewerNotice /> : null}
 
-      {canEdit && onAddProperty ? <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Add Properties method">
-        <Button type="button" disabled={inputDisabled} variant={manual ? 'outline' : 'default'} onClick={() => setManual(false)}>Import sitemap</Button>
-        <Button type="button" disabled={inputDisabled} variant={manual ? 'default' : 'outline'} onClick={() => setManual(true)}>Add manually</Button>
+      {canEdit && onAddProperty ? <div className="segmented w-fit" role="group" aria-label="Add Properties method">
+        {([['Import sitemap', false], ['Add manually', true]] as const).map(([label, value]) => (
+          <button
+            key={label}
+            type="button"
+            disabled={inputDisabled}
+            aria-pressed={manual === value}
+            onClick={() => setManual(value)}
+            className={cn('segmented-option disabled:cursor-not-allowed disabled:opacity-50 pointer-coarse:min-h-11', manual === value && 'segmented-option-active')}
+          >
+            {label}
+          </button>
+        ))}
       </div> : null}
 
-      {manual && onAddProperty ? <div className="mt-5 space-y-5">
+      {manual && onAddProperty ? <>
         <DraftPropertyEditor onSave={onAddProperty} onCancel={() => setManual(false)} />
-        {propertyCount > 0 ? <div className="flex items-center justify-between gap-3 border-t border-default pt-4">
-          <p role="status" className="text-copy-14 text-secondary">{propertyCount} {propertyCount === 1 ? 'Property' : 'Properties'} added</p>
-          <Button type="button" disabled={inputDisabled} onClick={onContinue}>Continue with {propertyCount} {propertyCount === 1 ? 'Property' : 'Properties'}</Button>
+        {propertyCount > 0 ? <div className="flex flex-wrap items-center justify-between gap-3 border-t border-(--line-row) pt-6">
+          <p role="status" className="text-copy-15 text-secondary">{propertyCount} {propertyCount === 1 ? 'Property' : 'Properties'} added</p>
+          <Button type="button" className={ACTION} disabled={inputDisabled} onClick={onContinue}>Continue with {propertyCount} {propertyCount === 1 ? 'Property' : 'Properties'}</Button>
         </div> : null}
-      </div> : (
+      </> : (
 
       <form
-        className="mt-5 space-y-4"
+        className="space-y-6"
         onSubmit={event => {
           event.preventDefault()
           if (reviewDisabled) return
           onReviewSitemap(draft)
         }}
       >
-        <div>
-          <label htmlFor="advanced-measurement-sitemap-url" className="text-label-14-strong text-heading">Sitemap URL</label>
-          <input
-            id="advanced-measurement-sitemap-url"
-            type="url"
-            value={draft.sitemapUrl}
-            disabled={inputDisabled}
-            onChange={event => updateDraft('sitemapUrl', event.target.value)}
-            placeholder="https://example.com/sitemap.xml"
-            className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400 disabled:cursor-not-allowed disabled:opacity-60"
-          />
-        </div>
+        <Fields one>
+          <Field label="Sitemap URL" htmlFor="advanced-measurement-sitemap-url">
+            <input
+              id="advanced-measurement-sitemap-url"
+              type="url"
+              value={draft.sitemapUrl}
+              disabled={inputDisabled}
+              onChange={event => updateDraft('sitemapUrl', event.target.value)}
+              placeholder="https://example.com/sitemap.xml"
+            />
+          </Field>
+          <Field
+            label="Example Property page"
+            htmlFor="advanced-measurement-example-property-url"
+            help="This shows Canonry the Property URL pattern. Or enter the pattern under More import options."
+          >
+            <input
+              id="advanced-measurement-example-property-url"
+              type="url"
+              required={!draft.propertyPathPattern.trim()}
+              value={draft.examplePropertyUrl}
+              disabled={inputDisabled}
+              onChange={event => updateDraft('examplePropertyUrl', event.target.value)}
+              placeholder="https://example.com/products/example"
+            />
+          </Field>
+        </Fields>
 
-        <div>
-          <label htmlFor="advanced-measurement-example-property-url" className="text-label-14-strong text-heading">Example Property page</label>
-          <input
-            id="advanced-measurement-example-property-url"
-            type="url"
-            required={!draft.propertyPathPattern.trim()}
-            value={draft.examplePropertyUrl}
-            disabled={inputDisabled}
-            onChange={event => updateDraft('examplePropertyUrl', event.target.value)}
-            placeholder="https://example.com/products/example"
-            className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400 disabled:cursor-not-allowed disabled:opacity-60"
-          />
-          <p className="mt-1 text-copy-13 text-secondary">This shows Canonry the Property URL pattern. Or enter the pattern under More import options.</p>
-        </div>
-
-        <details className="material-base p-3">
-          <summary className="cursor-pointer text-label-14-strong text-heading">More import options</summary>
-          <div className="mt-4 space-y-4">
-            <div>
-              <label htmlFor="advanced-measurement-preferred-host" className="text-label-14-strong text-heading">Use URLs from this domain</label>
+        <Fold strong summary="More import options">
+          <Fields one className="pt-2 pb-2">
+            <Field label="Use URLs from this domain" htmlFor="advanced-measurement-preferred-host">
               <input
                 id="advanced-measurement-preferred-host"
                 value={draft.preferredHost}
                 disabled={inputDisabled}
                 onChange={event => updateDraft('preferredHost', event.target.value)}
                 placeholder="example.com"
-                className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400 disabled:cursor-not-allowed disabled:opacity-60"
               />
-            </div>
-
-            <div>
-              <label htmlFor="advanced-measurement-property-path-pattern" className="text-label-14-strong text-heading">Property URL pattern</label>
+            </Field>
+            <Field label="Property URL pattern" htmlFor="advanced-measurement-property-path-pattern">
               <input
                 id="advanced-measurement-property-path-pattern"
                 value={draft.propertyPathPattern}
                 disabled={inputDisabled}
                 onChange={event => updateDraft('propertyPathPattern', event.target.value)}
                 placeholder="/products/*"
-                className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400 disabled:cursor-not-allowed disabled:opacity-60"
               />
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label htmlFor="advanced-measurement-additional-host" className="text-label-14-strong text-heading">Additional URL domain</label>
+            </Field>
+            <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+              <Field className="w-full" label="Additional URL domain" htmlFor="advanced-measurement-additional-host">
                 <input
                   id="advanced-measurement-additional-host"
                   value={draft.additionalHost}
                   disabled={inputDisabled}
                   onChange={event => updateDraft('additionalHost', event.target.value)}
                   placeholder="properties.example.com"
-                  className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400 disabled:cursor-not-allowed disabled:opacity-60"
                 />
-              </div>
-              <div>
-                <label htmlFor="advanced-measurement-additional-path-pattern" className="text-label-14-strong text-heading">Additional URL pattern</label>
+              </Field>
+              <Field className="w-full" label="Additional URL pattern" htmlFor="advanced-measurement-additional-path-pattern">
                 <input
                   id="advanced-measurement-additional-path-pattern"
                   value={draft.additionalPathPattern}
                   disabled={inputDisabled}
                   onChange={event => updateDraft('additionalPathPattern', event.target.value)}
                   placeholder="/*"
-                  className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400 disabled:cursor-not-allowed disabled:opacity-60"
                 />
-              </div>
-              <p className="text-copy-14 text-secondary md:col-span-2">Use both fields when each Property also has a matching page on another domain.</p>
+              </Field>
+              <p className="-mt-3 text-copy-14 text-secondary sm:col-span-2">Use both fields when each Property also has a matching page on another domain.</p>
             </div>
-
-            <div>
-              <label htmlFor="advanced-measurement-excluded-paths" className="text-label-14-strong text-heading">Ignore these URL paths</label>
+            <Field
+              label="Ignore these URL paths"
+              htmlFor="advanced-measurement-excluded-paths"
+              help="One path per line. Use * at the beginning or end to match similar pages."
+            >
               <textarea
                 id="advanced-measurement-excluded-paths"
                 value={draft.excludedPaths}
@@ -231,14 +230,12 @@ function ImportStep({
                 onChange={event => updateDraft('excludedPaths', event.target.value)}
                 placeholder="/products/archive"
                 rows={3}
-                className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-copy-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400 disabled:cursor-not-allowed disabled:opacity-60"
               />
-              <p className="mt-1 text-copy-13 text-secondary">One path per line. Use * at the beginning or end to match similar pages.</p>
-            </div>
-          </div>
-        </details>
+            </Field>
+          </Fields>
+        </Fold>
 
-        <Button type="submit" disabled={reviewDisabled}>
+        <Button type="submit" className={ACTION} disabled={reviewDisabled}>
           {reviewState === 'reviewing' ? 'Reviewing sitemap…' : 'Review sitemap'}
         </Button>
       </form>
@@ -301,97 +298,86 @@ function PropertiesStep({
   }
 
   return (
-    <section aria-labelledby="advanced-measurement-properties-heading" aria-busy={propertiesState === 'loading' || isContinuing}>
-      <div>
-        <h2 id="advanced-measurement-properties-heading" className="text-heading-20 text-heading">Properties</h2>
-        <p className="mt-1 max-w-2xl text-copy-14 text-secondary">Choose the Properties to include, then continue.</p>
-      </div>
-
-      {!canEdit ? <p className="mt-4 text-copy-14 text-secondary">Viewing only. Property changes are unavailable.</p> : null}
+    <section aria-labelledby="advanced-measurement-properties-heading" aria-busy={propertiesState === 'loading' || isContinuing} className="space-y-6">
+      <StepHeading
+        id="advanced-measurement-properties-heading"
+        description={canEdit ? 'Choose the Properties to include, then continue.' : 'Viewing only. Property changes are unavailable.'}
+      >
+        Properties
+      </StepHeading>
 
       {propertiesState === 'loading' ? (
-        <div className="mt-5 material-base p-4">
-          <p role="status" className="text-copy-14 text-secondary">Loading Properties…</p>
-          <p className="mt-1 text-copy-14 text-secondary">If this does not finish, refresh the list.</p>
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRetryProperties}>Refresh Properties</Button>
+        <div>
+          <p role="status" className="text-copy-15 text-primary">Loading Properties…</p>
+          <p className="mt-1 text-copy-15 text-secondary">If this does not finish, refresh the list.</p>
+          <Button type="button" variant="outline" className={cn(ACTION, 'mt-4')} onClick={onRetryProperties}>Refresh Properties</Button>
         </div>
       ) : null}
 
       {propertiesState === 'error' ? (
-        <div className="mt-5 material-base p-4">
-          <p role="alert" className="text-copy-14 text-negative">Could not load Properties. Retry to request the current list.</p>
-          <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRetryProperties}>Retry</Button>
+        <div>
+          <p role="alert" className="text-copy-15 text-negative">Could not load Properties. Retry to request the current list.</p>
+          <Button type="button" variant="outline" className={cn(ACTION, 'mt-4')} onClick={onRetryProperties}>Retry</Button>
         </div>
       ) : null}
 
       {propertiesState === 'ready' && properties.length === 0 ? (
-        <div className="mt-5 material-base p-4">
-          <p className="text-copy-14 text-secondary">No Properties were found.</p>
-          <p className="mt-1 text-copy-14 text-secondary">Check the sitemap and review it again.</p>
-          <Button type="button" variant="outline" size="sm" className="mt-3" disabled={!canEdit} onClick={onReturnToImport}>Review sitemap</Button>
+        <div className="grid place-items-center gap-3 py-16 text-center">
+          <h3 className="text-heading-18 text-primary">No Properties were found</h3>
+          <p className="text-copy-15 text-secondary">Check the sitemap and review it again.</p>
+          <Button type="button" variant="outline" className={ACTION} disabled={!canEdit} onClick={onReturnToImport}>Review sitemap</Button>
         </div>
       ) : null}
 
       {propertiesState === 'ready' && properties.length > 0 ? (
-        <div className="mt-5">
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <label className="block min-w-48 flex-1">
-              <span className="text-label-14-strong text-heading">Search Properties</span>
-              <input
-                type="search"
-                value={propertiesSearch}
-                disabled={isContinuing}
-                onChange={event => onPropertiesSearchChange(event.target.value)}
-                className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400"
-              />
-            </label>
+        <div>
+          <div className="flex flex-wrap items-center gap-3">
+            <DataTableSearch className="max-w-sm flex-auto" label="Search Properties" placeholder="Search Properties" value={propertiesSearch} disabled={isContinuing} onChange={onPropertiesSearchChange} />
             {canEdit ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="outline" size="sm" disabled={isContinuing} onClick={selectAllShown}>Select all shown</Button>
-                <Button type="button" variant="ghost" size="sm" disabled={isContinuing || selectedIds.length === 0} onClick={clearSelection}>Clear selection</Button>
-              </div>
+              <>
+                <Button type="button" variant="outline" className={ACTION} disabled={isContinuing} onClick={selectAllShown}>Select all shown</Button>
+                <Button type="button" variant="ghost" className={ACTION} disabled={isContinuing || selectedIds.length === 0} onClick={clearSelection}>Clear selection</Button>
+              </>
             ) : null}
           </div>
 
           {filteredProperties.length === 0 ? (
-            <div className="mt-4 material-base p-4">
-              <p className="text-copy-14 text-secondary">No Properties match this search.</p>
-              <p className="mt-1 text-copy-14 text-secondary">Clear the search or review the sitemap again.</p>
-              <Button type="button" variant="outline" size="sm" className="mt-3" disabled={!canEdit} onClick={onReturnToImport}>Review sitemap</Button>
+            <div className="mt-4 border-t border-(--line-control) py-10 text-copy-15 text-secondary">
+              <p>No Properties match this search.</p>
+              <p className="mt-1">Clear the search or review the sitemap again.</p>
+              <Button type="button" variant="outline" className={cn(ACTION, 'mt-4')} disabled={!canEdit} onClick={onReturnToImport}>Review sitemap</Button>
             </div>
           ) : (
             <>
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-label-14 text-secondary">
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-1 text-copy-14 text-secondary">
                 <p>Showing {visibleProperties.length} of {filteredProperties.length} Properties</p>
                 <p>{selectedIds.length} of {properties.length} selected</p>
               </div>
-              <div className="mt-2 overflow-x-auto rounded-md border border-default">
-                <table className="w-full min-w-150 text-left text-label-14" aria-label="Properties to review">
-                  <thead className="bg-surface-subtle text-label-12-strong normal-case text-secondary">
-                    <tr>
-                      <th scope="col" className="px-3 py-2">Property</th>
-                      <th scope="col" className="px-3 py-2">URL</th>
-                      <th scope="col" className="px-3 py-2">State</th>
-                      {canEdit ? <th scope="col" className="px-3 py-2 text-right">Include</th> : null}
+              <div className="stack-table mt-2 overflow-x-auto">
+                <table className={TABLE} aria-label="Properties to review">
+                  <thead>
+                    <tr className={HEAD_ROW}>
+                      <th scope="col" className={HEAD_CELL}>Property</th>
+                      <th scope="col" className={cn(HEAD_CELL, 'w-[44%]')}>URL</th>
+                      <th scope="col" className={cn(HEAD_CELL, 'w-[130px]')}>State</th>
+                      {canEdit ? <th scope="col" className="h-11 w-18 text-right font-normal">Include</th> : null}
                     </tr>
                   </thead>
                   <tbody>
                     {visibleProperties.map(property => {
                       const presentation = propertyStatePresentation[property.state]
                       return (
-                        <tr key={property.id} className="border-t border-subtle">
-                          <td className="px-3 py-3 text-label-14-strong text-heading">{property.name}</td>
-                          <td className="max-w-96 px-3 py-3 text-label-12-mono text-secondary"><PropertyUrls property={property} /></td>
-                          <td className="px-3 py-3"><ToneBadge tone={presentation.tone}>{presentation.label}</ToneBadge></td>
-                          {canEdit ? <td className="p-0 text-right">
-                            <label className="ml-auto flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
-                              <input
-                                type="checkbox"
+                        <tr key={property.id} className={ROW}>
+                          <td className={cn(CELL, 'font-medium')}>{property.name}</td>
+                          <td data-label="URL" className={cn(CELL, 'text-copy-14 text-secondary')}><PropertyUrls property={property} /></td>
+                          <td data-label="State" className={CELL}><ToneBadge tone={presentation.tone}>{presentation.label}</ToneBadge></td>
+                          {canEdit ? <td className="w-11">
+                            <label className="-mr-3 ml-auto flex size-11 cursor-pointer items-center justify-center">
+                              <TickBox
                                 aria-label={`Select ${property.name}`}
                                 checked={selectedIds.includes(property.id)}
                                 disabled={isContinuing}
-                                onChange={event => toggleProperty(property.id, event.target.checked)}
-                                className="size-6 accent-accent"
+                                onChange={selected => toggleProperty(property.id, selected)}
                               />
                             </label>
                           </td> : null}
@@ -401,16 +387,16 @@ function PropertiesStep({
                   </tbody>
                 </table>
               </div>
-              {hasHiddenProperties && onShowAllProperties ? <Button type="button" variant="outline" size="sm" className="mt-3" disabled={isContinuing} onClick={onShowAllProperties}>Show all Properties</Button> : null}
+              {hasHiddenProperties && onShowAllProperties ? <Button type="button" variant="outline" className={cn(ACTION, 'mt-4')} disabled={isContinuing} onClick={onShowAllProperties}>Show all Properties</Button> : null}
             </>
           )}
           {canEdit ? (
-            <div className="mt-4 flex items-center justify-between gap-3">
-              <Button type="button" variant="ghost" disabled={isContinuing} onClick={onReturnToImport}>Add Properties</Button>
-              <Button type="button" disabled={isContinuing || selectedIds.length === 0} onClick={continueSetup}>
+            <StepActions className="mt-8">
+              <Button type="button" variant="outline" className={ACTION} disabled={isContinuing} onClick={onReturnToImport}>Add Properties</Button>
+              <Button type="button" className={ACTION} disabled={isContinuing || selectedIds.length === 0} onClick={continueSetup}>
                 {isContinuing ? 'Saving Properties…' : `Continue with ${selectedIds.length} ${selectedIds.length === 1 ? 'Property' : 'Properties'}`}
               </Button>
-            </div>
+            </StepActions>
           ) : null}
         </div>
       ) : null}
@@ -467,7 +453,6 @@ export function DraftPropertyEditor({ property, onSave, onCancel }: {
   const [qualified, setQualified] = useState(property?.identityAliases.join('\n') ?? '')
   const [url, setUrl] = useState('')
   const [saving, setSaving] = useState(false)
-  const inputClass = 'mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-copy-14 text-primary focus:border-strong focus:outline-none focus:ring-2 focus:ring-mono-400'
 
   useEffect(() => { nameRef.current?.focus() }, [])
   useEffect(() => {
@@ -498,34 +483,37 @@ export function DraftPropertyEditor({ property, onSave, onCancel }: {
   }
 
   return (
-    <form className="max-w-2xl space-y-4" onSubmit={event => { event.preventDefault(); void save() }} aria-busy={saving}>
-      <label className="block text-label-14-strong text-heading" htmlFor={`${fieldId}-name`}>
-        Property name
-        <input ref={nameRef} id={`${fieldId}-name`} required value={name} disabled={saving} onChange={event => setName(event.target.value)} className={inputClass} />
-      </label>
-      {property ? <>
-        <label className="block text-label-14-strong text-heading" htmlFor={`${fieldId}-names`}>
-          Names that count as a mention
-          <textarea id={`${fieldId}-names`} value={aliases} disabled={saving} onChange={event => setAliases(event.target.value)} className={inputClass} rows={3} aria-describedby={`${fieldId}-names-help`} />
-        </label>
-        <p id={`${fieldId}-names-help`} className="text-copy-13 text-secondary">One name per line. Use names for this specific Property; a shared brand name also matches other Properties.</p>
-        <details>
-          <summary className="min-h-11 cursor-pointer text-label-14-strong text-heading">Qualified names (optional)</summary>
-          <label className="block text-copy-13 text-secondary" htmlFor={`${fieldId}-qualified`}>
-            Longer names that distinguish this Property when a plain name is shared.
-            <textarea id={`${fieldId}-qualified`} value={qualified} disabled={saving} onChange={event => setQualified(event.target.value)} className={inputClass} rows={3} />
-          </label>
-        </details>
-      </> : <>
-        <label className="block text-label-14-strong text-heading" htmlFor={`${fieldId}-url`}>
-          Property page URL
-          <input id={`${fieldId}-url`} type="url" pattern="https?://.*" title="Enter a full http or https page URL" required value={url} disabled={saving} onChange={event => setUrl(event.target.value)} className={inputClass} placeholder="https://example.com/products/example" />
-        </label>
-        <p className="text-copy-13 text-secondary">The name matches mentions; the page URL matches citations. You can review both before publishing.</p>
-      </>}
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={saving || !name.trim()}>{saving ? 'Saving…' : property ? 'Save Property' : 'Add Property'}</Button>
-        <Button type="button" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
+    <form className="max-w-[664px] space-y-6" onSubmit={event => { event.preventDefault(); void save() }} aria-busy={saving}>
+      <Fields one>
+        <Field label="Property name" htmlFor={`${fieldId}-name`}>
+          <input ref={nameRef} id={`${fieldId}-name`} required value={name} disabled={saving} onChange={event => setName(event.target.value)} />
+        </Field>
+        {property ? <>
+          <Field
+            label="Names that count as a mention"
+            htmlFor={`${fieldId}-names`}
+            help={<span id={`${fieldId}-names-help`}>One name per line. Use names for this specific Property; a shared brand name also matches other Properties.</span>}
+          >
+            <textarea id={`${fieldId}-names`} value={aliases} disabled={saving} onChange={event => setAliases(event.target.value)} rows={3} aria-describedby={`${fieldId}-names-help`} />
+          </Field>
+          <Fold strong summary="Qualified names (optional)">
+            <Field size="wide" label="Longer names that distinguish this Property when a plain name is shared." htmlFor={`${fieldId}-qualified`}>
+              <textarea id={`${fieldId}-qualified`} value={qualified} disabled={saving} onChange={event => setQualified(event.target.value)} rows={3} />
+            </Field>
+          </Fold>
+        </> : (
+          <Field
+            label="Property page URL"
+            htmlFor={`${fieldId}-url`}
+            help="The name matches mentions; the page URL matches citations. You can review both before publishing."
+          >
+            <input id={`${fieldId}-url`} type="url" pattern="https?://.*" title="Enter a full http or https page URL" required value={url} disabled={saving} onChange={event => setUrl(event.target.value)} placeholder="https://example.com/products/example" />
+          </Field>
+        )}
+      </Fields>
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" className={ACTION} disabled={saving || !name.trim()}>{saving ? 'Saving…' : property ? 'Save Property' : 'Add Property'}</Button>
+        <Button type="button" variant="outline" className={ACTION} disabled={saving} onClick={onCancel}>Cancel</Button>
       </div>
     </form>
   )
@@ -543,28 +531,31 @@ export function PropertyIdentityReview({ properties, onSave, onEditingChange }: 
     onEditingChange?.(id !== null)
   }
   return (
-    <section aria-label="Property matching" className="space-y-3">
-      <div className="flex items-center gap-1.5"><h4 className="text-heading-14 text-heading">Property matching</h4><InfoTooltip text="Check the names and URLs used to measure each Property. Display names alone do not change matching." /></div>
-      <ul className="divide-y divide-subtle border-y border-default">
-        {properties.slice(0, limit).map(property => <li key={property.id} className="py-3">
+    <section aria-label="Property matching">
+      <div className="flex items-center gap-1">
+        <h3 className="text-heading-18 text-primary">Property matching</h3>
+        <InfoTooltip text="Check the names and URLs used to measure each Property. Display names alone do not change matching." />
+      </div>
+      <ul className="mt-3 border-t border-(--line-control)">
+        {properties.slice(0, limit).map(property => <li key={property.id} className="border-b border-(--line-row) py-4">
           {editing === property.id && onSave ? <DraftPropertyEditor property={property} onCancel={() => edit(null)} onSave={async input => {
             const saved = await onSave(property.id, input)
             if (saved) edit(null)
             return saved
           }} /> : <>
-            <div className="flex items-start justify-between gap-3">
-              <h5 className="text-label-14-strong text-heading">{property.name}</h5>
-              {onSave ? <Button type="button" size="sm" variant="ghost" disabled={editing !== null} aria-label={`Edit matching for ${property.name}`} onClick={() => edit(property.id)}>Edit names</Button> : null}
+            <div className="flex min-h-8 items-center justify-between gap-3">
+              <h4 className="text-copy-15-strong text-primary">{property.name}</h4>
+              {onSave ? <Button type="button" size="sm" variant="outline" disabled={editing !== null} aria-label={`Edit matching for ${property.name}`} onClick={() => edit(property.id)}>Edit names</Button> : null}
             </div>
-            <dl className="grid gap-x-4 gap-y-1 text-copy-13 sm:grid-cols-[auto_minmax(0,1fr)]">
-              <dt className="text-secondary">Mention names</dt><dd className="break-words text-primary">{property.aliases.length > 0 ? property.aliases.join(', ') : 'No names configured'}</dd>
-              {property.identityAliases.length > 0 ? <><dt className="text-secondary">Qualified names</dt><dd className="break-words text-primary">{property.identityAliases.join(', ')}</dd></> : null}
-              <dt className="text-secondary">Citation URLs</dt><dd className="break-all text-primary">{property.urls.length > 0 ? property.urls.join(', ') : 'No citation URLs configured'}</dd>
+            <dl className="mt-1 grid gap-x-6 gap-y-1 text-copy-14 sm:grid-cols-[120px_minmax(0,1fr)]">
+              <dt className="text-secondary">Mention names</dt><dd className="wrap-anywhere text-primary">{property.aliases.length > 0 ? property.aliases.join(', ') : 'No names configured'}</dd>
+              {property.identityAliases.length > 0 ? <><dt className="text-secondary">Qualified names</dt><dd className="wrap-anywhere text-primary">{property.identityAliases.join(', ')}</dd></> : null}
+              <dt className="text-secondary">Citation URLs</dt><dd className="wrap-anywhere text-primary">{property.urls.length > 0 ? property.urls.join(', ') : 'No citation URLs configured'}</dd>
             </dl>
           </>}
         </li>)}
       </ul>
-      {properties.length > limit ? <Button type="button" variant="outline" size="sm" onClick={() => setLimit(value => value + 20)}>Show more Properties</Button> : null}
+      {properties.length > limit ? <Button type="button" variant="outline" className={cn(ACTION, 'mt-4')} onClick={() => setLimit(value => value + 20)}>Show more Properties</Button> : null}
     </section>
   )
 }

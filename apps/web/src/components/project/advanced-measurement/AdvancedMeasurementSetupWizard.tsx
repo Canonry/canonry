@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ChevronRight } from 'lucide-react'
 
+import { cn } from '../../../lib/utils.js'
 import { ToneBadge } from '../../shared/ToneBadge.js'
 import { Button } from '../../ui/button.js'
+import { ACTION, SetupHead } from './setup-parts.js'
 
 export type AdvancedMeasurementSetupStep = 'import' | 'properties' | 'groups' | 'queries' | 'review'
 
@@ -62,64 +65,60 @@ export function AdvancedMeasurementSetupWizard({
   }, [currentStep])
 
   return (
-    <div className="space-y-6">
-      <div className="mb-3 flex flex-col items-start gap-3 sm:flex-row sm:flex-wrap sm:justify-between">
-        <div className="min-w-0 w-full sm:flex-1">
-          <h2>Advanced measurement setup</h2>
-        </div>
-        {hasDraft ? (
-          <div className="flex w-full flex-wrap items-center justify-between gap-3 sm:w-auto sm:justify-end">
-            <ToneBadge tone="neutral">Draft</ToneBadge>
-            {canEdit && onDiscard ? discardArmed ? (
-              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Confirm discard">
-                <span className="text-label-14 text-secondary">Discard all unpublished changes?</span>
-                <Button ref={keepEditingRef} type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setDiscardArmed(false)}>
-                  Keep editing
-                </Button>
-                <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={onDiscard}>
-                  Discard unpublished changes
-                </Button>
-              </div>
-            ) : (
-              <Button ref={discardTriggerRef} type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" onClick={() => setDiscardArmed(true)}>
+    <div className="space-y-8">
+      <SetupHead>{hasDraft ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {canEdit && onDiscard ? discardArmed ? (
+            <div className="flex flex-wrap items-center gap-3" role="group" aria-label="Confirm discard">
+              <span className="text-copy-15 text-primary">Discard all unpublished changes?</span>
+              <Button ref={keepEditingRef} type="button" variant="outline" className={ACTION} onClick={() => setDiscardArmed(false)}>
+                Keep editing
+              </Button>
+              <Button type="button" variant="outline" className={cn(ACTION, 'text-negative')} onClick={onDiscard}>
+                Discard unpublished changes
+              </Button>
+            </div>
+          ) : (
+            <>
+              <ToneBadge tone="neutral">Draft</ToneBadge>
+              <Button ref={discardTriggerRef} type="button" variant="outline" className={ACTION} onClick={() => setDiscardArmed(true)}>
                 Discard changes
               </Button>
-            ) : null}
-          </div>
-        ) : null}
-      </div>
+            </>
+          ) : <ToneBadge tone="neutral">Draft</ToneBadge>}
+        </div>
+      ) : null}</SetupHead>
 
-      <div role="group" aria-label="Advanced measurement setup progress" className="border-b border-default">
-        <ol className="flex flex-wrap gap-x-3 sm:gap-x-6">
-          {setupSteps.map(step => (
-            <li key={step.id}>
-              {onStepChange ? (
-                <button
-                  type="button"
-                  aria-current={currentStep === step.id ? 'step' : undefined}
-                  onClick={() => onStepChange(step.id)}
-                  className={`block min-h-11 border-b-2 bg-transparent px-1 py-3 text-left text-button-14 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400 ${
-                    currentStep === step.id
-                      ? 'border-strong text-heading'
-                      : 'border-transparent text-secondary hover:text-heading'
-                  }`}
-                >
-                  {step.label}
-                </button>
-              ) : (
-                <span
-                  aria-current={currentStep === step.id ? 'step' : undefined}
-                  className={`block min-h-11 border-b-2 px-1 py-3 text-label-14-strong ${
-                    currentStep === step.id
-                      ? 'border-strong text-heading'
-                      : 'border-transparent text-secondary'
-                  }`}
-                >
-                  {step.label}
-                </span>
-              )}
-            </li>
-          ))}
+      <div role="group" aria-label="Advanced measurement setup progress">
+        <ol className={cn('flex flex-wrap items-center gap-y-1', onStepChange ? 'gap-x-1' : 'gap-x-3')}>
+          {setupSteps.map((step, index) => {
+            const current = currentStep === step.id
+            return (
+              <li key={step.id} className="flex items-center gap-3">
+                {onStepChange ? (
+                  <button
+                    type="button"
+                    aria-current={current ? 'step' : undefined}
+                    onClick={() => onStepChange(step.id)}
+                    className={cn(
+                      'inline-flex h-9 items-center rounded-lg px-3.5 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11',
+                      current ? 'bg-(--picked) text-primary' : 'text-secondary hover:text-primary',
+                    )}
+                  >
+                    {step.label}
+                  </button>
+                ) : (
+                  // An editor moves with Back and Continue, so the steps read as a trail and not as tabs.
+                  <>
+                    {index > 0 ? <ChevronRight className="size-4 shrink-0 text-secondary" aria-hidden="true" /> : null}
+                    <span aria-current={current ? 'step' : undefined} className={cn('text-copy-15-strong', current ? 'text-primary' : 'text-secondary')}>
+                      {step.label}
+                    </span>
+                  </>
+                )}
+              </li>
+            )
+          })}
         </ol>
       </div>
 

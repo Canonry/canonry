@@ -1,9 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight } from 'lucide-react'
+import { X } from 'lucide-react'
 
-import { ToneBadge } from '../../shared/ToneBadge.js'
+import { cn } from '../../../lib/utils.js'
+import { DataTableSearch } from '../../shared/DataTableControls.js'
+import { Fold, FoldRow, FoldRows } from '../../shared/Fold.js'
 import { InfoTooltip } from '../../shared/InfoTooltip.js'
+import { Field, Fields, Tick, TickBox } from '../../shared/SettingRows.js'
+import { ToneBadge } from '../../shared/ToneBadge.js'
 import { Button } from '../../ui/button.js'
+import { ACTION, CELL, HEAD_CELL, HEAD_ROW, ListFoot, Notice, ROW, StepActions, StepHeading, TABLE, ViewerNotice } from './setup-parts.js'
 import { PropertyIdentityReview, type DraftPropertyIdentity, type DraftPropertyInput } from './SetupImportProperties.js'
 
 export type AdvancedMeasurementAccess = 'editor' | 'viewer'
@@ -441,62 +446,44 @@ function PropertyChecklist({
 
   return (
     <fieldset>
-      <legend className="text-label-14-strong text-heading">{legend}</legend>
-      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-        <label className="block min-w-48 flex-1">
-          <span className="text-label-14-strong text-heading">Search Properties</span>
-          <input
-            type="search"
-            value={search}
-            onChange={event => setSearch(event.currentTarget.value)}
-            className="mt-1 block min-h-11 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400"
-          />
-        </label>
-        {showBulkActions ? <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={visibleProperties.length === 0} onClick={selectAllShown}>Select all shown</Button>
-          <Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={selectedPropertyIds.length === 0} onClick={() => onSelectedPropertyIdsChange([])}>Clear selection</Button>
-        </div> : null}
+      <legend className="text-copy-15-strong text-primary">{legend}</legend>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <DataTableSearch className="max-w-sm flex-auto" label="Search Properties" placeholder="Search Properties" value={search} onChange={setSearch} />
+        {showBulkActions ? <>
+          <Button type="button" variant="outline" className={ACTION} disabled={visibleProperties.length === 0} onClick={selectAllShown}>Select all shown</Button>
+          <Button type="button" variant="ghost" className={ACTION} disabled={selectedPropertyIds.length === 0} onClick={() => onSelectedPropertyIdsChange([])}>Clear selection</Button>
+        </> : null}
       </div>
 
-      {filteredProperties.length === 0 ? <p className="mt-3 text-copy-14 text-secondary">No Properties match this search.</p> : (
+      {filteredProperties.length === 0 ? <p className="mt-4 text-copy-15 text-secondary">No Properties match this search.</p> : (
         <>
-          <p className="mt-3 text-copy-14 text-secondary">Showing {visibleProperties.length} of {filteredProperties.length} Properties</p>
-          <div className="mt-2 max-h-96 divide-y divide-default overflow-y-auto border-y border-default">
-            {visibleProperties.map(property => {
-              const selected = selectedPropertyIds.includes(property.id)
-              return (
-                <label key={property.id} className="flex min-h-11 cursor-pointer items-center justify-between gap-3 py-2 text-label-14 text-primary">
-                  <span className="flex items-center gap-3">
-                    <input
-                      aria-label={`Select ${property.label}`}
-                      checked={selected}
-                      type="checkbox"
-                      onChange={event => onSelectedPropertyIdsChange(changeSelection(selectedPropertyIds, property.id, event.currentTarget.checked))}
-                    />
-                    <span>{property.label}</span>
-                  </span>
-                  {property.urlCount === undefined ? null : <span className="tabular-nums text-secondary">{property.urlCount} URLs</span>}
-                </label>
-              )
-            })}
+          <p className="mt-4 text-copy-14 text-secondary">Showing {visibleProperties.length} of {filteredProperties.length} Properties</p>
+          <div className="mt-2 max-h-96 overflow-y-auto border-t border-(--line-control)">
+            {visibleProperties.map(property => (
+              <label key={property.id} className="flex min-h-12 cursor-pointer items-center gap-3 border-b border-(--line-row) py-2 pl-0.5 text-copy-15 text-primary">
+                <TickBox
+                  aria-label={`Select ${property.label}`}
+                  checked={selectedPropertyIds.includes(property.id)}
+                  onChange={checked => onSelectedPropertyIdsChange(changeSelection(selectedPropertyIds, property.id, checked))}
+                />
+                <span className="min-w-0 flex-1 wrap-anywhere">{property.label}</span>
+                {property.urlCount === undefined ? null : <span className="tabular-nums text-secondary">{property.urlCount === 1 ? '1 URL' : `${property.urlCount} URLs`}</span>}
+              </label>
+            ))}
           </div>
-          {hasHiddenProperties ? <Button type="button" size="sm" variant="outline" className="mt-3 pointer-coarse:min-h-11" onClick={() => setShowAll(true)}>Show all Properties</Button> : null}
+          {hasHiddenProperties ? <Button type="button" variant="outline" className={cn(ACTION, 'mt-4')} onClick={() => setShowAll(true)}>Show all Properties</Button> : null}
         </>
       )}
     </fieldset>
   )
 }
 
-function ViewerNotice() {
-  return <div className="flex items-center gap-2 text-label-14 text-secondary"><ToneBadge tone="neutral">Viewer access</ToneBadge><span>You can inspect this setup.</span></div>
-}
-
 function UnavailableState({ message }: { message: string }) {
   return (
-    <div role="status" className="border-y border-caution-800/40 bg-caution-950/20 py-4 text-label-14 text-caution">
-      <div className="flex items-center gap-2"><ToneBadge tone="caution">Unavailable</ToneBadge><h4 className="text-heading-14">Measurement setup unavailable</h4></div>
-      <p className="mt-2 max-w-2xl text-secondary">{message}</p>
-    </div>
+    <Notice tone="caution">
+      <h2 className="text-copy-15-strong">Measurement setup unavailable</h2>
+      <p className="mt-1 text-secondary">{message}</p>
+    </Notice>
   )
 }
 
@@ -537,25 +524,21 @@ function GroupMembershipImportPanel({ value }: { value: AdvancedMeasurementGroup
   }
 
   return (
-    <section aria-labelledby="advanced-measurement-group-import-title" className="border-y border-default py-4">
-      <div className="max-w-2xl">
-        <h4 id="advanced-measurement-group-import-title" className="text-heading-14 text-heading">Import groups from CSV</h4>
-        <p className="mt-1 text-copy-14 text-secondary">Import group membership once instead of selecting the same Properties repeatedly.</p>
-      </div>
-      <div className="mt-3 space-y-3">
-        <label className="block max-w-xl">
-          <span className="text-label-14-strong text-heading">CSV file</span>
+    <section aria-label="Import groups from CSV">
+      <p className="max-w-[640px] text-copy-15 text-secondary">Import group membership once instead of selecting the same Properties repeatedly.</p>
+      <div className="mt-5 max-w-[664px] space-y-5">
+        <label className="block">
+          <span className="text-copy-15-strong text-primary">CSV file</span>
           <input
             aria-label="Group membership CSV file"
             type="file"
             accept=".csv,text/csv"
             disabled={value.isReviewing || value.isApplying}
             onChange={event => { void readCsvFile(event.currentTarget.files?.[0]) }}
-            className="mt-1 block min-h-11 w-full text-label-14 text-secondary file:mr-3 file:min-h-11 file:rounded-md file:border file:border-default file:bg-surface file:px-3 file:text-label-14-strong file:text-primary"
+            className="mt-1.5 block w-full text-copy-15 text-secondary file:mr-3 file:h-10 file:cursor-pointer file:rounded-lg file:border file:border-solid file:border-(--line-control) file:bg-transparent file:px-4 file:text-copy-15-strong file:text-primary hover:file:bg-(--picked) disabled:opacity-50 pointer-coarse:file:h-11"
           />
         </label>
-        <label className="block max-w-xl">
-          <span className="text-label-14-strong text-heading">Or paste CSV</span>
+        <Field size="wide" label="Or paste CSV" help="Use columns named property and group. URL is optional.">
           <textarea
             aria-label="Group membership CSV"
             rows={5}
@@ -563,38 +546,34 @@ function GroupMembershipImportPanel({ value }: { value: AdvancedMeasurementGroup
             disabled={value.isReviewing || value.isApplying}
             onChange={event => value.onCsvChange(event.currentTarget.value)}
             placeholder={'property,group,url\nHarbor House,Dallas,https://example.com/harbor-house'}
-            className="mt-1 block w-full rounded-md border border-default bg-surface px-3 py-2 text-copy-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400 disabled:cursor-not-allowed disabled:opacity-60"
           />
-        </label>
-        <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={!canReview} onClick={() => { void value.onReview() }}>
-            {value.isReviewing ? 'Reviewing CSV…' : 'Review CSV'}
-          </Button>
-          <span className="text-label-14 text-secondary">Use columns named property and group. URL is optional.</span>
-        </div>
-        {value.error ? <p role="alert" className="text-copy-14 text-negative">{value.error}</p> : null}
-        {value.notice ? <p role="status" className="text-copy-14 text-secondary">{value.notice}</p> : null}
+        </Field>
+        <Button type="button" variant="outline" className={ACTION} disabled={!canReview} onClick={() => { void value.onReview() }}>
+          {value.isReviewing ? 'Reviewing CSV…' : 'Review CSV'}
+        </Button>
+        {value.error ? <p role="alert" className="text-copy-15 text-negative">{value.error}</p> : null}
+        {value.notice ? <p role="status" className="text-copy-15 text-secondary">{value.notice}</p> : null}
       </div>
 
       {preview ? (
-        <div className="mt-4 border-t border-default pt-4" aria-live="polite">
-          <h5 className="text-heading-14 text-heading">Review group membership</h5>
-          <p className="mt-1 text-copy-14 text-secondary">
+        <div className="mt-10" aria-live="polite">
+          <h3 className="text-heading-18 text-primary">Review group membership</h3>
+          <p className="mt-1 text-copy-15 text-secondary">
             {preview.counts.matchedRows} matched · {preview.counts.groupsReady} group{preview.counts.groupsReady === 1 ? '' : 's'} ready
             {attentionCount > 0 ? ` · ${attentionCount} need${attentionCount === 1 ? 's' : ''} attention` : ''}
           </p>
           {preview.groupChanges.length > 0 ? (
-            <div className="mt-3 overflow-x-auto border-y border-default">
-              <table className="evidence-table min-w-[620px]">
+            <div className="stack-table mt-3 overflow-x-auto">
+              <table className={TABLE}>
                 <caption className="sr-only">Groups and memberships ready to apply</caption>
-                <thead><tr><th>Group</th><th>Change</th><th>Properties</th><th>New memberships</th></tr></thead>
+                <thead><tr className={HEAD_ROW}><th scope="col" className={HEAD_CELL}>Group</th><th scope="col" className={HEAD_CELL}>Change</th><th scope="col" className={cn(HEAD_CELL, 'w-[130px]')}>Properties</th><th scope="col" className={cn(HEAD_CELL, 'w-[240px]')}>New memberships</th></tr></thead>
                 <tbody>
                   {preview.groupChanges.map(change => (
-                    <tr key={change.groupKey}>
-                      <td className="text-label-14-strong text-heading">{change.label}</td>
-                      <td className="text-secondary">{change.action === 'create' ? 'Create group' : 'Add to existing group'}</td>
-                      <td className="tabular-nums text-secondary">{change.targetKeys.length}</td>
-                      <td className="tabular-nums text-secondary">{change.addedTargetKeys.length}{change.unchangedTargetKeys.length > 0 ? ` · ${change.unchangedTargetKeys.length} already members` : ''}</td>
+                    <tr key={change.groupKey} className={ROW}>
+                      <td className={cn(CELL, 'font-medium')}>{change.label}</td>
+                      <td data-label="Change" className={cn(CELL, 'text-secondary')}>{change.action === 'create' ? 'Create group' : 'Add to existing group'}</td>
+                      <td data-label="Properties" className={cn(CELL, 'tabular-nums')}>{change.targetKeys.length}</td>
+                      <td data-label="New memberships" className={cn(CELL, 'tabular-nums')}>{change.addedTargetKeys.length}{change.unchangedTargetKeys.length > 0 ? ` · ${change.unchangedTargetKeys.length} already members` : ''}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -602,19 +581,18 @@ function GroupMembershipImportPanel({ value }: { value: AdvancedMeasurementGroup
             </div>
           ) : null}
           {preview.rows.length > 0 ? (
-            <details className="group/csv-rows mt-3 border-y border-default py-3">
-              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-14-strong text-heading [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/csv-rows:rotate-90" aria-hidden="true" />Review CSV rows ({preview.counts.dataRows})</summary>
-              <div className="mt-3 overflow-x-auto border-y border-default">
-                <table className="evidence-table min-w-[620px]">
+            <Fold strong className="mt-6" summary={`Review CSV rows (${preview.counts.dataRows})`}>
+              <div className="stack-table mt-3 overflow-x-auto">
+                <table className={TABLE}>
                   <caption className="sr-only">CSV group membership review</caption>
-                  <thead><tr><th>Row</th><th>Property</th><th>Group</th><th>Status</th></tr></thead>
+                  <thead><tr className={HEAD_ROW}><th scope="col" className={cn(HEAD_CELL, 'w-16')}>Row</th><th scope="col" className={HEAD_CELL}>Property</th><th scope="col" className={HEAD_CELL}>Group</th><th scope="col" className={cn(HEAD_CELL, 'w-[36%]')}>Status</th></tr></thead>
                   <tbody>
                     {shownRows.map(row => (
-                      <tr key={row.dataRow}>
-                        <td className="tabular-nums text-secondary">{row.dataRow}</td>
-                        <td className="text-heading">{row.property}</td>
-                        <td className="text-secondary">{row.group}</td>
-                        <td>
+                      <tr key={row.dataRow} className={ROW}>
+                        <td className={cn(CELL, 'tabular-nums text-secondary')}>{row.dataRow}</td>
+                        <td data-label="Property" className={cn(CELL, 'font-medium')}>{row.property}</td>
+                        <td data-label="Group" className={cn(CELL, 'text-secondary')}>{row.group}</td>
+                        <td data-label="Status" className={CELL}>
                           <ToneBadge tone={membershipTone(row.status)}>{membershipLabel(row.status)}</ToneBadge>
                           {membershipMessage(row) ? <p className="mt-1 text-copy-14 text-secondary">{membershipMessage(row)}</p> : null}
                         </td>
@@ -623,54 +601,50 @@ function GroupMembershipImportPanel({ value }: { value: AdvancedMeasurementGroup
                   </tbody>
                 </table>
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-3 text-label-14 text-secondary">
+              <ListFoot>
                 <span>Page {shownRowPage + 1} of {rowPageCount} · {preview.rows.length} rows</span>
-                <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={shownRowPage === 0} onClick={() => setRowPage(page => Math.max(0, page - 1))}>Previous 50 rows</Button>
-                <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={shownRowPage === rowPageCount - 1} onClick={() => setRowPage(page => Math.min(rowPageCount - 1, page + 1))}>Next 50 rows</Button>
-              </div>
-            </details>
+                <Button type="button" size="sm" variant="outline" disabled={shownRowPage === 0} onClick={() => setRowPage(page => Math.max(0, page - 1))}>Previous 50 rows</Button>
+                <Button type="button" size="sm" variant="outline" disabled={shownRowPage === rowPageCount - 1} onClick={() => setRowPage(page => Math.min(rowPageCount - 1, page + 1))}>Next 50 rows</Button>
+              </ListFoot>
+            </Fold>
           ) : null}
           {attentionCount > 0 ? (
-            <details className="group/csv-fixes mt-3 border-y border-caution-800/30 py-3">
-              <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-14-strong text-heading [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/csv-fixes:rotate-90" aria-hidden="true" />Fix {attentionCount} row{attentionCount === 1 ? '' : 's'} before applying</summary>
-              <p className="mt-2 text-copy-14 text-secondary">Correct these rows, or explicitly continue with only the reviewed matches. Rows needing attention are not added.</p>
-              <div className="mt-3 overflow-x-auto border-y border-default">
-                <table className="evidence-table min-w-[620px]">
+            <Fold strong className="mt-6" summary={`Fix ${attentionCount} row${attentionCount === 1 ? '' : 's'} before applying`}>
+              <p className="max-w-[640px] text-copy-15 text-secondary">Correct these rows, or explicitly continue with only the reviewed matches. Rows needing attention are not added.</p>
+              <div className="stack-table mt-3 overflow-x-auto">
+                <table className={TABLE}>
                   <caption className="sr-only">CSV rows that need attention</caption>
-                  <thead><tr><th>Row</th><th>Property</th><th>Group</th><th>Issue</th></tr></thead>
+                  <thead><tr className={HEAD_ROW}><th scope="col" className={cn(HEAD_CELL, 'w-16')}>Row</th><th scope="col" className={HEAD_CELL}>Property</th><th scope="col" className={HEAD_CELL}>Group</th><th scope="col" className={cn(HEAD_CELL, 'w-[36%]')}>Issue</th></tr></thead>
                   <tbody>
                     {shownAttentionRows.map(row => (
-                      <tr key={row.dataRow}>
-                        <td className="tabular-nums text-secondary">{row.dataRow}</td>
-                        <td className="text-heading">{row.property}</td>
-                        <td className="text-secondary">{row.group}</td>
-                        <td><ToneBadge tone={membershipTone(row.status)}>{membershipLabel(row.status)}</ToneBadge>{membershipMessage(row) ? <p className="mt-1 text-copy-14 text-secondary">{membershipMessage(row)}</p> : null}</td>
+                      <tr key={row.dataRow} className={ROW}>
+                        <td className={cn(CELL, 'tabular-nums text-secondary')}>{row.dataRow}</td>
+                        <td data-label="Property" className={cn(CELL, 'font-medium')}>{row.property}</td>
+                        <td data-label="Group" className={cn(CELL, 'text-secondary')}>{row.group}</td>
+                        <td data-label="Issue" className={CELL}><ToneBadge tone={membershipTone(row.status)}>{membershipLabel(row.status)}</ToneBadge>{membershipMessage(row) ? <p className="mt-1 text-copy-14 text-secondary">{membershipMessage(row)}</p> : null}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <div className="mt-3 flex flex-wrap items-center gap-3 text-label-14 text-secondary">
+              <ListFoot>
                 <span>Exception page {shownAttentionPage + 1} of {attentionPageCount}</span>
-                <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={shownAttentionPage === 0} onClick={() => setAttentionPage(page => Math.max(0, page - 1))}>Previous 50 exceptions</Button>
-                <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={shownAttentionPage === attentionPageCount - 1} onClick={() => setAttentionPage(page => Math.min(attentionPageCount - 1, page + 1))}>Review next 50 exceptions</Button>
-              </div>
-              <label className="mt-3 flex min-h-11 max-w-xl items-center gap-3 text-label-14 text-heading">
-                <input
-                  type="checkbox"
-                  checked={skippedRowsAcknowledged}
-                  disabled={value.isApplying || !reviewedAllAttentionRows}
-                  onChange={event => setAcknowledgedPreview(event.currentTarget.checked ? preview.previewChecksum : null)}
-                  className="size-4 rounded border-default"
-                />
-                I reviewed the exceptions and understand that {attentionCount} row{attentionCount === 1 ? '' : 's'} will be skipped.
-              </label>
-              <Button type="button" size="sm" variant="outline" className="mt-3 pointer-coarse:min-h-11" disabled={!canApply || !skippedRowsAcknowledged} onClick={() => { void value.onApply(matchedRows.map(row => row.dataRow)) }}>
+                <Button type="button" size="sm" variant="outline" disabled={shownAttentionPage === 0} onClick={() => setAttentionPage(page => Math.max(0, page - 1))}>Previous 50 exceptions</Button>
+                <Button type="button" size="sm" variant="outline" disabled={shownAttentionPage === attentionPageCount - 1} onClick={() => setAttentionPage(page => Math.min(attentionPageCount - 1, page + 1))}>Review next 50 exceptions</Button>
+              </ListFoot>
+              <Tick
+                className="mt-4 max-w-[640px]"
+                label={`I reviewed the exceptions and understand that ${attentionCount} row${attentionCount === 1 ? '' : 's'} will be skipped.`}
+                checked={skippedRowsAcknowledged}
+                disabled={value.isApplying || !reviewedAllAttentionRows}
+                onChange={checked => setAcknowledgedPreview(checked ? preview.previewChecksum : null)}
+              />
+              <Button type="button" className={cn(ACTION, 'mt-4')} disabled={!canApply || !skippedRowsAcknowledged} onClick={() => { void value.onApply(matchedRows.map(row => row.dataRow)) }}>
                 {value.isApplying ? 'Applying groups…' : `Apply ${matchedRows.length} matched row${matchedRows.length === 1 ? '' : 's'}`}
               </Button>
-            </details>
+            </Fold>
           ) : (
-            <Button type="button" className="mt-3 pointer-coarse:min-h-11" disabled={!canApply} onClick={() => { void value.onApply(matchedRows.map(row => row.dataRow)) }}>
+            <Button type="button" className={cn(ACTION, 'mt-6')} disabled={!canApply} onClick={() => { void value.onApply(matchedRows.map(row => row.dataRow)) }}>
               {value.isApplying ? 'Creating groups…' : `Create ${preview.counts.groupsReady} group${preview.counts.groupsReady === 1 ? '' : 's'} with ${matchedRows.length} membership${matchedRows.length === 1 ? '' : 's'}`}
             </Button>
           )}
@@ -791,22 +765,17 @@ export function AdvancedMeasurementQueriesStep({
   }
 
   return (
-    <section aria-labelledby="advanced-measurement-queries-title" className="space-y-5">
-      <div className="section-head">
-        <div>
-          <h3 id="advanced-measurement-queries-title">Queries</h3>
-          <p className="mt-1 max-w-2xl text-copy-14 text-secondary">Choose queries, then assign them to Properties.</p>
-        </div>
+    <section aria-labelledby="advanced-measurement-queries-title" className="space-y-10">
+      <div className="space-y-3">
+        <StepHeading id="advanced-measurement-queries-title" description="Choose queries, then assign them to Properties.">Queries</StepHeading>
+        {viewer ? <ViewerNotice /> : null}
       </div>
 
-      {viewer ? <ViewerNotice /> : null}
-
       {viewer ? null : (
-        <fieldset className="border-y border-default py-4">
-          <legend className="text-label-14-strong text-heading">Apply to</legend>
-          <div className="mt-3 grid max-w-2xl gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="text-label-14-strong text-heading">Properties or group</span>
+        <fieldset>
+          <legend className="text-heading-18 text-primary">Apply to</legend>
+          <Fields className="mt-4">
+            <Field label="Properties or group">
               <select
                 aria-label="Apply to"
                 value={activeAudience.kind === 'none'
@@ -824,7 +793,6 @@ export function AdvancedMeasurementQueriesStep({
                   }
                   else if (value.startsWith('group:')) updateAudience({ kind: 'groups', groupIds: [value.slice('group:'.length)] })
                 }}
-                className="mt-1 block min-h-11 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-400"
               >
                 <option value="" disabled>Choose where to apply</option>
                 <option value="all">Every Property ({properties.length})</option>
@@ -838,51 +806,48 @@ export function AdvancedMeasurementQueriesStep({
                 ) : null}
                 <option value="specific">Specific Properties…</option>
               </select>
-            </label>
+            </Field>
             {executionOptions.length > 0 && onExecutionOptionChange ? (
-              <label className="block">
-                <span className="text-label-14-strong text-heading">Answer engine</span>
+              <Field label="Answer engine">
                 <select
                   aria-label="Answer engine for these assignments"
                   value={executionOptionId}
                   onChange={event => onExecutionOptionChange(event.currentTarget.value)}
-                  className="mt-1 block min-h-11 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-400"
                 >
                   <option value="">Keep existing or use portfolio defaults</option>
                   {executionOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
                 </select>
-              </label>
+              </Field>
             ) : null}
-          </div>
-          {executionOptions.length > 0 ? <p className="mt-2 max-w-2xl text-copy-14 text-secondary">The selected engine applies to these Property assignments.</p> : null}
+          </Fields>
+          {executionOptions.length > 0 ? <p className="mt-2 max-w-[640px] text-copy-14 text-secondary">The selected engine applies to these Property assignments.</p> : null}
 
           {activeAudience.kind === 'groups' ? (
-            <div className="mt-3 max-w-2xl space-y-3">
+            <div className="mt-5 max-w-[664px] space-y-5">
               <div className="flex flex-wrap items-center gap-2">
                 {activeAudience.groupIds.map(groupId => {
                   const group = groups.find(candidate => candidate.id === groupId)
                   if (!group) return null
                   return (
-                    <span key={group.id} className="inline-flex min-h-11 items-center gap-1 rounded-md border border-default bg-surface px-2 text-label-14 text-primary">
+                    <span key={group.id} className="inline-flex h-9 items-center rounded-lg bg-(--picked) pl-3 text-copy-15 text-primary pointer-coarse:h-11">
                       {audienceOptionLabel(group, properties)}
                       <button
                         type="button"
                         aria-label={`Remove ${group.name}`}
-                        className="-my-px -mr-2 ml-1 inline-flex min-h-11 min-w-11 items-center justify-center rounded text-secondary outline-none hover:text-heading focus-visible:ring-2 focus-visible:ring-mono-400"
+                        className="grid size-9 place-items-center rounded-lg text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-(--you) pointer-coarse:size-11"
                         onClick={() => {
                           const groupIds = activeAudience.groupIds.filter(id => id !== group.id)
                           updateAudience(groupIds.length > 0 ? { kind: 'groups', groupIds } : { kind: 'none' })
                         }}
                       >
-                        ×
+                        <X className="size-4" aria-hidden="true" />
                       </button>
                     </span>
                   )
                 })}
               </div>
               {groups.some(group => !activeAudience.groupIds.includes(group.id) && selectedAudiencePropertyIds({ kind: 'groups', groupIds: [group.id] }, properties, groups).length > 0) ? (
-                <label className="block max-w-sm">
-                  <span className="text-label-14-strong text-heading">Add another group</span>
+                <Field label="Add another group">
                   <select
                     aria-label="Add another group"
                     value=""
@@ -890,7 +855,6 @@ export function AdvancedMeasurementQueriesStep({
                       if (!event.currentTarget.value) return
                       updateAudience({ kind: 'groups', groupIds: [...activeAudience.groupIds, event.currentTarget.value] })
                     }}
-                    className="mt-1 block min-h-11 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-400"
                   >
                     <option value="">Choose a group</option>
                     {groups.filter(group => !activeAudience.groupIds.includes(group.id)).map(group => {
@@ -898,14 +862,14 @@ export function AdvancedMeasurementQueriesStep({
                       return <option key={group.id} value={group.id} disabled={count === 0}>{audienceOptionLabel(group, properties)}</option>
                     })}
                   </select>
-                </label>
+                </Field>
               ) : null}
-              {selectedPropertyCount === 0 ? <p role="alert" className="text-copy-14 text-caution">This group has no included Properties. Add Properties to the group, then try again.</p> : null}
+              {selectedPropertyCount === 0 ? <p role="alert" className="text-copy-15 text-caution">This group has no included Properties. Add Properties to the group, then try again.</p> : null}
             </div>
           ) : null}
 
           {activeAudience.kind === 'specific' ? (
-            <div className="mt-4">
+            <div className="mt-6 max-w-[920px]">
               <PropertyChecklist
                 legend="Specific Properties"
                 properties={properties}
@@ -917,45 +881,41 @@ export function AdvancedMeasurementQueriesStep({
               />
             </div>
           ) : null}
-          {activeAudience.kind === 'groups' ? <p className="mt-3 max-w-2xl text-copy-13 text-secondary">Assignments use the group’s current Properties. Later membership changes do not change existing assignments.</p> : null}
+          {activeAudience.kind === 'groups' ? <p className="mt-3 max-w-[640px] text-copy-14 text-secondary">Assignments use the group’s current Properties. Later membership changes do not change existing assignments.</p> : null}
         </fieldset>
       )}
 
-      {!viewer && (onSaveMarket || markets.length > 0) ? <details className="border-b border-default py-3">
-        <summary className="min-h-11 cursor-pointer text-label-14-strong text-heading">Markets{markets.length > 0 ? ` (${markets.length})` : ' (optional)'}</summary>
+      {!viewer && (onSaveMarket || markets.length > 0 || onCreateQueries) ? <FoldRows>
+      {onSaveMarket || markets.length > 0 ? <FoldRow summary={markets.length > 0 ? `Markets (${markets.length})` : 'Markets (optional)'}>
         {onSaveMarket ? <MarketEditor markets={markets} assignments={marketAssignments} groups={groups} onSave={onSaveMarket} disabled={isBusy} onEditingChange={setEditingMarket} /> : null}
       {markets.length === 0 || executionOptions.length === 0 || !onMarketChange || !onMarketExecutionOptionChange || !onRouteMarket ? null : (
-        <fieldset className="border-b border-default pb-4">
-          <legend className="text-label-14-strong text-heading">Market routing</legend>
-          <p className="mt-1 max-w-2xl text-copy-14 text-secondary">Choose the answer engine for one saved market. Its existing answer-engine locations stay unchanged.</p>
-          <div className="mt-3 grid max-w-2xl gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="text-label-14-strong text-heading">Market</span>
+        <fieldset className={onSaveMarket ? 'mt-10' : undefined}>
+          <legend className="text-heading-18 text-primary">Market routing</legend>
+          <p className="mt-1 max-w-[640px] text-copy-15 text-secondary">Choose the answer engine for one saved market. Its existing answer-engine locations stay unchanged.</p>
+          <Fields className="mt-4">
+            <Field label="Market">
               <select
                 aria-label="Market to route"
                 value={marketId}
                 onChange={event => onMarketChange(event.currentTarget.value)}
-                className="mt-1 block min-h-11 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-400"
               >
                 <option value="">Choose a market</option>
                 {markets.map(market => <option key={market.id} value={market.id}>{market.label} · {market.measurementCount} saved measurement{market.measurementCount === 1 ? '' : 's'}</option>)}
               </select>
-            </label>
-            <label className="block">
-              <span className="text-label-14-strong text-heading">Answer engine</span>
+            </Field>
+            <Field label="Answer engine">
               <select
                 aria-label="Answer engine for this market"
                 value={marketExecutionOptionId}
                 onChange={event => onMarketExecutionOptionChange(event.currentTarget.value)}
-                className="mt-1 block min-h-11 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none focus:border-strong focus:ring-2 focus:ring-mono-400"
               >
                 <option value="">Choose an answer engine</option>
                 {executionOptions.map(option => <option key={option.id} value={option.id}>{option.label}</option>)}
               </select>
-            </label>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-3">
-            <Button type="button" size="sm" className="pointer-coarse:min-h-11" disabled={!marketId || !marketExecutionOptionId || isBusy || isRoutingMarket || isPreviewingMarketRouting || marketRoutingImpact === null || marketRoutingImpact.changedMeasurements === 0 || marketRoutingError !== null} onClick={() => { void onRouteMarket() }}>
+            </Field>
+          </Fields>
+          <div className="mt-5 flex flex-wrap items-center gap-3">
+            <Button type="button" className={ACTION} disabled={!marketId || !marketExecutionOptionId || isBusy || isRoutingMarket || isPreviewingMarketRouting || marketRoutingImpact === null || marketRoutingImpact.changedMeasurements === 0 || marketRoutingError !== null} onClick={() => { void onRouteMarket() }}>
               {isRoutingMarket ? 'Saving market routing…' : 'Save market routing'}
             </Button>
             {marketRoutingNotice ? <p role="status" className="text-copy-14 text-secondary">{marketRoutingNotice}</p> : null}
@@ -971,39 +931,38 @@ export function AdvancedMeasurementQueriesStep({
             ) : marketRoutingError ? (
               <div className="flex flex-wrap items-center gap-3">
                 <p role="alert" className="text-copy-14 text-negative">{marketRoutingError}</p>
-                {onRetryMarketRouting ? <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={onRetryMarketRouting}>Retry impact</Button> : null}
+                {onRetryMarketRouting ? <Button type="button" size="sm" variant="outline" onClick={onRetryMarketRouting}>Retry impact</Button> : null}
               </div>
             ) : null}
           </div>
         </fieldset>
       )}
-      </details> : null}
+      </FoldRow> : null}
 
-      {viewer || !onCreateQueries ? null : (
-        <details open={queries.length === 0} className="group/add-queries border-y border-default py-4">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-14-strong text-heading [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/add-queries:rotate-90" aria-hidden="true" />Add queries</summary>
-          <div className="pt-3">
-            <h4 className="m-0 text-heading-14 text-heading">
-              {queries.length === 0 ? 'Add the queries you want to track' : 'Add more queries'}
-            </h4>
-            <p className="mt-1 mb-2 text-copy-14 text-secondary">One per line. Add them to the project, then apply them to Properties.</p>
-            <textarea
-              aria-label="New queries, one per line"
-              className="w-full rounded border border-strong bg-transparent px-3 py-2 text-copy-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-              rows={4}
-              value={newQueriesText}
-              onChange={event => setNewQueriesText(event.currentTarget.value)}
-              placeholder={'best tools for team collaboration\nhow to compare project management software'}
-            />
+      {!onCreateQueries ? null : (
+        <FoldRow open={queries.length === 0} summary="Add queries">
+          <div className="max-w-[664px]">
+            <Field
+              size="wide"
+              label={queries.length === 0 ? 'Add the queries you want to track' : 'Add more queries'}
+              help="One per line. Add them to the project, then apply them to Properties."
+            >
+              <textarea
+                aria-label="New queries, one per line"
+                rows={4}
+                value={newQueriesText}
+                onChange={event => setNewQueriesText(event.currentTarget.value)}
+                placeholder={'best tools for team collaboration\nhow to compare project management software'}
+              />
+            </Field>
             {createQueriesError ? (
-              <p role="alert" className="mt-2 text-copy-14 text-negative">{createQueriesError}</p>
+              <p role="alert" className="mt-3 text-copy-15 text-negative">{createQueriesError}</p>
             ) : null}
-            <div className="mt-2 flex flex-wrap items-center gap-3">
+            <div className="mt-4 flex flex-wrap items-center gap-3">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
-                className="pointer-coarse:min-h-11"
+                className={ACTION}
                 disabled={parsedNewQueries.length === 0 || isCreatingQueries || isBusy}
                 onClick={() => {
                   void Promise.resolve(onCreateQueries(parsedNewQueries))
@@ -1015,43 +974,43 @@ export function AdvancedMeasurementQueriesStep({
                   : `Add ${parsedNewQueries.length || ''} ${parsedNewQueries.length === 1 ? 'query' : 'queries'}`.replace('  ', ' ')}
               </Button>
               {onManageProjectQueries ? (
-                <Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={isBusy} onClick={onManageProjectQueries}>
+                <Button type="button" variant="ghost" className={ACTION} disabled={isBusy} onClick={onManageProjectQueries}>
                   Manage project queries
                 </Button>
               ) : null}
             </div>
 
-            <details className="mt-4 border-t border-default pt-4">
-              <summary className="min-h-11 cursor-pointer text-label-14-strong text-heading">Write one query for every Property</summary>
-              <p className="mt-1 mb-2 text-copy-14 text-secondary">
-                Put <code className="rounded bg-bg-elevated px-1">{'{property}'}</code> where the
-                Property name belongs. You get one query per selected Property.
-              </p>
-              <input
-                aria-label="Query pattern"
-                className="min-h-11 w-full rounded border border-strong bg-transparent px-3 py-2 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
-                value={patternText}
-                onChange={event => setPatternText(event.target.value)}
-                placeholder="How does {property} compare with alternatives?"
-              />
+            <Fold strong className="mt-8" summary="Write one query for every Property">
+              <Field
+                size="wide"
+                label="Query pattern"
+                help={<>Put <code className="rounded bg-(--picked) px-1">{'{property}'}</code> where the Property name belongs. You get one query per selected Property.</>}
+              >
+                <input
+                  aria-label="Query pattern"
+                  value={patternText}
+                  onChange={event => setPatternText(event.target.value)}
+                  placeholder="How does {property} compare with alternatives?"
+                />
+              </Field>
               {patternText.trim() === '' ? null : patternPlaceholders.length === 0 ? (
-                <p className="mt-2 text-copy-14 text-caution">
+                <p className="mt-3 text-copy-15 text-caution">
                   Add {'{property}'} to the pattern, or use the box above for a single query.
                 </p>
               ) : patternTargets.length === 0 ? (
-                <p className="mt-2 text-copy-14 text-caution">Select at least one Property to write queries for.</p>
+                <p className="mt-3 text-copy-15 text-caution">Select at least one Property to write queries for.</p>
               ) : (
-                <div className="mt-2 material-base p-3">
-                  <p className="m-0 text-copy-14 text-secondary">
+                <div className="mt-4">
+                  <p className="text-copy-14 text-secondary">
                     {patternExpansions.length} {patternExpansions.length === 1 ? 'query' : 'queries'}, one per selected Property:
                   </p>
-                  <ul className="mt-1 mb-0 list-none space-y-0.5 p-0">
+                  <ul className="mt-1 space-y-0.5">
                     {patternExpansions.slice(0, 3).map(text => (
-                      <li key={text} className="text-label-14 text-strong">{text}</li>
+                      <li key={text} className="text-copy-15 text-primary">{text}</li>
                     ))}
                   </ul>
                   {patternExpansions.length > 3 ? (
-                    <p className="mt-1 mb-0 text-copy-14 text-secondary">
+                    <p className="mt-1 text-copy-14 text-secondary">
                       and {patternExpansions.length - 3} more
                     </p>
                   ) : null}
@@ -1059,9 +1018,8 @@ export function AdvancedMeasurementQueriesStep({
               )}
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
-                className="mt-2 pointer-coarse:min-h-11"
+                className={cn(ACTION, 'mt-4')}
                 disabled={patternPairs.length === 0 || isCreatingQueries || isBusy || !onCreateAndPairQuestions}
                 onClick={() => {
                   if (!onCreateAndPairQuestions) return
@@ -1074,45 +1032,49 @@ export function AdvancedMeasurementQueriesStep({
                   : `Add ${patternPairs.length || ''} ${patternPairs.length === 1 ? 'query' : 'queries'}`.replace('  ', ' ')}
               </Button>
               {patternPairs.length > 0 ? (
-                <p className="mt-2 mb-0 text-copy-14 text-secondary">
+                <p className="mt-2 text-copy-14 text-secondary">
                   Each query is measured on the one Property it names, so this adds{' '}
                   {patternPairs.length} assignment{patternPairs.length === 1 ? '' : 's'}.
                 </p>
               ) : null}
-            </details>
+            </Fold>
           </div>
-        </details>
+        </FoldRow>
       )}
+      </FoldRows> : null}
 
-      {viewer ? null : (
-        <div className="space-y-3 border-y border-default py-4">
-          {/* With an empty query library these controls can only be disabled. */}
-          {queries.length === 0 ? null : (
-          <div className="flex flex-wrap items-center gap-3">
+      {queries.length === 0 ? (
+        viewer || !assignmentNotice ? null : <p role="status" className="text-copy-15 text-secondary">{assignmentNotice}</p>
+      ) : (
+      <div>
+        <div className="flex flex-wrap items-center gap-3">
+          <DataTableSearch
+            className="max-w-sm flex-auto"
+            label="Search queries"
+            placeholder="Search queries"
+            value={querySearch}
+            onChange={value => {
+              setQuerySearch(value)
+              setShowAllQueries(false)
+            }}
+          />
+          {viewer ? null : (
+            <>
+              <Button type="button" variant="outline" className={ACTION} disabled={selectableVisibleQueries.length === 0} onClick={selectAllShownQueries}>
+                Select all shown queries
+              </Button>
+              <Button type="button" variant="ghost" className={ACTION} disabled={selectedQueryIds.length === 0} onClick={() => onSelectedQueryIdsChange([])}>
+                Clear query selection
+              </Button>
+            </>
+          )}
+        </div>
+
+        {viewer ? null : (
+          <div className="mt-5 flex flex-wrap items-start gap-x-5 gap-y-3">
             <Button
               type="button"
-              size="sm"
-              variant="ghost"
-              className="pointer-coarse:min-h-11"
-              disabled={selectableVisibleQueries.length === 0}
-              onClick={selectAllShownQueries}
-            >
-              Select all shown queries
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="pointer-coarse:min-h-11"
-              disabled={selectedQueryIds.length === 0}
-              onClick={() => onSelectedQueryIdsChange([])}
-            >
-              Clear query selection
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="pointer-coarse:min-h-11"
+              className={ACTION}
               disabled={!canApply}
               onClick={() => {
                 void onApplySelectedQueries({
@@ -1132,7 +1094,7 @@ export function AdvancedMeasurementQueriesStep({
               reserved two lines, ticking a box moved the query table under
               the cursor.
             */}
-            <div className="min-h-[2.75rem]">
+            <div className="min-h-[2.75rem] min-w-0 flex-1 basis-72">
             {isPreviewingAssignmentImpact ? <p role="status" className="text-copy-14 text-secondary">Calculating assignment impact…</p> : null}
             {needsEngine ? (
               <p className="text-copy-14 text-secondary">Connect an engine to preview assignments.</p>
@@ -1147,19 +1109,18 @@ export function AdvancedMeasurementQueriesStep({
                 . Existing assignments stay in place.
               </p>
               {assignmentImpact.resolvedPropertyIds?.length ? (
-                <details className="mt-1 text-copy-13 text-secondary">
-                  <summary className="cursor-pointer py-1 text-label-14 text-link">Affected Properties</summary>
-                  <ul className="detail-list max-h-52 overflow-y-auto">
+                <Fold className="mt-1" summary="Affected Properties">
+                  <ul className="max-h-52 space-y-1 overflow-y-auto">
                     {properties.filter(property => assignmentImpact.resolvedPropertyIds?.includes(property.id)).map(property => <li key={property.id}>{property.label}</li>)}
                   </ul>
-                </details>
+                </Fold>
               ) : null}
               </>
             ) : assignmentImpactError ? (
               <div className="flex flex-wrap items-center gap-3">
                 <p role="alert" className="text-copy-14 text-negative">{assignmentImpactError}</p>
-                {onRetryAssignmentImpact ? <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={onRetryAssignmentImpact}>Retry impact</Button> : null}
-                {onBack ? <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={onBack}>Back to Groups</Button> : null}
+                {onRetryAssignmentImpact ? <Button type="button" size="sm" variant="outline" onClick={onRetryAssignmentImpact}>Retry impact</Button> : null}
+                {onBack ? <Button type="button" size="sm" variant="outline" onClick={onBack}>Back to Groups</Button> : null}
               </div>
             ) : activeAudience.kind === 'none' ? (
               <p className="text-copy-14 text-secondary">Choose where to apply first.</p>
@@ -1167,93 +1128,64 @@ export function AdvancedMeasurementQueriesStep({
               <p className="text-copy-14 text-secondary">{selectedQueryIds.length} {selectedQueryIds.length === 1 ? 'query' : 'queries'} × {selectedPropertyCount} Properties = {selectedQueryIds.length * selectedPropertyCount} assignments</p>
             )}
             </div>
-            {assignmentNotice ? <p role="status" className="text-copy-14 text-secondary">{assignmentNotice}</p> : null}
+            {assignmentNotice ? <p role="status" className="basis-full text-copy-15 text-secondary">{assignmentNotice}</p> : null}
           </div>
+        )}
+
+        <div className="mt-5 flex min-h-8 flex-wrap items-center gap-3">
+          <p className="text-copy-14 text-secondary">
+            Showing {visibleQueries.length} of {listedQueries.length} queries,{' '}
+            {filteredQueries.length - unappliedQueries.length} of {filteredQueries.length} applied
+          </p>
+          {viewer || unappliedQueries.length === 0 ? null : (
+            <Button type="button" size="sm" variant="outline" onClick={() => { setShowUnappliedOnly(current => !current); setShowAllQueries(false) }}>
+              {showUnappliedOnly ? 'Show all queries' : `Show the ${unappliedQueries.length} not applied`}
+            </Button>
           )}
         </div>
-      )}
 
-      {queries.length > 0 ? (
-        <div className="space-y-3">
-          <label className="block max-w-xl">
-            <span className="text-label-14-strong text-heading">Search queries</span>
-            <input
-              type="search"
-              value={querySearch}
-              onChange={event => {
-                setQuerySearch(event.currentTarget.value)
-                setShowAllQueries(false)
-              }}
-              className="mt-1 block min-h-11 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-primary outline-none placeholder-mono-400 focus:border-strong focus:ring-2 focus:ring-mono-400"
-              placeholder="Query text"
-            />
-          </label>
-          <div className="flex flex-wrap items-center gap-3">
-            <p className="m-0 text-copy-14 text-secondary">
-              Showing {visibleQueries.length} of {listedQueries.length} queries,{' '}
-              {filteredQueries.length - unappliedQueries.length} of {filteredQueries.length} applied
-            </p>
-            {viewer || unappliedQueries.length === 0 ? null : (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="pointer-coarse:min-h-11"
-                onClick={() => { setShowUnappliedOnly(current => !current); setShowAllQueries(false) }}
-              >
-                {showUnappliedOnly ? 'Show all queries' : `Show the ${unappliedQueries.length} not applied`}
-              </Button>
-            )}
-          </div>
-        </div>
-      ) : null}
-
-      {visibleQueries.length > 0 ? (
-        <div className="relative overflow-x-auto border-y border-default">
-          <table className="evidence-table min-w-[620px]">
-          <thead>
-            <tr>
-              {viewer ? null : <th><span className="sr-only">Select query</span></th>}
-              <th>Query</th>
-              <th>Properties</th>
-              {viewer ? null : <th><span className="sr-only">Clear query assignments</span></th>}
-            </tr>
-          </thead>
-          <tbody>
+        {visibleQueries.length > 0 ? (
+          <div className="stack-table mt-2 overflow-x-auto">
+            <table className={TABLE}>
+              <thead>
+                <tr className={HEAD_ROW}>
+                  {viewer ? null : <th scope="col" className="h-11 w-11"><span className="sr-only">Select query</span></th>}
+                  <th scope="col" className={HEAD_CELL}>Query</th>
+                  <th scope="col" className={cn(HEAD_CELL, 'w-[26%]')}>Properties</th>
+                  {viewer ? null : <th scope="col" className="h-11 w-[340px]"><span className="sr-only">Clear query assignments</span></th>}
+                </tr>
+              </thead>
+              <tbody>
             {visibleQueries.map(query => {
               const missing = isMissingQuery(query)
               const label = queryLabel(query)
               const selected = selectedQueryIds.includes(query.id)
               const hasAssignments = (query.propertyIds?.length ?? 0) > 0
               return (
-                <tr key={query.id}>
+                <tr key={query.id} className={ROW}>
                   {viewer ? null : missing ? <td aria-hidden="true" /> : (
-                    <td className="p-0">
-                      <label className="flex min-h-11 min-w-11 cursor-pointer items-center justify-center">
-                        <input
+                    // Stacked on a phone, the box stands beside the query instead of on a line of its own.
+                    <td className="@max-[760px]:absolute @max-[760px]:top-1 @max-[760px]:left-0">
+                      <label className="-ml-3 flex size-11 cursor-pointer items-center justify-center">
+                        <TickBox
                           aria-label={`Select query ${label}`}
                           checked={selected}
-                          type="checkbox"
-                          onChange={event => onSelectedQueryIdsChange(changeSelection(selectedQueryIds, query.id, event.currentTarget.checked))}
-                          className="size-6 accent-accent"
+                          onChange={checked => onSelectedQueryIdsChange(changeSelection(selectedQueryIds, query.id, checked))}
                         />
                       </label>
                     </td>
                   )}
-                  <td>
-                    <p className="text-copy-14-strong text-heading">{label}</p>
-                  </td>
-                  <td className="text-secondary">{propertyNames(query.propertyIds ?? [], properties)}</td>
+                  <td className={cn(CELL, 'font-medium @max-[760px]:col-span-full!', !viewer && '@max-[760px]:pl-9!')}>{label}</td>
+                  <td data-label="Properties" className={cn(CELL, 'text-secondary')}>{propertyNames(query.propertyIds ?? [], properties)}</td>
                   {viewer ? null : (
-                    <td className="text-right">
+                    <td data-label="Assignments" className="py-2 text-right @max-[760px]:col-span-full!">
                       {hasAssignments ? (
-                        <div className="flex flex-wrap justify-end gap-1">
+                        <div className="flex flex-wrap justify-end gap-2 @max-[760px]:justify-start">
                           {onReplaceAssignments ? (
                             <Button
                               type="button"
                               size="sm"
-                              variant="ghost"
-                              className="pointer-coarse:min-h-11"
+                              variant="outline"
                               disabled={isBusy || isReplacingAssignments}
                               onClick={() => setReplacement({ queryId: query.id, propertyIds: [...(query.propertyIds ?? [])] })}
                               aria-label={`Replace query assignments for ${label}`}
@@ -1261,7 +1193,7 @@ export function AdvancedMeasurementQueriesStep({
                               Replace assignments
                             </Button>
                           ) : null}
-                          <Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={isBusy} onClick={() => { void clearAssignments(query.id) }} aria-label={`Clear query assignments for ${label}`}>Clear assignments</Button>
+                          <Button type="button" size="sm" variant="ghost" disabled={isBusy} onClick={() => { void clearAssignments(query.id) }} aria-label={`Clear query assignments for ${label}`}>Clear assignments</Button>
                         </div>
                       ) : null}
                     </td>
@@ -1269,20 +1201,26 @@ export function AdvancedMeasurementQueriesStep({
                 </tr>
               )
             })}
-          </tbody>
-          </table>
-        </div>
-      ) : queries.length > 0 ? <p className="text-copy-14 text-secondary">No queries match this search.</p> : null}
+              </tbody>
+            </table>
+          </div>
+        ) : <p className="mt-2 border-t border-(--line-control) py-10 text-copy-15 text-secondary">No queries match this search.</p>}
+
+        {visibleQueries.length < listedQueries.length ? (
+          <Button type="button" variant="outline" className={cn(ACTION, 'mt-4')} onClick={() => setShowAllQueries(true)}>Show all queries</Button>
+        ) : null}
+      </div>
+      )}
 
       {viewer || !replacement ? null : (() => {
         const query = queries.find(candidate => candidate.id === replacement.queryId)
         const label = query ? queryLabel(query) : 'this query'
         const selected = replacement.propertyIds.filter(propertyId => properties.some(property => property.id === propertyId))
         return (
-          <section aria-labelledby="advanced-measurement-replace-assignments-title" className="border-y border-default py-4">
-            <h4 id="advanced-measurement-replace-assignments-title" className="text-heading-14 text-heading">Replace assigned Properties</h4>
-            <p className="mt-1 max-w-2xl text-copy-14 text-secondary">This replaces every Property assigned to “{label}”.</p>
-            <div className="mt-3">
+          <section aria-labelledby="advanced-measurement-replace-assignments-title" className="max-w-[920px]">
+            <h3 id="advanced-measurement-replace-assignments-title" className="text-heading-18 text-primary">Replace assigned Properties</h3>
+            <p className="mt-1 max-w-[640px] text-copy-15 text-secondary">This replaces every Property assigned to “{label}”.</p>
+            <div className="mt-5">
               <PropertyChecklist
                 legend="Properties for this query"
                 properties={properties}
@@ -1290,13 +1228,10 @@ export function AdvancedMeasurementQueriesStep({
                 onSelectedPropertyIdsChange={propertyIds => setReplacement(current => current ? { ...current, propertyIds: [...propertyIds] } : current)}
               />
             </div>
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={isReplacingAssignments || isBusy} onClick={() => setReplacement(null)}>Keep current assignments</Button>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
               <Button
                 type="button"
-                size="sm"
-                variant="outline"
-                className="pointer-coarse:min-h-11"
+                className={ACTION}
                 disabled={selected.length === 0 || isReplacingAssignments || isBusy || !onReplaceAssignments}
                 onClick={() => {
                   if (!onReplaceAssignments) return
@@ -1305,23 +1240,20 @@ export function AdvancedMeasurementQueriesStep({
               >
                 {isReplacingAssignments ? 'Replacing assignments…' : `Replace with ${selected.length} ${selected.length === 1 ? 'Property' : 'Properties'}`}
               </Button>
+              <Button type="button" variant="outline" className={ACTION} disabled={isReplacingAssignments || isBusy} onClick={() => setReplacement(null)}>Keep current assignments</Button>
             </div>
           </section>
         )
       })()}
 
-      {visibleQueries.length < listedQueries.length ? (
-        <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={() => setShowAllQueries(true)}>Show all queries</Button>
-      ) : null}
-
       {viewer ? null : (
         <>
-          {canContinue ? null : <p role="status" className="text-copy-14 text-caution">Apply at least one query to a Property before continuing.</p>}
-          {editingMarket ? <p role="status" className="text-copy-14 text-secondary">Save or cancel the market before continuing.</p> : null}
-          <div className={`flex flex-wrap items-center gap-3 ${onBack ? 'justify-between' : 'justify-end'}`}>
-            {onBack ? <Button type="button" variant="outline" className="pointer-coarse:min-h-11" disabled={isBusy} onClick={onBack}>Back</Button> : null}
-            <Button type="button" variant={canApply ? 'outline' : 'default'} className="pointer-coarse:min-h-11" disabled={!canContinue || isBusy || editingMarket} onClick={onContinue}>Continue</Button>
-          </div>
+          {canContinue ? null : <p role="status" className="text-copy-15 text-caution">Apply at least one query to a Property before continuing.</p>}
+          {editingMarket ? <p role="status" className="text-copy-15 text-secondary">Save or cancel the market before continuing.</p> : null}
+          <StepActions>
+            {onBack ? <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={onBack}>Back</Button> : null}
+            <Button type="button" variant={canApply ? 'outline' : 'default'} className={ACTION} disabled={!canContinue || isBusy || editingMarket} onClick={onContinue}>Continue</Button>
+          </StepActions>
         </>
       )}
     </section>
@@ -1364,37 +1296,37 @@ function MarketEditor({ markets, assignments, groups, onSave, disabled, onEditin
     }
   }
 
-  return <div className="space-y-4 pb-5">
-    <p className="text-copy-13 text-secondary">A market reports on the specific Property, query, engine, and location assignments you select.</p>
-    {markets.length > 0 ? <ul className="divide-y divide-subtle">
-      {markets.map(market => <li key={market.id} className="flex items-center justify-between gap-3 py-2">
-        <span className="text-label-14 text-primary">{market.label} <span className="text-secondary">· {market.measurementCount} assignments</span></span>
-        {market.assignmentIds ? <Button type="button" size="sm" variant="ghost" disabled={disabled || editing !== null} aria-label={`Edit ${market.label} market`} onClick={() => { setEditing({ id: market.id, name: market.label, assignmentIds: market.assignmentIds! }); setSearch('') }}>Edit</Button> : null}
+  return <div className="space-y-5">
+    <p className="max-w-[640px] text-copy-15 text-secondary">A market reports on the specific Property, query, engine, and location assignments you select.</p>
+    {markets.length > 0 ? <ul className="border-t border-(--line-control)">
+      {markets.map(market => <li key={market.id} className="flex min-h-14 items-center justify-between gap-3 border-b border-(--line-row) py-2">
+        <span className="text-copy-15 text-primary">{market.label} <span className="text-secondary">· {market.measurementCount} assignments</span></span>
+        {market.assignmentIds ? <Button type="button" size="sm" variant="outline" disabled={disabled || editing !== null} aria-label={`Edit ${market.label} market`} onClick={() => { setEditing({ id: market.id, name: market.label, assignmentIds: market.assignmentIds! }); setSearch('') }}>Edit</Button> : null}
       </li>)}
     </ul> : null}
-    {assignments.length === 0 ? <p className="text-copy-13 text-secondary">Publish your initial setup, then return here to choose its saved assignments for a market.</p> : editing ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); void save() }}>
-      <label className="block max-w-xl text-label-14-strong text-heading">Market name
-        <input ref={nameRef} required value={editing.name} disabled={disabled || saving} onChange={event => setEditing({ ...editing, name: event.target.value })} className="mt-1 block min-h-11 w-full rounded border border-default bg-surface px-3 text-label-14 text-primary" />
-      </label>
-      {group ? <p className="text-copy-13 text-secondary">Linked group: {group.name}</p> : null}
-      <label className="block text-label-14-strong text-heading">Find assignments
-        <input type="search" value={search} onChange={event => setSearch(event.target.value)} className="mt-1 block min-h-11 w-full rounded border border-default bg-surface px-3 text-label-14 text-primary" />
-      </label>
+    {assignments.length === 0 ? <p className="max-w-[640px] text-copy-15 text-secondary">Publish your initial setup, then return here to choose its saved assignments for a market.</p> : editing ? <form className="space-y-5" onSubmit={event => { event.preventDefault(); void save() }}>
+      <Field size="wide" label="Market name">
+        <input ref={nameRef} required value={editing.name} disabled={disabled || saving} onChange={event => setEditing({ ...editing, name: event.target.value })} />
+      </Field>
+      {group ? <p className="text-copy-14 text-secondary">Linked group: {group.name}</p> : null}
+      <Field size="wide" label="Find assignments">
+        <input type="search" value={search} onChange={event => setSearch(event.target.value)} />
+      </Field>
       <fieldset disabled={disabled || saving}>
-        <legend className="text-copy-13 text-secondary">{selected.length} assignments selected</legend>
-        <div className="mt-2 max-h-80 overflow-y-auto divide-y divide-subtle border-y border-default">
-          {filtered.map(assignment => <label key={assignment.id} className="flex min-h-11 cursor-pointer items-start gap-3 py-3 text-label-14 text-primary">
-            <input type="checkbox" checked={selected.includes(assignment.id)} onChange={event => setEditing({ ...editing, assignmentIds: changeSelection(selected, assignment.id, event.target.checked) })} className="mt-1 size-4 shrink-0 accent-accent" />
-            <span><span className="block text-label-14-strong">{assignment.property} · {assignment.query}</span><span className="text-copy-13 text-secondary">{assignment.context} · {assignment.queryClass}</span></span>
+        <legend className="text-copy-14 text-secondary">{selected.length} assignments selected</legend>
+        <div className="mt-2 max-h-80 overflow-y-auto border-t border-(--line-control)">
+          {filtered.map(assignment => <label key={assignment.id} className="flex min-h-12 cursor-pointer items-start gap-3 border-b border-(--line-row) py-3 pl-0.5 text-copy-15 text-primary">
+            <span className="grid h-6 shrink-0 place-items-center"><TickBox checked={selected.includes(assignment.id)} onChange={checked => setEditing({ ...editing, assignmentIds: changeSelection(selected, assignment.id, checked) })} /></span>
+            <span><span className="block font-medium">{assignment.property} · {assignment.query}</span><span className="text-copy-14 text-secondary">{assignment.context} · {assignment.queryClass}</span></span>
           </label>)}
-          {filtered.length === 0 ? <p className="py-3 text-copy-13 text-secondary">No matching assignments.</p> : null}
+          {filtered.length === 0 ? <p className="py-4 text-copy-15 text-secondary">No matching assignments.</p> : null}
         </div>
       </fieldset>
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={disabled || saving || !editing.name.trim() || selected.length === 0}>{saving ? 'Saving market…' : 'Save market'}</Button>
-        <Button type="button" variant="ghost" disabled={saving} onClick={() => setEditing(null)}>Cancel</Button>
+      <div className="flex flex-wrap gap-3">
+        <Button type="submit" className={ACTION} disabled={disabled || saving || !editing.name.trim() || selected.length === 0}>{saving ? 'Saving market…' : 'Save market'}</Button>
+        <Button type="button" variant="outline" className={ACTION} disabled={saving} onClick={() => setEditing(null)}>Cancel</Button>
       </div>
-    </form> : <Button ref={addRef} type="button" size="sm" variant="outline" disabled={disabled} onClick={() => { setEditing({ name: '', assignmentIds: [] }); setSearch('') }}>Add market</Button>}
+    </form> : <Button ref={addRef} type="button" variant="outline" className={ACTION} disabled={disabled} onClick={() => { setEditing({ name: '', assignmentIds: [] }); setSearch('') }}>Add market</Button>}
   </div>
 }
 
@@ -1433,73 +1365,67 @@ export function AdvancedMeasurementGroupsStep({
   }
 
   return (
-    <section aria-labelledby="advanced-measurement-groups-title" className="space-y-5">
-      <div className="section-head">
-        <div>
-          <h3 id="advanced-measurement-groups-title">Groups</h3>
-          <p className="mt-1 max-w-2xl text-copy-14 text-secondary">Use groups to organize Properties, apply queries in bulk, and compare competitors.</p>
-        </div>
+    <section aria-labelledby="advanced-measurement-groups-title" className="space-y-10">
+      <div className="space-y-3">
+        <StepHeading id="advanced-measurement-groups-title" description="Use groups to organize Properties, apply queries in bulk, and compare competitors.">Groups</StepHeading>
+        {viewer ? <ViewerNotice /> : null}
       </div>
 
-      {viewer ? <ViewerNotice /> : null}
-
       {viewer ? null : (
-        <div className="space-y-4 border-y border-default py-4">
-          <label className="block max-w-xl">
-            <span className="text-label-14-strong text-heading">Group name</span>
+        <div className="max-w-[920px] space-y-6">
+          <Field size="wide" label="Group name">
             <input
               aria-label="Group name"
-              className="mt-1 min-h-11 w-full rounded border border-strong bg-transparent px-3 py-2 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
               value={groupDraft.name}
               onChange={event => onGroupDraftChange({ ...groupDraft, name: event.currentTarget.value })}
               placeholder="e.g. Core products"
             />
-          </label>
-          <details open={properties.length <= 10} className="group/group-properties">
-            <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-14-strong text-heading [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/group-properties:rotate-90" aria-hidden="true" />{selectedPropertyCount} of {properties.length} Properties selected</summary>
-            <div className="pt-3">
-              <PropertyChecklist
-                legend="Properties in this group"
-                properties={properties}
-                selectedPropertyIds={groupDraft.propertyIds}
-                onSelectedPropertyIdsChange={propertyIds => onGroupDraftChange({ ...groupDraft, propertyIds })}
-              />
-            </div>
-          </details>
-          <label className="block max-w-xl">
-            <span className="text-label-14-strong text-heading">Competitor domains (optional)</span>
+          </Field>
+          <Fold strong open={properties.length <= 10} summary={`${selectedPropertyCount} of ${properties.length} Properties selected`}>
+            <PropertyChecklist
+              legend="Properties in this group"
+              properties={properties}
+              selectedPropertyIds={groupDraft.propertyIds}
+              onSelectedPropertyIdsChange={propertyIds => onGroupDraftChange({ ...groupDraft, propertyIds })}
+            />
+          </Fold>
+          <Field size="wide" label="Competitor domains (optional)">
             <input
               aria-label="Competitor domains"
-              className="mt-1 min-h-11 w-full rounded border border-strong bg-transparent px-3 py-2 text-label-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none"
               value={groupDraft.competitorDomains}
               onChange={event => onGroupDraftChange({ ...groupDraft, competitorDomains: event.currentTarget.value })}
               placeholder="one.example, two.example"
             />
-          </label>
+          </Field>
           <div className="flex flex-wrap items-center gap-3">
-            <Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" disabled={!canSave} onClick={() => { void onSaveGroup(groupDraft) }}>
+            <Button type="button" variant={canSave ? 'default' : 'outline'} className={ACTION} disabled={!canSave} onClick={() => { void onSaveGroup(groupDraft) }}>
               {isSaving ? 'Saving group…' : 'Save group'}
             </Button>
-            <Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" disabled={!hasUnsavedGroupDraft} onClick={clearGroupForm}>Clear form</Button>
+            <Button type="button" variant="ghost" className={ACTION} disabled={!hasUnsavedGroupDraft} onClick={clearGroupForm}>Clear form</Button>
           </div>
-          {hasUnsavedGroupDraft ? <p role="status" className="text-copy-14 text-caution">Save this group or clear the form before continuing.</p> : null}
+          {hasUnsavedGroupDraft ? <p role="status" className="text-copy-15 text-caution">Save this group or clear the form before continuing.</p> : null}
         </div>
       )}
 
-      {groups.length > 0 ? <div className="overflow-x-auto border-y border-default">
-        <table className="evidence-table min-w-[620px]">
-          <thead><tr><th>Group</th><th>Properties</th><th>Competitors</th>{showSavedGroupActions ? <th>Actions</th> : null}</tr></thead>
+      {groups.length > 0 ? <div className="stack-table overflow-x-auto">
+        <table className={TABLE}>
+          <thead><tr className={HEAD_ROW}>
+            <th scope="col" className={HEAD_CELL}>Group</th>
+            <th scope="col" className={HEAD_CELL}>Properties</th>
+            <th scope="col" className={HEAD_CELL}>Competitors</th>
+            {showSavedGroupActions ? <th scope="col" className="h-11 w-[170px]"><span className="sr-only">Actions</span></th> : null}
+          </tr></thead>
           <tbody>
             {groups.map(group => (
-              <tr key={group.id}>
-                <td className="text-label-14-strong text-heading">{group.name}</td>
-                <td className="text-secondary">{propertyNames(group.propertyIds, properties)}</td>
-                <td className="text-secondary">{group.competitors.length > 0 ? group.competitors.join(', ') : 'None'}</td>
+              <tr key={group.id} className={ROW}>
+                <td className={cn(CELL, 'font-medium')}>{group.name}</td>
+                <td data-label="Properties" className={cn(CELL, 'text-secondary')}>{propertyNames(group.propertyIds, properties)}</td>
+                <td data-label="Competitors" className={cn(CELL, 'text-secondary')}>{group.competitors.length > 0 ? group.competitors.join(', ') : 'None'}</td>
                 {showSavedGroupActions ? (
-                  <td className="text-right">
-                    <div className="flex justify-end gap-1">
-                      {onEditGroup ? <Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" aria-label={`Edit ${group.name}`} onClick={() => onEditGroup(group)}>Edit</Button> : null}
-                      {onRemoveGroup ? <Button type="button" size="sm" variant="ghost" className="pointer-coarse:min-h-11" aria-label={`Remove ${group.name}`} onClick={() => { void onRemoveGroup(group.id) }}>Remove</Button> : null}
+                  <td className="py-2">
+                    <div className="flex justify-end gap-2">
+                      {onEditGroup ? <Button type="button" size="sm" variant="outline" aria-label={`Edit ${group.name}`} onClick={() => onEditGroup(group)}>Edit</Button> : null}
+                      {onRemoveGroup ? <Button type="button" size="sm" variant="ghost" aria-label={`Remove ${group.name}`} onClick={() => { void onRemoveGroup(group.id) }}>Remove</Button> : null}
                     </div>
                   </td>
                 ) : null}
@@ -1509,16 +1435,17 @@ export function AdvancedMeasurementGroupsStep({
         </table>
       </div> : null}
 
-      {viewer || !membershipImport ? null : <details className="border-t border-default pt-3">
-        <summary className="min-h-11 cursor-pointer text-label-14-strong text-heading">Import groups from CSV</summary>
-        <GroupMembershipImportPanel value={membershipImport} />
-      </details>}
+      {viewer || !membershipImport ? null : <FoldRows>
+        <FoldRow summary="Import groups from CSV">
+          <GroupMembershipImportPanel value={membershipImport} />
+        </FoldRow>
+      </FoldRows>}
 
       {viewer ? null : (
-        <div className={`flex flex-wrap items-center gap-3 ${onBack ? 'justify-between' : 'justify-end'}`}>
-          {onBack ? <Button type="button" variant="outline" className="pointer-coarse:min-h-11" onClick={onBack}>Back</Button> : null}
-          <Button type="button" className="pointer-coarse:min-h-11" disabled={hasUnsavedGroupDraft} onClick={onContinue}>{groups.length === 0 && !hasUnsavedGroupDraft ? 'Continue without groups' : 'Continue'}</Button>
-        </div>
+        <StepActions>
+          {onBack ? <Button type="button" variant="outline" className={ACTION} onClick={onBack}>Back</Button> : null}
+          <Button type="button" className={ACTION} disabled={hasUnsavedGroupDraft} onClick={onContinue}>{groups.length === 0 && !hasUnsavedGroupDraft ? 'Continue without groups' : 'Continue'}</Button>
+        </StepActions>
       )}
     </section>
   )
@@ -1561,86 +1488,101 @@ export function AdvancedMeasurementReviewStep({
   const hasReviewedChanges = reviewedChanges !== null && reviewedChanges !== undefined
 
   return (
-    <section aria-labelledby="advanced-measurement-review-title" className="space-y-5">
-      <div className="section-head">
-        <div>
-          <h3 id="advanced-measurement-review-title">Review &amp; publish</h3>
-        </div>
+    <section aria-labelledby="advanced-measurement-review-title" className="space-y-10">
+      <div className="space-y-3">
+        <StepHeading id="advanced-measurement-review-title">Review &amp; publish</StepHeading>
+        {viewer ? <ViewerNotice /> : null}
       </div>
 
-      {viewer ? <ViewerNotice /> : null}
+      <dl className="flex flex-wrap items-start gap-x-10 gap-y-6 border-b border-(--line-row) pb-7">
+        <ReviewCount label="Properties" value={counts.properties} />
+        <ReviewCount label="Queries" value={counts.queries} />
+        <ReviewCount label="Groups" value={counts.groups} />
+        <ReviewCount
+          label="Assignments"
+          value={counts.assignments}
+          help={counts.assignments !== undefined && counts.assignments > counts.queries
+            ? `An assignment pairs one query with one Property. Applying a query to a group creates one assignment per Property. ${counts.queries} ${counts.queries === 1 ? 'query produces' : 'queries produce'} ${counts.assignments} assignments here.`
+            : undefined}
+        />
+        <ReviewCount
+          label="Provider requests per run"
+          value={counts.providerCalls}
+          note={counts.providerCalls === undefined ? 'Review changes to see how many provider requests one run will make.' : undefined}
+        />
+      </dl>
 
       {properties && properties.length > 0 ? <PropertyIdentityReview properties={properties} onSave={viewer ? undefined : onSaveProperty} onEditingChange={setEditingProperty} /> : null}
 
       {sitemapReview ? (
-        <section aria-labelledby="advanced-measurement-sitemap-review-title" className="border-y border-caution-800/40 bg-caution-950/20 py-4">
-          <div className="max-w-2xl space-y-3">
+        <section aria-labelledby="advanced-measurement-sitemap-review-title">
+          <div className="max-w-[920px] space-y-5">
             <div>
-              <h4 id="advanced-measurement-sitemap-review-title" className="text-heading-14 text-heading">Sitemap changes need review</h4>
-              {sitemapReview.exceptionCount > 0 ? <p className="mt-1 text-copy-14 text-secondary">{sitemapReview.exceptionCount} sitemap {sitemapReview.exceptionCount === 1 ? 'entry needs' : 'entries need'} review.</p> : null}
-              {sitemapReview.coverageReviewCount > 0 ? <p className="mt-1 text-copy-14 text-secondary">{sitemapReview.coverageReviewCount} {sitemapReview.coverageReviewCount === 1 ? 'Property has' : 'Properties have'} URL coverage changes.</p> : null}
+              <h3 id="advanced-measurement-sitemap-review-title" className="text-heading-18 text-primary">Sitemap changes need review</h3>
+              {sitemapReview.exceptionCount > 0 ? <p className="mt-1 text-copy-15 text-secondary">{sitemapReview.exceptionCount} sitemap {sitemapReview.exceptionCount === 1 ? 'entry needs' : 'entries need'} review.</p> : null}
+              {sitemapReview.coverageReviewCount > 0 ? <p className="mt-1 text-copy-15 text-secondary">{sitemapReview.coverageReviewCount} {sitemapReview.coverageReviewCount === 1 ? 'Property has' : 'Properties have'} URL coverage changes.</p> : null}
             </div>
             {sitemapReview.exceptionCount > 0 ? (
-              <details className="group/sitemap-urls border-y border-caution-800/30 py-3">
-                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-14-strong text-heading [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/sitemap-urls:rotate-90" aria-hidden="true" />URLs not added to Properties ({sitemapReview.exceptionCount})</summary>
+              <Fold strong summary={`URLs not added to Properties (${sitemapReview.exceptionCount})`}>
                 {sitemapItems.length > 0 ? (
-                  <ul className="mt-3 space-y-3 text-label-14">
+                  <ul className="space-y-3 text-copy-15">
                     {shownSitemapItems.map(item => (
                       <li key={`${item.url}-${item.reason}`}>
-                        <p className="text-copy-14-strong text-primary">{item.url}</p>
-                        <p className="mt-1 text-secondary">{item.reason}</p>
+                        <p className="font-medium text-primary wrap-anywhere">{item.url}</p>
+                        <p className="text-secondary">{item.reason}</p>
                       </li>
                     ))}
                   </ul>
                 ) : <p className="mt-2 text-copy-14 text-secondary">Review the affected sitemap URLs before confirming.</p>}
-                <div className="mt-3 flex flex-wrap items-center gap-3 text-label-14 text-secondary">
+                <ListFoot>
                   <span>Showing {shownSitemapItems.length} of {sitemapItems.length}</span>
                   {shownSitemapItems.length < sitemapItems.length ? (
-                    <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-11" onClick={() => setSitemapItemLimit(limit => limit + REVIEW_ITEM_PAGE_SIZE)}>Show next 50 URLs</Button>
+                    <Button type="button" variant="outline" size="sm" onClick={() => setSitemapItemLimit(limit => limit + REVIEW_ITEM_PAGE_SIZE)}>Show next 50 URLs</Button>
                   ) : null}
-                </div>
-              </details>
+                </ListFoot>
+              </Fold>
             ) : null}
             {viewer ? <p className="text-copy-14 text-secondary">An editor must finish this review before publishing.</p> : (
               <>
                 {sitemapReview.coverageReviewCount > 0 ? (
                   <fieldset className="space-y-3">
-                    <legend className="text-label-14-strong text-heading">For changed Property URLs</legend>
+                    <legend className="text-copy-15-strong text-primary">For changed Property URLs</legend>
                     <p className="text-copy-14 text-secondary">This choice applies to all {sitemapReview.coverageReviewCount} changed {sitemapReview.coverageReviewCount === 1 ? 'Property' : 'Properties'}.</p>
-                    <details className="group/url-changes border-y border-caution-800/30 py-3">
-                      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-1.5 text-label-14-strong text-heading [&::-webkit-details-marker]:hidden"><ChevronRight className="size-3.5 shrink-0 transition-transform group-open/url-changes:rotate-90" aria-hidden="true" />Review Property URL changes ({sitemapReview.coverageReviewCount})</summary>
+                    <Fold strong summary={`Review Property URL changes (${sitemapReview.coverageReviewCount})`}>
                       {shownCoverageItems.length > 0 ? (
-                        <div className="mt-3 space-y-4">
+                        <div className="space-y-5">
                           {shownCoverageItems.map(item => (
                             <section key={item.property} aria-label={`${item.property} URL changes`}>
-                              <h5 className="text-heading-14 text-primary">{item.property}</h5>
-                              <div className="mt-2 grid gap-3 text-label-14 md:grid-cols-2">
-                                <div><p className="text-copy-14-strong text-secondary">Saved URLs</p><ul className="mt-1 space-y-1">{item.savedUrls.map(url => <li key={url} className="break-all text-secondary">{url}</li>)}</ul></div>
-                                <div><p className="text-copy-14-strong text-secondary">Current sitemap URLs</p>{item.currentSitemapUrls.length > 0 ? <ul className="mt-1 space-y-1">{item.currentSitemapUrls.map(url => <li key={url} className="break-all text-secondary">{url}</li>)}</ul> : <p className="mt-1 text-secondary">No matching URL was found.</p>}</div>
+                              <h4 className="text-copy-15-strong text-primary">{item.property}</h4>
+                              <div className="mt-2 grid gap-x-6 gap-y-3 text-copy-14 md:grid-cols-2">
+                                <div><p className="font-medium text-primary">Saved URLs</p><ul className="mt-1 space-y-1">{item.savedUrls.map(url => <li key={url} className="break-all text-secondary">{url}</li>)}</ul></div>
+                                <div><p className="font-medium text-primary">Current sitemap URLs</p>{item.currentSitemapUrls.length > 0 ? <ul className="mt-1 space-y-1">{item.currentSitemapUrls.map(url => <li key={url} className="break-all text-secondary">{url}</li>)}</ul> : <p className="mt-1 text-secondary">No matching URL was found.</p>}</div>
                               </div>
                             </section>
                           ))}
-                          <div className="flex flex-wrap items-center gap-3 text-label-14 text-secondary">
+                          <ListFoot>
                             <span>Showing {shownCoverageItems.length} of {coverageItems.length}</span>
                             {shownCoverageItems.length < coverageItems.length ? (
-                              <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-11" onClick={() => setCoverageItemLimit(limit => limit + REVIEW_ITEM_PAGE_SIZE)}>Show next 50 URL changes</Button>
+                              <Button type="button" variant="outline" size="sm" onClick={() => setCoverageItemLimit(limit => limit + REVIEW_ITEM_PAGE_SIZE)}>Show next 50 URL changes</Button>
                             ) : null}
-                          </div>
+                          </ListFoot>
                         </div>
                       ) : <p className="mt-2 text-copy-14 text-secondary">Review the affected Properties before confirming.</p>}
-                    </details>
-                    <label className="flex min-h-11 items-center gap-2 text-label-14 text-primary">
+                    </Fold>
+                    <label className="flex min-h-10 cursor-pointer items-center gap-3 text-copy-15 text-primary pointer-coarse:min-h-11">
                       <input
                         type="radio"
+                        className="size-4 accent-(--you)"
                         name="advanced-measurement-coverage-resolution"
                         checked={sitemapReview.coverageResolution === 'keep-existing'}
                         onChange={() => sitemapReview.onCoverageResolutionChange('keep-existing')}
                       />
                       Keep existing Property URLs
                     </label>
-                    <label className="flex min-h-11 items-center gap-2 text-label-14 text-primary">
+                    <label className="flex min-h-10 cursor-pointer items-center gap-3 text-copy-15 text-primary pointer-coarse:min-h-11">
                       <input
                         type="radio"
+                        className="size-4 accent-(--you)"
                         name="advanced-measurement-coverage-resolution"
                         checked={sitemapReview.coverageResolution === 'replace-with-imported'}
                         onChange={() => sitemapReview.onCoverageResolutionChange('replace-with-imported')}
@@ -1649,78 +1591,69 @@ export function AdvancedMeasurementReviewStep({
                     </label>
                   </fieldset>
                 ) : null}
-                <Button type="button" className="pointer-coarse:min-h-11" onClick={() => { void sitemapReview.onResolve() }}>Confirm sitemap changes</Button>
+                <Button type="button" className={ACTION} onClick={() => { void sitemapReview.onResolve() }}>Confirm sitemap changes</Button>
               </>
             )}
           </div>
         </section>
       ) : null}
 
-      <div className="overflow-x-auto border-y border-default">
-        <table className="evidence-table min-w-[720px]">
-          <thead><tr><th>Properties</th><th>Queries</th><th>Groups</th><th><span className="inline-flex items-center gap-1.5">Assignments{counts.assignments !== undefined && counts.assignments > counts.queries ? <InfoTooltip text={`An assignment pairs one query with one Property. Applying a query to a group creates one assignment per Property. ${counts.queries} ${counts.queries === 1 ? 'query produces' : 'queries produce'} ${counts.assignments} assignments here.`} /> : null}</span></th><th>Provider requests / run</th></tr></thead>
-          <tbody><tr>
-            <td className="tabular-nums text-heading">{counts.properties}</td>
-            <td className="tabular-nums text-heading">{counts.queries}</td>
-            <td className="tabular-nums text-heading">{counts.groups}</td>
-            <td className="tabular-nums text-heading">{counts.assignments ?? 'Not counted'}</td>
-            <td className="tabular-nums text-heading">{counts.providerCalls ?? 'Not counted'}</td>
-          </tr></tbody>
-        </table>
-      </div>
-      {counts.providerCalls === undefined ? (
-        <p className="supporting-copy">
-          Review changes to see how many provider requests one run will make.
-        </p>
-      ) : null}
       {reviewedChanges ? (
-        <section aria-labelledby="advanced-measurement-reviewed-changes-title" className="border-y border-default py-4" aria-live="polite">
-          <h4 id="advanced-measurement-reviewed-changes-title" className="text-heading-14 text-heading">{reviewedChanges.title}</h4>
+        <section aria-labelledby="advanced-measurement-reviewed-changes-title" aria-live="polite">
+          <h3 id="advanced-measurement-reviewed-changes-title" className="text-heading-18 text-primary">{reviewedChanges.title}</h3>
           {reviewedChanges.items.length > 0 ? (
-            <ul className="mt-3 list-disc space-y-2 pl-5 text-label-14 text-secondary">
+            <ul className="mt-3 max-w-[640px] list-disc space-y-2 pl-5 text-copy-15 text-secondary">
               {reviewedChanges.items.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
             </ul>
           ) : null}
         </section>
       ) : null}
 
-      {flaggedExceptions.length > 0 ? <section aria-labelledby="advanced-measurement-flagged-exceptions-title" className="space-y-3">
-        <h4 id="advanced-measurement-flagged-exceptions-title" className="text-heading-14 text-heading">Flagged exceptions</h4>
-        {flaggedExceptions.length === 0 ? <p className="text-copy-14 text-secondary">No flagged exceptions.</p> : (
-          <div className="space-y-3">
-            <div className="divide-y divide-default border-y border-default">
-              {shownFlaggedExceptions.map(exception => (
-                <div key={exception.id} className="flex flex-wrap items-start justify-between gap-3 py-3">
-                  <div><p className="text-copy-14-strong text-heading">{exception.title}</p>{exception.detail ? <p className="mt-1 text-copy-14 text-secondary">{exception.detail}</p> : null}</div>
-                  <ToneBadge tone={exception.tone ?? 'caution'}>Needs attention</ToneBadge>
-                </div>
-              ))}
-            </div>
-            <div className="flex flex-wrap items-center gap-3 text-label-14 text-secondary">
-              <span>Showing {shownFlaggedExceptions.length} of {flaggedExceptions.length}</span>
-              {shownFlaggedExceptions.length < flaggedExceptions.length ? (
-                <Button type="button" variant="outline" size="sm" className="pointer-coarse:min-h-11" onClick={() => setFlaggedExceptionLimit(limit => limit + REVIEW_ITEM_PAGE_SIZE)}>Show next 50 exceptions</Button>
-              ) : null}
-            </div>
-          </div>
-        )}
+      {flaggedExceptions.length > 0 ? <section aria-labelledby="advanced-measurement-flagged-exceptions-title">
+        <h3 id="advanced-measurement-flagged-exceptions-title" className="text-heading-18 text-primary">Flagged exceptions</h3>
+        <ul className="mt-3 border-t border-(--line-control)">
+          {shownFlaggedExceptions.map(exception => (
+            <li key={exception.id} className="flex flex-wrap items-start justify-between gap-3 border-b border-(--line-row) py-4">
+              <div className="min-w-0 max-w-[640px]"><p className="text-copy-15-strong text-primary">{exception.title}</p>{exception.detail ? <p className="mt-1 text-copy-15 text-secondary wrap-anywhere">{exception.detail}</p> : null}</div>
+              <ToneBadge tone={exception.tone ?? 'caution'}>Needs attention</ToneBadge>
+            </li>
+          ))}
+        </ul>
+        <ListFoot>
+          <span>Showing {shownFlaggedExceptions.length} of {flaggedExceptions.length}</span>
+          {shownFlaggedExceptions.length < flaggedExceptions.length ? (
+            <Button type="button" variant="outline" size="sm" onClick={() => setFlaggedExceptionLimit(limit => limit + REVIEW_ITEM_PAGE_SIZE)}>Show next 50 exceptions</Button>
+          ) : null}
+        </ListFoot>
       </section> : null}
 
       {viewer ? null : (
         <>
-          {requiresChangeReview && reviewChangesError ? <p role="alert" className="text-copy-14 text-negative">{reviewChangesError}</p> : null}
-          {sweepActive ? <p role="status" className="text-copy-14 text-caution">A check is queued or running. Publish after it finishes.</p> : null}
-          {editingProperty ? <p role="status" className="text-copy-14 text-secondary">Save or cancel the Property edit before reviewing or publishing.</p> : null}
-          <div className={`flex flex-wrap items-center gap-3 ${onBack ? 'justify-between' : 'justify-end'}`}>
-            {onBack ? <Button type="button" variant="outline" className="pointer-coarse:min-h-11" onClick={onBack}>Back</Button> : null}
+          {requiresChangeReview && reviewChangesError ? <p role="alert" className="text-copy-15 text-negative">{reviewChangesError}</p> : null}
+          {sweepActive ? <p role="status" className="text-copy-15 text-caution">A check is queued or running. Publish after it finishes.</p> : null}
+          {editingProperty ? <p role="status" className="text-copy-15 text-secondary">Save or cancel the Property edit before reviewing or publishing.</p> : null}
+          <StepActions>
+            {onBack ? <Button type="button" variant="outline" className={ACTION} onClick={onBack}>Back</Button> : null}
             {onReviewChanges !== undefined && !hasReviewedChanges ? (
-              <Button type="button" className="pointer-coarse:min-h-11" disabled={editingProperty || isReviewing || !canReviewChanges} onClick={() => { void onReviewChanges() }}>{isReviewing ? 'Reviewing changes…' : 'Review changes'}</Button>
+              <Button type="button" className={ACTION} disabled={editingProperty || isReviewing || !canReviewChanges} onClick={() => { void onReviewChanges() }}>{isReviewing ? 'Reviewing changes…' : 'Review changes'}</Button>
             ) : (
-              <Button type="button" className="pointer-coarse:min-h-11" disabled={editingProperty || !canPublish || isPublishing} onClick={() => { void onPublish() }}>{isPublishing ? 'Publishing setup…' : 'Publish setup'}</Button>
+              <Button type="button" className={ACTION} disabled={editingProperty || !canPublish || isPublishing} onClick={() => { void onPublish() }}>{isPublishing ? 'Publishing setup…' : 'Publish setup'}</Button>
             )}
-          </div>
+          </StepActions>
         </>
       )}
     </section>
+  )
+}
+
+function ReviewCount({ label, value, help, note }: { label: string; value: number | undefined; help?: string; note?: string }) {
+  return (
+    <div className="min-w-[110px]">
+      <dt className="flex min-h-6 items-center gap-1 text-copy-15 font-medium text-secondary">{label}{help ? <InfoTooltip placement="bottom" text={help} /> : null}</dt>
+      <dd className={value === undefined ? 'mt-1.5 flex min-h-10 items-center text-copy-15 text-secondary' : 'mt-1.5 text-heading-32 tabular-nums text-primary'}>
+        {value === undefined ? 'Not counted' : value.toLocaleString('en-US')}
+      </dd>
+      {note ? <dd className="mt-1 max-w-[280px] text-copy-14 text-secondary">{note}</dd> : null}
+    </div>
   )
 }

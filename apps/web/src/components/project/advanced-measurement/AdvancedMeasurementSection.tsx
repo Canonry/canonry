@@ -15,6 +15,7 @@ import type { MeasurementPlanResponse } from '@canonry/canonry-api-client'
 
 import { Button } from '../../ui/button.js'
 import { AdvancedMeasurementSetup } from './AdvancedMeasurementSetup.js'
+import { ACTION, Notice, SetupHead } from './setup-parts.js'
 import type {
   AdvancedMeasurementImportDraft,
   AdvancedMeasurementProperty as ImportProperty,
@@ -1847,75 +1848,70 @@ export function AdvancedMeasurementSection({
 
   if (isLoading) {
     return (
-      <section aria-labelledby="advanced-measurement-loading-title" className="space-y-4">
-        <div className="section-head"><h2 id="advanced-measurement-loading-title">Advanced measurement setup</h2></div>
-        <div className="h-28 animate-pulse rounded-md bg-surface-subtle" aria-label="Loading advanced measurement setup" />
+      <section aria-label="Advanced measurement setup" className="space-y-8">
+        <SetupHead />
+        <div className="h-28 animate-pulse rounded-lg bg-(--card)" role="status" aria-label="Loading advanced measurement setup" />
       </section>
     )
   }
 
   if (loadError) {
     return (
-      <section aria-labelledby="advanced-measurement-error-title" className="space-y-4">
-        <div className="section-head"><h2 id="advanced-measurement-error-title">Advanced measurement setup</h2></div>
-        <div role="alert" className="border-y border-negative-800/40 bg-negative-950/20 py-4 text-label-14 text-negative">
+      <section aria-label="Advanced measurement setup" className="space-y-8">
+        <SetupHead />
+        <Notice tone="negative" role="alert" action={<Button className={ACTION} type="button" variant="outline" onClick={() => { void loadCurrent(true) }}>Try again</Button>}>
           <p>{loadError}</p>
-          <Button className="mt-3 pointer-coarse:min-h-11" type="button" size="sm" variant="outline" onClick={() => { void loadCurrent(true) }}>Try again</Button>
-        </div>
+        </Notice>
       </section>
     )
   }
 
   if (!viewDraft || (canEdit && !etag)) {
     return (
-      <section aria-labelledby="advanced-measurement-empty-title" className="space-y-4">
-        <div className="section-head"><h2 id="advanced-measurement-empty-title">Advanced measurement setup</h2></div>
-        <p className="text-copy-14 text-secondary">{canEdit ? 'Start setup from the project Overview.' : 'No advanced setup is available to review.'}</p>
+      <section aria-label="Advanced measurement setup" className="space-y-8">
+        <SetupHead />
+        <p className="py-10 text-copy-15 text-secondary">{canEdit ? 'Start setup from the project Overview.' : 'No advanced setup is available to review.'}</p>
       </section>
     )
   }
 
   if (canEdit && draft && setup && draft.baseActiveRevision !== setup.activeRevision) {
     return (
-      <section aria-labelledby="advanced-measurement-stale-draft-title" className="space-y-4">
-        <div className="section-head"><h2 id="advanced-measurement-stale-draft-title">Advanced measurement setup</h2></div>
-        <div role="alert" className="border-y border-caution-800/40 bg-caution-950/20 py-4">
-          <p className="text-copy-14-strong text-heading">This draft is based on an older published setup.</p>
-          <p className="mt-1 text-copy-14 text-secondary">Restart from the latest setup before making more changes.</p>
-          <Button
-            className="mt-3 pointer-coarse:min-h-11"
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busyAction === 'restart'}
-            onClick={() => { void restartStaleDraft() }}
-          >
-            {busyAction === 'restart' ? 'Restarting…' : 'Discard draft and restart'}
-          </Button>
-        </div>
+      <section aria-label="Advanced measurement setup" className="space-y-8">
+        <SetupHead />
+        <Notice
+          tone="caution"
+          role="alert"
+          action={(
+            <Button className={ACTION} type="button" variant="outline" disabled={busyAction === 'restart'} onClick={() => { void restartStaleDraft() }}>
+              {busyAction === 'restart' ? 'Restarting…' : 'Discard draft and restart'}
+            </Button>
+          )}
+        >
+          <p className="font-medium">This draft is based on an older published setup.</p>
+          <p className="mt-1 text-secondary">Restart from the latest setup before making more changes.</p>
+        </Notice>
         {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
       </section>
     )
   }
 
   const retryQueries = isQueryError && onRetryQueries ? (
-    <div className="flex justify-end"><Button type="button" size="sm" variant="outline" className="pointer-coarse:min-h-11" onClick={onRetryQueries}>Retry queries</Button></div>
+    <div><Button type="button" variant="outline" className={ACTION} onClick={onRetryQueries}>Retry queries</Button></div>
   ) : null
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {needsEngine ? (
-        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-default pb-3 text-copy-14 text-secondary">
+        <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-copy-15 text-secondary">
           <span>Keep drafting. Assigning queries requires an AI engine.</span>
           {engineSettingsLink ?? <span>Ask an administrator to connect one.</span>}
         </div>
       ) : null}
       {setup?.mode === 'active-v1' ? (
-        <p role="status" className="border-y border-caution-800/40 bg-caution-950/20 py-3 text-copy-14 text-secondary">
-          Review and publish this setup to enable class-filtered reporting.
-        </p>
+        <Notice tone="caution"><p>Review and publish this setup to enable class-filtered reporting.</p></Notice>
       ) : null}
-      {actionError ? <p role="alert" className="border-y border-negative-800/40 bg-negative-950/20 py-3 text-copy-14 text-negative">{actionError}</p> : null}
+      {actionError ? <Notice tone="negative" role="alert"><p>{actionError}</p></Notice> : null}
       {retryQueries}
       {step === 'import' || step === 'properties' ? (
         <AdvancedMeasurementSetup

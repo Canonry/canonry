@@ -380,6 +380,37 @@ export function Saves({
   )
 }
 
+/** The checkbox of a `Tick`, for a list or table whose row already names it. */
+export function TickBox({ onChange, ...input }: {
+  checked: boolean
+  onChange: (checked: boolean) => void
+  disabled?: boolean
+  id?: string
+  name?: string
+  'aria-label'?: string
+}) {
+  return (
+    <span className="relative inline-flex size-[18px] shrink-0 items-center justify-center">
+      <input
+        {...input}
+        type="checkbox"
+        onChange={event => onChange(event.target.checked)}
+        className={cn(
+          'peer size-full appearance-none rounded-[5px] border border-secondary bg-bg cursor-pointer transition-colors',
+          'checked:border-transparent checked:bg-(--you)',
+          'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)',
+          'disabled:cursor-not-allowed forced-colors:appearance-auto',
+        )}
+      />
+      <Check
+        aria-hidden="true"
+        strokeWidth={2.5}
+        className="pointer-events-none absolute hidden size-3 text-bg peer-checked:block forced-colors:hidden"
+      />
+    </span>
+  )
+}
+
 export interface TickProps {
   label: ReactNode
   checked: boolean
@@ -417,27 +448,7 @@ export function Tick({
         className,
       )}
     >
-      <span className="relative inline-flex size-[18px] shrink-0 items-center justify-center">
-        <input
-          id={id}
-          name={name}
-          type="checkbox"
-          checked={checked}
-          disabled={disabled}
-          onChange={event => onChange(event.target.checked)}
-          className={cn(
-            'peer size-full appearance-none rounded-[5px] border border-secondary bg-bg cursor-pointer transition-colors',
-            'checked:border-transparent checked:bg-(--you)',
-            'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)',
-            'disabled:cursor-not-allowed forced-colors:appearance-auto',
-          )}
-        />
-        <Check
-          aria-hidden="true"
-          strokeWidth={2.5}
-          className="pointer-events-none absolute hidden size-3 text-bg peer-checked:block forced-colors:hidden"
-        />
-      </span>
+      <TickBox id={id} name={name} checked={checked} disabled={disabled} onChange={onChange} />
       <span className="min-w-0 flex-1 text-copy-15-strong text-primary">{label}</span>
       {quiet ? <>{' '}<span className="text-copy-14 text-secondary">{quiet}</span></> : null}
     </label>

@@ -122,12 +122,14 @@ export function DataTableSearch({
   onChange,
   label,
   placeholder = 'Filter rows',
+  disabled = false,
   className,
 }: {
   value: string
   onChange: (value: string) => void
   label: string
   placeholder?: string
+  disabled?: boolean
   className?: string
 }) {
   return (
@@ -144,6 +146,7 @@ export function DataTableSearch({
       <input
         type="search"
         value={value}
+        disabled={disabled}
         onChange={(event) => {
           trackUiSearchInput(event.target.value)
           onChange(event.target.value)
@@ -155,9 +158,9 @@ export function DataTableSearch({
         placeholder={placeholder}
         autoComplete="off"
         spellCheck={false}
-        className="h-full w-full truncate bg-transparent pl-10 pr-9 text-copy-15 text-primary placeholder:text-secondary placeholder:opacity-100 outline-none [&::-webkit-search-cancel-button]:appearance-none"
+        className="h-full w-full truncate bg-transparent pl-10 pr-9 text-copy-15 text-primary placeholder:text-secondary placeholder:opacity-100 outline-none disabled:cursor-not-allowed disabled:opacity-50 [&::-webkit-search-cancel-button]:appearance-none"
       />
-      {value.trim().length > 0 ? (
+      {value.trim().length > 0 && !disabled ? (
         <button
           type="button"
           onClick={() => onChange('')}

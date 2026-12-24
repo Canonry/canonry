@@ -899,21 +899,22 @@ test('renders an unavailable state without controls', () => {
   expect(container.querySelectorAll('button, input, select, textarea')).toHaveLength(0)
 })
 
-test('review states why assignments outrun queries, and never puts a button name in a number column', () => {
+test('review states why assignments outrun queries, and never puts a button name where a number stands', () => {
   renderReview({
     counts: { properties: 6, queries: 1, groups: 3, assignments: 3 },
   })
 
-  // Was: the provider-requests cell rendered the literal string 'Review changes'
-  // — the name of the button beside it — inside a numeric column, which reads as
+  // Was: the provider-requests count rendered the literal string 'Review changes'
+  // — the name of the button beside it — where a number stands, which reads as
   // a value rather than as "not computed yet".
-  expect(screen.queryByText('Review changes', { selector: 'td' })).toBeNull()
+  expect(screen.queryByText('Review changes', { selector: 'dd' })).toBeNull()
+  expect(screen.getByText('Not counted', { selector: 'dd' })).toBeTruthy()
 
   // One query applied to a group writes one assignment per Property in it, so
   // 1 query and 3 assignments is correct and needs saying.
   const help = 'An assignment pairs one query with one Property. Applying a query to a group creates one assignment per Property. 1 query produces 3 assignments here.'
   expect(screen.queryByText(help)).toBeNull()
-  const trigger = within(screen.getByRole('columnheader', { name: /^Assignments/ })).getByRole('button', { name: help })
+  const trigger = within(screen.getByText('Assignments', { selector: 'dt' })).getByRole('button', { name: help })
   fireEvent.focus(trigger)
   expect(screen.getByText(help)).toBeTruthy()
 })
