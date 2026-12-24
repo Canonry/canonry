@@ -134,12 +134,12 @@ test('changes what one query is checked for in its own row, and only unassigns o
   expect((await form.findByRole('alert')).textContent).toBe('Could not change the Properties of this query.')
   await clickReady('Check for 1 Property')
 
-  await waitFor(() => expect(lastToast()).toBe('Query assigned to 1 Property.'))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Change event venues nearby' })))
+  expect(lastToast()).toBe('Query assigned to 1 Property.')
   expect(fake.service.replaceAssignments).toHaveBeenLastCalledWith(PROJECT, '"mpd_8"', {
     targetKeys: ['property-002'], queryIds: ['q-nearby'], contextOverride: { providers: ['openai'], models: { openai: 'gpt-5-search' } },
   })
   expect(checkedFor('event venues nearby')).toBe('Property 002')
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Change event venues nearby' }))
 })
 
 test('checks an assignment again after it could not be checked, and after someone else changed the setup', async () => {

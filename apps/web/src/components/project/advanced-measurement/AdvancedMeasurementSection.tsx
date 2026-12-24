@@ -144,6 +144,18 @@ function engineOverride(engines: readonly SetupEngine[], engineId: string) {
   return engine ? { providers: [engine.provider], models: engine.model ? { [engine.provider]: engine.model } : {} } : undefined
 }
 
+/** What an import did with the pages it found: most are in, and some may be a Property the setup already has. */
+function importedMessage(found: readonly { status: string }[]): Parameters<typeof addToast>[0] {
+  if (found.length === 0) return { title: 'No new pages.', detail: 'The setup already has all of them.', tone: 'neutral' }
+  const waiting = found.filter(target => target.status === 'proposed').length
+  const added = found.length - waiting
+  return {
+    title: added > 0 ? `${counted(added, 'page')} added.` : 'No page was added yet.',
+    ...(waiting > 0 ? { detail: `${counted(waiting, added > 0 ? 'other page' : 'page')} may be ${waiting === 1 ? 'a Property' : 'Properties'} you already have.` } : {}),
+    tone: added > 0 ? 'positive' : 'neutral',
+  }
+}
+
 function assignmentImpactFor(preview: MeasurementAudienceAssignmentPreview): SetupAssignmentImpact {
   return {
     addedAssignments: preview.assignments.added,
@@ -553,12 +565,9 @@ export function AdvancedMeasurementSection({
     }, 'Could not import these pages. Check the sitemap and the folder, then try again.')
     setPossibleMatches(matches)
     if (!next?.draft) return
-    const added = next.draft.authoring.targets.filter(target => !known.has(target.stableKey)).length
     setImportDraft(current => ({ ...current, folderIds: [] }))
     openStep('properties')
-    addToast(added > 0
-      ? { title: `${counted(added, 'page')} added.`, tone: 'positive' }
-      : { title: 'No new pages.', detail: 'The setup already has all of them.', tone: 'neutral' })
+    addToast(importedMessage(next.draft.authoring.targets.filter(target => !known.has(target.stableKey))))
   }
 
   function importFolders(): Promise<void> {

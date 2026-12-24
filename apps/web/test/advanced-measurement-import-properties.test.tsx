@@ -130,21 +130,20 @@ test('adds Properties by hand, each measured by its own name and page', async ()
   renderSection(fake)
   await screen.findByRole('heading', { name: 'Add Properties' })
   click('Add manually')
-  const add = async (name: string, url: string) => {
+  const add = (name: string, url: string) => {
     type('Property name', name)
     type('Property page URL', url)
     const submit = screen.getByRole('button', { name: 'Add Property' })
     submit.focus()
     fireEvent.click(submit)
-    await screen.findByRole('button', { name: 'Add Property' })
   }
   for (const [name, url] of [['Starter', 'https://portfolio.example/products/starter'], ['Team', 'https://portfolio.example/products/team']] as const) {
-    await add(name, url)
+    add(name, url)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Property name')))
     expect(screen.getByLabelText('Property name')).toHaveProperty('value', '')
-    expect(document.activeElement).toBe(screen.getByLabelText('Property name'))
   }
-  await add('Team again', 'https://portfolio.example/products/team')
-  expect(screen.getByRole('alert').textContent).toBe('This page is already in the setup. Find it in Properties.')
+  add('Team again', 'https://portfolio.example/products/team')
+  expect((await screen.findByRole('alert')).textContent).toBe('This page is already in the setup. Find it in Properties.')
   expect(screen.getByLabelText('Property name')).toHaveProperty('value', 'Team again')
 
   expect(vi.mocked(fake.service.upsertTarget).mock.calls.map(call => call[2])).toEqual([
@@ -175,7 +174,8 @@ test('asks which Property a moved page is, and adds the pages that are plainly n
 
   expect(await screen.findByText('New page, maybe Original Store')).toBeTruthy()
   expect(fake.service.applySitemapSelection).toHaveBeenLastCalledWith(PROJECT, '"mpd_8"', [{ discoveryIdentity: fresh.discoveryIdentity, action: 'create' }])
-  expect(screen.getByText('1 new page is not in the setup yet. Some may be Properties you already have, at a new address.')).toBeTruthy()
+  expect(screen.getByText('1 new page is not in the setup yet. It may be a Property you already have, at a new address.')).toBeTruthy()
+  expect(getToasts().at(-1)).toMatchObject({ title: '1 page added.', detail: '1 other page may be a Property you already have.' })
   expectNoInternalWords()
   await clickReady('Choose')
   fireEvent.click(screen.getByRole('menuitem', { name: 'Same Property as Original Store' }))
@@ -272,9 +272,9 @@ test('edits the names that count as a mention in the row, and keeps them when sa
   expect((await screen.findByRole('alert')).textContent).toBe('Could not save this Property’s names.')
   await clickReady('Save names')
 
-  await waitFor(() => expect(screen.queryByLabelText('Property name')).toBeNull())
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit names for Friendly name' })))
+  expect(screen.queryByLabelText('Property name')).toBeNull()
   expect(fake.service.upsertTarget).toHaveBeenLastCalledWith(PROJECT, '"mpd_7"', { ...target, aliases: ['Slug name', 'Specific product name'] })
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit names for Friendly name' }))
   expect(fake.authoring().assignments).toHaveLength(1)
 })
 

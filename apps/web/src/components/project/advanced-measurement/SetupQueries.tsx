@@ -217,7 +217,7 @@ export function AdvancedMeasurementQueriesStep({
             />
           </div>
 
-          <div ref={listRef} tabIndex={-1} className="stack-table mt-3 outline-none has-[[role=menu]]:z-40">
+          <div ref={listRef} tabIndex={-1} className="stack-table mt-3 outline-none has-[[role=menu]]:z-15">
             {shown.length === 0 ? (
               <p className="border-t border-(--line-control) py-10 text-copy-15 text-secondary">
                 {wanted ? 'No queries match this search.' : filterId === 'assigned' ? 'No query is assigned yet.' : 'Every query is assigned.'}

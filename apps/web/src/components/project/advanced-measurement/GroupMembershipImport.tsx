@@ -165,11 +165,13 @@ export function GroupMembershipImportPanel({ value }: { value: GroupMembershipIm
                   </tbody>
                 </table>
               </div>
-              <ListFoot>
-                <span>Page {shownRowPage + 1} of {rowPageCount} · {preview.rows.length} rows</span>
-                <Button type="button" size="sm" variant="outline" disabled={shownRowPage === 0} onClick={() => setRowPage(page => Math.max(0, page - 1))}>Previous 50 rows</Button>
-                <Button type="button" size="sm" variant="outline" disabled={shownRowPage === rowPageCount - 1} onClick={() => setRowPage(page => Math.min(rowPageCount - 1, page + 1))}>Next 50 rows</Button>
-              </ListFoot>
+              {rowPageCount > 1 ? (
+                <ListFoot>
+                  <span>Page {shownRowPage + 1} of {rowPageCount} · {preview.rows.length} rows</span>
+                  <Button type="button" size="sm" variant="outline" disabled={shownRowPage === 0} onClick={() => setRowPage(page => Math.max(0, page - 1))}>Previous 50 rows</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={shownRowPage === rowPageCount - 1} onClick={() => setRowPage(page => Math.min(rowPageCount - 1, page + 1))}>Next 50 rows</Button>
+                </ListFoot>
+              ) : null}
             </Fold>
           ) : null}
           {attentionCount > 0 ? (
@@ -191,11 +193,13 @@ export function GroupMembershipImportPanel({ value }: { value: GroupMembershipIm
                   </tbody>
                 </table>
               </div>
-              <ListFoot>
-                <span>Exception page {shownAttentionPage + 1} of {attentionPageCount}</span>
-                <Button type="button" size="sm" variant="outline" disabled={shownAttentionPage === 0} onClick={() => setAttentionPage(page => Math.max(0, page - 1))}>Previous 50 exceptions</Button>
-                <Button type="button" size="sm" variant="outline" disabled={shownAttentionPage === attentionPageCount - 1} onClick={() => setAttentionPage(page => Math.min(attentionPageCount - 1, page + 1))}>Review next 50 exceptions</Button>
-              </ListFoot>
+              {attentionPageCount > 1 ? (
+                <ListFoot>
+                  <span>Exception page {shownAttentionPage + 1} of {attentionPageCount}</span>
+                  <Button type="button" size="sm" variant="outline" disabled={shownAttentionPage === 0} onClick={() => setAttentionPage(page => Math.max(0, page - 1))}>Previous 50 exceptions</Button>
+                  <Button type="button" size="sm" variant="outline" disabled={shownAttentionPage === attentionPageCount - 1} onClick={() => setAttentionPage(page => Math.min(attentionPageCount - 1, page + 1))}>Review next 50 exceptions</Button>
+                </ListFoot>
+              ) : null}
               <Tick
                 className="mt-4 max-w-[640px]"
                 label={`I reviewed the exceptions and understand that ${attentionCount} row${attentionCount === 1 ? '' : 's'} will be skipped.`}

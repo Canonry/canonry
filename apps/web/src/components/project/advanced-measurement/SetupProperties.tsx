@@ -45,6 +45,15 @@ function matchesSearch(property: SetupProperty, search: string): boolean {
   return !wanted || [property.name, ...property.aliases, ...property.identityAliases, ...property.urls].join(' ').toLocaleLowerCase().includes(wanted)
 }
 
+/** What to do about pages that are not in the setup yet. */
+function newPagesLine(pages: readonly SetupProperty[]): string {
+  const one = pages.length === 1
+  const next = pages.some(page => page.matches.length > 0)
+    ? `${one ? 'It may be a Property' : 'Some may be Properties'} you already have, at a new address.`
+    : `Add ${one ? 'it, or leave it out' : 'them, or leave them out'}.`
+  return `${counted(pages.length, 'new page')} ${one ? 'is' : 'are'} not in the setup yet. ${next}`
+}
+
 function PropertyPages({ urls, withHost }: { urls: readonly string[]; withHost: boolean }) {
   const [first] = urls
   if (!first) return null
@@ -204,7 +213,7 @@ export function AdvancedMeasurementPropertiesStep({
             Add {newPages.length === 1 ? 'it' : `all ${newPages.length}`}
           </Button>}
         >
-          <p>{counted(newPages.length, 'new page')} {newPages.length === 1 ? 'is' : 'are'} not in the setup yet. {newPages.some(property => property.matches.length > 0) ? 'Some may be Properties you already have, at a new address.' : 'Add them, or leave them out.'}</p>
+          <p>{newPagesLine(newPages)}</p>
         </Notice>
       )}
 
@@ -229,7 +238,7 @@ export function AdvancedMeasurementPropertiesStep({
           <GroupCard key={filter.group.id} group={filter.group} readOnly={viewer} isBusy={isBusy} onSave={onSaveGroup} onRemove={() => { void removeGroup(filter.group!) }} />
         ) : null}
 
-        <div ref={listRef} tabIndex={-1} className="stack-table mt-3 outline-none has-[[role=menu]]:z-40">
+        <div ref={listRef} tabIndex={-1} className="stack-table mt-3 outline-none has-[[role=menu]]:z-15">
           {shown.length === 0 ? (
             <p className="border-t border-(--line-control) py-10 text-copy-15 text-secondary">
               {search.trim() ? 'No Properties match this search.' : filter.id === 'left-out' ? 'No Property is left out.' : 'No Properties here yet.'}

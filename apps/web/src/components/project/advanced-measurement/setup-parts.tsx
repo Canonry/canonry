@@ -139,7 +139,7 @@ export const BAR_FIRST_LINE = 'max-sm:w-full max-sm:pr-9'
 /** What to do with the ticked rows. It stays in view while the list scrolls under it. */
 export function SelectionBar({ label, wide = false, onClear, children }: { label: string; wide?: boolean; onClear: () => void; children: ReactNode }) {
   return (
-    <div className="pointer-events-none sticky bottom-5 z-30 mt-6 flex justify-center">
+    <div className="pointer-events-none sticky bottom-5 z-10 mt-6 flex justify-center">
       <div
         role="region"
         aria-label={label}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { RefreshCw } from 'lucide-react'
+import { Diff, RefreshCw } from 'lucide-react'
 
 import { ShowMoreRows } from '../../shared/DataTableControls.js'
 import { InfoTooltip } from '../../shared/InfoTooltip.js'
@@ -158,7 +158,13 @@ export function AdvancedMeasurementReviewStep({
             summary={eachRun ?? (toFix > 0 ? 'Counted once nothing is left to fix.' : check === 'checking' ? 'Counting…' : 'Not counted.')}
           />
         )}
-        {viewer || changes === null ? null : <ReviewRow mark={null} title="What publishing changes" summary={changes} />}
+        {viewer || changes === null ? null : (
+          <ReviewRow
+            mark={<Diff className="size-5 text-secondary" strokeWidth={1.5} aria-hidden="true" />}
+            title="What publishing changes"
+            summary={changes}
+          />
+        )}
       </ul>
 
       {viewer ? null : (
