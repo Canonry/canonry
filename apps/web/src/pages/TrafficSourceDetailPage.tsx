@@ -44,7 +44,7 @@ import {
   useServerTrafficSource,
   useSyncServerTrafficSource,
 } from '../queries/server-traffic.js'
-import { localTimeZoneLabel } from '../lib/format-helpers.js'
+import { formatSweepHour, localTimeZoneLabel } from '../lib/format-helpers.js'
 import { likelyFakeAgentHitsNote } from '../lib/agent-trust-copy.js'
 import {
   bucketForChartClick,
@@ -93,8 +93,8 @@ const AI_REFERRAL_COLOR = CHART_SERIES_COLORS[1]
 /** The viewer's timezone — hour labels on this page are rendered in local time. */
 const LOCAL_TZ = localTimeZoneLabel()
 
-/** An hour bucket in the viewer's zone: "Dec 14, 2 PM". */
-function formatHourLabel(iso: string): string {
+/** An hour's tick in the viewer's zone, which the line above the chart names: "Dec 14, 2 PM". */
+function formatHourTick(iso: string): string {
   return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric' })
 }
 
@@ -614,7 +614,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
                   <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 3" />
                   <XAxis
                     dataKey="bucket"
-                    tickFormatter={(bucket: string) => bucketLabelFor(bucket, activeWindow.granularity)}
+                    tickFormatter={activeWindow.granularity === 'day' ? formatDayLabel : formatHourTick}
                     tick={CHART_AXIS_TICK}
                     stroke={CHART_AXIS_STROKE}
                     interval="preserveStartEnd"
@@ -832,7 +832,7 @@ export function TrafficSourceDetail({ projectName, sourceId, standalone = false 
 }
 
 function bucketLabelFor(key: string, granularity: Granularity): string {
-  return granularity === 'day' ? formatDayLabel(key) : formatHourLabel(key)
+  return granularity === 'day' ? `${formatDayLabel(key)} UTC` : formatSweepHour(key)
 }
 
 function buildChartData(report: TrafficEventsResponse | undefined, granularity: Granularity) {
@@ -846,7 +846,7 @@ function buildChartData(report: TrafficEventsResponse | undefined, granularity: 
     // hour can lie wholly before the first eligible timestamp.
     const since = bucket.since < report.windowStart ? report.windowStart : bucket.since
     const until = bucket.until > report.windowEnd ? report.windowEnd : bucket.until
-    const label = bucketLabelFor(point.bucket, granularity) + (granularity === 'day' ? ' UTC' : '')
+    const label = bucketLabelFor(point.bucket, granularity)
     return {
       bucket: point.bucket,
       label: label + (!measured ? ' · Not measured' : partial ? ' · Partial' : ''),
@@ -980,7 +980,7 @@ export function EventsTable({
           {events.map((event, i) => (
             <tr key={`${event.kind}:${event.tsHour}:${i}`}
               className="border-t border-default hover:bg-bg-elevated @max-[48rem]:grid @max-[48rem]:grid-cols-[minmax(0,1fr)_auto] @max-[48rem]:gap-1.5 @max-[48rem]:py-3 @min-[48rem]:[&>td]:py-2 @min-[48rem]:[&>td+td]:pl-3">
-              <td className="text-label-13-mono text-secondary">{formatHourLabel(event.tsHour)}</td>
+              <td className="text-label-13-mono text-secondary">{formatSweepHour(event.tsHour)}</td>
               <td className="text-secondary @max-[48rem]:col-span-2">{renderKindLabel(event.kind)}</td>
               <td className="text-heading @max-[48rem]:col-span-2">
                 {identityOf(event)}

@@ -28,7 +28,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import { formatSweepDay, formatSweepInstant, type ObservedInstant } from '../../lib/format-helpers.js'
+import { formatClock, formatSweepDay, formatSweepInstant, type ObservedInstant } from '../../lib/format-helpers.js'
 
 /** Why a check can't be compared with the one before, in the words the hover box uses. Competitor results give no reason. */
 const CONTINUITY_REASONS: Record<string, string | undefined> = {
@@ -305,8 +305,6 @@ export function formatObservedInstantTick(instant: ObservedInstant): string {
   return new Date(instant).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-const EASTERN_ZONE = 'America/New_York'
-
 /** Minimal note shape accepted by chart marker and note-list primitives. */
 export type ChartTeamNote = Pick<ProjectNote, 'id' | 'occurredOn' | 'body'>
   & Partial<Pick<ProjectNote, 'authorName' | 'clientVisible'>>
@@ -349,24 +347,10 @@ export function WhyList({
   )
 }
 
-/**
- * Noon Eastern (`America/New_York`) timestamp for a calendar `YYYY-MM-DD` date,
- * matching TN-02 (`t = noon of notedOn`) for time-scaled charts.
- */
-export function noteTimestampEastern(occurredOn: string): number | null {
+/** Where a note's calendar day stands on a time-scaled chart: at noon, in the viewer's zone like the checks beside it (TN-02). */
+export function noteTimestamp(occurredOn: string): number | null {
   const parts = calendarParts(occurredOn)
-  if (!parts) return null
-  const utcNoon = Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0)
-  const zoned = new Intl.DateTimeFormat('en-US', {
-    timeZone: EASTERN_ZONE,
-    hour12: false,
-    hour: '2-digit',
-    minute: '2-digit',
-  }).formatToParts(new Date(utcNoon))
-  const nyHour = Number(zoned.find((part) => part.type === 'hour')?.value)
-  const nyMinute = Number(zoned.find((part) => part.type === 'minute')?.value)
-  if (!Number.isFinite(nyHour) || !Number.isFinite(nyMinute)) return utcNoon
-  return utcNoon + ((12 - nyHour) * 60 - nyMinute) * 60_000
+  return parts && new Date(parts.year, parts.month - 1, parts.day, 12).getTime()
 }
 
 /** Hover/accessible callout string for a project note marker (TN-02). */
@@ -388,7 +372,7 @@ export function filterNotesInRange<T extends ChartTeamNote>(
   const [min, max] = range
   return notes.filter((note) => {
     if (axisType === 'time' && typeof min === 'number' && typeof max === 'number') {
-      const timestamp = noteTimestampEastern(note.occurredOn)
+      const timestamp = noteTimestamp(note.occurredOn)
       return timestamp !== null && timestamp > min && timestamp <= max
     }
     if (typeof min === 'string' && typeof max === 'string') {
@@ -413,7 +397,7 @@ export interface NoteMarkerLineProps {
   note: ChartTeamNote
   /** Explicit X coordinate on the active chart axis; overrides `occurredOn` derivation. */
   x?: number | string
-  /** `'time'` converts `occurredOn` to noon Eastern epoch ms; `'date'` uses `occurredOn` directly. */
+  /** `'time'` stands at noon of `occurredOn`; `'date'` uses `occurredOn` directly. */
   axisType?: 'time' | 'date'
   xAxisId?: string | number
   yAxisId?: string | number
@@ -436,7 +420,7 @@ export function NoteMarkerLine({
   stroke = CHART_NEUTRAL.text,
   ifOverflow = 'discard',
 }: NoteMarkerLineProps) {
-  const resolvedX = x ?? (axisType === 'time' ? noteTimestampEastern(note.occurredOn) : note.occurredOn)
+  const resolvedX = x ?? (axisType === 'time' ? noteTimestamp(note.occurredOn) : note.occurredOn)
   if (resolvedX === null) return null
   const hoverTitle = formatNoteHoverTitle(note)
 
@@ -872,7 +856,7 @@ export function ProjectTrendPlot({ label, series, unit = RatioUnits.fraction, co
                 const slot = Number(String(item.dataKey).split('.')[1])
                 const row: unknown = item.payload
                 const time = row && typeof row === 'object' && 'date' in row ? groups.at(Number(row.date))?.times[slot] : undefined
-                const stamp = time != null ? new Date(time).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : ''
+                const stamp = time != null ? formatClock(new Date(time).toISOString()) : ''
                 return [typeof value === 'number' ? formatPercent(value, unit) : 'Not measured', `${name} · ${stamp}`]
               }} />
             {series.map(({ slot, label: name, color }) =>

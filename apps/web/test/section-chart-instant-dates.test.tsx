@@ -291,7 +291,7 @@ test('a date-only value still renders unshifted through the calendar formatters'
 
 test('a date names its month and shows its year only outside the current one', () => {
   // The dashboard's one date style: "Jul 20" this year, "Jul 20, 2026" in any
-  // other, never "7/20" or "7/20/2026", and a time without seconds.
+  // other, never "7/20" or "7/20/2026", and a time without seconds that names its zone.
   vi.useFakeTimers({ toFake: ['Date'] })
   onTestFinished(() => { vi.useRealTimers() })
   const time = (value: string) => value.replace(/\u202f/g, ' ')
@@ -299,11 +299,11 @@ test('a date names its month and shows its year only outside the current one', (
   expect(formatChartDateLabel('2026-07-20')).toBe('Jul 20')
   expect(formatChartDateLabel('2025-12-28')).toBe('Dec 28, 2025')
   expect(formatObservedInstantLabel(observedInstant(INSTANT))).toBe('Jul 19')
-  expect(time(formatTimestamp(INSTANT))).toBe('Jul 19, 9:52 PM')
+  expect(time(formatTimestamp(INSTANT))).toBe('Jul 19, 9:52 PM EDT')
   vi.setSystemTime(new Date('2027-01-02T12:00:00.000Z'))
   expect(formatChartDateLabel('2026-07-20')).toBe('Jul 20, 2026')
   expect(formatObservedInstantLabel(observedInstant(INSTANT))).toBe('Jul 19, 2026')
-  expect(time(formatTimestamp(INSTANT))).toBe('Jul 19, 2026, 9:52 PM')
+  expect(time(formatTimestamp(INSTANT))).toBe('Jul 19, 2026, 9:52 PM EDT')
   // Ticks are always short and never numbers alone.
   expect(formatChartDateTick('2026-07-20')).toBe('Jul 20')
   expect(formatObservedInstantTick(observedInstant(INSTANT))).toBe('Jul 19')

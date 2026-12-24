@@ -39,7 +39,7 @@ import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { likelyFakeAgentHitsNote } from '../../lib/agent-trust-copy.js'
-import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
+import { formatSweepDay, formatSweepHour, formatSweepInstant } from '../../lib/format-helpers.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
 import { sourceUpdates } from '../../lib/source-updates.js'
 import {
@@ -167,24 +167,6 @@ function formatHourTick(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return date.toLocaleTimeString('en-US', { hour: 'numeric' })
-}
-
-function formatHourTooltip(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  return `${formatSweepDay(iso)}, ${date.toLocaleTimeString('en-US', { hour: 'numeric' })}`
-}
-
-function formatHourCell(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  const sameYear = date.getFullYear() === new Date().getFullYear()
-  return date.toLocaleString('en-US', {
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-    hour: 'numeric',
-  })
 }
 
 function formatPagePath(path: string): string {
@@ -854,7 +836,7 @@ export function ServerTrafficReport({
             ? point.aiUserFetchHits
             : point.aiReferralLandedHits
       const label = granularity === TrafficSeriesGranularities.hour
-        ? formatHourTooltip(point.bucket)
+        ? formatSweepHour(point.bucket)
         : formatChartDateLabel(point.bucket)
       return {
         bucket: point.bucket,
@@ -1741,7 +1723,7 @@ export function ServerTrafficReport({
                                     className="h-15 border-b border-(--line-row) text-copy-15 text-primary"
                                   >
                                     <td className="pr-4 text-secondary whitespace-nowrap">
-                                      {formatHourCell(event.tsHour)}
+                                      {formatSweepHour(event.tsHour)}
                                     </td>
                                     <td className="pr-4">
                                       <span data-quote="" title={whoTitle} className="block truncate">

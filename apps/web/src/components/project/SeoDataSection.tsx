@@ -18,7 +18,6 @@ import {
   SEO_MARKET_RANKING_LOWER_FILTER,
   SEO_TREND_DEFAULT_DAYS,
   formatCalendarDay,
-  formatIsoDateInTimeZone,
   hostOf,
   seoMarketRankingSortSchema,
   seoRankedKeywordBandSchema,
@@ -86,6 +85,7 @@ import { useAccount } from '../../contexts/account-context.js'
 import { usePublishAeroView } from '../../contexts/aero-view-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
+import { formatSweepDay, viewerIsoDay } from '../../lib/format-helpers.js'
 import { trackRun } from '../../lib/run-tracker-store.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { addToast } from '../../lib/toast-store.js'
@@ -110,7 +110,6 @@ import {
 
 const INITIAL_ROWS = 10
 const BATCH_STEP = DEFAULT_SHOW_MORE_STEP
-const EASTERN_TIME_ZONE = 'America/New_York'
 
 const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
@@ -196,13 +195,8 @@ function isRunActive(run: SeoRun | undefined | null): boolean {
   return run?.status === SeoRunStatuses.queued || run?.status === SeoRunStatuses.running
 }
 
-function formatEasternDay(iso: string | null | undefined): string | null {
-  if (!iso || !Number.isFinite(Date.parse(iso))) return null
-  return formatCalendarDay(formatIsoDateInTimeZone(iso, EASTERN_TIME_ZONE))
-}
-
-function easternIsoDate(iso: string): string {
-  return formatIsoDateInTimeZone(iso, EASTERN_TIME_ZONE)
+function readingDay(iso: string | null | undefined): string | null {
+  return iso && Number.isFinite(Date.parse(iso)) ? formatSweepDay(iso) : null
 }
 
 function formatLanguageName(code: string): string {
@@ -776,7 +770,7 @@ function RankingsWorkspace({
     return code === 2840 ? 'United States' : `Location ${code}`
   }, [connection?.locations, evidenceRun?.locationCode, profile.locationCode, profile.rankings?.locations])
 
-  const updatedDate = evidenceRun?.finishedAt ? formatEasternDay(evidenceRun.finishedAt) : null
+  const updatedDate = evidenceRun?.finishedAt ? readingDay(evidenceRun.finishedAt) : null
   const caveat = activeRun ? null : latestRefreshCaveat(latestRun, evidenceRun)
 
   // Determine available report views in canonical order.
@@ -866,7 +860,7 @@ function RankingsWorkspace({
     const seenDays = new Set<string>()
     for (const pt of source.points) {
       if (pt.organicKeywords != null || pt.inTop10 != null || pt.estimatedOrganicTraffic != null) {
-        seenDays.add(easternIsoDate(pt.observedAt))
+        seenDays.add(viewerIsoDay(pt.observedAt))
       }
     }
     return seenDays.size
@@ -1402,12 +1396,12 @@ function YourRankingsView({
     return 'organicKeywords'
   })
 
-  // One point per Eastern calendar day, chronological oldest first.
+  // One point per calendar day, chronological oldest first.
   const dailyPoints = useMemo(() => {
     if (!trends?.points) return []
     const byDay = new Map<string, (typeof trends.points)[number]>()
     for (const pt of trends.points) {
-      byDay.set(easternIsoDate(pt.observedAt), pt)
+      byDay.set(viewerIsoDay(pt.observedAt), pt)
     }
     return [...byDay.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
@@ -2154,7 +2148,7 @@ function ExpandedKeywordReadings({
           <span className="text-negative">{extractErrorMessage(history.error)}</span>
         ) : (
           (history.data?.points ?? []).map((pt, index) => {
-            const label = formatEasternDay(pt.observedAt)
+            const label = readingDay(pt.observedAt)
             if (!label) return null
             return (
               <span key={`${pt.runId}:${index}`} className="tabular-nums">

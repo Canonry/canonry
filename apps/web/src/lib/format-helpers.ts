@@ -1,4 +1,4 @@
-import { citationNotMeasuredLabel, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState } from '@canonry/canonry-contracts'
+import { citationNotMeasuredLabel, formatIsoDateInTimeZone, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState } from '@canonry/canonry-contracts'
 import { CITATION_NOT_MEASURED } from './citation-not-measured-copy.js'
 
 /** Common search-analytics metrics shared across GSC, Bing, etc. */
@@ -101,17 +101,46 @@ export function observedInstant(iso: string): ObservedInstant {
   return iso as ObservedInstant
 }
 
+/** The zone every day and clock time of the app is in: the viewer's own. */
+export function viewerTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+
+/** The viewer's day a moment falls on, as `YYYY-MM-DD`: a key, not a label. */
+export function viewerIsoDay(iso: string): string {
+  return formatIsoDateInTimeZone(iso, viewerTimeZone())
+}
+
 /**
- * A sweep's time in the viewer's zone: "Sep 29, 5:41 AM", the time alone when
- * it falls on the same day as `sameDayAs` (the sentence already names that
- * day), and the year only outside the current one ("Sep 29, 2025, 5:41 AM").
+ * A clock time in the viewer's zone, which it names: "5:41 AM EST". People in
+ * different zones read the same page and send each other its times. An hour
+ * bucket leaves out the minutes ("5 AM EST").
+ */
+export function formatClock(iso: string, precision: 'hour' | 'minute' | 'second' = 'minute'): string {
+  return new Date(iso).toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    ...(precision === 'hour' ? {} : { minute: '2-digit' }),
+    ...(precision === 'second' ? { second: '2-digit' } : {}),
+    timeZoneName: 'short',
+  })
+}
+
+/**
+ * A sweep's time in the viewer's zone: "Sep 29, 5:41 AM EST", the time alone
+ * when it falls on the same day as `sameDayAs` (the sentence already names that
+ * day), and the year only outside the current one ("Sep 29, 2025, 5:41 AM EST").
  */
 export function formatSweepInstant(iso: string, sameDayAs?: string | null, now: Date = new Date()): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
-  const time = date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  const time = formatClock(iso)
   if (sameDayAs && new Date(sameDayAs).toDateString() === date.toDateString()) return time
   return `${formatSweepDay(iso, now)}, ${time}`
+}
+
+/** An hour's bucket in the viewer's zone: "Sep 29, 5 AM EST". */
+export function formatSweepHour(iso: string): string {
+  return Number.isNaN(Date.parse(iso)) ? iso : `${formatSweepDay(iso)}, ${formatClock(iso, 'hour')}`
 }
 
 /**
@@ -135,7 +164,7 @@ export function formatMonthDay(iso: string): string {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 }
 
-/** A stored time in the house style ("Dec 14, 6:01 AM", the year only outside the current one), or "Not recorded" when absent. */
+/** A stored time in the house style ("Dec 14, 6:01 AM EST", the year only outside the current one), or "Not recorded" when absent. */
 export function formatTimestamp(value: string | null | undefined): string {
   if (!value) return 'Not recorded'
   return formatSweepInstant(value)
@@ -211,7 +240,7 @@ export function formatTimeZoneLabel(zone: string, abbrev: string | undefined): s
  * settings — a presentation concern, not server data.
  */
 export function localTimeZoneLabel(): string {
-  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+  const zone = viewerTimeZone()
   const abbrev = new Intl.DateTimeFormat('en-US', { timeZoneName: 'short' })
     .formatToParts()
     .find((part) => part.type === 'timeZoneName')?.value

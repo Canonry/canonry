@@ -1624,7 +1624,6 @@ test('keeps the first saved answer mounted while a completed run refreshes the p
   // The start time reads in the viewer's zone, as the dashboard's "Last sweep" does.
   const started = screen.getByText(RUNNING_NOTE).querySelector('time')!
   expect(started.textContent).toBe(formatSweepInstant(started.getAttribute('dateTime')!, new Date().toISOString()))
-  expect(started.textContent).not.toContain('UTC')
 
   completed = true
   updateRun({ status: 'completed', snapshots: [setupResultSnapshot({ provider: 'local', answerText: 'A saved answer from the engine.' })] })

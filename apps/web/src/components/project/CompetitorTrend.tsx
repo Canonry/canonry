@@ -1,6 +1,5 @@
 import {
   formatPercent,
-  formatZonedInstant,
   onePerDay,
   RatioUnits,
   type CompetitorLandscapeResponse,
@@ -17,8 +16,9 @@ import {
 
 import {
   filterNotesInRange,
+  formatChartDateLabel,
   formatNoteHoverTitle,
-  noteTimestampEastern,
+  noteTimestamp,
   ProjectTrendPlot,
   teamNotesToWhyItems,
   v8TooltipClassName,
@@ -63,7 +63,6 @@ export interface CompetitorPickerTrendProps {
 
 export type CompetitorTrendProps = CompetitorCrowdChartProps | CompetitorPickerTrendProps
 
-const EASTERN_TIME_ZONE = 'America/New_York'
 const MAX_END_LABEL_CHARS = 22
 const END_LABEL_MIN_GAP_PX = 18
 
@@ -71,19 +70,6 @@ const LEGACY_VIEWS = [
   { value: 'chart', label: 'Line chart', icon: <ChartLine size={16} /> },
   { value: 'table', label: 'Check values', icon: <Table2 size={16} /> },
 ] as const
-
-function easternShortDay(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  const yearFmt = new Intl.DateTimeFormat('en-US', { timeZone: EASTERN_TIME_ZONE, year: 'numeric' })
-  const sameYear = yearFmt.format(date) === yearFmt.format(now)
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: EASTERN_TIME_ZONE,
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  }).format(date)
-}
 
 function truncateBrandLabel(name: string): string {
   const trimmed = name.trim()
@@ -146,7 +132,7 @@ function mergeDailyChecks(points: readonly TrendPoint[]): MergedCheck[] {
   return onePerDay(points).map(({ last, others }) => ({
     point: last,
     time: Date.parse(last.createdAt),
-    dayLabel: easternShortDay(last.createdAt),
+    dayLabel: formatSweepDay(last.createdAt),
     extraChecks: others,
     comparableToPrevious: last.comparableToPrevious && others.every(point => point.comparableToPrevious),
   }))
@@ -464,7 +450,7 @@ export function CompetitorCrowdChart({
     : []
   const noteMarkers = visibleNotes
     .map((note) => {
-      const ts = noteTimestampEastern(note.occurredOn)
+      const ts = noteTimestamp(note.occurredOn)
       if (ts === null || tSpan <= 0) return null
       const spanWidth = Math.max(1, plotRight - 2 * sidePad)
       const x = sidePad + spanWidth * ((ts - tStart) / tSpan)
@@ -547,7 +533,7 @@ export function CompetitorCrowdChart({
       if (marker.ts > prevTime && marker.ts <= activeCheck.time) {
         tooltipWhyItems.push({
           key: marker.note.id,
-          label: easternShortDay(marker.note.occurredOn),
+          label: formatChartDateLabel(marker.note.occurredOn),
           detail: formatNoteHoverTitle(marker.note),
         })
       }
@@ -765,7 +751,7 @@ export function CompetitorCrowdChart({
             style={showTooltipRight ? { left: Math.min(width - 240, activeX + 16) } : { right: Math.max(8, width - activeX + 16) }}
           >
             <p className="mb-2 font-semibold text-primary">
-              {formatZonedInstant(activeCheck.point.createdAt, EASTERN_TIME_ZONE)}
+              {formatSweepInstant(activeCheck.point.createdAt)}
             </p>
             <ul className="space-y-1">
               {activeRows.map(row => (

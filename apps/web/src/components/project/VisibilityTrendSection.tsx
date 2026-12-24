@@ -13,7 +13,6 @@ import {
   windowCutoff,
   CITATION_NOT_MEASURED_REASON,
   competitorLabelFromDomain,
-  formatZonedInstant,
   NAME_UNCONFIRMED_REASON,
   onePerDay,
   ownValue,
@@ -74,7 +73,7 @@ import {
   formatObservedInstantLabel,
   formatObservedInstantMonthDay,
   Line,
-  noteTimestampEastern,
+  noteTimestamp,
   observedInstant,
   observedInstantYear,
   providerSeriesColor,
@@ -100,7 +99,7 @@ import { Notice } from '../shared/Notice.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { CountTabs } from '../shared/CountTabs.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
-import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
+import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, viewerIsoDay, type CoverageSignal } from '../../lib/format-helpers.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { useVisibilityReportFirstPage } from '../../queries/use-visibility-report-first-page.js'
@@ -1791,7 +1790,6 @@ type V8ChartMetricKey = 'mentioned' | 'cited' | 'mentionShare'
 type V8PeriodPreset = '30d' | '90d'
 type V8RailTab = 'brands' | 'engines'
 
-const V8_EASTERN_ZONE = 'America/New_York'
 const V8_RAIL_VISIBLE_COUNT = 6
 
 const V8_CLASS_OPTIONS: readonly SegmentedRadioOption<'non-brand' | 'branded'>[] = [
@@ -1812,34 +1810,6 @@ function v8CapitalizeFirst(text: string): string {
   const trimmed = text.trim()
   if (!trimmed) return text
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1)
-}
-
-function v8EasternDayYmd(iso: string): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso.slice(0, 10)
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: V8_EASTERN_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(date)
-}
-
-function v8FormatEasternDay(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  const yearFmt = new Intl.DateTimeFormat('en-US', { timeZone: V8_EASTERN_ZONE, year: 'numeric' })
-  const sameYear = yearFmt.format(date) === yearFmt.format(now)
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: V8_EASTERN_ZONE,
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  }).format(date)
-}
-
-function v8FormatEasternInstant(iso: string, now: Date = new Date()): string {
-  return formatZonedInstant(iso, V8_EASTERN_ZONE, now) ?? v8FormatEasternDay(iso, now)
 }
 
 function v8CalendarDaysAgo(days: number): string {
@@ -1892,7 +1862,7 @@ function collapseChecksByDay(points: readonly VisibilityReportTrendPoint[]): V8C
       runId: point.runId,
       createdAt: point.createdAt,
       time: Date.parse(point.createdAt),
-      dayYmd: v8EasternDayYmd(point.createdAt),
+      dayYmd: viewerIsoDay(point.createdAt),
       answerCount: point.answerCount,
       queryCount: point.queryCount,
       mentionCoverage: point.mentionCoverage,
@@ -1996,7 +1966,7 @@ function V8VisibilityTooltip({
   return (
     <div className={v8TooltipClassName}>
       <p className="mb-2 text-copy-14 font-medium text-primary">
-        {v8FormatEasternInstant(row.createdAt)}
+        {formatSweepInstant(row.createdAt)}
       </p>
       <div className="space-y-1.5 text-copy-14">
         <div className="flex items-center justify-between gap-4">
@@ -2413,7 +2383,7 @@ function V8AiVisibilitySection({
       }
     }
     if (newestCheckAt) {
-      parts.push(`${isTrailingAtLatest ? 'Checked' : 'Latest check'} ${v8FormatEasternInstant(newestCheckAt)}`)
+      parts.push(`${isTrailingAtLatest ? 'Checked' : 'Latest check'} ${formatSweepInstant(newestCheckAt)}`)
     } else if (reportQuery.isSuccess && !reportQuery.isPlaceholderData) {
       // The report only looks inside the period, so nothing in it says there was never a check.
       // An Advanced one also leaves out checks from before its plan was published.
@@ -2559,7 +2529,7 @@ function V8AiVisibilitySection({
     return showsNewestAnswers || (tally.matchedAnswers > 0 && tally.answers === latestCheckPoint.answerCount) ? tally : null
   }, [activeClass, activeProvider, evidenceRows, mode, latestCheckPoint, showsNewestAnswers])
 
-  // Landscape data & competitor lookup by Eastern day / runId
+  // Landscape data & competitor lookup by day / runId
   const periodCompetitors = periodCompetitorsQuery.data
   const competitorTrendPoints = useMemo(() => resultsPerDay(periodCompetitors?.trend?.points ?? []), [periodCompetitors])
 
@@ -2614,7 +2584,7 @@ function V8AiVisibilitySection({
 
   const mentionChangeInfo = useMemo(() => {
     if (collapsedChecks.length < 2 || !prevCheckPoint || !latestCheckPoint) return { change: undefined, meta: undefined }
-    const basis = `since ${v8FormatEasternDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)}`
+    const basis = `since ${formatSweepDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)}`
     if (evidenceTally && evidenceTally.matchedAnswers > 0 && evidenceTally.mentionMatched.denom > 0) {
       const { prevNum, currNum, denom } = evidenceTally.mentionMatched
       return {
@@ -2648,7 +2618,7 @@ function V8AiVisibilitySection({
 
   const citationChangeInfo = useMemo(() => {
     if (collapsedChecks.length < 2 || !prevCheckPoint || !latestCheckPoint) return { change: undefined, meta: undefined }
-    const basis = `since ${v8FormatEasternDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)}`
+    const basis = `since ${formatSweepDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)}`
     if (evidenceTally && evidenceTally.matchedAnswers > 0 && evidenceTally.citedMatched.denom > 0) {
       const { prevNum, currNum, denom } = evidenceTally.citedMatched
       return {
@@ -2693,7 +2663,7 @@ function V8AiVisibilitySection({
         prevSharePoint.mentionCredits,
         current.mentionCount,
         sharePoint.mentionCredits,
-        `since ${v8FormatEasternDay(prevSharePoint.createdAt)}`,
+        `since ${formatSweepDay(prevSharePoint.createdAt)}`,
       ),
       meta: {
         kind: 'rate' as const,
@@ -2821,16 +2791,16 @@ function V8AiVisibilitySection({
       // An engine or place that only the newest check has answers from. The queries are not new.
       primary = 'No earlier answers to compare with'
     } else if (evidenceTally && evidenceTally.matchedAnswers === 0) {
-      const d1 = v8FormatEasternDay(prevCheckPoint.createdAt)
-      const d2 = v8FormatEasternDay(latestCheckPoint.createdAt)
+      const d1 = formatSweepDay(prevCheckPoint.createdAt)
+      const d2 = formatSweepDay(latestCheckPoint.createdAt)
       primary = (
         <InfoTooltip text={`Nothing was asked both on ${d1} and on ${d2}`}>
           New queries, so no change is shown
         </InfoTooltip>
       )
     } else if (!evidenceTally && latestCheckPoint.continuityState === 'definition-changed') {
-      const d1 = v8FormatEasternDay(prevCheckPoint.createdAt)
-      const d2 = v8FormatEasternDay(latestCheckPoint.createdAt)
+      const d1 = formatSweepDay(prevCheckPoint.createdAt)
+      const d2 = formatSweepDay(latestCheckPoint.createdAt)
       primary = (
         <InfoTooltip text={`Queries changed between ${d1} and ${d2}`}>
           New setup, so no change is shown
@@ -2839,7 +2809,7 @@ function V8AiVisibilitySection({
     } else if (hasNoRates(latestCheckPoint) || (!evidenceTally && hasNoRates(prevCheckPoint))) {
       primary = 'Answers are missing, so no change is shown'
     } else {
-      const prevDay = v8FormatEasternDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)
+      const prevDay = formatSweepDay(evidenceTally?.previousDate ?? prevCheckPoint.createdAt)
       const basis = evidenceTally ? comparedOn(evidenceTally, latestCheckPoint, collapsedChecks.find(check => check.createdAt === evidenceTally.previousDate)) : ''
       const changedProviders = evidenceTally?.changedModelProviders ?? []
       const modelSuffix = changedProviders.length === 1
@@ -3051,12 +3021,12 @@ function V8AiVisibilitySection({
   const chartData: V8ChartRow[] = useMemo(() => {
     const rivalLower = pickedRival?.toLowerCase() ?? null
 
-    // Helper to look up competitor trend point by runId or closest Eastern day
+    // Helper to look up competitor trend point by runId or closest day
     const landscapeByDay = new Map<string, typeof competitorTrendPoints[number]>()
     const landscapeByRun = new Map<string, typeof competitorTrendPoints[number]>()
     for (const pt of competitorTrendPoints) {
       landscapeByRun.set(pt.runId, pt)
-      landscapeByDay.set(v8EasternDayYmd(pt.createdAt), pt)
+      landscapeByDay.set(viewerIsoDay(pt.createdAt), pt)
     }
 
     let baseRows: Omit<V8ChartRow, 'notesForCheck'>[]
@@ -3068,8 +3038,8 @@ function V8AiVisibilitySection({
           runId: pt.runId,
           time: Date.parse(pt.createdAt),
           createdAt: pt.createdAt,
-          dayYmd: v8EasternDayYmd(pt.createdAt),
-          dateLabel: v8FormatEasternDay(pt.createdAt),
+          dayYmd: viewerIsoDay(pt.createdAt),
+          dateLabel: formatSweepDay(pt.createdAt),
           you: youBrand?.shareOfVoice ?? null,
           youNum: youBrand?.mentionCount ?? null,
           youDenom: pt.mentionCredits > 0 ? pt.mentionCredits : null,
@@ -3099,7 +3069,7 @@ function V8AiVisibilitySection({
           time: check.time,
           createdAt: check.createdAt,
           dayYmd: check.dayYmd,
-          dateLabel: v8FormatEasternDay(check.createdAt),
+          dateLabel: formatSweepDay(check.createdAt),
           you: rateObj.rate,
           youNum: rateObj.numerator,
           youDenom: rateObj.denominator,
@@ -3117,7 +3087,7 @@ function V8AiVisibilitySection({
       const firstT = baseRows[0]!.time
       const lastT = baseRows.at(-1)!.time
       for (const note of chartNotes) {
-        const t = noteTimestampEastern(note.occurredOn)
+        const t = noteTimestamp(note.occurredOn)
         if (t === null || t <= firstT || t > lastT) continue
         const targetIndex = baseRows.findIndex(row => row.dayYmd >= note.occurredOn)
         if (targetIndex >= 0) {
@@ -3141,7 +3111,7 @@ function V8AiVisibilitySection({
   const notesInRange = useMemo(() => {
     if (firstTime === undefined || lastTime === undefined) return []
     return chartNotes.filter(note => {
-      const t = noteTimestampEastern(note.occurredOn)
+      const t = noteTimestamp(note.occurredOn)
       return t !== null && t > firstTime && t <= lastTime
     })
   }, [chartNotes, firstTime, lastTime])
@@ -3392,7 +3362,7 @@ function V8AiVisibilitySection({
                     <tbody>
                       {chartData.map(row => (
                         <tr key={row.runId}>
-                          <th scope="row">{v8FormatEasternInstant(row.createdAt)}</th>
+                          <th scope="row">{formatSweepInstant(row.createdAt)}</th>
                           <td>
                             {row.you === null
                               ? (chartMetric === 'mentionShare' ? 'None' : 'Not measured')
@@ -3451,7 +3421,7 @@ function V8AiVisibilitySection({
                           const rawVal = tickProps.payload?.value
                           const timeVal = typeof rawVal === 'number' ? rawVal : typeof rawVal === 'string' && rawVal !== '' ? Number(rawVal) : undefined
                           const meta = timeVal !== undefined && Number.isFinite(timeVal) ? tickReasonMap.get(timeVal) : undefined
-                          const label = meta?.date ?? (timeVal !== undefined && Number.isFinite(timeVal) ? v8FormatEasternDay(new Date(timeVal).toISOString()) : '')
+                          const label = meta?.date ?? (timeVal !== undefined && Number.isFinite(timeVal) ? formatSweepDay(new Date(timeVal).toISOString()) : '')
                           return (
                             <g transform={`translate(${x},${y})`}>
                               <text x={0} y={0} dy={12} textAnchor="middle" fill={CHART_AXIS_TICK.fill} fontSize={12}>

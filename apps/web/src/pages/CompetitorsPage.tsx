@@ -25,7 +25,6 @@ import {
   effectiveBrandNames,
   formatPercent,
   formatPointDelta,
-  formatZonedInstant,
   normalizeCompetitorDomain,
   normalizeProjectDomain,
   ownValue,
@@ -59,6 +58,7 @@ import { usePageChoice, usePagePeriod } from '../hooks/use-page-choice.js'
 import { useProjectNotes } from '../hooks/use-project-notes.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
+import { formatSweepDay, formatSweepInstant } from '../lib/format-helpers.js'
 import { patchVisibilitySelection } from '../lib/measurement-view-url.js'
 import { addToast } from '../lib/toast-store.js'
 import { cn } from '../lib/utils.js'
@@ -70,7 +70,6 @@ type CompetitorQueryClass = typeof QueryClasses['non-brand'] | typeof QueryClass
 type CompetitorListTab = 'rows' | 'names' | 'sites'
 type PeriodPreset = '30d' | '90d'
 
-const EASTERN_TIME_ZONE = 'America/New_York'
 const INITIAL_VISIBLE_ROWS = 10
 const INITIAL_GAP_QUERIES = 8
 const INITIAL_SITE_PATHS = 3
@@ -89,23 +88,6 @@ function ordinalPlace(n: number): string {
   if (mod10 === 2) return `${n}nd`
   if (mod10 === 3) return `${n}rd`
   return `${n}th`
-}
-
-function formatEasternDay(iso: string, now: Date = new Date()): string {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return iso
-  const yearFmt = new Intl.DateTimeFormat('en-US', { timeZone: EASTERN_TIME_ZONE, year: 'numeric' })
-  const sameYear = yearFmt.format(date) === yearFmt.format(now)
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: EASTERN_TIME_ZONE,
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  }).format(date)
-}
-
-function formatEasternInstantLabel(iso: string, now: Date = new Date()): string {
-  return formatZonedInstant(iso, EASTERN_TIME_ZONE, now) ?? formatEasternDay(iso, now)
 }
 
 function calendarDaysAgo(days: number): string {
@@ -837,7 +819,7 @@ export function CompetitorsPage(props: {
         prevPoint.mentionCredits,
         currTrendProject.mentionCount,
         latestPoint.mentionCredits,
-        `since ${formatEasternDay(prevPoint.createdAt)}`,
+        `since ${formatSweepDay(prevPoint.createdAt)}`,
       )
     : undefined
 
@@ -847,7 +829,7 @@ export function CompetitorsPage(props: {
         prevPoint.answeredResults,
         currTrendProject.mentionCount,
         latestPoint.answeredResults,
-        `since ${formatEasternDay(prevPoint.createdAt)}`,
+        `since ${formatSweepDay(prevPoint.createdAt)}`,
       )
     : undefined
 
@@ -857,7 +839,7 @@ export function CompetitorsPage(props: {
         citedRateBase(prevPoint),
         currTrendProject.citationCount,
         citedRateBase(latestPoint),
-        `since ${formatEasternDay(prevPoint.createdAt)}`,
+        `since ${formatSweepDay(prevPoint.createdAt)}`,
       )
     : undefined
 
@@ -949,13 +931,13 @@ export function CompetitorsPage(props: {
     if (!comparable && prevPoint && latestPoint) {
       // A check that named no brand has no share, so the API compares neither it nor the next one.
       const silent = [latestPoint, prevPoint].find(point => point.mentionCredits === 0)
-      if (silent) return `No brand was named on ${formatEasternDay(silent.createdAt)}, so no change is shown`
+      if (silent) return `No brand was named on ${formatSweepDay(silent.createdAt)}, so no change is shown`
       // Otherwise it gives no reason: a new setup, or only an answer that is missing.
-      const tip = `Queries, AI models, places, brand names or competitors changed between ${formatEasternDay(prevPoint.createdAt)} and ${formatEasternDay(latestPoint.createdAt)}, or an answer is missing`
+      const tip = `Queries, AI models, places, brand names or competitors changed between ${formatSweepDay(prevPoint.createdAt)} and ${formatSweepDay(latestPoint.createdAt)}, or an answer is missing`
       return <InfoTooltip text={tip}>The last two checks differ, so no change is shown</InfoTooltip>
     }
     if (prevPoint) {
-      return `Change since ${formatEasternDay(prevPoint.createdAt)}`
+      return `Change since ${formatSweepDay(prevPoint.createdAt)}`
     }
     return undefined
   }, [comparable, isFirstCheck, latestPoint, nobodyNamed, prevPoint, trendPoints.length])
@@ -1179,7 +1161,7 @@ export function CompetitorsPage(props: {
     : hasResults && !hasChecksInPeriod
       ? `No AI checks ${isAdvancedV2 ? 'with this setup ' : ''}in the ${periodPreset === '30d' ? 'last 30 days' : customRange ? 'selected dates' : 'last 90 days'}`
       : latestCheckCreatedAt
-        ? `${checkVerb} ${formatEasternInstantLabel(latestCheckCreatedAt)}`
+        ? `${checkVerb} ${formatSweepInstant(latestCheckCreatedAt)}`
         : null
 
   const showHeaderAddButton = canAdd && hasCompetitors

@@ -32,7 +32,6 @@ import {
 import {
   deltaPercent,
   formatCalendarDay,
-  formatIsoDateInTimeZone,
   formatNumber,
   formatPercent,
   inclusiveDayCount,
@@ -52,6 +51,7 @@ import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { asyncHandler } from '../../lib/async-handler.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-error-message.js'
+import { formatSweepDay, viewerIsoDay } from '../../lib/format-helpers.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
 import { addToast } from '../../lib/toast-store.js'
 import { cn } from '../../lib/utils.js'
@@ -97,7 +97,6 @@ export interface GbpSectionProps {
 
 const GBP_STALE_MS = 30_000
 const INITIAL_ROWS = 10
-const EASTERN_TIME_ZONE = 'America/New_York'
 const STALE_DATA_DAYS_THRESHOLD = 9
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const
 
@@ -158,11 +157,6 @@ function formatMonthSpan(startYm: string, endYm: string): string {
   const endYear = endYm.slice(0, 4)
   if (startYm === endYm) return formatMonthCode(endYm)
   return `${formatMonthCode(startYm, startYear !== endYear)} to ${formatMonthCode(endYm)}`
-}
-
-function formatEasternCalendarDay(isoInstant: string): string {
-  const day = formatIsoDateInTimeZone(isoInstant, EASTERN_TIME_ZONE)
-  return formatCalendarDay(day)
 }
 
 function extractCity(address: string | null | undefined): string | null {
@@ -748,9 +742,9 @@ export function GbpSection({
   const totals28 = serverWindow28?.totals ?? fallbackWindow28?.totals ?? null
   const priorTotals28 = serverWindow28 ? serverWindow28.priorTotals : (fallbackWindow28?.priorTotals ?? null)
 
-  // Stopped warning when dataThroughDate is more than 9 days before today (Eastern)
-  const todayEastern = formatIsoDateInTimeZone(new Date().toISOString(), EASTERN_TIME_ZONE)
-  const staleDays = dataThroughDate ? (inclusiveDayCount(dataThroughDate, todayEastern) ?? 1) - 1 : 0
+  // Stopped warning when dataThroughDate is more than 9 days before today
+  const today = viewerIsoDay(new Date().toISOString())
+  const staleDays = dataThroughDate ? (inclusiveDayCount(dataThroughDate, today) ?? 1) - 1 : 0
   const isStopped = Boolean(dataThroughDate && staleDays > STALE_DATA_DAYS_THRESHOLD)
 
   const pageHeader = (
@@ -1373,7 +1367,7 @@ export function GbpSection({
                                   </span>
                                 </td>
                                 <td className={cn('h-15 pr-4 text-copy-14 text-secondary whitespace-nowrap', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
-                                  {formatEasternCalendarDay(review.updateTime)}
+                                  {formatSweepDay(review.updateTime)}
                                 </td>
                                 <td className={cn('h-15 pr-4 text-copy-15', isOpen ? 'border-b border-transparent' : 'border-b border-(--line-row)')}>
                                   {review.replied === true ? (
@@ -1521,7 +1515,7 @@ export function GbpSection({
             <div className="flex-1 overflow-y-auto py-6">
               <div className="mb-6 border-b border-(--line-row) pb-4">
                 <p className="text-label-13 text-secondary">
-                  {answerReview.starRating !== null ? `${answerReview.starRating} of 5` : 'No rating'} · {formatEasternCalendarDay(answerReview.updateTime)}
+                  {answerReview.starRating !== null ? `${answerReview.starRating} of 5` : 'No rating'} · {formatSweepDay(answerReview.updateTime)}
                 </p>
                 <p className="mt-2 whitespace-pre-wrap text-copy-15 text-primary">
                   {answerReview.comment ? (

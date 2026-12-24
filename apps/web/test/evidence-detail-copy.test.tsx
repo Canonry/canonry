@@ -8,12 +8,14 @@ import { createDashboardFixture } from '../src/mock-data.js'
 import type { CitationInsightVm, RunHistoryPoint } from '../src/view-models.js'
 import { jsonResponse, mockFetch } from './mock-fetch.js'
 
+process.env.TZ = 'America/New_York'
+
 afterEach(cleanup)
 
 // Some ICU builds put a narrow no-break space before AM/PM.
 const plain = (text: string | null | undefined) => (text ?? '').replace(/\u202f/g, ' ')
 
-/** A local wall-clock instant this year, so labels read the same in any test time zone. */
+/** A local wall-clock instant this year. */
 const at = (month: number, day: number, hour: number, minute: number) =>
   new Date(new Date().getFullYear(), month - 1, day, hour, minute).toISOString()
 
@@ -201,10 +203,10 @@ test('checks from one sweep keep separate answers by location', async () => {
   expect(screen.getByText('Mentions you')).toBeTruthy()
   selectEarlierCheck(/^Nov 5\b.*· Brooklyn/)
   await screen.findByText('Walk-ins welcome in Brooklyn.')
-  expect(menuTriggerLabel()).toBe('Nov 5, 10:00 AM · Brooklyn')
+  expect(menuTriggerLabel()).toBe('Nov 5, 10:00 AM EST · Brooklyn')
   selectEarlierCheck(/^Nov 5\b.*· Queens/)
   await screen.findByText('Walk-ins welcome in Queens.')
-  expect(menuTriggerLabel()).toBe('Nov 5, 10:00 AM · Queens')
+  expect(menuTriggerLabel()).toBe('Nov 5, 10:00 AM EST · Queens')
 })
 
 test('check chips name their day, and add the time when two checks share one', () => {
@@ -220,11 +222,11 @@ test('check chips name their day, and add the time when two checks share one', (
   const menu = openEarlierChecksMenu()
   const items = menu.getAllByRole('menuitemradio')
   expect(items.map(item => plain(item.textContent))).toEqual([
-    'Nov 7, 3:40 PMMentioned · Latest',
-    'Nov 7, 9:15 AMNot mentioned',
+    'Nov 7, 3:40 PM ESTMentioned · Latest',
+    'Nov 7, 9:15 AM ESTNot mentioned',
     'Nov 5Mentioned',
   ])
-  expect(plain(dialog.getByRole('button', { name: /Nov 7/ }).textContent)).toBe('Nov 7, 3:40 PM')
+  expect(plain(dialog.getByRole('button', { name: /Nov 7/ }).textContent)).toBe('Nov 7, 3:40 PM EST')
 })
 
 test('a mentioned answer states its verdict once, in mention wording', () => {

@@ -152,7 +152,7 @@ test('all-query embed mention and citation trends warn about added branded queri
   expect(card.querySelector('.visibility-trend-current .info-tooltip-trigger-caution')?.textContent).toBe('Queries changed')
   expect(bullets(card.querySelector(':scope > details.av-details'))).toEqual([
     'Latest point: 25 of 100 answers',
-    'Not the same queries: Sep 29 point mixes the 5:41 AM check and the 5:59 AM check, with 3 queries added between them',
+    'Not the same queries: Sep 29 point mixes the 5:41 AM EDT check and the 5:59 AM EDT check, with 3 queries added between them',
     'Base: Mar 13 to Apr 8 point',
     '25.0% pools all answers; not an average of engines',
   ])
@@ -205,7 +205,7 @@ test('collapses What changed to one line and opens a table by engine, newest fir
   // A group's first row is its header; the rest name it for screen readers only.
   expect(changes.querySelectorAll('tbody th[scope="row"]')).toHaveLength(5)
 
-  const sep29Help = 'First check on the new model or query set. Sep 29 = the 5:41 AM and 5:59 AM checks. Check before: Jul 14.'
+  const sep29Help = 'First check on the new model or query set. Sep 29 = the 5:41 AM EDT and 5:59 AM EDT checks. Check before: Jul 14.'
   const sep29Trigger = within(changes).getByRole('button', { name: sep29Help })
   fireEvent.click(sep29Trigger)
   expect(document.querySelector('.material-tooltip')?.textContent).toBe(sep29Help)
@@ -247,7 +247,7 @@ test('dates every model change "on or before" Sep 29 on 7 days, bounded by the J
   // One point: no change figure to withhold, but the point still mixes two query sets.
   expect(bullets(trendCard().querySelector(':scope > details.av-details'))).toEqual([
     'Latest point: 25 of 100 answers',
-    'Sep 29 point mixes the 5:41 AM check and the 5:59 AM check, with 3 queries added between them',
+    'Sep 29 point mixes the 5:41 AM EDT check and the 5:59 AM EDT check, with 3 queries added between them',
     '25.0% pools all answers; not an average of engines',
   ])
 
@@ -303,7 +303,7 @@ test('the first and latest point tooltips carry their own dates, counts and mode
   await screen.findByRole('list', { name: 'Engines' })
   expect(tooltipText()).toEqual([
     'Sep 29 · 2 checks',
-    '3 queries added 5:59 AM',
+    '3 queries added 5:59 AM EDT',
     'Claude20.0%5 of 25',
     'Gemini36.0%9 of 25',
     'OpenAI12.0%3 of 25',

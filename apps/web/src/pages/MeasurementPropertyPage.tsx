@@ -3,7 +3,7 @@ import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
-import { CITATION_NOT_MEASURED_REASON, formatModelName, formatPercent, formatZonedInstant, MeasurementEvidenceShapes, UNATTRIBUTED_MENTION_REASON } from '@canonry/canonry-contracts'
+import { CITATION_NOT_MEASURED_REASON, formatModelName, formatPercent, MeasurementEvidenceShapes, UNATTRIBUTED_MENTION_REASON } from '@canonry/canonry-contracts'
 import { ShowMoreRows } from '../components/shared/DataTableControls.js'
 import type {
   MeasurementOverviewResponse,
@@ -29,7 +29,7 @@ import { DIFFERENT_SUBJECT_COPY } from '../lib/mention-identity-copy.js'
 import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../components/shared/AnswerMarkdown.js'
 import { AnswerEngineLabel } from '../components/shared/AnswerEngineLabel.js'
 import { ToneBadge } from '../components/shared/ToneBadge.js'
-import { excludedAnswersFlag, type CoverageSignal } from '../lib/format-helpers.js'
+import { excludedAnswersFlag, formatSweepInstant, type CoverageSignal } from '../lib/format-helpers.js'
 import { SourceLink } from '../components/shared/SourceLink.js'
 import { carryVisibilitySearch, parseVisibilitySelection, patchVisibilitySelection, visibilityReportFirstPageQuery } from '../lib/measurement-view-url.js'
 import type { VisibilitySelectionState } from '../lib/measurement-view-url.js'
@@ -402,7 +402,6 @@ function MarketLink({
   )
 }
 
-const EASTERN_TIME_ZONE = 'America/New_York'
 
 /**
  * The comparison the product is an argument about: the same Property, measured
@@ -1068,7 +1067,7 @@ export function MeasurementPropertyPage() {
     ? null
     : measuredAt === null
       ? 'No completed check yet'
-      : `Checked ${formatZonedInstant(measuredAt, EASTERN_TIME_ZONE) ?? measuredAt}`
+      : `Checked ${formatSweepInstant(measuredAt)}`
 
   const backLink = (
     <Link

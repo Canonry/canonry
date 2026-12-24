@@ -11,7 +11,6 @@ import {
 import {
   formatModelName,
   formatRunErrorOneLine,
-  formatZonedInstant,
   groupSimpleSweeps,
   IntegrationScheduleStates,
   IntegrationStates,
@@ -83,7 +82,7 @@ import { toneFromService } from '../lib/tone-helpers.js'
 import { useHealth } from '../queries/use-health.js'
 import { asyncHandler } from '../lib/async-handler.js'
 import { extractApiErrorInfo, extractErrorMessage } from '../lib/extract-error-message.js'
-import { cronRepeatLabel, parsePreset } from '../lib/format-helpers.js'
+import { cronRepeatLabel, formatSweepDay, formatSweepInstant, parsePreset } from '../lib/format-helpers.js'
 import { trackRun } from '../lib/run-tracker-store.js'
 import { addToast } from '../lib/toast-store.js'
 import { cn } from '../lib/utils.js'
@@ -100,7 +99,6 @@ type RunsSearchParams = {
   runKind?: string
 }
 
-const EASTERN_TIME_ZONE = 'America/New_York'
 const MAX_EXPANDED_RUNS = 6
 const ACTIVE_POLL_MS = 3000
 
@@ -163,27 +161,8 @@ function pollInterval(runs: readonly { status: RunStatus }[] | undefined): numbe
   return safeRuns.some(run => isActiveStatus(run.status)) ? ACTIVE_POLL_MS : RUNS_STALE_MS
 }
 
-function easternYear(date: Date): string {
-  return new Intl.DateTimeFormat('en-US', { timeZone: EASTERN_TIME_ZONE, year: 'numeric' }).format(date)
-}
-
-function formatEasternDay(iso: string | null | undefined, now: Date = new Date()): string {
-  if (!iso) return '—'
-  const date = new Date(iso)
-  if (!Number.isFinite(date.getTime())) return iso
-  const sameYear = easternYear(date) === easternYear(now)
-  return new Intl.DateTimeFormat('en-US', {
-    timeZone: EASTERN_TIME_ZONE,
-    month: 'short',
-    day: 'numeric',
-    ...(sameYear ? {} : { year: 'numeric' }),
-  }).format(date)
-}
-
-function formatEasternInstant(iso: string | null | undefined, now: Date = new Date()): string {
-  if (!iso) return '—'
-  return formatZonedInstant(iso, EASTERN_TIME_ZONE, now) ?? iso
-}
+const dayOrDash = (iso: string | null | undefined) => iso ? formatSweepDay(iso) : '—'
+const instantOrDash = (iso: string | null | undefined) => iso ? formatSweepInstant(iso) : '—'
 
 function formatDurationWords(startedAt: string | null | undefined, finishedAt: string | null | undefined): string {
   if (!startedAt || !finishedAt) return '—'
@@ -462,7 +441,7 @@ function ScheduleCells({
   canEdit: boolean
 }) {
   const label = formatShortSchedule(schedule)
-  const nextDate = label && schedule?.nextRunAt ? formatEasternDay(schedule.nextRunAt) : null
+  const nextDate = label && schedule?.nextRunAt ? dayOrDash(schedule.nextRunAt) : null
 
   return (
     <>
@@ -600,8 +579,8 @@ function ChecksProjectRow({
           ) : isActive ? (
             <span className="text-primary">Now</span>
           ) : (
-            <span className="text-primary" title={formatEasternInstant(latest.createdAt)}>
-              {formatEasternDay(latest.createdAt)}
+            <span className="text-primary" title={instantOrDash(latest.createdAt)}>
+              {dayOrDash(latest.createdAt)}
             </span>
           )}
         </td>
@@ -695,7 +674,7 @@ function ChecksProjectRow({
                     <div className="min-w-0">
                       {check.status === RunStatuses.failed ? (
                         <span className="text-copy-14 font-medium text-primary">
-                          {formatEasternInstant(check.createdAt)}
+                          {instantOrDash(check.createdAt)}
                         </span>
                       ) : (
                         <Link
@@ -704,7 +683,7 @@ function ChecksProjectRow({
                           search={checkIndex === 0 ? undefined : { measurementRunId: check.primaryRun.id }}
                           className="link text-copy-14"
                         >
-                          {formatEasternInstant(check.createdAt)}
+                          {instantOrDash(check.createdAt)}
                         </Link>
                       )}
                     </div>
@@ -832,8 +811,8 @@ function ScansProjectRow({
           ) : isActive ? (
             <span className="text-primary">Now</span>
           ) : (
-            <span className="text-primary" title={formatEasternInstant(latest.createdAt)}>
-              {formatEasternDay(latest.createdAt)}
+            <span className="text-primary" title={instantOrDash(latest.createdAt)}>
+              {dayOrDash(latest.createdAt)}
             </span>
           )}
         </td>
@@ -910,7 +889,7 @@ function ScansProjectRow({
                     )}
                   >
                     <div className="min-w-0 text-copy-14 font-medium text-primary">
-                      {formatEasternInstant(scan.createdAt)}
+                      {instantOrDash(scan.createdAt)}
                     </div>
 
                     <div
@@ -1020,7 +999,7 @@ function UpdatesProjectRow({
 
   const lastDayOf = (rows: readonly IntegrationStatusRow[]): string | null => {
     const latest = rows.flatMap(item => item.lastSuccessAt ?? item.latestRunAt ?? []).sort().at(-1)
-    return latest ? formatEasternDay(latest) : null
+    return latest ? dayOrDash(latest) : null
   }
 
   let sourcesNode: ReactNode = null
@@ -1090,8 +1069,8 @@ function UpdatesProjectRow({
           {runsUnread && !lastUpdatedIso ? <UnreadValue state={runsUnread} /> : !lastUpdatedIso ? (
             <span className="text-secondary">Never</span>
           ) : (
-            <span className="text-primary" title={formatEasternInstant(lastUpdatedIso)}>
-              {formatEasternDay(lastUpdatedIso)}
+            <span className="text-primary" title={instantOrDash(lastUpdatedIso)}>
+              {dayOrDash(lastUpdatedIso)}
             </span>
           )}
         </td>
@@ -1124,9 +1103,9 @@ function UpdatesProjectRow({
                   const statusText = isActive
                     ? (item.latestStatus === RunStatuses.queued ? 'Queued' : 'Running')
                     : isFailed
-                      ? `Failed ${formatEasternInstant(failedStamp)}${errorText ? `. ${errorText}` : ''}`
+                      ? `Failed ${instantOrDash(failedStamp)}${errorText ? `. ${errorText}` : ''}`
                       : updatedStamp
-                        ? `Updated ${formatEasternInstant(updatedStamp)}`
+                        ? `Updated ${instantOrDash(updatedStamp)}`
                         : 'Never updated'
                   const finishedCount = recentRuns.filter(run => run.status === RunStatuses.completed).length
                   const historyText = recentRuns.length > 1
@@ -1211,7 +1190,7 @@ function UpdatesProjectRow({
                       )}
                     >
                       <div className="min-w-0 text-copy-14 font-medium text-primary">
-                        {formatEasternInstant(run.createdAt)}
+                        {instantOrDash(run.createdAt)}
                       </div>
                       <div
                         className={cn('min-w-0 truncate text-copy-14', run.status === RunStatuses.failed ? 'text-caution' : 'text-secondary')}
@@ -1255,7 +1234,7 @@ function UpdatesProjectRow({
                   className="grid grid-cols-1 items-center gap-x-6 gap-y-2 rounded-lg bg-(--picked) px-4 py-3 ring-1 ring-(--you) lg:grid-cols-[minmax(190px,1.2fr)_minmax(200px,1.5fr)_minmax(150px,1fr)_auto]"
                 >
                   <div className="min-w-0 text-copy-14 font-medium text-primary">
-                    {formatEasternInstant(highlightedSyncRun.createdAt)}
+                    {instantOrDash(highlightedSyncRun.createdAt)}
                   </div>
                   <div className="min-w-0 truncate text-copy-14 text-secondary">
                     {extractRunErrorOneLine(highlightedSyncRun.error) ?? highlightedSyncRun.status}

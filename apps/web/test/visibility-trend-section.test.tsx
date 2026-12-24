@@ -461,6 +461,8 @@ test.each(MODEL_EVENT_TIMEZONES)('dates an anchored change "on or before" and sa
 })
 
 test('shows an empty state when there are no checks yet', async () => {
+  vi.stubEnv('TZ', 'America/New_York')
+  onTestFinished(() => { vi.unstubAllEnvs() })
   // Embed empty state
   onTestFinished(mockFetch((url) => {
     const path = url.split('?')[0]!
@@ -786,8 +788,9 @@ function AiVisibility() {
 }
 
 test('the change compares each answer with the check before, whatever else has asked it since', async () => {
+  vi.stubEnv('TZ', 'America/New_York')
   vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-04-14T14:00:00.000Z') })
-  onTestFinished(() => { vi.useRealTimers() })
+  onTestFinished(() => { vi.unstubAllEnvs(); vi.useRealTimers() })
   Element.prototype.scrollIntoView = vi.fn()
   const open = (runs: SavedRun[], tracked: string[], page = <AiVisibility />, waits?: Waits) => {
     cleanup()
@@ -1531,7 +1534,7 @@ test('says what a pooled point\'s two sweeps differ by, not every query a change
   renderMetrics(cancelledSweepBetweenMetrics())
   await waitFor(() => expect(document.querySelector('.visibility-trend-current-value')).not.toBeNull())
 
-  expect(trendDetails().map(detail => detail.replace(/\u202f/g, ' '))).toContainEqual(expect.stringMatching(/^Jul 5(, 2026)? point mixes the 8:00 AM check and the 10:00 AM check, with 1 query added between them$/))
+  expect(trendDetails().map(detail => detail.replace(/\u202f/g, ' '))).toContainEqual(expect.stringMatching(/^Jul 5(, 2026)? point mixes the 8:00 AM UTC check and the 10:00 AM UTC check, with 1 query added between them$/))
   expect(trendDetails().join('\n')).not.toMatch(/2 queries/)
 })
 

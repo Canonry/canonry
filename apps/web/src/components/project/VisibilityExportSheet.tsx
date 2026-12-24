@@ -6,12 +6,12 @@ import {
 } from '@canonry/canonry-api-client'
 import {
   formatPercent,
-  formatZonedInstant,
   RatioUnits,
   windowCutoff,
   type QueryClassFilter,
 } from '@canonry/canonry-contracts'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
+import { formatSweepInstant } from '../../lib/format-helpers.js'
 
 import { heyClient, isEmbed } from '../../api.js'
 import { citedRateBase, providerDisplayName } from '../../lib/visibility-trend-helpers.js'
@@ -36,7 +36,6 @@ export interface VisibilityExportSheetProps {
   scopeKey?: string
 }
 
-const EASTERN_TIME_ZONE = 'America/New_York'
 
 const PERIOD_OPTIONS: ReadonlyArray<{ value: ExportPeriod; label: string }> = [
   { value: '30d', label: 'Last 30 days' },
@@ -191,7 +190,7 @@ export function VisibilityExportSheet({
               : formatPercent(point.citationCoverage.rate, RatioUnits.fraction)
             const sov = shareByClassAndRun.get(`${pop.queryClass}:${point.runId}`)
             checkRows.push([
-              formatZonedInstant(point.createdAt, EASTERN_TIME_ZONE) ?? point.createdAt,
+              formatSweepInstant(point.createdAt),
               pop.queryClass,
               engineLabel,
               point.answerCount,

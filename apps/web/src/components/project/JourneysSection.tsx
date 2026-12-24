@@ -28,7 +28,7 @@ import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { useAccount } from '../../contexts/account-context.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
-import { formatSweepDay, formatSweepInstant, formatTimestamp } from '../../lib/format-helpers.js'
+import { formatClock, formatSweepDay, formatSweepInstant, formatTimestamp } from '../../lib/format-helpers.js'
 import { trackUiAction, trackUiFilterChange } from '../../lib/ui-telemetry.js'
 import { useServerTrafficStatus } from '../../queries/server-traffic.js'
 import { LIKELY_FAKE_HELP, TRUST_LABELS, trustReasonLabel } from '../../lib/agent-trust-copy.js'
@@ -102,7 +102,6 @@ const visitChannel = (visit: Pick<JourneyVisitDto, 'entryName' | 'entryClass' | 
   const channel = visit.paid && visit.entryClass !== 'paid' ? `${ENTRY_LABELS[visit.entryClass]}, paid` : ENTRY_LABELS[visit.entryClass]
   return channel === visitName(visit) ? null : channel
 }
-const timeOnly = (iso: string) => formatSweepInstant(iso, iso)
 /** The method to print before a path: every method but GET. */
 const shownMethod = (method: string | null) => (method && method.toUpperCase() !== 'GET' ? method.toUpperCase() : null)
 
@@ -665,7 +664,7 @@ function VisitPages({ visit, events, loading, onToggleEvents }: {
         <ol aria-label={`${visitName(visit)} visit requests`} className="space-y-1">
           {visit.events.map((event, index) => (
             <li key={`${event.ts}:${index}`} className="flex items-baseline gap-3">
-              <time dateTime={event.ts} className="w-20 shrink-0 text-copy-14 tabular-nums text-secondary">{timeOnly(event.ts)}</time>
+              <time dateTime={event.ts} className="w-28 shrink-0 text-copy-14 tabular-nums text-secondary">{formatClock(event.ts)}</time>
               <span className="min-w-0 break-all text-copy-14 text-primary">
                 {shownMethod(event.method) && <span className="text-secondary">{shownMethod(event.method)} </span>}{event.path}
               </span>
@@ -877,7 +876,7 @@ function AgentSequence({ projectName, journey, selection, onSelectAgent }: { pro
                     <tbody>
                       {query.data.events.map(event => (
                         <tr key={event.id} className="h-10 border-b border-(--line-row) text-copy-14 text-primary">
-                          <td className="py-2 pr-4 align-top tabular-nums text-secondary"><time dateTime={event.ts}>{new Date(event.ts).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}</time></td>
+                          <td className="py-2 pr-4 align-top tabular-nums text-secondary"><time dateTime={event.ts}>{formatClock(event.ts, 'second')}</time></td>
                           <td data-label="Request" className="break-all py-2 pr-4 align-top">{shownMethod(event.method) && <span className="text-secondary">{shownMethod(event.method)} </span>}<span className="text-secondary">{event.host ?? ''}</span>{event.path}</td>
                           {query.data.scope.mode === 'advanced' && <td data-label="Property" className="py-2 pr-4 align-top">{event.targetKey ? query.data.properties.find(property => property.key === event.targetKey)?.label ?? event.targetKey : ATTRIBUTION_LABELS[event.attribution]}</td>}
                           <td data-label="Latency" className="py-2 pr-4 text-right align-top tabular-nums text-secondary">{event.latencyMs === null ? 'Not recorded' : `${event.latencyMs} ms`}</td>
