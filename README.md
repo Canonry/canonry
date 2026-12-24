@@ -18,7 +18,7 @@
   <sub>MIT licensed · Self-hosted · Bring your own keys</sub>
 </p>
 
-<h3 align="center"><a href="https://custom-demo.canonry.ai/projects/summit-roofing"><ins>Try the live demo</ins></a> &nbsp;·&nbsp; <a href="#quick-start"><ins>Quick start</ins></a></h3>
+<h3 align="center"><a href="https://custom-demo.canonry.ai/projects/summit-roofing"><ins>Try the live demo</ins></a> &nbsp;·&nbsp; <a href="#quick-start"><ins>Quick start</ins></a> &nbsp;·&nbsp; <a href="https://docs.canonry.ai"><ins>Docs</ins></a></h3>
 
 <p align="center">
   <a href="https://custom-demo.canonry.ai/projects/summit-roofing"><picture><source media="(max-width: 600px)" srcset="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero-mobile.png" /><img src="https://raw.githubusercontent.com/Canonry/canonry/main/docs/images/readme/hero.png" alt="Canonry dashboard: AI answers over time, with the share of non-brand answers that mention the brand for Claude, Gemini, and OpenAI, with sample data" width="100%" /></picture></a>
@@ -365,7 +365,7 @@ For a configured portfolio destination, select one `--market <key>` or `--proper
 <a id="self-hosting-and-api"></a>
 
 ## Documentation
-- **Doc Site:** docs.canonry.ai
+- **Doc Site:** [docs.canonry.ai](https://docs.canonry.ai)
 - **New to Canonry:** [Getting started: the first-run loop and questions to ask](skills/aero/references/getting-started.md)
 - **Operate Canonry:** [CLI reference](skills/canonry/references/canonry-cli.md) · [Agent Plugin](docs/plugins.md) · [MCP](docs/mcp.md)
 - **Use built-in Aero:** [Setup and analysis workflows](skills/aero/SKILL.md)
