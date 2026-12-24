@@ -84,11 +84,29 @@ export function layout({ page, article, headings, origin, repository, version, e
 <main id="main"><div class="crumb"><span>${e(group)} <b>/</b> ${page.parent ? `<a href="${browserPath(current)}">${e(navigation[index][1])}</a>` : e(navigation[index][1])}</span>
 <button data-page="${md}">${icon('copy')}Copy page</button></div>
 <article class="${path === '/directory' ? 'directory' : 'guide'}">${path === '/' ? artwork : ''}${article}${page.dateModified ? `\n<p>Last updated <time datetime="${e(page.dateModified)}">${e(page.dateModified)}</time></p>` : ''}</article>
-<footer><a href="${md}">View Markdown</a><a href="${repository}${page.source}">Source on GitHub ${icon('arrow')}</a></footer>
+<footer class="article-footer"><a href="${md}">View Markdown</a><a href="${repository}${page.source}">Source on GitHub ${icon('arrow')}</a></footer>
 <div class="next">${adjacent(-1, '← Previous')}${adjacent(1, 'Next →')}</div></main>
 <aside><h2>On this page</h2>${headings.map(h => `<a href="#${e(h.id)}">${e(h.title)}</a>`).join('')}
 <hr><a href="${md}">View Markdown ${icon('arrow')}</a><a href="/llms.txt">Agent index ${icon('arrow')}</a>
 <a href="${repository}${page.source}">View source ${icon('arrow')}</a></aside></div>
+<footer class="site-footer"><div class="site-footer-inner">
+<div class="site-footer-name"><div><img src="/icon.svg" width="32" height="32" alt="">Canonry</div>
+<p>Open-source AEO and AI SEO platform</p></div>
+<div><h2>Explore</h2><ul>
+<li><a href="https://canonry.ai/">Website</a></li>
+<li><a href="https://canonry.ai/open-source-platform">Open-source platform</a></li>
+<li><a href="https://canonry.ai/blog">Blog</a></li>
+</ul></div>
+<div><h2>Developers</h2><ul>
+<li><a href="https://github.com/Canonry/canonry">GitHub repository</a></li>
+<li><a href="https://www.npmjs.com/package/@canonry/canonry">npm package</a></li>
+</ul></div>
+<div><h2>Follow Canonry</h2><ul>
+<li><a href="https://www.linkedin.com/company/canonry/">LinkedIn</a></li>
+<li><a href="https://www.youtube.com/@Canonry_AI">YouTube</a></li>
+<li><a href="https://x.com/canonry_ai">X</a></li>
+</ul></div>
+</div></footer>
 <dialog aria-label="Search documentation"><div class="query">${icon('search')}<input type="search" aria-label="Search" placeholder="Search guides, commands and tools"><button>Esc</button></div><div id="results"></div></dialog>
 <div id="notice" role="status"></div></body></html>`
 }
