@@ -108,6 +108,7 @@ export const dashboardRules = [
   // Someone else's change moves the operator back only as far as what is left in the setup needs.
   rule(setupSteps, 'recoveredStepFor(setup, current)', [
     '(outcome === "import") === (!setup.hasPages || current === "import")',
+    '(outcome === "properties") === (setup.hasPages && current !== "import" && (current === "properties" || !setup.hasIncluded))',
     '(outcome === "review") === (setup.hasPages && setup.hasIncluded && setup.hasAssignments && current === "review")',
     '(outcome === "queries") === (setup.hasPages && setup.hasIncluded && (current === "queries" || (current === "review" && !setup.hasAssignments)))',
     'outcome === current || outcome === "import" || outcome === "properties" || outcome === "queries"',
