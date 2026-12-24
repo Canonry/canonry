@@ -866,6 +866,7 @@ For a reviewed batch, provide one `idempotencyKey` and a `runs` array. Each run 
 ## Target Measurement Plans
 
 ```bash
+cnry measurement-plan discover <project> --sitemap-url https://example.com/sitemap.xml   # list the sitemap folders, to choose a rule from
 cnry measurement-plan discover <project> --sitemap-url https://example.com/sitemap.xml --rule discovery-rule.yaml
 cnry measurement-plan discover <project> --sitemap-url https://example.com/sitemap.xml --rule discovery-rule.json --max-urls 500
 cnry measurement-plan show <project>                    # active immutable revision
@@ -880,8 +881,11 @@ cnry measurement-plan retire <project> <stable-key>
 
 `discover` fetches a public sitemap and applies an operator-supplied deterministic
 route rule to project-owned URLs. It returns explicit proposed, alias, shared, unmatched, and excluded
-buckets; it does not infer queries or publish a plan. A rule file uses this
-shape:
+buckets; it does not infer queries or publish a plan.
+
+`folders` lists every sitemap folder on the project's domains, largest first, with its `host`, `pathTemplate`, `pages` and an `exampleUrl`. Leave out `--rule` to get only that list, then use the `host` and `pathTemplate` of the folder that holds the Properties as the rule's `primary`. `pages` is how many Targets that rule proposes before exclusions.
+
+A rule file uses this shape:
 
 ```yaml
 primary:

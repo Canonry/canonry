@@ -360,7 +360,7 @@ export const putApiV1ProjectsByName = <ThrowOnError extends boolean = false>(opt
 /**
  * Discover measurement Targets from a sitemap
  *
- * Fetches a public sitemap under bounded network policy and applies the supplied deterministic route rule to project-owned URLs. Every accepted URL is classified as proposed, alias, shared, unmatched, or excluded; no plan is published.
+ * Fetches a public sitemap under bounded network policy, lists its folders of project-owned pages, and applies the supplied deterministic route rule. With a rule, every accepted URL is classified as proposed, alias, shared, unmatched, or excluded. Without one, only the folders are listed, so a rule can be chosen from them. No plan is published.
  */
 export const postApiV1ProjectsByNameMeasurementDiscovery = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameMeasurementDiscoveryData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameMeasurementDiscoveryResponses, PostApiV1ProjectsByNameMeasurementDiscoveryErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameMeasurementDiscoveryResponses, PostApiV1ProjectsByNameMeasurementDiscoveryErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

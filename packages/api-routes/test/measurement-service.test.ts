@@ -140,7 +140,13 @@ describe('measurement discovery route', () => {
     expect(response.statusCode).toBe(200)
     const body = measurementDiscoveryResponseSchema.parse(response.json())
     expect(fetchSitemap).toHaveBeenCalledWith('https://northstar.example/sitemap.xml')
+    const folders = [
+      { host: 'northstar.example', pathTemplate: '/locations/{slug}', pages: 2, exampleUrl: 'https://northstar.example/locations/harbor' },
+      { host: 'northstar.example', pathTemplate: '/{slug}', pages: 2, exampleUrl: 'https://northstar.example/about' },
+      { host: 'homes.northstar.example', pathTemplate: '/{slug}', pages: 1, exampleUrl: 'https://homes.northstar.example/harbor' },
+    ]
     expect(body).toEqual({
+      folders,
       proposed: [{
         classification: 'proposed', reason: 'primary-match', stableKey: 'target-harbor', slug: 'harbor', label: 'Harbor',
         primaryUrl: 'https://northstar.example/locations/harbor',
@@ -164,6 +170,12 @@ describe('measurement discovery route', () => {
       }],
       diagnostics: [],
     })
+
+    const unruled = await request('POST', '/api/v1/projects/northstar/measurement-discovery', PLAN_KEY, {
+      sitemapUrl: 'https://northstar.example/sitemap.xml',
+    })
+    expect(unruled.statusCode).toBe(200)
+    expect(unruled.json()).toEqual({ folders, proposed: [], aliases: [], shared: [], unmatched: [], excluded: [], diagnostics: [] })
   })
 
   it('requires plan-write authority and surfaces bounded fetch failure without classifying', async () => {

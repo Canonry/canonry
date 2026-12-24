@@ -79,7 +79,10 @@ const registry = Object.entries({
   'packages/api-routes/src/journeys.ts': { median: 1, journeyRoutes: 1 },
   'packages/api-routes/src/market-competitor-names.ts': { readMarketCompetitorNames: 1 },
   'packages/api-routes/src/measurement-discovery-v2.ts': { proposeMeasurementDiscoveryBindings: 2, canonicalJson: 1 },
-  'packages/api-routes/src/measurement-discovery.ts': { classifyMeasurementSitemapUrls: [true, true, true, true, true, false] },
+  'packages/api-routes/src/measurement-discovery.ts': {
+    sitemapFolders: 1,
+    classifyMeasurementSitemapUrls: [true, true, true, true, true, false],
+  },
   'packages/api-routes/src/measurement-draft-actions.ts': { normalizedModels: 1 },
   'packages/api-routes/src/measurement-draft-compile.ts': { compileMeasurementDraft: 1 },
   'packages/api-routes/src/measurement-draft-repo.ts': { canonicalJsonValue: 1 },

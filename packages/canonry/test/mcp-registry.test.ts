@@ -871,6 +871,8 @@ describe('MCP tool registry', () => {
       maxUrls: 200,
     }
     expect(measurementDiscovery?.inputSchema.parse(discoveryInput)).toEqual(discoveryInput)
+    const { rule: _rule, ...folderInput } = discoveryInput
+    expect(measurementDiscovery?.inputSchema.parse(folderInput)).toEqual(folderInput)
     expect(() => measurementDiscovery?.inputSchema.parse({ ...discoveryInput, maxUrls: 10_001 })).toThrow()
     expect(() => measurementDiscovery?.inputSchema.parse({ ...discoveryInput, unknown: true })).toThrow()
 

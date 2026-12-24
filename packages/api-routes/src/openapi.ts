@@ -1398,7 +1398,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'post',
     path: '/api/v1/projects/{name}/measurement-discovery',
     summary: 'Discover measurement Targets from a sitemap',
-    description: 'Fetches a public sitemap under bounded network policy and applies the supplied deterministic route rule to project-owned URLs. Every accepted URL is classified as proposed, alias, shared, unmatched, or excluded; no plan is published.',
+    description: 'Fetches a public sitemap under bounded network policy, lists its folders of project-owned pages, and applies the supplied deterministic route rule. With a rule, every accepted URL is classified as proposed, alias, shared, unmatched, or excluded. Without one, only the folders are listed, so a rule can be chosen from them. No plan is published.',
     tags: ['measurement-plans'],
     parameters: [nameParameter],
     requestBody: {

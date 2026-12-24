@@ -257,7 +257,7 @@ describe('measurement-plan CLI commands', () => {
     expect(command('measurement-plan advanced').usage)
       .toBe('canonry measurement-plan advanced <project> <operation> [<json|->] [--format json|jsonl]')
     expect(command('measurement-plan discover').usage)
-      .toBe('canonry measurement-plan discover <project> --sitemap-url <url> --rule <yaml|json|-> [--max-urls N] [--format json]')
+      .toBe('canonry measurement-plan discover <project> --sitemap-url <url> [--rule <yaml|json|->] [--max-urls N] [--format json] (without --rule: only list the sitemap folders to choose one from)')
     expect(command('measurement-plan report').usage)
       .toBe('canonry measurement-plan report <project> --revision N [--query-class non-brand|branded|all] [--format json] (schema v2 revision: default non-brand, all pools both classes; schema v1 revision: reads every answer, refuses non-brand and branded)')
     expect(command('measurement-plan assignments apply').usage).toContain('--group KEY')
@@ -522,6 +522,11 @@ describe('measurement-plan CLI commands', () => {
         aliases: [{ host: 'directory.example', pathTemplate: '/{slug}' }],
       },
     })
+
+    await command('measurement-plan discover').run({
+      positionals: ['acme'], values: { 'sitemap-url': 'https://example.com/sitemap.xml' }, format: 'json', dryRun: false,
+    })
+    expect(discoverMeasurementTargets).toHaveBeenLastCalledWith('acme', { sitemapUrl: 'https://example.com/sitemap.xml' })
   })
 
   it('requires a positive discovery cap and report revision', async () => {

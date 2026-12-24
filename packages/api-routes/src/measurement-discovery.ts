@@ -44,7 +44,8 @@ export interface MeasurementDiscoveryRules {
 export interface MeasurementDiscoveryInput {
   /** Base domains or exact hosts that this instance is allowed to classify. */
   ownedHosts: readonly string[]
-  rules: MeasurementDiscoveryRules
+  /** Leave out to list the folders and diagnostics without classifying anything. */
+  rules?: MeasurementDiscoveryRules
   /** Sitemap URLs already collected by the caller. This function performs no I/O. */
   urls: readonly string[]
   /** Maximum number of unique canonical URLs to classify. Remaining URLs are reported as truncated. */
@@ -84,7 +85,17 @@ export interface MeasurementDiscoveryAlias {
   targetStableKey: string
 }
 
+/** A folder of owned pages, written as the primary rule that proposes a Target for each page in it. */
+export interface MeasurementDiscoveryFolder {
+  host: string
+  pathTemplate: string
+  pages: number
+  exampleUrl: string
+}
+
 export interface MeasurementDiscoveryResult {
+  /** Every folder with a page that can become a Target, largest first. */
+  folders: MeasurementDiscoveryFolder[]
   proposed: MeasurementDiscoveryCandidate[]
   aliases: MeasurementDiscoveryAlias[]
   shared: MeasurementDiscoveryItem[]
@@ -210,14 +221,17 @@ function normalizePatternValue(value: string, label: string): string {
   return normalized
 }
 
-function compileRules(input: MeasurementDiscoveryInput): { ownedHosts: string[]; rules: CompiledRules } {
-  const ownedHosts = sortedUnique(input.ownedHosts.map((host, index) => normalizeDeclaredHost(host, `ownedHosts[${index}]`)))
+function compileOwnedHosts(values: readonly string[]): string[] {
+  const ownedHosts = sortedUnique(values.map((host, index) => normalizeDeclaredHost(host, `ownedHosts[${index}]`)))
   if (ownedHosts.length === 0) {
     throw new MeasurementDiscoveryConfigurationError('ownedHosts must contain at least one hostname')
   }
+  return ownedHosts
+}
 
-  const primary = compileRouteRule(input.rules.primary, 'rules.primary', ownedHosts)
-  const aliases = (input.rules.aliases ?? []).map((rule, index) =>
+function compileRules(rules: MeasurementDiscoveryRules, ownedHosts: readonly string[]): CompiledRules {
+  const primary = compileRouteRule(rules.primary, 'rules.primary', ownedHosts)
+  const aliases = (rules.aliases ?? []).map((rule, index) =>
     compileRouteRule(rule, `rules.aliases[${index}]`, ownedHosts),
   )
   if (aliases.some((alias) => alias.host === primary.host)) {
@@ -225,18 +239,18 @@ function compileRules(input: MeasurementDiscoveryInput): { ownedHosts: string[];
   }
 
   const excludedSlugSuffixes = sortedUnique(
-    (input.rules.excludedSlugSuffixes ?? []).map((value, index) =>
+    (rules.excludedSlugSuffixes ?? []).map((value, index) =>
       normalizePatternValue(value, `rules.excludedSlugSuffixes[${index}]`),
     ),
   )
-  const excludedSlugPatterns = (input.rules.excludedSlugPatterns ?? [])
+  const excludedSlugPatterns = (rules.excludedSlugPatterns ?? [])
     .map((pattern, index) => ({
       kind: pattern.kind,
       value: normalizePatternValue(pattern.value, `rules.excludedSlugPatterns[${index}].value`),
     }))
     .sort((a, b) => compareText(`${a.kind}:${a.value}`, `${b.kind}:${b.value}`))
 
-  return { ownedHosts, rules: { primary, aliases, excludedSlugSuffixes, excludedSlugPatterns } }
+  return { primary, aliases, excludedSlugSuffixes, excludedSlugPatterns }
 }
 
 function parseSitemapUrl(value: string): ParsedSitemapUrl | null {
@@ -312,6 +326,27 @@ function item(
 }
 
 /**
+ * Group owned pages by the folder that holds them, so a caller can pick a route
+ * rule from the sitemap instead of writing one blind. A slug counts once, and
+ * only when it can name a Target, so `pages` is what the folder's rule proposes.
+ */
+function sitemapFolders(pages: readonly ParsedSitemapUrl[]): MeasurementDiscoveryFolder[] {
+  const folders = new Map<string, Omit<MeasurementDiscoveryFolder, 'pages'> & { slugs: Set<string> }>()
+  for (const page of pages) {
+    const slug = page.pathSegments.at(-1)?.trim().toLowerCase()
+    if (!slug || !stableKeyForSlug(slug)) continue
+    const pathTemplate = `/${[...page.pathSegments.slice(0, -1).map(encodeURIComponent), '{slug}'].join('/')}`
+    const key = `${page.host}${pathTemplate}`
+    const folder = folders.get(key)
+    if (folder) folder.slugs.add(slug)
+    else folders.set(key, { host: page.host, pathTemplate, exampleUrl: page.canonicalUrl, slugs: new Set([slug]) })
+  }
+  return [...folders.values()]
+    .map(({ slugs, ...folder }) => ({ ...folder, pages: slugs.size }))
+    .sort((a, b) => b.pages - a.pages || compareText(a.host, b.host) || compareText(a.pathTemplate, b.pathTemplate))
+}
+
+/**
  * Classify already-collected sitemap URLs into deterministic, reviewable target
  * proposals. The function is pure: it does not inspect a database, fetch a
  * sitemap, generate queries, or infer routes beyond the supplied literal rules.
@@ -320,7 +355,8 @@ export function classifyMeasurementSitemapUrls(input: MeasurementDiscoveryInput)
   if (!Number.isSafeInteger(input.maxUrls) || input.maxUrls < 0) {
     throw new MeasurementDiscoveryConfigurationError('maxUrls must be a non-negative safe integer')
   }
-  const { ownedHosts, rules } = compileRules(input)
+  const ownedHosts = compileOwnedHosts(input.ownedHosts)
+  const rules = input.rules ? compileRules(input.rules, ownedHosts) : null
 
   const canonicalGroups = new Map<string, ParsedSitemapUrl[]>()
   const diagnostics: MeasurementDiscoveryDiagnostic[] = []
@@ -340,6 +376,7 @@ export function classifyMeasurementSitemapUrls(input: MeasurementDiscoveryInput)
   const shared: MeasurementDiscoveryItem[] = []
   const unmatched: MeasurementDiscoveryItem[] = []
   const excluded: MeasurementDiscoveryItem[] = []
+  const owned: ParsedSitemapUrl[] = []
   const canonicalEntries = [...canonicalGroups.entries()].sort(([a], [b]) => compareText(a, b))
   let classifiedUrlCount = 0
 
@@ -364,6 +401,8 @@ export function classifyMeasurementSitemapUrls(input: MeasurementDiscoveryInput)
       diagnostics.push({ kind: 'unowned-host', url: canonicalUrl, canonicalUrl })
       continue
     }
+    owned.push(representative)
+    if (!rules) continue
 
     const primarySlug = slugForRule(representative, rules.primary)
     if (primarySlug !== null) {
@@ -445,6 +484,7 @@ export function classifyMeasurementSitemapUrls(input: MeasurementDiscoveryInput)
   const sortItems = <T extends MeasurementDiscoveryItem>(items: T[]): T[] =>
     items.sort((a, b) => compareText(a.url, b.url))
   return {
+    folders: sitemapFolders(owned),
     proposed,
     aliases: aliases.sort((a, b) => compareText(a.url, b.url)),
     shared: sortItems(shared),

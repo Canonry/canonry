@@ -4761,7 +4761,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_discovery',
     title: 'Discover measurement Targets',
-    description: 'Fetch a public sitemap under bounded network policy and deterministically classify project-owned URLs into Target proposals, aliases, shared paths, unmatched paths, and exclusions. Does not publish a plan.',
+    description: 'Fetch a public sitemap under bounded network policy, list its folders of project-owned pages, and deterministically classify those pages into Target proposals, aliases, shared paths, unmatched paths, and exclusions. Omit rule on the first call to choose one from the folders. Does not publish a plan.',
     access: 'write',
     tier: 'setup',
     inputSchema: measurementDiscoveryInputSchema,
@@ -4769,7 +4769,7 @@ const rawCanonryMcpTools = [
     openApiOperations: ['POST /api/v1/projects/{name}/measurement-discovery'],
     handler: (client, input) => client.discoverMeasurementTargets(input.project, {
       sitemapUrl: input.sitemapUrl,
-      rule: input.rule,
+      ...(input.rule === undefined ? {} : { rule: input.rule }),
       ...(input.maxUrls === undefined ? {} : { maxUrls: input.maxUrls }),
     }),
   }),

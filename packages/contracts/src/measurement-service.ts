@@ -63,7 +63,8 @@ export type MeasurementDiscoveryRule = z.infer<typeof measurementDiscoveryRuleSc
 
 /**
  * The project supplies ownership; the operator supplies only the sitemap and
- * deterministic classification rule. Fetching belongs to the adapter layer.
+ * deterministic classification rule. Without a rule the response lists the
+ * sitemap's folders to choose one from. Fetching belongs to the adapter layer.
  */
 export const measurementDiscoveryRequestSchema = z.object({
   sitemapUrl: z.string().url().refine(value => {
@@ -74,7 +75,8 @@ export const measurementDiscoveryRequestSchema = z.object({
       return false
     }
   }, 'Sitemap URL must use http or https'),
-  rule: measurementDiscoveryRuleSchema,
+  rule: measurementDiscoveryRuleSchema.optional()
+    .describe('Omit to list the sitemap folders first, then use the host and pathTemplate of one as rule.primary.'),
   maxUrls: z.number().int().positive().max(10_000).optional(),
 }).strict()
 export type MeasurementDiscoveryRequest = z.infer<typeof measurementDiscoveryRequestSchema>
@@ -123,8 +125,19 @@ export const measurementDiscoveryDiagnosticSchema = z.object({
 }).strict()
 export type MeasurementDiscoveryDiagnostic = z.infer<typeof measurementDiscoveryDiagnosticSchema>
 
-/** The wire response mirrors the pure classifier's five explicit outcome buckets. */
+/** A sitemap folder whose `host` and `pathTemplate` can be sent back unchanged as `rule.primary`. */
+export const measurementDiscoveryFolderSchema = z.object({
+  host: z.string().min(1),
+  pathTemplate: z.string().min(1),
+  pages: z.number().int().positive().describe('How many Targets this folder proposes as rule.primary, before exclusions.'),
+  exampleUrl: z.string().url(),
+}).strict()
+export type MeasurementDiscoveryFolder = z.infer<typeof measurementDiscoveryFolderSchema>
+
+/** The wire response mirrors the pure classifier's folder list and five explicit outcome buckets. */
 export const measurementDiscoveryResponseSchema = z.object({
+  folders: z.array(measurementDiscoveryFolderSchema)
+    .describe('Every sitemap folder on the project\'s domains with a page that can become a Target, largest first.'),
   proposed: z.array(measurementDiscoveryCandidateSchema),
   aliases: z.array(measurementDiscoveryAliasSchema),
   shared: z.array(discoveryItemSchema),

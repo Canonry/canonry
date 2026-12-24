@@ -13207,7 +13207,10 @@ export type LocationContext = {
 
 export type MeasurementDiscoveryRequest = {
     sitemapUrl: string;
-    rule: {
+    /**
+     * Omit to list the sitemap folders first, then use the host and pathTemplate of one as rule.primary.
+     */
+    rule?: {
         primary: {
             host: string;
             pathTemplate: string;
@@ -13226,6 +13229,18 @@ export type MeasurementDiscoveryRequest = {
 };
 
 export type MeasurementDiscoveryResponse = {
+    /**
+     * Every sitemap folder on the project's domains with a page that can become a Target, largest first.
+     */
+    folders: Array<{
+        host: string;
+        pathTemplate: string;
+        /**
+         * How many Targets this folder proposes as rule.primary, before exclusions.
+         */
+        pages: number;
+        exampleUrl: string;
+    }>;
     proposed: Array<{
         classification: 'proposed';
         reason: 'primary-match';

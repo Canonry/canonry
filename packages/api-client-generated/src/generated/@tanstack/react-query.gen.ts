@@ -857,7 +857,7 @@ export const putApiV1ProjectsByNameMutation = (options?: Partial<Options<PutApiV
 /**
  * Discover measurement Targets from a sitemap
  *
- * Fetches a public sitemap under bounded network policy and applies the supplied deterministic route rule to project-owned URLs. Every accepted URL is classified as proposed, alias, shared, unmatched, or excluded; no plan is published.
+ * Fetches a public sitemap under bounded network policy, lists its folders of project-owned pages, and applies the supplied deterministic route rule. With a rule, every accepted URL is classified as proposed, alias, shared, unmatched, or excluded. Without one, only the folders are listed, so a rule can be chosen from them. No plan is published.
  */
 export const postApiV1ProjectsByNameMeasurementDiscoveryMutation = (options?: Partial<Options<PostApiV1ProjectsByNameMeasurementDiscoveryData>>): UseMutationOptions<PostApiV1ProjectsByNameMeasurementDiscoveryResponse, PostApiV1ProjectsByNameMeasurementDiscoveryError, Options<PostApiV1ProjectsByNameMeasurementDiscoveryData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameMeasurementDiscoveryResponse, PostApiV1ProjectsByNameMeasurementDiscoveryError, Options<PostApiV1ProjectsByNameMeasurementDiscoveryData>> = {
