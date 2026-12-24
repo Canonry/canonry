@@ -825,6 +825,13 @@ export function fetchMyNewThing(name: string): Promise<MyNewDto> {
 }
 ```
 
+The public demo (`canonry demo`) serves this same build and refuses every API
+read it does not know, so a page that starts reading a new route breaks there.
+Open the route in `DEMO_READ_ROUTES` (`packages/canonry/src/demo/access.ts`)
+with sample data, or list it with its reason in
+`packages/canonry/test/demo-access.test.ts`. Run that test yourself: CI skips
+tests on some pull requests.
+
 ### Query control and measured results
 
 ProjectPage owns the measurement scope control. Place it beside the market
