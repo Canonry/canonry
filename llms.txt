@@ -1,14 +1,16 @@
 # Canonry Open Source
 
-> Canonry is an open-source, self-hosted, agent-first AEO and AI SEO platform. Track AI mentions, citations, server-side traffic and conversions, then act. Run an entire AEO operation: compare search performance and markets, diagnose gaps, prepare changes and measure again. The public documentation is available as Markdown without JavaScript or authentication.
+> Canonry is an open-source, self-hosted, agent-first AEO and AI SEO platform. Track AI mentions, citations, server-side traffic and conversions, then act. Canonry is a marketing harness for AI agents and operators: compare search performance and markets, diagnose gaps, prepare changes and measure again. The public documentation is available as Markdown without JavaScript or authentication.
 
 ## Documentation
 
-- [Overview](https://docs.canonry.ai/index.md): MIT-licensed, SQLite-backed, agent-first AEO operating platform and capability map.
-- [All features](https://docs.canonry.ai/features.md): Capabilities, integrations, and generated CLI, REST and MCP counts.
+- [Overview](https://docs.canonry.ai/index.md): MIT-licensed, SQLite-backed, agent-first marketing harness, AEO operating workflow and capability map.
+- [All features and integrations](https://docs.canonry.ai/features.md): Full map of AI providers, search, analytics, server traffic, content, local, paid media and agent workflows with CLI, REST and MCP references.
 - [Documentation index](https://docs.canonry.ai/llms.txt): Links to every published guide and reference page in Markdown.
 - [Complete documentation](https://docs.canonry.ai/llms-full.txt): The full Markdown content of every published page in one file.
 - [JSON directory](https://docs.canonry.ai/directory.json): Page titles, sections, browser URLs, Markdown URLs, and source links.
+- [Web analytics providers](https://docs.canonry.ai/web-analytics.md): Aggregate AI-referral counts and provider-specific coverage.
+- [Amplitude](https://docs.canonry.ai/web-analytics/amplitude.md): Connect and read AI-referral evidence.
 - [Getting started](https://docs.canonry.ai/quickstart.md): Install Canonry and run a first check.
 - [For AI agents](https://docs.canonry.ai/agents.md): CLI, MCP, and documentation access.
 
