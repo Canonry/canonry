@@ -141,7 +141,13 @@ describe('scripted Aero preview on the public demo', () => {
     for (const [query, mentioned] of byQuery) if (mentioned === 0) unnamed.add(query)
     expect(unnamed.size).toBeGreaterThan(0)
     expect(gaps).toContain(`**${unnamed.size} of ${byQuery.size} non-brand queries are named by no engine`)
-    for (const query of unnamed) expect(gaps).toContain(`| ${query} | RoofCraft, by 3 of 3 engines |`)
+    // The topics are the ones the Queries page files these queries under.
+    const { topics } = await read('/api/v1/projects/summit-roofing/topics')
+    const topicOf = (query: string) => topics.find((topic: Json) => topic.queries.includes(query)).name
+    for (const query of unnamed) expect(gaps).toContain(`| ${topicOf(query)} | ${query} | RoofCraft, by 3 of 3 engines |`)
+    const partial = [...gaps.matchAll(/^- (.+?), "(.+?)": /gm)]
+    expect(partial.length).toBeGreaterThan(0)
+    for (const [, topic, query] of partial) expect(topic).toBe(topicOf(query!))
 
     const insights = answer('summit-roofing', 'insights')
     const stored = await read('/api/v1/projects/summit-roofing/insights') as Json[]
