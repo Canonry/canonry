@@ -836,7 +836,7 @@ export function ConversionIntegritySection({
         ) : null}
         {workspace.contract ? (
           <>
-            <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
+            <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2 wide:grid-cols-4">
               <div>
                 <dt className="text-label-12-strong normal-case text-muted">Website event</dt>
                 <dd className="mt-1 text-label-14-strong text-heading">{workspace.contract.eventName}</dd>

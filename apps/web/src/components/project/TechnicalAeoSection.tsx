@@ -337,7 +337,7 @@ export function TechnicalAeoSection({
   const lastTimeValue = plottedPoints.at(-1)?.time
 
   return (
-    <div className="grid grid-cols-1 items-start gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_320px] min-[1400px]:grid-cols-[minmax(0,1fr)_360px]">
+    <div className="grid grid-cols-1 items-start gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_320px] wide:grid-cols-[minmax(0,1fr)_360px]">
       <section aria-labelledby={chartHeadingId} className="min-w-0">
         <h2 id={chartHeadingId} className="mb-3 text-heading-18 text-primary">
           Agent Readiness score at each scan

@@ -30,7 +30,7 @@ import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
 import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { isEmbed } from '../../api.js'
-import { companiesNamed, companyKey } from '../../lib/companies-named.js'
+import { companiesNamed, companyKey, competitorNamerFrom, type CompetitorNamer } from '../../lib/companies-named.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
@@ -404,12 +404,12 @@ export interface QueryRowSummary {
   isNotCited: boolean
 }
 
-function namedInsteadForItems(items: readonly CitationInsightVm[]): string[] {
+function namedInsteadForItems(items: readonly CitationInsightVm[], nameOf: CompetitorNamer): string[] {
   const counts = new Map<string, { label: string; count: number }>()
   for (const item of items) {
     if (historicalOnly(item)) continue
     if (mentionDisplayStatus(item) !== MentionStates['not-mentioned']) continue
-    for (const label of companiesNamed(item)) {
+    for (const label of companiesNamed(item, nameOf)) {
       const key = companyKey(label)
       const current = counts.get(key)
       if (current) current.count += 1
@@ -421,7 +421,7 @@ function namedInsteadForItems(items: readonly CitationInsightVm[]): string[] {
     .map(entry => entry.label)
 }
 
-function summarizeQueryRow(group: EvidenceGroup, previousAt: string | null, checkAt?: string): QueryRowSummary {
+function summarizeQueryRow(group: EvidenceGroup, nameOf: CompetitorNamer, previousAt: string | null, checkAt?: string): QueryRowSummary {
   let mentionPresent = 0
   let mentionMeasured = 0
   let mentionLost = 0
@@ -489,7 +489,7 @@ function summarizeQueryRow(group: EvidenceGroup, previousAt: string | null, chec
     citedModelChanged,
     hasComparableCheck,
     previousDate,
-    namedInstead: namedInsteadForItems(group.rawItems),
+    namedInstead: namedInsteadForItems(group.rawItems, nameOf),
     isLost: mentionLost > 0 || citedLost > 0,
     isGained: mentionGained > 0 || citedGained > 0,
     isNotMentioned: mentionMeasured > 0 && mentionPresent === 0,
@@ -499,6 +499,8 @@ function summarizeQueryRow(group: EvidenceGroup, previousAt: string | null, chec
 
 export interface EvidenceTallyResult {
   rows: QueryRowSummary[]
+  /** Names a tracked competitor the way most of these answers spell it. */
+  nameOf: CompetitorNamer
   totalCount: number
   lostCount: number
   gainedCount: number
@@ -555,7 +557,8 @@ export function tallyEvidenceQueries(
 
   const groups = [...map.values()]
   const previousDate = checkBefore(groups.flatMap(group => group.rawItems), checkAt)
-  const summaries = groups.map(group => summarizeQueryRow(group, previousDate, checkAt))
+  const nameOf = competitorNamerFrom(evidence)
+  const summaries = groups.map(group => summarizeQueryRow(group, nameOf, previousDate, checkAt))
   // Sort worst first: most mention losses, most citation losses, lowest mention rate, lowest citation rate, A to Z.
   summaries.sort((a, b) => {
     if (b.mentionLost !== a.mentionLost) return b.mentionLost - a.mentionLost
@@ -612,6 +615,7 @@ export function tallyEvidenceQueries(
 
   return {
     rows: summaries,
+    nameOf,
     totalCount: summaries.length,
     lostCount: summaries.filter(row => row.isLost).length,
     gainedCount: summaries.filter(row => row.isGained).length,
@@ -1065,7 +1069,7 @@ function AppQueriesList({
                                 : evalPair.citationNotMeasured
                                   ? CITATION_NOT_MEASURED.label
                                   : 'Not checked'
-                            const insteadList = namedInsteadForItems([item])
+                            const insteadList = namedInsteadForItems([item], tally.nameOf)
                             const enginePlace = [
                               item.provider ? providerDisplayName(item.provider) : 'Unknown engine',
                               !compareLocations && item.location ? item.location : null,

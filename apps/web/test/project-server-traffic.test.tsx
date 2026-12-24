@@ -23,7 +23,7 @@ const sources = [
   { id: 'edge', displayName: 'Edge logs', status: 'connected' },
 ].map(source => ({ ...source, sourceType: 'cloudflare', lastSyncedAt: '2026-10-30T23:00:00.000Z', lastError: null }))
 
-async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewer = false) {
+async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewer = false, pages: { path: string; aiCrawlerHits: number; aiUserFetchHits: number; aiReferralArrivals: number }[] = []) {
   const fixture = createDashboardFixture()
   const project = fixture.dashboard.projects[0]!.project
   const traffic = `/api/v1/projects/${encodeURIComponent(project.name)}/traffic`
@@ -50,7 +50,7 @@ async function openTab(state: 'configured' | 'empty' | 'error' | 'global', viewe
       ? jsonResponse({ error: { message: 'Traffic sources temporarily unavailable' } }, 503)
       : jsonResponse({ sources: state === 'empty' ? [] : sources })
     if (pathname === traffic + '/pages') {
-      return jsonResponse({ pages: [], total: 0, nextCursor: null, traffic: { aiCrawlerHits: 137, aiCrawlerVerifiedHits: 100 } })
+      return jsonResponse({ pages, total: pages.length && pages.length + 40, nextCursor: pages.length ? 'more' : null, traffic: { aiCrawlerHits: 137, aiCrawlerVerifiedHits: 100 } })
     }
     const defaultTotals = {
       crawlerHits: 137, crawlerContentHits: 137, crawlerInfraHits: 0,
@@ -153,8 +153,40 @@ test('Server traffic keeps partial days within the chart window and allows measu
   expect(screen.queryByText(/Edge logs|Origin logs/)).toBeNull()
 })
 
-test('a project without sources opens setup and lets the operator dismiss it', async () => {
+test('the pages list ranks the strongest page first and sorts by any column', async () => {
+  const page = (path: string, aiCrawlerHits: number, aiUserFetchHits: number, aiReferralArrivals: number) => ({ path, aiCrawlerHits, aiUserFetchHits, aiReferralArrivals })
+  await openTab('configured', false, [page('/about', 3, 0, 5), page('/care', 3, 8, 0), page('/visit', 9, 1, 1), page('/zen', 0, 0, 0)])
+  const table = await screen.findByRole('table', { name: '' })
+  const paths = () => within(table).getAllByRole('row').slice(1).map(row => row.querySelector('td')!.textContent)
+  const sorted = () => within(table).getAllByRole('columnheader').filter(header => header.hasAttribute('aria-sort')).map(header => [header.textContent, header.getAttribute('aria-sort')])
+  const note = () => screen.queryByText(/Sorted within the 4 pages read so far/)
+
+  // Two pages tie on crawls, so the one AI companies and their readers used more comes first.
+  await waitFor(() => expect(paths()).toEqual(['/visit', '/care', '/about', '/zen']))
+  expect(sorted()).toEqual([['Read by crawlers', 'descending']])
+  expect(note()).toBeNull()
+
+  // The server ranked the first pages by crawls, so another order covers only the pages read so far, and says so.
+  fireEvent.click(within(table).getByRole('button', { name: 'Arrivals' }))
+  expect(paths()).toEqual(['/about', '/visit', '/care', '/zen'])
+  expect(note()).toBeTruthy()
+  fireEvent.click(within(table).getByRole('button', { name: 'Arrivals' }))
+  expect(sorted()).toEqual([['Arrivals', 'ascending']])
+  fireEvent.click(within(table).getByRole('button', { name: 'Page' }))
+  expect(paths()).toEqual(['/about', '/care', '/visit', '/zen'])
+
+  // Picking another number above asks the server for that order, so the list follows it again.
+  fireEvent.click(screen.getByRole('tab', { name: /^Pages opened for an answer/ }))
+  await waitFor(() => expect(paths()).toEqual(['/care', '/visit', '/about', '/zen']))
+  expect(sorted()).toEqual([['Opened for an answer', 'descending']])
+  expect(note()).toBeNull()
+})
+
+test('a project without sources says so, and opens setup only when the operator asks', async () => {
   await openTab('empty')
+  const connect = await screen.findByRole('button', { name: 'Connect server logs' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(connect)
   const dialog = await screen.findByRole('dialog', { name: 'Connect a traffic source' })
   fireEvent.keyDown(dialog, { key: 'Escape' })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

@@ -80,6 +80,7 @@ import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { Field, Fields, Saves } from '../shared/SettingRows.js'
+import { SortableHeader, type SortDir } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../ui/sheet.js'
@@ -88,7 +89,6 @@ type ConversionsReport = '' | 'ads'
 type AdsListTab = 'camps' | 'linked' | 'actions' | 'tags'
 type AdsChartMetric = 'spent' | 'clicks' | 'conversions'
 type ChannelSortKey = 'channel' | 'events' | 'rate' | 'change'
-type SortDir = 'asc' | 'desc'
 
 export interface ConversionsSectionProps {
   projectName: string
@@ -752,21 +752,21 @@ function KeyEventsView({
   return (
     <>
       <div data-numbers="" className="tabs flex flex-col border-b border-(--line-row) min-[960px]:flex-row min-[960px]:items-end">
-        <div role="tablist" aria-label="Key events metrics" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 min-[1400px]:gap-x-10">
+        <div role="tablist" aria-label="Key events metrics" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 wide:gap-x-10">
           <button
             type="button"
             role="tab"
             aria-selected="true"
             tabIndex={0}
-            className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6 text-left after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-(--color-text-primary) focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)"
+            className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6 text-left after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-(--color-text-primary) focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)"
           >
             <span className="text-copy-15 font-medium text-primary">Key events</span>
-            <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap">
+            <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
               {notSyncedYet || totalKeyEvents === null ? (
                 <span className="soft v8-soft self-center">Not read yet</span>
               ) : (
                 <span
-                  className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary"
+                  className="text-heading-32 wide:text-heading-40 tabular-nums text-primary"
                   title={totalKeyEvents.toLocaleString('en-US')}
                 >
                   {formatNumber(totalKeyEvents)}
@@ -782,13 +782,13 @@ function KeyEventsView({
             </span>
           </button>
 
-          <div className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6">
+          <div className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6">
             <span className="text-copy-15 font-medium text-secondary">Per 100 visits</span>
-            <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap">
+            <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
               {notSyncedYet || perHundredRate === null ? (
                 <span className="soft v8-soft self-center">Not read yet</span>
               ) : (
-                <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                   {perHundredRate.toFixed(1)}
                 </span>
               )}
@@ -806,14 +806,14 @@ function KeyEventsView({
             </span>
           </div>
 
-          <div className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6">
+          <div className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6">
             <span className="text-copy-15 font-medium text-secondary">Conversions from search</span>
-            <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap">
+            <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
               {notSyncedYet || leadsNeverSynced ? (
                 <span className="soft v8-soft self-center">Not read yet</span>
               ) : (
                 <span
-                  className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary"
+                  className="text-heading-32 wide:text-heading-40 tabular-nums text-primary"
                   title={searchEvents.toLocaleString('en-US')}
                 >
                   {formatNumber(searchEvents)}
@@ -831,14 +831,14 @@ function KeyEventsView({
             </span>
           </div>
 
-          <div className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6">
+          <div className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6">
             <span className="text-copy-15 font-medium text-secondary">Conversions from AI</span>
-            <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap">
+            <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
               {notSyncedYet || leadsNeverSynced ? (
                 <span className="soft v8-soft self-center">Not read yet</span>
               ) : (
                 <span
-                  className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary"
+                  className="text-heading-32 wide:text-heading-40 tabular-nums text-primary"
                   title={aiEvents.toLocaleString('en-US')}
                 >
                   {formatNumber(aiEvents)}
@@ -941,58 +941,10 @@ function KeyEventsView({
               <table aria-labelledby="channels-list-heading" className="w-full table-fixed border-collapse">
                 <thead>
                   <tr>
-                    <th
-                      scope="col"
-                      aria-sort={sortKey === 'channel' ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
-                      className="h-11 border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary whitespace-nowrap"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleChannelSort('channel')}
-                        className="inline-flex items-center gap-1 text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                      >
-                        Channel
-                      </button>
-                    </th>
-                    <th
-                      scope="col"
-                      aria-sort={sortKey === 'events' ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
-                      className="h-11 w-[140px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary whitespace-nowrap"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleChannelSort('events')}
-                        className="inline-flex items-center gap-1 text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                      >
-                        Conversions
-                      </button>
-                    </th>
-                    <th
-                      scope="col"
-                      aria-sort={sortKey === 'rate' ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
-                      className="h-11 w-[160px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary whitespace-nowrap"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleChannelSort('rate')}
-                        className="inline-flex items-center gap-1 text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                      >
-                        Per 100 visits
-                      </button>
-                    </th>
-                    <th
-                      scope="col"
-                      aria-sort={sortKey === 'change' ? (sortDir === 'asc' ? 'ascending' : 'descending') : undefined}
-                      className="h-11 w-[256px] border-b border-(--line-control) pr-4 text-left text-label-14 font-normal text-secondary whitespace-nowrap"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleChannelSort('change')}
-                        className="inline-flex items-center gap-1 text-secondary hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                      >
-                        Change
-                      </button>
-                    </th>
+                    <SortableHeader label="Channel" dir={sortKey === 'channel' ? sortDir : null} onClick={() => toggleChannelSort('channel')} />
+                    <SortableHeader label="Conversions" className="w-[140px]" dir={sortKey === 'events' ? sortDir : null} onClick={() => toggleChannelSort('events')} />
+                    <SortableHeader label="Per 100 visits" className="w-[160px]" dir={sortKey === 'rate' ? sortDir : null} onClick={() => toggleChannelSort('rate')} />
+                    <SortableHeader label="Change" className="w-[256px]" dir={sortKey === 'change' ? sortDir : null} onClick={() => toggleChannelSort('change')} />
                   </tr>
                 </thead>
                 <tbody>

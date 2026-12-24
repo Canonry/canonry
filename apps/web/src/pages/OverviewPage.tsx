@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState, type MouseEvent } from 'react'
-import { AlertTriangle, ArrowDownRight, ArrowUpDown, ArrowUpRight, ChevronDown, ChevronRight, Plus } from 'lucide-react'
+import { AlertTriangle, ArrowDownRight, ArrowUpDown, ArrowUpRight, ChevronRight, Plus } from 'lucide-react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameVisibilityReport } from '@canonry/canonry-api-client'
@@ -36,6 +36,7 @@ import { Button } from '../components/ui/button.js'
 import { ActionMenu } from '../components/shared/ActionMenu.js'
 import { DataTableSearch } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
+import { SortableHeader, type SortDir } from '../components/shared/SortableHeader.js'
 import { StoppedUpdates } from '../components/shared/StoppedUpdates.js'
 import { apiErrorDetails, heyClient, isEmbed, isPublicDemo } from '../api.js'
 import { sourceUpdates, type SourceUpdates } from '../lib/source-updates.js'
@@ -51,6 +52,13 @@ type OverviewView = typeof VIEW_VALUES[number]
 
 const METRIC_VALUES = ['mentioned', 'cited', 'visits'] as const
 type OverviewMetric = typeof METRIC_VALUES[number]
+
+/** The table's columns that hold a number, each one a metric of the cards. */
+const OVERVIEW_COLUMNS: readonly { metric: OverviewMetric; label: string }[] = [
+  { metric: 'mentioned', label: 'Mentioned' },
+  { metric: 'cited', label: 'Cited' },
+  { metric: 'visits', label: 'Visits, 30 days' },
+]
 
 const QUERY_CLASS_VALUES = [QueryClasses['non-brand'], QueryClasses.branded] as const
 type OverviewQueryClass = typeof QUERY_CLASS_VALUES[number]
@@ -282,6 +290,8 @@ interface SignalDelta {
 interface OtherRealMove {
   queryClass: QueryClass
   signal: 'mentioned' | 'cited'
+  /** Where this class and signal stand now, so a drop never reads as a change of the number beside it. */
+  rate: ResolvedRate
   deltaFraction: number
   title: string
 }
@@ -467,8 +477,9 @@ function DeltaBadge({
   const Icon = direction === 'up' ? ArrowUpRight : ArrowDownRight
   const toneClass = !real ? 'text-secondary' : direction === 'up' ? 'text-positive' : 'text-negative'
   return (
-    <span className={cn('inline-flex items-center gap-1 text-copy-14 font-medium whitespace-nowrap', toneClass)} title={title}>
-      <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+    <span className={cn('inline-flex items-baseline gap-1 text-copy-14 font-medium whitespace-nowrap', toneClass)} title={title}>
+      <Icon className="size-3.5 shrink-0 self-center" aria-hidden="true" />
+      <span className="sr-only">{direction === 'up' ? 'Up' : 'Down'}</span>
       <span>{text}</span>
     </span>
   )
@@ -780,6 +791,7 @@ export function OverviewPage() {
             otherRealDrop = {
               queryClass: cls,
               signal: sig,
+              rate: toResolvedRate(pop?.summary[signalFieldOf(sig)], undefined, cls),
               deltaFraction: change.delta,
               title: changeCounts(change, latestCheckAt),
             }
@@ -868,9 +880,8 @@ export function OverviewPage() {
       return b.latestCheckAt.localeCompare(a.latestCheckAt)
     }
     const metricValue = (row: ProjectRowVm): number | null => {
-      if (prefs.view === 'charts' && prefs.metric === 'visits') return row.visits.sessions
-      if (prefs.view === 'charts' && prefs.metric === 'cited') return row.selectedCitation.rate
-      return row.selectedMention.rate
+      if (prefs.metric === 'visits') return row.visits.sessions
+      return (prefs.metric === 'cited' ? row.selectedCitation : row.selectedMention).rate
     }
 
     // Visits order by their own change: real moves first, then small ones, then projects whose visits have none.
@@ -987,9 +998,10 @@ export function OverviewPage() {
   const tableMeasuredRows = prefs.order === 'biggest-drop' ? sortedRows.filter(hasOrMayHaveChecks) : sortedRows
   const tableVisitsOnlyRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => !hasOrMayHaveChecks(row)) : []
 
-  const toggleColumnOrder = (target: OverviewOrder) => {
-    updatePrefs({ order: prefs.order === target ? 'biggest-drop' : target })
-  }
+  // A column's own order: highest first, then lowest first. The menu's other orders belong to no column.
+  const columnDir = (metric: OverviewMetric): SortDir | null =>
+    prefs.metric !== metric ? null : prefs.order === 'highest' ? 'desc' : prefs.order === 'lowest' ? 'asc' : null
+  const sortByColumn = (metric: OverviewMetric) => updatePrefs({ metric, order: columnDir(metric) === 'desc' ? 'lowest' : 'highest' })
 
   return (
     <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room max-sm:px-4 max-sm:py-4'} data-overview>
@@ -1113,7 +1125,7 @@ export function OverviewPage() {
                 {visitsOnlyCards.length > 0 && (
                   <section aria-label="Visits only" className={measuredCards.length > 0 ? 'mt-14' : ''}>
                     <h2 className="mb-5 text-heading-18 text-primary">Visits only</h2>
-                    <div className="grid grid-cols-4 gap-6 max-[1399px]:grid-cols-2 max-sm:grid-cols-1">
+                    <div className="grid grid-cols-2 gap-6 wide:grid-cols-4 max-sm:grid-cols-1">
                       {visitsOnlyCards.map(row => (
                         <OverviewProjectCard
                           key={row.item.project.id}
@@ -1133,53 +1145,22 @@ export function OverviewPage() {
             // `relative` keeps the visually hidden labels inside the box that scrolls. Without it they widen the page.
             <div className="@container relative overflow-x-auto">
               {/* The project column takes what the others leave, so the least width leaves room for a name. */}
-              <table className="w-full min-w-[916px] border-collapse table-fixed max-xl:min-w-[720px] max-sm:min-w-[650px]">
+              <table className="w-full min-w-[916px] border-collapse table-fixed @max-[920px]:min-w-[720px] max-sm:min-w-[650px]">
                 <colgroup>
                   <col />
-                  <col className="w-[136px] max-xl:w-[98px]" />
-                  <col className="w-[128px] max-xl:w-[98px]" />
-                  <col className="w-[184px] max-xl:w-[130px]" />
-                  <col className="w-[224px] max-xl:w-[150px]" />
+                  <col className="w-[136px] @max-[920px]:w-[98px]" />
+                  <col className="w-[128px] @max-[920px]:w-[98px]" />
+                  <col className="w-[184px] @max-[920px]:w-[130px]" />
+                  <col className="w-[224px] @max-[920px]:w-[150px]" />
                   <col className="w-11" />
                 </colgroup>
                 <thead>
                   <tr className="border-b border-(--line-control)">
-                    <th scope="col" aria-sort={prefs.order === 'name' ? 'ascending' : undefined} className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
-                      <button
-                        type="button"
-                        title="Sort by project"
-                        onClick={() => toggleColumnOrder('name')}
-                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                      >
-                        <span>Project</span>
-                        {prefs.order === 'name' && <ChevronDown className="size-3.5" aria-hidden="true" />}
-                      </button>
-                    </th>
-                    <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
-                      <button
-                        type="button"
-                        title="Sort by mentioned"
-                        onClick={() => toggleColumnOrder('highest')}
-                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                      >
-                        <span>Mentioned</span>
-                        {prefs.order === 'highest' && <ChevronDown className="size-3.5" aria-hidden="true" />}
-                      </button>
-                    </th>
-                    <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
-                      <button
-                        type="button"
-                        title="Sort by cited"
-                        onClick={() => toggleColumnOrder('lowest')}
-                        className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                      >
-                        <span>Cited</span>
-                        {prefs.order === 'lowest' && <ChevronDown className="size-3.5" aria-hidden="true" />}
-                      </button>
-                    </th>
-                    <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
-                      Visits, 30 days
-                    </th>
+                    <SortableHeader label="Project" dir={prefs.order === 'name' ? 'asc' : null}
+                      onClick={() => updatePrefs({ order: prefs.order === 'name' ? 'biggest-drop' : 'name' })} />
+                    {OVERVIEW_COLUMNS.map(({ metric, label }) => (
+                      <SortableHeader key={metric} label={label} dir={columnDir(metric)} onClick={() => sortByColumn(metric)} />
+                    ))}
                     <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
                       Latest check
                     </th>
@@ -1258,13 +1239,11 @@ function OverviewProjectCard({
   const showOtherDrop = !isVisits
     && row.otherRealDrop !== null
     && ((metric === 'mentioned' ? row.selectedMentionDelta : row.selectedCitationDelta)?.real !== true)
-  const targetQueryClass = !isVisits && showOtherDrop && row.otherRealDrop
-    ? row.otherRealDrop.queryClass
-    : queryClass
+  const otherDrop = showOtherDrop ? row.otherRealDrop : null
+  const targetQueryClass = otherDrop?.queryClass ?? queryClass
   const rate = metric === 'cited' ? row.selectedCitation : row.selectedMention
   const delta = metric === 'cited' ? row.selectedCitationDelta : row.selectedMentionDelta
   const visitsDelta = visitsChangeDelta(row.visits)
-
 
   const rateTitle = isVisits
     ? (row.visits.sessions !== null ? `${row.visits.sessions.toLocaleString('en-US')} visits` : undefined)
@@ -1329,7 +1308,7 @@ function OverviewProjectCard({
                 : visitsEnded(row.visits) ? <VisitsEnded visits={row.visits} /> : 'Visits are not synced yet'}
             </span>
           ) : (
-            <div className="col-span-2 flex flex-wrap items-end gap-x-3">
+            <div className="col-span-2 flex flex-wrap items-baseline gap-x-3">
               <span
                 className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
                 title={rateTitle}
@@ -1337,7 +1316,7 @@ function OverviewProjectCard({
                 {formatNumber(row.visits.sessions)}
                 <span className="text-copy-15 font-normal tracking-normal text-secondary">visits</span>
               </span>
-              <span className={cn('ml-auto', small ? 'mb-0.5' : 'mb-[3px]')}>
+              <span className="ml-auto">
                 {visitsDelta && (
                   <DeltaBadge
                     direction={visitsDelta.direction}
@@ -1350,7 +1329,7 @@ function OverviewProjectCard({
             </div>
           )
         ) : (
-          <div className="col-span-2 flex flex-wrap items-end gap-x-3">
+          <div className="col-span-2 flex flex-wrap items-baseline gap-x-3">
             <span
               className={cn('flex items-baseline gap-2 whitespace-nowrap text-primary tabular-nums', small ? 'text-heading-28' : 'text-heading-36')}
               title={rateTitle}
@@ -1363,21 +1342,14 @@ function OverviewProjectCard({
                 </span>
               )}
             </span>
-            <span className={cn('ml-auto', small ? 'mb-0.5' : 'mb-[3px]')}>
-              {showOtherDrop && row.otherRealDrop ? (
-                <DeltaBadge
-                  direction="down"
-                  text={`${formatPointsLabel(row.otherRealDrop.deltaFraction)} ${CLASS_WORD[row.otherRealDrop.queryClass]}${row.otherRealDrop.signal === 'cited' ? ' cited' : ''}`}
-                  real
-                  title={row.otherRealDrop.title}
-                />
-              ) : delta?.unavailableText ? (
+            <span className="ml-auto">
+              {delta?.unavailableText ? (
                 <span className="text-copy-14 text-secondary" title={delta.unavailableTitle}>
                   {delta.unavailableText}
                 </span>
               ) : delta ? (
                 delta.direction === 'none' ? (
-                  <span className="text-copy-14 text-secondary" title={delta.title}>About the same</span>
+                  <span className="text-copy-14 text-secondary" title={delta.title}>No change</span>
                 ) : (
                   <DeltaBadge
                     direction={delta.direction}
@@ -1388,11 +1360,22 @@ function OverviewProjectCard({
                 )
               ) : null}
             </span>
+            {otherDrop && (
+              <span className="mt-1 flex w-full items-baseline justify-between gap-x-3 text-copy-14 text-secondary" title={otherDrop.title}>
+                <span className="min-w-0">
+                  {otherDrop.queryClass === rate.queryClass ? null : `${CLASS_TITLE_WORD[otherDrop.queryClass]} `}
+                  <span className="font-medium text-primary tabular-nums">{formatPercent(otherDrop.rate.rate, RatioUnits.fraction)}</span>
+                  {` ${otherDrop.signal}`}
+                </span>
+                <DeltaBadge direction="down" text={formatPointsLabel(otherDrop.deltaFraction)} real />
+              </span>
+            )}
           </div>
         )}
       </div>
 
-      <div className={small ? 'mt-2' : 'mt-3'}>
+      {/* Cards in one row end on one line, also when one says more. */}
+      <div className={cn('mt-auto', small ? 'pt-2' : 'pt-3')}>
         <OverviewSparkline
           points={sparkPoints}
           height={sparkHeight}

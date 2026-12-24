@@ -106,7 +106,7 @@ test('the change over the chart leads to the queries behind it, and the list kee
 
   await waitFor(() => expect(queries()).toEqual(['dog friendly hotel', 'spa weekend']))
   expect(tabs()).toEqual(['All 4', 'Lost 2 (shown)', 'Gained 2'])
-  expect(screen.getByRole('button', { name: 'Queries', pressed: true })).toBeTruthy()
+  expect(screen.getByRole('radio', { name: 'Queries', checked: true })).toBeTruthy()
   expect(document.activeElement?.textContent).toBe('Breakdown')
 
   // The tabs narrow the same list, and the search narrows what they show.
@@ -117,7 +117,7 @@ test('the change over the chart leads to the queries behind it, and the list kee
   expect(asked.at(-1)).toEqual({ change: 'gained', search: 'beach' })
 
   // The link shows all of them again, also from another breakdown and after a search.
-  fireEvent.click(screen.getByRole('button', { name: 'Properties' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Properties' }))
   fireEvent.click(screen.getByRole('button', { name: '2 queries lost' }))
   await waitFor(() => expect(queries()).toEqual(['dog friendly hotel', 'spa weekend']))
   expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('')
@@ -125,7 +125,7 @@ test('the change over the chart leads to the queries behind it, and the list kee
 
 test('each answer says what it did since the check before', async () => {
   await open()
-  fireEvent.click(await screen.findByRole('button', { name: 'Queries' }))
+  fireEvent.click(await screen.findByRole('radio', { name: 'Queries' }))
   await waitFor(() => expect(queries()).toHaveLength(4))
   const marks = [...results().querySelectorAll<HTMLElement>('.measurement-engine-result')]
     .map(line => within(line).queryAllByTitle(/since Sep 6$/).map(mark => [mark.textContent, mark.title]))
@@ -142,14 +142,14 @@ test('a direction no query moved in says so', async () => {
   // One direction moved, so only that one has a link.
   expect(await screen.findByRole('button', { name: '1 query lost' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: /gained/ })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Queries' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Queries' }))
   fireEvent.click(await screen.findByRole('tab', { name: 'Gained 0' }))
   expect(await screen.findByText('No query gained an answer since Sep 6.')).toBeTruthy()
 })
 
 test('two checks on one day are one point on the chart, so nothing compares the second with the first', async () => {
   await open({ before: 'sep-13' })
-  fireEvent.click(await screen.findByRole('button', { name: 'Queries' }))
+  fireEvent.click(await screen.findByRole('radio', { name: 'Queries' }))
   await waitFor(() => expect(queries()).toHaveLength(4))
   expect(screen.queryByRole('tab', { name: /Lost/ })).toBeNull()
   expect(screen.queryByRole('button', { name: /queries lost|gained/ })).toBeNull()

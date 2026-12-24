@@ -1142,7 +1142,7 @@ export function GbpSection({
       ) : null}
 
       <div data-numbers="" className="tabs flex flex-col border-b border-(--line-row) min-[960px]:flex-row min-[960px]:items-end">
-        <div role="tablist" aria-label="Local presence figures" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 min-[1400px]:gap-x-10">
+        <div role="tablist" aria-label="Local presence figures" className="flex flex-wrap items-stretch gap-x-6 gap-y-3 wide:gap-x-10">
           {(['shown', 'site', 'calls', 'way'] as const).map((key) => {
             const active = selectedMetric === key
             const currentVal = metricValueFor(activeTotals, key)
@@ -1156,7 +1156,7 @@ export function GbpSection({
                 tabIndex={active ? 0 : -1}
                 onClick={() => setSelectedMetric(key)}
                 className={cn(
-                  'tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6 text-left',
+                  'tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6 text-left',
                   "after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:transition-colors after:duration-150",
                   active ? 'after:bg-(--color-text-primary)' : 'after:bg-transparent hover:after:bg-(--line-control)',
                   'focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)',
@@ -1165,9 +1165,9 @@ export function GbpSection({
                 <span className={cn('text-copy-15 font-medium transition-colors', active ? 'text-primary' : 'text-secondary')}>
                   {LOCAL_METRIC_META[key].label}
                 </span>
-                <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap">
+                <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
                   <span
-                    className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary"
+                    className="text-heading-32 wide:text-heading-40 tabular-nums text-primary"
                     title={currentVal.toLocaleString('en-US')}
                   >
                     {formatNumber(currentVal)}
@@ -1180,13 +1180,13 @@ export function GbpSection({
             )
           })}
 
-          <div className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6">
+          <div className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6">
             <span className="text-copy-15 font-medium text-secondary">Rating</span>
-            <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap">
+            <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
               {weightedRating === null ? (
                 <span className="soft v8-soft self-center">No reviews yet</span>
               ) : (
-                <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                   {weightedRating.toFixed(1)}
                 </span>
               )}

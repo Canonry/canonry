@@ -5,6 +5,15 @@
 @import "./check-breakdown.css";
 @import "./competitors.css";
 
+/* A window of 1400px or more. A report that Aero stands beside has less room than its window, so it keeps the narrower layout. */
+@custom-variant wide {
+  @media (width >= 1400px) {
+    &:not(:where(.app-shell:has(> .aero-dock[data-narrow]) *)) {
+      @slot;
+    }
+  }
+}
+
 @theme inline {
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
@@ -1485,20 +1494,24 @@
     }
   }
 
-  /* Segmented control: an inset track with a raised selected chip. Used for the
-     trend chart's metric / series / window toggles. */
+  /* Segmented control: an inset track with a raised selected chip. Every switch
+     between a few views uses it, at the height of the menus beside it. */
   .segmented {
     @apply inline-flex max-w-full flex-wrap items-center gap-0.5 rounded-md border border-base bg-surface-inset p-0.5;
   }
 
   .segmented-option {
-    @apply rounded-md px-2.5 py-1.5 text-secondary transition-colors text-button-14;
+    @apply rounded-md px-3 py-[5px] text-secondary transition-colors text-copy-15-strong;
     @apply hover:text-heading;
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500/50;
   }
 
   .segmented-option-active {
     @apply bg-bg text-heading shadow-sm inset-ring inset-ring-mono-700/60;
+  }
+
+  .app-shell-embed .segmented-option {
+    @apply px-2.5 py-1.5 text-button-14;
   }
 
   .theme-toggle {
@@ -2981,11 +2994,10 @@
     @apply px-3 py-2.5 text-neutral tabular-nums;
   }
 
-  .report-breakdown .evidence-table th {
-    @apply px-3 text-secondary text-label-13;
-  }
-
-  .report-breakdown .evidence-table td { @apply px-3 py-2; }
+  /* The same table as the queries under the next tab: a plain header, and names on the page's left edge. */
+  .report-breakdown .evidence-table { --table-heading-bg: transparent; }
+  .report-breakdown .evidence-table th { @apply h-11 p-0 pr-4 font-normal text-secondary text-copy-14; }
+  .report-breakdown .evidence-table td { @apply p-0 py-2 pr-4; }
   .report-breakdown .evidence-table tbody tr { @apply border-b border-default; }
 
   .report-competitors thead th { @apply px-3 text-label-13 text-secondary; }

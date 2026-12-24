@@ -27,7 +27,7 @@ import { fetchRunDetail, type GroundingSource } from '../../api.js'
 import { evidenceRowPlace } from '../../build-dashboard.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
-import { companiesNamed } from '../../lib/companies-named.js'
+import { companiesNamed, competitorNamerFrom } from '../../lib/companies-named.js'
 import { addEvidenceAnswer, type EvidenceSlot } from '../../lib/evidence-slot.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
@@ -679,7 +679,7 @@ export function EvidenceDetailModal({
     : null
 
   // Competitor names mentioned in prose
-  const competitorNames = companiesNamed(display)
+  const competitorNames = companiesNamed(display, competitorNamerFrom(project.visibilityEvidence))
 
   // Cached sentiment verdict (when SentimentContext / QueryClient has loaded it)
   const sentimentVerdict = readCachedSentimentVerdict(queryClient, project.project.name, {

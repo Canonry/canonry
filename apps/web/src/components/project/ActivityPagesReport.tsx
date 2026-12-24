@@ -15,6 +15,7 @@ import {
 import { heyClient } from '../../api.js'
 import { TRAFFIC_STALE_MS } from '../../queries/query-client.js'
 import { DataTableSearch, MiddleTruncatedText, ShowMoreRows, urlSearchText } from '../shared/DataTableControls.js'
+import { SortableHeader } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
 import {
   activityDailyCountChange,
@@ -22,7 +23,6 @@ import {
   ActivityErrorState,
   activityPageLabel,
   activityRelativeRatioChange,
-  ActivitySortHeader,
   formatDateSpan,
 } from './ActivityParts.js'
 
@@ -338,34 +338,29 @@ export function ActivityPagesReport({
                 </colgroup>
                 <thead>
                   <tr>
-                    <ActivitySortHeader
+                    <SortableHeader
                       label="Page"
-                      active={activeSort === 'page'}
-                      dir="asc"
+                      dir={activeSort === 'page' ? 'asc' : null}
                       onClick={() => setSort('page')}
-                      align="left"
                       title="Sort by page, A to Z"
                     />
-                    <ActivitySortHeader
+                    <SortableHeader
                       label="Views"
-                      active={activeSort === 'views'}
-                      dir="desc"
+                      dir={activeSort === 'views' ? 'desc' : null}
                       onClick={() => setSort('views')}
                       align="right"
                       title="Sort by views"
                     />
-                    <ActivitySortHeader
+                    <SortableHeader
                       label="Visitors"
-                      active={activeSort === 'visitors'}
-                      dir="desc"
+                      dir={activeSort === 'visitors' ? 'desc' : null}
                       onClick={() => setSort('visitors')}
                       align="right"
                       title="Sort by visitors"
                     />
-                    <ActivitySortHeader
+                    <SortableHeader
                       label="Average time"
-                      active={activeSort === 'time' || activeSort === 'time-asc'}
-                      dir={activeSort === 'time-asc' ? 'asc' : 'desc'}
+                      dir={activeSort === 'time-asc' ? 'asc' : activeSort === 'time' ? 'desc' : null}
                       onClick={toggleTimeSort}
                       align="right"
                       title={activeSort === 'time' ? 'Sort by time, shortest first' : 'Sort by time, longest first'}

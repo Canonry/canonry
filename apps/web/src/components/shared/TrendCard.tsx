@@ -239,7 +239,7 @@ function ChangeLine({ change, hideBasis, variant = 'classic', inline = false }: 
 }) {
   if (!change) return null
   if (variant === 'v8') {
-    const sizeClass = inline ? 'text-copy-14 min-[1400px]:text-copy-15' : 'text-copy-14'
+    const sizeClass = inline ? 'text-copy-14 wide:text-copy-15' : 'text-copy-14'
     if (change.kind === 'note') return <span className={`delta ${sizeClass} text-secondary`}>{change.text}</span>
     if (change.direction === 'flat') {
       return <span className={`delta ${sizeClass} font-medium text-secondary`}>No change{hideBasis ? '' : ` ${change.basis}`}</span>
@@ -280,7 +280,7 @@ function FigureValue({ figure, active, compact, variant = 'classic', inlineChang
     }
     return (
       <>
-        <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary" title={figure.exactValue}>{figure.value}</span>
+        <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary" title={figure.exactValue}>{figure.value}</span>
         {inlineChange}
       </>
     )
@@ -517,7 +517,7 @@ export function TrendCard({
       )
       const bodyContent = (
         <>
-          <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline gap-x-2 min-[1400px]:gap-x-3 whitespace-nowrap">
+          <span className="v mt-1.5 flex min-h-10 wide:min-h-12 flex-wrap items-baseline gap-x-2 wide:gap-x-3 whitespace-nowrap">
             <FigureValue
               figure={figure}
               active={active}
@@ -535,7 +535,7 @@ export function TrendCard({
       )
       // Up to three numbers keep the design's width. More share one row: each may narrow to its own words.
       const tabBaseClass = `tab relative flex min-w-0 flex-col pb-6 min-[640px]:min-w-[136px] min-[640px]:pr-2 ${
-        figures.length > 3 ? 'min-[960px]:min-w-min min-[960px]:pr-0' : 'min-[1400px]:min-w-[176px] min-[1400px]:pr-6'
+        figures.length > 3 ? 'min-[960px]:min-w-min min-[960px]:pr-0' : 'wide:min-w-[176px] wide:pr-6'
       }`
       if (!groupInteractive) {
         return (
@@ -714,7 +714,7 @@ export function TrendCard({
         })}
       </div>
       {aside && (
-        <div className="aside ml-0 mt-3 max-w-none pb-4 text-left text-copy-14 text-secondary text-balance min-[960px]:ml-auto min-[960px]:mt-0 min-[960px]:max-w-[216px] min-[960px]:pb-6 min-[960px]:text-right min-[1400px]:max-w-[264px]">
+        <div className="aside ml-0 mt-3 max-w-none pb-4 text-left text-copy-14 text-secondary text-balance min-[960px]:ml-auto min-[960px]:mt-0 min-[960px]:max-w-[216px] min-[960px]:pb-6 min-[960px]:text-right wide:max-w-[264px]">
           {aside}
         </div>
       )}

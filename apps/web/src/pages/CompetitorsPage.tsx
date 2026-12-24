@@ -43,6 +43,7 @@ import {
 } from '../components/project/CompetitorTrend.js'
 import { ConnectionMark } from '../components/settings/ConnectionMark.js'
 import { ActionMenu, type ActionMenuItem } from '../components/shared/ActionMenu.js'
+import { CountTabs, type CountTab } from '../components/shared/CountTabs.js'
 import { DataTableSearch, ShowMoreRows } from '../components/shared/DataTableControls.js'
 import { FailedReads } from '../components/shared/FailedReads.js'
 import { InfoTooltip } from '../components/shared/InfoTooltip.js'
@@ -51,12 +52,12 @@ import { PeriodMenu } from '../components/shared/PeriodMenu.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../components/shared/SegmentedRadioGroup.js'
 import { Field, Fields, Saves } from '../components/shared/SettingRows.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../components/shared/TrendCard.js'
-import { WorkspaceTabs } from '../components/shared/WorkspaceTabs.js'
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet.js'
 import { useAccount } from '../contexts/account-context.js'
 import { usePageChoice, usePagePeriod } from '../hooks/use-page-choice.js'
 import { useProjectNotes } from '../hooks/use-project-notes.js'
 import { asyncHandler } from '../lib/async-handler.js'
+import { competitorNamerOf } from '../lib/companies-named.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { formatSweepDay, formatSweepInstant } from '../lib/format-helpers.js'
 import { patchVisibilitySelection } from '../lib/measurement-view-url.js'
@@ -102,18 +103,6 @@ function providerMarkId(provider: string): string {
 
 function normalizeMatchKey(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]/g, '')
-}
-
-function displayBrandName(domain: string, rawLabel?: string): string {
-  const trimmed = rawLabel?.trim()
-  if (trimmed && trimmed.toLowerCase() !== domain.toLowerCase()) {
-    const generated = competitorLabelFromDomain(domain)
-    if (trimmed.toLowerCase() !== generated.toLowerCase()) {
-      return trimmed
-    }
-    return trimmed
-  }
-  return competitorLabelFromDomain(domain) || domain
 }
 
 function urlPathDisplay(rawUrl: string): string {
@@ -723,6 +712,8 @@ export function CompetitorsPage(props: {
   const latestMentionRate = latestAnswered > 0 ? (latestMentionCount / latestAnswered) * 100 : null
   const latestCitationRate = latestCitedBase > 0 ? (latestCitationCount / latestCitedBase) * 100 : null
 
+  const rivalName = useMemo(() => competitorNamerOf(periodLandscape), [periodLandscape])
+
   const trackedRows: TrackedBrandRow[] = useMemo(() => {
     const latestPinnedMap = new Map<string, CompetitorLandscapeRow>()
     for (const row of latestLandscape?.pinned ?? []) {
@@ -759,7 +750,7 @@ export function CompetitorsPage(props: {
       const citationRate = latest && latestCitedBase > 0 ? (latest.citationCount / latestCitedBase) * 100 : null
       return {
         domain: comp?.domain ?? latest?.domain ?? domain,
-        label: displayBrandName(domain, latest?.label),
+        label: rivalName(domain),
         isYou: false,
         competitor: comp,
         latest,
@@ -791,6 +782,7 @@ export function CompetitorsPage(props: {
     metric,
     projectDomain,
     projectLabel,
+    rivalName,
     trackedCompetitors,
   ])
 
@@ -893,7 +885,7 @@ export function CompetitorsPage(props: {
       soft: latestCitationRate === null,
       detail: latestCitedBase > 0 ? `${latestCitationCount.toLocaleString('en-US')} of ${latestCitedBase.toLocaleString('en-US')} answers` : undefined,
       interactive: hasTrendChart,
-      color: 'var(--you)',
+      color: 'var(--cited)',
       change: citationChange,
       ...(comparable && prevPoint && latestPoint && prevTrendProject && currTrendProject
         ? {
@@ -999,20 +991,16 @@ export function CompetitorsPage(props: {
   }, [latestCitedBase, latestLandscape, project?.ownedDomains, projectDomain, selectedProvider, sitesFromCheck, sourcesQuery.data])
 
   const tabOptions = useMemo(() => {
-    const tabs: [CompetitorListTab, string][] = [
-      ['rows', `Tracked ${listedSites.length.toLocaleString('en-US')}`],
-    ]
-    if (observedNamesData.rows.length > 0) {
-      tabs.push(['names', `Also named ${observedNamesData.totalCount.toLocaleString('en-US')}`])
-    }
+    const tabs: CountTab<CompetitorListTab>[] = [{ key: 'rows', label: 'Tracked', count: listedSites.length }]
+    if (observedNamesData.rows.length > 0) tabs.push({ key: 'names', label: 'Also named', count: observedNamesData.totalCount })
     if (citedSitesData.rows.length > 0) {
-      const suffix = citedSitesData.truncated ? '+' : ''
-      tabs.push(['sites', `Cited sites ${citedSitesData.rows.length.toLocaleString('en-US')}${suffix}`])
+      const count = citedSitesData.rows.length
+      tabs.push({ key: 'sites', label: 'Cited sites', count: citedSitesData.truncated ? `${count.toLocaleString('en-US')}+` : count })
     }
     return tabs
   }, [citedSitesData.rows.length, citedSitesData.truncated, observedNamesData.rows.length, observedNamesData.totalCount, listedSites.length])
 
-  const effectiveTab: CompetitorListTab = tabOptions.some(([key]) => key === activeTab) ? activeTab : 'rows'
+  const effectiveTab: CompetitorListTab = tabOptions.some(tab => tab.key === activeTab) ? activeTab : 'rows'
 
   // Search filtering for active list tab
   const needle = searchText.trim().toLowerCase()
@@ -1041,13 +1029,10 @@ export function CompetitorsPage(props: {
   // "Named here and you were not", for the opened row.
   const namedInstead = namedInsteadQuery.data?.namedInstead?.queries ?? []
 
-  const brandMetaList: CompetitorTrendBrandMeta[] = useMemo(() => {
-    const labelByDomain = new Map((latestLandscape?.pinned ?? []).map(row => [row.domain.toLowerCase(), row.label]))
-    return trackedCompetitors.map(c => ({
-      domain: c.domain,
-      label: displayBrandName(c.domain, labelByDomain.get(c.domain.toLowerCase())),
-    }))
-  }, [latestLandscape?.pinned, trackedCompetitors])
+  const brandMetaList: CompetitorTrendBrandMeta[] = useMemo(
+    () => trackedCompetitors.map(c => ({ domain: c.domain, label: rivalName(c.domain) })),
+    [rivalName, trackedCompetitors],
+  )
 
   async function refreshAfterCompetitorMutation() {
     await Promise.all([
@@ -1386,10 +1371,10 @@ export function CompetitorsPage(props: {
               <section aria-labelledby={listHeadingId} className="mt-[72px]">
                 <h2 id={listHeadingId} className="sr-only">Competitor breakdown</h2>
                 <div className="mb-3 flex min-h-10 flex-wrap items-center gap-6">
-                  <WorkspaceTabs
+                  <CountTabs
                     id={tabsId}
                     label="Competitor lists"
-                    options={tabOptions}
+                    tabs={tabOptions}
                     value={effectiveTab}
                     onChange={(next) => {
                       setActiveTab(next)
@@ -1398,10 +1383,6 @@ export function CompetitorsPage(props: {
                       setExpandedCompetitor(null)
                       setExpandedSite(null)
                     }}
-                    className="counts flex min-w-0 flex-wrap gap-0.5 whitespace-nowrap"
-                    tabClassName="h-9 rounded-lg px-3 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                    activeTabClassName="bg-(--picked) text-primary"
-                    inactiveTabClassName="text-secondary hover:text-primary"
                   />
 
                   {effectiveTab === 'names' && observedNamesData.totalCount > observedNamesData.rows.length ? (

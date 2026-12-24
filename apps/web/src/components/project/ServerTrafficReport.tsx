@@ -24,6 +24,7 @@ import {
   type CloudRunTrafficSetup,
   type IntegrationStatusRow,
   type TrafficEventEntry,
+  type TrafficPageEntry,
   type TrafficPagesSort,
   type TrafficSeriesGranularity,
 } from '@canonry/canonry-contracts'
@@ -87,13 +88,14 @@ import {
   XAxis,
   YAxis,
 } from '../shared/ChartPrimitives.js'
+import { CountTabs, type CountTab } from '../shared/CountTabs.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
+import { SortableHeader, nextSort, type TableSort } from '../shared/SortableHeader.js'
 import type { TrendCardChange } from '../shared/TrendCard.js'
-import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
 import { Button } from '../ui/button.js'
 
 export type TrafficWindow = '24h' | '7d' | '30d' | '90d'
@@ -105,6 +107,9 @@ export type ServerTrafficMetricKey =
   | 'aiReferralLandedHits'
 
 type ServerTrafficListTab = 'pages' | 'missing' | 'requests'
+type PagesCountKey = 'crawls' | 'fetches' | 'arrivals'
+type PagesSortKey = 'path' | PagesCountKey
+type MissingSortKey = 'path' | 'hits'
 
 export interface ServerTrafficReportProps {
   projectName: string
@@ -249,6 +254,42 @@ function buildNumberChange(options: {
 
   return {
     change: { kind: 'delta', amount, direction, tone, basis },
+  }
+}
+
+/** The three counts of a page's row, as the table shows them. */
+const PAGE_COUNTS: Record<PagesCountKey, (row: TrafficPageEntry) => number> = {
+  crawls: (row) => (row.aiCrawlerHits ?? 0) + (row.searchEngineCrawlerHits ?? 0),
+  fetches: (row) => row.aiUserFetchHits ?? 0,
+  arrivals: (row) => row.aiReferralArrivals ?? 0,
+}
+const PAGE_COLUMNS: readonly { key: PagesSortKey; label: string }[] = [
+  { key: 'path', label: 'Page' },
+  { key: 'crawls', label: 'Read by crawlers' },
+  { key: 'fetches', label: 'Opened for an answer' },
+  { key: 'arrivals', label: 'Arrivals' },
+]
+
+/** The pages list opens on the number picked above it. */
+function pagesColumnForMetric(metric: ServerTrafficMetricKey): PagesCountKey {
+  switch (metric) {
+    case 'crawlerContentHits': return 'crawls'
+    case 'aiUserFetchHits': return 'fetches'
+    case 'aiReferralLandedHits': return 'arrivals'
+  }
+}
+
+function comparePaths(a: { path: string }, b: { path: string }, dir: 'asc' | 'desc' = 'asc'): number {
+  return dir === 'asc' ? a.path.localeCompare(b.path) : b.path.localeCompare(a.path)
+}
+
+/** Strongest first. Pages that tie rank by everything AI companies and their readers did there, then by address. */
+function comparePages({ key, dir }: TableSort<PagesSortKey>) {
+  const all = (row: TrafficPageEntry) => PAGE_COUNTS.crawls(row) + PAGE_COUNTS.fetches(row) + PAGE_COUNTS.arrivals(row)
+  return (a: TrafficPageEntry, b: TrafficPageEntry): number => {
+    if (key === 'path') return comparePaths(a, b, dir)
+    const count = PAGE_COUNTS[key]
+    return (dir === 'asc' ? count(a) - count(b) : count(b) - count(a)) || all(b) - all(a) || comparePaths(a, b)
   }
 }
 
@@ -483,7 +524,9 @@ export function ServerTrafficReport({
   const [activeTab, setActiveTab] = usePageChoice<ServerTrafficListTab>('trafficList', 'pages', ['pages', 'missing', 'requests'])
   const [searchQuery, setSearchQuery] = useState('')
   const [visibleRowsLimit, setVisibleRowsLimit] = useState(INITIAL_VISIBLE_ROWS)
-  const [connectOpen, setConnectOpen] = useState<boolean | undefined>(initialCloudRunTarget ? true : undefined)
+  const [pickedPagesSort, setPickedPagesSort] = useState<TableSort<PagesSortKey> | null>(null)
+  const [missingSort, setMissingSort] = useState<TableSort<MissingSortKey>>({ key: 'hits', dir: 'desc' })
+  const [connectOpen, setConnectOpen] = useState(initialCloudRunTarget !== undefined)
 
   const connectOpener = useRef<HTMLButtonElement | null>(null)
   const showMoreBtnRef = useRef<HTMLButtonElement | null>(null)
@@ -519,11 +562,6 @@ export function ServerTrafficReport({
     const current = projects.find((item) => item.project === projectName)
     return pickStaleTrafficNote(current?.integrations, activeSources)
   }, [statusQuery.data, projectName, activeSources])
-
-  const needsSetup = canConnect && sourcesQuery.isSuccess && !sourcesQuery.isFetching && allSources.length === 0
-  useEffect(() => {
-    if (needsSetup) setConnectOpen((previous) => previous ?? true)
-  }, [needsSetup])
 
   // Snap window boundaries to whole UTC hours so /traffic/events and /traffic/pages align.
   const explicitWindow = isTrafficWindow(requestedWindow) ? requestedWindow : localWindow || null
@@ -687,6 +725,17 @@ export function ServerTrafficReport({
   const handleMetricSelect = (next: ServerTrafficMetricKey) => {
     setSelectedMetric(next)
     setRailExpanded(false)
+    setPickedPagesSort(null)
+  }
+
+  const sortPagesBy = (key: PagesSortKey) => {
+    setPickedPagesSort(nextSort(pagesSort, key, key === 'path' ? 'asc' : 'desc'))
+    setVisibleRowsLimit(INITIAL_VISIBLE_ROWS)
+  }
+
+  const sortMissingBy = (key: MissingSortKey) => {
+    setMissingSort((current) => nextSort(current, key, key === 'path' ? 'asc' : 'desc'))
+    setVisibleRowsLimit(INITIAL_VISIBLE_ROWS)
   }
 
   const handleTabChange = (next: ServerTrafficListTab) => {
@@ -898,38 +947,30 @@ export function ServerTrafficReport({
   const verifiedShareInfo = useMemo(() => {
     if (selectedMetric !== 'crawlerContentHits') return null
     const traffic = firstPagesBatch?.traffic
-    if (!traffic || traffic.aiCrawlerVerifiedHits === null || traffic.aiCrawlerHits === null) {
+    if (!traffic || traffic.aiCrawlerVerifiedHits === null || !traffic.aiCrawlerHits) {
       return null
-    }
-    if (traffic.aiCrawlerVerifiedHits === 0) {
-      return { text: 'No read verified', help: 'The sender’s address matches the list that company publishes' }
     }
     const pct = formatPercent(traffic.aiCrawlerVerifiedHits / traffic.aiCrawlerHits, RatioUnits.fraction)
     return {
       text: `${pct} of AI crawler reads verified`,
-      help: 'The sender’s address matches the list that company publishes',
+      help: 'A read is verified when its sender’s address is on the list that company publishes. The rest only say they come from that company.',
     }
   }, [selectedMetric, firstPagesBatch?.traffic])
 
   // Build bottom list data: Pages, Missing pages, Requests
-  const allLoadedPages = useMemo(() => {
-    const rows = pagesQuery.data?.pages.flatMap((page) => page.pages) ?? []
-    return [...rows].sort((a, b) => {
-      const aCrawls = (a.aiCrawlerHits ?? 0) + (a.searchEngineCrawlerHits ?? 0)
-      const bCrawls = (b.aiCrawlerHits ?? 0) + (b.searchEngineCrawlerHits ?? 0)
-      if (selectedMetric === 'crawlerContentHits') {
-        return bCrawls - aCrawls || a.path.localeCompare(b.path)
-      }
-      if (selectedMetric === 'aiUserFetchHits') {
-        return ((b.aiUserFetchHits ?? 0) - (a.aiUserFetchHits ?? 0))
-          || (bCrawls - aCrawls)
-          || a.path.localeCompare(b.path)
-      }
-      return ((b.aiReferralArrivals ?? 0) - (a.aiReferralArrivals ?? 0))
-        || (bCrawls - aCrawls)
-        || a.path.localeCompare(b.path)
-    })
-  }, [pagesQuery.data?.pages, selectedMetric])
+  const metricColumn = pagesColumnForMetric(selectedMetric)
+  const pagesSort = useMemo<TableSort<PagesSortKey>>(
+    () => pickedPagesSort ?? { key: metricColumn, dir: 'desc' },
+    [pickedPagesSort, metricColumn],
+  )
+  const allLoadedPages = useMemo(
+    () => (pagesQuery.data?.pages.flatMap((page) => page.pages) ?? []).sort(comparePages(pagesSort)),
+    [pagesQuery.data?.pages, pagesSort],
+  )
+  // The server hands out a long list by the number picked above. Any other order covers the pages read so far.
+  const pagesSortNote = pagesQuery.hasNextPage && (pagesSort.key !== metricColumn || pagesSort.dir === 'asc')
+    ? `Sorted within the ${allLoadedPages.length.toLocaleString('en-US')} pages read so far`
+    : undefined
 
   const missingPagesData = useMemo(() => {
     const groups = missingQuery.data?.groups
@@ -962,16 +1003,16 @@ export function ServerTrafficReport({
   const requestsTotalCount = firstRequestsBatch?.eventRows.total ?? loadedRequestRows.length
 
   const availableTabs = useMemo(() => {
-    const tabs: Array<readonly [ServerTrafficListTab, string, number]> = []
-    if (pagesTotalCount > 0) tabs.push(['pages', `Pages ${pagesTotalCount.toLocaleString('en-US')}`, pagesTotalCount])
-    if (missingTotalCount > 0) tabs.push(['missing', `Missing pages ${missingTotalCount.toLocaleString('en-US')}`, missingTotalCount])
-    if (requestsTotalCount > 0) tabs.push(['requests', `Requests ${requestsTotalCount.toLocaleString('en-US')}`, requestsTotalCount])
+    const tabs: CountTab<ServerTrafficListTab>[] = []
+    if (pagesTotalCount > 0) tabs.push({ key: 'pages', label: 'Pages', count: pagesTotalCount })
+    if (missingTotalCount > 0) tabs.push({ key: 'missing', label: 'Missing pages', count: missingTotalCount })
+    if (requestsTotalCount > 0) tabs.push({ key: 'requests', label: 'Requests', count: requestsTotalCount })
     return tabs
   }, [pagesTotalCount, missingTotalCount, requestsTotalCount])
 
-  const currentTab: ServerTrafficListTab = availableTabs.some(([key]) => key === activeTab)
+  const currentTab: ServerTrafficListTab = availableTabs.some(({ key }) => key === activeTab)
     ? activeTab
-    : (availableTabs[0]?.[0] ?? 'pages')
+    : (availableTabs[0]?.key ?? 'pages')
 
   // Filtered rows for the active tab
   const filteredPages = useMemo(() => {
@@ -985,12 +1026,15 @@ export function ServerTrafficReport({
 
   const filteredMissing = useMemo(() => {
     const needle = searchQuery.trim().toLocaleLowerCase()
-    if (!needle) return missingPagesData.rows
-    return missingPagesData.rows.filter((row) =>
-      row.path.toLocaleLowerCase().includes(needle)
-        || formatPagePath(row.path).toLocaleLowerCase().includes(needle),
-    )
-  }, [missingPagesData.rows, searchQuery])
+    const { key, dir } = missingSort
+    return missingPagesData.rows
+      .filter((row) => !needle
+        || row.path.toLocaleLowerCase().includes(needle)
+        || formatPagePath(row.path).toLocaleLowerCase().includes(needle))
+      .sort((a, b) => key === 'path'
+        ? comparePaths(a, b, dir)
+        : (dir === 'asc' ? a.hits - b.hits : b.hits - a.hits) || comparePaths(a, b))
+  }, [missingPagesData.rows, missingSort, searchQuery])
 
   const filteredRequests = useMemo(
     () => filterTrafficEvents(loadedRequestRows, { query: searchQuery }, granularity),
@@ -1201,7 +1245,7 @@ export function ServerTrafficReport({
                 <div
                   role="tablist"
                   aria-label="Server traffic metrics"
-                  className="flex flex-wrap items-stretch gap-x-6 gap-y-3 min-[1400px]:gap-x-10"
+                  className="flex flex-wrap items-stretch gap-x-6 gap-y-3 wide:gap-x-10"
                 >
                   {numberItems.map((item) => {
                     const active = item.key === selectedMetric
@@ -1210,7 +1254,7 @@ export function ServerTrafficReport({
                       <div
                         key={item.key}
                         className={cn(
-                          'tab relative flex min-w-[160px] flex-col pb-6 pr-2 min-[1400px]:min-w-[200px] min-[1400px]:pr-6',
+                          'tab relative flex min-w-[160px] flex-col pb-6 pr-2 wide:min-w-[200px] wide:pr-6',
                           "after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:transition-colors after:duration-150",
                           active ? 'after:bg-(--color-text-primary)' : 'after:bg-transparent hover:after:bg-(--line-control)',
                         )}
@@ -1240,10 +1284,10 @@ export function ServerTrafficReport({
                           className="mt-1.5 block w-full cursor-pointer text-left focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)"
                         >
                           <span
-                            className="v flex min-h-10 min-[1400px]:min-h-12 items-baseline whitespace-nowrap"
+                            className="v flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap"
                             title={item.value.toLocaleString('en-US')}
                           >
-                            <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                            <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                               {formatNumber(item.value)}
                             </span>
                           </span>
@@ -1475,17 +1519,7 @@ export function ServerTrafficReport({
                 <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
                   <div className="flex flex-wrap items-center gap-4">
                     {availableTabs.length > 1 ? (
-                      <WorkspaceTabs<ServerTrafficListTab>
-                        id={listTabId}
-                        label="Server traffic lists"
-                        options={availableTabs.map(([key, label]) => [key, label] as const)}
-                        value={currentTab}
-                        onChange={handleTabChange}
-                        className="counts flex flex-wrap items-center gap-1"
-                        tabClassName="inline-flex h-9 items-center rounded-lg px-3.5 text-copy-15-strong transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-                        activeTabClassName="bg-(--picked) text-primary"
-                        inactiveTabClassName="text-secondary hover:text-primary"
-                      />
+                      <CountTabs id={listTabId} label="Server traffic lists" tabs={availableTabs} value={currentTab} onChange={handleTabChange} />
                     ) : (
                       <h2 className="text-heading-18 text-primary">
                         {currentTab === 'missing'
@@ -1529,8 +1563,8 @@ export function ServerTrafficReport({
                       </div>
                     ) : (
                       <>
-                        <div className="overflow-x-auto">
-                          <table className="w-full min-w-[680px] border-collapse table-fixed text-left">
+                        <div className="stack-table thirds overflow-x-auto">
+                          <table className="w-full border-collapse table-fixed text-left">
                             <colgroup>
                               <col />
                               <col className="w-[170px]" />
@@ -1538,11 +1572,16 @@ export function ServerTrafficReport({
                               <col className="w-[160px]" />
                             </colgroup>
                             <thead>
-                              <tr className="h-11 border-b border-(--line-control) text-copy-14 text-secondary">
-                                <th scope="col" className="pr-4 font-normal">Page</th>
-                                <th scope="col" className="pr-4 text-right font-normal">Read by crawlers</th>
-                                <th scope="col" className="pr-4 text-right font-normal">Opened for an answer</th>
-                                <th scope="col" className="text-right font-normal">Arrivals</th>
+                              <tr>
+                                {PAGE_COLUMNS.map(({ key, label }) => (
+                                  <SortableHeader
+                                    key={key}
+                                    label={label}
+                                    align={key === 'path' ? 'left' : 'right'}
+                                    dir={pagesSort.key === key ? pagesSort.dir : null}
+                                    onClick={() => sortPagesBy(key)}
+                                  />
+                                ))}
                               </tr>
                             </thead>
                             <tbody>
@@ -1555,29 +1594,29 @@ export function ServerTrafficReport({
                               ) : (
                                 visiblePages.map((row, idx) => {
                                   const displayPath = formatPagePath(row.path)
-                                  const crawls = (row.aiCrawlerHits ?? 0) + (row.searchEngineCrawlerHits ?? 0)
-                                  const fetches = row.aiUserFetchHits ?? 0
-                                  const arrivals = row.aiReferralArrivals ?? 0
+                                  const crawls = PAGE_COUNTS.crawls(row)
+                                  const fetches = PAGE_COUNTS.fetches(row)
+                                  const arrivals = PAGE_COUNTS.arrivals(row)
                                   const isFirstNew = pendingFocusNewRowRef.current !== null && idx === pendingFocusNewRowRef.current
                                   return (
                                     <tr
                                       key={row.path}
                                       ref={isFirstNew ? firstNewRowRef : undefined}
                                       tabIndex={isFirstNew ? -1 : undefined}
-                                      className="h-15 border-b border-(--line-row) text-copy-15 text-primary"
+                                      className="h-15 items-end border-b border-(--line-row) text-copy-15 text-primary"
                                     >
                                       <td className="pr-4">
                                         <span data-quote="" title={displayPath} className="block truncate">
                                           {displayPath}
                                         </span>
                                       </td>
-                                      <td className={cn('pr-4 text-right tabular-nums', crawls === 0 && 'text-secondary')}>
+                                      <td data-label="Read by crawlers" className={cn('pl-4 text-right tabular-nums', crawls === 0 && 'text-secondary')}>
                                         {crawls.toLocaleString('en-US')}
                                       </td>
-                                      <td className={cn('pr-4 text-right tabular-nums', fetches === 0 && 'text-secondary')}>
+                                      <td data-label="Opened for an answer" className={cn('pl-4 text-right tabular-nums', fetches === 0 && 'text-secondary')}>
                                         {fetches.toLocaleString('en-US')}
                                       </td>
-                                      <td className={cn('text-right tabular-nums', arrivals === 0 && 'text-secondary')}>
+                                      <td data-label="Arrivals" className={cn('pl-4 text-right tabular-nums', arrivals === 0 && 'text-secondary')}>
                                         {arrivals.toLocaleString('en-US')}
                                       </td>
                                     </tr>
@@ -1593,6 +1632,7 @@ export function ServerTrafficReport({
                           totalCount={filteredPages.length}
                           itemLabel="pages"
                           hasMore={activeHasMoreServer}
+                          note={pagesSortNote}
                           disabled={activeLoadingMore}
                           onShowMore={handleShowMore}
                           onShowFewer={handleShowFewer}
@@ -1615,12 +1655,12 @@ export function ServerTrafficReport({
                           <table className="w-full border-collapse table-fixed text-left">
                             <colgroup>
                               <col />
-                              <col className="w-[180px]" />
+                              <col className="w-[110px] sm:w-[180px]" />
                             </colgroup>
                             <thead>
-                              <tr className="h-11 border-b border-(--line-control) text-copy-14 text-secondary">
-                                <th scope="col" className="pr-4 font-normal">Page that doesn’t load</th>
-                                <th scope="col" className="text-right font-normal">Requests</th>
+                              <tr>
+                                <SortableHeader label="Page that doesn’t load" dir={missingSort.key === 'path' ? missingSort.dir : null} onClick={() => sortMissingBy('path')} />
+                                <SortableHeader label="Requests" align="right" dir={missingSort.key === 'hits' ? missingSort.dir : null} onClick={() => sortMissingBy('hits')} />
                               </tr>
                             </thead>
                             <tbody>
@@ -1680,8 +1720,8 @@ export function ServerTrafficReport({
                     </div>
                   ) : (
                     <>
-                      <div className="overflow-x-auto">
-                        <table className="w-full min-w-[780px] border-collapse table-fixed text-left">
+                      <div className="stack-table overflow-x-auto">
+                        <table className="w-full border-collapse table-fixed text-left">
                           <colgroup>
                             <col className="w-[170px]" />
                             <col className="w-[180px]" />
@@ -1725,21 +1765,21 @@ export function ServerTrafficReport({
                                     <td className="pr-4 text-secondary whitespace-nowrap">
                                       {formatSweepHour(event.tsHour)}
                                     </td>
-                                    <td className="pr-4">
+                                    <td data-label="Who" className="pr-4">
                                       <span data-quote="" title={whoTitle} className="block truncate">
                                         {who}
                                       </span>
                                     </td>
-                                    <td className="pr-4 text-secondary whitespace-nowrap">{what}</td>
-                                    <td className="pr-4">
+                                    <td data-label="What" className="pr-4 text-secondary whitespace-nowrap">{what}</td>
+                                    <td data-label="Page" className="pr-4">
                                       <span data-quote="" title={displayPath} className="block truncate">
                                         {displayPath}
                                       </span>
                                     </td>
-                                    <td className={cn('pr-4 whitespace-nowrap', result.quiet && 'text-secondary')}>
+                                    <td data-label="Result" className={cn('pr-4 whitespace-nowrap', result.quiet && 'text-secondary')}>
                                       {result.label}
                                     </td>
-                                    <td className="text-right tabular-nums">
+                                    <td data-label="Requests" className="text-right tabular-nums">
                                       {event.hits.toLocaleString('en-US')}
                                     </td>
                                   </tr>
@@ -1795,7 +1835,7 @@ export function ServerTrafficReport({
       {canConnect ? (
         <ConnectSourceDrawer
           initialCloudRunTarget={initialCloudRunTarget}
-          open={connectOpen === true}
+          open={connectOpen}
           onOpenChange={(open) => {
             setConnectOpen(open)
             if (!open && allSources.length === 0 && !sourcesQuery.isFetching) {

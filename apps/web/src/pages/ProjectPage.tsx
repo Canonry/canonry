@@ -572,6 +572,7 @@ function OverviewSignals({
         <div className="min-w-0">
           <p className="text-copy-14-strong text-heading">{insight.title}</p>
           {insight.detail ? <p className="mt-1 max-w-3xl text-copy-14 text-secondary">{insight.detail}</p> : null}
+          {insight.nextStep ? <p className="mt-1 max-w-3xl text-copy-14 text-primary"><span className="text-secondary">Next step:</span> {insight.nextStep}</p> : null}
         </div>
         <ToneBadge tone={insight.tone}>{insight.actionLabel}</ToneBadge>
       </div>
@@ -618,11 +619,7 @@ function OverviewSignals({
   const remainingCount = remainingInsights.length + remainingSuggestions.length
 
   return (
-    <section className="visibility-disclosure-panel" aria-labelledby="overview-signals-title">
-      <div className="section-head">
-        <h2 id="overview-signals-title">Latest signals</h2>
-      </div>
-
+    <section className="visibility-disclosure-panel" aria-label="Latest signals">
       <div className="divide-y divide-default border-y border-default">
         {primaryInsights.map(renderInsight)}
         {primarySuggestions.map(renderSuggestion)}
@@ -2395,7 +2392,7 @@ function ProjectPageContent({
             isLoadMoreError={advancedMeasurementOverviewQuery.isFetchNextPageError}
             viewSearch={advancedMeasurementView.search ?? ''}
           />)}
-          {!isSimpleOverview && visibilitySelection.measurementScope === 'project' ? <details key={projectName} className="visibility-disclosure" onToggle={event => {
+          {!isSimpleOverview && visibilitySelection.measurementScope === 'project' ? <details key={projectName} className="visibility-disclosure mt-8 border-t-0" onToggle={event => {
             if (event.currentTarget.open) onRequestOverview()
           }}>
             <summary className="visibility-disclosure-summary"><span className="visibility-disclosure-label">Project signals</span></summary>

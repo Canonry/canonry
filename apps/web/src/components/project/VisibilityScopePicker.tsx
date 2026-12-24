@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Layers3 } from 'lucide-react'
 import type { VisibilityReportScopeOption } from '@canonry/canonry-contracts'
 
-const CONTROL = 'min-h-9 pointer-coarse:min-h-11 w-full rounded-md border border-default bg-surface px-3 py-1.5 text-label-14 text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
+/** The size and edge of an `ActionMenu` button, since the two stand side by side. */
+const CONTROL = 'min-h-10 pointer-coarse:min-h-11 w-full rounded-lg border border-(--line-control) bg-bg px-4 text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--you)'
 const ROW = 'flex min-h-9 pointer-coarse:min-h-11 w-full items-center justify-between gap-3 rounded px-2 text-left text-label-14 text-primary hover:bg-surface-hover aria-current:bg-surface-hover aria-current:text-heading focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400'
 const labelFor = (scope: VisibilityReportScopeOption) => scope.kind === 'project' ? 'Whole site' : scope.label
 export const MARKET_SCOPE_COPY = {
@@ -133,7 +134,7 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
     {allowGroupSelect && scope.kind === 'group' && scope.id !== current?.id && options.some(option => option.parentGroupIds?.includes(scope.id)) ? <button type="button" aria-label={MARKET_SCOPE_COPY.browse(scope.label)} title={`Browse ${scope.label}`} className="flex min-h-11 min-w-11 items-center justify-center rounded text-secondary hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400" onClick={() => browse(scope)}><ChevronRight size={18} aria-hidden="true" /></button> : null}
   </div>
   const section = (label: string, scopes: VisibilityReportScopeOption[]) => scopes.length > 0 ? <section aria-label={label} className="mt-2">
-    <h3 className="px-2 py-2 text-heading-14 text-secondary">{label}</h3>{scopes.map(scope => row(scope))}
+    <p aria-hidden="true" className="px-2 py-2 text-heading-14 text-secondary">{label}</p>{scopes.map(scope => row(scope))}
   </section> : null
   const disclosure = (label: string, scopes: VisibilityReportScopeOption[], open: boolean) => scopes.length > 0 ? <details key={`${current?.id ?? 'root'}:${label}`} open={open} className="mt-2 border-y border-default">
     <summary className="min-h-11 cursor-pointer px-2 py-3 text-label-14 text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400">{label} ({scopes.length})</summary>
@@ -147,16 +148,16 @@ export function VisibilityScopePicker({ options: suppliedOptions, selected, onSe
     }} onKeyDown={event => {
       if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus() }
     }}>
-      <summary id={`${id}-value`} aria-labelledby={`${id}-label ${id}-value`} className={`${CONTROL} visibility-scope-trigger [overflow-wrap:anywhere]`} onClick={() => { if (!picker.current?.open) restoreSelection() }}>
-        <Layers3 size={15} aria-hidden="true" className="shrink-0" />
-        {`${labelFor(selected)}${selected.kind === 'group' ? ` · ${propertyCountLabel(selected.targetCount)}` : selected.kind === 'property' ? ` · ${options.find(option => option.kind === 'market' && option.id === marketKey)?.label ?? (selected.marketKeys?.length ? MARKET_SCOPE_COPY.allMarkets : 'Property')}` : selected.kind === 'market' ? ' · Market' : ''}`}<ChevronDown size={16} aria-hidden="true" className="shrink-0 text-secondary" />
+      <summary id={`${id}-value`} aria-labelledby={`${id}-label ${id}-value`} className={`${CONTROL} visibility-scope-trigger text-copy-15-strong transition-colors hover:bg-(--picked) [overflow-wrap:anywhere]`} onClick={() => { if (!picker.current?.open) restoreSelection() }}>
+        <Layers3 size={16} aria-hidden="true" className="shrink-0 text-secondary" />
+        {`${labelFor(selected)}${selected.kind === 'group' ? ` · ${propertyCountLabel(selected.targetCount)}` : selected.kind === 'property' ? ` · ${options.find(option => option.kind === 'market' && option.id === marketKey)?.label ?? (selected.marketKeys?.length ? MARKET_SCOPE_COPY.allMarkets : 'Property')}` : selected.kind === 'market' ? ' · Market' : ''}`}<ChevronDown size={14} aria-hidden="true" className="ml-0.5 shrink-0 text-secondary" />
       </summary>
       <div className="visibility-scope-menu">
         {current || allProperties ? <div className="mb-2 border-b border-default pb-2">
           <button type="button" className={ROW} aria-label={`Back to ${parent?.label ?? 'all groups'}`} onClick={() => { setPath(path.slice(0, -1)); setAllProperties(false); setSearch(''); searchInput.current?.focus() }}><span className="flex items-center gap-1"><ChevronLeft size={16} aria-hidden="true" />{parent?.label ?? 'All groups'}</span></button>
           <p className="px-2 py-1 text-copy-14-strong text-heading" aria-live="polite">{current?.label ?? 'All properties'}</p>
         </div> : null}
-        <input ref={searchInput} type="search" aria-label="Search scopes" className={CONTROL} placeholder={current ? 'Search within this group' : allProperties ? 'Search properties' : 'Search groups, properties or markets'} value={search} onChange={event => setSearch(event.target.value)} />
+        <input ref={searchInput} type="search" aria-label="Search scopes" className={`${CONTROL} text-copy-15`} placeholder={current ? 'Search within this group' : allProperties ? 'Search properties' : 'Search groups, properties or markets'} value={search} onChange={event => setSearch(event.target.value)} />
         <div className="mt-2 max-h-80 overflow-y-auto">
           {allowGroupSelect && current && !query ? row(current, 'All properties in this group') : null}
           {projects.map(scope => row(scope))}

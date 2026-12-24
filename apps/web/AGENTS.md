@@ -49,8 +49,8 @@ subtle borders, no visual noise.
 The project tab opens the selected source's traffic report in place. The
 `trafficSource` search parameter selects a source from this project. Without
 a valid selection, show the newest connected source, falling back to the
-newest configured source. A confirmed empty project opens the setup drawer
-for writers. The global Traffic sources page and Activity share the
+newest configured source. A confirmed empty project says what the logs show
+and opens the setup drawer when a writer asks for it. The global Traffic sources page and Activity share the
 `/traffic/status` read and responsive table. Traffic sources splits content
 and infrastructure crawls. Activity shows total crawler hits. In the report,
 the event time filter selects the same hour or UTC day as its chart bar.
@@ -1143,7 +1143,7 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
   is unavailable to pointer and assistive-technology interaction while open.
 - **Compact topbar** with breadcrumb, health pills, and primary action button.
 - **Page container** (`max-w-6xl`, centered) for all page content.
-- **Ask Aero.** Keep a single project-keyed `AeroBarHost` in the project top bar. Dock the 400px panel only with at least 760px of report space after gutters. Otherwise use a full-screen dialog. Retain the draft, transcript and active turn through layout changes. Do not reserve space at the bottom. Dashboard prompts are read-only. For an eligible operator, `/run-sweep` leads to the existing review surface. See [Aero interaction guidance](../../docs/aero-chat-design.md).
+- **Ask Aero.** Keep a single project-keyed `AeroBarHost` in the project top bar. Dock the panel only with at least 720px of report space after gutters: 400px wide, up to 480px in a wide window (`aeroDockWidth`). Otherwise use a full-screen dialog. A docked panel narrows the report but not the window, so style a report's wide layout with the `wide:` variant (a 1400px window, less a docked Aero) or a container query, never with `min-[1400px]:` or `xl:`. Retain the draft, transcript and active turn through layout changes. Do not reserve space at the bottom. Dashboard prompts are read-only. For an eligible operator, `/run-sweep` leads to the existing review surface. See [Aero interaction guidance](../../docs/aero-chat-design.md).
 - Pages use a `page-header` (title + subtitle + optional actions) followed by `page-section` sections. Use `page-section-divider` only when a rule adds separation that an adjacent card or table edge does not already provide. Project identity lives in the topbar breadcrumb and the project context row, with one `h1` visible below md. Simple and Advanced AI Visibility show the project-wide check and schedule in a shared row below the tab navigation and above measurement results. Embeds keep `page-header`.
 - **After a deploy.** Pages are lazy routes whose code files are named by content hash, and a deploy removes the old ones, so a tab opened before it fails when it opens a page it has not loaded. `ErrorBoundary` recognizes that error (`lib/stale-build.ts`), shows "Canonry was updated" with a Reload button instead of the raw message, and reloads by itself at most once per 30 s. TanStack Router's own once-per-message reload is not enough on its own: it never forgets, and Safari's message names no file. The server answers a missing file under `assets/` with a 404, never the app shell.
 - "/" is named Overview in the sidebar, mobile menu, breadcrumb root and page title. Its mobile context label is Portfolio. "Projects" is the project list at `/projects`. The sidebar footer keeps product links, and the version shows once, in the lockup.

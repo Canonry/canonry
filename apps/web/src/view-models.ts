@@ -224,7 +224,10 @@ export interface ProjectInsightVm {
   tone: MetricTone
   title: string
   detail: string
+  /** The kind of signal in one or two words: Gap, Gain, Regression. */
   actionLabel: string
+  /** What to do about it, when the server recommends something. */
+  nextStep?: string
   actionGroup: InsightActionGroup
   evidenceId?: string
   affectedPhrases: AffectedPhrase[]

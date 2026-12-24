@@ -370,7 +370,7 @@ test('Advanced project signals name the site-wide citation flag by domain and an
   const fixture = createDashboardFixture({})
   // The insights as the overview read maps them, so the mapper's subject flag is exercised too.
   fixture.dashboard.projects.find(entry => entry.project.id === 'project_citypoint')!.insights = mapInsightDtosToVms([
-    insight('insight-lost', 'regression', 'Citation lost'),
+    { ...insight('insight-lost', 'regression', 'Citation lost'), recommendation: { action: 'Refresh the page on late hours', reason: 'It is a year old.' } },
     insight('insight-gain', 'gain', 'Citation gained'),
     insight('insight-rival', 'competitor-gained', 'Rival gained a citation'),
   ])
@@ -395,6 +395,12 @@ test('Advanced project signals name the site-wide citation flag by domain and an
   expect(badgeFor('Citation gained')).toBe('citypointdental.com newly cited (any page)')
   // A competitor's gain borrows the "cited" state for the rival, never the project's domain.
   expect(badgeFor('Rival gained a citation')).toBe('Cited')
+
+  // The badge names the kind of signal. What to do about it is a line of text, and only when there is something to do.
+  const lost = within(within(signals).getByText('Citation lost').closest<HTMLElement>('.py-3')!)
+  expect(lost.getByText('Regression')).toBeTruthy()
+  expect(lost.getByText('Next step:').parentElement!.textContent).toBe('Next step: Refresh the page on late hours')
+  expect(within(signals).getAllByText('Next step:')).toHaveLength(1)
 })
 
 test('a direct Portfolio URL falls back safely in embed mode', async () => {

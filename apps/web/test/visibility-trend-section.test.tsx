@@ -25,9 +25,9 @@ vi.mock('recharts', async () => {
     YAxis: nul,
     Tooltip: nul,
     Legend: nul,
-    Line: function Line({ name, dataKey }: { name: string; dataKey: string }) {
+    Line: function Line({ name, dataKey, stroke }: { name: string; dataKey: string; stroke: string }) {
       const points = useContext(ChartData).map(row => row[dataKey])
-      return <span data-testid={`trend-line-${name}`} data-points={JSON.stringify(points)} />
+      return <span data-testid={`trend-line-${name}`} data-points={JSON.stringify(points)} data-stroke={stroke} />
     },
     Area: nul,
     Bar: nul,
@@ -632,8 +632,12 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   // No check on the chart comes before the first one, so it carries no reason.
   expect(screen.queryByText('New setup')).toBeNull()
 
+  // Blue counts mentions and teal counts citations, on the line as on the bars.
+  const own = () => document.querySelector<HTMLElement>('[data-testid^="trend-line-"][data-stroke]:last-of-type')!.dataset.stroke
+  expect(own()).toBe('var(--you)')
   // One answer listed no source. A competitor's cited rate still counts it, as yours does.
   fireEvent.click(screen.getByRole('button', { name: /^Cited/ }))
+  expect(own()).toBe('var(--cited)')
   fireEvent.click(within(screen.getByRole('list', { name: 'Brands' })).getByRole('button', { name: /competitor/i }))
   expect(await screen.findAllByText('25.0%', { selector: 'td' })).toHaveLength(3)
   expect(screen.queryByText('33.3%')).toBeNull()

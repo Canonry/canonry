@@ -15,6 +15,8 @@ import {
 } from 'react'
 
 import {
+  CHART_AXIS_TICK,
+  CHART_GRID_STROKE,
   filterNotesInRange,
   formatChartDateLabel,
   formatNoteHoverTitle,
@@ -65,6 +67,16 @@ export type CompetitorTrendProps = CompetitorCrowdChartProps | CompetitorPickerT
 
 const MAX_END_LABEL_CHARS = 22
 const END_LABEL_MIN_GAP_PX = 18
+/** Room for the scale's labels at the left. */
+const SCALE_PX = 40
+/** A rival keeps one gray, so the pattern of its line is what tells it from the others. */
+const RIVAL_DASHES = [undefined, '7 5', '1 5'] as const
+
+/** Even steps in percent from 0 to the first one that holds `max`, at most five levels. */
+export function percentLevels(max: number): number[] {
+  const step = [5, 10, 20, 25].find(size => max <= size * 4) ?? 25
+  return Array.from({ length: Math.ceil(max / step) + 1 }, (_, index) => index * step)
+}
 
 const LEGACY_VIEWS = [
   { value: 'chart', label: 'Line chart', icon: <ChartLine size={16} /> },
@@ -75,6 +87,15 @@ function truncateBrandLabel(name: string): string {
   const trimmed = name.trim()
   if (trimmed.length <= MAX_END_LABEL_CHARS) return trimmed
   return `${trimmed.slice(0, MAX_END_LABEL_CHARS - 1).trimEnd()}…`
+}
+
+/** The line of one brand, as short as a word, so a list of names says which line is whose. */
+function LineSample({ stroke, dash }: { stroke: string; dash?: string }) {
+  return (
+    <svg width={28} height={8} viewBox="0 0 28 8" aria-hidden="true" className="shrink-0">
+      <line x1={2} x2={26} y1={4} y2={4} stroke={stroke} strokeWidth={2.5} strokeLinecap="round" strokeDasharray={dash} />
+    </svg>
+  )
 }
 
 function buildPolylinePath(points: readonly { x: number; y: number }[]): string {
@@ -288,19 +309,20 @@ export function CompetitorCrowdChart({
       .map(([domain, label]) => buildSeries(domain, label, false))
       .filter(s => s.readings.some(r => r.value !== null))
 
-    const top3Domains = new Set(
-      [...rivalSeries]
-        .filter(s => s.latestValue !== null)
-        .sort((a, b) => (b.latestValue ?? -1) - (a.latestValue ?? -1) || a.label.localeCompare(b.label))
-        .slice(0, 3)
-        .map(s => s.domain),
-    )
+    const top3Domains = [...rivalSeries]
+      .filter(s => s.latestValue !== null)
+      .sort((a, b) => (b.latestValue ?? -1) - (a.latestValue ?? -1) || a.label.localeCompare(b.label))
+      .slice(0, RIVAL_DASHES.length)
+      .map(s => s.domain)
 
     const activeFocus = hoveredDomain ?? focusedDomain
+    // Blue counts mentions and teal counts citations, as on AI Visibility.
+    const youStroke = metric === 'cited' ? 'var(--cited)' : 'var(--you)'
     const all = [youSeries, ...rivalSeries].map((s) => {
       const isFocused = !s.isYou && s.domain === activeFocus
-      const isTagged = s.isYou || isFocused || top3Domains.has(s.domain)
-      return { ...s, isFocused, isTagged }
+      const place = top3Domains.indexOf(s.domain)
+      const isTagged = s.isYou || isFocused || place >= 0
+      return { ...s, isFocused, isTagged, stroke: s.isYou ? youStroke : 'var(--rival)', dash: RIVAL_DASHES[place] }
     })
 
     return { all, youSeries, rivalSeries, activeFocus }
@@ -348,10 +370,9 @@ export function CompetitorCrowdChart({
     const text = `${truncateBrandLabel(s.label)} ${pctText}`
     return Math.max(maxLen, text.length)
   }, 12)
+  // Beside the lines the names would take half of a phone's chart, so there they stand below it.
   const isCompact = width < 560
-  const rightGutter = isCompact
-    ? Math.min(200, Math.max(120, maxLabelChars * 8 + 28))
-    : Math.min(248, Math.max(150, maxLabelChars * 7.8 + 28))
+  const rightGutter = isCompact ? 0 : Math.min(248, Math.max(150, maxLabelChars * 7.8 + 28))
   const plotRight = Math.max(160, width - rightGutter)
 
   const tStart = checks[0]!.time
@@ -363,13 +384,17 @@ export function CompetitorCrowdChart({
     ...seriesList.all.flatMap(s => s.readings.map(r => r.value ?? 0)),
   )
 
-  const xOf = (index: number) => {
-    const spanWidth = Math.max(1, plotRight - 2 * sidePad)
-    if (tSpan > 0) return sidePad + spanWidth * ((checks[index]!.time - tStart) / tSpan)
-    return sidePad + spanWidth * (checks.length > 1 ? index / (checks.length - 1) : 0.5)
-  }
+  const levels = percentLevels(maxVal)
+  const topLevel = levels.at(-1)!
 
-  const yOf = (val: number) => baselineY - ((baselineY - topPad) * val) / maxVal
+  const plotLeft = SCALE_PX + sidePad
+  const spanWidth = Math.max(1, plotRight - sidePad - plotLeft)
+  const xAt = (fraction: number) => plotLeft + spanWidth * fraction
+  const xOf = (index: number) => xAt(tSpan > 0
+    ? (checks[index]!.time - tStart) / tSpan
+    : checks.length > 1 ? index / (checks.length - 1) : 0.5)
+
+  const yOf = (val: number) => baselineY - ((baselineY - topPad) * val) / topLevel
 
   const plottedSeries = seriesList.all.map((s) => {
     const coords = s.readings
@@ -408,7 +433,7 @@ export function CompetitorCrowdChart({
 
   // Date & break label placement without horizontal overlap
   const anchorFor = (px: number, textWidth: number): { anchor: 'start' | 'middle' | 'end'; x: number; left: number } => {
-    if (px - textWidth / 2 < 0) return { anchor: 'start', x: 0, left: 0 }
+    if (px - textWidth / 2 < SCALE_PX) return { anchor: 'start', x: SCALE_PX, left: SCALE_PX }
     if (px + textWidth / 2 > plotRight) return { anchor: 'end', x: plotRight, left: plotRight - textWidth }
     return { anchor: 'middle', x: px, left: px - textWidth / 2 }
   }
@@ -451,10 +476,7 @@ export function CompetitorCrowdChart({
   const noteMarkers = visibleNotes
     .map((note) => {
       const ts = noteTimestamp(note.occurredOn)
-      if (ts === null || tSpan <= 0) return null
-      const spanWidth = Math.max(1, plotRight - 2 * sidePad)
-      const x = sidePad + spanWidth * ((ts - tStart) / tSpan)
-      return { note, x, ts }
+      return ts === null || tSpan <= 0 ? null : { note, x: xAt((ts - tStart) / tSpan), ts }
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
   const noteWhyItems: WhyListItem[] = teamNotesToWhyItems(visibleNotes)
@@ -505,6 +527,8 @@ export function CompetitorCrowdChart({
           domain: s.domain,
           label: s.label,
           isYou: s.isYou,
+          stroke: s.stroke,
+          dash: s.dash,
           reading: s.readings[activeIndex]!,
         }))
         .filter(item => item.reading.value !== null)
@@ -569,7 +593,19 @@ export function CompetitorCrowdChart({
           aria-hidden="true"
           className="block w-full overflow-visible"
         >
-          <line x1={0} x2={plotRight} y1={baselineY} y2={baselineY} stroke="var(--line-control)" />
+          {levels.map(level => (
+            <g key={level}>
+              <line
+                x1={SCALE_PX}
+                x2={plotRight}
+                y1={yOf(level)}
+                y2={yOf(level)}
+                stroke={level === 0 ? 'var(--line-control)' : CHART_GRID_STROKE}
+                strokeDasharray={level === 0 ? undefined : '3 4'}
+              />
+              <text x={0} y={yOf(level) + 4.5} {...CHART_AXIS_TICK}>{level}%</text>
+            </g>
+          ))}
 
           {noteMarkers.map(({ note, x }) => (
             <g key={note.id} className="cursor-help">
@@ -589,7 +625,6 @@ export function CompetitorCrowdChart({
 
           {renderOrder.map((series) => {
             if (series.coords.length === 0) return null
-            const stroke = series.isYou ? 'var(--you)' : 'var(--rival)'
             const strokeWidth = series.isYou || series.isFocused ? 2.5 : series.isTagged ? 2 : 1.5
             const hasFocus = Boolean(seriesList.activeFocus)
             const opacity = series.isYou || series.isFocused
@@ -619,8 +654,9 @@ export function CompetitorCrowdChart({
                 <path
                   d={buildPolylinePath(series.coords)}
                   fill="none"
-                  stroke={stroke}
+                  stroke={series.stroke}
                   strokeWidth={strokeWidth}
+                  strokeDasharray={series.dash}
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -641,7 +677,7 @@ export function CompetitorCrowdChart({
                       cx={pt.x}
                       cy={pt.y}
                       r={r}
-                      fill={stroke}
+                      fill={series.stroke}
                       stroke="var(--ds-background-100)"
                       strokeWidth={2}
                     />
@@ -651,7 +687,7 @@ export function CompetitorCrowdChart({
             )
           })}
 
-          {endLabels.map(({ series, y, label }) => {
+          {isCompact ? null : endLabels.map(({ series, y, label }) => {
             const fill = series.isYou || series.isFocused ? 'var(--ds-gray-1000)' : 'var(--ds-gray-900)'
             const fontWeight = series.isYou || series.isFocused ? 600 : 500
             const fontSize = series.isYou ? 15 : 14
@@ -735,7 +771,7 @@ export function CompetitorCrowdChart({
                       cx={activeX}
                       cy={yOf(reading.value)}
                       r={5}
-                      fill={s.isYou ? 'var(--you)' : 'var(--rival)'}
+                      fill={s.stroke}
                       stroke="var(--ds-background-100)"
                       strokeWidth={2}
                     />
@@ -762,8 +798,9 @@ export function CompetitorCrowdChart({
                     row.isYou ? 'font-medium text-primary' : 'text-secondary',
                   )}
                 >
-                  <span data-quote="" className="max-w-[180px] truncate">
-                    {row.label}
+                  <span className="flex min-w-0 items-center gap-2">
+                    <LineSample stroke={row.stroke} dash={row.dash} />
+                    <span data-quote="" className="max-w-[180px] truncate">{row.label}</span>
                   </span>
                   <span className="tabular-nums">
                     {formatPercent(row.reading.value!, RatioUnits.percent)} · {row.reading.countText}
@@ -779,6 +816,18 @@ export function CompetitorCrowdChart({
           </div>
         )}
       </div>
+
+      {isCompact ? (
+        <ul aria-label="Latest check" className="mt-4 mb-6 space-y-2.5">
+          {[...taggedSeries].sort((a, b) => b.latestValue! - a.latestValue!).map(s => (
+            <li key={s.domain} className={cn('flex items-center gap-3 text-copy-14', s.isYou ? 'font-semibold text-primary' : 'text-secondary')}>
+              <LineSample stroke={s.stroke} dash={s.dash} />
+              <span data-quote="" className="min-w-0 flex-1 truncate">{s.label}</span>
+              <span className="tabular-nums">{formatPercent(s.latestValue!, RatioUnits.percent)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
       {noteWhyItems.length > 0 ? (
         <WhyList items={noteWhyItems} className="mt-3" ariaLabel="Team notes in this period" />

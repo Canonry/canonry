@@ -14,7 +14,7 @@ import { getApiV1ProjectsByNameAgentProvidersQueryKey, getApiV1ProjectsQueryKey 
 
 import { heyClient } from '../src/api.js'
 import * as api from '../src/api.js'
-import { AeroBar, AeroBarHost } from '../src/components/shared/AeroBar.js'
+import { AeroBar, AeroBarHost, aeroDockWidth } from '../src/components/shared/AeroBar.js'
 import { AccountProvider, type ApiKeyAccess } from '../src/contexts/account-context.js'
 import * as aero from '../src/api-aero.js'
 import type { AeroPreviewResponse, AgentProvidersResponse, ProjectDto } from '@canonry/canonry-contracts'
@@ -70,6 +70,12 @@ async function renderWithProviderReadiness(data: AgentProvidersResponse | null, 
   )
   return { ...rendered, router }
 }
+
+test('Aero stands beside the report wherever 720 px are left for it, and only a wide window gives it more than 400 px', () => {
+  // The room right of the 248px side menu in windows of 1366, 1416, 1440, 1700 and 1920 px.
+  expect([1118, 1168, 1192, 1452, 1672].map(aeroDockWidth)).toEqual([null, 400, 400, 400, 480])
+  expect(aeroDockWidth(1600)).toBe(448)
+})
 
 test('the panel names the project and freezes each prompt’s scope while the report changes', async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

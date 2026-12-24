@@ -12,7 +12,6 @@ import { PageHeadTarget } from './page-head.js'
 import {
   windowCutoff,
   CITATION_NOT_MEASURED_REASON,
-  competitorLabelFromDomain,
   NAME_UNCONFIRMED_REASON,
   onePerDay,
   ownValue,
@@ -39,6 +38,7 @@ import { apiErrorDetails, fetchAnalyticsMetrics, heyClient, isDashboardManagedSw
 import { usePageChoice, usePagePeriod } from '../../hooks/use-page-choice.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
+import { competitorNamerOf } from '../../lib/companies-named.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
@@ -57,6 +57,7 @@ import { AnswerSignal } from '../shared/AnswerSignal.js'
 import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../shared/AnswerMarkdown.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { SourceLink } from '../shared/SourceLink.js'
+import { cn } from '../../lib/utils.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
 import { CountMoves, dispatchQueriesTabJump, QUERIES_TAB_JUMP_EVENT, tallyEvidenceQueries, type EvidenceTallyResult } from './EvidenceTable.js'
 import {
@@ -99,6 +100,7 @@ import { Notice } from '../shared/Notice.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { CountTabs } from '../shared/CountTabs.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
+import { SortableHeader, compareNullsLast, nextSort, type TableSort } from '../shared/SortableHeader.js'
 import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, viewerIsoDay, type CoverageSignal } from '../../lib/format-helpers.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
@@ -1468,9 +1470,9 @@ type BreakdownProps = Pick<VisibilityReportViewProps, 'projectName' | 'onSelecti
 
 function BreakdownValues({ row }: { row: VisibilityReportPopulation['breakdown']['groups'][number] | VisibilityReportPopulation['summary'] }) {
   return <>
-    <td className="tabular-nums text-secondary">{row.queryCount}</td>
-    <td><ReportRate compact value={row.mentionCoverage} signal="mentioned" /></td>
-    <td><ReportRate compact value={row.citationCoverage} signal="cited" /></td>
+    <td data-label="Queries" className="tabular-nums text-secondary">{row.queryCount}</td>
+    <td data-label="Mentioned"><ReportRate compact value={row.mentionCoverage} signal="mentioned" /></td>
+    <td data-label="Cited"><ReportRate compact value={row.citationCoverage} signal="cited" /></td>
   </>
 }
 
@@ -1505,6 +1507,20 @@ function MarketValues({ projectName, selection, queryClass, marketKey }: {
   return summary ? <BreakdownValues row={summary} /> : <td colSpan={3} className="text-secondary">{isPending ? 'Loading…' : 'Unavailable for this check'}</td>
 }
 
+type BreakdownTab = 'groups' | 'properties' | 'markets' | 'queries'
+const BREAKDOWN_TAB_LABELS: Record<BreakdownTab, string> = { groups: 'Groups', properties: 'Properties', markets: 'Markets', queries: 'Queries' }
+type BreakdownSortKey = 'label' | 'queries' | 'mentioned' | 'cited'
+type BreakdownRow = VisibilityReportPopulation['breakdown']['groups'][number]
+
+/** Strongest first. An unmeasured rate comes last either way, and equal rows keep the server's order, by name. */
+function compareBreakdownRows({ key, dir }: TableSort<BreakdownSortKey>) {
+  const other = compareNullsLast<BreakdownRow>(row => (key === 'mentioned' ? row.citationCoverage : row.mentionCoverage).rate, 'desc')
+  const byValue = compareNullsLast<BreakdownRow>(row => key === 'queries' ? row.queryCount : (key === 'cited' ? row.citationCoverage : row.mentionCoverage).rate, dir)
+  return (a: BreakdownRow, b: BreakdownRow) => key === 'label'
+    ? (dir === 'asc' ? 1 : -1) * a.label.localeCompare(b.label, undefined, { numeric: true })
+    : byValue(a, b) || other(a, b)
+}
+
 function ReportScopeBreakdown({ population, selection, projectName, scopeOptions, onSelectionChange, queries, queriesOpen = false }: BreakdownProps) {
   const { scope } = selection
   const marketKey = selection.market?.id ?? (scope.kind === 'market' ? scope.id : undefined)
@@ -1521,7 +1537,7 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
   })
   // One property has nothing to break down but its queries.
   const queriesOnly = scope.kind === 'property' || (groups.length === 0 && population.breakdown.properties.length === 0)
-  const [tab, setTab] = useState<'groups' | 'properties' | 'markets' | 'queries'>(() => queries && (queriesOpen || queriesOnly) ? 'queries' : scope.kind === 'project' && groups.length > 0 ? 'groups' : 'properties')
+  const [tab, setTab] = useState<BreakdownTab>(() => queries && (queriesOpen || queriesOnly) ? 'queries' : scope.kind === 'project' && groups.length > 0 ? 'groups' : 'properties')
   useEffect(() => { if (queriesOpen) setTab('queries') }, [queriesOpen])
   const heading = useRef<HTMLHeadingElement>(null)
   // The links to the lost and gained queries open their tab, even after another one was picked.
@@ -1542,27 +1558,34 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
   }, [jumps])
   const showsQueries = Boolean(queries) && (tab === 'queries' || queriesOnly)
   const kind = tab === 'queries' || (tab === 'markets' && !markets.length) ? 'properties' : tab
-  type Row = typeof groups[number] | typeof markets[number]
-  const rows = kind === 'markets' ? markets : kind === 'groups' ? groups : population.breakdown.properties
-  const table = useClientTable<Row>({ rows, getSearchText: row => row.label, pageSize: kind === 'markets' ? 5 : undefined })
+  const [sort, setSort] = useState<TableSort<BreakdownSortKey>>({ key: 'mentioned', dir: 'desc' })
+  // A market reads its own rates once its page is open, so markets keep their order by name.
+  const rows: ReadonlyArray<BreakdownRow | typeof markets[number]> = kind === 'markets' ? markets
+    : [...kind === 'groups' ? groups : population.breakdown.properties].sort(compareBreakdownRows(sort))
+  const table = useClientTable({ rows, getSearchText: row => row.label, pageSize: kind === 'markets' ? 5 : undefined })
+  const sortBy = (key: BreakdownSortKey) => {
+    setSort(current => nextSort(current, key, key === 'label' ? 'asc' : 'desc'))
+    table.setPage(1)
+  }
+  const nameHeading = kind === 'groups' ? 'Group' : kind === 'markets' ? 'Market' : 'Property'
+  const tabs = (['groups', 'properties', 'markets', 'queries'] as const)
+    .filter(value => (value !== 'markets' || markets.length > 0) && (value !== 'queries' || Boolean(queries)))
   return <section className="report-breakdown" aria-label="Scope breakdown">
     <div className="flex flex-wrap items-center gap-3">
       <h2 ref={heading} tabIndex={-1} className="mr-auto scroll-mt-24 text-heading-18 text-primary outline-none">{queriesOnly && queries ? 'Queries' : 'Breakdown'}</h2>
-      {queriesOnly && queries ? null : <div role="group" aria-label="Break down by" className="segmented">
-        {(['groups', 'properties', 'markets', 'queries'] as const).map(value => (value === 'markets' && markets.length === 0) || (value === 'queries' && !queries) ? null :
-          <button type="button" key={value} aria-pressed={value === 'queries' ? showsQueries : !showsQueries && kind === value}
-            className={`segmented-option pointer-coarse:min-h-11 ${(value === 'queries' ? showsQueries : !showsQueries && kind === value) ? 'segmented-option-active' : ''}`}
-            onClick={() => { setTab(value); table.setQuery(''); table.setPage(1) }}>
-            {value === 'groups' ? 'Groups' : value === 'markets' ? 'Markets' : value === 'queries' ? 'Queries' : 'Properties'}
-          </button>)}
-      </div>}
+      {queriesOnly && queries ? null : <SegmentedRadioGroup label="Break down by" value={showsQueries ? 'queries' : kind}
+        options={tabs.map(value => ({ value, label: BREAKDOWN_TAB_LABELS[value] }))}
+        onChange={value => { setTab(value); table.setQuery(''); table.setPage(1) }} />}
       {!showsQueries && (rows.length > 8 || table.query) && <DataTableSearch label="Search breakdown" placeholder="Search" className="w-full sm:w-52" value={table.query} onChange={table.setQuery} />}
     </div>
-    {showsQueries ? <div className="mt-2">{queries}</div> : <><div className="@container mt-2 overflow-x-auto">
-      <table className="evidence-table table-fixed [overflow-wrap:anywhere] @max-[36rem]:[&_td]:px-1 @max-[36rem]:[&_th]:px-1">
+    {showsQueries ? <div className="mt-2">{queries}</div> : <><div className="stack-table thirds mt-2 overflow-x-auto">
+      <table className="evidence-table table-fixed">
         <thead><tr>
-          <th scope="col" className="w-[36%]">{kind === 'groups' ? 'Group' : kind === 'markets' ? 'Market' : 'Property'}</th>
-          <th scope="col" className="w-[18%]">Queries</th><th scope="col">Mentioned</th><th scope="col">Cited</th>
+          {kind === 'markets' ? <>
+            <th scope="col" className="w-[36%]">{nameHeading}</th>
+            <th scope="col" className="w-[18%]">Queries</th><th scope="col">Mentioned</th><th scope="col">Cited</th>
+          </> : ([['label', nameHeading, 'w-[36%]'], ['queries', 'Queries', 'w-[18%]'], ['mentioned', 'Mentioned', undefined], ['cited', 'Cited', undefined]] as const).map(([key, label, width]) =>
+            <SortableHeader key={key} label={label} className={width} dir={sort.key === key ? sort.dir : null} onClick={() => sortBy(key)} />)}
         </tr></thead>
         <tbody>{table.rows.map(row => {
           // Only a declared child is guaranteed to fit inside the selected
@@ -1574,9 +1597,9 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
             <td><button type="button" aria-label={action ? `${action} ${row.label}` : row.label} className="report-breakdown-link"
               onClick={() => onSelectionChange(kind === 'markets' ? { measurementMarketKey: row.id } :
                 { measurementScope: kind === 'groups' ? 'group' : 'property', measurementScopeKey: row.id, measurementMarketKey: marketKey })}>
-              {kind === 'groups' && <Folder size={16} aria-hidden="true" className="shrink-0 text-secondary @max-[36rem]:hidden" />}
-              <span>{row.label}{(action || count !== undefined) && <span className="mt-1 block text-label-13 text-secondary">{count !== undefined ? propertyCountLabel(count) : action}</span>}</span>
-              <ChevronRight size={15} aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-muted @max-[36rem]:hidden" />
+              {kind === 'groups' && <Folder size={16} aria-hidden="true" className="shrink-0 text-secondary" />}
+              <span className="wrap-anywhere">{row.label}{(action || count !== undefined) && <span className="mt-1 block text-label-13 text-secondary">{count !== undefined ? propertyCountLabel(count) : action}</span>}</span>
+              <ChevronRight size={15} aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-muted @max-[760px]:top-9" />
             </button></td>
             {'queryCount' in row ? <BreakdownValues row={row} /> : projectName && <MarketValues projectName={projectName} selection={selection} queryClass={population.queryClass} marketKey={row.id} />}
           </tr>
@@ -1818,12 +1841,6 @@ function v8CalendarDaysAgo(days: number): string {
   return d.toISOString().slice(0, 10)
 }
 
-function v8DisplayBrand(domain: string, rawLabel?: string): string {
-  const trimmed = rawLabel?.trim()
-  if (trimmed && trimmed.toLowerCase() !== domain.toLowerCase()) return trimmed
-  return competitorLabelFromDomain(domain) || domain
-}
-
 interface V8CollapsedCheck {
   runId: string
   createdAt: string
@@ -1971,7 +1988,7 @@ function V8VisibilityTooltip({
       <div className="space-y-1.5 text-copy-14">
         <div className="flex items-center justify-between gap-4">
           <span className="flex items-center gap-2 text-secondary">
-            <span className="inline-block size-2 rounded-full bg-(--you)" aria-hidden="true" />
+            <span className={cn('inline-block size-2 rounded-full', metric === 'cited' ? 'bg-(--cited)' : 'bg-(--you)')} aria-hidden="true" />
             <span className="truncate">{youLabel}</span>
           </span>
           <span className="font-medium tabular-nums text-primary">
@@ -2851,6 +2868,8 @@ function V8AiVisibilitySection({
     return [...pinnedDomains]
   }, [competitorDomains, periodCompetitors?.pinned, population?.competitors])
 
+  const rivalName = useMemo(() => competitorNamerOf(periodCompetitors), [periodCompetitors])
+
   const brandRowsData = useMemo(() => {
     const youLabelText = project?.displayName || projectLabel || projectName
 
@@ -2868,7 +2887,6 @@ function V8AiVisibilitySection({
 
     const reportCompMap = new Map((population?.competitors ?? []).map(c => [c.domain.toLowerCase(), c]))
     const landscapeCompMap = new Map((checkCompetitors?.rivals ?? []).map(c => [c.domain.toLowerCase(), c]))
-    const labels = new Map((periodCompetitors?.pinned ?? []).map(c => [c.domain.toLowerCase(), c.label]))
     const latestAnswered = checkCompetitors?.evidence.answeredResults ?? 0
     const latestCitedBase = checkCompetitors ? citedRateBase(checkCompetitors.evidence) : 0
 
@@ -2905,7 +2923,6 @@ function V8AiVisibilitySection({
       const lower = dom.toLowerCase()
       const rep = reportCompMap.get(lower)
       const land = landscapeCompMap.get(lower)
-      const label = v8DisplayBrand(dom, labels.get(lower))
       const mentionedRate = rep?.mentionCoverage.rate
         ?? (land && latestAnswered > 0 ? land.mentionCount / latestAnswered : null)
       const citedRate = rep?.citationCoverage.rate
@@ -2927,7 +2944,7 @@ function V8AiVisibilitySection({
 
       return {
         key: dom,
-        label,
+        label: rivalName(dom),
         domain: dom,
         isYou: false,
         mentionedRate,
@@ -2951,12 +2968,12 @@ function V8AiVisibilitySection({
     latestSovRate,
     newestCitationCoverage?.rate,
     newestMentionCoverage?.rate,
-    periodCompetitors?.pinned,
     population?.competitors,
     project?.displayName,
     projectLabel,
     projectName,
     rivalDomainList,
+    rivalName,
     shareUnread,
   ])
 
@@ -3158,7 +3175,7 @@ function V8AiVisibilitySection({
   )
 
   const youDisplayLabel = project?.displayName || projectLabel || projectName
-  const rivalDisplayLabel = pickedRival ? v8DisplayBrand(pickedRival, periodCompetitors?.pinned.find(c => c.domain.toLowerCase() === pickedRival.toLowerCase())?.label) : null
+  const rivalDisplayLabel = pickedRival ? rivalName(pickedRival) : null
 
   const chartHeadingText = chartMetric === 'cited'
     ? 'Cited at each check'
@@ -3199,6 +3216,9 @@ function V8AiVisibilitySection({
     )
   }
 
+  // Blue counts mentions and teal counts citations, here as in the tables.
+  const youColor = chartMetric === 'cited' ? 'var(--cited)' : 'var(--you)'
+  const youBarClass = chartMetric === 'cited' ? '[--you-fill:var(--cited-fill)]' : undefined
   const exportPeriodDefault: ExportPeriod = periodPreset ?? '90d'
   const propertyKey = mode === 'advanced' && activeScope === 'property' ? activeScopeKey : undefined
   const propertyLink = propertyKey && renderPropertyLink
@@ -3345,9 +3365,9 @@ function V8AiVisibilitySection({
           chart={hasChartData ? (
             <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_344px] min-[960px]:gap-16">
               <div className="min-w-0">
-                <h3 id={chartHeadingId} className="mb-3 text-heading-18 text-primary">
+                <h2 id={chartHeadingId} className="mb-3 text-heading-18 text-primary">
                   {chartHeadingText}
-                </h3>
+                </h2>
                 <div className="sr-only">
                   <table>
                     <caption>{chartHeadingText}</caption>
@@ -3456,7 +3476,7 @@ function V8AiVisibilitySection({
                           />
                         }
                       />
-                      {!pickedRival ? <VisibilityArea dataKey="you" color="var(--you)" /> : null}
+                      {!pickedRival ? <VisibilityArea dataKey="you" color={youColor} /> : null}
                       {pickedRival && rivalDisplayLabel ? (
                         <Line
                           type="linear"
@@ -3476,7 +3496,7 @@ function V8AiVisibilitySection({
                         type="linear"
                         dataKey="you"
                         name={youDisplayLabel}
-                        stroke="var(--you)"
+                        stroke={youColor}
                         strokeWidth={2.5}
                         strokeLinecap="round"
                         strokeLinejoin="round"
@@ -3493,7 +3513,7 @@ function V8AiVisibilitySection({
                                 cx={cx}
                                 cy={cy}
                                 r={isNewest ? 5.5 : 4}
-                                fill="var(--you)"
+                                fill={youColor}
                                 stroke="var(--ds-background-100)"
                                 strokeWidth={2}
                               />
@@ -3516,7 +3536,7 @@ function V8AiVisibilitySection({
                             </g>
                           )
                         }}
-                        activeDot={{ r: 6, stroke: 'var(--ds-background-100)', strokeWidth: 2, fill: 'var(--you)' }}
+                        activeDot={{ r: 6, stroke: 'var(--ds-background-100)', strokeWidth: 2, fill: youColor }}
                         isAnimationActive={false}
                       />
                     </ComposedChart>
@@ -3551,12 +3571,13 @@ function V8AiVisibilitySection({
                     <span className="text-copy-14 text-secondary">Pick to compare</span>
                   ) : null}
                 </div>
-                <h3 id={railHeadingId} className="sr-only">
+                <h2 id={railHeadingId} className="sr-only">
                   {railTab === 'brands' ? 'Brands' : 'AI engines'}
-                </h3>
+                </h2>
                 {railTab === 'brands' ? (
                   <RankedList
                     items={visibleBrandItems}
+                    className={youBarClass}
                     selectedKey={pickedRival}
                     ariaLabel="Brands"
                     footer={brandsFooter}
@@ -3580,15 +3601,16 @@ function V8AiVisibilitySection({
               </p>
               <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-2 min-[960px]:gap-16">
                 <section aria-label="Brands">
-                  <h3 className="mb-3 text-heading-18 text-primary">Brands</h3>
+                  <h2 className="mb-3 text-heading-18 text-primary">Brands</h2>
                   <RankedList
                     items={visibleBrandItems.map(item => ({ ...item, interactive: false, selected: false }))}
+                    className={youBarClass}
                     footer={brandsFooter}
                     empty="No brands recorded for this check."
                   />
                 </section>
                 <section aria-label="AI engines">
-                  <h3 className="mb-3 text-heading-18 text-primary">AI engines</h3>
+                  <h2 className="mb-3 text-heading-18 text-primary">AI engines</h2>
                   <RankedList
                     items={engineRankedItems}
                     empty="No AI engine results for this check."

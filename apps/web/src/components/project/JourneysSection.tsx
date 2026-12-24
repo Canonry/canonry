@@ -272,14 +272,14 @@ function Figure({ label, help, note, children }: { label: string; help?: string;
   return (
     <div className="min-w-[140px]">
       <dt className="flex min-h-6 items-center gap-1 text-copy-15 font-medium text-secondary">{label}{help && <InfoTooltip placement="bottom" text={help} />}</dt>
-      <dd className="mt-1.5 flex min-h-10 items-baseline text-heading-32 tabular-nums text-primary min-[1400px]:min-h-12 min-[1400px]:text-heading-40">{children}</dd>
+      <dd className="mt-1.5 flex min-h-10 items-baseline text-heading-32 tabular-nums text-primary wide:min-h-12 wide:text-heading-40">{children}</dd>
       {note ? <dd className="mt-1 text-copy-14 text-secondary">{note}</dd> : null}
     </div>
   )
 }
 /** Words where a figure would stand, at the size of text rather than of a number. */
 const FIGURE_WORDS = 'self-center text-copy-15 tracking-normal text-secondary'
-const FIGURES = 'flex flex-wrap items-start gap-x-10 gap-y-6 border-b border-(--line-row) pb-7 min-[1400px]:gap-x-14'
+const FIGURES = 'flex flex-wrap items-start gap-x-10 gap-y-6 border-b border-(--line-row) pb-7 wide:gap-x-14'
 
 function PartialSourceNotes({ projectName, partialSources }: { projectName: string; partialSources: JourneyPartialSources }) {
   if (partialSources.length === 0) return null

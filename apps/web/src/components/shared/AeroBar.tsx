@@ -219,16 +219,23 @@ function removePreference(key: string): void {
   }
 }
 
-const DOCK_WIDTH = 480
-const SIDE_PANEL_MIN_DOCK_VIEWPORT_PX = 1880
-const MIN_REPORT_WIDTH = 760
+const DOCK_WIDTH = { least: 400, most: 480 }
+const MIN_REPORT_WIDTH = 720
 const REPORT_GUTTERS = 2 * 24
+/** The report's column in a 1400px window beside the side menu, where the `wide:` styles start. */
+const WIDE_REPORT_COLUMN = 1400 - 248
+
+/** How wide Aero stands beside a report in this much room, or null when it has to open over the report. */
+export function aeroDockWidth(available: number): number | null {
+  if (available < DOCK_WIDTH.least + MIN_REPORT_WIDTH + REPORT_GUTTERS) return null
+  return Math.min(DOCK_WIDTH.most, Math.max(DOCK_WIDTH.least, available - WIDE_REPORT_COLUMN))
+}
 
 /** Read the usable column instead of assuming a fixed viewport breakpoint.
  * The standalone sidebar is padding, while the demo sidebar is a flex item. */
 function useAeroLayout(open: boolean) {
   const trigger = useRef<HTMLButtonElement>(null)
-  const [dock, setDock] = useState<HTMLElement | null>(null)
+  const [dock, setDock] = useState<{ shell: HTMLElement; width: number; narrow: boolean } | null>(null)
   useLayoutEffect(() => {
     const main = trigger.current?.closest<HTMLElement>('.main-area')
     const shell = main?.closest<HTMLElement>('.app-shell')
@@ -242,8 +249,10 @@ function useAeroLayout(open: boolean) {
       if (demo) fitDemo()
       const available = main.clientWidth - parseFloat(getComputedStyle(main).paddingLeft || '0')
         + (shell.querySelector<HTMLElement>(':scope > .aero-dock')?.offsetWidth ?? 0)
-      const wideEnough = typeof window === 'undefined' || window.innerWidth >= SIDE_PANEL_MIN_DOCK_VIEWPORT_PX
-      setDock(wideEnough && available >= DOCK_WIDTH + MIN_REPORT_WIDTH + REPORT_GUTTERS ? shell : null)
+      const width = aeroDockWidth(available)
+      const narrow = width !== null && available - width < WIDE_REPORT_COLUMN
+      setDock(current => width === null ? null
+        : current?.shell === shell && current.width === width && current.narrow === narrow ? current : { shell, width, narrow })
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
@@ -577,7 +586,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
   const reportAnchor = useRef<{ node: HTMLElement; top: number } | null>(null)
   const rememberReportPosition = () => {
     if (!dock || !window.scrollY) return
-    const node = dock.querySelector<HTMLElement>('main [data-aero-anchor]')
+    const node = dock.shell.querySelector<HTMLElement>('main [data-aero-anchor]')
     if (!node) return
     const top = node.getBoundingClientRect().top
     if (top >= 0 && top < window.innerHeight) reportAnchor.current = { node, top }
@@ -1264,13 +1273,16 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
         <span>Ask Aero</span>
       </Button>
       {open && dock && !expanded ? createPortal(
-        <aside id={panelId} aria-label={title} className="aero-dock sheet beside" style={{ width: DOCK_WIDTH }} onKeyDown={event => {
+        // `data-narrow` turns the `wide:` styles of the report off: its window is wide, its column is not.
+        <aside id={panelId} aria-label={title} className="aero-dock sheet beside" data-narrow={dock.narrow || undefined} style={{ width: dock.width }} onKeyDown={event => {
           if (event.key === 'Escape' && !event.defaultPrevented) dismiss()
         }}>
           {panel}
-        </aside>, dock,
+        </aside>, dock.shell,
       ) : null}
-      {open && !dock && !expanded ? (
+      {open && !dock && !expanded ? createPortal(
+        // In the page's body: the top bar blurs what is behind it, so a fixed panel inside it hangs from
+        // the bar and not from the window. Under the demo's banner the message box fell off the screen.
         <aside
           id={panelId}
           aria-label={title}
@@ -1280,7 +1292,7 @@ export function AeroBar({ projectName, projectLabel = projectName, context, prev
           }}
         >
           {panel}
-        </aside>
+        </aside>, document.body,
       ) : null}
       {modal && (
         <Dialog.Root open onOpenChange={value => { if (!value) closePanel() }}>

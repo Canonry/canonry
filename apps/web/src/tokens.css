@@ -9,10 +9,12 @@
   --ds-gray-900: #a2a9b3;            /* notes, dates, column names:  text-secondary */
   --ds-blue-900: #52a8ff;            /* you, and links:              text-link */
   --you: var(--ds-blue-900);         /* your line on a chart */
+  --cited: var(--ds-teal-900);       /* your line when it counts citations */
   --ds-green-900: #4dcb97;           /* up, with an arrow:           text-positive */
   --ds-red-900: #ff6166;             /* down, with an arrow:         text-negative */
   --ds-amber-900: #f2a20d;           /* fix this, with a triangle:   text-caution */
   --you-fill: rgb(82 168 255 / .2);  /* your bar in a ranked list */
+  --cited-fill: color-mix(in srgb, var(--cited) 20%, transparent);
   --rival: #b4bac4;                  /* the competitor someone picked */
   --map-gray: #b4bac4;               /* neutral site-map state fill */
   --row-fill: rgb(237 240 245 / .07);/* every other bar in a ranked list */
@@ -31,6 +33,7 @@
   --ds-red-900: #d01121;
   --ds-amber-900: #a35200;
   --you-fill: rgb(0 104 214 / .14);
+  --cited-fill: color-mix(in srgb, var(--cited) 14%, transparent);
   --rival: #6b6b6b;
   --map-gray: #4d4d4d;
   --row-fill: rgb(23 23 23 / .06);
@@ -67,6 +70,7 @@
   .stack-table > table > thead:has(button) > tr::before { content: 'Sort by'; color: var(--ds-gray-900); font-size: 14px; line-height: 20px; }
   .stack-table > table > thead > tr > th:has(button) { display: flex; align-items: center; width: auto; padding: 0; border: 0; }
   .stack-table > table > tbody > tr { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; height: auto; padding: 14px 0; }
+  .stack-table.thirds > table > tbody > tr { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .stack-table > table > tbody > tr > td { width: auto; height: auto; min-width: 0; }
   .stack-table > table > tbody > tr > td:not([colspan]) { padding: 0; border: 0; text-align: left; }
   .stack-table > table > tbody > tr > :is(td:first-child, td[colspan]) { grid-column: 1 / -1; }

@@ -125,6 +125,8 @@ async function renderOverviewOf(read: {
   projects?: ProjectDto[]
   account?: SignedInAccount | null
   withTrends?: boolean
+  /** The latest rates of a project's report, for each query class: mentioned and cited of ten answers, and mentioned before. */
+  tenths?: Record<string, Partial<Record<'non-brand' | 'branded', [mentioned: number, cited: number, before: number]>>>
   trendFailureProjects?: Set<string>
   holdProject?: string
   statusResponse?: () => unknown
@@ -181,9 +183,20 @@ async function renderOverviewOf(read: {
         mentionCoverage: { rate: 0.25, numerator: 1, denominator: 4 },
         citationCoverage: { rate: 0.5, numerator: 1, denominator: 2 },
       }))
+      const tenths = projectName ? read.tenths?.[projectName] : undefined
+      const ofTen = (numerator: number) => ({ rate: numerator / 10, numerator, denominator: 10 })
       return jsonResponse({
         selection: { queryClass: 'all', scope: { kind: 'project' }, market: null, provider: null, model: null, location: { kind: 'all' }, availability: { state: 'available' } },
-        populations: [
+        populations: tenths ? Object.entries(tenths).map(([queryClass, [mentioned, citedNow, before]]) => ({
+          queryClass,
+          summary: { queryCount: 5, answerCount: 10, mentionCoverage: ofTen(mentioned), citationCoverage: ofTen(citedNow) },
+          comparison: {
+            state: 'available', previousRun: { id: 'run_prev', createdAt: '2026-12-05T12:00:00Z' },
+            mentionCoverage: { state: 'available', previous: ofTen(before), delta: (mentioned - before) / 10 },
+            citationCoverage: { state: 'available', previous: ofTen(citedNow), delta: 0 },
+          },
+          trend: pts,
+        })) : [
           {
             queryClass: 'non-brand',
             summary: { queryCount: 2, answerCount: 4, mentionCoverage: { rate: 0.25, numerator: 1, denominator: 4 }, citationCoverage: { rate: 0.5, numerator: 1, denominator: 2, unchecked: 2 } },
@@ -301,6 +314,47 @@ test('Overview Charts and Table views switch signals and query classes independe
     metric: 'mentioned',
     queryClass: 'branded',
   })
+})
+
+test('a drop in the other query class stands on its own line with its own value', async () => {
+  const { cards } = await renderOverviewOf({
+    projects: [ACME, BETA],
+    runs: () => [],
+    withTrends: true,
+    tenths: { acme: { 'non-brand': [5, 4, 5], branded: [6, 9, 9] }, beta: { 'non-brand': [3, 2, 7], branded: [6, 9, 9] } },
+    whatChanged: project => whatChanged(project),
+  })
+  const card = (name: string) => cards().find(node => node.textContent!.includes(name))!
+  // The first line is the picked class: half the answers, as before. The branded drop never reads as its change.
+  await waitFor(() => expect(card('Acme Coatings').textContent).toContain('Branded 60.0% mentioned'))
+  expect(card('Acme Coatings').textContent).toMatch(/50\.0%.*mentioned.*No change.*Branded 60\.0% mentioned.*30 pts/)
+  expect(card('Acme Coatings').getAttribute('href')).toBe('/projects/acme?queryClass=branded')
+  // A card whose own number fell says that, and nothing of the other class.
+  expect(card('Beta Roofing').textContent).toMatch(/30\.0%.*40 pts/)
+  expect(card('Beta Roofing').textContent).not.toContain('Branded')
+})
+
+test('each number of the Overview table sorts by its own column', async () => {
+  await renderOverviewOf({
+    projects: [ACME, BETA],
+    runs: () => [],
+    withTrends: true,
+    tenths: { acme: { 'non-brand': [8, 1, 8], branded: [9, 9, 9] }, beta: { 'non-brand': [2, 6, 2], branded: [9, 9, 9] } },
+    whatChanged: project => whatChanged(project),
+  })
+  fireEvent.click(await screen.findByRole('radio', { name: 'Table' }))
+  const table = await screen.findByRole('table')
+  await waitFor(() => expect(within(table).getByText('60.0%')).toBeTruthy())
+  const names = () => [...table.querySelectorAll('tbody tr')].map(row => ['Acme Coatings', 'Beta Roofing'].find(name => row.textContent!.includes(name)))
+  const sort = (name: string) => fireEvent.click(within(table).getByRole('button', { name }))
+  const sorted = () => [...table.querySelectorAll('th[aria-sort]')].map(th => `${th.textContent} ${th.getAttribute('aria-sort')}`)
+
+  sort('Cited')
+  await waitFor(() => expect([names(), sorted()]).toEqual([['Beta Roofing', 'Acme Coatings'], ['Cited descending']]))
+  sort('Cited')
+  await waitFor(() => expect([names(), sorted()]).toEqual([['Acme Coatings', 'Beta Roofing'], ['Cited ascending']]))
+  sort('Mentioned')
+  await waitFor(() => expect([names(), sorted()]).toEqual([['Acme Coatings', 'Beta Roofing'], ['Mentioned descending']]))
 })
 
 test('Overview header StoppedUpdates warning line lists stopped projects and enables daily updates for writers while gating viewers and embeds', async () => {

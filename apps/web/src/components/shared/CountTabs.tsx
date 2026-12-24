@@ -6,14 +6,14 @@ import { ActionMenu } from './ActionMenu.js'
 export interface CountTab<T extends string> {
   key: T
   label: string
-  /** The rows it holds. Absent while they are not known, and for a tab that counts nothing. */
-  count?: number | null
+  /** The rows it holds, as text where that is not an exact number ("100+"). Absent while they are not known, and for a tab that counts nothing. */
+  count?: number | string | null
 }
 
 const TAB_CLASS = 'inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-copy-15-strong whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11'
 
 function rowCount({ count }: CountTab<string>): string {
-  return typeof count === 'number' ? count.toLocaleString('en-US') : ''
+  return typeof count === 'number' ? count.toLocaleString('en-US') : count ?? ''
 }
 
 /**

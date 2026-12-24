@@ -589,12 +589,12 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
               <div
                 role={daInteractive || sitesInteractive ? 'tablist' : undefined}
                 aria-label="Backlinks figures"
-                className="flex flex-wrap items-stretch gap-x-8 gap-y-3 min-[1400px]:gap-x-12"
+                className="flex flex-wrap items-stretch gap-x-8 gap-y-3 wide:gap-x-12"
               >
                 {/* Domain authority ring */}
                 <div
                   className={cn(
-                    'tab relative grid min-w-[152px] min-[1400px]:min-w-[184px] grid-rows-[auto_1fr_auto] items-center justify-items-start pb-6 pr-2 text-left',
+                    'tab relative grid min-w-[152px] wide:min-w-[184px] grid-rows-[auto_1fr_auto] items-center justify-items-start pb-6 pr-2 text-left',
                     (daInteractive || sitesInteractive) && "after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:transition-colors after:duration-150",
                     daInteractive && activeMetric === 'score'
                       ? 'after:bg-(--color-text-primary)'
@@ -642,7 +642,7 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
                     aria-label={`Sites linking to you ${summary.totalLinkingDomains.toLocaleString('en-US')}`}
                     onClick={() => setSelectedMetric('sites')}
                     className={cn(
-                      'tab relative grid min-w-[152px] min-[1400px]:min-w-[184px] cursor-pointer grid-rows-[auto_1fr_auto] items-center justify-items-start pb-6 pr-2 text-left focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)',
+                      'tab relative grid min-w-[152px] wide:min-w-[184px] cursor-pointer grid-rows-[auto_1fr_auto] items-center justify-items-start pb-6 pr-2 text-left focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)',
                       "after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:transition-colors after:duration-150",
                       activeMetric === 'sites'
                         ? 'after:bg-(--color-text-primary)'
@@ -652,7 +652,7 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
                     <span className={cn('k flex min-h-6 items-center self-start text-copy-15 font-medium', activeMetric === 'sites' ? 'text-primary' : 'text-secondary')}>
                       Sites linking to you
                     </span>
-                    <span className="v flex items-center text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                    <span className="v flex items-center text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                       {summary.totalLinkingDomains.toLocaleString('en-US')}
                     </span>
                     <span className="b mt-1 block min-h-6 self-end whitespace-nowrap text-copy-14 text-secondary">
@@ -660,12 +660,12 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
                     </span>
                   </button>
                 ) : (
-                  <div className="tab relative grid min-w-[152px] min-[1400px]:min-w-[184px] grid-rows-[auto_1fr_auto] items-center justify-items-start pb-6 pr-2 text-left">
+                  <div className="tab relative grid min-w-[152px] wide:min-w-[184px] grid-rows-[auto_1fr_auto] items-center justify-items-start pb-6 pr-2 text-left">
                     <span className="k flex min-h-6 items-center self-start text-copy-15 font-medium text-secondary">
                       Sites linking to you
                     </span>
                     {linksCounted ? (
-                      <span className="v flex items-center text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                      <span className="v flex items-center text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                         {summary.totalLinkingDomains.toLocaleString('en-US')}
                       </span>
                     ) : <NotMeasured />}
@@ -970,7 +970,7 @@ function DomainAuthorityValue({ score, release }: { score: number | null; releas
   return (
     <span className="v mt-1.5 flex items-center">
       <span
-        className="relative my-[6px] mb-[2px] grid size-[96px] min-[1400px]:size-[112px] place-items-center"
+        className="relative my-[6px] mb-[2px] grid size-[96px] wide:size-[112px] place-items-center"
         title={tip}
       >
         <svg viewBox="0 0 112 112" aria-hidden="true" className="absolute inset-0 size-full overflow-visible">
@@ -999,7 +999,7 @@ function DomainAuthorityValue({ score, release }: { score: number | null; releas
             />
           )}
         </svg>
-        <span className="n text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+        <span className="n text-heading-32 wide:text-heading-40 tabular-nums text-primary">
           {clamped}
         </span>
       </span>

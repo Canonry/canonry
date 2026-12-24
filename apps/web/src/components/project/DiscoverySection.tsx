@@ -2605,7 +2605,7 @@ function FindQueriesSection({
   }
 
   return (
-    <div className="min-w-0">
+    <div className="@container min-w-0">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="flex items-center gap-1">
@@ -2626,7 +2626,7 @@ function FindQueriesSection({
         </Button>
       </div>
 
-      <div className="grid grid-cols-1 gap-12 xl:grid-cols-[344px_minmax(0,1fr)] xl:gap-16">
+      <div className="grid grid-cols-1 gap-12 @min-[920px]:grid-cols-[344px_minmax(0,1fr)] @min-[920px]:gap-16">
         <div className="min-w-0">
           <Fields one>
             <Field

@@ -862,7 +862,7 @@ function SiteAtlasMap({
         </p>
       )}
 
-      <div className="grid grid-cols-1 items-start gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_320px] min-[1400px]:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="grid grid-cols-1 items-start gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_320px] wide:grid-cols-[minmax(0,1fr)_360px]">
         <div
           ref={containerRef}
           tabIndex={0}
@@ -3231,12 +3231,12 @@ export function SiteHealthSection({
           <div
             role={graphReady ? 'tablist' : undefined}
             aria-label={graphReady ? 'Agent Readiness views' : undefined}
-            className="flex flex-wrap items-stretch gap-x-6 gap-y-3 min-[1400px]:gap-x-10"
+            className="flex flex-wrap items-stretch gap-x-6 gap-y-3 wide:gap-x-10"
           >
             {/* 1. Score (tab) */}
             <div
               className={cn(
-                'tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6',
+                'tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6',
                 "after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:transition-colors after:duration-150",
                 effectiveView === 'score' ? 'after:bg-(--color-text-primary)' : 'after:bg-transparent hover:after:bg-(--line-control)',
               )}
@@ -3257,14 +3257,14 @@ export function SiteHealthSection({
                   <span className={cn('flex min-h-6 items-center text-copy-15 font-medium', effectiveView === 'score' ? 'text-primary' : 'text-secondary')}>
                     Score
                   </span>
-                  <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline gap-x-2 min-[1400px]:gap-x-3 whitespace-nowrap">
+                  <span className="v mt-1.5 flex min-h-10 wide:min-h-12 flex-wrap items-baseline gap-x-2 wide:gap-x-3 whitespace-nowrap">
                     {roundedScore === null ? (
                       <span className="soft text-copy-15 text-secondary">No score</span>
                     ) : (
                       <>
-                        <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">{roundedScore}</span>
+                        <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">{roundedScore}</span>
                         <span
-                          className="delta text-copy-14 min-[1400px]:text-copy-15 text-secondary"
+                          className="delta text-copy-14 wide:text-copy-15 text-secondary"
                           title="80 and up is Good, 60 to 79 Needs work, under 60 Poor"
                         >
                           {scoreBandLabel(roundedScore)}
@@ -3282,14 +3282,14 @@ export function SiteHealthSection({
               ) : (
                 <>
                   <div className="flex min-h-6 items-center text-copy-15 font-medium text-primary">Score</div>
-                  <div className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline gap-x-2 min-[1400px]:gap-x-3 whitespace-nowrap">
+                  <div className="v mt-1.5 flex min-h-10 wide:min-h-12 flex-wrap items-baseline gap-x-2 wide:gap-x-3 whitespace-nowrap">
                     {roundedScore === null ? (
                       <span className="soft text-copy-15 text-secondary">No score</span>
                     ) : (
                       <>
-                        <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">{roundedScore}</span>
+                        <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">{roundedScore}</span>
                         <span
-                          className="delta text-copy-14 min-[1400px]:text-copy-15 text-secondary"
+                          className="delta text-copy-14 wide:text-copy-15 text-secondary"
                           title="80 and up is Good, 60 to 79 Needs work, under 60 Poor"
                         >
                           {scoreBandLabel(roundedScore)}
@@ -3310,7 +3310,7 @@ export function SiteHealthSection({
             {/* 2. Pages scanned (tab when graph layout ready) */}
             <div
               className={cn(
-                'tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6',
+                'tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6',
                 graphReady && "after:content-[''] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:transition-colors after:duration-150",
                 graphReady && (effectiveView === 'pages' ? 'after:bg-(--color-text-primary)' : 'after:bg-transparent hover:after:bg-(--line-control)'),
               )}
@@ -3333,8 +3333,8 @@ export function SiteHealthSection({
                   aria-label={`Pages scanned: ${metricValue(displayedPagesAudited)} of ${metricValue(displayedPagesDiscovered)} found`}
                   className="block w-full cursor-pointer text-left focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-[6px] focus-visible:outline-(--you)"
                 >
-                  <span className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline whitespace-nowrap">
-                    <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                  <span className="v mt-1.5 flex min-h-10 wide:min-h-12 flex-wrap items-baseline whitespace-nowrap">
+                    <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                       {metricValue(displayedPagesAudited)}
                     </span>
                   </span>
@@ -3344,8 +3344,8 @@ export function SiteHealthSection({
                 </button>
               ) : (
                 <>
-                  <div className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline whitespace-nowrap">
-                    <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                  <div className="v mt-1.5 flex min-h-10 wide:min-h-12 flex-wrap items-baseline whitespace-nowrap">
+                    <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                       {metricValue(displayedPagesAudited)}
                     </span>
                   </div>
@@ -3358,12 +3358,12 @@ export function SiteHealthSection({
 
             {/* 3. Things to fix (plain number when issues read is usable) */}
             {issuesUsable && (
-              <div className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6">
+              <div className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6">
                 <div className="flex min-h-6 items-center text-copy-15 font-medium text-secondary">
                   Things to fix
                 </div>
-                <div className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline whitespace-nowrap">
-                  <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                <div className="v mt-1.5 flex min-h-10 wide:min-h-12 flex-wrap items-baseline whitespace-nowrap">
+                  <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                     {actionableIssues.length.toLocaleString('en-US')}
                   </span>
                 </div>
@@ -3375,19 +3375,19 @@ export function SiteHealthSection({
 
             {/* 4. Broken links (distinct targetUrl) */}
             <div
-              className="tab relative flex min-w-[136px] min-[1400px]:min-w-[176px] flex-col pb-6 pr-2 min-[1400px]:pr-6"
+              className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6"
               title={deadLinksUnverified > 0 ? `${deadLinksUnverified.toLocaleString('en-US')} links did not answer` : undefined}
             >
               <div className="flex min-h-6 items-center text-copy-15 font-medium text-secondary">
                 Broken links
               </div>
-              <div className="v mt-1.5 flex min-h-10 min-[1400px]:min-h-12 flex-wrap items-baseline whitespace-nowrap">
+              <div className="v mt-1.5 flex min-h-10 wide:min-h-12 flex-wrap items-baseline whitespace-nowrap">
                 {deadLinksDisabledOrUnavailable ? (
                   <span className="v8-soft self-center text-copy-15 font-medium text-secondary">Not checked</span>
                 ) : scanDetailsFailed || deadLinksQuery.isError ? (
                   <span className="v8-soft self-center text-copy-15 font-medium text-secondary">Unavailable</span>
                 ) : (
-                  <span className="text-heading-32 min-[1400px]:text-heading-40 tabular-nums text-primary">
+                  <span className="text-heading-32 wide:text-heading-40 tabular-nums text-primary">
                     {scanDetailsLoading || deadLinksQuery.isLoading ? '…' : groupedDeadLinks.length.toLocaleString('en-US')}
                   </span>
                 )}

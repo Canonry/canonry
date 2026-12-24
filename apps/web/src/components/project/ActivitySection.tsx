@@ -23,10 +23,10 @@ import {
   formatDateSpan,
   SectionHeading,
   SortHeader,
-  type SortDir,
 } from './ActivityParts.js'
 import { ActivityPagesReport, type ActivityPagesSortKey } from './ActivityPagesReport.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
+import type { SortDir } from '../shared/SortableHeader.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
@@ -714,7 +714,6 @@ export function ClickThroughActivity({
           { value: 'pages', label: 'Pages' },
           { value: 'social', label: 'Social' },
         ]}
-        className="h-10 rounded-[10px] border-0 bg-(--card) p-[3px] [&_.segmented-option-active]:bg-(--picked) [&_.segmented-option-active]:text-primary [&_.segmented-option-active]:shadow-none [&_.segmented-option-active]:inset-ring-0 [&_.segmented-option]:h-[34px] [&_.segmented-option]:rounded-[7px] [&_.segmented-option]:px-3.5 [&_.segmented-option]:text-copy-15-strong"
       />
       <div className="flex flex-wrap items-center gap-3">
         {activeReport === 'social' && connected && ga.traffic ? (

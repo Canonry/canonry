@@ -508,10 +508,38 @@ describe('headline strip', () => {
     expect(groupCited!.textContent).toBe('Not measured')
     expect(bar(groupCited!)).toBeNull()
 
-    fireEvent.click(within(breakdown).getByRole('button', { name: 'Properties' }))
+    fireEvent.click(within(breakdown).getByRole('radio', { name: 'Properties' }))
     const [, , propertyMentioned, propertyCited] = cells('Harbor House')
     expect(bar(propertyMentioned!)?.width).toBe('75%')
     expect(bar(propertyCited!)?.width).toBe('50%')
+  })
+
+  it('ranks a breakdown by mentions, strongest first, and sorts it by any column', () => {
+    const report = headlineReport()
+    const row = (label: string, queryCount: number, mentionCoverage: VisibilityReportRate, citationCoverage: VisibilityReportRate) => ({ id: label, label, queryCount, mentionCoverage, citationCoverage })
+    report.populations[0]!.breakdown.properties = [
+      row('Birch 2', 3, rate(1, 4), rate(1, 4)), row('Birch 10', 9, rate(1, 4), rate(3, 4)),
+      row('Cedar', 1, NOT_MEASURED, rate(4, 4)), row('Dune', 5, rate(4, 4), NOT_MEASURED),
+    ]
+    render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
+    const breakdown = within(screen.getByRole('region', { name: 'Scope breakdown' }))
+    fireEvent.click(breakdown.getByRole('radio', { name: 'Properties' }))
+    const names = () => [...breakdown.getByRole('table').querySelectorAll('tbody tr')].map(line => line.querySelector('button')!.textContent)
+    const sorted = () => breakdown.getAllByRole('columnheader').filter(header => header.hasAttribute('aria-sort')).map(header => [header.textContent, header.getAttribute('aria-sort')])
+
+    // Two Properties tie on mentions, so the one cited more comes first. Nobody measured Cedar, which is not a zero.
+    expect(names()).toEqual(['Dune', 'Birch 10', 'Birch 2', 'Cedar'])
+    expect(sorted()).toEqual([['Mentioned', 'descending']])
+    fireEvent.click(breakdown.getByRole('button', { name: 'Mentioned' }))
+    expect(names()).toEqual(['Birch 10', 'Birch 2', 'Dune', 'Cedar'])
+    expect(sorted()).toEqual([['Mentioned', 'ascending']])
+    fireEvent.click(breakdown.getByRole('button', { name: 'Cited' }))
+    expect(names()).toEqual(['Cedar', 'Birch 10', 'Birch 2', 'Dune'])
+    fireEvent.click(breakdown.getByRole('button', { name: 'Queries' }))
+    expect(names()).toEqual(['Birch 10', 'Dune', 'Birch 2', 'Cedar'])
+    fireEvent.click(breakdown.getByRole('button', { name: 'Property' }))
+    expect(names()).toEqual(['Birch 2', 'Birch 10', 'Cedar', 'Dune'])
+    expect(sorted()).toEqual([['Property', 'ascending']])
   })
 
   it('states the answers a breakdown row left out alongside its rate', () => {
@@ -519,7 +547,7 @@ describe('headline strip', () => {
     report.populations[0]!.breakdown.properties[0]!.mentionCoverage = { numerator: 3, denominator: 4, rate: 0.75, unattributed: 1 }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const breakdown = screen.getByRole('region', { name: 'Scope breakdown' })
-    fireEvent.click(within(breakdown).getByRole('button', { name: 'Properties' }))
+    fireEvent.click(within(breakdown).getByRole('radio', { name: 'Properties' }))
     const [, , mentioned, cited] = [...within(breakdown).getByRole('button', { name: 'Harbor House' }).closest('tr')!.querySelectorAll('td')]
     expect(mentioned!.textContent).toBe('75.0% 3 of 41 unattributed')
     expect(within(mentioned!).getByRole('button', { name: '1 unattributed. 1 of 5 answers could not be tied to one property, so this rate leaves it out.' })).toBeTruthy()
@@ -531,7 +559,7 @@ describe('headline strip', () => {
     report.populations[0]!.breakdown.properties[0]!.citationCoverage = { numerator: 2, denominator: 3, rate: 2 / 3, unchecked: 1 }
     render(<VisibilityReportView report={report} onSelectionChange={() => {}} />)
     const breakdown = screen.getByRole('region', { name: 'Scope breakdown' })
-    fireEvent.click(within(breakdown).getByRole('button', { name: 'Properties' }))
+    fireEvent.click(within(breakdown).getByRole('radio', { name: 'Properties' }))
     const [, , mentioned, cited] = [...within(breakdown).getByRole('button', { name: 'Harbor House' }).closest('tr')!.querySelectorAll('td')]
     expect(mentioned!.textContent).toBe('75.0% 3 of 4')
     expect(cited!.textContent).toBe('66.7% 2 of 31 unchecked')

@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { AlertTriangle, ChevronDown, ChevronRight, Earth, Search } from 'lucide-react'
+import { AlertTriangle, ChevronRight, Earth, Search } from 'lucide-react'
 import {
   RunKinds,
   SeoAvailability,
@@ -99,6 +99,7 @@ import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
+import { SortableHeader } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
 import {
   Sheet,
@@ -1960,27 +1961,27 @@ function RankedSearchesAndPagesList({
               <caption className="sr-only">Searches you rank for</caption>
               <thead>
                 <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-                  <SortableColHeader
+                  <SortableHeader
                     label="Search"
-                    sorted={sort === SeoRankedKeywordSorts.keyword ? 'ascending' : sort === SeoRankedKeywordSorts['-keyword'] ? 'descending' : null}
+                    dir={sort === SeoRankedKeywordSorts.keyword ? 'asc' : sort === SeoRankedKeywordSorts['-keyword'] ? 'desc' : null}
                     onClick={() => toggleSort(SeoRankedKeywordSorts.keyword, SeoRankedKeywordSorts['-keyword'])}
                   />
-                  <SortableColHeader
+                  <SortableHeader
                     label="Position"
-                    widthClass="w-[92px]"
-                    sorted={sort === SeoRankedKeywordSorts.rank ? 'ascending' : sort === SeoRankedKeywordSorts['-rank'] ? 'descending' : null}
+                    className="w-[92px]"
+                    dir={sort === SeoRankedKeywordSorts.rank ? 'asc' : sort === SeoRankedKeywordSorts['-rank'] ? 'desc' : null}
                     onClick={() => toggleSort(SeoRankedKeywordSorts.rank, SeoRankedKeywordSorts['-rank'])}
                   />
-                  <SortableColHeader
+                  <SortableHeader
                     label="Searches a month"
-                    widthClass="w-[150px]"
-                    sorted={sort === SeoRankedKeywordSorts.volume ? 'ascending' : sort === SeoRankedKeywordSorts['-volume'] ? 'descending' : null}
+                    className="w-[150px]"
+                    dir={sort === SeoRankedKeywordSorts.volume ? 'asc' : sort === SeoRankedKeywordSorts['-volume'] ? 'desc' : null}
                     onClick={() => toggleSort(SeoRankedKeywordSorts.volume, SeoRankedKeywordSorts['-volume'], true)}
                   />
-                  <SortableColHeader
+                  <SortableHeader
                     label="Visits a month"
-                    widthClass="w-[132px]"
-                    sorted={sort === SeoRankedKeywordSorts.traffic ? 'ascending' : sort === SeoRankedKeywordSorts['-traffic'] ? 'descending' : null}
+                    className="w-[132px]"
+                    dir={sort === SeoRankedKeywordSorts.traffic ? 'asc' : sort === SeoRankedKeywordSorts['-traffic'] ? 'desc' : null}
                     onClick={() => toggleSort(SeoRankedKeywordSorts.traffic, SeoRankedKeywordSorts['-traffic'], true)}
                   />
                   <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Page</th>
@@ -2082,39 +2083,6 @@ function RankedSearchesAndPagesList({
         </>
       )}
     </div>
-  )
-}
-
-function SortableColHeader({
-  label,
-  widthClass,
-  sorted,
-  onClick,
-}: {
-  label: string
-  widthClass?: string
-  sorted: 'ascending' | 'descending' | null
-  onClick: () => void
-}) {
-  return (
-    <th scope="col" aria-sort={sorted ?? undefined} className={cn('h-11 pr-4 font-normal whitespace-nowrap', widthClass)}>
-      <button
-        type="button"
-        onClick={onClick}
-        className={cn(
-          'inline-flex items-center gap-1 whitespace-nowrap transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)',
-          sorted ? 'text-primary' : 'text-secondary',
-        )}
-      >
-        <span>{label}</span>
-        {sorted && (
-          <ChevronDown
-            className={cn('size-3.5 shrink-0 transition-transform', sorted === 'ascending' && 'rotate-180')}
-            aria-hidden="true"
-          />
-        )}
-      </button>
-    </th>
   )
 }
 

@@ -1,5 +1,5 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChartColumn, ChevronDown, ChevronRight, ChevronUp, Table2 } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChartColumn, ChevronDown, ChevronRight, Table2 } from 'lucide-react'
 import {
   deltaPercent,
   formatGaOverviewValue,
@@ -40,6 +40,7 @@ import {
 import { Button } from '../ui/button.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { compareNullsLast, nextSort, type SortDir } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
 import {
   BASELINE_DATA_KEY,
@@ -52,8 +53,6 @@ import {
  * figures instead of card grids, one table-header style, grouped tables whose
  * raw rows open in place, and stacked charts with a checkbox legend.
  */
-
-export type SortDir = 'asc' | 'desc'
 
 /** Every Activity table header, sortable or not, renders in this one style. */
 export const TABLE_HEAD_TEXT = 'text-label-13 normal-case text-secondary'
@@ -219,11 +218,6 @@ export function PlainHeader({ label, align, help }: { label: string; align: 'lef
   )
 }
 
-export function nextSort<K extends string>(current: { key: K; dir: SortDir }, key: K, firstDir: SortDir = 'desc'): { key: K; dir: SortDir } {
-  if (current.key === key) return { key, dir: current.dir === 'desc' ? 'asc' : 'desc' }
-  return { key, dir: firstDir }
-}
-
 export function compareBy<T>(key: keyof T, dir: SortDir) {
   return (a: T, b: T): number => {
     const av = a[key]
@@ -232,16 +226,6 @@ export function compareBy<T>(key: keyof T, dir: SortDir) {
       ? av.localeCompare(bv)
       : Number(av) - Number(bv)
     return dir === 'asc' ? order : -order
-  }
-}
-
-/** Order by a value the API sent; a missing value sorts last in either direction. */
-export function compareNullsLast<T>(valueOf: (item: T) => number | null, dir: SortDir) {
-  return (a: T, b: T): number => {
-    const av = valueOf(a)
-    const bv = valueOf(b)
-    if (av === null || bv === null) return Number(av === null) - Number(bv === null)
-    return dir === 'asc' ? av - bv : bv - av
   }
 }
 
@@ -875,47 +859,5 @@ export function ActivityErrorState({
         Try again
       </button>
     </div>
-  )
-}
-
-/** Sortable column header button for v8 Activity tables (`aria-sort` + chevron). */
-export function ActivitySortHeader({
-  label,
-  active,
-  dir,
-  onClick,
-  align = 'left',
-  title,
-  widthClass,
-}: {
-  label: string
-  active: boolean
-  dir: SortDir
-  onClick: () => void
-  align?: 'left' | 'right'
-  title?: string
-  widthClass?: string
-}) {
-  const Icon = active ? (dir === 'asc' ? ChevronUp : ChevronDown) : null
-  return (
-    <th
-      scope="col"
-      aria-sort={active ? (dir === 'asc' ? 'ascending' : 'descending') : undefined}
-      className={`h-11 border-b border-(--line-control) text-copy-14 font-normal text-secondary ${
-        align === 'right' ? 'pl-4 text-right' : 'pr-4 text-left'
-      } ${widthClass ?? ''}`}
-    >
-      <button
-        type="button"
-        title={title}
-        onClick={onClick}
-        className={`inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded-sm transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11 ${
-          align === 'right' ? 'flex-row-reverse' : ''
-        } ${active ? 'text-primary' : 'text-secondary'}`}
-      >
-        <span>{label}</span>
-        {Icon ? <Icon aria-hidden="true" className="size-3.5 shrink-0" /> : null}
-      </button>
-    </th>
   )
 }
