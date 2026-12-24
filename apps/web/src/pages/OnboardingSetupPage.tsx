@@ -597,8 +597,9 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
     })
   }, [createdProject, domain, projectName, displayName, country, language, competitorsText, queriesText])
 
-  // Once the project exists, /setup opens its tracker instead of this page. Keep
-  // the lists typed here where the tracker's AI Visibility step looks for them.
+  // Once the project exists, this page is no longer where its setup continues.
+  // Keep the lists typed here in the project's own draft: its tracker starts from
+  // the queries, and only the established wizard shows the competitors again.
   const savedBaseRef = useRef(savedQueriesBase([]))
   const listDraftScope = createdProject ? `wizard:${createdProject.name}` : null
   useEffect(() => {

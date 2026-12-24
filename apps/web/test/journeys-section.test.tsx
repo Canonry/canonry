@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider, useParams } from '@tanstack/react-router'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -220,6 +220,9 @@ test('filters, paging and period go into the URL and the requests, while the hea
   fireEvent.click(screen.getByRole('button', { name: 'Next visitors' }))
   await waitFor(() => expect(lastRead(reads, '/journeys')?.searchParams.get('offset')).toBe('20'))
   expect(router.state.location.search).toMatchObject({ journeyOffset: '20' })
+  // Picking the current period again changes nothing, so the page of the list stays.
+  pick('Last 30 days', 'Last 30 days')
+  expect(router.state.location.search).toMatchObject({ journeyOffset: '20' })
   pick('All engines', 'ChatGPT')
   await waitFor(() => expect(router.state.location.search).toMatchObject({ journeyEngine: 'ChatGPT' }))
   pick('All visitors', 'Came back')
@@ -370,7 +373,13 @@ test('Advanced Property, source and trust filters reach list and detail without 
   await screen.findByRole('table', { name: 'Agent visits' })
   expect(screen.getByText('Fake, not shown', { selector: 'dt' }).nextElementSibling?.textContent).toBe('3')
   fireEvent.click(screen.getByRole('button', { name: 'All properties' }))
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Find a property' }), { target: { value: 'cafe' } })
+  fireEvent.pointerDown(document.body)
+  expect(screen.queryByRole('dialog', { name: 'Property' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'All properties' }))
+  const find = screen.getByRole('searchbox', { name: 'Find a property' })
+  fireEvent.change(find, { target: { value: 'cafe' } })
+  // Safari does not focus a button it clicks: the search field loses focus to nothing first.
+  fireEvent.blur(find, { relatedTarget: null })
   fireEvent.click(screen.getByRole('button', { name: 'Cafe' }))
   pick('All sources', 'Website edge')
   fireEvent.click(screen.getByRole('button', { name: 'All trust levels' }))
@@ -456,6 +465,22 @@ test('summary, list and detail failures recover independently without becoming e
   fireEvent.click(within(screen.getByText(/Could not load this visitor's visits/).closest('[role="alert"]') as HTMLElement).getByRole('button', { name: 'Retry' }))
   await screen.findByRole('table', { name: 'Visits in time order' })
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('a failed refresh over an empty list shows the failure and its retry, not an empty period', async () => {
+  let failing = false
+  responses(url => url.pathname.endsWith('/summary') ? json(visitorSummary)
+    : failing ? json({ error: { code: 'VALIDATION_ERROR', message: 'Stored list unavailable.' } }, 400)
+      : json({ ...visitors, totalVisitors: 0, visitors: [] }))
+  await mount()
+  await screen.findByText('No AI-referred visitors in this period')
+  failing = true
+  await act(async () => { await clients.at(-1)!.invalidateQueries() })
+  const failure = (await screen.findByText(/Could not load visitors/)).closest('[role="alert"]') as HTMLElement
+  expect(screen.queryByText('No AI-referred visitors in this period')).toBeNull()
+  failing = false
+  fireEvent.click(within(failure).getByRole('button', { name: 'Retry' }))
+  await screen.findByText('No AI-referred visitors in this period')
 })
 
 test('an empty cohort keeps unavailable values distinct from zero and keeps source gaps visible', async () => {

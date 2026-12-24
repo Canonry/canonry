@@ -391,6 +391,32 @@ test('a failed save keeps the typed lists on screen, and a reload keeps them for
   expect(readOnboardingDraft('wizard:example-com').competitorsText).toBe('rival.example')
 })
 
+test('queries edited after they were saved return on a reload without a false conflict', async () => {
+  let saved: string[] = []
+  mockSetupApi({
+    route: (path, init) => {
+      if (path === '/api/v1/settings') return jsonResponse({ providers: [{ name: 'gemini', displayName: 'Gemini', configured: true }], google: { configured: false }, bing: { configured: false } })
+      if (path === '/api/v1/projects/example-com' && init?.method === 'PUT') return jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'temporary outage' } }, 503)
+      if (path !== '/api/v1/projects/example-com/queries') return undefined
+      if (init?.method === 'PUT') saved = (JSON.parse(String(init.body)) as { queries: string[] }).queries
+      return jsonResponse(saved.map(query => ({ id: query, query, createdAt: '2026-12-01T00:00:00.000Z' })))
+    },
+  })
+  await renderSetup('/setup')
+  const row = await typeListsInNewProject()
+
+  // The lists save, then the engine choice does not.
+  fireEvent.click(within(row).getByRole('button', { name: 'Later' }))
+  expect((await within(row).findByRole('alert')).textContent).toContain('temporary outage')
+  expect(saved).toEqual(['best example tool', 'example pricing'])
+  fireEvent.change(within(row).getByRole('textbox', { name: 'Queries' }), { target: { value: 'best example tool\nexample pricing\nexample reviews' } })
+  cleanup()
+
+  await renderSetup('/setup', { dashboardProjects: ['example-com'] })
+  fireEvent.click(await within(await findRow('AI Visibility')).findByRole('button', { name: 'Add queries' }))
+  expect(await within(rowOf('AI Visibility')).findByRole('button', { name: 'Save 3 queries' })).toHaveProperty('disabled', false)
+})
+
 test('adding a project creates it and advances to Google without the first-run frame', async () => {
   const api = mockSetupApi({ projects: [EXAMPLE] })
   const { router } = await renderSetup('/setup?experience=platform', { dashboardProjects: [EXAMPLE.name] })

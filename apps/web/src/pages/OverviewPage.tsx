@@ -1131,7 +1131,7 @@ export function OverviewPage() {
             )
           ) : (
             // `relative` keeps the visually hidden labels inside the box that scrolls. Without it they widen the page.
-            <div className="relative overflow-x-auto">
+            <div className="@container relative overflow-x-auto">
               {/* The project column takes what the others leave, so the least width leaves room for a name. */}
               <table className="w-full min-w-[916px] border-collapse table-fixed max-xl:min-w-[720px] max-sm:min-w-[650px]">
                 <colgroup>
@@ -1464,7 +1464,7 @@ function OverviewTableRow({
           >
             {row.displayName}
           </Link>
-          <span title={row.domain} className="min-w-0 flex-1 truncate text-copy-14 text-secondary max-md:hidden">
+          <span title={row.domain} className="hidden min-w-0 flex-1 truncate text-copy-14 text-secondary @min-[1000px]:block">
             {row.domain}
           </span>
         </div>

@@ -1418,7 +1418,8 @@ export function AdvancedMeasurementGroupsStep({
           <tbody>
             {groups.map(group => (
               <tr key={group.id} className={ROW}>
-                <td className={cn(CELL, 'font-medium')}>{group.name}</td>
+                {/* Stacked, the name stays clear of its row's two buttons. */}
+                <td className={cn(CELL, 'font-medium', showSavedGroupActions && '@max-[760px]:pr-[152px]!')}>{group.name}</td>
                 <td data-label="Properties" className={cn(CELL, 'text-secondary')}>{propertyNames(group.propertyIds, properties)}</td>
                 <td data-label="Competitors" className={cn(CELL, 'text-secondary')}>{group.competitors.length > 0 ? group.competitors.join(', ') : 'None'}</td>
                 {showSavedGroupActions ? (

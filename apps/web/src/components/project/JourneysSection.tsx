@@ -178,11 +178,21 @@ function PropertyMenu({ properties, value, onChange }: { properties: AgentJourne
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   useKeepInWindow(panel, open)
+  const root = useRef<HTMLDivElement>(null)
   const close = () => { setOpen(false); setSearch('') }
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Node && !root.current?.contains(event.target)) close()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    return () => document.removeEventListener('pointerdown', onPointerDown)
+  }, [open])
   const matches = properties.filter(property => property.label.toLowerCase().includes(search.trim().toLowerCase()))
   return (
-    <div className="relative inline-flex"
-      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close() }}
+    // Focus that goes nowhere stays in the menu: Safari does not focus a clicked button, so closing then would lose the click.
+    <div ref={root} className="relative inline-flex"
+      onBlur={event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) close() }}
       onKeyDown={event => { if (open && event.key === 'Escape') { event.preventDefault(); close(); trigger.current?.focus() } }}>
       <button ref={trigger} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => { if (open) close(); else setOpen(true) }}
         className={`inline-flex h-10 max-w-[260px] items-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) pointer-coarse:min-h-11 ${FOCUS_RING}`}>
@@ -302,7 +312,8 @@ function VisitorJourneys({ projectName, projectDomain, viewChoice }: { projectNa
   const query = useQuery({ ...getApiV1ProjectsByNameJourneysOptions({ client: heyClient, path: { name: projectName }, query: listQuery }), staleTime: 30_000 })
   const data = query.data
   const openKey = search.journeyVisitor ?? null
-  const nobody = data?.visitors.length === 0 && !engine && !returned && !matching
+  // A failed refresh over an empty list is a failure to show, not an empty period.
+  const nobody = !query.isError && data?.visitors.length === 0 && !engine && !returned && !matching
   const onFilter = (patch: Partial<JourneysSearch>) => { trackUiFilterChange('other'); update({ ...patch, journeyOffset: undefined, journeyVisitor: undefined }) }
 
   return (
@@ -310,6 +321,7 @@ function VisitorJourneys({ projectName, projectDomain, viewChoice }: { projectNa
       <PageHead line={[projectDomain, data && `First AI visits ${formatSweepDay(data.windowStart)} to ${formatSweepDay(data.windowEnd)}`]} />
       <Toolbar period={(
         <PeriodMenu<VisitorPeriod> label="First AI visit within" presets={VISITOR_PRESETS} value={period} onChange={value => {
+          if (value === period) return
           setWindowEnd(new Date().toISOString()); update({ journeyDays: value === '30d' ? undefined : VISITOR_PERIODS[value], journeyOffset: undefined, journeyVisitor: undefined })
         }} />
       )}>{viewChoice}</Toolbar>
@@ -736,6 +748,7 @@ function AgentRequests({ projectName, projectDomain, viewChoice }: { projectName
       <PageHead line={[projectDomain, 'Requests AI assistants made for a person']} />
       <Toolbar period={(
         <PeriodMenu<AgentPeriod> label="Agent request time period" presets={AGENT_PRESETS} value={period} onChange={value => {
+          if (value === period) return
           setWindowEnd(new Date().toISOString()); resetPage(); update({ agentHours: value === '24h' ? undefined : AGENT_PERIODS[value] })
         }} />
       )}>
