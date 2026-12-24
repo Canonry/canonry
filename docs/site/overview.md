@@ -2,7 +2,7 @@
 
 Canonry is an open-source, self-hosted, agent-first AEO and AI SEO platform. Track AI mentions, citations, server-side traffic and conversions, then act.
 
-Canonry is a marketing harness for AI agents and operators: compare search performance and markets, diagnose gaps, prepare changes and measure again.
+Run an entire AEO operation: compare search performance and markets, diagnose gaps, prepare changes and measure again.
 
 Canonry is MIT-licensed and stores project data in SQLite on a host you control. Operators can work from the dashboard or connect Codex, Claude Code or their own agent through the CLI, REST API or MCP.
 
