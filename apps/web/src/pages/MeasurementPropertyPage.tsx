@@ -1139,7 +1139,7 @@ export function MeasurementPropertyPage() {
         <p role="status" className="text-copy-14 text-secondary">
           {planV2
             ? 'This Property is not in the published setup. It may have been renamed or removed.'
-            : 'A Property page needs a published advanced measurement setup. Republish setup from the project Portfolio tab.'}
+            : 'A Property page needs a published advanced measurement setup.'}
         </p>
         <Button asChild type="button" variant="outline" className="h-11 px-4 text-button-14 md:h-11">
           <Link to="/projects/$projectName/portfolio" params={{ projectName: project }}>
