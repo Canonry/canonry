@@ -6410,14 +6410,15 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
   {
     version: 248,
     name: 'v8-preview-repair',
-    // v242, v243 and v244 again. v8's own three migrations were numbered from
-    // 242, then from 243 and from 244, until each of those shipped on main.
-    // Only versions above the highest applied one run, so a database that
-    // opened a v8 preview skipped one to three of them. Everywhere else their
-    // tables, columns and indexes exist: a no-op.
+    // v242 to v247 again. v8's own three migrations were numbered from 242,
+    // then from 243 and from 244, until each of those shipped on main. Only
+    // versions above the highest applied one run, so a database that opened a
+    // v8 preview skipped some of main's three, and one that ran main first
+    // skipped some of v8's. Everywhere else their tables, columns and indexes
+    // exist: a no-op.
     statements: [],
     run: (db) => {
-      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version <= 244)) {
+      for (const skipped of MIGRATION_VERSIONS.filter(({ version }) => version >= 242 && version < 248)) {
         for (const statement of skipped.statements) db.run(sql.raw(statement))
         skipped.run?.(db)
       }
