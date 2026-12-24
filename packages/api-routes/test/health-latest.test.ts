@@ -54,6 +54,7 @@ test('returns 200 with no-data sentinel when no health snapshot exists', async (
     totalPairs: 0,
     citedPairs: 0,
     citationNotMeasuredPairs: 0,
+    excludedNoRetrievalPairs: 0,
     mentionedPairs: 0,
     providerBreakdown: {},
     createdAt: '',
@@ -88,7 +89,7 @@ test('returns 200 with status:"ready" when a snapshot exists', async () => {
   // Mention is surfaced alongside cited, never in place of it.
   expect(body.overallMentionRate).toBe(0.3)
   expect(body.mentionedPairs).toBe(3)
-  expect(body.providerBreakdown).toEqual({ gemini: { citedRate: 0.5, mentionRate: 0.3, cited: 5, mentioned: 3, total: 10, citationNotMeasured: 0 } })
+  expect(body.providerBreakdown).toEqual({ gemini: { citedRate: 0.5, mentionRate: 0.3, cited: 5, mentioned: 3, total: 10, citationNotMeasured: 0, excludedNoRetrieval: 0 } })
 })
 
 test('reads a snapshot none of whose pairs carried sources as not measured, never 0%', async () => {
@@ -116,7 +117,21 @@ test('reads a snapshot none of whose pairs carried sources as not measured, neve
   // Mention is measured on the same answers and unaffected.
   expect(body.overallMentionRate).toBe(0.4)
   expect(body.mentionedPairs).toBe(2)
-  expect(body.providerBreakdown.local).toEqual({ citedRate: null, mentionRate: 0.4, cited: 0, mentioned: 2, total: 5, citationNotMeasured: 5 })
+  expect(body.providerBreakdown.local).toEqual({ citedRate: null, mentionRate: 0.4, cited: 0, mentioned: 2, total: 5, citationNotMeasured: 5, excludedNoRetrieval: 0 })
+})
+
+test('reads a snapshot whose every answer skipped its web search as unavailable, with the count kept', async () => {
+  const projectId = insertProject(ctx.db, 'all-skipped')
+  ctx.db.insert(healthSnapshots).values({
+    id: 'snap-skipped', projectId, runId: null, overallCitedRate: '0', overallMentionRate: '0', totalPairs: 2, citedPairs: 0, mentionedPairs: 0,
+    providerBreakdown: { claude: { citedRate: null, mentionRate: null, cited: 0, mentioned: 0, total: 2, citationNotMeasured: 0, excludedNoRetrieval: 2 } },
+    createdAt: '2026-12-01T00:00:00Z',
+  }).run()
+  const body = JSON.parse((await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/all-skipped/health/latest' })).body) as HealthSnapshotDto
+  expect(body).toMatchObject({
+    overallCitedRate: null, overallMentionRate: null, totalPairs: 2, excludedNoRetrievalPairs: 2, citationNotMeasuredPairs: 0,
+    providerBreakdown: { claude: { mentionRate: null, excludedNoRetrieval: 2 } },
+  })
 })
 
 test('coalesces a legacy row with NULL mention columns to 0 instead of crashing', async () => {
@@ -149,7 +164,7 @@ test('coalesces a legacy row with NULL mention columns to 0 instead of crashing'
   expect(body.mentionedPairs).toBe(0)
   // Written before not-measured pairs were counted: read as stored, never recomputed.
   expect(body.citationNotMeasuredPairs).toBe(0)
-  expect(body.providerBreakdown.gemini).toEqual({ citedRate: 0.6, mentionRate: 0, cited: 6, mentioned: 0, total: 10, citationNotMeasured: 0 })
+  expect(body.providerBreakdown.gemini).toEqual({ citedRate: 0.6, mentionRate: 0, cited: 6, mentioned: 0, total: 10, citationNotMeasured: 0, excludedNoRetrieval: 0 })
 })
 
 test('still returns 404 when the project itself does not exist', async () => {
@@ -235,7 +250,8 @@ test('aggregates a fan-out group over the pairs whose sources were checked (mixe
     { id: 'run-fl', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'florida', createdAt, finishedAt: createdAt },
     { id: 'run-mi', projectId, kind: 'answer-visibility', status: 'completed', trigger: 'manual', location: 'michigan', createdAt, finishedAt: createdAt },
   ]).run()
-  // Each location has four measured and four unmeasured pairs. A stored
+  // Each location has four measured and four unmeasured pairs, and Michigan
+  // six more of which five skipped their web search. A stored
   // provider name matching a prototype key must survive both aggregation steps.
   ctx.db.insert(healthSnapshots).values([
     {
@@ -247,25 +263,31 @@ test('aggregates a fan-out group over the pairs whose sources were checked (mixe
       createdAt,
     },
     {
-      id: 'snap-mi', projectId, runId: 'run-mi', overallCitedRate: '0.25', overallMentionRate: '0.125', totalPairs: 8, citedPairs: 1, mentionedPairs: 1,
+      id: 'snap-mi', projectId, runId: 'run-mi', overallCitedRate: '0.4', overallMentionRate: '0.2222', totalPairs: 14, citedPairs: 2, mentionedPairs: 2,
       providerBreakdown: {
         gemini: { citedRate: 0.25, mentionRate: 0, cited: 1, mentioned: 0, total: 4, citationNotMeasured: 0 },
         ['__proto__']: { citedRate: null, mentionRate: 0.25, cited: 0, mentioned: 1, total: 4, citationNotMeasured: 4 },
+        claude: { citedRate: 1, mentionRate: 1, cited: 1, mentioned: 1, total: 4, citationNotMeasured: 0, excludedNoRetrieval: 3 },
+        openai: { citedRate: null, mentionRate: null, cited: 0, mentioned: 0, total: 2, citationNotMeasured: 0, excludedNoRetrieval: 2 },
       },
       createdAt,
     },
   ]).run()
 
   const body = JSON.parse((await ctx.app.inject({ method: 'GET', url: '/api/v1/projects/multi-loc-local/health/latest' })).body) as HealthSnapshotDto
-  // Cited: 3 of the 8 checked pairs, excluding both sourceless engines.
-  expect(body.totalPairs).toBe(16)
-  expect(body.citedPairs).toBe(3)
+  // Cited: 4 of the 9 checked pairs, excluding both sourceless engines and
+  // the five answers written without a web search.
+  expect(body.totalPairs).toBe(22)
+  expect(body.excludedNoRetrievalPairs).toBe(5)
+  expect(body.citedPairs).toBe(4)
   expect(body.citationNotMeasuredPairs).toBe(8)
-  expect(body.overallCitedRate).toBe(0.375)
-  // Mention: 5 of all 16 pairs.
-  expect(body.mentionedPairs).toBe(5)
-  expect(body.overallMentionRate).toBe(0.3125)
-  expect(body.providerBreakdown.gemini).toEqual({ citedRate: 0.375, mentionRate: 0.125, cited: 3, mentioned: 1, total: 8, citationNotMeasured: 0 })
-  expect(body.providerBreakdown.local).toEqual({ citedRate: null, mentionRate: 0.75, cited: 0, mentioned: 3, total: 4, citationNotMeasured: 4 })
-  expect(body.providerBreakdown['__proto__']).toEqual({ citedRate: null, mentionRate: 0.25, cited: 0, mentioned: 1, total: 4, citationNotMeasured: 4 })
+  expect(body.overallCitedRate).toBe(4 / 9)
+  // Mention: 6 of the 17 searched pairs.
+  expect(body.mentionedPairs).toBe(6)
+  expect(body.overallMentionRate).toBe(6 / 17)
+  expect(body.providerBreakdown.claude).toMatchObject({ citedRate: 1, mentionRate: 1, total: 4 })
+  expect(body.providerBreakdown.openai).toMatchObject({ citedRate: null, mentionRate: null, total: 2 })
+  expect(body.providerBreakdown.gemini).toEqual({ citedRate: 0.375, mentionRate: 0.125, cited: 3, mentioned: 1, total: 8, citationNotMeasured: 0, excludedNoRetrieval: 0 })
+  expect(body.providerBreakdown.local).toEqual({ citedRate: null, mentionRate: 0.75, cited: 0, mentioned: 3, total: 4, citationNotMeasured: 4, excludedNoRetrieval: 0 })
+  expect(body.providerBreakdown['__proto__']).toEqual({ citedRate: null, mentionRate: 0.25, cited: 0, mentioned: 1, total: 4, citationNotMeasured: 4, excludedNoRetrieval: 0 })
 })

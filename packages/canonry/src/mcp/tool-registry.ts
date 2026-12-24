@@ -2426,7 +2426,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_health_latest',
     title: 'Get latest health',
-    description: 'Get the latest health snapshot for a Canonry project. Always returns a snapshot once the project exists: real data carries `status: "ready"`; newly-created projects (or projects with only failed runs) carry `status: "no-data"` with `reason: "no-runs-yet"` and zeroed metrics. Cited rates are out of the pairs whose sources were checked (`totalPairs` minus `citationNotMeasuredPairs`, answers of an engine that returns no sources); null when none was.',
+    description: 'Get the latest health snapshot for a Canonry project. Always returns a snapshot once the project exists: real data carries `status: "ready"`; newly-created projects (or projects with only failed runs) carry `status: "no-data"` with `reason: "no-runs-yet"` and zeroed metrics. Cited rates are out of the pairs whose sources were checked (`totalPairs` minus `citationNotMeasuredPairs`, answers of an engine that returns no sources); null when none was. Answers written without a web search leave both rates and are counted in `excludedNoRetrievalPairs`; a rate is null when no answer is left.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: projectInputSchema,

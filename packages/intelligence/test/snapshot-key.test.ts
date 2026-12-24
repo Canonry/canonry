@@ -21,6 +21,11 @@ describe('oneSnapshotPerKey', () => {
   it('keeps "not cited" over "not measured", and "not measured" only when no answer was checked', () => {
     expect(oneSnapshotPerKey([answer({ cited: null, answerMentioned: null, citedCompetitorDomains: ['stale.test'], citedDomains: ['stale.test'] }), answer({ cited: false, answerMentioned: false })]))
       .toEqual([answer({ cited: false, answerMentioned: false })])
+    // An answer written without a web search never overrides one that searched.
+    const searched = answer({ cited: false, answerMentioned: false })
+    const skipped = answer({ cited: null, answerMentioned: true, searchSkipped: true })
+    expect(oneSnapshotPerKey([searched, skipped])).toEqual([searched])
+    expect(oneSnapshotPerKey([skipped, searched])).toEqual([searched])
     expect(oneSnapshotPerKey([answer({ cited: null }), answer({ cited: null })])).toEqual([answer({ cited: null })])
   })
 

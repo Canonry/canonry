@@ -371,8 +371,8 @@ function renderHuman(overview: ProjectOverviewDto): void {
 
   if (health) {
     console.log(health.overallCitedRate === null
-      ? '\n  Health: citations not measured (no answer carries sources)'
-      : `\n  Health: ${formatPercent(health.overallCitedRate)} cited (${health.citedPairs}/${citedBase(health.totalPairs, health.citationNotMeasuredPairs)} pairs)`)
+      ? `\n  Health: citations not measured (${health.excludedNoRetrievalPairs ? 'no searched answer' : 'no answer'} carries sources)`
+      : `\n  Health: ${formatPercent(health.overallCitedRate)} cited (${health.citedPairs}/${citedBase(health.totalPairs - (health.excludedNoRetrievalPairs ?? 0), health.citationNotMeasuredPairs)} pairs)`)
   }
 
   if (topInsights.length > 0) {

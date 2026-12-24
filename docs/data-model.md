@@ -302,7 +302,7 @@ Sentiment JSON columns use native Drizzle JSON mode. Provider calls run outside 
 | Table | Purpose |
 |-------|---------|
 | **insights** | Per-run analysis insights (regressions, gains). FK: projectId → projects, runId → runs |
-| **health_snapshots** | Per-run mention and citation health. Mention rates use all pairs. Citation rates exclude pairs whose sources the adapter cannot measure. FK: projectId → projects, runId → runs |
+| **health_snapshots** | Per-run mention and citation health. Both rates exclude answers written without a web search. Citation rates also exclude pairs whose sources the adapter cannot measure. FK: projectId → projects, runId → runs |
 
 ### System
 
@@ -411,7 +411,7 @@ The table uses Drizzle field names.
 | `query_snapshots.wrongSubjectTargetKeys` | `string[]` or null (Advanced Properties sentiment judged `wrong-subject` for the answer) |
 | `insights.recommendation` | `{ action: string; detail?: string }` |
 | `insights.cause` | `{ category: string; detail?: string }` |
-| `health_snapshots.providerBreakdown` | `Record<string, { citedRate: number \| null; mentionRate: number; cited: number; mentioned: number; total: number; citationNotMeasured?: number }>`. `citedRate` is `cited / (total - citationNotMeasured)`, null when none of the engine's pairs carried sources. Older snapshots lack the mention fields and `citationNotMeasured`; Canonry reads them as 0. |
+| `health_snapshots.providerBreakdown` | `Record<string, { citedRate: number \| null; mentionRate: number \| null; cited: number; mentioned: number; total: number; citationNotMeasured?: number; excludedNoRetrieval?: number }>`. `excludedNoRetrieval` counts answers written without a web search. `mentionRate` is `mentioned / (total - excludedNoRetrieval)` and `citedRate` is `cited / (total - citationNotMeasured - excludedNoRetrieval)`; each is null when no pair is left. Older snapshots lack the mention fields and both counts; Canonry reads them as 0. |
 | `discovery_sessions.competitorMap` | `Array<{ domain: string; hits: number; competitorType: DiscoveryCompetitorType }>` |
 | `discovery_probes.citedDomains` | `string[]` |
 | `discovery_probes.competitorCandidates` | Cited hosts eligible for competitor promotion after excluding owned pages. Null uses the complete cited host list. |

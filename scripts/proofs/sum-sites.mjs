@@ -92,6 +92,7 @@ const registry = [
   api('content-data.ts', 'aggregateCandidate', 'values(competitorTally)', { '.competitorCitationCount': '$' }),
   api('content-data.ts', 'aggregateCandidate', 'values(competitorMentionTally)', { '.competitorMentionCount': '$' }),
   api('intelligence.ts', 'citationNotMeasuredPairsOf', 'Object.values(breakdown)', { return: 'citationNotMeasured' }),
+  api('intelligence.ts', 'excludedNoRetrievalPairsOf', 'Object.values(breakdown)', { return: 'excludedNoRetrieval' }),
   api('visibility-compare.ts', 'countPeriod', 'perCompetitor', { '.breakdown.competitorMentionSnapshots': 'mentionSnapshots' }),
   intel('most-mentioned-competitors.ts', 'rankMentionedCompetitors', 'all', { '.competitorMentions': 'answerCount' }),
   intel('share-of-voice-frame.ts', 'buildShareOfVoiceFrame', 'selected', { competitorMentions: 'mentions' }),
