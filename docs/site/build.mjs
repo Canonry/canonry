@@ -59,7 +59,7 @@ for (const [path, title, file] of navigation) {
   const source = file || 'docs' + path + '.md'
   const body = readFileSync('../../' + source, 'utf8').replace(/^---\r?\n[\s\S]*?\n---\r?\n/, '')
     .trim().replace(/^<!-- Generated from [^\n]+ -->\s*/, '').replace(/^# [^\n]+\n/, '').replaceAll('{{engines}}', engines).replaceAll('{{catalogs}}', catalogs).trim()
-  add(path, path === '/' ? 'Canonry Open Source' : title, source, body)
+  add(path, path === '/' ? 'Open-source AEO and AI SEO Platform' : title, source, body)
 }
 const listing = directory(pages, origin, repository, version, revision)
 pages.get('/directory').body = listing.body
