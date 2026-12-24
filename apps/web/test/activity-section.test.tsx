@@ -390,7 +390,9 @@ test('renders the Report switch, period menu, overview figures, and three lists 
 test('channels and landing pages read the same complete days the Site traffic card names', async () => {
   pinClockIn2026()
   const trafficReads: Record<string, string>[] = []
+  let measuredZeroDates = ['2026-03-01', '2026-03-02', '2026-03-03', '2026-03-21']
   onTestFinished(mockConnectedGa({
+    '/ga/ai-referral-daily': () => jsonResponse({ ...EMPTY_AI_DAILY_RESPONSE, measuredZeroDates }),
     '/ga/traffic': (url) => {
       trafficReads.push(Object.fromEntries(url.searchParams))
       // The server echoes an explicit range as the span it summed; the rolling
@@ -421,6 +423,12 @@ test('channels and landing pages read the same complete days the Site traffic ca
   expect(within(sectionByHeading('AI assistants')).getByText(`Visits, ${span}`)).toBeTruthy()
   expect(within(sectionByHeading('Pages AI visitors land on')).getByText(`Visits, ${span}`)).toBeTruthy()
   expect(screen.queryByText(/Mar 2 to Mar 31/)).toBeNull()
+
+  // Nobody knows about AI visits before the first one, so then the list starts there.
+  cleanup()
+  measuredZeroDates = []
+  renderActivitySection()
+  expect(within(await waitFor(() => sectionByHeading('AI assistants'))).getByText('Visits, Mar 4 to Mar 30')).toBeTruthy()
 })
 
 test('the AI figure and AI assistants list count the same complete days', async () => {

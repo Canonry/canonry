@@ -1091,9 +1091,11 @@ function ActivityVisitorsReport({
   const channelsDateLabel = coverage?.channels.from && coverage.channels.to
     ? formatDateSpan(coverage.channels.from, coverage.channels.to)
     : defaultSpan
-  // GA4 stores no row for a day without an AI visit, so the list's own last day is not where its data ends.
-  // Every list here is fetched for the same days.
-  const assistantsDateLabel = channelsDateLabel
+  // GA4 stores no row for a day without an AI visit, so the last AI visit is not where this list's data ends.
+  // It starts where the AI chart starts and ends with the lists beside it.
+  const assistantsDateLabel = aiStart && coverage?.channels.to && aiStart <= coverage.channels.to
+    ? formatDateSpan(aiStart, coverage.channels.to)
+    : channelsDateLabel
   const pagesDateLabel = coverage?.landingPages.from && coverage.landingPages.to
     ? formatDateSpan(coverage.landingPages.from, coverage.landingPages.to)
     : coverage?.traffic?.from && coverage.traffic.to
