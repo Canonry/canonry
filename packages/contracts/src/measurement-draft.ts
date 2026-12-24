@@ -182,6 +182,8 @@ export const MEASUREMENT_DRAFT_ETAG_PREFIX = 'mpd_'
  * published-document byte ceiling; these protect the mutable authoring row.
  */
 export const MEASUREMENT_DRAFT_MAX_ASSIGNMENTS_PER_ACTION = 5_000
+/** Included Targets only: leaving some out is the way back under it. */
+export const MEASUREMENT_DRAFT_MAX_TARGETS = 1_000
 export const MEASUREMENT_DRAFT_MAX_GROUPS = 1_000
 export const MEASUREMENT_DRAFT_MAX_ASSIGNMENTS = 20_000
 export const MEASUREMENT_DRAFT_MAX_AUTHORING_BYTES = 4 * 1024 * 1024

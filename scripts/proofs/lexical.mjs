@@ -79,7 +79,7 @@ const registry = Object.entries({
   'packages/api-routes/src/gsc-totals.ts': { mergeGscDailyTotalsWithFallback: 1 },
   'packages/api-routes/src/journeys.ts': { median: 1, journeyRoutes: 1 },
   'packages/api-routes/src/market-competitor-names.ts': { readMarketCompetitorNames: 1 },
-  'packages/api-routes/src/measurement-discovery-v2.ts': { proposeMeasurementDiscoveryBindings: 2, canonicalJson: 1 },
+  'packages/api-routes/src/measurement-discovery-v2.ts': { proposeMeasurementDiscoveryBindings: 1, canonicalJson: 1 },
   'packages/api-routes/src/measurement-discovery.ts': {
     sitemapFolders: 1,
     classifyMeasurementSitemapUrls: [true, true, true, true, true, false],
@@ -193,6 +193,7 @@ const registry = Object.entries({
     canonicalJsonValue: 1,
     compileMeasurementPlan: [true, true, false, true, true],
   },
+  'packages/contracts/src/measurement-rebind.ts': { measurementRebindFinder: 1 },
   'packages/contracts/src/model-pointers.ts': { evaluateModelPointerExposure: 1, buildModelChangeNotice: 1 },
   'packages/contracts/src/rounding.ts': { roundPreservingTotal: 1 },
   'packages/contracts/src/seo-market-rankings.ts': { marketRankingRow: 1, groupMarketRankings: 1 },

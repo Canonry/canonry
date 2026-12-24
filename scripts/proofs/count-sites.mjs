@@ -648,7 +648,7 @@ locals(api, 'project-setup', 'checkStateOf', 'statuses', { results: accepts('$',
 locals(api, 'doctor/checks/seo-refresh', 'refreshReason', 'tasks', {
   partial: accepts('$.status', 'partial'), cancelled: accepts('$.status', 'cancelled'),
 })
-locals(api, 'measurement-discovery-v2', 'jaccard', '...left', { shared: flag('right.has($)') })
+locals('contracts', 'measurement-rebind', 'jaccard', '...left', { shared: flag('right.has($)') })
 locals(api, 'visibility-report-reader', 'summary', 'targetRows', {
   notMeasuredNoSources: flag('$.noSourcesOnly'), notMeasuredUnchecked: flag('$.uncheckedOnly'),
 })

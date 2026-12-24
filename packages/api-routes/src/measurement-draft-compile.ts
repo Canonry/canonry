@@ -1,6 +1,7 @@
 import {
   canonicalMeasurementPlanV2,
   compileQueryClassifier,
+  MEASUREMENT_DRAFT_MAX_TARGETS,
   measurementPlanV2ChecksumJson,
   measurementPlanV2Schema,
   measurementV2UsageEdgeKey,
@@ -36,12 +37,6 @@ import { providerAdapterForName } from './provider-models.js'
 import type { ProviderAdapterInfo } from './settings.js'
 import { measurementMentionAliasKey } from './measurement-report.js'
 
-/**
- * Spec §6 requires the Target collections to serve a thousand rows. The
- * compiler refuses past that rather than letting a runaway sitemap import
- * become a plan nobody can publish and nobody can shrink.
- */
-export const MEASUREMENT_DRAFT_MAX_TARGETS = 1_000
 export const MEASUREMENT_DRAFT_MAX_QUERIES = 1_000
 /** A published revision is read whole on every run pin, so it stays small enough to hold in memory. */
 export const MEASUREMENT_PLAN_V2_MAX_BYTES = 4 * 1024 * 1024
@@ -336,9 +331,6 @@ export function compileMeasurementDraft(
   const queriesById = new Map(context.trackedQueries.map(query => [query.id, query.query]))
 
   const targets = authoring.targets
-  if (targets.length > MEASUREMENT_DRAFT_MAX_TARGETS) {
-    sink.fail('target-limit-exceeded', `A draft holds at most ${MEASUREMENT_DRAFT_MAX_TARGETS} Targets.`, ['targets'])
-  }
   const seenTargetKeys = new Set<string>()
   targets.forEach((target, index) => {
     if (seenTargetKeys.has(target.stableKey)) {
@@ -352,6 +344,12 @@ export function compileMeasurementDraft(
     .filter(entry => entry.target.status === 'included')
   if (included.length === 0) {
     sink.fail('no-included-targets', 'A published plan needs at least one included Target.', ['targets'])
+  }
+  // Spec §6 requires the Target collections to serve a thousand rows. The
+  // compiler refuses past that rather than letting a runaway sitemap import
+  // become a plan nobody can read. What is left out never reaches the plan.
+  if (included.length > MEASUREMENT_DRAFT_MAX_TARGETS) {
+    sink.fail('target-limit-exceeded', `A plan measures at most ${MEASUREMENT_DRAFT_MAX_TARGETS} Targets, and ${included.length} are included.`, ['targets'])
   }
 
   // Keyed rather than scanned: §6 sizes these collections at a thousand

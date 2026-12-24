@@ -15,10 +15,9 @@ import {
   projects,
   runs,
 } from '@canonry/canonry-db'
-import type { MeasurementDraftAuthoring } from '@canonry/canonry-contracts'
+import { MEASUREMENT_DRAFT_MAX_AUTHORING_BYTES, measurementDiscoveryIdentity, type MeasurementDraftAuthoring } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
-import { measurementDiscoveryIdentity } from '../src/measurement-discovery-v2.js'
 
 // The route reaches the network through this module. Mocking it keeps the
 // happy paths off a socket while leaving the real, hardened implementation
@@ -317,6 +316,32 @@ describe('import', () => {
       ['targets', 'target-harbour-quay-2', 'rebind', 'target-harbour-quay'],
       ['targets', 'target-north-park-2', 'rebind', 'target-north-park'],
     ])
+  })
+
+  test('proposes a same-named page of another folder as new while the sitemap lists both', async () => {
+    const both = [...sitemap('/locations/{slug}', ['north-park']).urls, ...sitemap('/areas/{slug}', ['north-park']).urls]
+    fetchSitemap.mockResolvedValue({ ...sitemap('', []), urls: both })
+    await importSitemap()
+    const [first] = storedAuthoring().targets
+    await post('apply-sitemap-selection', { selections: [{ discoveryIdentity: first!.discoveryIdentity, action: 'create' }] }, { 'if-match': '"mpd_2"' })
+
+    const second = await importSitemap({ sitemapUrl: `https://${HOST}/sitemap.xml`, rule: MOVED_RULE }, { 'if-match': '"mpd_3"' })
+    expect(second.json().warnings).toMatchObject([
+      { code: 'measurement.discovery.proposed_new_target', path: ['targets', 'target-north-park-2'] },
+    ])
+  })
+
+  test('refuses an import that would take the draft over its size limit', async () => {
+    const authoring: MeasurementDraftAuthoring = {
+      ...emptyAuthoring,
+      targets: [{ stableKey: 'large', label: 'x'.repeat(MEASUREMENT_DRAFT_MAX_AUTHORING_BYTES - 500), status: 'included', source: 'manual', aliases: [], urlMatchers: [] }],
+    }
+    seedDraft(authoring)
+
+    const response = await importSitemap()
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error.details).toMatchObject({ resource: 'authoring bytes', displayToOperator: true })
+    expect(storedAuthoring().targets).toHaveLength(1)
   })
 
   test('refuses to dereference an internal URL', async () => {

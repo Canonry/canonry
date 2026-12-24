@@ -3,6 +3,7 @@
  * accepts only literal path templates: caller input is never compiled as regex.
  */
 
+import crypto from 'node:crypto'
 import { measurementStableKeySchema, normalizeMeasurementHost, compareText, sortedUnique } from '@canonry/canonry-contracts'
 
 export type MeasurementDiscoveryClassification = 'proposed' | 'alias' | 'shared' | 'unmatched' | 'excluded'
@@ -14,7 +15,6 @@ export type MeasurementDiscoveryReason =
   | 'shared-path'
   | 'unmatched-path'
   | 'alias-without-primary'
-  | 'unsupported-slug'
 
 export type MeasurementDiscoveryDiagnosticKind = 'invalid-url' | 'unowned-host' | 'duplicate-url' | 'url-cap-reached'
 
@@ -277,6 +277,12 @@ function parseSitemapUrl(value: string): ParsedSitemapUrl | null {
   }
 }
 
+/** One page, whichever protocol, `www.`, query, trailing slash or letter case its address is written with. */
+export function sitemapPageKey(url: string): string | null {
+  const page = parseSitemapUrl(url)
+  return page && [page.host, ...page.pathSegments].map(part => part.trim().toLowerCase()).join('/')
+}
+
 function slugForRule(url: ParsedSitemapUrl, rule: CompiledRouteRule): string | null {
   if (url.host !== rule.host || url.pathSegments.length !== rule.segments.length) return null
   for (let index = 0; index < rule.segments.length; index += 1) {
@@ -312,9 +318,13 @@ function labelForSlug(slug: string): string {
     .join(' ')
 }
 
-function stableKeyForSlug(slug: string): string | null {
+/** The slug itself where a key can hold it. Otherwise its plain letters, and a digest that keeps such slugs apart. */
+function stableKeyForSlug(slug: string): string {
   const stableKey = `target-${slug}`
-  return measurementStableKeySchema.safeParse(stableKey).success ? stableKey : null
+  if (measurementStableKeySchema.safeParse(stableKey).success) return stableKey
+  const letters = slug.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\w.~]+/g, '-').replace(/^-|-$/g, '').slice(0, 80)
+  const digest = crypto.createHash('sha256').update(slug).digest('hex').slice(0, 10)
+  return ['target', letters, digest].filter(Boolean).join('-')
 }
 
 function item(
@@ -327,14 +337,14 @@ function item(
 
 /**
  * Group owned pages by the folder that holds them, so a caller can pick a route
- * rule from the sitemap instead of writing one blind. A slug counts once, and
- * only when it can name a Target, so `pages` is what the folder's rule proposes.
+ * rule from the sitemap instead of writing one blind. A slug counts once, so
+ * `pages` is what the folder's rule proposes.
  */
 function sitemapFolders(pages: readonly ParsedSitemapUrl[]): MeasurementDiscoveryFolder[] {
   const folders = new Map<string, Omit<MeasurementDiscoveryFolder, 'pages'> & { slugs: Set<string> }>()
   for (const page of pages) {
     const slug = page.pathSegments.at(-1)?.trim().toLowerCase()
-    if (!slug || !stableKeyForSlug(slug)) continue
+    if (!slug) continue
     const pathTemplate = `/${[...page.pathSegments.slice(0, -1).map(encodeURIComponent), '{slug}'].join('/')}`
     const key = `${page.host}${pathTemplate}`
     const folder = folders.get(key)
@@ -408,13 +418,8 @@ export function classifyMeasurementSitemapUrls(input: MeasurementDiscoveryInput)
     if (primarySlug !== null) {
       if (isExcludedSlug(primarySlug, rules)) {
         excluded.push(item(canonicalUrl, 'excluded', 'excluded-slug'))
-      } else {
-        const stableKey = stableKeyForSlug(primarySlug)
-        if (!stableKey) {
-          unmatched.push(item(canonicalUrl, 'unmatched', 'unsupported-slug'))
-        } else if (!candidatesBySlug.has(primarySlug)) {
-          candidatesBySlug.set(primarySlug, { slug: primarySlug, stableKey, url: canonicalUrl })
-        }
+      } else if (!candidatesBySlug.has(primarySlug)) {
+        candidatesBySlug.set(primarySlug, { slug: primarySlug, stableKey: stableKeyForSlug(primarySlug), url: canonicalUrl })
       }
       continue
     }
@@ -430,8 +435,6 @@ export function classifyMeasurementSitemapUrls(input: MeasurementDiscoveryInput)
     if (aliasSlug !== null) {
       if (isExcludedSlug(aliasSlug, rules)) {
         excluded.push(item(canonicalUrl, 'excluded', 'excluded-slug'))
-      } else if (!stableKeyForSlug(aliasSlug)) {
-        unmatched.push(item(canonicalUrl, 'unmatched', 'unsupported-slug'))
       } else {
         const matches = aliasesBySlug.get(aliasSlug) ?? []
         matches.push({ slug: aliasSlug, url: canonicalUrl })

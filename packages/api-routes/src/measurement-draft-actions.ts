@@ -217,11 +217,11 @@ function assertAssignmentActionLimit(
     : ''
   throw validationError(
     `This would create ${pairCount.toLocaleString('en-US')} assignments `
-    + `(${queryIds.length} questions across ${audience.targetKeys.length} unique Properties), `
+    + `(${queryIds.length} queries across ${audience.targetKeys.length} unique Properties), `
     + `over the ${MAX_ASSIGNMENTS_PER_ACTION.toLocaleString('en-US')} limit for one action.`
     + groupDetail
-    + ' Apply a question to the Properties it is about, or use "apply-paired-assignments" '
-    + 'when each question names its own Property.',
+    + ' Apply a query to the Properties it is about, or use "apply-paired-assignments" '
+    + 'when each query names its own Property.',
     { displayToOperator: true, pairCount, maximum: MAX_ASSIGNMENTS_PER_ACTION },
   )
 }

@@ -28,6 +28,7 @@ export const measurementDiscoveryReasonSchema = z.enum([
   'shared-path',
   'unmatched-path',
   'alias-without-primary',
+  /** Not sent any more: every slug gets a key. Older servers still answer with it. */
   'unsupported-slug',
 ])
 export type MeasurementDiscoveryReason = z.infer<typeof measurementDiscoveryReasonSchema>
