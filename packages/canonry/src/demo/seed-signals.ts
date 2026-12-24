@@ -34,6 +34,8 @@ import {
   gbpKeywordMonthly,
   gbpLocations,
   gbpPlaceActions,
+  gbpReviewRatings,
+  gbpReviews,
   googleConnections,
   gscCoverageSnapshots,
   gscDailyTotals,
@@ -302,12 +304,31 @@ function seedGaPageMetrics(
   }
 }
 
+/** Made-up Google reviews of the roofer and of the resorts, in this order. */
+const SAMPLE_REVIEWS: ReadonlyArray<ReadonlyArray<{ stars: number; from: string; daysAgo: number; comment: string; reply?: string }>> = [
+  [
+    { stars: 5, from: 'Avery T.', daysAgo: 4, comment: 'They found the leak in an hour and fixed it the same day.', reply: 'Thank you, Avery. Call us if it ever drips again.' },
+    { stars: 4, from: 'Jordan P.', daysAgo: 12, comment: 'Good work on the gutters. Rain moved the start by a week.' },
+    { stars: 5, from: 'Sam R.', daysAgo: 23, comment: 'New roof in two days, and they left the yard clean.' },
+    { stars: 2, from: 'Casey L.', daysAgo: 41, comment: 'It took five days to hear back about my quote.', reply: 'Sorry, Casey. We now answer every quote request within a day.' },
+    { stars: 5, from: 'Morgan D.', daysAgo: 58, comment: 'Clear price, and the inspection report had photos of every problem.' },
+  ],
+  [
+    { stars: 5, from: 'Riley K.', daysAgo: 3, comment: 'The pool and the ocean view were worth the trip.' },
+    { stars: 5, from: 'Quinn B.', daysAgo: 9, comment: 'Quiet rooms and a kind front desk.', reply: 'Thank you, Quinn. We will pass it on to the team.' },
+    { stars: 4, from: 'Taylor M.', daysAgo: 20, comment: 'Lovely stay. Breakfast was busy at nine.' },
+    { stars: 2, from: 'Drew S.', daysAgo: 34, comment: 'Our room was not ready until six.', reply: 'Sorry about the wait, Drew. We now text guests when their room is ready.' },
+    { stars: 5, from: 'Jamie W.', daysAgo: 47, comment: 'The spa weekend was the best part.' },
+  ],
+]
+
 function seedLocalAndCommercialSignals(db: DatabaseClient, input: { project: DemoSeedProject; prefix: string; root: string; gbpRunId: string; adsRunId: string; campaignId: string; groupId: string; locationName: string; nowIso: string; dates: string[]; variant: number }): void {
   const { project, prefix, root, gbpRunId, adsRunId, campaignId, groupId, locationName, nowIso, dates, variant } = input
+  const reviews = SAMPLE_REVIEWS[variant]!
   const business = variant === 0
     ? { category: 'Roofing contractor', campaign: 'Spring roof inspection campaign' }
     : { category: 'Resort hotel', campaign: 'Spring resort stays campaign' }
-  db.insert(gbpLocations).values({ id: `${prefix}-gbp-location`, projectId: project.id, accountName: 'accounts/demo-fixture', locationName, displayName: `${project.displayName} - Sample`, primaryCategoryDisplayName: business.category, storefrontAddress: '100 Example Avenue, Demo City', websiteUri: root, placeId: `demo-place-${project.id}`, mapsUri: `https://maps.example/${project.id}`, description: 'Sample listing for the public, view-only Canonry dashboard.', selected: true, syncedAt: nowIso, createdAt: nowIso, updatedAt: nowIso }).run()
+  db.insert(gbpLocations).values({ id: `${prefix}-gbp-location`, projectId: project.id, accountName: 'accounts/demo-fixture', locationName, displayName: `${project.displayName} - Sample`, primaryCategoryDisplayName: business.category, storefrontAddress: '100 Example Avenue, Demo City', websiteUri: root, placeId: `demo-place-${project.id}`, mapsUri: `https://maps.example/${project.id}`, description: 'Sample listing for the public, view-only Canonry dashboard.', selected: true, reviewsAccess: 'ok', reviewsCheckedAt: nowIso, syncedAt: nowIso, createdAt: nowIso, updatedAt: nowIso }).run()
   db.insert(gbpDailyMetrics).values(dates.slice(-7).flatMap((date, i) => [
     { id: `${prefix}-gbp-impressions-${date}`, projectId: project.id, locationName, date, metric: 'BUSINESS_IMPRESSIONS_DESKTOP_MAPS', value: 44 + i * 2, syncRunId: gbpRunId },
     { id: `${prefix}-gbp-clicks-${date}`, projectId: project.id, locationName, date, metric: 'WEBSITE_CLICKS', value: 7 + (i % 3), syncRunId: gbpRunId },
@@ -315,6 +336,11 @@ function seedLocalAndCommercialSignals(db: DatabaseClient, input: { project: Dem
   db.insert(gbpKeywordImpressions).values({ id: `${prefix}-gbp-keyword`, projectId: project.id, locationName, periodStart: dates[0]!.slice(0, 7), periodEnd: dates.at(-1)!.slice(0, 7), keyword: 'sample local service', valueCount: 148, valueThreshold: null, syncRunId: gbpRunId }).run()
   db.insert(gbpKeywordMonthly).values({ id: `${prefix}-gbp-monthly`, projectId: project.id, locationName, month: dates.at(-1)!.slice(0, 7), keyword: 'sample local service', valueCount: 148, valueThreshold: null, syncRunId: gbpRunId, syncedAt: nowIso }).run()
   db.insert(gbpPlaceActions).values({ id: `${prefix}-gbp-action`, projectId: project.id, locationName, placeActionLinkName: `${locationName}/placeActionLinks/demo`, placeActionType: 'APPOINTMENT', uri: `${root}contact/`, isPreferred: true, providerType: 'MERCHANT', syncRunId: gbpRunId }).run()
+  db.insert(gbpReviews).values(reviews.map((review, i) => {
+    const postedAt = new Date(Date.parse(nowIso) - review.daysAgo * 86_400_000).toISOString()
+    return { id: `${prefix}-gbp-review-${i}`, projectId: project.id, locationName, origin: 'gbp' as const, reviewName: `${locationName}/reviews/demo-${i}`, starRating: review.stars, comment: review.comment, reviewerName: review.from, createTime: postedAt, updateTime: postedAt, replyComment: review.reply ?? null, replyUpdateTime: review.reply ? postedAt : null, firstSeenAt: nowIso, lastSeenAt: nowIso, syncRunId: gbpRunId, alertState: 'baseline' as const }
+  })).run()
+  db.insert(gbpReviewRatings).values({ id: `${prefix}-gbp-rating`, projectId: project.id, locationName, origin: 'gbp', rating: reviews.reduce((sum, review) => sum + review.stars, 0) / reviews.length, reviewCount: reviews.length, firstObservedAt: nowIso, observedAt: nowIso, syncRunId: gbpRunId }).run()
   db.insert(backlinkSummaries).values({ id: `${prefix}-backlinks`, projectId: project.id, source: 'commoncrawl', release: 'DEMO-2026-09', targetDomain: project.domain, totalLinkingDomains: 3, totalHosts: 12, top10HostsShare: '0.42', queriedAt: nowIso, createdAt: nowIso }).run()
   db.insert(backlinkDomains).values(['partners.demo.example', 'local-guides.demo.example', 'trade-directory.demo.example'].map((linkingDomain, i) => ({ id: `${prefix}-backlink-domain-${i}`, projectId: project.id, source: 'commoncrawl' as const, release: 'DEMO-2026-09', targetDomain: project.domain, linkingDomain, numHosts: 5 - i, createdAt: nowIso }))).run()
   const demoRank = variant === 0 ? 142_000 : 28_500

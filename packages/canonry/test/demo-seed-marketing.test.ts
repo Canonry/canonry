@@ -3,6 +3,7 @@ import Fastify from 'fastify'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import { projects, type DatabaseClient } from '@canonry/canonry-db'
 import { apiRoutes } from '@canonry/canonry-api-routes'
+import type { GbpReviewListResponse } from '@canonry/canonry-contracts'
 import { createDemoSeedContext } from '../src/demo/types.js'
 import { seedDemoSignals } from '../src/demo/seed-signals.js'
 import { seedDemoMarketing } from '../src/demo/seed-marketing.js'
@@ -47,6 +48,13 @@ describe('seedDemoMarketing', () => {
       const local = await app.inject({ method: 'GET', url: `/api/v1/projects/${project}/gbp/summary` })
       expect(local.statusCode).toBe(200)
       expect(local.json()).toMatchObject({ scope: { locationCount: 1 }, performance: { totals: { WEBSITE_CLICKS: expect.any(Number) } } })
+      // The rating beside the reviews is their own average.
+      for (const { name } of [context.simple, context.portfolio]) {
+        const read = await app.inject({ method: 'GET', url: `/api/v1/projects/${name}/gbp/reviews` })
+        const { locations: [location], reviews, total } = read.json<GbpReviewListResponse>()
+        expect(total).toBe(5)
+        expect(location).toMatchObject({ reviewCount: total, rating: reviews.reduce((sum, review) => sum + review.starRating!, 0) / total })
+      }
     } finally {
       await app.close()
     }

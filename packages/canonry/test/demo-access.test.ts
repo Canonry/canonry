@@ -9,7 +9,6 @@ const REFUSED_DASHBOARD_READS: Readonly<Record<string, readonly string[]>> = {
     '/api/v1/auth/chatgpt/models', '/api/v1/auth/chatgpt/status', '/api/v1/cdp/status', '/api/v1/settings',
     '/api/v1/settings/providers/:name', '/api/v1/telemetry', '/api/v1/projects/:name/setup',
     '/api/v1/keys', '/api/v1/status', '/api/v1/web-analytics/providers', '/api/v1/projects/:name/web-analytics/status',
-    '/api/v1/projects/:name/web-analytics/ai-referrals',
   ],
   'Asks Google, Bing or Common Crawl while the visitor waits': [
     '/api/v1/backlinks/latest-release', '/api/v1/projects/:name/bing/sites', '/api/v1/projects/:name/ga/properties', '/api/v1/projects/:name/gbp/accounts',
@@ -28,9 +27,10 @@ const REFUSED_DASHBOARD_READS: Readonly<Record<string, readonly string[]>> = {
     '/api/v1/projects/:name/bing/pages', '/api/v1/projects/:name/bing/queries', '/api/v1/projects/:name/bing/query-pages',
     '/api/v1/projects/:name/bing/site', '/api/v1/projects/:name/bing/sitemaps', '/api/v1/projects/:name/bing/traffic',
     '/api/v1/projects/:name/sentiment', '/api/v1/projects/:name/sentiment/compare', '/api/v1/projects/:name/sentiment/evidence',
-    '/api/v1/projects/:name/sentiment/jobs', '/api/v1/projects/:name/sentiment/jobs/:jobId', '/api/v1/projects/:name/sentiment/settings',
-    '/api/v1/projects/:name/sitemaps',
+    '/api/v1/projects/:name/sentiment/jobs', '/api/v1/projects/:name/sentiment/jobs/:jobId',
+    '/api/v1/projects/:name/sitemaps', '/api/v1/projects/:name/web-analytics/ai-referrals',
   ],
+  'The sample rates no answers; the row in Project settings says Unavailable': ['/api/v1/projects/:name/sentiment/settings'],
   'Only a client embed asks for it': ['/api/v1/projects/:name/competitor-suggestions'],
 }
 
