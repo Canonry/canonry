@@ -148,6 +148,19 @@ function savesGate(read) {
   return disabledExpr
 }
 
+// The one step an empty page offers stands in its `action` slot. The slot draws
+// what it is given and adds no gate of its own, so the control inside keeps the
+// availability its caller wrote.
+function emptyStateSlot(read) {
+  const empty = owner(read('components/shared/EmptyState'), 'EmptyState')
+  only(empty.parameters[0].name.elements.filter(field => !field.propertyName && !field.initializer && field.name.text === 'action'), 'EmptyState.action')
+  assert.ok(!tagsIn(empty, tag => tag.tagName.text === 'fieldset').length, 'EmptyState has no fieldset wrapper')
+  const slots = tagsIn(empty, tag => tag.tagName.text === 'div').flatMap(div => ts.isJsxElement(div.parent)
+    ? div.parent.children.filter(child => ts.isJsxExpression(child) && ts.isIdentifier(child.expression) && child.expression.text === 'action')
+    : [])
+  assert.equal(rendered(only(slots, 'EmptyState action slot').expression, {}, empty), '(and action)', 'EmptyState draws its action whenever it has one')
+}
+
 // Follow both gates to the value the dashboard gives React. Membership is a
 // single observation about an arbitrary list of scopes. No named write grant
 // confers general write access, and awaiting key metadata outranks any session.
@@ -566,6 +579,11 @@ function availableAt(node, gate, aliases, fn, branches, initialLocks = [], saves
         guards.push(condition(parent.left, aliases))
       } else if (ts.isJsxAttribute(parent) && (parent.name.text === 'extras' || parent.name.text === 'cancel') && parent.parent.parent.tagName?.text === 'Saves') {
         imported(aliases.tree, 'Saves', 'components/shared/SettingRows')
+      } else if (ts.isJsxAttribute(parent) && parent.name.text === 'action' && parent.parent.parent.tagName?.text === 'EmptyState') {
+        imported(aliases.tree, 'EmptyState', 'components/shared/EmptyState')
+      } else if ((ts.isJsxAttributes(parent) || ts.isJsxOpeningElement(parent) || ts.isJsxSelfClosingElement(parent))
+        && (ts.isJsxAttributes(parent) ? parent.parent : parent).tagName?.text === 'EmptyState') {
+        // verified by emptyStateSlot
       } else if (ts.isJsxAttributes(parent) && parent.parent.tagName?.text === 'Saves') {
         // verified by savesGate
       } else if (ts.isJsxSelfClosingElement(parent) && parent.tagName?.text === 'Saves') {
@@ -759,6 +777,7 @@ export function domClaims() {
   try {
     const gate = writeGate(read)
     const saves = savesGate(read)
+    emptyStateSlot(read)
     claim('account write access', '(not ' + gate + ')', '(and canWrite (not disabled))')
     accountClaims(read, claim, gate)
     callerClaims(read, claim, gate)
