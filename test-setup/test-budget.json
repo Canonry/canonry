@@ -51,7 +51,7 @@
     "web (node)": {"files": 37, "tests": 281, "isolatedFiles": 0, "cpuSeconds": 4.60}
   },
   "slowFileThresholdSeconds": 2,
-  "fileCeilingSeconds": 20,
+  "fileCeilingSeconds": 30,
   "slowFiles": {
     "apps/api/test/app.test.ts": 5.005415,
     "apps/api/test/competitor-aliases.test.ts": 4.418693,

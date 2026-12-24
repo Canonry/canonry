@@ -81,8 +81,9 @@ instrumented run, rounded up to hundredths of a second per project.
 
 File time includes setup and collection. A new file over 2 seconds or a
 listed file growing by more than 50% triggers a warning. Only a file over
-20 seconds fails with `TEST_FILE_TOO_SLOW`. The ceiling allows 50% growth
-above the slowest saved file from `48e03a128` (13.143 seconds), rounded up.
+30 seconds fails with `TEST_FILE_TOO_SLOW`. It was 20 until
+`apps/web/test/portfolio-route.test.tsx` alone took 18 to 25 seconds depending
+on the runner. Lower it again once that file is split.
 
 ## Invariants and proofs
 
