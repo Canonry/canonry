@@ -82,10 +82,10 @@ instrumented run, rounded up to hundredths of a second per project.
 File time includes setup and collection. A new file over 2 seconds or a
 listed file growing by more than 50% triggers a warning. Only a file over
 30 seconds fails with `TEST_FILE_TOO_SLOW`. The saved times come from a
-machine about twice as fast as GitHub's, where the slowest file normally
-takes 17 seconds. The ceiling allows 50% growth above that, rounded up to
-the next ten, because one file can take twice as long there from one machine
-to the next.
+faster machine than GitHub's, where the slowest file normally takes 17
+seconds. The ceiling allows 50% growth above that, rounded up to the next
+ten, because one file can take twice as long from one GitHub machine to the
+next.
 
 ## Invariants and proofs
 

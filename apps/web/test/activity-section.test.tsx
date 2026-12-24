@@ -424,7 +424,7 @@ test('channels and landing pages read the same complete days the Site traffic ca
   expect(within(sectionByHeading('Pages AI visitors land on')).getByText(`Visits, ${span}`)).toBeTruthy()
   expect(screen.queryByText(/Mar 2 to Mar 31/)).toBeNull()
 
-  // Nobody knows about AI visits before the first one, so then the list starts there.
+  // Without days the server names as zero, the list starts at the first AI visit, like the chart.
   cleanup()
   measuredZeroDates = []
   renderActivitySection()
