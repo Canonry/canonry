@@ -33,8 +33,9 @@ const snapshots: HealthSnapshotDto[] = [
     totalPairs: 12,
     citedPairs: 5,
     citationNotMeasuredPairs: 0,
+    excludedNoRetrievalPairs: 0,
     mentionedPairs: 3,
-    providerBreakdown: { openai: { citedRate: 0.5, mentionRate: 0.33, cited: 3, mentioned: 2, total: 6, citationNotMeasured: 0 } },
+    providerBreakdown: { openai: { citedRate: 0.5, mentionRate: 0.33, cited: 3, mentioned: 2, total: 6, citationNotMeasured: 0, excludedNoRetrieval: 0 } },
     createdAt: '2026-04-28T00:00:00.000Z',
     status: 'ready',
   },
@@ -47,8 +48,9 @@ const snapshots: HealthSnapshotDto[] = [
     totalPairs: 12,
     citedPairs: 6,
     citationNotMeasuredPairs: 0,
+    excludedNoRetrievalPairs: 0,
     mentionedPairs: 4,
-    providerBreakdown: { openai: { citedRate: 0.6, mentionRate: 0.5, cited: 4, mentioned: 3, total: 6, citationNotMeasured: 0 } },
+    providerBreakdown: { openai: { citedRate: 0.6, mentionRate: 0.5, cited: 4, mentioned: 3, total: 6, citationNotMeasured: 0, excludedNoRetrieval: 0 } },
     createdAt: '2026-04-29T00:00:00.000Z',
     status: 'ready',
   },
@@ -63,8 +65,9 @@ const health: HealthSnapshotDto = {
   totalPairs: 12,
   citedPairs: 6,
   citationNotMeasuredPairs: 0,
+  excludedNoRetrievalPairs: 0,
   mentionedPairs: 4,
-  providerBreakdown: { openai: { citedRate: 0.6, mentionRate: 0.5, cited: 4, mentioned: 3, total: 6, citationNotMeasured: 0 } },
+  providerBreakdown: { openai: { citedRate: 0.6, mentionRate: 0.5, cited: 4, mentioned: 3, total: 6, citationNotMeasured: 0, excludedNoRetrieval: 0 } },
   createdAt: '2026-04-29T00:00:00.000Z',
   status: 'ready',
 }
@@ -232,7 +235,7 @@ describe('showHealth human render', () => {
       totalPairs: 2500,
       mentionedPairs: 2500,
       citedPairs: 1,
-      providerBreakdown: { openai: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 6, total: 6, citationNotMeasured: 0 } },
+      providerBreakdown: { openai: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 6, total: 6, citationNotMeasured: 0, excludedNoRetrieval: 0 } },
     })
     mockGetHealthHistory.mockResolvedValue([{ ...snapshots[0]!, overallMentionRate: 0, overallCitedRate: 0.9996 }])
     const logs: string[] = []
@@ -258,16 +261,18 @@ describe('showHealth human render', () => {
       ...health,
       overallCitedRate: 2 / 3,
       overallMentionRate: 0.5,
-      totalPairs: 6,
+      totalPairs: 8,
       citedPairs: 2,
       citationNotMeasuredPairs: 3,
+      excludedNoRetrievalPairs: 2,
       mentionedPairs: 3,
       providerBreakdown: {
-        gemini: { citedRate: 2 / 3, mentionRate: 1 / 3, cited: 2, mentioned: 1, total: 3, citationNotMeasured: 0 },
-        local: { citedRate: null, mentionRate: 2 / 3, cited: 0, mentioned: 2, total: 3, citationNotMeasured: 3 },
+        gemini: { citedRate: 2 / 3, mentionRate: 1 / 3, cited: 2, mentioned: 1, total: 3, citationNotMeasured: 0, excludedNoRetrieval: 0 },
+        local: { citedRate: null, mentionRate: 2 / 3, cited: 0, mentioned: 2, total: 3, citationNotMeasured: 3, excludedNoRetrieval: 0 },
+        claude: { citedRate: null, mentionRate: null, cited: 0, mentioned: 0, total: 2, citationNotMeasured: 0, excludedNoRetrieval: 2 },
       },
     })
-    mockGetHealthHistory.mockResolvedValue([{ ...snapshots[0]!, overallCitedRate: null, citedPairs: 0, citationNotMeasuredPairs: 12 }])
+    mockGetHealthHistory.mockResolvedValue([{ ...snapshots[0]!, overallCitedRate: null, citedPairs: 0, citationNotMeasuredPairs: 12 }, { ...snapshots[1]!, excludedNoRetrievalPairs: 4 }])
     const logs: string[] = []
     const origLog = console.log
     console.log = (...args: unknown[]) => logs.push(args.join(' '))
@@ -280,6 +285,9 @@ describe('showHealth human render', () => {
     expect(logs).toContain('Health: 50.0% mentioned (3/6 pairs)')
     expect(logs).toContain('        66.7% cited (2/3 pairs), 3 not measured (no sources)')
     expect(logs).toContain(`  ${'gemini'.padEnd(15)} 33.3% mentioned (1/3)   66.7% cited (2/3)`)
+    expect(logs).toContain('        2 of 8 pairs left out: answered without a web search')
+    expect(logs).toContain(`  ${'claude'.padEnd(15)} mentions not measured   not measured`)
+    expect(logs).toContain(`${'2026-04-29T00:00:00'.padEnd(25)}  33.0%        ${'4/8'.padEnd(15)}    50.0%        6/8   4 skipped search`)
     expect(logs).toContain(`  ${'local'.padEnd(15)} 66.7% mentioned (2/3)   not measured`)
     expect(logs).toContain(`${'2026-04-28T00:00:00'.padEnd(25)}  25.0%        ${'3/12'.padEnd(15)}   not measured        0/0`)
   })

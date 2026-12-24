@@ -24,7 +24,7 @@ export function seedDemoAnswerIntelligence(db: DatabaseClient, project: DemoSeed
     db.transaction(tx => {
       tx.insert(healthSnapshots).values({
         id: `${sweep.id}-health`, projectId: project.id, runId: sweep.id,
-        overallCitedRate: String(result.health.overallCitedRate), overallMentionRate: String(result.health.overallMentionRate),
+        overallCitedRate: String(result.health.overallCitedRate ?? 0), overallMentionRate: String(result.health.overallMentionRate ?? 0),
         totalPairs: result.health.totalPairs, citedPairs: result.health.citedPairs, mentionedPairs: result.health.mentionedPairs,
         providerBreakdown: result.health.providerBreakdown, createdAt: sweep.createdAt,
       }).run()

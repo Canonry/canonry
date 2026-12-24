@@ -43,6 +43,14 @@ export interface Snapshot {
    * "audit who's winning."
    */
   citedDomains?: readonly string[]
+  /**
+   * The provider wrote this answer without a web search. It observed neither
+   * signal: transitions look past it and health counts it in
+   * `excludedNoRetrieval` only.
+   */
+  searchSkipped?: boolean
+  /** The sweep this answer came from, when a baseline combines several. */
+  runId?: string
 }
 
 export interface RunData {
@@ -76,36 +84,41 @@ export interface Gain {
   runId: string
 }
 
-/** One provider's health counts. `citedRate` is over its measured pairs, null when it has none. */
+/** One provider's health counts. Each rate is over its own eligible pairs, null when it has none. */
 export interface HealthProviderBreakdown {
   citedRate: number | null
-  mentionRate: number
+  mentionRate: number | null
   cited: number
   mentioned: number
   total: number
   /** Pairs whose engine returns no sources; out of `citedRate` entirely. */
   citationNotMeasured: number
+  /** Pairs answered without a web search; out of both rates. */
+  excludedNoRetrieval: number
 }
 
 export interface HealthScore {
   /**
    * `citedPairs` over the pairs whose sources were checked (`totalPairs -
-   * citationNotMeasuredPairs`). Null when no pair was: the engines return no
-   * sources, so citation was not measured. Never 0 for that case.
+   * citationNotMeasuredPairs - excludedNoRetrievalPairs`). Null when no pair
+   * was, so citation was not measured. Never 0 for that case.
    */
   overallCitedRate: number | null
   /**
    * Share of (query × provider) pairs where the project was MENTIONED in the
    * answer text. Independent of `overallCitedRate` — never derived from it.
-   * `mentionedPairs / totalPairs`, or 0 when there are no pairs. Pairs with a
+   * `mentionedPairs / (totalPairs - excludedNoRetrievalPairs)`, 0 when there
+   * are no pairs and null when every pair skipped its search. Pairs with a
    * null `answerMentioned` ("not checked") count toward the denominator but
    * never the numerator.
    */
-  overallMentionRate: number
+  overallMentionRate: number | null
   totalPairs: number
   citedPairs: number
   /** Pairs whose engine returns no sources (`Snapshot.cited === null`). */
   citationNotMeasuredPairs: number
+  /** Pairs answered without a web search. Every other count but `totalPairs` leaves them out. */
+  excludedNoRetrievalPairs: number
   mentionedPairs: number
   providerBreakdown: Record<string, HealthProviderBreakdown>
 }

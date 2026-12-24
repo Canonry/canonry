@@ -41,6 +41,17 @@ export function readCitationState(row: StoredCitationObservation): CitationState
 }
 
 /**
+ * Whether the provider wrote this answer without a web search. Such an answer
+ * cites nothing by construction and describes training data, so it leaves the
+ * citation and the mention rate alike and is counted as `excludedNoRetrieval`.
+ * It stays a stored observation. An unrecorded or `unknown` status is not
+ * evidence of a skipped search and keeps its answer eligible.
+ */
+export function searchWasSkipped(status: RetrievalStatus | null | undefined): boolean {
+  return status === RetrievalStatuses['not-used']
+}
+
+/**
  * Whether an engine can return source links, for sweep and research reads.
  * The Local adapter has never had web access. Until #871 (2026-07-28) it filled
  * `citedDomains` with domains written in the answer text, so its rows from

@@ -14,6 +14,7 @@ Pure analysis library for computing intelligence insights from run data. Takes r
 | `src/causes.ts` | Root cause analysis for regressions (competitor displacement, etc.) |
 | `src/insights.ts` | Transforms raw analysis into user-facing insight objects |
 | `src/observation-coverage.ts` | `observedKeys(run, keyOf)` — what a run actually measured about citation, so a missing snapshot row, or one whose citation was not measured (`cited === null`), is never read as "not cited". See "Absence is not a negative observation" below. |
+| `src/last-measured.ts` | The baseline of a sweep: the previous answers, looking past skipped web searches |
 | `src/insight-severity.ts` | `classifyRegressionSeverity({ gscImpressions, recurrenceCount })` — pure tiering rule. Caller supplies the signals (lookups happen in `IntelligenceService`); rule lives here so the dashboard, CLI, and Aero classify identically. |
 | `src/query-categorize.ts` | `buildBrandTokens()` + `categorizeQueryByIntent()` — brand/lead-gen/industry/other classifier. Uses contracts' exact approved-alias matcher across spacing/hyphenation variants; suffix stripping and fuzzy/edit-distance attribution are forbidden. |
 | `src/competitor-landscape-history.ts` | Stored-evidence competitor aggregation. Global pins intentionally reinterpret history; competitors frozen only in an old Advanced revision match answer text only in snapshots from that revision. Stored classifications retain exact-host identity until deterministic registrable-domain aggregation. |
@@ -63,6 +64,14 @@ a missing row for every citation detector (`observedKeys` leaves it out, and
 detectors read `cited === true` / `=== false`, never `!cited`), it never
 extends or starts a persistent-gap streak, and health leaves it out of every
 cited rate (`citationNotMeasured`) while still counting it for mention.
+
+`Snapshot.searchSkipped` is an answer written without a web search
+(`searchWasSkipped` in contracts). It observed neither signal. `analyzeRuns`
+reads it as not measured for every detector, and compares each (query,
+provider, location) with the last sweep that searched it (`lastMeasuredBaseline`).
+A missing row is not looked past, so an outage cannot report one loss twice. A competitor loss is judged on what is still known
+of every provider (`lastKnownRun`). Health keeps the answer in `totalPairs`,
+counts it in `excludedNoRetrieval`, and leaves it out of both rates.
 
 `detectRegressions` and `detectPersistentGaps` are correct by construction —
 the first iterates the current run's rows and requires a prior CITED

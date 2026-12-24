@@ -8344,7 +8344,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/health/latest',
     summary: 'Get latest health snapshot',
     description:
-      'Returns the latest health snapshot. Always 200 once the project exists: when no snapshot exists yet (newly-created project, or only failed runs), the response carries `status: "no-data"` with `reason: "no-runs-yet"` and zeroed metrics. Real snapshots carry `status: "ready"`. Cited rates are out of the pairs whose sources were checked (`totalPairs` minus `citationNotMeasuredPairs`: answers of an engine that returns no sources, such as a local model) and are null when none was. Snapshots stored before that count existed read as stored.',
+      'Returns the latest health snapshot. Always 200 once the project exists: when no snapshot exists yet (newly-created project, or only failed runs), the response carries `status: "no-data"` with `reason: "no-runs-yet"` and zeroed metrics. Real snapshots carry `status: "ready"`. Cited rates are out of the pairs whose sources were checked (`totalPairs` minus `citationNotMeasuredPairs`: answers of an engine that returns no sources, such as a local model) and are null when none was. Answers written without a web search leave both rates and are counted in `excludedNoRetrievalPairs`; a rate is null when no answer is left. Snapshots stored before those counts existed read as stored.',
     tags: ['intelligence'],
     parameters: [nameParameter],
     responses: {

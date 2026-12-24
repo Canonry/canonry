@@ -16,6 +16,11 @@ afterEach(() => {
 test.each([false, true])('project comparison offers selectors only for two eligible checks (pair: %s)', async hasPair => {
   const earlier: RunDto = { id: 'earlier', projectId: 'example', kind: RunKinds['answer-visibility'], status: RunStatuses.completed, trigger: RunTriggers.manual, createdAt: '2026-11-01T10:00:00Z' }
   const later: RunDto = { ...earlier, id: 'later', status: RunStatuses.partial, createdAt: '2026-11-02T10:00:00Z' }
+  // Two of three answers skipped their web search, and the third returned no sources.
+  const skippedSweep = {
+    id: 'health', projectId: 'example', runId: 'later', overallCitedRate: null, overallMentionRate: 1, totalPairs: 3, citedPairs: 0,
+    citationNotMeasuredPairs: 1, excludedNoRetrievalPairs: 2, mentionedPairs: 1, providerBreakdown: {}, createdAt: later.createdAt, status: 'ready',
+  }
   const reads: URL[] = []
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
@@ -27,7 +32,7 @@ test.each([false, true])('project comparison offers selectors only for two eligi
       { ...later, id: 'probe', trigger: RunTriggers.probe },
     ])
     if (url.pathname === '/api/v1/projects/example/snapshots/diff') return jsonResponse({ diff: [] })
-    if (url.pathname === '/api/v1/projects/example/health/history') return jsonResponse([])
+    if (url.pathname === '/api/v1/projects/example/health/history') return jsonResponse(hasPair ? [skippedSweep] : [])
     throw new Error(`Unexpected project history request ${url.pathname}`)
   })
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })
@@ -64,7 +69,12 @@ test.each([false, true])('project comparison offers selectors only for two eligi
   expect(document.activeElement).toBe(coverage)
   expect(coverage.tabIndex).toBe(0)
   expect(compare.tabIndex).toBe(-1)
-  await screen.findByRole('heading', { name: 'No coverage history yet' })
+  if (hasPair) {
+    const cells = (await screen.findAllByRole('cell')).map(cell => cell.textContent)
+    expect(cells.slice(1)).toEqual(['1/1', '100%', '0/0', 'Not measured', '2'])
+  } else {
+    await screen.findByRole('heading', { name: 'No coverage history yet' })
+  }
   expect(screen.getByRole('region', { name: 'Mention and citation coverage', exact: true })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Independent answer-text mentions and source citations across completed checks.' })).toBeTruthy()
   fireEvent.keyDown(coverage, { key: 'Home' })

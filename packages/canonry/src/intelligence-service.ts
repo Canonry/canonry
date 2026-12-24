@@ -1,7 +1,7 @@
 import { eq, desc, asc, and, ne, or, inArray, gte, lt, lte, isNull, sql, exists } from 'drizzle-orm'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { competitors, gscSearchData, healthSnapshots, insights, projects, queries, querySnapshots, runs, gbpLocations, gbpKeywordMonthly, gbpPlaceActions, gbpLodgingSnapshots, gbpPlaceDetails } from '@canonry/canonry-db'
-import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, queryProviderKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
+import { analyzeRuns, analyzeGbp, classifyRegressionSeverity, compileCompetitiveSignalResolver, oneSnapshotPerKey, queryProviderKey, snapshotKey, PERSISTENT_GAP_THRESHOLD, GBP_INSIGHT_PROVIDER } from '@canonry/canonry-intelligence'
 import type { RunData, Snapshot, AnalysisResult, Insight, GbpLocationSignals, GbpKeywordPoint } from '@canonry/canonry-intelligence'
 import { extractPlaceAmenities, type PlaceDetails } from '@canonry/canonry-integration-google-places'
 import {
@@ -16,7 +16,7 @@ import {
   readStoredGroundingSources,
   readLatestGscDataDate,
 } from '@canonry/canonry-api-routes'
-import { CitationStates, RunKinds, RunStatuses, RunTriggers, effectiveDomains, externalCitationEvidence, isCitationStateMeasured, readCitationState, type CompetitorIdentityInput } from '@canonry/canonry-contracts'
+import { CitationStates, RunKinds, RunStatuses, RunTriggers, effectiveDomains, externalCitationEvidence, isCitationStateMeasured, readCitationState, searchWasSkipped, type CompetitorIdentityInput } from '@canonry/canonry-contracts'
 import crypto from 'node:crypto'
 import { createLogger } from './logger.js'
 import { pickProjectCitedDomain } from './citation-utils.js'
@@ -520,12 +520,78 @@ export class IntelligenceService {
       return result
     }
 
-    const result = analyzeRuns(currentRun, previousRun, { trackedCompetitors: trackedCompetitorDomains, history })
+    const olderRuns = historyRecords.length < HISTORY_WINDOW_RUNS ? [] : this.olderMeasuredSweeps(
+      currentRun, history, historyRecords[0]!, selectComplete,
+    ).map(r => this.buildRunData(r.id, r.projectId, r.finishedAt ?? r.createdAt, r.location ?? null, trackedCompetitors))
+    const result = analyzeRuns(currentRun, previousRun, { trackedCompetitors: trackedCompetitorDomains, history, olderRuns })
 
     const tieredResult = this.tierResult(result, runRecord.createdAt, runRecord.projectId, selectComplete)
     if (!dryRun) this.persistResult(tieredResult, runRecord.id, runRecord.projectId)
 
     return tieredResult
+  }
+
+  /**
+   * The sweeps before the history window (oldest → newest) where the look-back
+   * ends for each pair that skipped its web search in every sweep of it: the
+   * sweep that last searched the pair, or one with no row for it. Without them
+   * a change across a long run of skipped searches is lost. Reads only the
+   * light columns, and leaves out sweeps where every open pair was skipped.
+   */
+  private olderMeasuredSweeps(
+    currentRun: RunData,
+    history: readonly RunData[],
+    windowStart: Sweep,
+    selectComplete: SelectComplete,
+  ): Sweep[] {
+    const skippedIn = (run: RunData) => new Map(oneSnapshotPerKey(run.snapshots)
+      .filter(snap => snap.searchSkipped).map(snap => [snapshotKey(snap), snap]))
+    const window = history.filter(run => run.runId !== currentRun.runId).map(skippedIn)
+    let open = [...(window[0] ?? new Map<string, Snapshot>())].filter(([key]) => window.every(run => run.has(key)))
+    if (open.length === 0) return []
+
+    const older = and(
+      ...analyzableRunPredicates(currentRun.projectId),
+      windowStart.location == null ? isNull(runs.location) : eq(runs.location, windowStart.location),
+      sql`(${runChronologyKey}, ${runs.createdAt}, ${runs.id}) <
+        (${windowStart.finishedAt ?? windowStart.createdAt}, ${windowStart.createdAt}, ${windowStart.id})`,
+    )
+    const sweeps = selectComplete(this.db.select(sweepColumns).from(runs).where(older)
+      .orderBy(desc(runChronologyKey), desc(runs.createdAt), desc(runs.id)).all())
+    const queryText = sql<string>`coalesce(${queries.query}, ${querySnapshots.queryText})`
+    const rows = this.db.select({
+      runId: querySnapshots.runId,
+      runLocation: runs.location,
+      query: queryText,
+      provider: querySnapshots.provider,
+      location: querySnapshots.location,
+      retrievalStatus: querySnapshots.retrievalStatus,
+    }).from(querySnapshots)
+      .innerJoin(runs, eq(runs.id, querySnapshots.runId))
+      .leftJoin(queries, eq(queries.id, querySnapshots.queryId))
+      .where(and(
+        older,
+        inArray(querySnapshots.provider, [...new Set(open.map(([, snap]) => snap.provider))]),
+        inArray(queryText, [...new Set(open.map(([, snap]) => snap.query))]),
+      ))
+      .all()
+
+    // Per sweep, whether every answer it holds for the pair skipped its search.
+    const skipped = new Map<string, Map<string, boolean>>()
+    for (const row of rows) {
+      const pairs = skipped.get(row.runId) ?? new Map<string, boolean>()
+      const key = snapshotKey({ query: row.query, provider: row.provider, location: row.location ?? row.runLocation })
+      pairs.set(key, (pairs.get(key) ?? true) && searchWasSkipped(row.retrievalStatus))
+      skipped.set(row.runId, pairs)
+    }
+    const ends: Sweep[] = []
+    for (const sweep of sweeps) {
+      const stillOpen = open.filter(([key]) => skipped.get(sweep.id)?.get(key) === true)
+      if (stillOpen.length < open.length) ends.push(sweep)
+      open = stillOpen
+      if (open.length === 0) break
+    }
+    return ends.reverse()
   }
 
   /**
@@ -780,10 +846,11 @@ export class IntelligenceService {
         id: crypto.randomUUID(),
         projectId,
         runId,
-        // NOT NULL column: a run with no pair measured stores 0, and readers
-        // return null for it from the breakdown's `citationNotMeasured`.
+        // A rate with no eligible pair stores 0, and readers return null for
+        // it from the counts the breakdown leaves out. The cited column is NOT
+        // NULL, and a NULL mention rate already marks a legacy row.
         overallCitedRate: String(result.health.overallCitedRate ?? 0),
-        overallMentionRate: String(result.health.overallMentionRate),
+        overallMentionRate: String(result.health.overallMentionRate ?? 0),
         totalPairs: result.health.totalPairs,
         citedPairs: result.health.citedPairs,
         mentionedPairs: result.health.mentionedPairs,
@@ -1056,6 +1123,7 @@ export class IntelligenceService {
         // sources). Cause analysis uses it to name the displacing source
         // when no tracked competitor appears in the response.
         citedDomains: domains,
+        searchSkipped: searchWasSkipped(r.retrievalStatus),
       })
     }
 

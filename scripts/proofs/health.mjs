@@ -9,7 +9,7 @@ import { proofSources } from './sources.mjs'
 
 const file = 'packages/intelligence/src/health.ts'
 export const healthRules = ['computeHealth', 'computeHealthTrend'].map(name => ({ file, name }))
-const counters = ['total', 'cited', 'citationNotMeasured', 'mentioned']
+const counters = ['total', 'cited', 'citationNotMeasured', 'excludedNoRetrieval', 'mentioned']
 const overallFields = ['overallCitedRate', 'overallMentionRate', ...counters.map(k => k + 'Pairs'), 'providerBreakdown']
 
 function id(node) {
@@ -87,7 +87,7 @@ function expression(node, locals, rate = false) {
   }
   if (ts.isCallExpression(node)) {
     assert.ok(rate)
-    return 'HealthRateOver(' + call(node, 'citedRateOver', 2).map(n => value(n)).join(', ') + ')'
+    return 'HealthRateOver(' + call(node, 'rateOver', 2).map(n => value(n)).join(', ') + ')'
   }
   if (ts.isBinaryExpression(node)) {
     const op = node.operatorToken.getText()
@@ -131,13 +131,13 @@ function additions(writes, names, source, previous) {
 }
 
 function groups(stmt, input, map) {
-  const [item, contribute, load, ...body] = loop(stmt, input + '.snapshots', 7)
+  const [item, contribute, load, ...body] = loop(stmt, input + '.snapshots', 8)
   const row = id(item)
   const [pair, invoke] = declaration(contribute)
   const [stats, lookup] = declaration(load)
   assert.equal(new Set([row, pair, stats, map, input]).size, 5)
-  const props = fields(row, ['cited', 'answerMentioned'], 'row')
-  const args = call(invoke, 'pairContribution', 2).map(arg => read(props, ref(arg)))
+  const props = fields(row, ['cited', 'answerMentioned', 'searchSkipped'], 'row')
+  const args = call(invoke, 'pairContribution', 3).map(arg => read(props, ref(arg)))
   assert.ok(ts.isBinaryExpression(lookup) && lookup.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
   const [key] = call(lookup.left, map + '.get', 1)
   assert.equal(ref(key), row + '.provider')
@@ -176,24 +176,24 @@ function view(node, locals, breakdown) {
 }
 
 function health(input, statements) {
-  assert.equal(statements.length, 9)
+  assert.equal(statements.length, 10)
   const [map, init] = declaration(statements[0])
   assert.ok(ts.isNewExpression(init) && id(init.expression) === 'Map' && init.arguments?.length === 0)
-  const [collect, output, reduce, result] = statements.slice(5)
+  const [collect, output, reduce, result] = statements.slice(6)
   assert.ok(ts.isReturnStatement(result))
-  const totals = new Map(statements.slice(1, 5).map(stmt => declaration(stmt, ts.NodeFlags.Let)))
+  const totals = new Map(statements.slice(1, 6).map(stmt => declaration(stmt, ts.NodeFlags.Let)))
   const names = record(result.expression, overallFields).slice(2, -1).map(id)
   const initial = names.map(key => digit(read(totals, key)))
   const [breakdown, empty] = declaration(output)
   assert.ok(ts.isAsExpression(empty))
   assert.equal(call(empty.expression, 'Object.create', 1)[0].kind, ts.SyntaxKind.NullKeyword)
-  const [binding, ...writes] = loop(reduce, map, 5)
+  const [binding, ...writes] = loop(reduce, map, 6)
   assert.ok(ts.isArrayBindingPattern(binding) && binding.elements.length === 2)
   const [provider, stats] = binding.elements.map(e => {
     assert.ok(ts.isBindingElement(e) && !e.dotDotDotToken && !e.initializer && !e.propertyName)
     return id(e.name)
   })
-  assert.equal(new Set([provider, stats, breakdown, map, ...names]).size, 8)
+  assert.equal(new Set([provider, stats, breakdown, map, ...names]).size, 9)
   const store = writes.pop()
   assert.ok(ts.isExpressionStatement(store) && ts.isBinaryExpression(store.expression))
   const { left, operatorToken, right } = store.expression
@@ -256,7 +256,7 @@ ghost function HealthTrendValue(rates: seq<HealthRate>): HealthMovement {
 }
 
 function extract(tree) {
-  const helpers = new Set(['Map', 'Object', 'computeHealth', 'pairContribution', 'citedRateOver'])
+  const helpers = new Set(['Map', 'Object', 'computeHealth', 'pairContribution', 'rateOver'])
   function visit(node) {
     if (node.name && ts.isIdentifier(node.name) && helpers.has(node.name.text)) {
       assert.ok(ts.isFunctionDeclaration(node) && node.parent === tree && !['Map', 'Object'].includes(node.name.text),
@@ -277,7 +277,7 @@ function extract(tree) {
     })
     return [...params, fn.body.statements]
   }
-  const [part, total, stmts] = body('citedRateOver', 2, false)
+  const [part, total, stmts] = body('rateOver', 2, false)
   assert.ok(stmts.length === 1 && ts.isReturnStatement(stmts[0]))
   const locals = new Map([[part, 'part'], [total, 'total']])
   return `

@@ -30,7 +30,9 @@ export function sameRunLocation(current: string | null | undefined, previous: st
  * answers onto the kept one, so a run from before the merge can hold two
  * answers for one key. The key was cited if either answer was, not cited if
  * either was checked, and otherwise not measured; the mention reads the same
- * way; its sources are both answers' sources. Keys keep their first position.
+ * way; its sources are both answers' sources. An answer written without a web
+ * search observed nothing, so it only stands where no sibling searched. Keys
+ * keep their first position.
  */
 export function oneSnapshotPerKey(snapshots: readonly Snapshot[]): Snapshot[] {
   const byKey = new Map<string, Snapshot>()
@@ -42,10 +44,11 @@ export function oneSnapshotPerKey(snapshots: readonly Snapshot[]): Snapshot[] {
       : row
     const key = snapshotKey(snap)
     const first = byKey.get(key)
-    if (!first) {
+    if (!first || (first.searchSkipped && !snap.searchSkipped)) {
       byKey.set(key, snap)
       continue
     }
+    if (snap.searchSkipped && !first.searchSkipped) continue
     byKey.set(key, {
       ...first,
       cited: either(first.cited, snap.cited) ?? null,

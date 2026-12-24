@@ -676,7 +676,7 @@ cnry insights <project> --limit 10             # first N: newest analysis, needs
 cnry insights <project> --dismissed            # include dismissed insights
 cnry insights <project> --format json          # JSON output
 cnry insights dismiss <project> <id>           # dismiss an insight
-cnry health <project>                          # latest citation health snapshot (citation-only — see known gap below)
+cnry health <project>                          # latest mention and citation rates
 cnry health <project> --history                # health trend over time
 cnry health <project> --history --limit 10     # limit history entries
 cnry health <project> --format json            # JSON output
@@ -684,7 +684,7 @@ cnry backfill insights <project>              # backfill insights for all comple
 cnry backfill insights <project> --from-run <id> --to-run <id>  # backfill a range
 ```
 
-`cnry health` reports mention and citation rates with separate denominators. Use `cnry overview` for coverage by query class and scoped mention share.
+`cnry health` reports mention and citation rates with separate denominators. Answers written without a web search leave both and are counted in `excludedNoRetrievalPairs`; a rate with no answer left is null (`not measured`). Citation insights compare each query, provider and location with its last searched answer. Use `cnry overview` for coverage by query class and scoped mention share.
 
 ### Content-target dismissals
 

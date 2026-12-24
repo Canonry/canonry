@@ -2884,7 +2884,9 @@ export const healthSnapshots = sqliteTable('health_snapshots', {
   // `citedRate` is over the provider's pairs whose sources were checked, null
   // when none were; `citationNotMeasured` counts the rest. Rows written before
   // it existed have no key (read 0) and a rate computed over every pair.
-  providerBreakdown: text('provider_breakdown', { mode: 'json' }).$type<Record<string, { citedRate: number | null; mentionRate: number; cited: number; mentioned: number; total: number; citationNotMeasured?: number }>>().notNull().default({}),
+  // `excludedNoRetrieval` counts answers written without a web search, out of
+  // both rates; a run of nothing else stores 0 rates that readers return as null.
+  providerBreakdown: text('provider_breakdown', { mode: 'json' }).$type<Record<string, { citedRate: number | null; mentionRate: number | null; cited: number; mentioned: number; total: number; citationNotMeasured?: number; excludedNoRetrieval?: number }>>().notNull().default({}),
   createdAt: text('created_at').notNull(),
 }, (table) => [
   index('idx_health_snapshots_project').on(table.projectId),

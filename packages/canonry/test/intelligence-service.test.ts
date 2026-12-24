@@ -3,6 +3,7 @@ import { describe, it, expect } from 'vitest'
 import { eq, inArray } from 'drizzle-orm'
 import { createSchemaFixture } from '../../db/test/fixture.js'
 import { createClient, projects, runs, queries, competitors, querySnapshots, insights, healthSnapshots, measurementPlanVersions } from '@canonry/canonry-db'
+import type { RetrievalStatus } from '@canonry/canonry-contracts'
 import { IntelligenceService } from '../src/intelligence-service.js'
 
 function seedProject(db: ReturnType<typeof createClient>) {
@@ -59,7 +60,7 @@ function seedSnapshot(
     answerMentioned?: boolean | null
     answerText?: string | null
     groundingSources?: Array<{ uri: string; title?: string }>
-    retrievalStatus?: 'used' | 'not-applicable'
+    retrievalStatus?: RetrievalStatus
   },
 ) {
   db.insert(querySnapshots).values({
@@ -107,10 +108,10 @@ describe('IntelligenceService', () => {
       expect(result).not.toBeNull()
       expect(result!.health).toEqual({
         overallCitedRate: 0.5, overallMentionRate: 2 / 3,
-        totalPairs: 6, citedPairs: 3, citationNotMeasuredPairs: 0, mentionedPairs: 4,
+        totalPairs: 6, citedPairs: 3, citationNotMeasuredPairs: 0, excludedNoRetrievalPairs: 0, mentionedPairs: 4,
         providerBreakdown: {
-          ['__proto__']: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
-          constructor: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
+          ['__proto__']: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0, excludedNoRetrieval: 0 },
+          constructor: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0, excludedNoRetrieval: 0 },
         },
       })
       expect(db.select({
@@ -123,10 +124,61 @@ describe('IntelligenceService', () => {
         projectId, runId, totalPairs: 6, citedPairs: 3, mentionedPairs: 4,
         citedRate: '0.5', mentionRate: '0.6666666666666666',
         providerBreakdown: {
-          ['__proto__']: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0 },
-          constructor: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0 },
+          ['__proto__']: { citedRate: 0.75, mentionRate: 0.5, cited: 3, mentioned: 2, total: 4, citationNotMeasured: 0, excludedNoRetrieval: 0 },
+          constructor: { citedRate: 0, mentionRate: 1, cited: 0, mentioned: 2, total: 2, citationNotMeasured: 0, excludedNoRetrieval: 0 },
         },
       }])
+    })
+
+    // Six skipped sweeps push the last searched answer out of the five-sweep
+    // history window. Each location keeps its own baseline.
+    it('compares across skipped searches per location, beyond the history window and in a backfill', () => {
+      const db = createSchemaFixture()
+      const projectId = seedProject(db)
+      const lost = seedQuery(db, projectId, 'roof repair')
+      const gained = seedQuery(db, projectId, 'metal roofing')
+      // No answer on day 2: the gap ends the look-back, so its day 1 citation is no baseline.
+      const gap = seedQuery(db, projectId, 'flat roofs')
+      const service = new IntelligenceService(db)
+      const cited = { citedDomains: ['example.com'], answerMentioned: true, retrievalStatus: 'used' as const }
+      const missed = { answerMentioned: false, retrievalStatus: 'used' as const }
+      const skipped = { answerMentioned: false, retrievalStatus: 'not-used' as const }
+      const sweep = (day: number, location: string, answers: [string, typeof cited | typeof missed | typeof skipped][]) => {
+        const runId = seedRun(db, projectId, 'completed', `2026-01-0${day}T00:00:00Z`)
+        db.update(runs).set({ location }).where(eq(runs.id, runId)).run()
+        for (const [queryId, answer] of answers) {
+          seedSnapshot(db, runId, queryId, 'gemini', 'citedDomains' in answer ? 'cited' : 'not-cited', answer)
+        }
+        return runId
+      }
+      const first = sweep(1, 'florida', [[lost, cited], [gained, missed], [gap, cited]])
+      sweep(1, 'michigan', [[lost, missed], [gained, cited]])
+      const middle = [2, 3, 4, 5, 6, 7].map(day => sweep(day, 'florida', [
+        [lost, skipped], [gained, skipped], ...(day === 2 ? [] : [[gap, skipped] as [string, typeof skipped]]),
+      ]))
+      const last = sweep(8, 'florida', [[lost, missed], [gained, cited], [gap, missed]])
+      const michigan = sweep(8, 'michigan', [[lost, missed], [gained, cited]])
+
+      for (const runId of [...middle, michigan]) expect.soft(service.analyzeAndPersist(runId, projectId)!.insights).toEqual([])
+      const final = service.analyzeAndPersist(last, projectId)!
+      expect(final.regressions).toMatchObject([{ query: 'roof repair', previousRunId: first, currentRunId: last }])
+      expect(final.gains).toMatchObject([{ query: 'metal roofing' }])
+      const stored = () => db.select({ runId: insights.runId, type: insights.type, query: insights.query }).from(insights)
+        .orderBy(insights.type).all()
+      const expected = [
+        { runId: last, type: 'first-citation', query: 'metal roofing' },
+        { runId: last, type: 'gain', query: 'metal roofing' },
+        { runId: last, type: 'regression', query: 'roof repair' },
+      ]
+      expect(stored()).toEqual(expected)
+      service.backfill('test-project')
+      expect(stored()).toEqual(expected)
+
+      // An all-skipped sweep keeps its answers and has no rate to read.
+      expect(db.select().from(healthSnapshots).where(eq(healthSnapshots.runId, middle[0]!)).get()).toMatchObject({
+        totalPairs: 2, citedPairs: 0, mentionedPairs: 0,
+        providerBreakdown: { gemini: { citedRate: null, mentionRate: null, total: 2, citationNotMeasured: 0, excludedNoRetrieval: 2 } },
+      })
     })
 
     // Local (no web access) returns no sources: its answers observed nothing
@@ -174,8 +226,8 @@ describe('IntelligenceService', () => {
       }).from(healthSnapshots).where(eq(healthSnapshots.runId, run3)).all()).toEqual([{
         citedRate: '0.5', mentionRate: '0.4', totalPairs: 5, citedPairs: 1, mentionedPairs: 2,
         providerBreakdown: {
-          gemini: { citedRate: 0.5, mentionRate: 0, cited: 1, mentioned: 0, total: 2, citationNotMeasured: 0 },
-          local: { citedRate: null, mentionRate: 2 / 3, cited: 0, mentioned: 2, total: 3, citationNotMeasured: 3 },
+          gemini: { citedRate: 0.5, mentionRate: 0, cited: 1, mentioned: 0, total: 2, citationNotMeasured: 0, excludedNoRetrieval: 0 },
+          local: { citedRate: null, mentionRate: 2 / 3, cited: 0, mentioned: 2, total: 3, citationNotMeasured: 3, excludedNoRetrieval: 0 },
         },
       }])
     })
@@ -327,13 +379,13 @@ describe('IntelligenceService', () => {
       const savedHealth = db.select().from(healthSnapshots).all()
       expect(savedHealth).toHaveLength(1)
       expect(result!.health).toEqual({
-        overallCitedRate: 1, overallMentionRate: 0, totalPairs: 1, citedPairs: 1, citationNotMeasuredPairs: 0, mentionedPairs: 0,
-        providerBreakdown: { gemini: { citedRate: 1, mentionRate: 0, cited: 1, mentioned: 0, total: 1, citationNotMeasured: 0 } },
+        overallCitedRate: 1, overallMentionRate: 0, totalPairs: 1, citedPairs: 1, citationNotMeasuredPairs: 0, excludedNoRetrievalPairs: 0, mentionedPairs: 0,
+        providerBreakdown: { gemini: { citedRate: 1, mentionRate: 0, cited: 1, mentioned: 0, total: 1, citationNotMeasured: 0, excludedNoRetrieval: 0 } },
       })
       expect(savedHealth[0]).toMatchObject({
         projectId, runId, totalPairs: 1, citedPairs: 1, mentionedPairs: 0,
         overallCitedRate: '1', overallMentionRate: '0',
-        providerBreakdown: { gemini: { citedRate: 1, mentionRate: 0, cited: 1, mentioned: 0, total: 1, citationNotMeasured: 0 } },
+        providerBreakdown: { gemini: { citedRate: 1, mentionRate: 0, cited: 1, mentioned: 0, total: 1, citationNotMeasured: 0, excludedNoRetrieval: 0 } },
       })
       // No transition insights on first run — there is no baseline to compare against
       const savedInsights = db.select().from(insights).all()
@@ -434,7 +486,7 @@ describe('IntelligenceService', () => {
       // Stored snapshots carry no citation position, so the reason must not
       // promise one ("cited at position unknown").
       expect(regressionInsight?.recommendation?.reason).toBe(
-        'gemini cited example.com for "roof repair phoenix" in the previous run but not in this one. Run agent-readiness to check for content or schema issues.',
+        'gemini cited example.com for "roof repair phoenix" in its last searched run but not in this one. Run agent-readiness to check for content or schema issues.',
       )
       expect(regressionInsight).toMatchObject({
         projectId, runId: run2, query: 'roof repair phoenix', provider: 'gemini', type: 'regression',
@@ -461,7 +513,7 @@ describe('IntelligenceService', () => {
       expect(gain?.citationUrl).toBe('example.com')
       const gainInsight = db.select().from(insights).all().find(i => i.type === 'gain')
       expect(gainInsight?.recommendation?.reason).toBe(
-        'gemini now cites example.com for "roof repair phoenix"; the previous run did not. Monitor to confirm the citation persists.',
+        'gemini now cites example.com for "roof repair phoenix"; its last searched run did not. Monitor to confirm the citation persists.',
       )
     })
 

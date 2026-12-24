@@ -78,18 +78,19 @@ export const healthSnapshotDtoSchema = z.object({
   runId: z.string().nullable(),
   /**
    * `citedPairs` over the pairs whose sources were checked (`totalPairs -
-   * citationNotMeasuredPairs`). Null when the engines returned no sources for
-   * any pair, so citation was not measured. Snapshots stored before
-   * `citationNotMeasuredPairs` existed read as stored.
+   * citationNotMeasuredPairs - excludedNoRetrievalPairs`). Null when none was,
+   * so citation was not measured. Snapshots stored before those counts existed
+   * read as stored.
    */
   overallCitedRate: fraction().nullable(),
   /**
    * Share of (query × provider) pairs where the project was MENTIONED in the
    * answer text. Independent of `overallCitedRate` — never derived from it.
    * Legacy snapshots persisted before the mention columns existed read back
-   * as 0 (the API coalesces NULL→0).
+   * as 0 (the API coalesces NULL→0). Out of `totalPairs -
+   * excludedNoRetrievalPairs`; null when every answer skipped its web search.
    */
-  overallMentionRate: fraction(),
+  overallMentionRate: fraction().nullable(),
   totalPairs: z.number().int().nonnegative(),
   citedPairs: z.number().int().nonnegative(),
   /**
@@ -98,16 +99,24 @@ export const healthSnapshotDtoSchema = z.object({
    * computed with those pairs counted as not cited and are not rewritten.
    */
   citationNotMeasuredPairs: z.number().int().nonnegative(),
+  /**
+   * Pairs answered without a web search. They stay in `totalPairs` and leave
+   * both rates and their counts. Snapshots stored before this field existed
+   * read 0 and keep the rates they stored.
+   */
+  excludedNoRetrievalPairs: z.number().int().nonnegative(),
   /** Count of pairs mentioned in the answer text. Legacy rows read back as 0. */
   mentionedPairs: z.number().int().nonnegative(),
   providerBreakdown: z.record(z.string(), z.object({
-    /** `cited / (total - citationNotMeasured)`; null when none of the engine's pairs carried sources. */
+    /** `cited / (total - citationNotMeasured - excludedNoRetrieval)`; null when that is no pair. */
     citedRate: fraction().nullable(),
-    mentionRate: fraction(),
+    /** `mentioned / (total - excludedNoRetrieval)`; null when every answer skipped its web search. */
+    mentionRate: fraction().nullable(),
     cited: z.number().int().nonnegative(),
     mentioned: z.number().int().nonnegative(),
     total: z.number().int().nonnegative(),
     citationNotMeasured: z.number().int().nonnegative(),
+    excludedNoRetrieval: z.number().int().nonnegative(),
   })),
   createdAt: z.string(),
   /**

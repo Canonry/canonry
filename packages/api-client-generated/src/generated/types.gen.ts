@@ -6412,19 +6412,21 @@ export type ProjectOverviews = Array<{
         projectId: string;
         runId: string | null;
         overallCitedRate: number | null;
-        overallMentionRate: number;
+        overallMentionRate: number | null;
         totalPairs: number;
         citedPairs: number;
         citationNotMeasuredPairs: number;
+        excludedNoRetrievalPairs: number;
         mentionedPairs: number;
         providerBreakdown: {
             [key: string]: {
                 citedRate: number | null;
-                mentionRate: number;
+                mentionRate: number | null;
                 cited: number;
                 mentioned: number;
                 total: number;
                 citationNotMeasured: number;
+                excludedNoRetrieval: number;
             };
         };
         createdAt: string;
@@ -12128,19 +12130,21 @@ export type HealthSnapshotDto = {
     projectId: string;
     runId: string | null;
     overallCitedRate: number | null;
-    overallMentionRate: number;
+    overallMentionRate: number | null;
     totalPairs: number;
     citedPairs: number;
     citationNotMeasuredPairs: number;
+    excludedNoRetrievalPairs: number;
     mentionedPairs: number;
     providerBreakdown: {
         [key: string]: {
             citedRate: number | null;
-            mentionRate: number;
+            mentionRate: number | null;
             cited: number;
             mentioned: number;
             total: number;
             citationNotMeasured: number;
+            excludedNoRetrieval: number;
         };
     };
     createdAt: string;
@@ -18222,19 +18226,21 @@ export type ProjectOverviewDto = {
         projectId: string;
         runId: string | null;
         overallCitedRate: number | null;
-        overallMentionRate: number;
+        overallMentionRate: number | null;
         totalPairs: number;
         citedPairs: number;
         citationNotMeasuredPairs: number;
+        excludedNoRetrievalPairs: number;
         mentionedPairs: number;
         providerBreakdown: {
             [key: string]: {
                 citedRate: number | null;
-                mentionRate: number;
+                mentionRate: number | null;
                 cited: number;
                 mentioned: number;
                 total: number;
                 citationNotMeasured: number;
+                excludedNoRetrieval: number;
             };
         };
         createdAt: string;
