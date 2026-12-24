@@ -10,9 +10,11 @@ import { Button } from '../../ui/button.js'
 import { AddQueries, type QueryForProperty } from './AddQueries.js'
 import { AudienceSelect, EngineSelect, PropertyPicker } from './AssignmentChoices.js'
 import { SetupMarkets, type SetupMarketRouting } from './SetupMarkets.js'
+import { useFocusAfter, useRebase, useUnsavedInput } from './setup-forms.js'
 import {
-  changeSelection, coverageLabels, queryText,
-  type SetupAssignmentImpact, type SetupAudience, type SetupEngine, type SetupGroup, type SetupMarket, type SetupMarketAssignment, type SetupMarketInput, type SetupQuery,
+  audiencePropertyIds, changeSelection, coverageLabels, queryText, sameValues, withChanges, withOpenRow,
+  type SetupAssignmentImpact, type SetupAudience, type SetupEngine, type SetupGroup, type SetupMarket, type SetupMarketAssignment, type SetupMarketInput,
+  type SetupNewQueries, type SetupQuery,
 } from './setup-model.js'
 import {
   ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, Notice, OpenPoint, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
@@ -48,7 +50,7 @@ export interface AdvancedMeasurementQueriesStepProps {
   isAssigning: boolean
   /** Checks one query for exactly these Properties. Answers with what went wrong, or null. */
   onSetProperties: (queryId: string, propertyIds: readonly string[]) => Promise<string | null>
-  onUnassign: (queryId: string) => void
+  onUnassign: (queryId: string) => Promise<void>
   onAddQueries?: (texts: readonly string[]) => Promise<string | null>
   onAddQueryPerProperty?: (queries: readonly QueryForProperty[]) => Promise<string | null>
   onManageProjectQueries?: () => void
@@ -115,9 +117,10 @@ export function AdvancedMeasurementQueriesStep({
   const [search, setSearch] = useState('')
   const [rowLimit, setRowLimit] = useState(QUERY_ROWS)
   const [adding, setAdding] = useState(false)
+  const [newQueries, setNewQueries] = useState<SetupNewQueries>({ text: '', pattern: '' })
   const [openRowId, setOpenRowId] = useState<string | null>(null)
-  const [editingMarket, setEditingMarket] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLButtonElement | null>(null)
   const hadSelection = useRef(false)
   const viewer = access === 'viewer'
 
@@ -130,14 +133,15 @@ export function AdvancedMeasurementQueriesStep({
   const filter = filters.find(option => option.id === filterId)!
   const wanted = search.trim().toLocaleLowerCase()
   const matching = filter.rows.filter(query => queryText(query).toLocaleLowerCase().includes(wanted))
-  const shown = matching.slice(0, rowLimit)
+  const shown = withOpenRow(matching.slice(0, rowLimit), queries, openRowId)
   const tickable = shown.filter(query => query.text !== null).map(query => query.id)
   const allShownTicked = tickable.length > 0 && tickable.every(id => selectedQueryIds.includes(id))
   const measured = new Set(queries.flatMap(query => query.propertyIds))
   const unmeasured = properties.filter(property => !measured.has(property.id))
   const hasSelection = selectedQueryIds.length > 0
-  // A row that a filter or a search hides takes its open form with it.
-  const editingId = shown.some(query => query.id === openRowId) ? openRowId : null
+  const editingId = queries.some(query => query.id === openRowId) ? openRowId : null
+  useUnsavedInput(Boolean(newQueries.text.trim() || newQueries.pattern.trim()))
+  useFocusAfter(editingId !== null, menuRef, listRef)
 
   // The bar goes with the selection it acted on, so the list takes the focus the bar had.
   useEffect(() => {
@@ -149,6 +153,12 @@ export function AdvancedMeasurementQueriesStep({
     onSelectedQueryIdsChange(tick
       ? [...selectedQueryIds, ...tickable.filter(id => !selectedQueryIds.includes(id))]
       : selectedQueryIds.filter(id => !tickable.includes(id)))
+  }
+
+  /** The row can leave the list that is shown, and takes its menu with it. */
+  async function unassign(queryId: string) {
+    await onUnassign(queryId)
+    listRef.current?.focus()
   }
 
   if (availability !== 'ready') {
@@ -184,6 +194,8 @@ export function AdvancedMeasurementQueriesStep({
       {viewer || !onAddQueries || !addPanelOpen ? null : (
         <div className="rounded-xl border border-(--line-control) bg-(--card) p-5 sm:p-6">
           <AddQueries
+            value={newQueries}
+            onChange={setNewQueries}
             properties={properties}
             groups={groups}
             engines={engines}
@@ -245,8 +257,8 @@ export function AdvancedMeasurementQueriesStep({
                       checkedFor={coverageLabels(query.propertyIds, properties, groups)}
                       disabled={isBusy || editingId !== null}
                       needsEngine={needsEngine}
-                      onUnassign={onUnassign}
-                      onEdit={() => setOpenRowId(query.id)}
+                      onUnassign={() => { void unassign(query.id) }}
+                      onEdit={menu => { menuRef.current = menu; setOpenRowId(query.id) }}
                       editor={editingId === query.id ? (
                         <QueryProperties
                           query={query}
@@ -266,7 +278,7 @@ export function AdvancedMeasurementQueriesStep({
             </>}
           </div>
           <ShowMoreRows
-            visibleCount={shown.length}
+            visibleCount={Math.min(rowLimit, matching.length)}
             totalCount={matching.length}
             itemLabel="queries"
             initialLimit={QUERY_ROWS}
@@ -287,7 +299,6 @@ export function AdvancedMeasurementQueriesStep({
               routing={marketRouting}
               isBusy={isBusy}
               onSaveMarket={onSaveMarket}
-              onEditingChange={setEditingMarket}
             />
           </FoldRow>
         </FoldRows>
@@ -337,8 +348,8 @@ export function AdvancedMeasurementQueriesStep({
       {viewer ? null : (
         <StepActions className="pt-2">
           <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={onBack}>Back</Button>
-          <Button type="button" variant={hasSelection ? 'outline' : 'default'} className={ACTION} disabled={isBusy || assigned.length === 0 || editingMarket || editingId !== null} onClick={onContinue}>
-            {assigned.length === 0 ? 'Assign a query to continue' : editingMarket ? 'Save or cancel the market to continue' : 'Continue'}
+          <Button type="button" variant={hasSelection ? 'outline' : 'default'} className={ACTION} disabled={isBusy || assigned.length === 0} onClick={onContinue}>
+            {assigned.length === 0 ? 'Assign a query to continue' : 'Continue'}
           </Button>
         </StepActions>
       )}
@@ -355,20 +366,14 @@ function QueryRow({ query, viewer, ticked, onTick, checkedFor, disabled, needsEn
   checkedFor: readonly string[]
   disabled: boolean
   needsEngine: boolean
-  onUnassign: (queryId: string) => void
-  onEdit: () => void
+  onUnassign: () => void
+  /** Gets the button that opened it, which takes the focus back. */
+  onEdit: (menu: HTMLButtonElement | null) => void
   editor: ReactNode
 }) {
   const menuRef = useRef<HTMLButtonElement>(null)
-  const wasEditing = useRef(false)
   const editing = editor !== null
   const count = query.propertyIds.length
-
-  // The row's menu is back, and enabled again, only once the closed form has rendered.
-  useEffect(() => {
-    if (wasEditing.current && !editing) menuRef.current?.focus()
-    wasEditing.current = editing
-  }, [editing])
 
   return (
     <Fragment>
@@ -399,9 +404,9 @@ function QueryRow({ query, viewer, ticked, onTick, checkedFor, disabled, needsEn
                     label: count > 0 ? 'Change Properties' : 'Choose Properties',
                     description: needsEngine ? 'Connect an engine first.' : undefined,
                     disabled: needsEngine,
-                    onSelect: onEdit,
+                    onSelect: () => onEdit(menuRef.current),
                   }]),
-                  ...(count > 0 ? [{ key: 'unassign', label: 'Unassign', onSelect: () => onUnassign(query.id) }] : []),
+                  ...(count > 0 ? [{ key: 'unassign', label: 'Unassign', onSelect: onUnassign }] : []),
                 ]}
               />
             )}
@@ -428,10 +433,13 @@ function QueryProperties({ query, properties, engines, engineId, onEngineChange,
   onSave: (queryId: string, propertyIds: readonly string[]) => Promise<string | null>
   onClose: () => void
 }) {
-  const [propertyIds, setPropertyIds] = useState<readonly string[]>(() => properties.filter(property => query.propertyIds.includes(property.id)).map(property => property.id))
+  const saved = audiencePropertyIds({ kind: 'specific', propertyIds: query.propertyIds }, properties, [])
+  const [propertyIds, setPropertyIds] = useState<readonly string[]>(saved)
   const [error, setError] = useState<string | null>(null)
   const formRef = useRef<HTMLFormElement>(null)
   useEffect(() => { formRef.current?.querySelector('input')?.focus() }, [])
+  useUnsavedInput(!sameValues(propertyIds, saved))
+  useRebase(saved, (before, latest) => setPropertyIds(mine => withChanges(before, mine, latest)))
 
   async function save() {
     setError(null)

@@ -178,8 +178,9 @@ export function isDraftConflict(error: unknown): boolean {
   return error instanceof ApiError && (error.statusCode === 404 || error.statusCode === 409 || error.statusCode === 412)
 }
 
+/** The API's own words are for developers, except where it marks a message as one for the operator. */
 export function setupErrorMessage(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return fallback
+  if (error instanceof ApiError && error.details?.displayToOperator !== true) return fallback
   const message = error instanceof Error ? error.message.trim() : ''
   return message || fallback
 }

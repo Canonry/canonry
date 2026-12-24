@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { Diff, RefreshCw } from 'lucide-react'
 
 import { ShowMoreRows } from '../../shared/DataTableControls.js'
 import { InfoTooltip } from '../../shared/InfoTooltip.js'
 import { Button } from '../../ui/button.js'
-import { DraftPropertyEditor } from './DraftPropertyEditor.js'
+import { DraftNamesForm } from './DraftNamesForm.js'
 import type { SetupIssue } from './setup-checks.js'
-import type { SetupGroup, SetupProperty, SetupPropertyInput, SetupQuery } from './setup-model.js'
+import { useFocusAfter } from './setup-forms.js'
+import type { SetupGroup, SetupProperty, SetupPropertyNames, SetupQuery } from './setup-model.js'
 import { ACTION, Notice, StepActions, StepHeading, StepMark, ViewerNotice, type AdvancedMeasurementAccess } from './setup-parts.js'
 import type { AdvancedMeasurementSetupStep, SetupStepStatuses } from './setup-steps.js'
 import { counted, countedProperties } from './setup-text.js'
@@ -27,12 +28,13 @@ export interface AdvancedMeasurementReviewStepProps {
   eachRun: string | null
   /** What publishing changes in the setup that is live now. */
   changes: string | null
-  onSaveProperty: (propertyId: string, property: SetupPropertyInput) => Promise<string | null>
+  onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
   onEditStep: (step: AdvancedMeasurementSetupStep) => void
   /** A queued or running check uses the published setup, so publishing waits for it. */
   sweepActive: boolean
   canPublish: boolean
   isPublishing: boolean
+  isBusy: boolean
   onPublish: () => void
   onBack: () => void
 }
@@ -82,43 +84,50 @@ export function AdvancedMeasurementReviewStep({
   issues,
   eachRun,
   changes,
-  onSaveProperty,
+  onSaveNames,
   onEditStep,
   sweepActive,
   canPublish,
   isPublishing,
+  isBusy,
   onPublish,
   onBack,
 }: AdvancedMeasurementReviewStepProps) {
-  const [openIssueId, setOpenIssueId] = useState<string | null>(null)
+  const [openedIssue, setOpenedIssue] = useState<SetupIssue | null>(null)
   const rowsRef = useRef<HTMLUListElement>(null)
   const viewer = access === 'viewer'
-  const editing = issues.some(issue => issue.id === openIssueId)
   const toFix = issues.filter(issue => issue.blocking).length
+  // Someone else can change the setup while names are typed for a problem. The problem stays as it was opened until
+  // the names are saved or cancelled, unless none of its Properties is left.
+  const openIssue = openedIssue && properties.some(property => openedIssue.propertyIds?.includes(property.id)) ? openedIssue : null
+  const shownIssues = !openIssue ? issues
+    : issues.some(issue => issue.id === openIssue.id) ? issues.map(issue => issue.id === openIssue.id ? openIssue : issue) : [openIssue, ...issues]
+
+  async function saveNames(names: readonly SetupPropertyNames[]): Promise<string | null> {
+    const failure = await onSaveNames(names)
+    if (failure !== null) return failure
+    // The next check takes a solved problem away, so the list it was in keeps the place.
+    setOpenedIssue(null)
+    rowsRef.current?.focus()
+    return null
+  }
 
   function issuesOf(step: SetupIssue['step']): ReactNode {
     return (
       <Issues
-        issues={issues.filter(issue => issue.step === step)}
+        issues={shownIssues.filter(issue => issue.step === step)}
         properties={properties}
         brandNames={brandNames}
-        openIssueId={openIssueId}
-        onOpen={setOpenIssueId}
-        onSaveProperty={async (propertyId, input) => {
-          const failure = await onSaveProperty(propertyId, input)
-          if (failure !== null) return failure
-          // The next check takes a solved problem away, so its row keeps the place.
-          setOpenIssueId(null)
-          rowsRef.current?.focus()
-          return null
-        }}
+        openIssue={openIssue}
+        onOpen={setOpenedIssue}
+        onSaveNames={saveNames}
       />
     )
   }
 
   function editStep(step: Exclude<AdvancedMeasurementSetupStep, 'review'>, label: string): ReactNode {
     if (viewer) return null
-    return <Button type="button" size="sm" variant="outline" aria-label={`Edit ${label}`} onClick={() => onEditStep(step)}>Edit</Button>
+    return <Button type="button" size="sm" variant="outline" disabled={isBusy} aria-label={`Edit ${label}`} onClick={() => onEditStep(step)}>Edit</Button>
   }
 
   return (
@@ -169,12 +178,12 @@ export function AdvancedMeasurementReviewStep({
 
       {viewer ? null : (
         <StepActions>
-          <Button type="button" variant="outline" className={ACTION} disabled={isPublishing} onClick={onBack}>Back</Button>
+          <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={onBack}>Back</Button>
           <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
             {sweepActive ? <p role="status" className="text-copy-15 text-secondary">A check is queued or running. Publish after it finishes.</p>
               : toFix > 0 ? <p className="text-copy-15 text-secondary">Fix {toFix === 1 ? '1 thing' : `${toFix} things`} to publish</p>
-                : editing ? <p className="text-copy-15 text-secondary">Save or cancel the names to publish</p> : null}
-            <Button type="button" className={ACTION} disabled={!canPublish || isPublishing || editing} onClick={onPublish}>
+                : openIssue ? <p className="text-copy-15 text-secondary">Save or cancel the names to publish</p> : null}
+            <Button type="button" className={ACTION} disabled={!canPublish || isPublishing || openIssue !== null} onClick={onPublish}>
               {isPublishing ? 'Publishing setup…' : 'Publish setup'}
             </Button>
           </div>
@@ -203,13 +212,13 @@ function ReviewRow({ mark, title, summary, action, children }: { mark: ReactNode
   )
 }
 
-function Issues({ issues, properties, brandNames, openIssueId, onOpen, onSaveProperty }: {
+function Issues({ issues, properties, brandNames, openIssue, onOpen, onSaveNames }: {
   issues: readonly SetupIssue[]
   properties: readonly SetupProperty[]
   brandNames: readonly string[]
-  openIssueId: string | null
-  onOpen: (issueId: string | null) => void
-  onSaveProperty: (propertyId: string, property: SetupPropertyInput) => Promise<string | null>
+  openIssue: SetupIssue | null
+  onOpen: (issue: SetupIssue | null) => void
+  onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
 }) {
   const [limit, setLimit] = useState(ISSUE_ROWS)
   if (issues.length === 0) return null
@@ -221,10 +230,11 @@ function Issues({ issues, properties, brandNames, openIssueId, onOpen, onSavePro
           issue={issue}
           properties={properties.filter(property => issue.propertyIds?.includes(property.id))}
           brandNames={brandNames}
-          open={openIssueId === issue.id}
-          onOpen={() => onOpen(issue.id)}
+          open={openIssue?.id === issue.id}
+          canOpen={openIssue === null}
+          onOpen={() => onOpen(issue)}
           onClose={() => onOpen(null)}
-          onSaveProperty={onSaveProperty}
+          onSaveNames={onSaveNames}
         />
       ))}
       <ShowMoreRows visibleCount={Math.min(limit, issues.length)} totalCount={issues.length} itemLabel="problems" initialLimit={ISSUE_ROWS} onShowMore={() => setLimit(count => count + 100)} />
@@ -232,24 +242,19 @@ function Issues({ issues, properties, brandNames, openIssueId, onOpen, onSavePro
   )
 }
 
-function Issue({ issue, properties, brandNames, open, onOpen, onClose, onSaveProperty }: {
+function Issue({ issue, properties, brandNames, open, canOpen, onOpen, onClose, onSaveNames }: {
   issue: SetupIssue
   properties: readonly SetupProperty[]
   brandNames: readonly string[]
   open: boolean
+  canOpen: boolean
   onOpen: () => void
   onClose: () => void
-  onSaveProperty: (propertyId: string, property: SetupPropertyInput) => Promise<string | null>
+  onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
 }) {
   const editRef = useRef<HTMLButtonElement>(null)
-  const wasOpen = useRef(false)
   const editable = properties.length > 0 && properties.length <= EDITABLE_IN_PLACE
-
-  // After Cancel the button is back only once the closed form has rendered.
-  useEffect(() => {
-    if (wasOpen.current && !open && document.activeElement === document.body) editRef.current?.focus()
-    wasOpen.current = open
-  }, [open])
+  useFocusAfter(open, editRef)
 
   return (
     <div className={issue.blocking ? 'rounded-xl border border-caution bg-caution-soft px-5 py-4' : 'rounded-xl border border-(--line-control) px-5 py-4'}>
@@ -258,22 +263,9 @@ function Issue({ issue, properties, brandNames, open, onOpen, onClose, onSavePro
           <p className="text-copy-15-strong text-primary wrap-anywhere">{issue.title}</p>
           <p className="mt-0.5 text-copy-15 text-secondary wrap-anywhere">{issue.detail}</p>
         </div>
-        {editable && !open ? <Button ref={editRef} type="button" size="sm" variant={issue.blocking ? 'default' : 'outline'} onClick={onOpen}>Edit names</Button> : null}
+        {editable && !open ? <Button ref={editRef} type="button" size="sm" variant={issue.blocking ? 'default' : 'outline'} disabled={!canOpen} onClick={onOpen}>Edit names</Button> : null}
       </div>
-      {editable && open ? (
-        <div className="mt-6 grid gap-x-8 gap-y-10 lg:grid-cols-2">
-          {properties.map((property, index) => (
-            <DraftPropertyEditor
-              key={property.id}
-              property={property}
-              brandNames={brandNames}
-              takeFocus={index === 0}
-              onSave={input => onSaveProperty(property.id, input)}
-              onCancel={onClose}
-            />
-          ))}
-        </div>
-      ) : null}
+      {editable && open ? <div className="mt-6"><DraftNamesForm properties={properties} brandNames={brandNames} onSave={onSaveNames} onCancel={onClose} /></div> : null}
     </div>
   )
 }

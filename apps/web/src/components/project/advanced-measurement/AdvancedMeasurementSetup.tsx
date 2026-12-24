@@ -9,6 +9,7 @@ interface SetupBaseProps {
   statuses: SetupStepStatuses
   hasDraft: boolean
   canEdit: boolean
+  isBusy: boolean
   onDiscard?: () => void
   onStepChange: (step: AdvancedMeasurementSetupStep) => void
 }
@@ -36,6 +37,7 @@ export function AdvancedMeasurementSetup(props: AdvancedMeasurementSetupProps) {
       statuses={props.statuses}
       hasDraft={props.hasDraft}
       canEdit={props.canEdit}
+      isBusy={props.isBusy}
       onDiscard={props.onDiscard}
       onStepChange={props.onStepChange}
     >

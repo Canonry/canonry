@@ -1,4 +1,4 @@
-import { measurementNameKey } from '@canonry/canonry-contracts'
+import { MEASUREMENT_DRAFT_MAX_TARGETS, measurementNameKey } from '@canonry/canonry-contracts'
 import type {
   MeasurementDraftAuthoring,
   MeasurementDraftCompileCheck,
@@ -58,7 +58,7 @@ const RULES: Readonly<Record<string, RuleCopy>> = {
   },
   'target-limit-exceeded': {
     step: 'properties', title: 'Reduce Properties',
-    detail: 'This setup has more Properties than can be published. Leave some out.',
+    detail: `A setup measures up to ${countedProperties(MEASUREMENT_DRAFT_MAX_TARGETS)}. Leave some out.`,
   },
   'duplicate-target-key': {
     step: 'properties', title: 'Resolve duplicate Properties',

@@ -152,6 +152,8 @@ For non-brand queries, show mixed and unfavorable counts only. **View answers** 
 3. **Queries** are ticked first, then checked for a group, every Property or single ones. Say what the choice adds to each run before **Assign**. One query can also change in its own row.
 4. **Review** has one row per step and what each run asks for. The server checks after every saved change, so there is nothing to start. Show a problem in the row of the step that fixes it, with the edit in place, and enable **Publish setup** only for the version that was checked.
 
+Never lose what someone typed. Ask before another step or page closes a form with input in it, keep the input when saving fails, and show it together with what someone else saved in the meantime.
+
 Viewers walk the same steps without the controls. On a phone the step line wraps, rows stack into labeled lines and the bar keeps its close button beside the first line.
 
 ## Settings

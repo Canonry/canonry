@@ -1,4 +1,4 @@
-import { formatModelName, isOpenRouterRoute, isSweepProvider, measurementV2UsageEdgeKey, openRouterRouteModel } from '@canonry/canonry-contracts'
+import { formatModelName, isOpenRouterRoute, isSweepProvider, measurementRebindFinder, measurementV2UsageEdgeKey, openRouterRouteModel } from '@canonry/canonry-contracts'
 import type { MeasurementDraftAuthoring } from '@canonry/canonry-contracts'
 
 import { providerDisplayName } from '../../../lib/visibility-trend-helpers.js'
@@ -9,17 +9,15 @@ import { counted, folderAddress, listed } from './setup-text.js'
 type DraftTarget = MeasurementDraftAuthoring['targets'][number]
 type TrackedQuery = { id: string; query: string }
 
-/** New pages that may be a Property the setup already has, by page and with every Property each may be. */
-export type PossibleMatches = Readonly<Record<string, readonly string[]>>
-
 function propertyUrls(target: DraftTarget): string[] {
   return [...new Set([...(target.discoveredUrl ? [target.discoveredUrl] : []), ...target.urlMatchers])]
 }
 
 const STATES = { included: 'included', excluded: 'left-out', proposed: 'new' } as const
 
-export function setupProperties(authoring: MeasurementDraftAuthoring, sharedNames: readonly SharedPropertyName[], possibleMatches: PossibleMatches): SetupProperty[] {
+export function setupProperties(authoring: MeasurementDraftAuthoring, sharedNames: readonly SharedPropertyName[]): SetupProperty[] {
   const names = new Map(authoring.targets.map(target => [target.stableKey, target.label]))
+  const possibleProperties = measurementRebindFinder(authoring.targets)
   return authoring.targets.map(target => ({
     id: target.stableKey,
     name: target.label,
@@ -32,9 +30,9 @@ export function setupProperties(authoring: MeasurementDraftAuthoring, sharedName
       name: shared.name,
       others: shared.propertyIds.filter(id => id !== target.stableKey).map(id => names.get(id) ?? 'a Property'),
     })),
-    matches: target.status !== 'proposed' ? [] : (possibleMatches[target.stableKey] ?? []).flatMap(id => {
-      const name = names.get(id)
-      return name ? [{ id, name }] : []
+    matches: target.status !== 'proposed' || !target.discoveryIdentity ? [] : possibleProperties(target.discoveryIdentity).flatMap(({ targetKey }) => {
+      const property = authoring.targets.find(candidate => candidate.stableKey === targetKey)
+      return property ? [{ id: targetKey, name: property.label, url: propertyUrls(property)[0] }] : []
     }),
   }))
 }

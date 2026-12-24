@@ -1,13 +1,16 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
+import { MEASUREMENT_DRAFT_MAX_TARGETS } from '@canonry/canonry-contracts'
 
 import { cn } from '../../../lib/utils.js'
 import { ShowMoreRows } from '../../shared/DataTableControls.js'
 import { Fold } from '../../shared/Fold.js'
 import { Field, Fields, TickBox } from '../../shared/SettingRows.js'
 import { Button } from '../../ui/button.js'
-import { DraftPropertyEditor } from './DraftPropertyEditor.js'
-import { changeSelection, folderId, folderPages, type SetupImportDraft, type SetupPropertyInput, type SetupSitemap } from './setup-model.js'
-import { ACTION, CELL, HEAD_CELL, HEAD_ROW, ROW, StepActions, StepHeading, StepMark, TABLE, ViewerNotice, type AdvancedMeasurementAccess } from './setup-parts.js'
+import { AddPropertyForm } from './AddPropertyForm.js'
+import { changeSelection, folderId, folderPages, type SetupImportDraft, type SetupNewProperty, type SetupSitemap } from './setup-model.js'
+import {
+  ACTION, CELL, HEAD_CELL, HEAD_ROW, Notice, ROW, StepActions, StepHeading, StepMark, TABLE, ViewerNotice, type AdvancedMeasurementAccess,
+} from './setup-parts.js'
 import { counted, countedProperties, folderPath, pageAddress } from './setup-text.js'
 
 export interface AdvancedMeasurementImportStepProps {
@@ -23,9 +26,11 @@ export interface AdvancedMeasurementImportStepProps {
   onImportPattern: () => void
   isImporting: boolean
   propertyCount: number
+  /** All pages in the setup, those that are left out or wait for a choice too. */
+  pageCount: number
   /** Where the pages in the setup came from. */
   importSummary: string
-  onAddProperty: (property: SetupPropertyInput) => Promise<string | null>
+  onAddProperty: (property: SetupNewProperty) => Promise<string | null>
   onContinue: () => void
   isBusy: boolean
 }
@@ -44,6 +49,7 @@ export function AdvancedMeasurementImportStep({
   onImportPattern,
   isImporting,
   propertyCount,
+  pageCount,
   importSummary,
   onAddProperty,
   onContinue,
@@ -51,11 +57,20 @@ export function AdvancedMeasurementImportStep({
 }: AdvancedMeasurementImportStepProps) {
   const [manual, setManual] = useState(false)
   const [folderRows, setFolderRows] = useState(FOLDER_ROWS)
+  const sitemapRef = useRef<HTMLButtonElement>(null)
   const viewer = access === 'viewer'
   const locked = isBusy || isReading
   const folders = sitemap?.folders ?? []
   const picked = folders.filter(folder => draft.folderIds.includes(folderId(folder)))
   const severalHosts = folders.some(folder => folder.host !== folders[0]?.host)
+  // At least this many pages are new, because the setup can already have every other one. Skipped pages are not known yet.
+  const newPages = draft.skippedPages.trim() ? 0 : Math.max(0, folderPages(picked) - pageCount)
+  const tooMany = propertyCount + newPages > MEASUREMENT_DRAFT_MAX_TARGETS
+
+  function closeManual() {
+    setManual(false)
+    sitemapRef.current?.focus()
+  }
 
   function update(field: Exclude<keyof SetupImportDraft, 'folderIds'>, value: string) {
     onDraftChange({ ...draft, [field]: value })
@@ -94,6 +109,7 @@ export function AdvancedMeasurementImportStep({
           {([['Import sitemap', false], ['Add manually', true]] as const).map(([label, value]) => (
             <button
               key={label}
+              ref={value ? undefined : sitemapRef}
               type="button"
               disabled={locked}
               aria-pressed={manual === value}
@@ -105,7 +121,7 @@ export function AdvancedMeasurementImportStep({
           ))}
         </div>
 
-        {manual ? <DraftPropertyEditor onSave={onAddProperty} onCancel={() => setManual(false)} /> : <>
+        {manual ? <AddPropertyForm onAdd={onAddProperty} onClose={closeManual} /> : <>
           <form noValidate className="max-w-[664px] space-y-3" onSubmit={event => { event.preventDefault(); onReadSitemap() }}>
             <Field size="wide" label="Sitemap URL" htmlFor="advanced-measurement-sitemap-url">
               <div className="flex gap-3">
@@ -246,6 +262,13 @@ export function AdvancedMeasurementImportStep({
             </form>
           </Fold>
         </>}
+
+        {tooMany && !manual ? (
+          <Notice tone="caution">
+            <p>A setup measures up to {countedProperties(MEASUREMENT_DRAFT_MAX_TARGETS)}, and this is more.</p>
+            <p className="text-secondary">Tick smaller folders, skip pages by a word in their address, or leave Properties out in the next step.</p>
+          </Notice>
+        ) : null}
 
         {propertyCount > 0 ? (
           <p role="status" className="text-copy-15 text-secondary">

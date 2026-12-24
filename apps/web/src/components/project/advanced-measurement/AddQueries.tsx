@@ -5,7 +5,7 @@ import { Fold } from '../../shared/Fold.js'
 import { Field } from '../../shared/SettingRows.js'
 import { Button } from '../../ui/button.js'
 import { AudienceSelect, EngineSelect, PropertyPicker } from './AssignmentChoices.js'
-import { audiencePropertyIds, type SetupAudience, type SetupEngine, type SetupGroup } from './setup-model.js'
+import { audiencePropertyIds, type SetupAudience, type SetupEngine, type SetupGroup, type SetupNewQueries } from './setup-model.js'
 import { ACTION } from './setup-parts.js'
 import { counted } from './setup-text.js'
 
@@ -16,6 +16,9 @@ export interface QueryForProperty {
 }
 
 export interface AddQueriesProps {
+  /** What is typed. The step keeps it, so that it is still there when this panel is closed and opened again. */
+  value: SetupNewQueries
+  onChange: (value: SetupNewQueries) => void
   properties: readonly { id: string; name: string }[]
   groups: readonly SetupGroup[]
   engines: readonly SetupEngine[]
@@ -35,10 +38,9 @@ function queriesFromPattern(pattern: string, properties: readonly { id: string; 
   return properties.map(property => ({ propertyId: property.id, text: pattern.trim().replace(/\{[a-z][\w-]*\}/gi, () => property.name) }))
 }
 
-export function AddQueries({ properties, groups, engines, engineId, onEngineChange, isBusy, onAdd, onAddPerProperty, onManage }: AddQueriesProps) {
+export function AddQueries({ value, onChange, properties, groups, engines, engineId, onEngineChange, isBusy, onAdd, onAddPerProperty, onManage }: AddQueriesProps) {
   const fieldId = useId()
-  const [text, setText] = useState('')
-  const [pattern, setPattern] = useState('')
+  const { text, pattern } = value
   const [audience, setAudience] = useState<SetupAudience>({ kind: 'all' })
   const [saving, setSaving] = useState<'list' | 'pattern' | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -57,8 +59,7 @@ export function AddQueries({ properties, groups, engines, engineId, onEngineChan
       setError(failure)
       if (failure !== null) return
       addToast({ title: saved, tone: 'positive' })
-      if (kind === 'list') setText('')
-      else setPattern('')
+      onChange({ ...value, [kind === 'list' ? 'text' : 'pattern']: '' })
     } finally {
       setSaving(null)
     }
@@ -82,7 +83,7 @@ export function AddQueries({ properties, groups, engines, engineId, onEngineChan
             rows={4}
             value={text}
             disabled={locked}
-            onChange={event => setText(event.currentTarget.value)}
+            onChange={event => onChange({ ...value, text: event.currentTarget.value })}
             placeholder={'best tools for team collaboration\nhow to compare project management software'}
           />
         </Field>
@@ -103,7 +104,7 @@ export function AddQueries({ properties, groups, engines, engineId, onEngineChan
               htmlFor={`${fieldId}-pattern`}
               help={<>Put <code className="rounded bg-(--picked) px-1">{'{property}'}</code> where the Property’s name belongs. Each query is checked only for the Property it names.</>}
             >
-              <input id={`${fieldId}-pattern`} value={pattern} disabled={locked} onChange={event => setPattern(event.target.value)} placeholder="How does {property} compare with alternatives?" />
+              <input id={`${fieldId}-pattern`} value={pattern} disabled={locked} onChange={event => onChange({ ...value, pattern: event.target.value })} placeholder="How does {property} compare with alternatives?" />
             </Field>
             <div className="flex flex-wrap items-center gap-2.5 text-copy-14 text-secondary">
               Check for

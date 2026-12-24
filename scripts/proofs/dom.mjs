@@ -846,9 +846,10 @@ export function domClaims() {
       '(and picked_length__positive (not (or access__string_viewer manual isBusy isReading)))', pages)
     check(portfolio + 'SetupImport', 'AdvancedMeasurementImportStep', 'onContinue',
       '(and (or manual (not picked_length__positive)) (not (or access__string_viewer propertyCount__zero isBusy isReading)))', pages)
-    check(portfolio + 'DraftPropertyEditor', 'DraftPropertyEditor', 'submit:save', '(and name__trim (not saving))')
+    check(portfolio + 'AddPropertyForm', 'AddPropertyForm', 'submit:add', '(and name__trim (not saving))')
+    check(portfolio + 'DraftNamesForm', 'DraftNamesForm', 'submit:save', '(not (or saving unnamed))')
     check(portfolio + 'SetupProperties', 'AdvancedMeasurementPropertiesStep', 'onContinue',
-      '(and editingId__null (not (or access__string_viewer included_length__zero isBusy)))', { branches: true, expand: ['viewer'] })
+      '(not (or access__string_viewer included_length__zero isBusy))', { branches: true, expand: ['viewer'] })
     check(portfolio + 'SetupProperties', 'AddToGroup', 'submit:createGroup', '(and open name__trim (not disabled))', { branches: true })
     check(portfolio + 'SetupProperties', 'GroupCard', 'submit:saveGroup', '(and editing name__trim (not (or readOnly isBusy)))', { branches: true })
     check(portfolio + 'SetupProperties', 'GroupCard', 'onRemove',
@@ -858,7 +859,7 @@ export function domClaims() {
     check(portfolio + 'PropertyNamesEditor', 'PropertyNamesSection', 'submit:save_mutate',
       '(and canWrite (not save_isPending))')
     check(portfolio + 'AdvancedMeasurementSetupWizard', 'AdvancedMeasurementSetupWizard', 'onDiscard',
-      '(and hasDraft canEdit onDiscard discardArmed)', { branches: true })
+      '(and hasDraft canEdit onDiscard discardArmed (not isBusy))', { branches: true })
     check(portfolio + 'AdvancedMeasurementSection', 'AdvancedMeasurementSection', 'restartStaleDraft', '(not busyAction__string_restart)')
     check(portfolio + 'AdvancedMeasurementLanding', 'AdvancedMeasurementLanding', 'onOpenSetup',
       '(and mode_setupAction__string_republish canEdit onOpenSetup (not (or report isOpeningSetup)))', { branches: true })
@@ -878,7 +879,7 @@ export function domClaims() {
       '(and selectedQueryIds_length__positive assignmentImpact (not (or access__string_viewer needsEngine isBusy)))',
       { branches: true, expand: ['viewer', 'hasSelection'] })
     check(portfolio + 'SetupQueries', 'AdvancedMeasurementQueriesStep', 'onContinue',
-      '(and editingId__null (not (or access__string_viewer assigned_length__zero editingMarket isBusy)))', { branches: true, expand: ['viewer'] })
+      '(not (or access__string_viewer assigned_length__zero isBusy))', { branches: true, expand: ['viewer'] })
     check(portfolio + 'SetupQueries', 'QueryProperties', 'submit:save', '(not (or isBusy propertyIds_length__zero))')
     check(portfolio + 'GroupMembershipImport', 'GroupMembershipImportPanel', 'value_onReview',
       '(and value_csv__trim_length__positive (not (or value_isApplying value_isReviewing)))', { expand: ['canReview'] })
@@ -888,7 +889,7 @@ export function domClaims() {
       '(and preview matchedRows_length__positive (not value_isApplying) (or (not attentionCount__positive) (and (not preview__null) acknowledgedPreview__equals__preview_previewChecksum)))',
       { branches: true, count: 2, expand: ['canApply', 'skippedRowsAcknowledged'] })
     check(portfolio + 'SetupReview', 'AdvancedMeasurementReviewStep', 'onPublish',
-      '(and canPublish (not (or access__string_viewer issues__some_id_equals__openIssueId isPublishing)))', { branches: true, expand: ['viewer', 'editing'] })
+      '(and canPublish openIssue__null (not (or access__string_viewer isPublishing)))', { branches: true, expand: ['viewer'] })
 
     // Never overlap file activation, pending imports and a source switch.
     const unlocked = '(not (or upload_busy switching confirmSwitch))'

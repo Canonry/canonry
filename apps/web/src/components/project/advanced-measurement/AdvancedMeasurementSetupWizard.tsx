@@ -11,6 +11,8 @@ export interface AdvancedMeasurementSetupWizardProps {
   statuses: SetupStepStatuses
   hasDraft: boolean
   canEdit: boolean
+  /** While a change is being saved the step stays open, so that a form can say if it was not saved. */
+  isBusy: boolean
   onDiscard?: () => void
   onStepChange: (step: AdvancedMeasurementSetupStep) => void
   children: ReactNode
@@ -24,6 +26,7 @@ export function AdvancedMeasurementSetupWizard({
   statuses,
   hasDraft,
   canEdit,
+  isBusy,
   onDiscard,
   onStepChange,
   children,
@@ -69,14 +72,14 @@ export function AdvancedMeasurementSetupWizard({
               <Button ref={keepEditingRef} type="button" variant="outline" className={ACTION} onClick={() => setDiscardArmed(false)}>
                 Keep editing
               </Button>
-              <Button type="button" variant="outline" className={cn(ACTION, 'text-negative')} onClick={onDiscard}>
+              <Button type="button" variant="outline" className={cn(ACTION, 'text-negative')} disabled={isBusy} onClick={onDiscard}>
                 Discard unpublished changes
               </Button>
             </div>
           ) : (
             <>
               <ToneBadge tone="neutral">Draft</ToneBadge>
-              <Button ref={discardTriggerRef} type="button" variant="outline" className={ACTION} onClick={() => setDiscardArmed(true)}>
+              <Button ref={discardTriggerRef} type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={() => setDiscardArmed(true)}>
                 Discard changes
               </Button>
             </>
@@ -94,7 +97,7 @@ export function AdvancedMeasurementSetupWizard({
                 <button
                   type="button"
                   aria-current={current ? 'step' : undefined}
-                  disabled={locked && !current}
+                  disabled={isBusy || (locked && !current)}
                   onClick={() => onStepChange(step.id)}
                   className={cn(
                     '-mb-px flex h-12 items-center gap-2 border-b-2 text-copy-15-strong transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:cursor-not-allowed',

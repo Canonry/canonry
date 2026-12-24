@@ -4,7 +4,7 @@ import type { MeasurementPlanResponse } from '@canonry/canonry-api-client'
 
 import { countedChanges, eachRun, publishedChanges, setupIssues } from '../src/components/project/advanced-measurement/setup-checks.js'
 import { coverageLabels, type SetupImportDraft } from '../src/components/project/advanced-measurement/setup-model.js'
-import { initialStepFor, recoveredStepFor, setupStepStatuses, type AdvancedMeasurementSetupStep } from '../src/components/project/advanced-measurement/setup-steps.js'
+import { initialStepFor, setupContents, setupStepStatuses, type AdvancedMeasurementSetupStep } from '../src/components/project/advanced-measurement/setup-steps.js'
 import { setupGroups, setupQueries } from '../src/components/project/advanced-measurement/setup-view.js'
 import { sitemapImportInput } from '../src/components/project/advanced-measurement/sitemap-rules.js'
 import { QUERIES, draftFixture, expectNoInternalWords, group, property, type Draft } from './advanced-measurement-draft-fixture.js'
@@ -137,24 +137,14 @@ test('says how far each step is, and opens the first one that has work left', ()
   for (const [draft, opens, line] of cases) {
     const statuses = setupStepStatuses(draft.authoring, setupQueries(draft.authoring, QUERIES), [])
     expect(Object.values(statuses).map(({ state, note, locked }) => [locked ? 'locked' : state, note].filter(Boolean).join(' '))).toEqual(line)
-    expect(initialStepFor(draft)).toBe(opens)
+    expect(initialStepFor(setupContents(draft.authoring), draft.baseActiveRevision !== null)).toBe(opens)
   }
+  // Nobody knows that a step is right before the check has answered.
+  const finished = cases.at(-1)![0].authoring
+  expect(Object.values(setupStepStatuses(finished, setupQueries(finished, QUERIES), null)).map(({ state }) => state)).toEqual(['done', 'open', 'open', 'open'])
   const partly = draftFixture({ targets: both, assignedQueryIds: ['q-nearby'] })
   partly.authoring.assignments.pop()
   expect(setupStepStatuses(partly.authoring, setupQueries(partly.authoring, QUERIES), []).queries).toEqual({ state: 'open', note: '1 of 2 assigned', locked: false })
-})
-
-test('stays on the open step after a change elsewhere, unless nothing is left to do there', () => {
-  const measured = draftFixture({ targets: [property(1)], assignedQueryIds: ['q-nearby'] })
-  const cases: [draft: Draft | null, current: AdvancedMeasurementSetupStep, next: AdvancedMeasurementSetupStep][] = [
-    [measured, 'review', 'review'],
-    [measured, 'import', 'import'],
-    [draftFixture({ targets: [property(1)] }), 'review', 'queries'],
-    [draftFixture({ targets: [property(1, 'excluded')] }), 'queries', 'properties'],
-    [draftFixture(), 'queries', 'import'],
-    [null, 'review', 'import'],
-  ]
-  for (const [draft, current, next] of cases) expect(recoveredStepFor(draft, current)).toBe(next)
 })
 
 test('reads a typed page pattern, and the words that skip pages', () => {

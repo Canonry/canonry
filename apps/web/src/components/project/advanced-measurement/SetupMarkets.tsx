@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { cn } from '../../../lib/utils.js'
-import { DataTableSearch } from '../../shared/DataTableControls.js'
 import { Field, Fields, TickBox } from '../../shared/SettingRows.js'
 import { Button } from '../../ui/button.js'
-import { changeSelection, type SetupEngine, type SetupGroup, type SetupMarket, type SetupMarketAssignment, type SetupMarketInput, type SetupMarketRoutingImpact } from './setup-model.js'
-import { ACTION } from './setup-parts.js'
+import { useFocusAfter, useRebase, useUnsavedInput } from './setup-forms.js'
+import {
+  changeSelection, sameValues, withChanges,
+  type SetupEngine, type SetupGroup, type SetupMarket, type SetupMarketAssignment, type SetupMarketInput, type SetupMarketRoutingImpact,
+} from './setup-model.js'
+import { ACTION, FormSearch } from './setup-parts.js'
 import { counted } from './setup-text.js'
 
 /** Moves one saved market to another answer engine. */
@@ -31,25 +34,23 @@ export interface SetupMarketsProps {
   isBusy: boolean
   /** Answers with what went wrong, or null. */
   onSaveMarket: (market: SetupMarketInput) => Promise<string | null>
-  onEditingChange: (editing: boolean) => void
 }
 
-export function SetupMarkets({ markets, assignments, groups, engines, routing, isBusy, onSaveMarket, onEditingChange }: SetupMarketsProps) {
+export function SetupMarkets({ markets, assignments, groups, engines, routing, isBusy, onSaveMarket }: SetupMarketsProps) {
   return (
     <div className="space-y-10">
-      <MarketEditor markets={markets} assignments={assignments} groups={groups} disabled={isBusy} onSave={onSaveMarket} onEditingChange={onEditingChange} />
+      <MarketEditor markets={markets} assignments={assignments} groups={groups} disabled={isBusy} onSave={onSaveMarket} />
       {markets.length > 0 && engines.length > 0 ? <MarketRouting markets={markets} engines={engines} isBusy={isBusy} routing={routing} /> : null}
     </div>
   )
 }
 
-function MarketEditor({ markets, assignments, groups, onSave, disabled, onEditingChange }: {
+function MarketEditor({ markets, assignments, groups, onSave, disabled }: {
   markets: readonly SetupMarket[]
   assignments: readonly SetupMarketAssignment[]
   groups: readonly SetupGroup[]
   onSave: (market: SetupMarketInput) => Promise<string | null>
   disabled: boolean
-  onEditingChange: (editing: boolean) => void
 }) {
   const [editing, setEditing] = useState<SetupMarketInput | null>(null)
   const [search, setSearch] = useState('')
@@ -57,18 +58,23 @@ function MarketEditor({ markets, assignments, groups, onSave, disabled, onEditin
   const [error, setError] = useState<string | null>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const addRef = useRef<HTMLButtonElement>(null)
-  const wasEditing = useRef(false)
+  const isOpen = editing !== null
   const currentMarket = markets.find(market => market.id === editing?.id)
+  const saved = currentMarket && { name: currentMarket.label, assignmentIds: currentMarket.assignmentIds }
   const group = groups.find(candidate => candidate.id === currentMarket?.groupId)
   const eligible = assignments.filter(assignment => !currentMarket?.groupId || assignment.groupIds.includes(currentMarket.groupId))
   const filtered = eligible.filter(assignment => `${assignment.property} ${assignment.query} ${assignment.context} ${assignment.queryClass}`.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
   const selected = editing?.assignmentIds ?? []
-  useEffect(() => { onEditingChange(editing !== null) }, [editing, onEditingChange])
-  useEffect(() => {
-    if (editing !== null && !wasEditing.current) nameRef.current?.focus()
-    if (editing === null && wasEditing.current) addRef.current?.focus()
-    wasEditing.current = editing !== null
-  }, [editing])
+  useUnsavedInput(editing !== null && (editing.name.trim() !== (saved?.name ?? '') || !sameValues(selected, saved?.assignmentIds ?? [])))
+  useRebase(saved, (before, latest) => {
+    if (before && latest) setEditing(mine => mine && {
+      ...mine,
+      name: mine.name === before.name ? latest.name : mine.name,
+      assignmentIds: withChanges(before.assignmentIds, mine.assignmentIds, latest.assignmentIds),
+    })
+  })
+  useEffect(() => { if (isOpen) nameRef.current?.focus() }, [isOpen])
+  useFocusAfter(isOpen, addRef)
 
   function open(market: SetupMarketInput) {
     setEditing(market)
@@ -94,7 +100,7 @@ function MarketEditor({ markets, assignments, groups, onSave, disabled, onEditin
     {markets.length > 0 ? <ul className="border-t border-(--line-control)">
       {markets.map(market => <li key={market.id} className="flex min-h-14 items-center justify-between gap-3 border-b border-(--line-row) py-2">
         <span className="text-copy-15 text-primary">{market.label} <span className="text-secondary">· {counted(market.measurementCount, 'assignment')}</span></span>
-        <Button type="button" size="sm" variant="ghost" disabled={disabled || editing !== null} aria-label={`Edit ${market.label} market`} onClick={() => open({ id: market.id, name: market.label, assignmentIds: market.assignmentIds })}>Edit</Button>
+        <Button type="button" size="sm" variant="ghost" disabled={disabled || isOpen} aria-label={`Edit ${market.label} market`} onClick={() => open({ id: market.id, name: market.label, assignmentIds: market.assignmentIds })}>Edit</Button>
       </li>)}
     </ul> : null}
     {assignments.length === 0 ? <p className="max-w-[640px] text-copy-15 text-secondary">Publish this setup, then return here to choose its saved assignments for a market.</p> : editing ? <form className="space-y-5" onSubmit={event => { event.preventDefault(); void save() }}>
@@ -102,7 +108,7 @@ function MarketEditor({ markets, assignments, groups, onSave, disabled, onEditin
         <input ref={nameRef} required value={editing.name} disabled={disabled || saving} onChange={event => setEditing({ ...editing, name: event.target.value })} />
       </Field>
       {group ? <p className="text-copy-14 text-secondary">Linked group: {group.name}</p> : null}
-      <DataTableSearch label="Find assignments" placeholder="Find assignments" value={search} onChange={setSearch} />
+      <FormSearch label="Find assignments" placeholder="Find assignments" value={search} onChange={setSearch} />
       <fieldset disabled={disabled || saving}>
         <legend className="text-copy-14 text-secondary">{counted(selected.length, 'assignment')} selected</legend>
         <div className="mt-2 max-h-80 overflow-y-auto border-t border-(--line-control)">

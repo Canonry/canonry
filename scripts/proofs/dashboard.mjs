@@ -8,6 +8,8 @@ const setup = 'pages/ProjectSetupTracker.tsx'
 const project = 'pages/ProjectPage.tsx'
 const research = 'components/project/ResearchQueriesSection.tsx'
 const portfolio = 'components/project/advanced-measurement/model.ts'
+const setupSteps = 'components/project/advanced-measurement/setup-steps.ts'
+const setupStep = { strings: ['AdvancedMeasurementSetupStep'] }
 const scan = 'components/project/SiteHealthSection.tsx'
 const evidence = 'components/project/EvidenceTable.tsx'
 const integrity = 'components/project/ConversionIntegritySection.tsx'
@@ -96,6 +98,20 @@ export const dashboardRules = [
     '(outcome === "negative") === (classification === "invalid")',
     'outcome === "positive" || outcome === "neutral" || outcome === "negative" || outcome === "caution"',
   ], classification),
+  // A setup opens on work that is left, and never on a step that the step line keeps closed.
+  rule(setupSteps, 'initialStepFor(setup, isPublished)', [
+    '(outcome === "import") === !setup.hasPages',
+    '(outcome === "queries") === (setup.hasPages && !setup.hasUndecided && setup.hasIncluded && !setup.hasAssignments)',
+    '(outcome === "review") === (setup.hasPages && !setup.hasUndecided && setup.hasIncluded && setup.hasAssignments && !isPublished)',
+    'outcome === "import" || outcome === "properties" || outcome === "queries" || outcome === "review"',
+  ], setupStep),
+  // Someone else's change moves the operator back only as far as what is left in the setup needs.
+  rule(setupSteps, 'recoveredStepFor(setup, current)', [
+    '(outcome === "import") === (!setup.hasPages || current === "import")',
+    '(outcome === "review") === (setup.hasPages && setup.hasIncluded && setup.hasAssignments && current === "review")',
+    '(outcome === "queries") === (setup.hasPages && setup.hasIncluded && (current === "queries" || (current === "review" && !setup.hasAssignments)))',
+    'outcome === current || outcome === "import" || outcome === "properties" || outcome === "queries"',
+  ], setupStep),
   rule('components/project/advanced-measurement/GroupMembershipImport.tsx', 'membershipTone(status)', [
     '(outcome === "positive") === (status === "matched")',
     '(outcome === "neutral") === (status === "duplicate")',

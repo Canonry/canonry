@@ -74,7 +74,6 @@ export function GroupMembershipImportPanel({ value }: { value: GroupMembershipIm
   useEffect(() => {
     setRowPage(0)
     setAttentionPage(0)
-    setAcknowledgedPreview(null)
   }, [preview?.previewChecksum])
 
   async function readCsvFile(file: File | undefined): Promise<void> {

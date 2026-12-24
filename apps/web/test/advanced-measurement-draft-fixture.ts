@@ -1,5 +1,5 @@
 import { expect } from 'vitest'
-import type { MeasurementDraftAuthoring, MeasurementDraftResponse } from '@canonry/canonry-contracts'
+import { measurementDiscoveryIdentity, type MeasurementDraftAuthoring, type MeasurementDraftResponse } from '@canonry/canonry-contracts'
 import type { QueryDto } from '@canonry/canonry-api-client'
 
 export const NOW = '2026-08-02T12:00:00.000Z'
@@ -24,7 +24,7 @@ export function property(index: number, status: DraftTarget['status'] = 'include
     urlMatchers: [url],
     source: 'sitemap',
     discoveredUrl: url,
-    discoveryIdentity: `portfolio.example/${folder}/{slug}#property-${suffix}`,
+    discoveryIdentity: measurementDiscoveryIdentity({ host: 'portfolio.example', pathTemplate: `/${folder}/{slug}`, slug: `property-${suffix}` }),
   }
 }
 

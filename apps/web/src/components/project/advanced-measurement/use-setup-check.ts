@@ -16,34 +16,38 @@ export interface ReviewedSetup {
 }
 
 interface CheckResult {
-  /** The version of the setup, its queries and its engines this is about. */
+  /** The version of the setup, its queries, its engines and the project's settings this is about. */
   key: string
   failed: boolean
-  issues: readonly SetupIssue[]
+  issues: readonly SetupIssue[] | null
   sharedNames: readonly SharedPropertyName[]
   reviewed: ReviewedSetup | null
 }
 
 export interface SetupCheck {
   state: 'checking' | 'checked' | 'failed'
-  /** The latest known problems. While a change is being checked they are the ones from before it. */
-  issues: readonly SetupIssue[]
+  /**
+   * The latest known problems, or null before the first answer. While a change is being checked, and when a check
+   * fails, they are the ones from before it.
+   */
+  issues: readonly SetupIssue[] | null
   sharedNames: readonly SharedPropertyName[]
   reviewed: ReviewedSetup | null
   checkAgain: () => void
 }
 
-// One value each, so nothing that depends on them runs again while no check has answered.
-const NO_ISSUES: readonly SetupIssue[] = []
+// One value, so nothing that depends on it runs again while no check has answered.
 const NO_SHARED_NAMES: readonly SharedPropertyName[] = []
 
 /**
  * Asks the server to check the saved draft after every change, so problems show while they are being made
  * and Review has nothing to start. It waits while another change is being saved.
  */
-export function useSetupCheck({ service, projectName, draft, etag, queries, engineReady, ready, isSaving, onPublishedElsewhere }: {
+export function useSetupCheck({ service, projectName, projectRevision, draft, etag, queries, engineReady, ready, isSaving, onPublishedElsewhere }: {
   service: AdvancedMeasurementService
   projectName: string
+  /** Goes up with every change of the project's settings. Its names, domains, locations and engines are checked too. */
+  projectRevision: number | undefined
   draft: Draft | null
   etag: string | null
   queries: readonly { id: string; query: string }[]
@@ -56,7 +60,7 @@ export function useSetupCheck({ service, projectName, draft, etag, queries, engi
   const [result, setResult] = useState<CheckResult | null>(null)
   const [attempt, setAttempt] = useState(0)
   const key = ready && draft && etag && draft.authoring.targets.length > 0
-    ? JSON.stringify([attempt, draft.id, etag, engineReady, queries.map(({ id, query }) => [id, query])])
+    ? JSON.stringify([attempt, draft.id, etag, engineReady, projectRevision, queries.map(({ id, query }) => [id, query])])
     : null
   const isDue = key !== null && !isSaving && result?.key !== key
 
@@ -64,11 +68,13 @@ export function useSetupCheck({ service, projectName, draft, etag, queries, engi
     if (!isDue || !draft || !etag) return
     let cancelled = false
     const { authoring, baseActiveRevision } = draft
-    const failed: CheckResult = { key, failed: true, issues: NO_ISSUES, sharedNames: NO_SHARED_NAMES, reviewed: null }
+    const fail = () => setResult(known => ({
+      key, failed: true, issues: known?.issues ?? null, sharedNames: known?.sharedNames ?? NO_SHARED_NAMES, reviewed: null,
+    }))
     void service.diffPreview(projectName).then(preview => {
       if (cancelled) return
       if (preview.ok && preview.diff.activeRevision !== baseActiveRevision) {
-        setResult(failed)
+        fail()
         onPublishedElsewhere()
         return
       }
@@ -86,7 +92,7 @@ export function useSetupCheck({ service, projectName, draft, etag, queries, engi
         } : null,
       })
     }, () => {
-      if (!cancelled) setResult(failed)
+      if (!cancelled) fail()
     })
     return () => { cancelled = true }
   }, [isDue, key])
@@ -94,7 +100,7 @@ export function useSetupCheck({ service, projectName, draft, etag, queries, engi
   const current = result?.key === key ? result : null
   return {
     state: !current ? 'checking' : current.failed ? 'failed' : 'checked',
-    issues: result?.issues ?? NO_ISSUES,
+    issues: result?.issues ?? null,
     sharedNames: result?.sharedNames ?? NO_SHARED_NAMES,
     reviewed: current?.reviewed ?? null,
     checkAgain: () => setAttempt(count => count + 1),

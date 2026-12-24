@@ -43,16 +43,18 @@ export interface SetupProperty {
   groupIds: readonly string[]
   /** Names that another Property uses too, as the last check reported them. */
   sharedNames: readonly { name: string; others: readonly string[] }[]
-  /** Properties that a new page may belong to. */
-  matches: readonly { id: string; name: string }[]
+  /** Properties that a new page may be, at the address each one has now. */
+  matches: readonly { id: string; name: string; url?: string }[]
 }
 
-export interface SetupPropertyInput {
+/** A Property that is added by hand. */
+export interface SetupNewProperty {
   name: string
-  aliases: string[]
-  identityAliases: string[]
-  urls: string[]
+  url: string
 }
+
+/** What a Property is called, in place of what it was called before. */
+export type SetupPropertyNames = Pick<SetupProperty, 'id' | 'name' | 'aliases' | 'identityAliases'>
 
 export interface SetupGroup {
   id: string
@@ -68,6 +70,8 @@ export interface SetupGroupInput {
   id?: string
   name: string
   propertyIds: readonly string[]
+  /** Properties ticked for this group. One that is left out, or new, is included along with it. */
+  addedIds?: readonly string[]
   /** Domains as typed. Omitted to keep the group's saved competitors. */
   competitorDomains?: string
 }
@@ -85,6 +89,14 @@ export type SetupAudience =
   | { kind: 'all' }
   | { kind: 'group'; groupId: string }
   | { kind: 'specific'; propertyIds: readonly string[] }
+
+/** What is typed to add to the project's queries. */
+export interface SetupNewQueries {
+  /** One query in each line. */
+  text: string
+  /** One query for every Property, with {property} in place of its name. */
+  pattern: string
+}
 
 export interface SetupEngine {
   id: string
@@ -130,15 +142,55 @@ export interface SetupMarketRoutingImpact {
   fullRunProviderCalls: number
 }
 
+/** Competitor domains as someone types them: with commas, spaces or lines between them. */
+export function domainsIn(text: string): string[] {
+  return text.split(/[\s,]+/).filter(Boolean)
+}
+
+export function sameName(first: string, second: string): boolean {
+  return first.trim().toLocaleLowerCase() === second.trim().toLocaleLowerCase()
+}
+
+/** Whether two typed addresses are one page, with or without its last slash. */
+export function samePage(first: string, second: string): boolean {
+  return sameName(first.replace(/\/+$/, ''), second.replace(/\/+$/, ''))
+}
+
 /** A readable identifier for something the operator names here: "group-new-england". */
 export function stableKey(value: string, prefix: string): string {
   const normalized = value.trim().toLocaleLowerCase().replace(/[^a-z0-9._~-]+/g, '-').replace(/^-+|-+$/g, '')
   return `${prefix}-${normalized || 'item'}`.slice(0, 128)
 }
 
+/** The same for something new, whose name can read like a taken one: every name without Latin letters is "group-item". */
+export function newStableKey(value: string, prefix: string, taken: readonly string[]): string {
+  const key = stableKey(value, prefix)
+  let free = key
+  for (let next = 2; taken.includes(free); next += 1) free = `${key.slice(0, 120)}-${next}`
+  return free
+}
+
 export function changeSelection(values: readonly string[], value: string, checked: boolean): string[] {
   if (checked) return values.includes(value) ? [...values] : [...values, value]
   return values.filter(item => item !== value)
+}
+
+/** Whether two lists hold the same values, in any order. */
+export function sameValues(first: readonly string[], second: readonly string[]): boolean {
+  const known = new Set(second)
+  return first.length === second.length && first.every(value => known.has(value))
+}
+
+/** The same change made to the latest list: what was taken out of `before` goes, what was added to it stays. */
+export function withChanges(before: readonly string[], mine: readonly string[], latest: readonly string[]): string[] {
+  const kept = latest.filter(value => mine.includes(value) || !before.includes(value))
+  return [...kept, ...mine.filter(value => !before.includes(value) && !latest.includes(value))]
+}
+
+/** The rows a list shows, and the one with the open form even where a filter or a search leaves it out: something can be typed in it. */
+export function withOpenRow<Row extends { id: string }>(shown: readonly Row[], all: readonly Row[], openId: string | null): readonly Row[] {
+  const hidden = shown.some(row => row.id === openId) ? undefined : all.find(row => row.id === openId)
+  return hidden ? [hidden, ...shown] : shown
 }
 
 export function queryText(query: SetupQuery): string {

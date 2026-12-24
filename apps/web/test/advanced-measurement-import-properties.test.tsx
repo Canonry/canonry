@@ -26,14 +26,20 @@ async function readSitemap(): Promise<void> {
 test('adds the ticked folders of a sitemap one after the other and includes all of their pages', async () => {
   const hotels = Array.from({ length: 213 }, (_, index) => property(index + 1, 'proposed'))
   const venues = [property(301, 'proposed', 'venues'), property(302, 'proposed', 'venues')]
-  const fake = createFakeService({ folders: { '/properties/{slug}': hotels, '/blog/{slug}': [property(401, 'proposed', 'blog')], '/venues/{slug}': venues } })
+  const blog = Array.from({ length: 1_000 }, (_, index) => property(index + 1, 'proposed', 'blog'))
+  const fake = createFakeService({ folders: { '/blog/{slug}': blog, '/properties/{slug}': hotels, '/venues/{slug}': venues } })
   renderSection(fake, { projectDomain: 'https://portfolio.example/products' })
 
   expect(await screen.findByLabelText('Sitemap URL')).toHaveProperty('value', 'https://portfolio.example/sitemap.xml')
   click('Read sitemap')
-  expect(await screen.findByText('216 pages found in 3 folders')).toBeTruthy()
+  expect(await screen.findByText('1,215 pages found in 3 folders')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Tick a folder to continue' })).toHaveProperty('disabled', true)
-  tick('/properties/', '/venues/')
+  tick('/blog/', '/venues/')
+  // Properties can still be left out after the import, so this does not stop it.
+  expect(screen.getByText('A setup measures up to 1,000 Properties, and this is more.')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Continue with 1,002 pages' })).toHaveProperty('disabled', false)
+  tick('/blog/', '/properties/')
+  expect(screen.queryByText(/and this is more/)).toBeNull()
   expect(screen.getByRole('button', { name: 'Continue with 215 pages' })).toBeTruthy()
   type('Skip pages that contain (optional)', 'rooms, archive*')
   click('Continue with up to 215 pages')
@@ -83,18 +89,36 @@ test('keeps the folders before one that fails, and adds the rest on the next try
   const fake = createFakeService({ folders: { '/properties/{slug}': [property(1, 'proposed')], '/venues/{slug}': [property(2, 'proposed', 'venues')] } })
   const importSitemap = vi.mocked(fake.service.importSitemap)
   const add = importSitemap.getMockImplementation()!
-  importSitemap.mockImplementationOnce(add).mockRejectedValueOnce(new ApiError('Target host timed out', 502))
+  importSitemap.mockImplementationOnce(add)
+    .mockRejectedValueOnce(new ApiError('The setup would be 5 MB, and holds 4 MB.', 400, 'VALIDATION_ERROR', { displayToOperator: true }))
   renderSection(fake)
   await readSitemap()
   tick('/properties/', '/venues/')
   click('Continue with 2 pages')
 
-  expect((await screen.findByRole('alert')).textContent).toBe('Could not import portfolio.example/venues/. The folders before it were added.')
+  expect((await screen.findByRole('alert')).textContent)
+    .toBe('Could not import portfolio.example/venues/. The setup would be 5 MB, and holds 4 MB. The folders before it were added.')
   expect(fake.authoring().targets.map(target => [target.stableKey, target.status])).toEqual([['property-001', 'included']])
   await clickReady('Continue with 2 pages')
   await screen.findByRole('heading', { name: 'Properties' })
   expect(fake.authoring().targets.map(target => [target.stableKey, target.status])).toEqual([['property-001', 'included'], ['property-002', 'included']])
   expect(lastToast()).toBe('1 page added.')
+})
+
+test('leaves imported pages for the next step when they could not be included', async () => {
+  const fake = createFakeService()
+  vi.mocked(fake.service.applySitemapSelection).mockRejectedValueOnce(new ApiError('Internal error', 500))
+  renderSection(fake)
+  await readSitemap()
+  // The only folder is ticked for you.
+  click('Continue with 1 page')
+  expect((await screen.findByRole('alert')).textContent).toBe('The pages are imported, but they are not in the setup yet. Add them in Properties.')
+  await clickReady('Continue with 1 page')
+  await screen.findByRole('heading', { name: 'Properties' })
+  expect(getToasts().at(-1)).toMatchObject({ title: 'No pages were added.', detail: '1 new page waits for your choice.' })
+  click('Add it')
+  await waitFor(() => expect(lastToast()).toBe('1 Property included.'))
+  expect(fake.authoring().targets.map(target => target.status)).toEqual(['included'])
 })
 
 test('imports by a typed pattern when no folder fits, and keeps what was typed until that works', async () => {
@@ -137,57 +161,69 @@ test('adds Properties by hand, each measured by its own name and page', async ()
     submit.focus()
     fireEvent.click(submit)
   }
-  for (const [name, url] of [['Starter', 'https://portfolio.example/products/starter'], ['Team', 'https://portfolio.example/products/team']] as const) {
+  // The two addresses differ only in letters that an identifier cannot hold.
+  const added = [['Tokyo', 'https://portfolio.example/東京'], ['Osaka', 'https://portfolio.example/大阪']] as const
+  for (const [name, url] of added) {
     add(name, url)
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('Property name')))
     expect(screen.getByLabelText('Property name')).toHaveProperty('value', '')
   }
-  add('Team again', 'https://portfolio.example/products/team')
+  add('Osaka again', 'https://portfolio.example/大阪/')
   expect((await screen.findByRole('alert')).textContent).toBe('This page is already in the setup. Find it in Properties.')
-  expect(screen.getByLabelText('Property name')).toHaveProperty('value', 'Team again')
+  expect(screen.getByLabelText('Property name')).toHaveProperty('value', 'Osaka again')
 
-  expect(vi.mocked(fake.service.upsertTarget).mock.calls.map(call => call[2])).toEqual([
-    expect.objectContaining({ label: 'Starter', aliases: ['Starter'], urlMatchers: ['https://portfolio.example/products/starter'], source: 'manual', status: 'included' }),
-    expect.objectContaining({ label: 'Team', aliases: ['Team'], urlMatchers: ['https://portfolio.example/products/team'], source: 'manual', status: 'included' }),
-  ])
+  expect(fake.authoring().targets).toEqual(added.map(([label, url]) => (
+    { stableKey: expect.any(String), label, aliases: [label], urlMatchers: [url], source: 'manual', status: 'included' }
+  )))
+  click('Done')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Import sitemap' }))
   click('Continue with 2 Properties')
   await screen.findByRole('heading', { name: 'Properties' })
 })
 
-test('asks which Property a moved page is, and adds the pages that are plainly new', async () => {
+test('asks which Property a moved page is, also after a reload, and adds the pages that are plainly new', async () => {
+  // Three pages with one name in their address, and two of them already measured.
   const original = { ...property(1), label: 'Original Store' }
-  const moved = { ...property(2, 'proposed', 'stores'), label: 'Moved Store' }
+  const twin = { ...property(1, 'included', 'venues'), stableKey: 'property-twin', label: 'Original Store' }
+  const moved = { ...property(1, 'proposed', 'stores'), stableKey: 'property-moved', label: 'Moved Store' }
   const fresh = { ...property(3, 'proposed', 'stores'), label: 'Fresh Store' }
+  const undecided = property(4, 'proposed')
   const fake = createFakeService({
-    initialDraft: draftFixture({ targets: [original], assignedQueryIds: ['q-nearby'], baseActiveRevision: 4 }),
+    initialDraft: draftFixture({ targets: [original, twin, undecided], assignedQueryIds: ['q-nearby'], baseActiveRevision: 4 }),
     folders: { '/stores/{slug}': [moved, fresh] },
     importWarnings: [
-      { code: 'measurement.discovery.proposed_rebind', message: 'This looks like Target property-001 at a new URL.', path: ['targets', moved.stableKey, 'rebind', original.stableKey] },
+      { code: 'measurement.discovery.rebind_ambiguous', message: 'This could be Target property-001 at a new URL.', path: ['targets', moved.stableKey, 'rebind', original.stableKey] },
       { code: 'measurement.discovery.proposed_new_target', message: 'This matches no existing Target.', path: ['targets', fresh.stableKey] },
     ],
   })
-  renderSection(fake)
+  const view = renderSection(fake)
   await openStep('Import')
   await readSitemap()
-  // The only folder is ticked for you.
   click('Continue with 2 pages')
 
   expect(await screen.findByText('New page, maybe Original Store')).toBeTruthy()
   expect(fake.service.applySitemapSelection).toHaveBeenLastCalledWith(PROJECT, '"mpd_8"', [{ discoveryIdentity: fresh.discoveryIdentity, action: 'create' }])
-  expect(screen.getByText('1 new page is not in the setup yet. It may be a Property you already have, at a new address.')).toBeTruthy()
-  expect(getToasts().at(-1)).toMatchObject({ title: '1 page added.', detail: '1 other page may be a Property you already have.' })
+  expect(screen.getByText('2 new pages are not in the setup yet. Some may be Properties you already have, at a new address.')).toBeTruthy()
+  expect(getToasts().at(-1)).toMatchObject({ title: '1 page added.', detail: '2 new pages wait for your choice.' })
   expectNoInternalWords()
-  await clickReady('Choose')
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Same Property as Original Store' }))
+  view.unmount()
+
+  renderSection(fake)
+  const row = (await screen.findByText('New page, maybe Original Store')).closest('tr')!
+  fireEvent.click(within(row).getByRole('button', { name: 'Choose' }))
+  expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+    'Same Property as Original Store/properties/property-001', 'Same Property as Original Store/venues/property-001', 'Add as a new Property', 'Leave out',
+  ])
+  fireEvent.click(screen.getAllByRole('menuitem')[1]!)
 
   await waitFor(() => expect(lastToast()).toBe('Original Store now has the new page.'))
-  expect(fake.service.applySitemapSelection).toHaveBeenLastCalledWith(PROJECT, '"mpd_9"', [{ discoveryIdentity: moved.discoveryIdentity, action: 'rebind', targetKey: original.stableKey }])
+  expect(fake.service.applySitemapSelection).toHaveBeenLastCalledWith(PROJECT, '"mpd_9"', [{ discoveryIdentity: moved.discoveryIdentity, action: 'rebind', targetKey: twin.stableKey }])
   expect(screen.queryByText('Moved Store')).toBeNull()
-  expect(fake.authoring().assignments).toHaveLength(1)
+  expect(fake.authoring().assignments).toHaveLength(3)
 })
 
-test('groups ticked Properties, and changes a group where its Properties are shown', async () => {
-  const fake = createFakeService({ initialDraft: draftFixture({ targets: [property(1), property(2), property(3)], baseActiveRevision: 4 }) })
+test('puts ticked Properties in a new or a saved group, and includes one that was left out', async () => {
+  const fake = createFakeService({ initialDraft: draftFixture({ targets: [property(1), property(2), property(3), property(4, 'excluded')], baseActiveRevision: 4 }) })
   const saved = () => vi.mocked(fake.service.upsertGroup).mock.lastCall![2]
   renderSection(fake)
   await openStep('Properties')
@@ -207,15 +243,40 @@ test('groups ticked Properties, and changes a group where its Properties are sho
   })
   expect((await stepButton('Properties')).textContent).toContain('3, 1 in no group')
 
-  tick('Select Property 003')
+  tick('Select Property 003', 'Select Property 004')
   click('Add to group')
+  type('Group name', 'harbor ')
+  click('Create and add 2')
+  expect((await screen.findByRole('alert')).textContent).toBe('A group named “harbor” already exists. Add to it, or choose a different name.')
   fireEvent.click(within(screen.getByRole('group', { name: 'Groups' })).getByRole('button', { name: /^Harbor/ }))
-  await waitFor(() => expect(lastToast()).toBe('1 Property added to Harbor.'))
+  await waitFor(() => expect(lastToast()).toBe('2 Properties added to Harbor.'))
   // Without a competitor list the server keeps the saved one.
-  expect(saved()).toEqual({ stableKey: 'group-harbor', label: 'Harbor', targetKeys: ['property-001', 'property-002', 'property-003'] })
+  expect(saved()).toEqual({ stableKey: 'group-harbor', label: 'Harbor', targetKeys: ['property-001', 'property-002', 'property-003', 'property-004'] })
+  expect(fake.authoring().targets.map(target => target.status)).toEqual(['included', 'included', 'included', 'included'])
 
+  // Neither name has a letter that an identifier can hold, and they are two groups all the same.
+  for (const [index, name] of ['東京', '大阪'].entries()) {
+    tick(`Select Property 00${index + 1}`)
+    click('Add to group')
+    type('Group name', name)
+    click('Create and add 1')
+    await waitFor(() => expect(lastToast()).toBe(`1 Property added to ${name}.`))
+  }
+  expect(fake.authoring().groups.map(({ label, targetKeys }) => [label, targetKeys.length])).toEqual([['Harbor', 4], ['東京', 1], ['大阪', 1]])
+})
+
+test('changes a group where its Properties are shown, without undoing what someone else saved', async () => {
+  const fake = createFakeService({
+    initialDraft: draftFixture({
+      targets: [property(1), property(2), property(3, 'excluded')],
+      groups: [group('Harbor', ['property-001', 'property-002', 'property-003'], ['rival.example', 'old.example'])],
+      baseActiveRevision: 4,
+    }),
+  })
+  renderSection(fake)
+  await openStep('Properties')
   click(/^Harbor/)
-  expect(screen.getByText('Compared with rival.example')).toBeTruthy()
+  expect(screen.getByText('Compared with rival.example and old.example')).toBeTruthy()
   tick('Select Property 001')
   click('Remove from Harbor')
   await waitFor(() => expect(lastToast()).toBe('1 Property removed from Harbor.'))
@@ -223,10 +284,16 @@ test('groups ticked Properties, and changes a group where its Properties are sho
 
   click('Edit group')
   type('Group name', 'Harbor West')
-  type('Competitor domains (optional)', '')
+  type('Competitor domains (optional)', 'rival.example, mine.example')
+  fake.changeElsewhere(({ groups: [first] }) => { first!.competitors.push({ stableKey: 'competitor-theirs', label: 'Theirs', domain: 'theirs.example', aliases: [] }) })
   click('Save group')
-  expect(await screen.findByText('No competitors yet')).toBeTruthy()
-  expect(saved()).toEqual({ stableKey: 'group-harbor', label: 'Harbor West', targetKeys: ['property-002', 'property-003'], competitors: [] })
+  expect(await screen.findByText('This setup changed in another session. The latest one is loaded, so check it and save again.')).toBeTruthy()
+  await clickReady('Save group')
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit group' })))
+  expect(screen.getByText('Compared with rival.example, theirs.example and mine.example')).toBeTruthy()
+  // A member that is left out stays in the group, and stays left out.
+  expect(fake.authoring().groups).toEqual([expect.objectContaining({ stableKey: 'group-harbor', label: 'Harbor West', targetKeys: ['property-002', 'property-003'] })])
+  expect(fake.authoring().targets.map(target => target.status)).toEqual(['included', 'included', 'excluded'])
 
   click('Remove group')
   await waitFor(() => expect(lastToast()).toBe('Harbor West removed. Its Properties stay in the setup.'))
@@ -257,24 +324,43 @@ test('leaves Properties out and takes them back, without deciding the new pages 
   expect(fake.service.applySitemapSelection).toHaveBeenLastCalledWith(PROJECT, '"mpd_9"', [], ['property-001', 'property-002', 'property-003'])
 })
 
-test('edits the names that count as a mention in the row, and keeps them when saving fails', async () => {
-  const target = { ...property(1), label: 'Friendly name', aliases: ['Slug name'], identityAliases: ['Slug name Pro'] }
+test('edits the names that count as a mention in the row, and keeps what is typed until it is saved', async () => {
+  const target = { ...property(1), label: 'Friendly name', aliases: ['Slug name', 'Old name'], identityAliases: ['Slug name Pro'] }
   const fake = createFakeService({ initialDraft: draftFixture({ targets: [target], assignedQueryIds: ['q-nearby'], baseActiveRevision: 4 }) })
   renderSection(fake)
-  expect((await screen.findByText('Slug name, Slug name Pro')).closest('tr')?.textContent).toContain('/properties/property-001')
+  expect((await screen.findByText('Slug name, Old name, Slug name Pro')).closest('tr')?.textContent).toContain('/properties/property-001')
+  const typed = () => screen.getByLabelText<HTMLTextAreaElement>('Names that count as a mention').value
 
   click('Edit names for Friendly name')
   expect(document.activeElement).toBe(screen.getByLabelText('Property name'))
-  expect(screen.getByRole('button', { name: 'Continue with 1 Property' })).toHaveProperty('disabled', true)
   type('Names that count as a mention', 'Slug name\n\n Specific product name ')
-  vi.mocked(fake.service.upsertTarget).mockRejectedValueOnce(new ApiError('Target property-001 is invalid', 400))
+  // A search that leaves this Property out does not take the open form away.
+  type('Search Properties', 'nowhere')
+  expect(typed()).toBe('Slug name\n\n Specific product name ')
+
+  let refuse = () => {}
+  vi.mocked(fake.service.upsertTarget).mockImplementationOnce(() => new Promise((_, reject) => {
+    refuse = () => reject(new ApiError('Target property-001 is invalid', 400))
+  }))
   click('Save names')
-  expect((await screen.findByRole('alert')).textContent).toBe('Could not save this Property’s names.')
+  // The answer belongs to the open form, so no other step opens before it.
+  expect(await stepButton('Queries')).toHaveProperty('disabled', true)
+  refuse()
+  expect((await screen.findByRole('alert')).textContent).toBe('Could not save these names.')
+
+  fake.changeElsewhere(({ targets: [first] }) => { first!.aliases.push('Their name') })
+  await clickReady('Save names')
+  expect(await screen.findByText('This setup changed in another session. The latest one is loaded, so check it and save again.')).toBeTruthy()
+  expect(typed()).toBe('Slug name\nTheir name\nSpecific product name')
   await clickReady('Save names')
 
+  // The search still leaves its row out, so there is no button to go back to.
+  await waitFor(() => expect(screen.getByText('No Properties match this search.').parentElement).toBe(document.activeElement))
+  type('Search Properties', '')
+  click('Edit names for Friendly name')
+  click('Cancel')
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit names for Friendly name' })))
-  expect(screen.queryByLabelText('Property name')).toBeNull()
-  expect(fake.service.upsertTarget).toHaveBeenLastCalledWith(PROJECT, '"mpd_7"', { ...target, aliases: ['Slug name', 'Specific product name'] })
+  expect(fake.service.upsertTarget).toHaveBeenLastCalledWith(PROJECT, '"mpd_8"', { ...target, aliases: ['Slug name', 'Their name', 'Specific product name'] })
   expect(fake.authoring().assignments).toHaveLength(1)
 })
 

@@ -1,10 +1,10 @@
 import { useState } from 'react'
 
 import { cn } from '../../../lib/utils.js'
-import { DataTableSearch, ShowMoreRows } from '../../shared/DataTableControls.js'
+import { ShowMoreRows } from '../../shared/DataTableControls.js'
 import { Tick } from '../../shared/SettingRows.js'
 import { audiencePropertyIds, changeSelection, type SetupAudience, type SetupEngine, type SetupGroup } from './setup-model.js'
-import { SELECT } from './setup-parts.js'
+import { FormSearch, SELECT } from './setup-parts.js'
 import { counted } from './setup-text.js'
 
 type NamedProperty = { id: string; name: string }
@@ -84,7 +84,7 @@ export function PropertyPicker({ label, properties, value, disabled, className, 
     <fieldset className={cn('min-w-0', className)}>
       <legend className="sr-only">{label}</legend>
       <div className="flex flex-wrap items-center justify-between gap-3 max-sm:pr-9">
-        <DataTableSearch
+        <FormSearch
           label="Find a Property"
           placeholder="Find a Property"
           value={search}

@@ -14,9 +14,9 @@ export { QUERIES, draftFixture, expectNoInternalWords, group, property } from '.
 
 export const PROJECT = 'synthetic-portfolio'
 
-/** The checksum of a saved version of the draft, so a test can tell which version was published. */
-export function checksumOf(version: number): string {
-  return String(version).padStart(64, '0')
+/** The checksum of a saved version of the draft under the project's settings, so a test can tell which one was published. */
+export function checksumOf(version: number, settings = 0): string {
+  return [settings, version].map(value => String(value).padStart(32, '0')).join('')
 }
 
 interface FakeServiceOptions {
@@ -40,6 +40,7 @@ export function createFakeService({
   let draft = initialDraft ? structuredClone(initialDraft) : null
   let revision = activeRevision ?? initialDraft?.baseActiveRevision ?? null
   let version = draft ? 7 : 0
+  let settings = 0
   const etag = () => `"mpd_${version}"`
 
   function current(ifMatch: string): MeasurementDraftAuthoring {
@@ -77,7 +78,7 @@ export function createFakeService({
       executionNodes: [...new Set(authoring.assignments.map(item => item.queryId))].map(queryId => ({
         stableKey: `execution-${queryId}`, queryId, queryText: queryId, context: { providers: ['gemini'], models: {}, location: null }, expectedSnapshots: 1,
       })),
-      compiledChecksum: checksumOf(version),
+      compiledChecksum: checksumOf(version, settings),
     }
   }
 
@@ -111,8 +112,10 @@ export function createFakeService({
         const page = authoring.targets.find(target => target.status === 'proposed' && target.discoveryIdentity === discoveryIdentity)!
         if (action !== 'rebind') page.status = action === 'create' ? 'included' : 'excluded'
         else {
-          const existing = authoring.targets.find(target => target.stableKey === targetKey)!
+          const existing = authoring.targets.find(target => target.stableKey === targetKey && target.status !== 'proposed')
+          if (!existing) throw new ApiError('Measurement Target was not found.', 404)
           existing.discoveredUrl = page.discoveredUrl
+          existing.discoveryIdentity = page.discoveryIdentity
           existing.urlMatchers.push(...page.urlMatchers)
           authoring.targets.splice(authoring.targets.indexOf(page), 1)
         }
@@ -205,7 +208,7 @@ export function createFakeService({
       if (found.some(check => check.severity === 'fail')) return { ok: false, compiledChecksum: null, checks: found, diff: null }
       const same = { added: [], removed: [], changed: [], unchanged: [] }
       return {
-        ok: true, compiledChecksum: checksumOf(version), checks: found, counts: NO_COUNTS, plan: plan(authoring),
+        ok: true, compiledChecksum: checksumOf(version, settings), checks: found, counts: NO_COUNTS, plan: plan(authoring),
         diff: {
           activeRevision: revision,
           targets: { ...same, added: authoring.targets.map(target => target.stableKey) },
@@ -218,6 +221,7 @@ export function createFakeService({
     publish: vi.fn(async (_project, ifMatch, { expectedActiveRevision, expectedCompiledChecksum }) => {
       const published = plan(current(ifMatch))
       if (expectedActiveRevision !== revision) throw new ApiError('The published setup changed.', 409)
+      if (expectedCompiledChecksum !== published.compiledChecksum) throw new ApiError('The compiled plan changed after it was reviewed.', 409)
       revision = (revision ?? 0) + 1
       draft = null
       return { published: true, active: { revision, checksum: expectedCompiledChecksum, compiledChecksum: expectedCompiledChecksum, createdAt: NOW, plan: published } }
@@ -246,6 +250,8 @@ export function createFakeService({
       version += 1
     },
     discardElsewhere() { draft = null },
+    /** Someone changes the project's settings. The draft stays as it is, and compiles to another plan. */
+    changeSettings() { settings += 1 },
   }
 }
 
@@ -267,9 +273,10 @@ export async function stepButton(name: StepName): Promise<HTMLElement> {
   return within(steps).getByRole('button', { name: new RegExp(`^${name}`) })
 }
 
-/** Goes to a step through the step line. */
+/** Goes to a step through the step line, which is closed while a change is being saved. */
 export async function openStep(name: StepName): Promise<void> {
   const button = await stepButton(name)
+  await waitFor(() => expect(button).toHaveProperty('disabled', false))
   fireEvent.click(button)
   expect(button.getAttribute('aria-current')).toBe('step')
 }

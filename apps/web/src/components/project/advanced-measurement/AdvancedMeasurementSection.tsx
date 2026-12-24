@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useUnsavedChanges } from '../../../hooks/use-unsaved-changes.js'
 import { extractErrorMessage } from '../../../lib/extract-error-message.js'
 import { addToast } from '../../../lib/toast-store.js'
 import type { MeasurementDraftContextOverride, MeasurementDraftResponse, MeasurementSetupResponse } from '@canonry/canonry-contracts'
@@ -10,17 +11,17 @@ import { Button } from '../../ui/button.js'
 import type { QueryForProperty } from './AddQueries.js'
 import { AdvancedMeasurementSetup } from './AdvancedMeasurementSetup.js'
 import { publishedAuthoring } from './published-setup.js'
+import { UnsavedInput } from './setup-forms.js'
 import {
-  folderId, stableKey,
-  type SetupAssignmentImpact, type SetupAudience, type SetupEngine, type SetupGroupInput, type SetupImportDraft, type SetupMarketInput, type SetupMarketRoutingImpact, type SetupPropertyInput, type SetupSitemap,
+  domainsIn, folderId, newStableKey, sameName, samePage, stableKey,
+  type SetupAssignmentImpact, type SetupAudience, type SetupEngine, type SetupGroupInput, type SetupImportDraft, type SetupMarketInput, type SetupMarketRoutingImpact, type SetupNewProperty, type SetupPropertyNames, type SetupSitemap,
 } from './setup-model.js'
 import { publishedChanges } from './setup-checks.js'
 import { ACTION, Notice, SetupHead } from './setup-parts.js'
-import { initialStepFor, recoveredStepFor, setupStepStatuses, type AdvancedMeasurementSetupStep } from './setup-steps.js'
+import { initialStepFor, recoveredStepFor, setupContents, setupStepStatuses, type AdvancedMeasurementSetupStep } from './setup-steps.js'
 import { counted, countedProperties, folderPath } from './setup-text.js'
 import {
   importSummary, setupEngines, setupGroups, setupMarketAssignments, setupMarkets, setupProperties, setupQueries,
-  type PossibleMatches,
 } from './setup-view.js'
 import {
   advancedMeasurementService,
@@ -43,6 +44,8 @@ type Draft = NonNullable<MeasurementDraftResponse['draft']>
 export interface AdvancedMeasurementSectionProps {
   projectName: string
   projectDomain?: string
+  /** Goes up with every change of the project's settings, which the setup is checked against too. */
+  projectRevision?: number
   /** What the project is called, which a Property's own names are checked against. */
   brandNames?: readonly string[]
   queries: readonly QueryDto[]
@@ -79,6 +82,12 @@ const DEFAULT_IMPORT_DRAFT: SetupImportDraft = {
 }
 const NO_NAMES: readonly string[] = []
 const NO_MODELS: Readonly<Record<string, string>> = {}
+
+const UNSAVED_INPUT = {
+  title: 'Discard what you typed?',
+  detail: 'It is not saved yet. The rest of the setup stays as it is.',
+  discard: 'Discard it',
+}
 
 /** What a form shows when its change did not run, because another one was still being saved. */
 const STILL_SAVING = 'Another change is still being saved. Try again in a moment.'
@@ -144,16 +153,11 @@ function engineOverride(engines: readonly SetupEngine[], engineId: string) {
   return engine ? { providers: [engine.provider], models: engine.model ? { [engine.provider]: engine.model } : {} } : undefined
 }
 
-/** What an import did with the pages it found: most are in, and some may be a Property the setup already has. */
-function importedMessage(found: readonly { status: string }[]): Parameters<typeof addToast>[0] {
-  if (found.length === 0) return { title: 'No new pages.', detail: 'The setup already has all of them.', tone: 'neutral' }
-  const waiting = found.filter(target => target.status === 'proposed').length
-  const added = found.length - waiting
-  return {
-    title: added > 0 ? `${counted(added, 'page')} added.` : 'No page was added yet.',
-    ...(waiting > 0 ? { detail: `${counted(waiting, added > 0 ? 'other page' : 'page')} may be ${waiting === 1 ? 'a Property' : 'Properties'} you already have.` } : {}),
-    tone: added > 0 ? 'positive' : 'neutral',
-  }
+/** What an import did. A page that waits for a choice can be from an earlier import too. */
+function importedMessage(added: number, waiting: number): Parameters<typeof addToast>[0] {
+  const choice = waiting > 0 ? { detail: `${counted(waiting, 'new page')} ${waiting === 1 ? 'waits' : 'wait'} for your choice.` } : {}
+  if (added > 0) return { title: `${counted(added, 'page')} added.`, tone: 'positive', ...choice }
+  return { title: 'No pages were added.', detail: 'The setup already has all of them.', tone: 'neutral', ...choice }
 }
 
 function assignmentImpactFor(preview: MeasurementAudienceAssignmentPreview): SetupAssignmentImpact {
@@ -176,6 +180,7 @@ function marketImpactFor(preview: MeasurementMarketRoutingPreview): SetupMarketR
 export function AdvancedMeasurementSection({
   projectName,
   projectDomain,
+  projectRevision,
   brandNames = NO_NAMES,
   queries,
   isQueryLoading,
@@ -205,7 +210,6 @@ export function AdvancedMeasurementSection({
   const [sitemap, setSitemap] = useState<SetupSitemap | null>(null)
   const [sitemapError, setSitemapError] = useState<string | null>(null)
   const [isReadingSitemap, setIsReadingSitemap] = useState(false)
-  const [possibleMatches, setPossibleMatches] = useState<PossibleMatches>({})
 
   const [groupMembershipCsv, setGroupMembershipCsv] = useState('')
   const [groupMembershipPreview, setGroupMembershipPreview] = useState<GroupMembershipPreview | null>(null)
@@ -230,8 +234,15 @@ export function AdvancedMeasurementSection({
   const [marketError, setMarketError] = useState<string | null>(null)
   const [marketPreviewRetry, setMarketPreviewRetry] = useState(0)
 
+  /** Open forms with typed input in them. */
+  const [unsavedForms, setUnsavedForms] = useState(0)
+  const unsavedInput = useUnsavedChanges(unsavedForms > 0, false, UNSAVED_INPUT)
+  const holdUnsavedInput = useCallback(() => {
+    setUnsavedForms(count => count + 1)
+    return () => setUnsavedForms(count => count - 1)
+  }, [])
+
   const requestVersionRef = useRef(0)
-  const sitemapVersionRef = useRef(0)
   const assignmentPreviewVersionRef = useRef(0)
   const marketPreviewVersionRef = useRef(0)
   const actionErrorRef = useRef<HTMLDivElement>(null)
@@ -268,7 +279,7 @@ export function AdvancedMeasurementSection({
         ? readAssignmentSelection(projectName, nextDraft.draft, nextDraft.etag) : null
       const hasProperties = nextDraft.draft?.authoring.targets.some(target => target.status === 'included') === true
       const openQueries = canEdit && hasProperties && (restore || window.location.hash === '#assign-queries')
-      setStep(openQueries ? 'queries' : initialStepFor(nextDraft.draft))
+      setStep(openQueries ? 'queries' : initialStepFor(setupContents(nextDraft.draft?.authoring), typeof nextDraft.draft?.baseActiveRevision === 'number'))
       if (restore) {
         setSelectedQueryIds(restore.selectedQueryIds)
         setAudience(restore.audience)
@@ -321,9 +332,12 @@ export function AdvancedMeasurementSection({
     if (actionError) actionErrorRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [actionError])
 
+  /** Opens another step, or first asks about what is typed in this one and not saved. */
   function openStep(next: AdvancedMeasurementSetupStep) {
-    setStep(next)
-    setActionError(null)
+    unsavedInput.request(() => {
+      setStep(next)
+      setActionError(null)
+    })
   }
 
   async function refreshDraft(): Promise<MeasurementDraftResponse> {
@@ -340,7 +354,7 @@ export function AdvancedMeasurementSection({
       ])
       setSetup(nextSetup)
       setDraftResponse(nextDraft)
-      setStep(current => recoveredStepFor(nextDraft.draft, current))
+      setStep(current => recoveredStepFor(setupContents(nextDraft.draft?.authoring), current))
       setActionError(message)
     } catch (error) {
       setActionError(setupErrorMessage(error, message))
@@ -389,6 +403,7 @@ export function AdvancedMeasurementSection({
   const check = useSetupCheck({
     service,
     projectName,
+    projectRevision,
     draft,
     etag,
     queries,
@@ -399,7 +414,7 @@ export function AdvancedMeasurementSection({
   })
   const reviewed = check.reviewed
 
-  const properties = useMemo(() => authoring ? setupProperties(authoring, check.sharedNames, possibleMatches) : [], [authoring, check.sharedNames, possibleMatches])
+  const properties = useMemo(() => authoring ? setupProperties(authoring, check.sharedNames) : [], [authoring, check.sharedNames])
   const includedProperties = useMemo(() => (
     (authoring?.targets ?? []).filter(target => target.status === 'included').map(target => ({ id: target.stableKey, name: target.label }))
   ), [authoring])
@@ -515,18 +530,16 @@ export function AdvancedMeasurementSection({
       setSitemapError(setupErrorMessage(error, 'Check the sitemap address and try again.'))
       return
     }
-    const requestVersion = ++sitemapVersionRef.current
     setIsReadingSitemap(true)
     try {
       const folders = await service.sitemapFolders(projectName, sitemapUrl)
-      if (requestVersion !== sitemapVersionRef.current) return
       setSitemap(folders.length > 0 ? { url: typed, folders } : null)
       setImportDraft(current => ({ ...current, folderIds: folders.length === 1 ? folders.map(folderId) : [] }))
       if (folders.length === 0) setSitemapError('No pages on your project’s domain were found in this sitemap.')
     } catch {
-      if (requestVersion === sitemapVersionRef.current) setSitemapError('Could not read this sitemap. Check the address and try again.')
+      setSitemapError('Could not read this sitemap. Check the address and try again.')
     } finally {
-      if (requestVersion === sitemapVersionRef.current) setIsReadingSitemap(false)
+      setIsReadingSitemap(false)
     }
   }
 
@@ -537,37 +550,43 @@ export function AdvancedMeasurementSection({
   async function importPages(inputs: () => SitemapImportInput[]): Promise<void> {
     if (!draft || !etag || busyAction) return
     const known = new Set(draft.authoring.targets.map(target => target.stableKey))
-    const matches: Record<string, readonly string[]> = { ...possibleMatches }
+    let added = 0
     const next = await mutate('import', async currentEtag => {
+      const moved = new Set<unknown>()
       let latestEtag = currentEtag
-      let stoppedAt: string | null = null
+      let stopped: string | null = null
       for (const input of inputs()) {
         try {
           const result = await service.importSitemap(projectName, latestEtag, input)
           latestEtag = result.etag
-          for (const { path: [, pageId, link, propertyId] } of result.warnings) {
-            if (link !== 'rebind' || typeof pageId !== 'string' || typeof propertyId !== 'string') continue
-            matches[pageId] = unique([...matches[pageId] ?? [], propertyId])
-          }
+          for (const { path: [, pageId, link] } of result.warnings) if (link === 'rebind') moved.add(pageId)
         } catch (error) {
           if (latestEtag === currentEtag || isDraftConflict(error)) throw error
-          stoppedAt = `${input.rule.primary.host}${folderPath(input.rule.primary.pathTemplate)}`
+          const folder = `${input.rule.primary.host}${folderPath(input.rule.primary.pathTemplate)}`
+          stopped = [`Could not import ${folder}.`, setupErrorMessage(error, ''), 'The folders before it were added.'].filter(Boolean).join(' ')
           break
         }
       }
       const imported = await service.loadDraft(projectName)
       const accepted = (imported.draft?.authoring.targets ?? []).flatMap(target => (
-        target.status === 'proposed' && target.discoveryIdentity && !known.has(target.stableKey) && !Object.hasOwn(matches, target.stableKey)
+        target.status === 'proposed' && target.discoveryIdentity && !known.has(target.stableKey) && !moved.has(target.stableKey)
           ? [{ discoveryIdentity: target.discoveryIdentity, action: 'create' as const }] : []
       ))
-      if (accepted.length > 0) await service.applySitemapSelection(projectName, latestEtag, accepted)
-      if (stoppedAt) throw new Error(`Could not import ${stoppedAt}. The folders before it were added.`)
+      if (accepted.length > 0) {
+        try {
+          await service.applySitemapSelection(projectName, latestEtag, accepted)
+        } catch (error) {
+          if (isDraftConflict(error)) throw error
+          throw new Error('The pages are imported, but they are not in the setup yet. Add them in Properties.')
+        }
+      }
+      added = accepted.length
+      if (stopped) throw new Error(stopped)
     }, 'Could not import these pages. Check the sitemap and the folder, then try again.')
-    setPossibleMatches(matches)
     if (!next?.draft) return
     setImportDraft(current => ({ ...current, folderIds: [] }))
     openStep('properties')
-    addToast(importedMessage(next.draft.authoring.targets.filter(target => !known.has(target.stableKey))))
+    addToast(importedMessage(added, next.draft.authoring.targets.filter(target => target.status === 'proposed').length))
   }
 
   function importFolders(): Promise<void> {
@@ -575,33 +594,33 @@ export function AdvancedMeasurementSection({
     return importPages(() => folders.map(folder => folderImportInput(importDraft, folder)))
   }
 
-  async function addProperty(input: SetupPropertyInput): Promise<string | null> {
-    const pageUrl = input.urls[0]
-    if (!pageUrl) return 'Enter the page URL for this Property.'
-    const targetKey = stableKey(pageUrl, 'property')
-    if (draft?.authoring.targets.some(target => target.stableKey === targetKey)) return 'This page is already in the setup. Find it in Properties.'
+  async function addProperty({ name, url }: SetupNewProperty): Promise<string | null> {
+    if (properties.some(property => property.urls.some(page => samePage(page, url)))) return 'This page is already in the setup. Find it in Properties.'
     const failure = await save('property', currentEtag => service.upsertTarget(projectName, currentEtag, {
-      stableKey: targetKey,
-      label: input.name,
+      stableKey: newStableKey(url, 'property', properties.map(property => property.id)),
+      label: name,
       status: 'included',
       source: 'manual',
-      aliases: input.aliases,
-      urlMatchers: input.urls,
+      aliases: [name],
+      urlMatchers: [url],
     }), 'Could not add this Property.')
-    if (failure === null) addToast({ title: `${input.name} added.`, tone: 'positive' })
+    if (failure === null) addToast({ title: `${name} added.`, tone: 'positive' })
     return failure
   }
 
-  async function saveProperty(targetKey: string, input: SetupPropertyInput): Promise<string | null> {
-    const target = draft?.authoring.targets.find(candidate => candidate.stableKey === targetKey)
-    if (!target) return 'This Property is no longer in the setup.'
-    const { identityAliases: _oldQualifiedNames, ...preserved } = target
-    return save('property-names', currentEtag => service.upsertTarget(projectName, currentEtag, {
-      ...preserved,
-      label: input.name,
-      aliases: input.aliases,
-      ...(input.identityAliases.length > 0 ? { identityAliases: input.identityAliases } : {}),
-    }), 'Could not save this Property’s names.')
+  async function saveNames(changes: readonly SetupPropertyNames[]): Promise<string | null> {
+    if (changes.length === 0) return null
+    const renamed = changes.flatMap(({ id, name, aliases, identityAliases }) => {
+      const target = draft?.authoring.targets.find(candidate => candidate.stableKey === id)
+      if (!target) return []
+      const { identityAliases: _oldQualifiedNames, ...preserved } = target
+      return [{ ...preserved, label: name, aliases: [...aliases], ...(identityAliases.length > 0 ? { identityAliases: [...identityAliases] } : {}) }]
+    })
+    if (renamed.length < changes.length) return 'This Property is no longer in the setup.'
+    return save('property-names', async currentEtag => {
+      let latestEtag = currentEtag
+      for (const target of renamed) latestEtag = (await service.upsertTarget(projectName, latestEtag, target)).etag
+    }, 'Could not save these names.')
   }
 
   /** Includes Properties or leaves them out, new pages among them, and answers with the version that made. */
@@ -640,17 +659,17 @@ export function AdvancedMeasurementSection({
     ) !== null
   }
 
-  async function saveGroup({ id, name, propertyIds, competitorDomains }: SetupGroupInput): Promise<string | null> {
+  async function saveGroup({ id, name, propertyIds, addedIds = NO_NAMES, competitorDomains }: SetupGroupInput): Promise<string | null> {
     const label = name.trim()
-    const groupKey = id ?? stableKey(label, 'group')
-    const existing = draft?.authoring.groups.find(group => group.stableKey === groupKey)
-    if (existing && !id) return `A group named “${existing.label}” already exists. Add to it, or choose a different name.`
-    const typed = competitorDomains?.split(/[\s,]+/).filter(Boolean)
+    const saved = draft?.authoring.groups ?? []
+    if (!id && saved.some(group => sameName(group.label, label))) return `A group named “${label}” already exists. Add to it, or choose a different name.`
+    const existing = saved.find(group => group.stableKey === id)
+    const typed = competitorDomains === undefined ? undefined : domainsIn(competitorDomains)
     const invalid = typed?.find(value => normalizedHost(value) === null)
     if (invalid) return `“${invalid}” is not a valid competitor domain.`
     const domains = typed && unique(typed.map(value => normalizedHost(value)!))
-    return save('group', async currentEtag => service.upsertGroup(projectName, await changeIncluded(currentEtag, propertyIds, true), {
-      stableKey: groupKey,
+    return save('group', async currentEtag => service.upsertGroup(projectName, await changeIncluded(currentEtag, addedIds, true), {
+      stableKey: id ?? newStableKey(label, 'group', saved.map(group => group.stableKey)),
       label,
       targetKeys: unique(propertyIds),
       ...(domains ? {
@@ -814,12 +833,11 @@ export function AdvancedMeasurementSection({
     const scopes = draft?.authoring.reportingScopes ?? []
     const existing = scopes.find(market => market.stableKey === input.id)
     if (input.id && !existing) return 'This market is no longer in the setup. Cancel, and check the latest one.'
-    const key = existing?.stableKey ?? stableKey(input.name, 'market')
-    if (!existing && scopes.some(market => market.stableKey === key)) return 'A market with this name already exists. Edit it, or choose another name.'
+    if (!existing && scopes.some(market => sameName(market.label, input.name))) return 'A market with this name already exists. Edit it, or choose another name.'
     const usageEdges = marketAssignments.filter(assignment => input.assignmentIds.includes(assignment.id)).map(assignment => assignment.edge)
     if (usageEdges.length < input.assignmentIds.length) return 'A selected assignment changed. Cancel, open the market again and check its assignments.'
     return save('market', currentEtag => service.upsertMarket(projectName, currentEtag, {
-      stableKey: key,
+      stableKey: existing?.stableKey ?? newStableKey(input.name, 'market', scopes.map(market => market.stableKey)),
       label: input.name.trim(),
       kind: 'market',
       ...(existing?.groupKey ? { groupKey: existing.groupKey } : {}),
@@ -855,6 +873,8 @@ export function AdvancedMeasurementSection({
     } catch (error) {
       if (isDraftConflict(error)) await recoverConflict('The setup changed before it could be published. Review the latest draft and publish again.')
       else setActionError(setupErrorMessage(error, 'Could not publish this setup.'))
+      // What the server refused is no longer what was checked, even where the draft itself stayed the same.
+      check.checkAgain()
     } finally {
       setBusyAction(null)
     }
@@ -885,7 +905,6 @@ export function AdvancedMeasurementSection({
       await service.createDraft(projectName, setup.activeRevision)
       setImportDraft(importDraftFor(projectDomain))
       setSitemap(null)
-      setPossibleMatches({})
       setSelectedQueryIds([])
       setAudience({ kind: 'none' })
       changeGroupMembershipCsv('')
@@ -948,9 +967,10 @@ export function AdvancedMeasurementSection({
     )
   }
 
-  const statuses = setupStepStatuses(authoring, allQueries, check.issues)
+  // Without a draft this is the published setup, which was checked before it went live.
+  const statuses = setupStepStatuses(authoring, allQueries, draft ? check.issues : [])
 
-  return (
+  return <UnsavedInput.Provider value={holdUnsavedInput}>
     <div className="space-y-6">
       {needsEngine ? (
         <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-copy-15 text-secondary">
@@ -968,6 +988,7 @@ export function AdvancedMeasurementSection({
           statuses={statuses}
           hasDraft={draft !== null}
           canEdit={canEdit}
+          isBusy={busyAction !== null}
           onStepChange={openStep}
           onDiscard={() => { void discardDraft() }}
           pages={{
@@ -985,6 +1006,7 @@ export function AdvancedMeasurementSection({
             onImportPattern: () => { void importPages(() => [sitemapImportInput(importDraft)]) },
             isImporting: busyAction === 'import',
             propertyCount: includedProperties.length,
+            pageCount: properties.length,
             importSummary: importSummary(authoring),
             onAddProperty: addProperty,
             onContinue: () => openStep('properties'),
@@ -997,6 +1019,7 @@ export function AdvancedMeasurementSection({
           statuses={statuses}
           hasDraft={draft !== null}
           canEdit={canEdit}
+          isBusy={busyAction !== null}
           onStepChange={openStep}
           onDiscard={() => { void discardDraft() }}
           properties={{
@@ -1016,7 +1039,7 @@ export function AdvancedMeasurementSection({
             },
             isBusy: busyAction !== null,
             onAddProperty: addProperty,
-            onSaveProperty: saveProperty,
+            onSaveNames: saveNames,
             onSetIncluded: setIncluded,
             onMatchProperty: matchProperty,
             onSaveGroup: saveGroup,
@@ -1031,6 +1054,7 @@ export function AdvancedMeasurementSection({
           statuses={statuses}
           hasDraft={draft !== null}
           canEdit={canEdit}
+          isBusy={busyAction !== null}
           onStepChange={openStep}
           onDiscard={() => { void discardDraft() }}
           queries={{
@@ -1057,7 +1081,7 @@ export function AdvancedMeasurementSection({
             onAssign: () => { void assignSelectedQueries() },
             isAssigning: busyAction === 'assignments',
             onSetProperties: setQueryProperties,
-            onUnassign: queryId => { void unassignQuery(queryId) },
+            onUnassign: unassignQuery,
             onAddQueries: canEdit && onCreateQueries ? addQueries : undefined,
             onAddQueryPerProperty: canEdit && !needsEngine && onCreateQueries ? addQueryPerProperty : undefined,
             onManageProjectQueries,
@@ -1087,6 +1111,7 @@ export function AdvancedMeasurementSection({
           statuses={statuses}
           hasDraft={draft !== null}
           canEdit={canEdit}
+          isBusy={busyAction !== null}
           onStepChange={openStep}
           onDiscard={() => { void discardDraft() }}
           review={{
@@ -1101,19 +1126,21 @@ export function AdvancedMeasurementSection({
               if (isQueryError) onRetryQueries?.()
               else check.checkAgain()
             },
-            issues: check.issues,
+            issues: check.issues ?? [],
             eachRun: reviewed?.eachRun ?? null,
             changes: reviewed && publishedChanges(reviewed, publishedPlan),
-            onSaveProperty: saveProperty,
+            onSaveNames: saveNames,
             onEditStep: openStep,
             sweepActive,
             canPublish: reviewed !== null && !busyAction && !sweepActive,
             isPublishing: busyAction === 'publish',
+            isBusy: busyAction !== null,
             onPublish: () => { void publishSetup() },
             onBack: () => openStep('queries'),
           }}
         />
       )}
     </div>
-  )
+    {unsavedInput.dialog}
+  </UnsavedInput.Provider>
 }

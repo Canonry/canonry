@@ -71,8 +71,10 @@ test('fixes a shared name where the check reports it, then publishes exactly the
   expectNoInternalWords()
 
   fireEvent.click(screen.getByRole('button', { name: 'Edit names' }))
-  const form = within(screen.getByRole('form', { name: 'Names for Property 002' }))
-  fireEvent.change(form.getByLabelText('Names that count as a mention'), { target: { value: 'Property 002\nHarbor West' } })
+  const form = within(screen.getByRole('form', { name: 'Names for Property 001 and Property 002' }))
+  for (const [name, names] of [['Property 001', 'Property 001\nHarbor East'], ['Property 002', 'Property 002\nHarbor West']] as const) {
+    fireEvent.change(within(form.getByRole('group', { name })).getByLabelText('Names that count as a mention'), { target: { value: names } })
+  }
   const check = vi.mocked(fake.service.diffPreview)
   const answer = check.getMockImplementation()!
   let release = () => {}
@@ -81,7 +83,10 @@ test('fixes a shared name where the check reports it, then publishes exactly the
   fireEvent.click(form.getByRole('button', { name: 'Save names' }))
 
   expect(await screen.findByText('Checking your setup…')).toBeTruthy()
-  expect(fake.service.upsertTarget).toHaveBeenCalledWith(PROJECT, '"mpd_7"', { ...targets[1], aliases: ['Property 002', 'Harbor West'] })
+  expect(vi.mocked(fake.service.upsertTarget).mock.calls).toEqual([
+    [PROJECT, '"mpd_7"', { ...targets[0], aliases: ['Property 001', 'Harbor East'] }],
+    [PROJECT, '"mpd_8"', { ...targets[1], aliases: ['Property 002', 'Harbor West'] }],
+  ])
   expect(publishButton()).toHaveProperty('disabled', true)
   release()
   expect(await screen.findByText('Ready to publish.')).toBeTruthy()
@@ -91,7 +96,38 @@ test('fixes a shared name where the check reports it, then publishes exactly the
   fireEvent.click(publishButton())
   await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1))
   expect(fake.service.publish).toHaveBeenCalledTimes(1)
-  expect(fake.service.publish).toHaveBeenCalledWith(PROJECT, '"mpd_8"', { expectedActiveRevision: 4, expectedCompiledChecksum: checksumOf(8) })
+  expect(fake.service.publish).toHaveBeenCalledWith(PROJECT, '"mpd_9"', { expectedActiveRevision: 4, expectedCompiledChecksum: checksumOf(9) })
+})
+
+test('publishes after a refused try, once the setup is checked under the settings that changed', async () => {
+  const onPublished = vi.fn()
+  const fake = createFakeService({ initialDraft: readyDraft() })
+  renderSection(fake, { onPublished })
+  await openStep('Review')
+  await screen.findByText('Ready to publish.')
+  fake.changeSettings()
+  fireEvent.click(publishButton())
+  expect((await screen.findByRole('alert')).textContent).toBe('The setup changed before it could be published. Review the latest draft and publish again.')
+  expect(onPublished).not.toHaveBeenCalled()
+
+  await clickReady('Publish setup')
+  await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1))
+  expect(fake.service.publish).toHaveBeenLastCalledWith(PROJECT, '"mpd_7"', { expectedActiveRevision: 4, expectedCompiledChecksum: checksumOf(7, 1) })
+})
+
+test('goes back to the step that has work left when someone else leaves every Property out', async () => {
+  const fake = createFakeService({ initialDraft: readyDraft() })
+  renderSection(fake)
+  await openStep('Review')
+  await screen.findByText('Ready to publish.')
+  fake.changeElsewhere(authoring => {
+    authoring.targets[0]!.status = 'excluded'
+    authoring.assignments = []
+  })
+  fireEvent.click(publishButton())
+  expect(await screen.findByRole('heading', { name: 'Properties' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('Review the latest draft and publish again.')
+  expect(await stepButton('Review')).toHaveProperty('disabled', true)
 })
 
 test('keeps publishing closed while a sweep still uses the published setup', async () => {
@@ -105,18 +141,34 @@ test('keeps publishing closed while a sweep still uses the published setup', asy
   expect(publishButton()).toHaveProperty('disabled', false)
 })
 
-test('says when the setup could not be checked, and checks it again on request', async () => {
-  const fake = createFakeService({ initialDraft: readyDraft() })
-  vi.mocked(fake.service.diffPreview).mockRejectedValueOnce(new ApiError('Target compiler stopped.', 500))
-  renderSection(fake)
+test('ticks no step without an answer from the check, and keeps the problems it knows while a later check fails', async () => {
+  let isOwned = false
+  const fake = createFakeService({
+    initialDraft: readyDraft(),
+    checks: () => isOwned ? [] : [{ ruleId: 'target-url-matcher-unowned', severity: 'fail', path: ['targets', 0, 'urlMatchers', 0], message: '' }],
+  })
+  const stopped = new ApiError('Target compiler stopped.', 500)
+  const check = vi.mocked(fake.service.diffPreview).mockRejectedValueOnce(stopped)
+  const view = renderSection(fake, { projectRevision: 1 })
   await openStep('Review')
+  const checkFailed = async (properties: string) => {
+    expect((await screen.findByRole('alert')).textContent).toContain('Could not check this setup.')
+    expect((await stepButton('Properties')).textContent).toBe(properties)
+    expect(publishButton()).toHaveProperty('disabled', true)
+    expectNoInternalWords()
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
+  }
 
-  expect((await screen.findByRole('alert')).textContent).toContain('Could not check this setup.')
-  expect(publishButton()).toHaveProperty('disabled', true)
-  expectNoInternalWords()
-  fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-  await clickReady('Publish setup')
-  expect(screen.queryByText('Could not check this setup.')).toBeNull()
+  await checkFailed('2Properties1, no groups')
+  expect(await screen.findByText('One thing to fix before you can publish.')).toBeTruthy()
+  // The problem names project settings as a way out, so a change there is checked without a click.
+  isOwned = true
+  check.mockRejectedValueOnce(stopped)
+  view.update({ projectRevision: 2 })
+  await checkFailed('!Properties1 to fix')
+  expect(await screen.findByText('Ready to publish.')).toBeTruthy()
+  expect((await stepButton('Properties')).textContent).toBe('Properties1, no groupsDone')
+  expect(publishButton()).toHaveProperty('disabled', false)
 })
 
 test('shows ten problems at a time, and edits names in place only for a few Properties', async () => {

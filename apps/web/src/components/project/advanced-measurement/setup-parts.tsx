@@ -1,7 +1,8 @@
-import { useContext, type ReactNode } from 'react'
+import { useContext, type ComponentProps, type ReactNode } from 'react'
 import { AlertTriangle, Check, X } from 'lucide-react'
 
 import { cn } from '../../../lib/utils.js'
+import { DataTableSearch } from '../../shared/DataTableControls.js'
 import { TickBox } from '../../shared/SettingRows.js'
 import { ToneBadge } from '../../shared/ToneBadge.js'
 import { PageHead, PageHeadTarget } from '../page-head.js'
@@ -97,6 +98,15 @@ export function CountedFilter<Id extends string>({ label, options, value, onChan
           {option.label} <span className="ml-0.5 font-normal tabular-nums text-secondary">{option.count}</span>
         </button>
       ))}
+    </div>
+  )
+}
+
+/** The search of a list inside a form. The list follows the typing, so Enter there must not send the form. */
+export function FormSearch(props: ComponentProps<typeof DataTableSearch>) {
+  return (
+    <div className="contents" onKeyDown={event => { if (event.key === 'Enter') event.preventDefault() }}>
+      <DataTableSearch {...props} />
     </div>
   )
 }

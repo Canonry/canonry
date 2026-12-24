@@ -17,7 +17,7 @@ const headings = { import: 'Add Properties', properties: 'Properties', queries: 
 
 function renderWizard(overrides: Partial<ComponentProps<typeof AdvancedMeasurementSetupWizard>> = {}) {
   const element = (next: typeof overrides) => {
-    const props = { currentStep: 'properties' as const, statuses, hasDraft: true, canEdit: true, onDiscard: vi.fn(), onStepChange: vi.fn(), ...overrides, ...next }
+    const props = { currentStep: 'properties' as const, statuses, hasDraft: true, canEdit: true, isBusy: false, onDiscard: vi.fn(), onStepChange: vi.fn(), ...overrides, ...next }
     return <AdvancedMeasurementSetupWizard {...props}><h2>{headings[props.currentStep]}</h2></AdvancedMeasurementSetupWizard>
   }
   const view = render(element({}))
@@ -35,6 +35,9 @@ test('says in words where each step stands, and opens every step that is not loc
   // Someone else can empty the setup while Review is open.
   update({ currentStep: 'review' })
   expect(steps[3]).toHaveProperty('disabled', false)
+  // A form can still answer that its change was not saved.
+  update({ isBusy: true })
+  for (const button of screen.getAllByRole('button')) expect(button, button.textContent!).toHaveProperty('disabled', true)
 })
 
 test('moves focus to the heading of a step that opens, and leaves it alone on the first one', () => {

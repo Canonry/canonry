@@ -4,7 +4,7 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 import { ApiError } from '../src/api.js'
 import { getToasts, resetToasts } from '../src/lib/toast-store.js'
 import {
-  PROJECT, QUERIES, choose, clickReady, createFakeService, draftFixture, expectNoInternalWords, group, openStep, property, renderSection, settle, tick, type,
+  PROJECT, QUERIES, choose, clickReady, createFakeService, draftFixture, expectNoInternalWords, group, openStep, property, renderSection, settle, stepButton, tick, type, type StepName,
 } from './advanced-measurement-fixture.js'
 
 afterEach(() => {
@@ -118,13 +118,14 @@ test('changes what one query is checked for in its own row, and only unassigns o
   expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual(['Unassign'])
   pick('Unassign')
   await waitFor(() => expect(lastToast()).toBe('Query unassigned.'))
+  // The row is gone, and its button with it.
+  expect(document.activeElement).toBe(screen.getByRole('table', { name: 'Queries' }).parentElement)
   expect(fake.service.removeAssignment).toHaveBeenCalledWith(PROJECT, '"mpd_7"', ['property-001', 'property-002'], 'q-dropped')
   expect(screen.queryByText('Unavailable tracked query')).toBeNull()
 
   click('Change event venues nearby')
   pick('Change Properties')
   const form = within(screen.getByRole('form', { name: 'Properties for event venues nearby' }))
-  expect(screen.getByRole('button', { name: 'Continue' })).toHaveProperty('disabled', true)
   tick('Property 001', 'Property 002')
   expect(form.getByRole('button', { name: 'Tick a Property' })).toHaveProperty('disabled', true)
   tick('Property 002')
@@ -132,25 +133,46 @@ test('changes what one query is checked for in its own row, and only unassigns o
   vi.mocked(fake.service.replaceAssignments).mockRejectedValueOnce(new ApiError('Target property-002 is invalid', 400))
   click('Check for 1 Property')
   expect((await form.findByRole('alert')).textContent).toBe('Could not change the Properties of this query.')
+  // Someone else adds a Property and checks the same query for it.
+  fake.changeElsewhere(authoring => {
+    authoring.targets.push(property(3))
+    authoring.assignments.push({ ...authoring.assignments[0]!, targetKey: 'property-003' })
+  })
   await clickReady('Check for 1 Property')
+  await clickReady('Check for 2 Properties')
 
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Change event venues nearby' })))
-  expect(lastToast()).toBe('Query assigned to 1 Property.')
-  expect(fake.service.replaceAssignments).toHaveBeenLastCalledWith(PROJECT, '"mpd_8"', {
-    targetKeys: ['property-002'], queryIds: ['q-nearby'], contextOverride: { providers: ['openai'], models: { openai: 'gpt-5-search' } },
+  expect(lastToast()).toBe('Query assigned to 2 Properties.')
+  expect(fake.service.replaceAssignments).toHaveBeenLastCalledWith(PROJECT, '"mpd_9"', {
+    targetKeys: ['property-002', 'property-003'], queryIds: ['q-nearby'], contextOverride: { providers: ['openai'], models: { openai: 'gpt-5-search' } },
   })
-  expect(checkedFor('event venues nearby')).toBe('Property 002')
+  expect(checkedFor('event venues nearby')).toBe('Property 002 and Property 003')
+
+  // In the list of open queries the row goes with the change, and its button with it.
+  click(/^Not assigned/)
+  click('Change private event spaces')
+  pick('Choose Properties')
+  tick('Property 001')
+  await clickReady('Check for 1 Property')
+  await waitFor(() => expect(screen.getByText('Every query is assigned.').parentElement).toBe(document.activeElement))
 })
 
 test('checks an assignment again after it could not be checked, and after someone else changed the setup', async () => {
   const fake = createFakeService({ initialDraft: draftFixture({ targets: [property(1), property(2)], baseActiveRevision: 4 }) })
-  vi.mocked(fake.service.previewAssignments).mockRejectedValueOnce(new ApiError('Internal error', 500))
+  const preview = vi.mocked(fake.service.previewAssignments)
+  const answer = preview.getMockImplementation()!
+  preview.mockRejectedValueOnce(new ApiError('Internal error', 500))
+    // This answer is about a newer setup than the one on the screen.
+    .mockImplementationOnce((...input) => { fake.changeElsewhere(); return answer(...input) })
   renderSection(fake)
   await openStep('Queries')
-  await settle(() => { tick('Select event venues nearby'); choose('Check for', 'Every Property (2)') })
-  expect(within(bar()!).getByRole('alert').textContent).toBe('Could not check what this adds. Try again')
-  expect(screen.getByRole('button', { name: 'Assign' })).toHaveProperty('disabled', true)
-  click('Try again')
+  tick('Select event venues nearby')
+  choose('Check for', 'Every Property (2)')
+  for (const reason of ['Could not check what this adds.', 'The setup changed while this was being checked.']) {
+    expect((await within(bar()!).findByText(reason, { exact: false })).textContent).toBe(`${reason} Try again`)
+    expect(screen.getByRole('button', { name: 'Assign' })).toHaveProperty('disabled', true)
+    click('Try again')
+  }
   expect(await screen.findByText('Adds 2 requests to each run, 2 in total')).toBeTruthy()
 
   fake.changeElsewhere(authoring => { authoring.targets.push(property(3)) })
@@ -160,8 +182,8 @@ test('checks an assignment again after it could not be checked, and after someon
   click('Assign')
   await waitFor(() => expect(lastToast()).toBe('1 query assigned to every Property.'))
   expect(vi.mocked(fake.service.applyAssignments).mock.calls).toEqual([
-    [PROJECT, '"mpd_7"', { targetKeys: ['property-001', 'property-002'], queryIds: ['q-nearby'] }],
-    [PROJECT, '"mpd_8"', { targetKeys: ['property-001', 'property-002', 'property-003'], queryIds: ['q-nearby'] }],
+    [PROJECT, '"mpd_8"', { targetKeys: ['property-001', 'property-002'], queryIds: ['q-nearby'] }],
+    [PROJECT, '"mpd_9"', { targetKeys: ['property-001', 'property-002', 'property-003'], queryIds: ['q-nearby'] }],
   ])
 })
 
@@ -259,20 +281,76 @@ test('makes and changes a market from exactly the ticked runs of a Property', as
   await openStep('Queries')
   fireEvent.click(screen.getByText('Markets (2)'))
   click('Add market')
-  type('Market name', 'Austin')
-  fireEvent.click(screen.getByRole('checkbox', { name: /Property 001.*Austin.*Non-brand/ }))
+  type('Market name', 'dallas')
+  const austin = () => screen.getByRole('checkbox', { name: /Property 001.*Austin.*Non-brand/ })
+  fireEvent.click(austin())
   expect(screen.getByRole('checkbox', { name: /Property 001.*Dallas.*Non-brand/ })).toHaveProperty('checked', false)
-  expect(screen.getByRole('button', { name: 'Save or cancel the market to continue' })).toHaveProperty('disabled', true)
+  // The list follows the typing. Enter there would save a market that is not finished.
+  expect(fireEvent.keyDown(screen.getByLabelText('Find assignments'), { key: 'Enter' })).toBe(false)
+  click('Save market')
+  expect((await screen.findByRole('alert')).textContent).toBe('A market with this name already exists. Edit it, or choose another name.')
+  type('Market name', 'Austin')
   click('Save market')
   expect(await screen.findByText('Markets (3)')).toBeTruthy()
   expect(saved()).toEqual({ stableKey: 'market-austin', label: 'Austin', kind: 'market', usageEdges: [run('austin')] })
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Add market' }))
 
   await clickReady('Edit Dallas market')
   type('Market name', 'Dallas customers')
+  fireEvent.click(austin())
+  fake.changeElsewhere(({ reportingScopes: [first] = [] }) => { first!.usageEdges.push(run('waco', 'property-002')) })
   click('Save market')
-  await clickReady('Continue')
-  expect(saved()).toEqual({ stableKey: 'market-dallas', label: 'Dallas customers', kind: 'market', groupKey: 'group-texas', usageEdges: [run('dallas')] })
-  await screen.findByRole('heading', { name: 'Review and publish' })
+  expect(await screen.findByText('3 assignments selected')).toBeTruthy()
+  await clickReady('Save market')
+  await waitFor(() => expect(saved()).toEqual({
+    stableKey: 'market-dallas', label: 'Dallas customers', kind: 'market', groupKey: 'group-texas', usageEdges: [run('dallas'), run('austin'), run('waco', 'property-002')],
+  }))
+})
+
+test('does not save a market without a run that is gone from the setup', async () => {
+  const { initialDraft } = marketsDraft()
+  const fake = createFakeService({ initialDraft })
+  renderSection(fake)
+  await openStep('Queries')
+  fireEvent.click(screen.getByText('Markets (2)'))
+  click('Edit Statewide market')
+  type('Market name', 'All of Texas')
+  fake.changeElsewhere(({ assignments: [, second] }) => { second!.executionContexts = [] })
+  click('Save market')
+  await screen.findByText('This setup changed in another session. The latest one is loaded, so check it and save again.')
+  await clickReady('Save market')
+  expect(await screen.findByText('A selected assignment changed. Cancel, open the market again and check its assignments.')).toBeTruthy()
+  expect(fake.authoring().reportingScopes!.map(({ label, usageEdges }) => [label, usageEdges.length])).toEqual([['Dallas', 1], ['Statewide', 2]])
+})
+
+test('asks before another step takes away what is typed, whichever form it is in', async () => {
+  const fake = createFakeService(marketsDraft())
+  renderSection(fake, { onCreateQueries: createdQueries() })
+  const addPanel = () => screen.getByRole('button', { name: 'Add queries', expanded: true })
+  const forms: [name: string, step: StepName, next: StepName, fill: () => void][] = [
+    ['names', 'Properties', 'Queries', () => { click('Edit names for Property 001'); type('Property name', 'Harbor House') }],
+    ['new Property', 'Properties', 'Import', () => { click('Add Property'); type('Property name', 'Harbor House') }],
+    ['group', 'Properties', 'Review', () => { click(/^Texas/); click('Edit group'); type('Competitor domains (optional)', 'rival.example') }],
+    ['Properties of a query', 'Queries', 'Import', () => { click('Change event venues nearby'); pick('Change Properties'); tick('Property 001') }],
+    ['market', 'Queries', 'Review', () => { fireEvent.click(screen.getByText('Markets (2)')); click('Edit Dallas market'); type('Market name', 'Dallas customers') }],
+    ['new queries', 'Queries', 'Properties', () => { click('Add queries'); type('New queries', 'harbor hotels'); fireEvent.click(addPanel()) }],
+  ]
+  for (const [name, step, next, fill] of forms) {
+    await openStep(step)
+    fill()
+    fireEvent.click(await stepButton(next))
+    const question = within(screen.getByRole('dialog', { name: 'Discard what you typed?' }))
+    if (name !== 'new queries') fireEvent.click(question.getByRole('button', { name: 'Discard it' }))
+    else fireEvent.click(question.getByRole('button', { name: 'Keep editing' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect((await stepButton(name === 'new queries' ? step : next)).getAttribute('aria-current'), name).toBe('step')
+  }
+  // The closed panel still holds them.
+  click('Add queries')
+  expect(screen.getByLabelText('New queries')).toHaveProperty('value', 'harbor hotels')
+  type('New queries', '')
+  await openStep('Import')
+  for (const [method, call] of Object.entries(fake.service)) if (!/^(?:load|diffPreview)/.test(method)) expect(call, method).not.toHaveBeenCalled()
 })
 
 test('moves one market to another engine, and leaves a market that shares a run with it alone', async () => {

@@ -10,9 +10,14 @@ import { DataTableSearch, ShowMoreRows } from '../../shared/DataTableControls.js
 import { Fold } from '../../shared/Fold.js'
 import { Field, Fields } from '../../shared/SettingRows.js'
 import { Button } from '../../ui/button.js'
-import { DraftPropertyEditor } from './DraftPropertyEditor.js'
+import { AddPropertyForm } from './AddPropertyForm.js'
+import { DraftNamesForm } from './DraftNamesForm.js'
 import { GroupMembershipImportPanel, type GroupMembershipImport } from './GroupMembershipImport.js'
-import { changeSelection, type SetupGroup, type SetupGroupInput, type SetupProperty, type SetupPropertyInput } from './setup-model.js'
+import { useFocusAfter, useRebase, useUnsavedInput } from './setup-forms.js'
+import {
+  changeSelection, domainsIn, sameValues, withChanges, withOpenRow,
+  type SetupGroup, type SetupGroupInput, type SetupNewProperty, type SetupProperty, type SetupPropertyNames,
+} from './setup-model.js'
 import {
   ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, Notice, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
   TickAllHead, TickAllLine, TickCell, ViewerNotice, type AdvancedMeasurementAccess,
@@ -26,8 +31,8 @@ export interface AdvancedMeasurementPropertiesStepProps {
   brandNames: readonly string[]
   membershipImport: GroupMembershipImport
   isBusy: boolean
-  onAddProperty: (property: SetupPropertyInput) => Promise<string | null>
-  onSaveProperty: (propertyId: string, property: SetupPropertyInput) => Promise<string | null>
+  onAddProperty: (property: SetupNewProperty) => Promise<string | null>
+  onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
   /** Measures these Properties, or leaves them out of the setup, its groups and its queries. */
   onSetIncluded: (propertyIds: readonly string[], included: boolean) => Promise<boolean>
   /** A new page is one of the Properties the setup already has, at another address. */
@@ -77,7 +82,7 @@ function MentionNames({ property }: { property: SetupProperty }) {
 
 function groupsOf(property: SetupProperty, groups: readonly SetupGroup[]): ReactNode {
   if (property.state === 'left-out') return <span className="text-secondary">Left out</span>
-  if (property.state === 'new') return property.matches.length > 0 ? `New page, maybe ${listed(property.matches.map(match => match.name))}` : 'New page'
+  if (property.state === 'new') return property.matches.length > 0 ? `New page, maybe ${listed([...new Set(property.matches.map(match => match.name))])}` : 'New page'
   const names = groups.filter(group => property.groupIds.includes(group.id)).map(group => group.name)
   return names.length > 0 ? names.join(', ') : <span className="text-secondary">No group</span>
 }
@@ -90,7 +95,7 @@ export function AdvancedMeasurementPropertiesStep({
   membershipImport,
   isBusy,
   onAddProperty,
-  onSaveProperty,
+  onSaveNames,
   onSetIncluded,
   onMatchProperty,
   onSaveGroup,
@@ -105,14 +110,15 @@ export function AdvancedMeasurementPropertiesStep({
   const [panel, setPanel] = useState<'add' | 'import' | null>(null)
   const [openRowId, setOpenRowId] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const editTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const addRef = useRef<HTMLButtonElement>(null)
+  const editRef = useRef<HTMLButtonElement | null>(null)
   const viewer = access === 'viewer'
 
   const included = properties.filter(property => property.state === 'included')
   const newPages = properties.filter(property => property.state === 'new')
   const filters: { id: string; label: string; rows: readonly SetupProperty[]; group?: SetupGroup }[] = [
     { id: 'all', label: 'All', rows: properties },
-    ...groups.map(group => ({ id: `group:${group.id}`, label: group.name, group, rows: included.filter(property => property.groupIds.includes(group.id)) })),
+    ...groups.map(group => ({ id: `group:${group.id}`, label: group.name, group, rows: properties.filter(property => property.groupIds.includes(group.id)) })),
     ...(groups.length > 0 ? [{ id: 'no-group', label: 'No group', rows: included.filter(property => property.groupIds.length === 0) }] : []),
     { id: 'left-out', label: 'Left out', rows: properties.filter(property => property.state === 'left-out') },
     ...(newPages.length > 0 ? [{ id: 'new', label: 'New', rows: newPages }] : []),
@@ -120,21 +126,14 @@ export function AdvancedMeasurementPropertiesStep({
   // A removed group takes its filter with it.
   const filter = filters.find(option => option.id === filterId) ?? filters[0]!
   const matching = filter.rows.filter(property => matchesSearch(property, search))
-  const shown = matching.slice(0, rowLimit)
+  const shown = withOpenRow(matching.slice(0, rowLimit), properties, openRowId)
   const selected = new Set(selectedIds)
   const picked = properties.filter(property => selected.has(property.id))
   const allShownPicked = shown.length > 0 && shown.every(property => selected.has(property.id))
   const hosts = properties.flatMap(property => property.urls.slice(0, 1)).map(url => hostOf(url))
   const severalHosts = hosts.some(host => host !== hosts[0])
-  // A row that a filter or a search hides takes its open form with it.
-  const editingId = shown.some(property => property.id === openRowId) ? openRowId : null
-
-  // The row's Edit button is back, and enabled again, only once the closed form has rendered.
-  useEffect(() => {
-    if (editingId !== null || !editTriggerRef.current) return
-    editTriggerRef.current.focus()
-    editTriggerRef.current = null
-  }, [editingId])
+  const editingId = properties.some(property => property.id === openRowId) ? openRowId : null
+  useFocusAfter(editingId !== null, editRef, listRef)
 
   function pickShown(pick: boolean) {
     const ids = shown.map(property => property.id)
@@ -159,10 +158,16 @@ export function AdvancedMeasurementPropertiesStep({
     if (await onMatchProperty(property.id, existing.id)) finishSelection(`${existing.name} now has the new page.`)
   }
 
-  async function saveGroup(group: Omit<SetupGroupInput, 'propertyIds'>, members: readonly string[] = []) {
+  async function saveGroup(group: Omit<SetupGroupInput, 'propertyIds' | 'addedIds'>, members: readonly string[] = []) {
     const ids = picked.map(property => property.id)
-    const failure = await onSaveGroup({ ...group, propertyIds: [...members, ...ids.filter(id => !members.includes(id))] })
+    const failure = await onSaveGroup({ ...group, propertyIds: [...members, ...ids.filter(id => !members.includes(id))], addedIds: ids })
     if (failure === null) finishSelection(`${countedProperties(ids.length)} added to ${group.name.trim()}.`)
+    return failure
+  }
+
+  async function saveNames(names: readonly SetupPropertyNames[]) {
+    const failure = await onSaveNames(names)
+    if (failure === null) setOpenRowId(null)
     return failure
   }
 
@@ -181,13 +186,18 @@ export function AdvancedMeasurementPropertiesStep({
     else finishSelection(`${countedProperties(removed.length)} removed from ${group.name}.`)
   }
 
+  function closePanel() {
+    setPanel(null)
+    addRef.current?.focus()
+  }
+
   return (
     <section aria-labelledby="advanced-measurement-properties-heading" aria-busy={isBusy} className="space-y-6">
       <StepHeading
         id="advanced-measurement-properties-heading"
         description={viewer ? undefined : 'Tick Properties to put them in a group or leave them out.'}
         actions={viewer ? undefined : <>
-          <Button type="button" variant="outline" className={ACTION} aria-expanded={panel === 'add'} onClick={() => setPanel(panel === 'add' ? null : 'add')}>
+          <Button ref={addRef} type="button" variant="outline" className={ACTION} aria-expanded={panel === 'add'} onClick={() => setPanel(panel === 'add' ? null : 'add')}>
             <Plus className="size-4" aria-hidden="true" />Add Property
           </Button>
           <Button type="button" variant="outline" className={ACTION} aria-expanded={panel === 'import'} onClick={() => setPanel(panel === 'import' ? null : 'import')}>
@@ -202,7 +212,7 @@ export function AdvancedMeasurementPropertiesStep({
       {viewer || panel === null ? null : (
         <div className="rounded-xl border border-(--line-control) bg-(--card) p-5 sm:p-6">
           {panel === 'add'
-            ? <DraftPropertyEditor onSave={onAddProperty} onCancel={() => setPanel(null)} />
+            ? <AddPropertyForm onAdd={onAddProperty} onClose={closePanel} />
             : <GroupMembershipImportPanel value={membershipImport} />}
         </div>
       )}
@@ -280,7 +290,12 @@ export function AdvancedMeasurementPropertiesStep({
                               menuLabel={`What ${property.name} is`}
                               disabled={isBusy}
                               items={[
-                                ...property.matches.map(match => ({ key: match.id, label: `Same Property as ${match.name}`, onSelect: () => { void matchProperty(property, match) } })),
+                                ...property.matches.map(match => ({
+                                  key: match.id,
+                                  label: `Same Property as ${match.name}`,
+                                  description: match.url && pageAddress(match.url, severalHosts),
+                                  onSelect: () => { void matchProperty(property, match) },
+                                })),
                                 { key: 'add', label: 'Add as a new Property', onSelect: () => { void setIncluded([property.id], true) } },
                                 { key: 'leave-out', label: 'Leave out', onSelect: () => { void setIncluded([property.id], false) } },
                               ]}
@@ -296,7 +311,7 @@ export function AdvancedMeasurementPropertiesStep({
                               disabled={isBusy || editingId !== null}
                               aria-expanded={editing}
                               aria-label={`Edit names for ${property.name}`}
-                              onClick={event => { editTriggerRef.current = event.currentTarget; setOpenRowId(property.id) }}
+                              onClick={event => { editRef.current = event.currentTarget; setOpenRowId(property.id) }}
                             >
                               Edit
                             </Button>
@@ -307,16 +322,7 @@ export function AdvancedMeasurementPropertiesStep({
                     {editing ? (
                       <tr className="border-b border-(--line-row)">
                         <td colSpan={5} className="pt-2 pb-8 sm:pl-15">
-                          <DraftPropertyEditor
-                            property={property}
-                            brandNames={brandNames}
-                            onCancel={() => setOpenRowId(null)}
-                            onSave={async input => {
-                              const failure = await onSaveProperty(property.id, input)
-                              if (failure === null) setOpenRowId(null)
-                              return failure
-                            }}
-                          />
+                          <DraftNamesForm properties={[property]} brandNames={brandNames} onSave={saveNames} onCancel={() => setOpenRowId(null)} />
                         </td>
                       </tr>
                     ) : null}
@@ -327,7 +333,7 @@ export function AdvancedMeasurementPropertiesStep({
           </>}
         </div>
         <ShowMoreRows
-          visibleCount={shown.length}
+          visibleCount={Math.min(rowLimit, matching.length)}
           totalCount={matching.length}
           itemLabel="Properties"
           initialLimit={PROPERTY_ROWS}
@@ -354,7 +360,7 @@ export function AdvancedMeasurementPropertiesStep({
       {viewer ? null : (
         <StepActions className="pt-2">
           <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={onBack}>Back</Button>
-          <Button type="button" className={ACTION} disabled={isBusy || included.length === 0 || editingId !== null} onClick={onContinue}>
+          <Button type="button" className={ACTION} disabled={isBusy || included.length === 0} onClick={onContinue}>
             {included.length === 0 ? 'Include a Property to continue' : `Continue with ${countedProperties(included.length)}`}
           </Button>
         </StepActions>
@@ -368,7 +374,7 @@ function AddToGroup({ groups, count, disabled, onSave }: {
   groups: readonly SetupGroup[]
   count: number
   disabled: boolean
-  onSave: (group: Omit<SetupGroupInput, 'propertyIds'>, members?: readonly string[]) => Promise<string | null>
+  onSave: (group: Omit<SetupGroupInput, 'propertyIds' | 'addedIds'>, members?: readonly string[]) => Promise<string | null>
 }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
@@ -461,6 +467,13 @@ function GroupCard({ group, readOnly, isBusy, onSave, onRemove }: {
   const [name, setName] = useState(group.name)
   const [competitorDomains, setCompetitorDomains] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const editRef = useRef<HTMLButtonElement>(null)
+  useFocusAfter(editing, editRef)
+  useUnsavedInput(editing && (name.trim() !== group.name || !sameValues(domainsIn(competitorDomains), group.competitors)))
+  useRebase({ name: group.name, competitors: group.competitors }, (before, latest) => {
+    setName(mine => mine === before.name ? latest.name : mine)
+    setCompetitorDomains(mine => withChanges(before.competitors, domainsIn(mine), latest.competitors).join(', '))
+  })
 
   function edit() {
     setName(group.name)
@@ -505,7 +518,7 @@ function GroupCard({ group, readOnly, isBusy, onSave, onRemove }: {
           </div>
           {readOnly ? null : (
             <div className="flex flex-wrap gap-2">
-              <Button type="button" size="sm" variant="outline" disabled={isBusy} onClick={edit}>Edit group</Button>
+              <Button ref={editRef} type="button" size="sm" variant="outline" disabled={isBusy} onClick={edit}>Edit group</Button>
               <Button type="button" size="sm" variant="ghost" disabled={isBusy || group.hasSubgroups} onClick={onRemove}>Remove group</Button>
             </div>
           )}
