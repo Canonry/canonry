@@ -152,7 +152,10 @@ export function DataTableSearch({
           onChange(event.target.value)
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Enter') trackUiSearchInput(event.currentTarget.value, true)
+          if (event.key !== 'Enter') return
+          // The list follows the typing already. Enter must not send a form that the list is part of.
+          event.preventDefault()
+          trackUiSearchInput(event.currentTarget.value, true)
         }}
         aria-label={label}
         placeholder={placeholder}

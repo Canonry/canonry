@@ -2,8 +2,9 @@ import { measurementDraftCompileCheckSchema } from '@canonry/canonry-contracts'
 import type {
   DraftMutationResponse,
   MeasurementDraftAuthoring,
+  MeasurementDiscoveryFolder,
+  MeasurementDiscoveryResponse,
   MeasurementDraftContextOverride,
-  MeasurementDraftCompilePreviewResponse,
   MeasurementDraftDiffPreviewResponse,
   MeasurementDraftResponse,
   MeasurementDraftApplyGroupMembershipResponse,
@@ -18,11 +19,11 @@ import type {
 import {
   getApiV1ProjectsByNameMeasurementPlanDraft,
   getApiV1ProjectsByNameMeasurementSetup,
+  postApiV1ProjectsByNameMeasurementDiscovery,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplyAssignments,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplyGroupMembership,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplyPairedAssignments,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplySitemapSelection,
-  postApiV1ProjectsByNameMeasurementPlanDraftActionsCompilePreview,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsCreate,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsDiffPreview,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsDiscard,
@@ -118,12 +119,15 @@ export interface AdvancedMeasurementService {
   loadSetup(projectName: string): Promise<MeasurementSetupResponse>
   loadDraft(projectName: string): Promise<MeasurementDraftResponse>
   createDraft(projectName: string, expectedActiveRevision: number | null): Promise<DraftMutationResponse>
+  /** The sitemap's folders of pages on the project's own domains, largest first. Reads only. */
+  sitemapFolders(projectName: string, sitemapUrl: string): Promise<MeasurementDiscoveryFolder[]>
   importSitemap(projectName: string, etag: string, input: SitemapImportInput): Promise<DraftMutationResponse>
   applySitemapSelection(
     projectName: string,
     etag: string,
     selections: SitemapSelectionInput[],
-    selectedTargetKeys: string[],
+    /** The complete set of included Properties. Leave out to decide only the selections. */
+    selectedTargetKeys?: string[],
   ): Promise<DraftMutationResponse>
   previewAssignments(projectName: string, input: MeasurementAudienceAssignmentInput): Promise<MeasurementAudienceAssignmentPreview>
   applyAssignments(projectName: string, etag: string, input: MeasurementAudienceAssignmentInput): Promise<DraftMutationResponse>
@@ -149,7 +153,7 @@ export interface AdvancedMeasurementService {
   removeCompetitor(projectName: string, etag: string, groupKey: string, competitorKey: string): Promise<DraftMutationResponse>
   previewGroupMembership(projectName: string, input: { csv: string }): Promise<GroupMembershipPreview>
   applyGroupMembership(projectName: string, etag: string, input: GroupMembershipApplyInput): Promise<GroupMembershipApplyResponse>
-  compilePreview(projectName: string): Promise<MeasurementDraftCompilePreviewResponse>
+  /** The server's check of the saved draft, with its compiled plan and what publishing would change. */
   diffPreview(projectName: string): Promise<MeasurementDraftDiffPreviewResponse>
   publish(projectName: string, etag: string, input: {
     expectedActiveRevision: number | null
@@ -210,6 +214,11 @@ export const advancedMeasurementService: AdvancedMeasurementService = {
     headers: { 'Idempotency-Key': idempotencyKey() },
     body: { expectedActiveRevision },
   })),
+  sitemapFolders: async (projectName, sitemapUrl) => (await invokeWeb<MeasurementDiscoveryResponse>(() => postApiV1ProjectsByNameMeasurementDiscovery({
+    client: heyClient,
+    path: { name: projectName },
+    body: { sitemapUrl },
+  }))).folders,
   importSitemap: (projectName, etag, body) => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsImportSitemap({
     client: heyClient,
     path: { name: projectName },
@@ -220,7 +229,7 @@ export const advancedMeasurementService: AdvancedMeasurementService = {
     client: heyClient,
     path: { name: projectName },
     headers: mutationHeaders(etag),
-    body: { selections, selectedTargetKeys },
+    body: { selections, ...(selectedTargetKeys ? { selectedTargetKeys } : {}) },
   })),
   previewAssignments: (projectName, input) => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsPreviewAssignments({
     client: heyClient,
@@ -314,10 +323,6 @@ export const advancedMeasurementService: AdvancedMeasurementService = {
     path: { name: projectName },
     headers: mutationHeaders(etag),
     body: input,
-  })),
-  compilePreview: projectName => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsCompilePreview({
-    client: heyClient,
-    path: { name: projectName },
   })),
   diffPreview: projectName => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsDiffPreview({
     client: heyClient,

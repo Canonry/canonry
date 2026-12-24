@@ -49,14 +49,18 @@ export const indexes = {
     ['VisibilityScopePicker', 'groupById', 'groups', 'id', '*'],
   ],
   'apps/web/src/components/project/advanced-measurement/AdvancedMeasurementSection.tsx': [
-    ['AdvancedMeasurementSection.useMemo', 'projectQueryIds', '^queries', 'id'],
-    ['AdvancedMeasurementSection.createAndPairQuestions', 'idByText', 'refreshed', 'query', 'id'],
-    ['AdvancedMeasurementSection', '.counts.queries:size', 'viewDraft.authoring.assignments', 'queryId'],
+    ['AdvancedMeasurementSection.useMemo', 'return', '^queries', 'id'],
+    ['AdvancedMeasurementSection.importPages', 'known', '^draft.authoring.targets', 'stableKey'],
+    ['AdvancedMeasurementSection.addQueryPerProperty', 'idByText', 'saved', 'query', 'id'],
   ],
-  'apps/web/src/components/project/advanced-measurement/SetupQueriesGroupsReview.tsx': [
-    ['propertyNames', 'labels', 'properties', 'id', 'label'],
-    ['audienceOptionLabel', 'known', 'properties', 'id'],
-    ['AdvancedMeasurementQueriesStep', 'patternExpansions:list', 'patternPairs', 'text'],
+  'apps/web/src/components/project/advanced-measurement/setup-checks.ts': [
+    ['eachRun', 'queries:size', 'plan.executionNodes', 'queryId'],
+  ],
+  'apps/web/src/components/project/advanced-measurement/setup-steps.ts': [
+    ['setupStepStatuses', 'measured', 'authoring.assignments', 'targetKey'],
+  ],
+  'apps/web/src/components/project/advanced-measurement/setup-view.ts': [
+    ['setupProperties', 'names', 'authoring.targets', 'stableKey', 'label'],
   ],
   'apps/web/src/components/project/advanced-measurement/v1-report-adapter.ts': [
     ['adaptVersionOneMeasurementReport', 'targetConfig', 'plan.targets', 'stableKey', '*'],

@@ -2203,6 +2203,7 @@ function ProjectPageContent({
           key={projectName}
           projectName={projectName}
           projectDomain={model.project.canonicalDomain}
+          brandNames={effectiveBrandNames(model.project)}
           canEdit={canWrite}
           queries={portfolioQueriesQuery.data ?? []}
           isQueryLoading={isPortfolioQueriesLoading}

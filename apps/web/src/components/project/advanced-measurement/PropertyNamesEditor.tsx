@@ -3,11 +3,9 @@ import { Link } from '@tanstack/react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   effectiveBrandNames,
-  measurementTargetNameIssueMessage,
   measurementTargetNameIssues,
   type MeasurementDraftResponse,
   type MeasurementDraftTarget,
-  type MeasurementTargetNameIssue,
 } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameMeasurementPlanDraftOptions,
@@ -19,6 +17,7 @@ import { useAccount } from '../../../contexts/account-context.js'
 import { WriteButton } from '../../shared/AccessControls.js'
 import { InfoTooltip } from '../../shared/InfoTooltip.js'
 import { Button } from '../../ui/button.js'
+import { NameIssues } from './NameIssues.js'
 import { advancedMeasurementService, isDraftConflict, type AdvancedMeasurementService } from './service.js'
 
 /**
@@ -88,17 +87,6 @@ function NameList({ label, names }: { label: string; names: readonly string[] })
         {names.map(name => <li key={name} className="text-label-14 text-secondary">{name}</li>)}
       </ul>
     </div>
-  )
-}
-
-function IssueList({ id, issues }: { id: string; issues: readonly MeasurementTargetNameIssue[] }) {
-  if (issues.length === 0) return null
-  return (
-    <ul id={id} className="mt-2 space-y-1" aria-label="Name warnings">
-      {issues.map(issue => (
-        <li key={`${issue.field}:${issue.index}`} className="text-label-14 text-caution">{measurementTargetNameIssueMessage(issue)}</li>
-      ))}
-    </ul>
   )
 }
 
@@ -330,7 +318,7 @@ export function PropertyNamesSection({
               value={namesText}
               onChange={event => setNamesText(event.target.value)}
             />
-            <IssueList id={`${fieldId}-names-issues`} issues={nameIssues} />
+            <NameIssues id={`${fieldId}-names-issues`} issues={nameIssues} />
             {names.length === 0 ? <p className="mt-2 text-copy-14 text-caution">{PROPERTY_NAMES_COPY.noNames}</p> : null}
           </div>
           <div>
@@ -343,7 +331,7 @@ export function PropertyNamesSection({
               value={qualifiedText}
               onChange={event => setQualifiedText(event.target.value)}
             />
-            <IssueList id={`${fieldId}-qualified-issues`} issues={qualifiedIssues} />
+            <NameIssues id={`${fieldId}-qualified-issues`} issues={qualifiedIssues} />
             <p id={`${fieldId}-qualified-note`} className="mt-2 max-w-3xl text-copy-14 text-secondary">{PROPERTY_NAMES_COPY.qualifiedNote}</p>
           </div>
           <p className="text-copy-14 text-secondary">{PROPERTY_NAMES_COPY.draftOnly}</p>

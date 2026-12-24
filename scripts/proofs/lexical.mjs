@@ -26,6 +26,7 @@ const registry = Object.entries({
     WhatChanged: [false, true, false],
     EmbeddedVisibilityTrendSection: 1,
   },
+  'apps/web/src/components/project/advanced-measurement/setup-model.ts': { coverageLabels: 1 },
   'apps/web/src/components/shared/OpenRouterModelPicker.tsx': { OpenRouterModelPicker: 1 },
   'apps/web/src/lib/highlight.ts': { highlightTermsInText: 1 },
   'apps/web/src/lib/visibility-checks.ts': { visibilityChecks: 1 },

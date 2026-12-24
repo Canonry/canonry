@@ -8,7 +8,6 @@ const setup = 'pages/ProjectSetupTracker.tsx'
 const project = 'pages/ProjectPage.tsx'
 const research = 'components/project/ResearchQueriesSection.tsx'
 const portfolio = 'components/project/advanced-measurement/model.ts'
-const review = 'components/project/advanced-measurement/SetupQueriesGroupsReview.tsx'
 const scan = 'components/project/SiteHealthSection.tsx'
 const evidence = 'components/project/EvidenceTable.tsx'
 const integrity = 'components/project/ConversionIntegritySection.tsx'
@@ -23,7 +22,7 @@ const failedRead = '(input.canWrite && input.readError && !input.refreshing)'
 const unsettled = '(input.canWrite && (input.refreshing || input.providerReady === undefined || (input.loadingInputs && !input.hasInputs)))'
 const prerequisites = '(input.providerReady === true && input.hasInputs && !input.draftRequiresPublication)'
 const classification = { strings: ["ReportEvidence['classification']"] }
-const membership = { strings: ['AdvancedMeasurementGroupMembershipStatus'] }
+const membership = { strings: ['GroupMembershipMatchStatus'] }
 const legacy = '(status.activePlanSchemaVersion !== null && status.activePlanSchemaVersion < 2)'
 const advanced = '(status.activePlanSchemaVersion !== null && status.activePlanSchemaVersion >= 2)'
 const noAssessment = '(input.answerMentioned === undefined || input.answerMentioned === null)'
@@ -97,10 +96,7 @@ export const dashboardRules = [
     '(outcome === "negative") === (classification === "invalid")',
     'outcome === "positive" || outcome === "neutral" || outcome === "negative" || outcome === "caution"',
   ], classification),
-  rule(review, 'isViewer(access)', [
-    'outcome === (access === "viewer")',
-  ], { strings: ['AdvancedMeasurementAccess'], id: 'measurementReviewViewer' }),
-  rule(review, 'membershipTone(status)', [
+  rule('components/project/advanced-measurement/GroupMembershipImport.tsx', 'membershipTone(status)', [
     '(outcome === "positive") === (status === "matched")',
     '(outcome === "neutral") === (status === "duplicate")',
     '(outcome === "caution") === (status === "ambiguous" || status === "proposed" || status === "excluded")',

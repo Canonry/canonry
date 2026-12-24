@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
+import { Check, ChevronDown, MoreHorizontal } from 'lucide-react'
 import { useKeepInWindow } from '../../hooks/use-keep-in-window.js'
 import { cn } from '../../lib/utils.js'
 
@@ -33,6 +33,8 @@ export interface ActionMenuProps {
   align?: 'left' | 'right'
   /** Optional leading icon rendered inside the trigger button. */
   icon?: ReactNode
+  /** Three dots in place of the button, for a table row whose `label` then only names it. */
+  dots?: boolean
   /** Optional custom content rendered inside the opened menu below items. */
   children?: ReactNode
   /** Optional controlled open state. */
@@ -56,6 +58,7 @@ export function ActionMenu({
   triggerRef,
   align = 'left',
   icon,
+  dots = false,
   children,
   open: controlledOpen,
   onOpenChange,
@@ -118,15 +121,22 @@ export function ActionMenu({
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
         onClick={() => setOpen((current) => !current)}
-        className="inline-flex h-10 items-center gap-2 whitespace-nowrap rounded-lg border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary transition-colors hover:bg-(--picked) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--you) focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:pointer-events-none disabled:opacity-50 pointer-coarse:min-h-11"
+        className={cn(
+          'inline-flex items-center rounded-lg transition-colors hover:bg-(--picked) focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-(--you) focus-visible:ring-offset-2 focus-visible:ring-offset-bg disabled:pointer-events-none disabled:opacity-50',
+          dots
+            ? 'size-8 justify-center text-secondary hover:text-primary pointer-coarse:size-11'
+            : 'h-10 gap-2 whitespace-nowrap border border-(--line-control) bg-bg px-4 text-copy-15-strong text-primary pointer-coarse:min-h-11',
+        )}
       >
-        {icon ? (
-          <span className="inline-flex size-4 shrink-0 items-center justify-center text-secondary [&_svg]:size-4" aria-hidden="true">
-            {icon}
-          </span>
-        ) : null}
-        <span>{label}</span>
-        <ChevronDown className="ml-0.5 size-3.5 shrink-0 text-secondary" aria-hidden="true" />
+        {dots ? <><MoreHorizontal className="size-4" aria-hidden="true" /><span className="sr-only">{label}</span></> : <>
+          {icon ? (
+            <span className="inline-flex size-4 shrink-0 items-center justify-center text-secondary [&_svg]:size-4" aria-hidden="true">
+              {icon}
+            </span>
+          ) : null}
+          <span>{label}</span>
+          <ChevronDown className="ml-0.5 size-3.5 shrink-0 text-secondary" aria-hidden="true" />
+        </>}
       </button>
       {open && (
         <div

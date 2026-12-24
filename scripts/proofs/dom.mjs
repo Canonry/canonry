@@ -304,7 +304,7 @@ function condition(node, aliases) {
   if (ts.isParenthesizedExpression(node)) return emit(node.expression)
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) return '(not ' + emit(node.operand) + ')'
   if (ts.isConditionalExpression(node)) return '(ite ' + emit(node.condition) + ' ' + emit(node.whenTrue) + ' ' + emit(node.whenFalse) + ')'
-  if (ts.isCallExpression(node) && ['canRunResearch', 'sweepPreviewAllowsStart', 'canConfirmProjectSweep', 'isViewer'].includes(node.expression.text)) {
+  if (ts.isCallExpression(node) && ['canRunResearch', 'sweepPreviewAllowsStart', 'canConfirmProjectSweep'].includes(node.expression.text)) {
     return invoke(node, aliases)
   }
   if (ts.isCallExpression(node) && !node.questionDotToken && !node.expression.questionDotToken && node.arguments.length === 1) {
@@ -699,10 +699,10 @@ function callerClaims(read, claim, gate) {
   assert.ok(ts.isIdentifier(argument) && ts.isIdentifier(parameter.name) && argument.text === parameter.name.text)
   const steps = owner(setup, 'stepContent')
   assert.equal(only(steps.parameters, 'step input').name.text, 'props')
-  function step(name, component) {
+  function step(name, component, file) {
     const tag = only(tagsIn(panel, item => item.tagName.text === 'AdvancedMeasurementSetup' && prop(item, name)), name)
     assert.ok(!tag.attributes.properties.some(ts.isJsxSpreadAttribute))
-    imported(setup, component, directory + 'SetupQueriesGroupsReview')
+    imported(setup, component, directory + file)
     const child = only(tagsIn(steps, item => item.tagName.text === component), component)
     const spread = only(child.attributes.properties.filter(ts.isJsxSpreadAttribute), name)
     assert.equal(path(spread.expression), 'props_' + name)
@@ -719,20 +719,23 @@ function callerClaims(read, claim, gate) {
     claim(name + ' access', '(ite ' + source + ' ' + viewer(role.whenTrue) + ' ' + viewer(role.whenFalse) + ')', '(not canWrite)')
     return fields
   }
-  const review = step('review', 'AdvancedMeasurementReviewStep')
-  claim('review admission', condition(field(review, 'canReviewChanges'), {}),
-    '(and assignmentCount__positive (not busyAction))')
+  step('pages', 'AdvancedMeasurementImportStep', 'SetupImport')
+  step('properties', 'AdvancedMeasurementPropertiesStep', 'SetupProperties')
+  // Only an answer about exactly this version and this selection can open a control.
+  function answered(value, build, preview, term) {
+    assert.ok(ts.isConditionalExpression(value) && value.whenFalse.kind === ts.SyntaxKind.NullKeyword)
+    assert.ok(ts.isCallExpression(value.whenTrue) && value.whenTrue.expression.text === build)
+    assert.equal(path(only(value.whenTrue.arguments, build)), preview)
+    claim('matching ' + preview, condition(value.condition, {}), term)
+  }
+  const queries = step('queries', 'AdvancedMeasurementQueriesStep', 'SetupQueries')
+  answered(field(queries, 'assignmentImpact'), 'assignmentImpactFor', 'assignmentPreview',
+    '(and (not needsEngine) assignmentPreview assignmentPreview_draftEtag__equals__etag assignmentPreviewSelectionKey__equals__assignmentPreviewKey)')
+  answered(field(field(queries, 'marketRouting'), 'impact'), 'marketImpactFor', 'marketPreview',
+    '(and marketPreview marketPreview_draftEtag__equals__etag marketPreviewSelectionKey__equals__marketPreviewKey)')
+  const review = step('review', 'AdvancedMeasurementReviewStep', 'SetupReview')
   claim('publication admission', condition(field(review, 'canPublish'), { expanded: pageProps }),
     '(not (or reviewed__null busyAction hasActiveVisibilitySweep))')
-  const queries = step('queries', 'AdvancedMeasurementQueriesStep')
-  claim('review requires query assignments', condition(field(queries, 'canContinue'), {}), 'assignmentCount__positive')
-  const impact = field(queries, 'assignmentImpact')
-  assert.ok(ts.isConditionalExpression(impact) && impact.whenFalse.kind === ts.SyntaxKind.NullKeyword)
-  assert.ok(ts.isCallExpression(impact.whenTrue) && impact.whenTrue.expression.text === 'assignmentImpactFor')
-  assert.equal(path(only(impact.whenTrue.arguments, 'assignment preview')), 'assignmentPreview')
-  claim('matching assignment impact', condition(impact.condition, {}),
-    '(and (not needsEngine) assignmentPreview assignmentPreview_draftEtag__equals__etag assignmentPreviewSelectionKey__equals__assignmentPreviewKey)')
-  step('groups', 'AdvancedMeasurementGroupsStep')
 }
 
 export function domClaims() {
@@ -778,8 +781,6 @@ export function domClaims() {
     const portfolio = project + 'advanced-measurement/'
     const setup = 'components/setup/'
     const settings = 'components/settings/'
-    const review = portfolio + 'SetupQueriesGroupsReview'
-    const imports = portfolio + 'SetupImportProperties'
     const track = project + 'DiscoverySection'
     const providers = settings + 'ProviderConfigForm'
 
@@ -836,12 +837,22 @@ export function domClaims() {
       '(and source__trim saveName__trim (not (or props_isPending saveMutation_isPending)))')
     check(project + 'ResearchQueriesSection', 'ResearchBatchComposer', 'createPreview',
       '(and props_projectReady (not (or saveMutation_isPending props_isPending)))')
-    check(imports, 'ImportStep', 'submit:onReviewSitemap',
-      '(and canEdit draft_sitemapUrl__trim (or draft_examplePropertyUrl__trim draft_propertyPathPattern__trim) (not (or reviewState__string_reviewing isBusy)))',
-      { expand: ['inputDisabled', 'reviewDisabled'] })
-    check(imports, 'DraftPropertyEditor', 'submit:save', '(and name__trim (not saving))')
-    check(imports, 'PropertiesStep', 'continueSetup',
-      '(not (or selectedIds_length__zero isContinuing))')
+    const pages = { branches: true, expand: ['viewer', 'locked'] }
+    check(portfolio + 'SetupImport', 'AdvancedMeasurementImportStep', 'submit:onReadSitemap',
+      '(and draft_sitemapUrl__trim (not (or access__string_viewer manual isBusy isReading)))', pages)
+    check(portfolio + 'SetupImport', 'AdvancedMeasurementImportStep', 'submit:onImportPattern',
+      '(and draft_sitemapUrl__trim (or draft_examplePropertyUrl__trim draft_propertyPathPattern__trim) (not (or access__string_viewer manual isBusy isReading)))', pages)
+    check(portfolio + 'SetupImport', 'AdvancedMeasurementImportStep', 'onImportFolders',
+      '(and picked_length__positive (not (or access__string_viewer manual isBusy isReading)))', pages)
+    check(portfolio + 'SetupImport', 'AdvancedMeasurementImportStep', 'onContinue',
+      '(and (or manual (not picked_length__positive)) (not (or access__string_viewer propertyCount__zero isBusy isReading)))', pages)
+    check(portfolio + 'DraftPropertyEditor', 'DraftPropertyEditor', 'submit:save', '(and name__trim (not saving))')
+    check(portfolio + 'SetupProperties', 'AdvancedMeasurementPropertiesStep', 'onContinue',
+      '(and editingId__null (not (or access__string_viewer included_length__zero isBusy)))', { branches: true, expand: ['viewer'] })
+    check(portfolio + 'SetupProperties', 'AddToGroup', 'submit:createGroup', '(and open name__trim (not disabled))', { branches: true })
+    check(portfolio + 'SetupProperties', 'GroupCard', 'submit:saveGroup', '(and editing name__trim (not (or readOnly isBusy)))', { branches: true })
+    check(portfolio + 'SetupProperties', 'GroupCard', 'onRemove',
+      '(not (or editing readOnly isBusy group_hasSubgroups))', { branches: true })
     check(portfolio + 'PropertyNamesEditor', 'PropertyNamesSection', 'openEditor',
       '(and canWrite (not (or editing draftQuery_isFetching projectQuery_isPending)))', { branches: true, expand: ['ready'] })
     check(portfolio + 'PropertyNamesEditor', 'PropertyNamesSection', 'submit:save_mutate',
@@ -855,39 +866,29 @@ export function domClaims() {
       '(and canEdit classReportingAvailable onRunMeasurement (not (or isViewLoading isRunningMeasurement)))', { branches: true })
     check(portfolio + 'AdvancedMeasurementOverview', 'AdvancedMeasurementOverview', 'onRepublishSetup',
       '(and canEdit onRepublishSetup (not (or classReportingAvailable isViewLoading isRepublishingSetup)))', { branches: true })
-    check(review, 'MarketEditor', 'submit:save',
+    check(portfolio + 'SetupMarkets', 'MarketEditor', 'submit:save',
       '(and editing_name__trim (not (or disabled saving selected_length__zero)))')
-    const editor = { branches: true, expand: ['viewer'] }
-    check(review, 'AdvancedMeasurementQueriesStep', 'onCreateQueries',
-      '(and onCreateQueries (not (or access__string_viewer parsedNewQueries_length__zero isBusy isCreatingQueries)))', editor)
-    check(review, 'AdvancedMeasurementQueriesStep', 'onCreateAndPairQuestions',
-      '(and onCreateQueries onCreateAndPairQuestions (not (or access__string_viewer patternPairs_length__zero isBusy isCreatingQueries)))', editor)
-    check(review, 'AdvancedMeasurementQueriesStep', 'onReplaceAssignments',
-      '(and onReplaceAssignments (not (or selected_length__zero isBusy isReplacingAssignments)))')
-    check(review, 'AdvancedMeasurementQueriesStep', 'onApplySelectedQueries',
-      '(and selectedPropertyCount__positive selectedQueryIds_length__positive assignmentImpactError__null (not (or access__string_viewer queries_length__zero assignmentImpact__null isPreviewingAssignmentImpact isBusy isApplying)))',
-      { branches: true, expand: ['viewer', 'canApply'] })
-    check(review, 'AdvancedMeasurementQueriesStep', 'onRouteMarket',
-      '(and marketRoutingError__null marketId marketExecutionOptionId (not (or marketRoutingImpact__null marketRoutingImpact_changedMeasurements__zero isRoutingMarket isPreviewingMarketRouting isBusy)))')
-    check(review, 'AdvancedMeasurementQueriesStep', 'onContinue', '(and canContinue (not (or access__string_viewer editingMarket isBusy)))', editor)
-    check(review, 'GroupMembershipImportPanel', 'value_onReview',
+    check(portfolio + 'SetupMarkets', 'MarketRouting', 'routing_onSave',
+      '(and impact (not (or impact_changedMeasurements__zero isBusy)))')
+    check(portfolio + 'AddQueries', 'AddQueries', 'submit:addList',
+      '(and saving__null (not (or isBusy texts_length__zero)))', { expand: ['locked'] })
+    check(portfolio + 'AddQueries', 'AddQueries', 'submit:addPattern',
+      '(and onAddPerProperty saving__null (not (or isBusy perProperty_length__zero)))', { branches: true, expand: ['locked'] })
+    check(portfolio + 'SetupQueries', 'AdvancedMeasurementQueriesStep', 'onAssign',
+      '(and selectedQueryIds_length__positive assignmentImpact (not (or access__string_viewer needsEngine isBusy)))',
+      { branches: true, expand: ['viewer', 'hasSelection'] })
+    check(portfolio + 'SetupQueries', 'AdvancedMeasurementQueriesStep', 'onContinue',
+      '(and editingId__null (not (or access__string_viewer assigned_length__zero editingMarket isBusy)))', { branches: true, expand: ['viewer'] })
+    check(portfolio + 'SetupQueries', 'QueryProperties', 'submit:save', '(not (or isBusy propertyIds_length__zero))')
+    check(portfolio + 'GroupMembershipImport', 'GroupMembershipImportPanel', 'value_onReview',
       '(and value_csv__trim_length__positive (not (or value_isApplying value_isReviewing)))', { expand: ['canReview'] })
     // Either path may apply matches, but exceptions require acknowledgement
     // of this exact preview. A prior checksum cannot authorize a changed CSV.
-    check(review, 'GroupMembershipImportPanel', 'value_onApply',
+    check(portfolio + 'GroupMembershipImport', 'GroupMembershipImportPanel', 'value_onApply',
       '(and preview matchedRows_length__positive (not value_isApplying) (or (not attentionCount__positive) (and (not preview__null) acknowledgedPreview__equals__preview_previewChecksum)))',
       { branches: true, count: 2, expand: ['canApply', 'skippedRowsAcknowledged'] })
-    check(review, 'AdvancedMeasurementGroupsStep', 'onSaveGroup',
-      '(and groupDraft_propertyIds_length__positive groupDraft_name__trim_length__positive (not (or access__string_viewer isSaving)))',
-      { branches: true, expand: ['viewer', 'canSave'] })
-    check(review, 'AdvancedMeasurementGroupsStep', 'onContinue',
-      '(not (or access__string_viewer groupDraft_name__trim_length__positive groupDraft_propertyIds_length__positive groupDraft_competitorDomains__trim_length__positive))',
-      { branches: true, expand: ['viewer', 'hasUnsavedGroupDraft'] })
-    const publication = { branches: true, expand: ['viewer', 'hasReviewedChanges'] }
-    check(review, 'AdvancedMeasurementReviewStep', 'onReviewChanges',
-      '(and canReviewChanges (or reviewedChanges__null reviewedChanges__undefined) (not (or access__string_viewer onReviewChanges__undefined editingProperty isReviewing)))', publication)
-    check(review, 'AdvancedMeasurementReviewStep', 'onPublish',
-      '(and canPublish (or onReviewChanges__undefined (not (or reviewedChanges__null reviewedChanges__undefined))) (not (or access__string_viewer editingProperty isPublishing)))', publication)
+    check(portfolio + 'SetupReview', 'AdvancedMeasurementReviewStep', 'onPublish',
+      '(and canPublish (not (or access__string_viewer issues__some_id_equals__openIssueId isPublishing)))', { branches: true, expand: ['viewer', 'editing'] })
 
     // Never overlap file activation, pending imports and a source switch.
     const unlocked = '(not (or upload_busy switching confirmSwitch))'
