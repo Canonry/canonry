@@ -6,7 +6,7 @@ import { projectSectionTabs } from '../src/components/layout/ProjectSidebarLinks
 import { ProjectSubnav, type ProjectPageTab } from '../src/pages/ProjectPage.js'
 
 // Exercise the separate Settings tab used by embeds. Standalone dashboard
-// permissions and the Project settings menu item are covered in portfolio-route.
+// permissions and the Project settings menu item are covered in project-scope-route.
 const { primary: items, overflow: overflowItems } = projectSectionTabs('/projects/demo', { journeys: true })
 const settingsItem = { key: 'settings' as const, label: 'Settings', href: '/projects/demo/settings' }
 const baseWidths: Record<string, number> = {

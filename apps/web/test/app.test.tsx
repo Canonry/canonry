@@ -34,7 +34,7 @@ beforeAll(preloadSetupShell)
  * never-settling plan query paints a skeleton forever here.
  *
  * Seeding "this project has no advanced plan" is the state these tests are
- * actually describing, and it is the same setup portfolio-route.test.tsx uses.
+ * actually describing, and it is the same setup project-pages-fixture.tsx uses.
  */
 function seedNoMeasurementPlan(queryClient: QueryClient, fixture: ReturnType<typeof createDashboardFixture>): void {
   for (const entry of fixture.dashboard.projects) {
