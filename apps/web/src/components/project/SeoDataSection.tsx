@@ -23,7 +23,6 @@ import {
   seoRankedKeywordBandSchema,
   seoRankedKeywordSortSchema,
   seoTrendDaysSchema,
-  type SeoCapability,
   type SeoCompetitor,
   type SeoCompetitorList,
   type SeoContext,
@@ -90,6 +89,7 @@ import { extractApiErrorInfo, extractErrorMessage } from '../../lib/extract-erro
 import { formatSweepDay, viewerIsoDay } from '../../lib/format-helpers.js'
 import { trackRun } from '../../lib/run-tracker-store.js'
 import { safeExternalUrl } from '../../lib/safe-url.js'
+import { seoReportNames } from '../../lib/seo-report-names.js'
 import { addToast } from '../../lib/toast-store.js'
 import { trackUiFilterChange } from '../../lib/ui-telemetry.js'
 import { cn } from '../../lib/utils.js'
@@ -97,13 +97,15 @@ import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.j
 import { ActionMenu } from '../shared/ActionMenu.js'
 import { CountTabs } from '../shared/CountTabs.js'
 import { DataTableSearch, DEFAULT_SHOW_MORE_STEP, MiddleTruncatedText, ShowMoreRows } from '../shared/DataTableControls.js'
+import { EmptyState } from '../shared/EmptyState.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { PageHead } from './page-head.js'
 import { PeriodMenu } from '../shared/PeriodMenu.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
-import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
 import { SortableHeader } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardFigure } from '../shared/TrendCard.js'
+import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
+import { Button } from '../ui/button.js'
 import {
   Sheet,
   SheetContent,
@@ -111,6 +113,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '../ui/sheet.js'
+import { RankingsStart, languageChoices, supportedReports } from './RankingsSetup.js'
 
 const INITIAL_ROWS = 10
 const BATCH_STEP = DEFAULT_SHOW_MORE_STEP
@@ -119,8 +122,6 @@ const INTEGER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })
 const NUMBER = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 })
 const COMPACT_NUMBER = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const USD = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
-const LANGUAGE_NAMES = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' })
-const COMMON_LANGUAGE_CODES = ['en', 'es', 'fr', 'de', 'pt', 'it', 'nl', 'ja'] as const
 
 type RankingsReportView = 'ranks' | 'tracked' | 'demand' | 'gaps' | 'rivals'
 type RankedSubTab = 'searches' | 'pages'
@@ -133,15 +134,6 @@ const REPORT_VIEW_LABELS: Record<RankingsReportView, string> = {
   demand: 'Search demand',
   gaps: 'Gaps',
   rivals: 'Search competitors',
-}
-
-const CAPABILITY_WORDS: Record<SeoCapability, string> = {
-  [SeoCapabilities['ranked-keywords']]: 'Your rankings',
-  [SeoCapabilities['domain-intelligence']]: 'Your rankings',
-  [SeoCapabilities['market-rankings']]: 'Tracked queries',
-  [SeoCapabilities['keyword-metrics']]: 'Search demand',
-  [SeoCapabilities['keyword-gaps']]: 'Gaps',
-  [SeoCapabilities['competitor-discovery']]: 'Search competitors',
 }
 
 const SEARCH_INTENT_LABELS: Record<string, string> = {
@@ -166,15 +158,6 @@ const RANK_BAND_ITEMS: ReadonlyArray<{ key: SeoRankedKeywordBand; label: string;
 ]
 
 const SEO_TREND_PRESETS = ['30d', '90d', '180d'] as const
-
-const EVIDENCE_ORDER: readonly SeoCapability[] = [
-  SeoCapabilities['market-rankings'],
-  SeoCapabilities['ranked-keywords'],
-  SeoCapabilities['keyword-metrics'],
-  SeoCapabilities['domain-intelligence'],
-  SeoCapabilities['competitor-discovery'],
-  SeoCapabilities['keyword-gaps'],
-]
 
 interface RankingsSearchParams {
   seoProfileId?: string
@@ -201,14 +184,6 @@ function isRunActive(run: SeoRun | undefined | null): boolean {
 
 function readingDay(iso: string | null | undefined): string | null {
   return iso && Number.isFinite(Date.parse(iso)) ? formatSweepDay(iso) : null
-}
-
-function formatLanguageName(code: string): string {
-  try {
-    return LANGUAGE_NAMES.of(code) ?? code
-  } catch {
-    return code
-  }
 }
 
 function formatShortNumber(value: number): string {
@@ -250,16 +225,6 @@ function profileSiteHost(profile: SeoProfile, projectDomain: string | null | und
   return normalizeHost(firstTarget) ?? normalizeHost(projectDomain) ?? projectName
 }
 
-function supportsReport(
-  connection: SeoContext['connections'][number] | undefined,
-  scope: SeoContext['scopes'][number] | undefined,
-) {
-  if (!connection || !scope?.supported) return []
-  return EVIDENCE_ORDER.filter(
-    cap => connection.capabilities.includes(cap) && (scope.capabilities?.includes(cap) ?? true),
-  )
-}
-
 function profileRefreshIssue(
   profile: SeoProfile,
   context: SeoContext,
@@ -273,7 +238,7 @@ function profileRefreshIssue(
   if (scope.planRevision !== profile.scope.expectedPlanRevision) {
     return 'The measurement plan changed before this profile updated.'
   }
-  const allowed = supportsReport(connection, scope)
+  const allowed = supportedReports(connection, scope)
   if (profile.capabilities.some(cap => !allowed.includes(cap))) {
     return 'This source and scope no longer support every part of this update.'
   }
@@ -483,6 +448,8 @@ export function SeoDataSection({
     })
   }, [navigate, projectName])
 
+  // The profile just set up here. Its first update opens by itself.
+  const [started, setStarted] = useState<string | null>(null)
   const returnToLatest = useCallback(() => {
     if (!selectedProfile) return
     void navigate({
@@ -550,6 +517,7 @@ export function SeoDataSection({
     )
   }
 
+  const canAdminRun = isAdmin && context.data.access.canRun && !embedded && !publicDemo
   if (!selectedProfile) {
     return (
       <section aria-label="Rankings" className="min-w-0 space-y-6">
@@ -557,26 +525,28 @@ export function SeoDataSection({
           heading={<h2 className={embedded || hasPageTitle ? 'sr-only' : 'mb-1.5 text-heading-30 text-primary'}>Rankings</h2>}
           line={[normalizeHost(projectDomain) ?? projectName]}
         />
-        <div className="empty grid min-h-[260px] content-center justify-items-start gap-2 rounded-2xl bg-(--card) p-8">
-          <h3 className="text-heading-18 text-primary">No search data saved</h3>
-          <p className="max-w-lg text-copy-15 text-secondary">
-            See where this site ranks on Google, how many people search, and what competitors rank for
-          </p>
-        </div>
+        <RankingsStart
+          projectName={projectName}
+          site={normalizeHost(projectDomain)}
+          context={context.data}
+          canStart={canAdminRun && context.data.access.canWrite}
+          onSaved={saved => setStarted(saved.id)}
+        />
       </section>
     )
   }
 
   return (
     <RankingsWorkspace
-      key={`${selectedProfile.id}:${selectedProfile.revision}:${search.seoRunId ?? ''}`}
+      key={`${selectedProfile.id}:${search.seoRunId ?? ''}`}
       projectName={projectName}
       projectDomain={projectDomain}
       profile={selectedProfile}
       sites={sites.map(entry => ({ site: entry.site, profileId: entry.primary.id }))}
       context={context.data}
       selectedRunId={search.seoRunId}
-      canAdminRun={isAdmin && context.data.access.canRun && !embedded && !publicDemo}
+      canAdminRun={canAdminRun}
+      startUpdate={started === selectedProfile.id}
       canWriteProject={context.data.access.canWrite && !embedded && !publicDemo}
       embedded={embedded}
       hasPageTitle={hasPageTitle}
@@ -594,6 +564,7 @@ function RankingsWorkspace({
   context,
   selectedRunId,
   canAdminRun,
+  startUpdate,
   canWriteProject,
   embedded,
   hasPageTitle = false,
@@ -607,6 +578,8 @@ function RankingsWorkspace({
   context: SeoContext
   selectedRunId?: string
   canAdminRun: boolean
+  /** Open the first update at once, right after the project's search settings were saved here. */
+  startUpdate: boolean
   canWriteProject: boolean
   embedded: boolean
   hasPageTitle?: boolean
@@ -616,6 +589,7 @@ function RankingsWorkspace({
   const queryClient = useQueryClient()
   const search = useSearch({ strict: false }) as RankingsSearchParams
   const navigate = useNavigate()
+  const viewTabsId = useId()
 
   const path = { name: projectName }
   const overviewOptions = getApiV1ProjectsByNameSeoOverviewOptions({
@@ -643,7 +617,7 @@ function RankingsWorkspace({
     }
   }, [latestRun, profile.id, projectName, queryClient])
 
-  const [updateSheetOpen, setUpdateSheetOpen] = useState(false)
+  const [updateSheetOpen, setUpdateSheetOpen] = useState(startUpdate)
   const connection = context.connections.find(item => item.id === profile.connectionId)
   const scope = context.scopes.find(
     item => item.kind === profile.scope.kind && item.key === (profile.scope.key ?? null),
@@ -810,7 +784,7 @@ function RankingsWorkspace({
           </button>
         ) : null}
       />
-      {activeRun && latestRun && (
+      {activeRun && latestRun && views.length > 0 && (
         <p role="status" className="text-copy-14 text-secondary">
           Updating… {INTEGER.format(latestRun.completedTasks)} of {INTEGER.format(latestRun.taskCount)}
         </p>
@@ -830,21 +804,18 @@ function RankingsWorkspace({
           <div className="h-72 rounded-xl bg-(--row-fill)" />
         </div>
       ) : overview.data && views.length === 0 ? (
-        <div className="empty grid min-h-[260px] content-center justify-items-start gap-2 rounded-2xl bg-(--card) p-8">
-          <h3 className="text-heading-18 text-primary">No search data saved</h3>
-          <p className="max-w-lg text-copy-15 text-secondary">
-            See where this site ranks on Google, how many people search, and what competitors rank for
-          </p>
-          {canAdminRun && !selectedRunId && (
-            <button
-              type="button"
-              onClick={() => setUpdateSheetOpen(true)}
-              className={cn(primaryBtnClass, 'mt-3')}
-            >
-              Get search data
-            </button>
-          )}
-        </div>
+        activeRun && latestRun ? (
+          <EmptyState title="Reading search data">
+            <span role="status">{INTEGER.format(latestRun.completedTasks)} of {INTEGER.format(latestRun.taskCount)} searches done. The results appear here when it finishes.</span>
+          </EmptyState>
+        ) : (
+          <EmptyState
+            title={selectedRunId ? 'This update saved no results' : 'No search data yet'}
+            action={canAdminRun && !selectedRunId && <Button type="button" size="lg" onClick={() => setUpdateSheetOpen(true)}>Get search data</Button>}
+          >
+            {caveat ? caveat.text : 'See where this site ranks on Google, how many people make those searches, and which competitors rank beside it.'}
+          </EmptyState>
+        )
       ) : overview.data && activeView ? (
         <>
           {showControlsBar && (
@@ -863,15 +834,17 @@ function RankingsWorkspace({
                 />
               )}
               {views.length > 1 && (
-                <SegmentedRadioGroup
+                <WorkspaceTabs
+                  id={viewTabsId}
                   label="Report"
                   value={activeView}
                   onChange={selectView}
-                  options={views}
+                  options={views.map(view => [view.value, view.label] as const)}
+                  menuOnPhone
                 />
               )}
               {activeView === 'ranks' && hasMultipleReadings && !selectedRunId && (
-                <div className="ml-auto">
+                <div className="sm:ml-auto">
                   <PeriodMenu
                     presets={SEO_TREND_PRESETS}
                     value={`${days}d`}
@@ -883,55 +856,57 @@ function RankingsWorkspace({
             </div>
           )}
 
-          {activeView === 'ranks' && (
-            <YourRankingsView
-              projectName={projectName}
-              profile={profile}
-              runId={overview.data.evidenceRunId}
-              selectedRunId={selectedRunId}
-              overview={overview.data}
-              trends={trends.data}
-              trendsFetching={trends.isFetching}
-              days={days}
-              hasMultipleReadings={hasMultipleReadings}
-            />
-          )}
+          <div {...(views.length > 1 ? { id: `${viewTabsId}-panel`, role: 'tabpanel', 'aria-labelledby': `${viewTabsId}-${activeView}` } : {})}>
+            {activeView === 'ranks' && (
+              <YourRankingsView
+                projectName={projectName}
+                profile={profile}
+                runId={overview.data.evidenceRunId}
+                selectedRunId={selectedRunId}
+                overview={overview.data}
+                trends={trends.data}
+                trendsFetching={trends.isFetching}
+                days={days}
+                hasMultipleReadings={hasMultipleReadings}
+              />
+            )}
 
-          {activeView === 'tracked' && (
-            <TrackedQueriesView
-              projectName={projectName}
-              profileId={profile.id}
-              runId={overview.data.evidenceRunId}
-            />
-          )}
+            {activeView === 'tracked' && (
+              <TrackedQueriesView
+                projectName={projectName}
+                profileId={profile.id}
+                runId={overview.data.evidenceRunId}
+              />
+            )}
 
-          {activeView === 'demand' && (
-            <SearchDemandView
-              projectName={projectName}
-              profileId={profile.id}
-              runId={overview.data.evidenceRunId}
-            />
-          )}
+            {activeView === 'demand' && (
+              <SearchDemandView
+                projectName={projectName}
+                profileId={profile.id}
+                runId={overview.data.evidenceRunId}
+              />
+            )}
 
-          {activeView === 'gaps' && (
-            <KeywordGapsView
-              projectName={projectName}
-              profileId={profile.id}
-              runId={overview.data.evidenceRunId}
-              gapCounts={overview.data.keywordGapCounts}
-            />
-          )}
+            {activeView === 'gaps' && (
+              <KeywordGapsView
+                projectName={projectName}
+                profileId={profile.id}
+                runId={overview.data.evidenceRunId}
+                gapCounts={overview.data.keywordGapCounts}
+              />
+            )}
 
-          {activeView === 'rivals' && (
-            <SearchCompetitorsView
-              projectName={projectName}
-              profileId={profile.id}
-              runId={overview.data.evidenceRunId}
-              siteHost={siteLabel}
-              overview={overview.data}
-              canWriteProject={canWriteProject}
-            />
-          )}
+            {activeView === 'rivals' && (
+              <SearchCompetitorsView
+                projectName={projectName}
+                profileId={profile.id}
+                runId={overview.data.evidenceRunId}
+                siteHost={siteLabel}
+                overview={overview.data}
+                canWriteProject={canWriteProject}
+              />
+            )}
+          </div>
         </>
       ) : null}
 
@@ -945,6 +920,7 @@ function RankingsWorkspace({
           connection={connection}
           sourceIssue={sourceIssue}
           activeRun={activeRun}
+          first={overview.isSuccess && views.length === 0}
           overviewQueryKey={overviewOptions.queryKey}
           onStartedRun={run => {
             seenActiveRunRef.current = run.id
@@ -965,6 +941,7 @@ function UpdateRankingsSheet({
   connection,
   sourceIssue,
   activeRun,
+  first,
   overviewQueryKey,
   onStartedRun,
 }: {
@@ -976,6 +953,8 @@ function UpdateRankingsSheet({
   connection?: SeoContext['connections'][number]
   sourceIssue: string | null
   activeRun: boolean
+  /** Nothing was ever saved, so this is no update yet. */
+  first: boolean
   overviewQueryKey: readonly unknown[]
   onStartedRun: (run: SeoRun) => void
 }) {
@@ -1037,12 +1016,7 @@ function UpdateRankingsSheet({
     return base
   }, [connection?.locations, locationCode])
 
-  const languageChoices = useMemo(() => {
-    const codes = new Set<string>(COMMON_LANGUAGE_CODES)
-    if (languageCode) codes.add(languageCode)
-    return [...codes].map(code => ({ code, label: formatLanguageName(code) }))
-  }, [languageCode])
-
+  const title = first ? 'Get search data' : 'Update'
   const persistLocaleAndRequote = async (nextLocationStr: string, nextLang: string) => {
     const parsedLoc = Number(nextLocationStr)
     if (!Number.isInteger(parsedLoc) || parsedLoc <= 0 || !nextLang) return
@@ -1132,30 +1106,21 @@ function UpdateRankingsSheet({
     }
   }
 
-  const quoteCapabilitiesText = useMemo(() => {
-    if (!quote) return ''
-    const seen = new Set<string>()
-    for (const cap of quote.capabilities) {
-      seen.add(CAPABILITY_WORDS[cap])
-    }
-    return [...seen].join(', ')
-  }, [quote])
-
   const busy = savingLocale || intentMutation.isPending || syncMutation.isPending
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent variant="beside" aria-label="Update">
+      <SheetContent variant="beside">
         <SheetHeader className="border-b border-(--line-row) pb-4">
-          <SheetTitle>Update</SheetTitle>
+          <SheetTitle>{title}</SheetTitle>
           <SheetDescription className="sr-only">
             Review country, language, and estimated request count before starting a Google rankings update.
           </SheetDescription>
         </SheetHeader>
 
-        <div className="read flex-1 space-y-6 overflow-y-auto py-6">
+        <div className="-mx-1 flex-1 space-y-6 overflow-y-auto px-1 py-6">
           <div className="space-y-1">
-            <span className="text-copy-14 font-medium text-secondary">Site</span>
+            <span className="text-copy-14 text-secondary">Site</span>
             <p className="text-copy-15-strong text-primary [overflow-wrap:anywhere]">{siteLabel}</p>
           </div>
 
@@ -1190,7 +1155,7 @@ function UpdateRankingsSheet({
                 onChange={asyncHandler(event => persistLocaleAndRequote(locationCode, event.currentTarget.value))}
                 className={selectFieldClass}
               >
-                {languageChoices.map(item => (
+                {languageChoices(languageCode).map(item => (
                   <option key={item.code} value={item.code}>
                     {item.label}
                   </option>
@@ -1207,9 +1172,7 @@ function UpdateRankingsSheet({
                 <p className="text-copy-15-strong text-primary tabular-nums">
                   {INTEGER.format(quote.taskCount)} {quote.taskCount === 1 ? 'search' : 'searches'}
                 </p>
-                {quoteCapabilitiesText && (
-                  <p className="text-copy-14 text-secondary">{quoteCapabilitiesText}</p>
-                )}
+                <p className="text-copy-14 text-secondary">{seoReportNames(quote.capabilities).join(', ')}</p>
                 <p className="text-copy-14 text-secondary">Charges may apply</p>
               </>
             ) : null}
@@ -1238,7 +1201,7 @@ function UpdateRankingsSheet({
             onClick={asyncHandler(handleStartUpdate)}
             className={primaryBtnClass}
           >
-            {syncMutation.isPending ? 'Starting…' : pendingSyncRef.current ? 'Try again' : 'Update'}
+            {syncMutation.isPending ? 'Starting…' : pendingSyncRef.current ? 'Try again' : title}
           </button>
           <button type="button" onClick={() => onOpenChange(false)} className={secondaryBtnClass}>
             Cancel
@@ -1409,16 +1372,9 @@ function YourRankingsView({
   const activeTrendTitle = trendFigures.find(f => f.key === selectedMetric)?.label ?? 'Searches you rank for'
 
   return (
-    <div className="space-y-16">
-      <div
-        className={cn(
-          'grid grid-cols-1 gap-8',
-          whereRank
-            ? 'min-[1100px]:grid-cols-[minmax(0,1fr)_344px] min-[1100px]:gap-x-14 min-[1100px]:[&>.trend-host>div]:contents min-[1100px]:[&>.trend-host>div>[data-numbers]]:col-span-full'
-            : '',
-        )}
-      >
-        <div className="trend-host min-w-0">
+    <div className="@container space-y-16">
+      <div className={cn('grid grid-cols-1 gap-8', whereRank && '@min-[860px]:grid-cols-[minmax(0,1fr)_344px] @min-[860px]:gap-x-14')}>
+        <div className="min-w-0">
           <TrendCard
             name={`${activeTrendTitle} at each reading`}
             variant="v8"
@@ -1505,6 +1461,7 @@ function RankedSearchesAndPagesList({
   const activeBand = seoRankedKeywordBandSchema.safeParse(search.seoBand).data
   const sort: SeoRankedKeywordSort = seoRankedKeywordSortSchema.safeParse(search.seoSort).data ?? SeoRankedKeywordSorts['-traffic']
 
+  const listId = useId()
   const [searchInput, setSearchInput] = useState(search.seoQ ?? '')
   const debouncedQuery = useDebouncedValue(searchInput)
   const [rows, setRows] = useState<SeoRankedKeywordRow[]>([])
@@ -1715,6 +1672,7 @@ function RankedSearchesAndPagesList({
     <div className="list space-y-4">
       <div className="listhead flex flex-wrap items-center gap-4">
         <CountTabs
+          id={listId}
           label="Ranked items"
           value={subTab}
           onChange={next => {
@@ -1730,7 +1688,7 @@ function RankedSearchesAndPagesList({
             { key: 'pages', label: 'Pages', count: totalPages ?? undefined },
           ]}
         />
-        <div className="ml-auto flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3 max-sm:w-full sm:ml-auto">
           {!byPage && (
             <ActionMenu
               label={bandButtonLabel}
@@ -1747,179 +1705,56 @@ function RankedSearchesAndPagesList({
         </div>
       </div>
 
-      {error && <RankingsError what="this list" error={error} retry={() => { if (listFailed) setRetryKey(key => key + 1); else void handleShowMoreSearches() }} />}
+      <div id={`${listId}-panel`} role="tabpanel" aria-labelledby={`${listId}-${subTab}`} className="space-y-4">
+        {error && <RankingsError what="this list" error={error} retry={() => { if (listFailed) setRetryKey(key => key + 1); else void handleShowMoreSearches() }} />}
 
-      {byPage ? (
-        <>
-          <div className="stack-table overflow-x-auto">
-            <table className="w-full table-fixed border-collapse text-copy-15">
-              <caption className="sr-only">Ranking pages</caption>
-              <thead>
-                <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-                  <th scope="col" className="h-11 pr-4 font-normal">Page</th>
-                  <th scope="col" className="h-11 w-[130px] pr-4 font-normal">Searches</th>
-                  <th scope="col" className="h-11 w-[150px] pr-4 font-normal">Best position</th>
-                  <th scope="col" className="h-11 w-[160px] pr-4 font-normal">Visits a month</th>
-                  <th scope="col" className="h-11 w-11 pr-0"><span className="sr-only">Searches on page</span></th>
-                </tr>
-              </thead>
-              <tbody ref={tbodyRef}>
-                {visiblePages.map((page, index) => {
-                  const key = page.url ?? `page-${index}`
-                  const isOpen = expandedPageUrl === key
-                  const pathText = formatPathOnly(page.url)
-                  return (
-                    <Fragment key={key}>
-                      <tr
-                        className={cn(
-                          'h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)',
-                          isOpen && 'border-b-transparent',
-                        )}
-                      >
-                        <td className="min-w-0 pr-4 font-medium text-primary">
-                          {page.url ? (
-                            <MiddleTruncatedText value={pathText} headLength={36} tailLength={18} title={page.url} />
-                          ) : (
-                            <span className="text-secondary">Not supplied</span>
-                          )}
-                        </td>
-                        <td data-label="Searches" className="pr-4 tabular-nums text-primary">{INTEGER.format(page.keywordCount)}</td>
-                        <td data-label="Best position" className="pr-4 tabular-nums text-primary">
-                          {page.bestRank != null ? INTEGER.format(page.bestRank) : ''}
-                        </td>
-                        <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
-                          {formatVisits(page.totalEstimatedTraffic)}
-                        </td>
-                        <td className="w-11 pr-0 text-right">
-                          <button
-                            type="button"
-                            aria-expanded={isOpen}
-                            aria-label={`Searches for ${pathText || 'this page'}`}
-                            onClick={() => setExpandedPageUrl(isOpen ? null : key)}
-                            className="ml-auto inline-grid size-8 place-items-center rounded-lg text-secondary transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11 pointer-coarse:min-w-11"
-                          >
-                            <ChevronRight
-                              className={cn('size-4 transition-transform', isOpen && 'rotate-90')}
-                              aria-hidden="true"
-                            />
-                          </button>
-                        </td>
-                      </tr>
-                      {isOpen && page.url && (
-                        <tr className="border-b border-(--line-row)">
-                          <td colSpan={5} className="pb-6 pl-4 pt-1">
-                            <ExpandedPageSearches
-                              projectName={projectName}
-                              profileId={profileId}
-                              runId={runId}
-                              pageUrl={page.url}
-                              totalOnPage={page.keywordCount}
-                            />
-                          </td>
-                        </tr>
-                      )}
-                    </Fragment>
-                  )
-                })}
-                {!loading && !error && visiblePages.length === 0 && (
-                  <tr className="h-15 border-b border-(--line-row)">
-                    <td colSpan={5} className="text-copy-14 text-secondary">No matching pages</td>
+        {byPage ? (
+          <>
+            <div className="stack-table overflow-x-auto">
+              <table className="w-full table-fixed border-collapse text-copy-15">
+                <caption className="sr-only">Ranking pages</caption>
+                <thead>
+                  <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                    <th scope="col" className="h-11 pr-4 font-normal">Page</th>
+                    <th scope="col" className="h-11 w-[130px] pr-4 font-normal">Searches</th>
+                    <th scope="col" className="h-11 w-[150px] pr-4 font-normal">Best position</th>
+                    <th scope="col" className="h-11 w-[160px] pr-4 font-normal">Visits a month</th>
+                    <th scope="col" className="h-11 w-11 pr-0"><span className="sr-only">Searches on page</span></th>
                   </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <ShowMoreRows
-            visibleCount={visiblePages.length}
-            totalCount={pages.length}
-            itemLabel="pages"
-            initialLimit={INITIAL_ROWS}
-            step={BATCH_STEP}
-            disabled={loading}
-            buttonRef={buttonRef}
-            onShowMore={handleShowMorePages}
-            onShowFewer={handleShowFewer}
-            note={listFailed ? undefined : partNote}
-          />
-        </>
-      ) : (
-        <>
-          <div className="stack-table overflow-x-auto">
-            <table className="w-full table-fixed border-collapse text-copy-15">
-              <caption className="sr-only">Searches you rank for</caption>
-              <thead>
-                <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-                  <SortableHeader
-                    label="Search"
-                    dir={sort === SeoRankedKeywordSorts.keyword ? 'asc' : sort === SeoRankedKeywordSorts['-keyword'] ? 'desc' : null}
-                    onClick={() => toggleSort(SeoRankedKeywordSorts.keyword, SeoRankedKeywordSorts['-keyword'])}
-                  />
-                  <SortableHeader
-                    label="Position"
-                    className="w-[92px]"
-                    dir={sort === SeoRankedKeywordSorts.rank ? 'asc' : sort === SeoRankedKeywordSorts['-rank'] ? 'desc' : null}
-                    onClick={() => toggleSort(SeoRankedKeywordSorts.rank, SeoRankedKeywordSorts['-rank'])}
-                  />
-                  <SortableHeader
-                    label="Searches a month"
-                    className="w-[150px]"
-                    dir={sort === SeoRankedKeywordSorts.volume ? 'asc' : sort === SeoRankedKeywordSorts['-volume'] ? 'desc' : null}
-                    onClick={() => toggleSort(SeoRankedKeywordSorts.volume, SeoRankedKeywordSorts['-volume'], true)}
-                  />
-                  <SortableHeader
-                    label="Visits a month"
-                    className="w-[132px]"
-                    dir={sort === SeoRankedKeywordSorts.traffic ? 'asc' : sort === SeoRankedKeywordSorts['-traffic'] ? 'desc' : null}
-                    onClick={() => toggleSort(SeoRankedKeywordSorts.traffic, SeoRankedKeywordSorts['-traffic'], true)}
-                  />
-                  <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Page</th>
-                  {hasPastReadings && !selectedRunId && (
-                    <th scope="col" className="h-11 w-11 pr-0"><span className="sr-only">Position at each reading</span></th>
-                  )}
-                </tr>
-              </thead>
-              <tbody ref={tbodyRef}>
-                {rows.map((row, index) => {
-                  const canExpand = hasPastReadings && !selectedRunId
-                  const isOpen = canExpand && expandedKeyword === row.keyword
-                  const pathText = formatPathOnly(row.url)
-                  return (
-                    <Fragment key={`${row.keyword}:${row.target.value}:${index}`}>
-                      <tr
-                        className={cn(
-                          'h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)',
-                          isOpen && 'border-b-transparent',
-                        )}
-                      >
-                        <td className="min-w-0 pr-4">
-                          <div className="who flex items-center gap-3 overflow-hidden">
-                            <span className="truncate font-medium text-primary" title={row.keyword}>
-                              {row.keyword}
-                            </span>
-                            {row.trackedInAiVisibility && (
-                              <span className="shrink-0 text-copy-14 text-secondary">In AI Visibility</span>
+                </thead>
+                <tbody ref={tbodyRef}>
+                  {visiblePages.map((page, index) => {
+                    const key = page.url ?? `page-${index}`
+                    const isOpen = expandedPageUrl === key
+                    const pathText = formatPathOnly(page.url)
+                    return (
+                      <Fragment key={key}>
+                        <tr
+                          className={cn(
+                            'h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)',
+                            isOpen && 'border-b-transparent',
+                          )}
+                        >
+                          <td className="min-w-0 pr-4 font-medium text-primary">
+                            {page.url ? (
+                              <MiddleTruncatedText value={pathText} headLength={36} tailLength={18} title={page.url} />
+                            ) : (
+                              <span className="text-secondary">Not supplied</span>
                             )}
-                          </div>
-                        </td>
-                        <td data-label="Position" className="pr-4 tabular-nums text-primary">
-                          {row.rankOrganic != null ? INTEGER.format(row.rankOrganic) : ''}
-                        </td>
-                        <td data-label="Searches a month" className="pr-4 tabular-nums text-primary">
-                          {row.searchVolume != null ? INTEGER.format(row.searchVolume) : ''}
-                        </td>
-                        <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
-                          {formatVisits(row.estimatedTraffic)}
-                        </td>
-                        <td data-label="Page" className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.url ?? undefined}>
-                          {pathText}
-                        </td>
-                        {canExpand && (
+                          </td>
+                          <td data-label="Searches" className="pr-4 tabular-nums text-primary">{INTEGER.format(page.keywordCount)}</td>
+                          <td data-label="Best position" className="pr-4 tabular-nums text-primary">
+                            {page.bestRank != null ? INTEGER.format(page.bestRank) : ''}
+                          </td>
+                          <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
+                            {formatVisits(page.totalEstimatedTraffic)}
+                          </td>
                           <td className="w-11 pr-0 text-right">
                             <button
                               type="button"
                               aria-expanded={isOpen}
-                              aria-label={`Position history for ${row.keyword}`}
-                              onClick={() => setExpandedKeyword(isOpen ? null : row.keyword)}
+                              aria-label={`Searches for ${pathText || 'this page'}`}
+                              onClick={() => setExpandedPageUrl(isOpen ? null : key)}
                               className="ml-auto inline-grid size-8 place-items-center rounded-lg text-secondary transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                             >
                               <ChevronRight
@@ -1928,48 +1763,173 @@ function RankedSearchesAndPagesList({
                               />
                             </button>
                           </td>
-                        )}
-                      </tr>
-                      {isOpen && (
-                        <tr className="border-b border-(--line-row)">
-                          <td colSpan={6} className="pb-6 pl-4 pt-1">
-                            <ExpandedKeywordReadings
-                              projectName={projectName}
-                              profileId={profileId}
-                              keyword={row.keyword}
-                              days={days}
-                              fallbackUrl={row.url}
-                            />
-                          </td>
                         </tr>
-                      )}
-                    </Fragment>
-                  )
-                })}
-                {!loading && !error && rows.length === 0 && (
-                  <tr className="h-15 border-b border-(--line-row)">
-                    <td colSpan={hasPastReadings && !selectedRunId ? 6 : 5} className="text-copy-14 text-secondary">
-                      No matching searches
-                    </td>
+                        {isOpen && page.url && (
+                          <tr className="border-b border-(--line-row)">
+                            <td colSpan={5} className="pb-6 pl-4 pt-1">
+                              <ExpandedPageSearches
+                                projectName={projectName}
+                                profileId={profileId}
+                                runId={runId}
+                                pageUrl={page.url}
+                                totalOnPage={page.keywordCount}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    )
+                  })}
+                  {!loading && !error && visiblePages.length === 0 && (
+                    <tr className="h-15 border-b border-(--line-row)">
+                      <td colSpan={5} className="text-copy-14 text-secondary">No matching pages</td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <ShowMoreRows
+              visibleCount={visiblePages.length}
+              totalCount={pages.length}
+              itemLabel="pages"
+              initialLimit={INITIAL_ROWS}
+              step={BATCH_STEP}
+              disabled={loading}
+              buttonRef={buttonRef}
+              onShowMore={handleShowMorePages}
+              onShowFewer={handleShowFewer}
+              note={listFailed ? undefined : partNote}
+            />
+          </>
+        ) : (
+          <>
+            <div className="stack-table overflow-x-auto">
+              <table className="w-full table-fixed border-collapse text-copy-15">
+                <caption className="sr-only">Searches you rank for</caption>
+                <thead>
+                  <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                    <SortableHeader
+                      label="Search"
+                      dir={sort === SeoRankedKeywordSorts.keyword ? 'asc' : sort === SeoRankedKeywordSorts['-keyword'] ? 'desc' : null}
+                      onClick={() => toggleSort(SeoRankedKeywordSorts.keyword, SeoRankedKeywordSorts['-keyword'])}
+                    />
+                    <SortableHeader
+                      label="Position"
+                      className="w-[92px]"
+                      dir={sort === SeoRankedKeywordSorts.rank ? 'asc' : sort === SeoRankedKeywordSorts['-rank'] ? 'desc' : null}
+                      onClick={() => toggleSort(SeoRankedKeywordSorts.rank, SeoRankedKeywordSorts['-rank'])}
+                    />
+                    <SortableHeader
+                      label="Searches a month"
+                      className="w-[150px]"
+                      dir={sort === SeoRankedKeywordSorts.volume ? 'asc' : sort === SeoRankedKeywordSorts['-volume'] ? 'desc' : null}
+                      onClick={() => toggleSort(SeoRankedKeywordSorts.volume, SeoRankedKeywordSorts['-volume'], true)}
+                    />
+                    <SortableHeader
+                      label="Visits a month"
+                      className="w-[132px]"
+                      dir={sort === SeoRankedKeywordSorts.traffic ? 'asc' : sort === SeoRankedKeywordSorts['-traffic'] ? 'desc' : null}
+                      onClick={() => toggleSort(SeoRankedKeywordSorts.traffic, SeoRankedKeywordSorts['-traffic'], true)}
+                    />
+                    <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Page</th>
+                    {hasPastReadings && !selectedRunId && (
+                      <th scope="col" className="h-11 w-11 pr-0"><span className="sr-only">Position at each reading</span></th>
+                    )}
                   </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <ShowMoreRows
-            visibleCount={rows.length}
-            totalCount={listFailed ? 0 : filteredTotal}
-            itemLabel="searches"
-            initialLimit={INITIAL_ROWS}
-            step={BATCH_STEP}
-            disabled={loading || loadingMore}
-            buttonRef={buttonRef}
-            onShowMore={asyncHandler(handleShowMoreSearches)}
-            onShowFewer={handleShowFewer}
-            note={listFailed ? undefined : partNote}
-          />
-        </>
-      )}
+                </thead>
+                <tbody ref={tbodyRef}>
+                  {rows.map((row, index) => {
+                    const canExpand = hasPastReadings && !selectedRunId
+                    const isOpen = canExpand && expandedKeyword === row.keyword
+                    const pathText = formatPathOnly(row.url)
+                    return (
+                      <Fragment key={`${row.keyword}:${row.target.value}:${index}`}>
+                        <tr
+                          className={cn(
+                            'h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)',
+                            isOpen && 'border-b-transparent',
+                          )}
+                        >
+                          <td className="min-w-0 pr-4">
+                            <div className="who flex items-center gap-3 overflow-hidden">
+                              <span className="truncate font-medium text-primary" title={row.keyword}>
+                                {row.keyword}
+                              </span>
+                              {row.trackedInAiVisibility && (
+                                <span className="shrink-0 text-copy-14 text-secondary">In AI Visibility</span>
+                              )}
+                            </div>
+                          </td>
+                          <td data-label="Position" className="pr-4 tabular-nums text-primary">
+                            {row.rankOrganic != null ? INTEGER.format(row.rankOrganic) : ''}
+                          </td>
+                          <td data-label="Searches a month" className="pr-4 tabular-nums text-primary">
+                            {row.searchVolume != null ? INTEGER.format(row.searchVolume) : ''}
+                          </td>
+                          <td data-label="Visits a month" className="pr-4 tabular-nums text-primary">
+                            {formatVisits(row.estimatedTraffic)}
+                          </td>
+                          <td data-label="Page" className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.url ?? undefined}>
+                            {pathText}
+                          </td>
+                          {canExpand && (
+                            <td className="w-11 pr-0 text-right">
+                              <button
+                                type="button"
+                                aria-expanded={isOpen}
+                                aria-label={`Position history for ${row.keyword}`}
+                                onClick={() => setExpandedKeyword(isOpen ? null : row.keyword)}
+                                className="ml-auto inline-grid size-8 place-items-center rounded-lg text-secondary transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11 pointer-coarse:min-w-11"
+                              >
+                                <ChevronRight
+                                  className={cn('size-4 transition-transform', isOpen && 'rotate-90')}
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            </td>
+                          )}
+                        </tr>
+                        {isOpen && (
+                          <tr className="border-b border-(--line-row)">
+                            <td colSpan={6} className="pb-6 pl-4 pt-1">
+                              <ExpandedKeywordReadings
+                                projectName={projectName}
+                                profileId={profileId}
+                                keyword={row.keyword}
+                                days={days}
+                                fallbackUrl={row.url}
+                              />
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
+                    )
+                  })}
+                  {!loading && !error && rows.length === 0 && (
+                    <tr className="h-15 border-b border-(--line-row)">
+                      <td colSpan={hasPastReadings && !selectedRunId ? 6 : 5} className="text-copy-14 text-secondary">
+                        No matching searches
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <ShowMoreRows
+              visibleCount={rows.length}
+              totalCount={listFailed ? 0 : filteredTotal}
+              itemLabel="searches"
+              initialLimit={INITIAL_ROWS}
+              step={BATCH_STEP}
+              disabled={loading || loadingMore}
+              buttonRef={buttonRef}
+              onShowMore={asyncHandler(handleShowMoreSearches)}
+              onShowFewer={handleShowFewer}
+              note={listFailed ? undefined : partNote}
+            />
+          </>
+        )}
+      </div>
     </div>
   )
 }
@@ -2115,6 +2075,7 @@ function TrackedQueriesView({
   runId: string | null
 }) {
   const search = useSearch({ strict: false }) as RankingsSearchParams
+  const listId = useId()
   const summaryHeadingId = useId()
   const queriesHeadingId = useId()
 
@@ -2334,12 +2295,14 @@ function TrackedQueriesView({
         <h2 id={queriesHeadingId} className="text-heading-18 text-primary">Queries</h2>
         <div className="listhead flex flex-wrap items-center gap-4">
           <CountTabs
+            id={listId}
             label="Query position filters"
             tabs={filterTabs}
             value={effectiveTab}
             onChange={setActiveTab}
+            menuOnPhone
           />
-          <div className="ml-auto">
+          <div className="max-sm:w-full sm:ml-auto">
             <DataTableSearch
               value={searchInput}
               onChange={value => setSearchInput(value.slice(0, 200))}
@@ -2349,77 +2312,79 @@ function TrackedQueriesView({
           </div>
         </div>
 
-        {error && <RankingsError what="the tracked queries" error={error} retry={() => { if (rows.length === 0) setRetryKey(key => key + 1); else void handleShowMore() }} />}
+        <div id={`${listId}-panel`} role="tabpanel" aria-labelledby={`${listId}-${effectiveTab}`} className="space-y-4">
+          {error && <RankingsError what="the tracked queries" error={error} retry={() => { if (rows.length === 0) setRetryKey(key => key + 1); else void handleShowMore() }} />}
 
-        <div className="stack-table overflow-x-auto">
-          <table aria-labelledby={queriesHeadingId} className="w-full table-fixed border-collapse text-copy-15">
-            <thead>
-              <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-                <th scope="col" className="h-11 pr-4 font-normal">Query</th>
-                {hasPlaces && <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Place</th>}
-                <th scope="col" className="h-11 w-[126px] pr-4 font-normal">Your position</th>
-                <th scope="col" className="h-11 w-[210px] pr-4 font-normal">Best competitor</th>
-                <th scope="col" className="h-11 w-[120px] pr-0 font-normal">Their position</th>
-              </tr>
-            </thead>
-            <tbody ref={tbodyRef}>
-              {rows.map((row, index) => {
-                const stateLabel = UNRANKED_STATE_LABELS[row.outcome] ?? 'Not found'
-                return (
-                  <tr
-                    key={`${row.marketKey}:${row.queryId ?? row.queryText}:${index}`}
-                    className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
-                  >
-                    <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.queryText}>
-                      {row.queryText}
-                    </td>
-                    {hasPlaces && (
-                      <td data-label="Place" className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.marketLabel}>
-                        {row.marketKey === 'project' ? '' : row.marketLabel}
+          <div className="stack-table overflow-x-auto">
+            <table aria-labelledby={queriesHeadingId} className="w-full table-fixed border-collapse text-copy-15">
+              <thead>
+                <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                  <th scope="col" className="h-11 pr-4 font-normal">Query</th>
+                  {hasPlaces && <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Place</th>}
+                  <th scope="col" className="h-11 w-[126px] pr-4 font-normal">Your position</th>
+                  <th scope="col" className="h-11 w-[210px] pr-4 font-normal">Best competitor</th>
+                  <th scope="col" className="h-11 w-[120px] pr-0 font-normal">Their position</th>
+                </tr>
+              </thead>
+              <tbody ref={tbodyRef}>
+                {rows.map((row, index) => {
+                  const stateLabel = UNRANKED_STATE_LABELS[row.outcome] ?? 'Not found'
+                  return (
+                    <tr
+                      key={`${row.marketKey}:${row.queryId ?? row.queryText}:${index}`}
+                      className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
+                    >
+                      <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.queryText}>
+                        {row.queryText}
                       </td>
-                    )}
-                    <td data-label="Your position" className="pr-4 tabular-nums">
-                      {row.rankOrganic != null ? (
-                        <span className="text-primary">{INTEGER.format(row.rankOrganic)}</span>
-                      ) : (
-                        <span className="text-copy-14 text-secondary">{stateLabel}</span>
+                      {hasPlaces && (
+                        <td data-label="Place" className="min-w-0 truncate pr-4 text-copy-14 text-secondary" title={row.marketLabel}>
+                          {row.marketKey === 'project' ? '' : row.marketLabel}
+                        </td>
                       )}
-                    </td>
-                    <td data-label="Best competitor" className="min-w-0 truncate pr-4" title={row.topCompetitor?.domain}>
-                      {row.topCompetitor ? (
-                        <span className="text-primary">{row.topCompetitor.domain}</span>
-                      ) : (
-                        <span className="text-copy-14 text-secondary">None</span>
-                      )}
-                    </td>
-                    <td data-label="Their position" className="pr-0 tabular-nums text-primary">
-                      {row.topCompetitor ? INTEGER.format(row.topCompetitor.rankOrganic) : ''}
+                      <td data-label="Your position" className="pr-4 tabular-nums">
+                        {row.rankOrganic != null ? (
+                          <span className="text-primary">{INTEGER.format(row.rankOrganic)}</span>
+                        ) : (
+                          <span className="text-copy-14 text-secondary">{stateLabel}</span>
+                        )}
+                      </td>
+                      <td data-label="Best competitor" className="min-w-0 truncate pr-4" title={row.topCompetitor?.domain}>
+                        {row.topCompetitor ? (
+                          <span className="text-primary">{row.topCompetitor.domain}</span>
+                        ) : (
+                          <span className="text-copy-14 text-secondary">None</span>
+                        )}
+                      </td>
+                      <td data-label="Their position" className="pr-0 tabular-nums text-primary">
+                        {row.topCompetitor ? INTEGER.format(row.topCompetitor.rankOrganic) : ''}
+                      </td>
+                    </tr>
+                  )
+                })}
+                {!loading && !error && rows.length === 0 && (
+                  <tr className="h-15 border-b border-(--line-row)">
+                    <td colSpan={hasPlaces ? 5 : 4} className="text-copy-14 text-secondary">
+                      No matching queries
                     </td>
                   </tr>
-                )
-              })}
-              {!loading && !error && rows.length === 0 && (
-                <tr className="h-15 border-b border-(--line-row)">
-                  <td colSpan={hasPlaces ? 5 : 4} className="text-copy-14 text-secondary">
-                    No matching queries
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+                )}
+              </tbody>
+            </table>
+          </div>
 
-        <ShowMoreRows
-          visibleCount={rows.length}
-          totalCount={total}
-          itemLabel="queries"
-          initialLimit={INITIAL_ROWS}
-          step={BATCH_STEP}
-          disabled={loading || loadingMore}
-          buttonRef={buttonRef}
-          onShowMore={asyncHandler(handleShowMore)}
-          onShowFewer={handleShowFewer}
-        />
+          <ShowMoreRows
+            visibleCount={rows.length}
+            totalCount={total}
+            itemLabel="queries"
+            initialLimit={INITIAL_ROWS}
+            step={BATCH_STEP}
+            disabled={loading || loadingMore}
+            buttonRef={buttonRef}
+            onShowMore={asyncHandler(handleShowMore)}
+            onShowFewer={handleShowFewer}
+          />
+        </div>
       </div>
     </div>
   )
@@ -2516,7 +2481,7 @@ function SearchDemandView({
             ? 'Searches'
             : `${INTEGER.format(total || loadedRows.length)} ${(total || loadedRows.length) === 1 ? 'search' : 'searches'}`}
         </h2>
-        <div className="ml-auto">
+        <div className="max-sm:w-full sm:ml-auto">
           <DataTableSearch
             value={searchInput}
             onChange={value => {
@@ -2616,6 +2581,7 @@ function KeywordGapsView({
 }) {
   const search = useSearch({ strict: false }) as RankingsSearchParams
   const [activeTab, setActiveTab] = usePageChoice<SeoKeywordGapKind>('seoGapKind', SeoKeywordGapKinds.missing, Object.values(SeoKeywordGapKinds))
+  const listId = useId()
   const [searchInput, setSearchInput] = useState(search.seoQ ?? '')
   const debouncedQuery = useDebouncedValue(searchInput)
   const [rows, setRows] = useState<SeoKeywordGap[]>([])
@@ -2750,12 +2716,14 @@ function KeywordGapsView({
     <div className="list first space-y-4">
       <div className="listhead flex flex-wrap items-center gap-4">
         <CountTabs
+          id={listId}
           label="Search gap categories"
           tabs={tabs}
           value={effectiveTab}
           onChange={next => setActiveTab(next)}
+          menuOnPhone
         />
-        <div className="ml-auto">
+        <div className="max-sm:w-full sm:ml-auto">
           <DataTableSearch
             value={searchInput}
             onChange={value => setSearchInput(value.slice(0, 200))}
@@ -2765,82 +2733,84 @@ function KeywordGapsView({
         </div>
       </div>
 
-      {error && <RankingsError what="the keyword gaps" error={error} retry={() => { if (rows.length === 0) setRetryKey(key => key + 1); else void handleShowMore() }} />}
+      <div id={`${listId}-panel`} role="tabpanel" aria-labelledby={`${listId}-${effectiveTab}`} className="space-y-4">
+        {error && <RankingsError what="the keyword gaps" error={error} retry={() => { if (rows.length === 0) setRetryKey(key => key + 1); else void handleShowMore() }} />}
 
-      <div className="stack-table overflow-x-auto">
-        <table className="w-full table-fixed border-collapse text-copy-15">
-          <caption className="sr-only">Search gaps</caption>
-          <thead>
-            <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-              <th scope="col" className="h-11 pr-4 font-normal">Search</th>
-              <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Searches a month</th>
-              <th scope="col" className="h-11 w-[190px] pr-4 font-normal">Competitor</th>
-              <th scope="col" className="h-11 w-[116px] pr-4 font-normal">Their position</th>
-              {!isMissingTab && (
-                <th scope="col" className="h-11 w-[112px] pr-4 font-normal">Your position</th>
-              )}
-              <th scope="col" className="h-11 w-[130px] pr-0 font-normal">How hard to rank</th>
-            </tr>
-          </thead>
-          <tbody ref={tbodyRef}>
-            {visibleRows.map((row, index) => (
-              <tr
-                key={`${row.keyword}:${row.competitor.value}:${index}`}
-                className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
-              >
-                <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.keyword}>
-                  {row.keyword}
-                </td>
-                <td data-label="Searches a month" className="pr-4 tabular-nums">
-                  {row.searchVolume != null ? (
-                    <span className="text-primary">{INTEGER.format(row.searchVolume)}</span>
-                  ) : (
-                    <span className="text-copy-14 text-secondary">Not known</span>
-                  )}
-                </td>
-                <td data-label="Competitor" className="min-w-0 truncate pr-4 text-primary" title={row.competitor.value}>
-                  {row.competitor.value}
-                </td>
-                <td data-label="Their position" className="pr-4 tabular-nums text-primary">
-                  {INTEGER.format(row.competitorRankOrganic)}
-                </td>
+        <div className="stack-table overflow-x-auto">
+          <table className="w-full table-fixed border-collapse text-copy-15">
+            <caption className="sr-only">Search gaps</caption>
+            <thead>
+              <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                <th scope="col" className="h-11 pr-4 font-normal">Search</th>
+                <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Searches a month</th>
+                <th scope="col" className="h-11 w-[190px] pr-4 font-normal">Competitor</th>
+                <th scope="col" className="h-11 w-[116px] pr-4 font-normal">Their position</th>
                 {!isMissingTab && (
-                  <td data-label="Your position" className="pr-4 tabular-nums text-primary">
-                    {row.targetRankOrganic != null ? INTEGER.format(row.targetRankOrganic) : ''}
-                  </td>
+                  <th scope="col" className="h-11 w-[112px] pr-4 font-normal">Your position</th>
                 )}
-                <td data-label="How hard to rank" className="pr-0 tabular-nums">
-                  {row.keywordDifficulty != null ? (
-                    <span className="text-primary">{INTEGER.format(row.keywordDifficulty)} of 100</span>
-                  ) : (
-                    <span className="text-copy-14 text-secondary">Not known</span>
+                <th scope="col" className="h-11 w-[130px] pr-0 font-normal">How hard to rank</th>
+              </tr>
+            </thead>
+            <tbody ref={tbodyRef}>
+              {visibleRows.map((row, index) => (
+                <tr
+                  key={`${row.keyword}:${row.competitor.value}:${index}`}
+                  className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
+                >
+                  <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.keyword}>
+                    {row.keyword}
+                  </td>
+                  <td data-label="Searches a month" className="pr-4 tabular-nums">
+                    {row.searchVolume != null ? (
+                      <span className="text-primary">{INTEGER.format(row.searchVolume)}</span>
+                    ) : (
+                      <span className="text-copy-14 text-secondary">Not known</span>
+                    )}
+                  </td>
+                  <td data-label="Competitor" className="min-w-0 truncate pr-4 text-primary" title={row.competitor.value}>
+                    {row.competitor.value}
+                  </td>
+                  <td data-label="Their position" className="pr-4 tabular-nums text-primary">
+                    {INTEGER.format(row.competitorRankOrganic)}
+                  </td>
+                  {!isMissingTab && (
+                    <td data-label="Your position" className="pr-4 tabular-nums text-primary">
+                      {row.targetRankOrganic != null ? INTEGER.format(row.targetRankOrganic) : ''}
+                    </td>
                   )}
-                </td>
-              </tr>
-            ))}
-            {!loading && !error && rows.length === 0 && (
-              <tr className="h-15 border-b border-(--line-row)">
-                <td colSpan={isMissingTab ? 5 : 6} className="text-copy-14 text-secondary">
-                  No matching searches
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
+                  <td data-label="How hard to rank" className="pr-0 tabular-nums">
+                    {row.keywordDifficulty != null ? (
+                      <span className="text-primary">{INTEGER.format(row.keywordDifficulty)} of 100</span>
+                    ) : (
+                      <span className="text-copy-14 text-secondary">Not known</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {!loading && !error && rows.length === 0 && (
+                <tr className="h-15 border-b border-(--line-row)">
+                  <td colSpan={isMissingTab ? 5 : 6} className="text-copy-14 text-secondary">
+                    No matching searches
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
 
-      <ShowMoreRows
-        visibleCount={visibleRows.length}
-        totalCount={tabTotalCount}
-        itemLabel="searches"
-        initialLimit={INITIAL_ROWS}
-        step={BATCH_STEP}
-        hasMore={!totalKnown}
-        disabled={loading || loadingMore}
-        buttonRef={buttonRef}
-        onShowMore={asyncHandler(handleShowMore)}
-        onShowFewer={handleShowFewer}
-      />
+        <ShowMoreRows
+          visibleCount={visibleRows.length}
+          totalCount={tabTotalCount}
+          itemLabel="searches"
+          initialLimit={INITIAL_ROWS}
+          step={BATCH_STEP}
+          hasMore={!totalKnown}
+          disabled={loading || loadingMore}
+          buttonRef={buttonRef}
+          onShowMore={asyncHandler(handleShowMore)}
+          onShowFewer={handleShowFewer}
+        />
+      </div>
     </div>
   )
 }
@@ -2863,6 +2833,7 @@ function SearchCompetitorsView({
   canWriteProject: boolean
 }) {
   const queryClient = useQueryClient()
+  const listId = useId()
   const headingId = useId()
   const hasTrackedSites = overview.domainIntelligenceCount > 0
   const hasDiscovered = overview.competitorCount > 0
@@ -3034,6 +3005,7 @@ function SearchCompetitorsView({
       <div className="listhead flex flex-wrap items-center gap-4">
         {tabs.length > 1 ? (
           <CountTabs
+            id={listId}
             label="Competitor sets"
             tabs={tabs}
             value={effectiveTab}
@@ -3044,7 +3016,7 @@ function SearchCompetitorsView({
             {effectiveTab === 'sites' ? 'Tracked competitors' : 'Rank for the same searches'}
           </h2>
         )}
-        <div className="ml-auto">
+        <div className="max-sm:w-full sm:ml-auto">
           <DataTableSearch
             value={searchInput}
             onChange={value => {
@@ -3057,132 +3029,134 @@ function SearchCompetitorsView({
         </div>
       </div>
 
-      {error && <RankingsError what="the search competitors" error={error} retry={() => setRetryKey(v => v + 1)} />}
+      <div {...(tabs.length > 1 ? { id: `${listId}-panel`, role: 'tabpanel', 'aria-labelledby': `${listId}-${effectiveTab}` } : {})} className="space-y-4">
+        {error && <RankingsError what="the search competitors" error={error} retry={() => setRetryKey(v => v + 1)} />}
 
-      <div className="stack-table overflow-x-auto">
-        {effectiveTab === 'sites' ? (
-          <table aria-labelledby={tabs.length > 1 ? undefined : headingId} className="w-full table-fixed border-collapse text-copy-15">
-            {tabs.length > 1 && <caption className="sr-only">Tracked competitors</caption>}
-            <thead>
-              <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-                <th scope="col" className="h-11 pr-4 font-normal">Site</th>
-                <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Searches it ranks for</th>
-                <th scope="col" className="h-11 w-[180px] pr-4 font-normal">On the first page</th>
-                <th scope="col" className="h-11 w-[220px] pr-0 font-normal">Estimated visits a month</th>
-              </tr>
-            </thead>
-            <tbody ref={tbodyRef}>
-              {visibleDomainRows.map((row, index) => {
-                const isYou = normalizeHost(row.target.value) === siteHost
-                const inTop10 = (row.top1 ?? 0) + (row.top2To3 ?? 0) + (row.top4To10 ?? 0)
-                const hasTop10Data = row.top1 != null || row.top2To3 != null || row.top4To10 != null
-                return (
-                  <tr
-                    key={`${row.target.value}:${index}`}
-                    className={cn(
-                      'h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)',
-                      isYou && 'font-semibold',
-                    )}
-                  >
-                    <td className="min-w-0 truncate pr-4 text-primary" title={row.target.value}>
-                      {isYou ? `${row.target.value}, you` : row.target.value}
-                    </td>
-                    <td data-label="Searches it ranks for" className="pr-4 tabular-nums text-primary">
-                      {row.organicKeywords != null ? INTEGER.format(row.organicKeywords) : ''}
-                    </td>
-                    <td data-label="On the first page" className="pr-4 tabular-nums text-primary">
-                      {hasTop10Data ? INTEGER.format(inTop10) : ''}
-                    </td>
-                    <td data-label="Estimated visits a month" className="pr-0 tabular-nums text-primary">
-                      {row.estimatedOrganicTraffic != null ? INTEGER.format(Math.round(row.estimatedOrganicTraffic)) : ''}
-                    </td>
-                  </tr>
-                )
-              })}
-              {!loading && !error && visibleDomainRows.length === 0 && (
-                <tr className="h-15 border-b border-(--line-row)">
-                  <td colSpan={4} className="text-copy-14 text-secondary">No matching sites</td>
+        <div className="stack-table overflow-x-auto">
+          {effectiveTab === 'sites' ? (
+            <table aria-labelledby={tabs.length > 1 ? undefined : headingId} className="w-full table-fixed border-collapse text-copy-15">
+              {tabs.length > 1 && <caption className="sr-only">Tracked competitors</caption>}
+              <thead>
+                <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                  <th scope="col" className="h-11 pr-4 font-normal">Site</th>
+                  <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Searches it ranks for</th>
+                  <th scope="col" className="h-11 w-[180px] pr-4 font-normal">On the first page</th>
+                  <th scope="col" className="h-11 w-[220px] pr-0 font-normal">Estimated visits a month</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
-        ) : (
-          <table aria-labelledby={tabs.length > 1 ? undefined : headingId} className="w-full table-fixed border-collapse text-copy-15">
-            {tabs.length > 1 && <caption className="sr-only">Sites ranking for the same searches</caption>}
-            <thead>
-              <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
-                <th scope="col" className="h-11 pr-4 font-normal">Site</th>
-                <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Searches you share</th>
-                <th scope="col" className="h-11 w-[180px] pr-4 font-normal">Average position</th>
-                <th scope="col" className="h-11 w-[220px] pr-4 font-normal">Estimated visits a month</th>
-                {canWriteProject && (
-                  <th scope="col" className="h-11 w-[100px] pr-0"><span className="sr-only">Track site</span></th>
-                )}
-              </tr>
-            </thead>
-            <tbody ref={tbodyRef}>
-              {visibleCompetitorRows.map((row, index) => {
-                const alreadyTracked = trackedDomainSet.has(normalizeHost(row.domain) ?? row.domain)
-                return (
-                  <tr
-                    key={`${row.domain}:${index}`}
-                    className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
-                  >
-                    <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.domain}>
-                      {row.domain}
-                    </td>
-                    <td data-label="Searches you share" className="pr-4 tabular-nums text-primary">
-                      {row.sharedKeywords != null ? INTEGER.format(row.sharedKeywords) : ''}
-                    </td>
-                    <td data-label="Average position" className="pr-4 tabular-nums text-primary">
-                      {row.averagePosition != null ? NUMBER.format(row.averagePosition) : ''}
-                    </td>
-                    <td data-label="Estimated visits a month" className="pr-4 tabular-nums text-primary">
-                      {row.estimatedOrganicTraffic != null ? INTEGER.format(Math.round(row.estimatedOrganicTraffic)) : ''}
-                    </td>
-                    {canWriteProject && (
-                      <td className="w-[100px] pr-0 text-right">
-                        {alreadyTracked ? (
-                          <span className="text-copy-14 text-secondary">Tracked</span>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={trackingDomain !== null}
-                            onClick={asyncHandler(() => handleTrackSingle(row.domain))}
-                            className="link text-copy-15-strong text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:opacity-50 pointer-coarse:min-h-11"
-                          >
-                            {trackingDomain === row.domain ? 'Tracking…' : 'Track'}
-                          </button>
-                        )}
+              </thead>
+              <tbody ref={tbodyRef}>
+                {visibleDomainRows.map((row, index) => {
+                  const isYou = normalizeHost(row.target.value) === siteHost
+                  const inTop10 = (row.top1 ?? 0) + (row.top2To3 ?? 0) + (row.top4To10 ?? 0)
+                  const hasTop10Data = row.top1 != null || row.top2To3 != null || row.top4To10 != null
+                  return (
+                    <tr
+                      key={`${row.target.value}:${index}`}
+                      className={cn(
+                        'h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)',
+                        isYou && 'font-semibold',
+                      )}
+                    >
+                      <td className="min-w-0 truncate pr-4 text-primary" title={row.target.value}>
+                        {isYou ? `${row.target.value}, you` : row.target.value}
                       </td>
-                    )}
+                      <td data-label="Searches it ranks for" className="pr-4 tabular-nums text-primary">
+                        {row.organicKeywords != null ? INTEGER.format(row.organicKeywords) : ''}
+                      </td>
+                      <td data-label="On the first page" className="pr-4 tabular-nums text-primary">
+                        {hasTop10Data ? INTEGER.format(inTop10) : ''}
+                      </td>
+                      <td data-label="Estimated visits a month" className="pr-0 tabular-nums text-primary">
+                        {row.estimatedOrganicTraffic != null ? INTEGER.format(Math.round(row.estimatedOrganicTraffic)) : ''}
+                      </td>
+                    </tr>
+                  )
+                })}
+                {!loading && !error && visibleDomainRows.length === 0 && (
+                  <tr className="h-15 border-b border-(--line-row)">
+                    <td colSpan={4} className="text-copy-14 text-secondary">No matching sites</td>
                   </tr>
-                )
-              })}
-              {!loading && !error && visibleCompetitorRows.length === 0 && (
-                <tr className="h-15 border-b border-(--line-row)">
-                  <td colSpan={canWriteProject ? 5 : 4} className="text-copy-14 text-secondary">
-                    No matching sites
-                  </td>
+                )}
+              </tbody>
+            </table>
+          ) : (
+            <table aria-labelledby={tabs.length > 1 ? undefined : headingId} className="w-full table-fixed border-collapse text-copy-15">
+              {tabs.length > 1 && <caption className="sr-only">Sites ranking for the same searches</caption>}
+              <thead>
+                <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+                  <th scope="col" className="h-11 pr-4 font-normal">Site</th>
+                  <th scope="col" className="h-11 w-[200px] pr-4 font-normal">Searches you share</th>
+                  <th scope="col" className="h-11 w-[180px] pr-4 font-normal">Average position</th>
+                  <th scope="col" className="h-11 w-[220px] pr-4 font-normal">Estimated visits a month</th>
+                  {canWriteProject && (
+                    <th scope="col" className="h-11 w-[100px] pr-0"><span className="sr-only">Track site</span></th>
+                  )}
                 </tr>
-              )}
-            </tbody>
-          </table>
-        )}
-      </div>
+              </thead>
+              <tbody ref={tbodyRef}>
+                {visibleCompetitorRows.map((row, index) => {
+                  const alreadyTracked = trackedDomainSet.has(normalizeHost(row.domain) ?? row.domain)
+                  return (
+                    <tr
+                      key={`${row.domain}:${index}`}
+                      className="h-15 border-b border-(--line-row) transition-colors hover:bg-(--picked)"
+                    >
+                      <td className="min-w-0 truncate pr-4 font-medium text-primary" title={row.domain}>
+                        {row.domain}
+                      </td>
+                      <td data-label="Searches you share" className="pr-4 tabular-nums text-primary">
+                        {row.sharedKeywords != null ? INTEGER.format(row.sharedKeywords) : ''}
+                      </td>
+                      <td data-label="Average position" className="pr-4 tabular-nums text-primary">
+                        {row.averagePosition != null ? NUMBER.format(row.averagePosition) : ''}
+                      </td>
+                      <td data-label="Estimated visits a month" className="pr-4 tabular-nums text-primary">
+                        {row.estimatedOrganicTraffic != null ? INTEGER.format(Math.round(row.estimatedOrganicTraffic)) : ''}
+                      </td>
+                      {canWriteProject && (
+                        <td className="w-[100px] pr-0 text-right">
+                          {alreadyTracked ? (
+                            <span className="text-copy-14 text-secondary">Tracked</span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={trackingDomain !== null}
+                              onClick={asyncHandler(() => handleTrackSingle(row.domain))}
+                              className="link text-copy-15-strong text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:opacity-50 pointer-coarse:min-h-11"
+                            >
+                              {trackingDomain === row.domain ? 'Tracking…' : 'Track'}
+                            </button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })}
+                {!loading && !error && visibleCompetitorRows.length === 0 && (
+                  <tr className="h-15 border-b border-(--line-row)">
+                    <td colSpan={canWriteProject ? 5 : 4} className="text-copy-14 text-secondary">
+                      No matching sites
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          )}
+        </div>
 
-      <ShowMoreRows
-        visibleCount={currentVisibleLength}
-        totalCount={currentFilteredLength}
-        itemLabel="sites"
-        initialLimit={INITIAL_ROWS}
-        step={BATCH_STEP}
-        disabled={loading || loadingMore}
-        buttonRef={buttonRef}
-        onShowMore={handleShowMore}
-        onShowFewer={handleShowFewer}
-        note={partNote}
-      />
+        <ShowMoreRows
+          visibleCount={currentVisibleLength}
+          totalCount={currentFilteredLength}
+          itemLabel="sites"
+          initialLimit={INITIAL_ROWS}
+          step={BATCH_STEP}
+          disabled={loading || loadingMore}
+          buttonRef={buttonRef}
+          onShowMore={handleShowMore}
+          onShowFewer={handleShowFewer}
+          note={partNote}
+        />
+      </div>
     </div>
   )
 }

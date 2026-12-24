@@ -351,13 +351,11 @@ export function AuditHistoryPanel({
   return (
     <section className="mt-5" aria-label="Change history">
       {(showSearch || displayPeriodControl || useAutomaticDailySummary) ? (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3" role="group" aria-label="Change history controls">
-          <div className="flex items-center gap-3">
-            {useAutomaticDailySummary ? (
-              <span className="text-copy-14 text-secondary">One row a day</span>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="mb-4 flex flex-wrap items-center gap-3" role="group" aria-label="Change history controls">
+          {useAutomaticDailySummary ? (
+            <span className="text-copy-14 text-secondary">One row a day</span>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-3 max-sm:w-full sm:ml-auto">
             {showSearch ? (
               <DataTableSearch
                 label="Find a change"

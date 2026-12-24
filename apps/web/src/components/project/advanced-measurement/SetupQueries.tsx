@@ -224,7 +224,6 @@ export function AdvancedMeasurementQueriesStep({
             <DataTableSearch
               label="Search queries"
               placeholder="Search queries"
-              className="max-sm:w-full"
               value={search}
               onChange={value => { setSearch(value); setRowLimit(QUERY_ROWS) }}
             />

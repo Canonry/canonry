@@ -11,9 +11,7 @@ import {
 import {
   CANONRY_COMMUNITY_LINKS,
   ProviderNames,
-  SeoCapabilities,
   type ProjectDto,
-  type SeoCapability,
   type SettingsDto,
 } from '@canonry/canonry-contracts'
 import { extractErrorMessage } from '../lib/extract-error-message.js'
@@ -54,8 +52,10 @@ import { Button } from '../components/ui/button.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useInitialDashboard, WorkspaceProjectName } from '../contexts/dashboard-context.js'
 import { asyncHandler } from '../lib/async-handler.js'
+import { DOCS_LINKS } from '../lib/docs-links.js'
 import { formatSweepDay } from '../lib/format-helpers.js'
 import { CHECKING_HEALTH_SNAPSHOT, serviceStatusTooltip } from '../lib/health-helpers.js'
+import { seoReportNames } from '../lib/seo-report-names.js'
 import { addToast } from '../lib/toast-store.js'
 import { toneFromService } from '../lib/tone-helpers.js'
 import { forgetProviderConnectionTests } from '../queries/provider-connection-tests.js'
@@ -65,15 +65,6 @@ import { invalidateProjectQueryDomain } from '../queries/query-invalidation.js'
 import { AgentsSettingsTab } from './AgentSetupPage.js'
 
 type SettingsTab = 'engines' | 'sources' | 'agents' | 'history' | 'system'
-
-const REPORT_NAMES: Record<SeoCapability, string> = {
-  [SeoCapabilities['keyword-metrics']]: 'Search demand',
-  [SeoCapabilities['domain-intelligence']]: 'Domain comparison',
-  [SeoCapabilities['ranked-keywords']]: 'Searches you rank for',
-  [SeoCapabilities['market-rankings']]: 'Market rankings',
-  [SeoCapabilities['competitor-discovery']]: 'Organic competitors',
-  [SeoCapabilities['keyword-gaps']]: 'Search gaps',
-}
 
 function resolveInitialLocation(searchStr: string, hash: string, isAdmin: boolean, demo: boolean): { tab: SettingsTab; open: string | null } {
   const params = new URLSearchParams(searchStr)
@@ -178,7 +169,7 @@ function DataSourcesTab({
 
   const seoAvailable = seoContextQuery.data?.available === true
   const seoConnections = seoContextQuery.data?.connections ?? []
-  const seoCapabilities = Array.from(new Set(seoConnections.flatMap(c => c.capabilities)))
+  const seoReports = seoReportNames(seoConnections.flatMap(c => c.capabilities))
 
   const latestReadySync = useMemo(
     () => (backlinksSyncsQuery.data ?? []).find(sync => sync.status === 'ready') ?? (backlinksLatestQuery.data?.status === 'ready' ? backlinksLatestQuery.data : null),
@@ -298,12 +289,11 @@ function DataSourcesTab({
         name="Search data"
         mark={<Search className="size-5" aria-hidden="true" />}
         value={seoAvailable ? 'Connected' : undefined}
-        quiet={!seoAvailable && seoContextQuery.data?.reason ? seoContextQuery.data.reason : undefined}
         open={openRow === 's-seo'}
         onToggle={next => onToggleRow('s-seo', next)}
         buttonRef={el => registerButtonRef('s-seo', el)}
       >
-        <p>Rankings, search demand and gaps. The host manages the account and its spending limit. Each project picks its markets on its SEO page</p>
+        <p>Rankings, search demand and gaps. The account and its spending limit are set in the configuration file of this install. Each project starts on its Rankings page.</p>
         {seoContextQuery.isPending ? (
           <p role="status" className="text-copy-14 text-secondary">Loading search data capabilities…</p>
         ) : seoContextQuery.isError ? (
@@ -311,16 +301,18 @@ function DataSourcesTab({
             <p role="alert" className="text-copy-14 text-negative">Could not load search data status.</p>
             <Button type="button" size="sm" variant="outline" onClick={() => { void seoContextQuery.refetch() }}>Retry</Button>
           </div>
-        ) : seoCapabilities.length > 0 ? (
+        ) : seoReports.length > 0 ? (
           <ul className="grid max-w-[640px] gap-x-6 sm:grid-cols-2">
-            {seoCapabilities.map(cap => (
-              <li key={cap} className="flex items-center gap-2 border-t border-(--line-row) py-2.5 text-copy-14 text-primary">
+            {seoReports.map(name => (
+              <li key={name} className="flex items-center gap-2 border-t border-(--line-row) py-2.5 text-copy-14 text-primary">
                 <Check className="size-4 shrink-0 text-secondary" aria-hidden="true" />
-                <span>{REPORT_NAMES[cap]}</span>
+                <span>{name}</span>
               </li>
             ))}
           </ul>
-        ) : null}
+        ) : (
+          <p><a href={DOCS_LINKS.searchData} target="_blank" rel="noopener noreferrer">See how to add an account</a></p>
+        )}
       </SettingRow>
 
       <SettingRow

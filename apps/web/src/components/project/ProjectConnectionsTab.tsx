@@ -11,14 +11,12 @@ import {
   Tag,
 } from 'lucide-react'
 import {
-  formatLocaleLabel,
   formatRunErrorOneLine,
   measurementConfigSchema,
   parseRunError,
   RunKinds,
   SeoAvailability,
   type RunKind,
-  type SeoCapability,
   type SeoQuote,
   type WebAnalyticsProviderDescriptor,
 } from '@canonry/canonry-contracts'
@@ -90,6 +88,7 @@ import { asyncHandler } from '../../lib/async-handler.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { getRunTrackerState, subscribeRunTracker, trackRun } from '../../lib/run-tracker-store.js'
+import { seoReportNames } from '../../lib/seo-report-names.js'
 import { addToast } from '../../lib/toast-store.js'
 import { useTriggerGscSync } from '../../queries/mutations.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
@@ -109,7 +108,7 @@ const PRIMARY_BTN_CLASS =
   'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50'
 
 const FEEDS = {
-  seo: 'Feeds SEO',
+  seo: 'Feeds Rankings',
   gsc: 'Feeds Search engines',
   ga: 'Feeds Activity',
   amp: 'Feeds Activity',
@@ -119,15 +118,6 @@ const FEEDS = {
   gtm: 'Feeds Conversions',
   logs: 'Feeds Server traffic and Journeys',
 } as const
-
-const SEO_CAPABILITY_LABELS: Record<SeoCapability, string> = {
-  'domain-intelligence': 'Domain overview',
-  'market-rankings': 'Market rankings',
-  'ranked-keywords': 'Ranked searches',
-  'keyword-gaps': 'Search gaps',
-  'competitor-discovery': 'Search competitors',
-  'keyword-metrics': 'Search demand',
-}
 
 /** `undefined` is a date that has not loaded, so it prints nothing. */
 function updatedLabel(iso: string | null | undefined): string | undefined {
@@ -899,9 +889,10 @@ export function ProjectConnectionsTab({
     ? `Container ${gtmStatus.selection.containerId}`
     : 'Needs container'
 
-  const countryName = formatLocaleLabel(project.country, project.language).split(' · ')[0] || project.country
   const seoEvidenceAt = seoOverviewQuery.data ? seoOverviewQuery.data.evidenceRun?.finishedAt ?? null : undefined
   const primarySeoConnection = seoContextQuery.data?.connections.find(c => c.id === primarySeoProfile?.connectionId)
+  // Where the searches are read, which the project's own country does not say.
+  const seoCountry = primarySeoConnection?.locations?.find(location => location.code === primarySeoProfile?.locationCode)?.label
 
   return (
     <>
@@ -1939,7 +1930,7 @@ export function ProjectConnectionsTab({
               id="c-seo"
               name="Search data"
               mark={<Search className="size-5" />}
-              value={`Google, ${countryName}`}
+              value={seoCountry ? `Google, ${seoCountry}` : 'Google'}
               quiet={updatedLabel(seoEvidenceAt)}
               open={currentOpen === 'c-seo'}
               onToggle={next => setRowOpen('c-seo', next)}
@@ -2434,13 +2425,12 @@ export function ProjectConnectionsTab({
               <div>
                 <dt className="text-secondary">Reports</dt>
                 <dd className="text-primary">
-                  {seoReview.capabilities.map(cap => SEO_CAPABILITY_LABELS[cap]).join(', ')}
+                  {seoReportNames(seoReview.capabilities).join(', ')}
                 </dd>
               </div>
             </dl>
             <p className="border-t border-(--line-row) pt-4 text-copy-15 text-primary">
-              {seoReview.taskCount.toLocaleString('en-US')} planned provider{' '}
-              {seoReview.taskCount === 1 ? 'request' : 'requests'}. Charges may apply.
+              {seoReview.taskCount.toLocaleString('en-US')} {seoReview.taskCount === 1 ? 'search' : 'searches'}. Charges may apply.
             </p>
             <Saves
               primaryLabel={seoSyncMutation.isPending ? 'Starting…' : 'Confirm refresh'}

@@ -177,7 +177,7 @@ async function mount(profileId: string | null = 'simple', runId?: string, extra:
 }
 
 function selectReport(name: string) {
-  fireEvent.click(screen.getByRole('radio', { name, exact: true }))
+  fireEvent.click(screen.getByRole('tab', { name, exact: true }))
 }
 
 const busy = () => json({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500)
@@ -231,7 +231,7 @@ test('Rankings opens on Your rankings trends and keeps detail reads pinned to th
   const { router } = await mount(null, undefined, {}, { onAeroContext: ctx => aeroContexts.push(ctx) })
 
   await screen.findByText('example.com · Google, United States · Updated Oct 20')
-  expect(screen.getByRole('radio', { name: 'Your rankings', checked: true })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: 'Your rankings', selected: true })).toBeTruthy()
 
   // Numbers + chart table (unbroken line across measured readings only).
   expect(await screen.findByRole('tab', { name: /Searches you rank for 721 Was 488 on Jul 20/, selected: true })).toBeTruthy()
@@ -387,7 +387,7 @@ test('Search demand reads saved keyword metrics, filters locally, and expands/co
 
   const { router } = await mount('simple', saved.id)
 
-  await screen.findByRole('radio', { name: 'Search demand' })
+  await screen.findByRole('tab', { name: 'Search demand' })
   selectReport('Search demand')
   await retryList('search demand', () => { failing = false })
 
@@ -465,7 +465,7 @@ test('organic research reads Search competitors and Gaps without write controls 
 
   await mount('research')
 
-  await screen.findByRole('radio', { name: 'Search competitors' })
+  await screen.findByRole('tab', { name: 'Search competitors' })
   selectReport('Search competitors')
   const competitors = await screen.findByRole('table', { name: 'Rank for the same searches' })
   await retryList('the search competitors', () => { failing = false })
@@ -537,7 +537,7 @@ test.each([SeoRunStatuses.completed, SeoRunStatuses.partial, null])('selected pr
     expect(screen.queryByText(/Oct 22/)).toBeNull()
     expect(screen.queryByText('Partial results') !== null).toBe(status === SeoRunStatuses.partial)
   } else {
-    await screen.findByRole('heading', { name: 'No search data saved' })
+    await screen.findByRole('heading', { name: 'No search data yet' })
     expect(screen.getByText('fr.example.com · Google, France · Never updated')).toBeTruthy()
   }
 })
@@ -590,10 +590,16 @@ test.each([
       expect(within(dialog).getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(true)
     }
   } else {
-    await screen.findByRole('heading', { name: 'No search data saved' })
+    await screen.findByRole('heading', { name: 'No search data yet' })
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Get search data' })).toBeNull()
     expect(screen.queryByRole('table')).toBeNull()
+    // An administrator learns what is missing and where to read how to add it. Anyone else learns whom to ask.
+    const help = screen.queryByRole('link', { name: 'See how to add an account' })
+    expect(help?.getAttribute('href') ?? null).toBe(role === 'admin' ? 'https://docs.canonry.ai/seo-data/' : null)
+    expect(screen.queryByText(/this install has none/) !== null).toBe(role === 'admin')
+    expect(screen.queryByText(/An administrator of this project can set it up/) !== null).toBe(role === 'viewer')
+    expect(document.body.textContent).not.toContain('SEO execution')
   }
   expect(writes).toEqual([])
 })
@@ -1253,4 +1259,134 @@ test('Update follows the saved scope revision and capabilities while prior evide
   await waitForState(() => expect(submit.disabled).toBe(false))
   fireEvent.click(submit)
   await waitForState(() => expect(submitted).toEqual([{ quoteToken: 'intent-1', idempotencyKey: expect.any(String) }]))
+})
+
+/** The API for a project that has a search data account and no saved search settings yet. */
+function firstSetup({ conflict = false, runs = null as SeoRun | null } = {}) {
+  let stored: SeoProfile[] = []
+  let latest = runs
+  const writes: { method: string; path: string; body: unknown }[] = []
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    const path = url.pathname.replace('/api/v1/projects/example/seo', '')
+    const body: unknown = request.method === 'GET' ? null : await request.json()
+    if (request.method !== 'GET') writes.push({ method: request.method, path, body })
+    if (path === '/context') {
+      return json({
+        ...context,
+        connections: [{ ...context.connections[0], capabilities: ['ranked-keywords', 'domain-intelligence', 'competitor-discovery'] }],
+        scopes: [{ ...context.scopes[0], planRevision: 4 }],
+      })
+    }
+    if (path === '/profiles') return json({ profiles: stored })
+    if (path.startsWith('/profiles/')) {
+      if (request.method === 'PUT') {
+        if (conflict) {
+          stored = [{ ...simple, id: 'rankings', locationCode: 2250 }]
+          return json({ error: { code: 'CONFLICT', message: 'This SEO profile changed. Review the current settings before saving again.' } }, 409)
+        }
+        const input = (body as { profile: SeoProfile }).profile
+        stored = [{ ...simple, ...input, id: 'rankings', revision: (stored[0]?.revision ?? 0) + 1 }]
+      }
+      return json(stored[0])
+    }
+    if (path === '/overview') {
+      return json({
+        ...overview(stored[0]!), latestRun: latest, evidenceRunId: null, evidenceRun: null, summary: null,
+        keywordMetricsCount: 0, domainIntelligenceCount: 0, rankedKeywordCount: 0,
+      })
+    }
+    if (path === '/refresh-intents') {
+      return json({
+        token: `intent-${stored[0]!.locationCode}`, expiresAt: '2026-10-23T12:00:00Z', profileId: 'rankings', profileRevision: stored[0]!.revision,
+        taskCount: stored[0]!.capabilities.length, targets: stored[0]!.targets, capabilities: stored[0]!.capabilities, availability: 'ready', reason: null,
+      })
+    }
+    if (path === '/sync') {
+      latest = { ...saved, id: 'first', profileId: 'rankings', status: 'running', taskCount: 3, completedTasks: 1, finishedAt: null }
+      return json(latest)
+    }
+    throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
+  })
+  return { writes }
+}
+
+test('Rankings starts from an empty page: the settings are saved for free, and the size of the update shows before anything is paid', async () => {
+  pinClockIn2026()
+  const { writes } = firstSetup()
+  await mount(null, undefined, {}, { accountRole: 'admin' })
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Get search data' }))
+  const setup = await screen.findByRole('dialog', { name: 'Get search data' })
+  expect(within(setup).getByText('example.com')).toBeTruthy()
+  // The country is a choice, never a guess from the project.
+  const country = within(setup).getByRole<HTMLSelectElement>('combobox', { name: 'Country' })
+  expect(country.value).toBe('')
+  fireEvent.click(within(setup).getByRole('button', { name: 'Continue' }))
+  expect(writes).toEqual([])
+
+  fireEvent.change(country, { target: { value: '2250' } })
+  fireEvent.change(within(setup).getByRole('combobox', { name: 'Language' }), { target: { value: 'fr' } })
+  fireEvent.click(within(setup).getByRole('checkbox', { name: 'Also find search competitors' }))
+  fireEvent.click(within(setup).getByRole('button', { name: 'Continue' }))
+
+  const update = await screen.findByText('Charges may apply').then(note => note.closest<HTMLElement>('[role="dialog"]')!)
+  expect(within(update).getByText('3 searches')).toBeTruthy()
+  expect(writes.map(write => `${write.method} ${write.path}`)).toEqual(['PUT /profiles/rankings', 'POST /refresh-intents'])
+  expect(writes[0]!.body).toEqual({
+    expectedRevision: 0,
+    profile: {
+      name: 'Google rankings', connectionId: 'managed', capabilities: ['ranked-keywords', 'domain-intelligence', 'competitor-discovery'],
+      targets: [{ kind: 'domain', value: 'example.com', includeSubdomains: true }], keywords: [],
+      locationCode: 2250, languageCode: 'fr', limit: 100, scope: { kind: 'project', expectedPlanRevision: 4 },
+    },
+  })
+
+  fireEvent.click(within(update).getByRole('button', { name: 'Get search data' }))
+  await screen.findByRole('heading', { name: 'Reading search data' })
+  expect(screen.getByRole('status').textContent).toBe('1 of 3 searches done. The results appear here when it finishes.')
+  expect(screen.queryByRole('button', { name: 'Get search data' })).toBeNull()
+})
+
+test('a change of country keeps the update open and prices it again', async () => {
+  pinClockIn2026()
+  const { writes } = firstSetup()
+  await mount(null, undefined, {}, { accountRole: 'admin' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Get search data' }))
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Country' }), { target: { value: '2840' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await screen.findByText('2 searches')
+
+  fireEvent.change(screen.getByRole('combobox', { name: 'Country' }), { target: { value: '2250' } })
+  await waitFor(() => expect(writes.map(write => write.path)).toEqual(['/profiles/rankings', '/refresh-intents', '/profiles/rankings', '/refresh-intents']))
+  await screen.findByText('2 searches')
+  const update = screen.getByRole('dialog', { name: 'Get search data' })
+  fireEvent.click(within(update).getByRole('button', { name: 'Get search data' }))
+  await screen.findByRole('heading', { name: 'Reading search data' })
+  expect(writes.at(-1)!.body).toMatchObject({ quoteToken: 'intent-2250' })
+})
+
+test('settings that somebody else saved in the meantime are shown, not replaced', async () => {
+  pinClockIn2026()
+  const { writes } = firstSetup({ conflict: true })
+  await mount(null, undefined, {}, { accountRole: 'admin' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Get search data' }))
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Country' }), { target: { value: '2840' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await screen.findByText('example.com · Google, France · Never updated')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(writes).toHaveLength(1)
+})
+
+test('a first update that failed says why beside the way to try again', async () => {
+  pinClockIn2026()
+  firstSetup({ runs: { ...saved, id: 'first', profileId: 'rankings', status: 'failed', error: 'The daily budget is used up.', failedTasks: 2, completedTasks: 0 } })
+  await mount(null, undefined, {}, { accountRole: 'admin' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Get search data' }))
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Country' }), { target: { value: '2840' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await screen.findByText('2 searches')
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(await screen.findByText('Last update failed. The daily budget is used up.')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Get search data' })).toBeTruthy()
 })

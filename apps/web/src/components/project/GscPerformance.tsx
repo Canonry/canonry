@@ -497,8 +497,8 @@ function GscLists({ report }: { report: GscPerformanceState }) {
               description: `${reading.clicks.toLocaleString('en-US')} clicks, shown ${reading.impressions.toLocaleString('en-US')} times`,
             })).reverse(),
           ]} />
-          {list !== 'pages' && <DataTableSearch value={find.query} onChange={query => narrow(() => report.setFind({ ...find, query }))} label="Find a query" placeholder="Find a query" className="max-sm:w-full" />}
-          {list !== 'queries' && <DataTableSearch value={find.page} onChange={next => narrow(() => report.setFind({ ...find, page: next }))} label="Find a page" placeholder="Find a page" className="max-sm:w-full" />}
+          {list !== 'pages' && <DataTableSearch value={find.query} onChange={query => narrow(() => report.setFind({ ...find, query }))} label="Find a query" placeholder="Find a query" />}
+          {list !== 'queries' && <DataTableSearch value={find.page} onChange={next => narrow(() => report.setFind({ ...find, page: next }))} label="Find a page" placeholder="Find a page" />}
         </div>
       </div>
       <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-${list}`} className={cn('transition-opacity', read.isPlaceholderData && 'opacity-60')}>

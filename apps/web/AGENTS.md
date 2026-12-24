@@ -112,107 +112,48 @@ does not invent market, query, class or model scope. Capture limits, source
 labels and gaps remain available in `About this data`. Hide journey navigation and reads for viewer
 accounts and embeds, but retain it for scoped read keys; the API owns authority.
 
-### SEO
+### Rankings
 
-`components/project/SeoDataSection.tsx` owns `/projects/:name/seo-data`, labelled SEO.
-The public demo uses seeded stored evidence and hides execution-configuration
-notices; refresh and profile writes remain unavailable.
-Saved profiles define Simple or Advanced scope; `seoProfileId` selects a profile,
-and `seoRunId` links Activity to a specific refresh. The project context row has
-no separate SEO scope picker. `seoView` selects an evidence view. Clean links
-open Overview, links to an exact refresh open the Refresh history drawer, and
-existing market investigation links open Market rankings. Reads use the generated SDK and pin evidence tables
-to `overview.evidenceRunId`; the newest job's status can change while the prior
-completed or partial snapshot stays visible. Freshness uses that selected
-`evidenceRun`, never the project-wide last-completed timestamp. Project Activity,
-Past checks, run history, and sync completion notifications open SEO refreshes
-through `seoRunId`, preserving Advanced context and clearing stale profile/drawer
-IDs. Refresh history sits beside the shared sync status and can open the saved
-report for a specific refresh. Only active refreshes can be cancelled.
-Overview uses `TrendCard` with `/seo/trends` observations and server changes at
-30, 90, or 180 days, driven by a segmented `30d | 90d | 180d` range control in
-the sticky report tab bar. In a shared ReportFrame, pair the trend with the server's
-current rank distribution bar (monochrome intensity steps via `flex-grow` from
-raw API counts, clickable to drill into matching rows, with `Rival ahead`
-separated for Market rankings), a `Searches you rank for` preview toggling
-`Top ranked (1–10)` and `Close to page 1 (11–20)` straight from `/seo/overview`
-(clearly labelled as all Google searches your domain ranks for, independent of
-AI Visibility tracked queries, marking rows that overlap with an `AI Visibility`
-badge), and a flat vertical `Competitors and search gaps` summary with server
-3-way counts. It defaults to top-10 domain rankings when chartable,
-page-one market rankings, or organic position for one selected saved search.
-Missing metrics stay gaps and preserve the range controls. Latest rankings
-opens the saved snapshot without adding a tab. When ranking readings are
-unavailable, chart the source's monthly estimates for one selected search.
-Chart data exposes exact readings, including zero.
-`Searches you rank for` supports `By search` / `By page` (`includePages=true`),
-position band filtering (`band`), debounced text search (`q`), and server-side
-column sorting (`sort`) with `keepPreviousData` so focus survives sorting.
-`Search gaps` also supports debounced text search (`q`) alongside `kind` and
-`sort`. Evidence pages use the server's total and pagination.
-Profile setup stores source, targets, explicit keywords, locale, capabilities,
-and plan revision; its dataset choices intersect source and scope capabilities
-when the API supplies them. Credentials and internal request accounting remain host-only;
-customer pages may show research metrics such as CPC and estimated traffic value.
-Profile creation requires a configured source with a usable dataset. Unconfigured
-hosts retain saved evidence and show administrator guidance; unavailable Advanced
-scopes show the API's plan recovery instruction. Keyword-only setup
-omits target and ranked-row controls. Editor dismissal restores its opener's
-focus. Saving focuses the selected profile's name or chooser. A single profile
-shows its name. The chooser appears with multiple profiles and when a saved link
-needs recovery. Failed refresh links require an explicit return to latest data.
-Data details records current profile settings and saved-run scope, locale, and
-revision. Refresh history retains the details for each saved refresh.
-Access uses the context's `canRun` and `canWrite` independently, with embed/demo
-write gates. Refresh first obtains a bounded intent and reuses the same intent
-and idempotency key after an ambiguous transport failure. Definitive validation
-refusals release that pending request so the next explicit action can obtain a
-fresh intent. Only active jobs poll; terminal transitions refresh the SEO query
-domain. `seo-data-section.test.tsx` owns mounted SDK selection and lifecycle
-coverage; API tests own authorization, storage, provider dispatch, and arithmetic.
+`components/project/SeoDataSection.tsx` owns `/projects/:name/seo-data`, named Rankings.
+Its views are Your rankings, Tracked queries (`market-rankings`), Search demand, Gaps
+and Search competitors, in `WorkspaceTabs` that become one menu on a phone. A view
+shows only when the update on screen saved something for it. `lib/seo-report-names.ts`
+holds these names for every page that lists reports.
 
-Organic competitors and Search gaps are opt-in whole-domain datasets at project
-scope, including Advanced projects. The editor uses the API's scope capabilities;
-it never widens a Property or market selection. Search gaps require up to five
-explicit comparison domains. The saved-run gap filter resets pagination and stays
-available on empty results; Shared includes searches where the competitor ranks
-higher. Missing describes the source database, not a live Google absence. Rival
-positions and signed gaps render server values. Activity identifies each comparison
-domain and its shared or missing population so partial failures remain actionable.
-All visible discovery and gap columns sort through the API before pagination,
-with missing values last in either direction. Headers toggle ascending/descending,
-show `aria-sort`, and reset to page 1 while retaining the selected refresh and
-gap filter. The prior rows stay mounted during sorting so keyboard focus survives.
+**Which data.** The page shows one profile per site: the newest one for that site,
+the project's own site first. `seoProfileId` selects a profile and `seoRunId` one
+exact update, with View latest data to leave it. Reads use the generated SDK and stay
+pinned to `overview.evidenceRunId`, so an update in progress never empties the page.
+The line under the title names the site, the country and the day of the update on
+screen, never the project-wide last-completed time. At most one caution stands there
+(`latestRefreshCaveat`). `seoView`, `seoTrendDays`, `seoTrendMetric`, `seoQ`,
+`seoBand` and `seoGroup` live in the address, and older `seoShow`, `seoRegion` and
+`seoMarket` links open Tracked queries.
 
-The status line reads `Last refresh <date>` from the evidence run. The refresh
-info icon holds the next enabled `seo-sync` date and explains the refresh action.
-The chart's info icon holds observation dates and comparison context. Show at
-most one caution caveat (`refreshCaveat`): the newest refresh ending without data,
-else the shown refresh's failed searches ("2 searches failed"), else a partial
-refresh, each with its sentence in the tooltip. It hides while a refresh runs.
-Market rankings (`MarketRankingsView`) are an outcome view, every figure the API's:
-`GET market-rankings/summary` gives the Google rank counts (bands and labels from
-`marketRankingBands(depth, totals)`, so a 10- or 20-result depth drops the bands it
-cannot fill) and the regions or markets under the scope. Their table shows five
-at a time in the API's needs-work order; its headers re-sort that complete list in
-the browser, and a row opens its region or market through `seoRegion` /
-`seoMarket` (both kept when a region's market opens; the trail leads back to All
-markets; a lone market gets no table). The queries read `GET market-rankings` ten
-at a time with the scope, `outcome` (Needs work by default, All when nothing needs
-work), `q` from Find a query (settled after typing pauses, cleared at once) and
-`sort` (`rank` by default; the Query and Google rank headers toggle). Show, order
-and search live in the URL (`seoShow`, `seoSort`, `seoQ`, written with `replace`,
-one update per change: two in a row would build the second from the stale URL), so
-a reload or shared link reopens the investigation, and a sr-only status line
-announces each settled result count. The figures' caption names what they leave
-out (partly checked, failed, not searched) so they reconcile with the total, and
-Rival ahead sits apart because it overlaps them. Details open in a full-width row
-under the query, the ranking page first as a `SourceLink`. Tooltips here use the
-clamped bottom placement. Failed and
-Not searched rows say so, a partly checked row reads "Not in top <row depth>" with
-the summary's requested depth in its tooltip (the API never counts it under Not in
-top <requested depth>; Show offers Partly checked, like Failed and Not searched, only
-when there are some), and the ranking page lives in Details. A new filter, order or search returns to page 1.
+**The first step.** `RankingsSetup.tsx` owns the page without a profile. An
+administrator with a usable source gets Get search data: country (never preselected),
+language, subdomains and, as an option, search competitors. Saving creates the profile
+for free (`expectedRevision: 0`) and opens the priced panel. Everyone else reads who
+can set it up, and an install without an account gets the link to the guide in
+`lib/docs-links.ts`. Other reports, sites and settings stay with the API, CLI and MCP.
+
+**Updates.** `UpdateRankingsSheet` first asks for a bounded quote and shows the number
+of searches. It reuses the same quote and idempotency key after an unclear network
+failure, and a validation refusal releases them. Changing the country or language saves
+the profile against its latest revision and asks for a new quote. The workspace key
+leaves the revision out: with it, that save remounted the page and closed the panel.
+Buttons follow the context's `canRun` and `canWrite`, and embeds and the public demo
+have none. Only active updates poll.
+
+**Reading it.** Your rankings pairs one `TrendCard` with Where you rank. They stand
+side by side from 860px of report width (a container query, since Aero can stand beside
+the report). Search demand, Gaps and Search competitors open strongest first. A missing
+reading gets no point. “Not found” is a finished search without the site, “Not finished”
+one that did not reach it, and “Not read” one that failed or never ran; none counts as
+the other. Lists read the server's totals and grow with `ShowMoreRows`. A failed list
+says so and offers Try again, never “No matching searches”. Missing in Gaps describes
+the source's database, not a live absence from Google. `seo-data-section.test.tsx` owns
+the mounted coverage; API tests own authorization, storage, dispatch and arithmetic.
 
 ### OpenRouter sweep models
 

@@ -266,7 +266,6 @@ export function AdvancedMeasurementPropertiesStep({
           <DataTableSearch
             label="Search Properties"
             placeholder="Search Properties"
-            className="max-sm:w-full"
             value={search}
             onChange={value => { setSearch(value); setRowLimit(PROPERTY_ROWS) }}
           />

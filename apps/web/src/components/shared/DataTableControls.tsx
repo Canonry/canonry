@@ -141,7 +141,7 @@ export function DataTableSearch({
   return (
     <div
       className={cn(
-        'relative flex h-10 w-[248px] max-w-full items-center rounded-lg border border-(--line-control) bg-bg text-secondary transition-colors focus-within:border-(--you) focus-within:ring-1 focus-within:ring-(--you) pointer-coarse:min-h-11',
+        'relative flex h-10 w-[248px] max-w-full max-sm:w-full items-center rounded-lg border border-(--line-control) bg-bg text-secondary transition-colors focus-within:border-(--you) focus-within:ring-1 focus-within:ring-(--you) pointer-coarse:min-h-11',
         className,
       )}
     >

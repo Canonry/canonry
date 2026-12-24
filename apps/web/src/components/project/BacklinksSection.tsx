@@ -826,7 +826,7 @@ export function BacklinksSection({ projectName, projectDomain }: { projectName: 
                     onChange={setSearchInput}
                     label="Find a site"
                     placeholder="Find a site"
-                    className="ml-auto"
+                    className="sm:ml-auto"
                   />
                 )}
               </div>

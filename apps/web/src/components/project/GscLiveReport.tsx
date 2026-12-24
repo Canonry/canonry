@@ -309,7 +309,7 @@ function Breakdown({ project, website, filters, properties, initial, dimension, 
         {dimension !== 'properties' && dimension !== GscReportDimensions.total && (
           <div className="flex flex-wrap items-center gap-3 max-sm:w-full">
             {find && <Button type="button" size="lg" variant="ghost" onClick={() => setFind('')}>Clear filters</Button>}
-            <DataTableSearch className="max-sm:w-full" label="Search loaded results" placeholder={`Find a ${HEADINGS[dimension].toLowerCase()}`} value={find} onChange={setFind} />
+            <DataTableSearch label="Search loaded results" placeholder={`Find a ${HEADINGS[dimension].toLowerCase()}`} value={find} onChange={setFind} />
           </div>
         )}
       </div>

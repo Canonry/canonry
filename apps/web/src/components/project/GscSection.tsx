@@ -748,7 +748,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                                 const match = groups.find(item => item.reason === reason)
                                 return { value: reason, label: `${reason}${coverageTab === 'notIndexed' && match ? ` (${match.count})` : ''}` }
                               })]} />}
-                            <DataTableSearch className="max-sm:w-full" label="Find a page" placeholder="Find a page" value={activeCoverage.query} onChange={activeCoverage.setQuery} />
+                            <DataTableSearch label="Find a page" placeholder="Find a page" value={activeCoverage.query} onChange={activeCoverage.setQuery} />
                           </div>
                         </div>
                         <div id={`${coverageTabsId}-panel`} role="tabpanel" aria-labelledby={`${coverageTabsId}-${coverageTab}`} className="space-y-4">
@@ -888,7 +888,7 @@ function GscWorkspace({ projectName, refreshNonce, onSiteChange }: GscSectionPro
                           options={[{ value: '', label: 'All states' }, ...[...new Set(inspections.flatMap(row => row.indexingState ? [row.indexingState] : []))].map(state => ({ value: state, label: stateWords(state) ?? state }))]} />
                         <ChoiceMenu label="Referring URL" align="right" value={referrer} onChange={next => { setReferrer(next); inspectionTable.setPage(1) }}
                           options={[{ value: '', label: 'All referring pages' }, ...[...new Set(inspections.flatMap(row => row.referringUrls ?? []))].map(url => ({ value: url, label: truncateMiddleText(url, 28, 14) }))]} />
-                        <DataTableSearch className="max-sm:w-full" label="Find a page" placeholder="Find a page" value={inspectionFind} onChange={value => { setInspectionFind(value); inspectionTable.setPage(1) }} />
+                        <DataTableSearch label="Find a page" placeholder="Find a page" value={inspectionFind} onChange={value => { setInspectionFind(value); inspectionTable.setPage(1) }} />
                       </div>
                     </div>
                     {inspected.isError || inspectedPage.isError ? <FailedReads reads={[inspected, inspectedPage]}>Could not read inspections.</FailedReads>

@@ -2,7 +2,7 @@
 
 **Selected design direction.** Use the Overview and AI Visibility layouts from A for reports. Use the checklist and editor layouts from B for onboarding and Settings. Keep one navigation system and one set of controls across both. The screenshots use fictional data. They show design intent. Shipping behavior still follows [PRODUCT.md](../PRODUCT.md), [DESIGN.md](../DESIGN.md) and the [web implementation rules](../apps/web/AGENTS.md).
 
-[Ask Aero](aero-chat-design.md) opens from the project top bar. Keep the report and its applied scope available beside chat when there is room. The [SEO and Agent Readiness patterns](#seo-and-agent-readiness) cover saved evidence and the path from a finding to a fix.
+[Ask Aero](aero-chat-design.md) opens from the project top bar. Keep the report and its applied scope available beside chat when there is room. The [Rankings and Agent Readiness patterns](#rankings-and-agent-readiness) cover saved evidence and the path from a finding to a fix.
 
 For the decision history, screen comparison and review walkthrough, see [Review the v8 redesign](#review-the-v8-redesign).
 
@@ -41,7 +41,7 @@ These are read-only views. Use the SDK selection key for in-flight reads and ign
 | Understand traffic | Source status, period and one primary series | Channel → landing page → acquisition | [Activity](images/dashboard-patterns/activity.webp) |
 | Compare social referrals | Daily sessions and platform mix | Platform → source → attributed landing pages | [Social](images/dashboard-patterns/social.webp) |
 | Find a search result or indexing issue | One active report, summary and bounded results | Filter → sort → inspect URL | [Search Console](images/dashboard-patterns/search-console.webp) |
-| Compare search rankings | Saved profile, scope, date and current positions | Select a position band, competing domain or tracked market | [SEO](images/dashboard-patterns/seo.webp) |
+| Compare search rankings | Site, country, date and current positions | Choose a range of positions, a gap or a competing site | [Rankings](images/dashboard-patterns/seo.webp) |
 | Prioritize a site fix | Scan coverage and score, failed checks first | Check → sample page → recorded findings | [Agent Readiness](images/dashboard-patterns/readiness.webp) |
 | Ask about a change | Active report with the current scope by the message box | Send a read-only prompt, inspect the supporting report | [Ask Aero](images/dashboard-patterns/aero.webp) |
 | Complete a task with prerequisites | Progress beside the next usable form | Save a step, return to the tracker | [Onboarding](images/dashboard-patterns/onboarding.webp) |
@@ -175,7 +175,7 @@ Keep one entry per connection. Choose its editor from the server’s connection 
 | Direct model provider | Credential, verification, defaults and limits | Select the direct engine and any supported override. |
 | [OpenRouter](providers/openrouter.md) | [One key and shared limits](images/dashboard-patterns/openrouter.webp) for every route using that connection | From **Choose models** or **Project settings → Answer engines**, open the [same model picker](images/dashboard-patterns/model-picker.webp). Search by model or publisher, explicitly select any combination and **Save engines**. |
 | Hosted answer service | Account and available workflow profiles | Opt in to the supported profiles. Label each result with its profile and collecting service. |
-| [SEO connection](seo-data.md) backed by DataForSEO | Show the configured label, such as [Search data](images/dashboard-patterns/search-data.webp). Credentials and financial policy stay on the host. | Open the [SEO profile](images/dashboard-patterns/seo-profile.webp) for reports, target, market, language and refresh settings. Use the SEO workspace for edits. Viewing a profile starts no refresh. |
+| [SEO connection](seo-data.md) backed by DataForSEO | Show the configured label, such as [Search data](images/dashboard-patterns/search-data.webp). Credentials and financial policy stay on the host. | The project's Rankings page offers the first settings and each update. The settings row only names the source, the country and the last update. |
 
 Use [OpenRouterModelPicker](../apps/web/src/components/shared/OpenRouterModelPicker.tsx) and [project engine settings](../apps/web/src/components/project/ProjectEngineSettingsSection.tsx). Keep selected routes when filtering the catalog. A catalog failure needs retry. An empty search needs a way to clear the filter. Show unsaved changes, route removals and the effect on future work. Use an explicit save, with server permission and revision checks. Keep published Advanced contexts separate from project defaults.
 
@@ -242,7 +242,7 @@ Bing uses **Performance**, **Index and crawl**, **Sitemaps**, **Search demand** 
 3. A list shows ten rows and grows below them (**Show all 24 queries**, or **Show 100 more** in a long one). Only a list that the server cuts goes page by page, with the visible range, Previous and Next. Filter and sort before slicing. Return to the first rows when criteria change. Preserve per-report filters, sorting, place and focus when returning from a drawer. A no-match state has an immediate clear action. Avoid tall, independently scrolling lists inside the page.
 4. Google's **By day** list uses server pagination for descending clicks, impressions and date, including query and page text filters. Label local position filters and other ordering as limited to the first 500 rows. **Queries** and **Pages** load up to 500 and say so when there are more. Inspections cover up to 100 recent saved records or one exact URL. Source filtering uses the referring URL. AI performance uses **Load more from Google** because the server supplies an offset without a total. Never present locally sorted excerpts as a property-wide ranking. Keep API, CLI and MCP behavior aligned.
 
-## SEO and Agent Readiness
+## Rankings and Agent Readiness
 
 ### Reference decisions
 
@@ -253,19 +253,17 @@ The team reviewed eight Mobbin web screens. These patterns address different que
 - **Where do we lose?** [Semrush competitor research](https://mobbin.com/screens/3995c205-18d4-4e02-a3c7-979ef377eec0?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) identifies the two domains and puts counted filters before results. Its AI report informed the layout only. Canonry uses the saved Google rankings.
 - **Which check should I fix?** [Semrush’s audit](https://mobbin.com/screens/f4c9575a-50af-462d-b267-bbe758587c33?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) keeps crawl coverage beside the date. [Base44](https://mobbin.com/screens/09670809-c6b5-4e8c-9a6c-eefafcb9615b?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) expands an issue to show its remedy. [Searchable](https://mobbin.com/screens/e62d79e2-d0c9-4d0b-9b6a-c336c4e38e5c?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) puts search over an inventory led by the page path.
 
-### SEO
+### Rankings
 
-Keep the current rank distribution beside the trend when both are measured. Selecting a band leads to matching results. Show the available evidence full width when a panel has no data.
+[Rankings](../apps/web/src/components/project/SeoDataSection.tsx) answers three questions: where does this site rank, which searches does it miss, and who ranks beside it. Keep the split of positions beside the trend when both are measured and the report is wide enough. Name the site, the country and the date under the title. A failed or partial update keeps the results from before it, with a note.
 
-Use [SEO](../apps/web/src/components/project/SeoDataSection.tsx) to inspect a saved search or a tracked query in a market. Label the **current source** separately from the saved date, language and scope. Keep the saved location code and revision in **Data details**. A change to the profile only affects future refreshes. An unavailable source or a failed trend read leaves the last saved report usable. Show only the report choices supported by the source and scope. Market-only sources can serve an existing Market rankings profile. New market profiles are set up in the CLI or API.
+**The first step belongs on the page.** Without data, say what the page would show and offer the one action that gets it. Ask only what nobody can guess: the country, the language, subdomains. Saving is free. Show the number of searches before the button that starts them. If the install has no search data account, link to the guide. Reports that need more settings stay in the CLI and API.
 
-Keep the chosen search in the URL and offer recovery if it disappears. Offer the source’s location list and a manual code. New profiles can start from the project domain. Only submit inputs for active reports. Save against the revision the operator edited. Keep independent edits and ask about conflicts before resubmission. Compare reports with their inputs as one choice if changing the source or scope would hide another editor’s work. Keep **Review refresh** separate from saving. Show the planned locations and request count before **Confirm refresh**.
+**Separate the domain's totals from the saved sample.** Your rankings covers all Google searches the domain ranks for. Tracked queries covers the project's own non-brand queries, place by place. Gaps compares whole domains. “You don't rank” means the source lists a competitor for that search and not the site. Say when a list holds only part of the rows.
 
-Distinguish the domain totals from the saved sample. **Searches you rank for** marks searches that also appear in AI Visibility. **By page** groups up to 100 ranking pages. Selecting one searches for matching text in a search or URL, up to 200 characters. **Market rankings** covers tracked non-brand queries by market. **Search gaps** compares whole domains. Missing means the source lists a competitor for that search and omits the target. Shared includes comparisons where the competitor leads. Keep **You lead or tie** as a separate count without a drill-down.
+On a phone the views become one menu, the search field takes the whole row, and each table row turns into a card with named values. Keep the view, the period and the filters in the address. An update starts only from an explicit, permitted action.
 
-At narrow widths, the report picker replaces the tabs. Show sortable columns in a select, labeled readings with each row, a clear action for filtered rows and a page size and direct page entry for long lists. Store the settled search and supported sort, band and comparison in the URL. Filter and sort the saved run before paging. Starting a refresh requires an explicit permitted action.
-
-**Adding an SEO source.** Render the configured connection label and the intersection of the connection’s capabilities with the selected scope. A connection that serves only market rankings cannot run domain research. An operator can use separate profiles for the two sources. Recheck the plan revision and the full set of requested capabilities before offering a refresh. Never attribute an earlier run to a replacement connection. The [Cloro proposal](https://github.com/Canonry/canonry/pull/1544) is the market-only case. It requires the server adapter and a host-configured connection. Do not show it as installed by default.
+**Adding a source.** Show the connection's label and the reports it shares with the selected scope. A source that serves only market rankings cannot run domain research, so an operator can use separate profiles for two sources. Never attribute an earlier update to a replacement connection. The [Cloro proposal](https://github.com/Canonry/canonry/pull/1544) is the market-only case. It requires the server adapter and a host-configured connection. Do not show it as installed by default.
 
 ### Agent Readiness
 
@@ -282,7 +280,7 @@ Use the score first when the scan has scored checks. Otherwise keep the map and 
 
 ### Visual smoke for these reports
 
-Use a Simple project and an Advanced project with several properties in different markets. Switch SEO from a position band to a comparison, clear it, select Market rankings and confirm each selection’s URL and saved refresh. Check no refresh is submitted on load. In Agent Readiness, inspect an affected page, verify its full address, return to Pages and search past the first batch. Retry with a partial scan and an unavailable source. At phone width, keyboard navigation must skip hidden table controls. Repeat in light and dark themes.
+Use a Simple project and an Advanced project with several properties in different markets. On Rankings, choose a range of positions, open Gaps and then Tracked queries, and confirm each choice’s address and update. Check no refresh is submitted on load. In Agent Readiness, inspect an affected page, verify its full address, return to Pages and search past the first batch. Retry with a partial scan and an unavailable source. At phone width, keyboard navigation must skip hidden table controls. Repeat in light and dark themes.
 
 ## State and data contract for new screens
 
@@ -341,7 +339,7 @@ Open [Overview](http://127.0.0.1:4188/) at 1440 and 1280 px in both themes. Use 
 | [Sentiment](#sentiment) → [Ask Aero](aero-chat-design.md) | Check branded judgments separately from mixed and unfavorable non-brand answers. Open chat without losing the report scope. Verify which saved answers support the conclusion. |
 | [Onboarding](#onboarding) → [Settings](#settings) | Resume a draft, check independent approvals and try a conflicting edit. Distinguish a shared connection from project choices. Select two models through OpenRouter and verify another project keeps its own selection. |
 | [Activity and Social](#activity-worked-example) → [Search engines](#search-engines) | Switch GA4 and Amplitude where available. Follow a platform to a landing page. Check stale source selections, sortable tables, pagination and return from detail. Look for AI performance beside Performance. |
-| [SEO and Agent Readiness](#seo-and-agent-readiness) | Confirm that the selected profile supports the requested work. Verify recovery when a refresh fails and older evidence remains usable. Follow a finding to its page and audit date. Treat an upcoming provider such as Cloro as a compatibility question until its integration is verified. |
+| [Rankings and Agent Readiness](#rankings-and-agent-readiness) | Confirm that the selected profile supports the requested work. Verify recovery when a refresh fails and older evidence remains usable. Follow a finding to its page and audit date. Treat an upcoming provider such as Cloro as a compatibility question until its integration is verified. |
 
 Trace discrepancies from the rendered value through the generated client to the saved response. Compare the same request through the CLI and MCP. Separate incorrect results, lost access or scope, and confusing presentation. For each finding give the severity, route, role, portfolio type, reproduction steps, expected and observed behavior, and a screenshot or file and line. Use fictional evidence in the PR. Report coverage gaps even when the automated checks pass.
 

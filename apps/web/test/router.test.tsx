@@ -246,6 +246,24 @@ test('/projects/$id/search-console renders the search engines tab', async () => 
   }
 })
 
+test.each([
+  { connected: true, says: 'a refresh' },
+  { connected: false, says: 'no refresh, which would have nothing to read' },
+])('Search engines with a connected engine: $connected offers $says', async ({ connected }) => {
+  onTestFinished(mockFetch(url => {
+    const path = pathOf(url).split('?')[0]!
+    if (path.endsWith('/bing/status')) return jsonResponse({ connected, domain: 'citypoint.example', siteUrl: connected ? 'https://citypoint.example/' : null })
+    if (path.endsWith('/google/connections')) return jsonResponse([])
+    return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not needed for this test' } }, 404)
+  }))
+  await renderRoute('/projects/project_citypoint/search-console')
+  // Google's report asks for the same connections, so its answer means that the page has them too.
+  expect(await screen.findByText('Google Search Console is not connected')).toBeTruthy()
+  const refresh = screen.queryByRole('button', { name: 'Refresh search data' })
+  expect(refresh === null).toBe(!connected)
+  if (refresh) expect((refresh as HTMLButtonElement).disabled).toBe(false)
+})
+
 test('/projects/$id/conversions switches to Google Ads, and Back and a new visit bring the choice back', async () => {
   const { container, router } = await renderRoute('/projects/project_citypoint/conversions')
   expect(container.innerHTML).toMatch(/Citypoint Dental NYC/)

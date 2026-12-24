@@ -199,7 +199,7 @@ export function SitemapsCard(props: SitemapsCardProps) {
               <span className="text-copy-14 tabular-nums text-secondary">
                 {listedRows.length} in {engine}{indexes > 0 ? `, ${indexes} ${indexes === 1 ? 'index' : 'indexes'}` : ''}
               </span>
-              <div className="ml-auto flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3 max-sm:w-full sm:ml-auto">
                 <ChoiceMenu label="Sitemap status" value={status} onChange={next => { setStatus(next); table.setPage(1) }}
                   options={[{ value: '', label: 'All statuses' }, ...[...new Set([...rows.map(row => row.status.label), ...(status ? [status] : [])])].map(label => ({ value: label, label }))]} />
                 <DataTableSearch value={table.query} onChange={table.setQuery} label="Find a sitemap" placeholder="Find a sitemap" />

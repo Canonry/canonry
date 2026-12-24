@@ -851,7 +851,6 @@ function BingSearchTable({ projectName, siteUrl, range }: { projectName: string;
         <div className="ml-auto flex flex-wrap items-center gap-3 max-sm:ml-0 max-sm:w-full">
           {search && <Button type="button" variant="ghost" size="lg" onClick={() => setSearch('')}>Clear filters</Button>}
           <DataTableSearch
-            className="max-sm:w-full"
             value={search}
             onChange={setSearch}
             label={tab === 'queries' ? 'Find a Bing query' : 'Find a Bing page'}
@@ -1004,7 +1003,7 @@ function BingDemandCard({ projectName }: { projectName: string }) {
             />
           )}
         </h2>
-        {stored.length > 0 && <DataTableSearch className="ml-auto max-sm:ml-0 max-sm:w-full" label="Find a tracked query" placeholder="Find a query" value={find} onChange={next => { setFind(next); table.setPage(1) }} />}
+        {stored.length > 0 && <DataTableSearch className="sm:ml-auto" label="Find a tracked query" placeholder="Find a query" value={find} onChange={next => { setFind(next); table.setPage(1) }} />}
       </div>
       {demand.isError ? <FailedReads reads={[demand]}>Could not load search demand: {extractErrorMessage(demand.error)}</FailedReads>
         : demand.isPending ? <p role="status" className="py-6 text-copy-15 text-secondary">Loading…</p>
@@ -1219,7 +1218,7 @@ function BingIndexCard({ projectName, siteUrl, snapshots, heading, titled }: {
                   </WriteButton>
                 </>
               )}
-              <DataTableSearch className="max-sm:w-full" value={find} onChange={next => { setFind(next); table.setPage(1) }}
+              <DataTableSearch value={find} onChange={next => { setFind(next); table.setPage(1) }}
                 label="Find a page on Bing" placeholder="Find a page" />
             </div>
           )}

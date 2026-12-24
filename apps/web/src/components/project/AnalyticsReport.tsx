@@ -44,7 +44,7 @@ function AnalyticsEvidence<Row>({ rows, columns, label, rowKey, search }: {
   if (!rows.length) return <p className="report-empty">No {label.toLowerCase()} in this period.</p>
   return <>
     {search && <div className="mt-3 flex justify-end">
-      <DataTableSearch label={`Search ${label.toLowerCase()}`} value={table.query} onChange={table.setQuery} className="max-sm:w-full" />
+      <DataTableSearch label={`Search ${label.toLowerCase()}`} value={table.query} onChange={table.setQuery} />
     </div>}
     {table.rows.length ? <ReportRows table={table} rowKey={rowKey} label={label} itemLabel={label.toLowerCase()} /> : <p role="status" className="report-empty">No matches. Clear the search to see all rows.</p>}
   </>

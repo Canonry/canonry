@@ -28,11 +28,7 @@ Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example 
 
 The dashboard and Aero name a source by its connection `label`, never by the vendor behind it. Provider ids and vendor dataset prefixes stay in API, CLI and MCP provenance for operators; choose the label you want clients to read.
 
-In **SEO → Overview**, compare the trend with the current distribution of Google positions. Select a position band to inspect its results. Saved evidence stays available if refresh is unavailable.
-
-In **SEO → Searches you rank for**, compare each search with its **Ranking page** and position. Open a row’s evidence to inspect the saved result. “Not supplied” means the source did not return a page URL.
-
-The SEO tab and Aero call the datasets Searches you rank for (`ranked-keywords`), Search demand (`keyword-metrics`), Domain comparison (`domain-intelligence`), Market rankings (`market-rankings`), Organic competitors (`competitor-discovery`) and Search gaps (`keyword-gaps`). A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
+The results are on the project's **Rankings** page. Its views and Aero name the datasets the same way: **Your rankings** (`ranked-keywords` and `domain-intelligence`), **Tracked queries** (`market-rankings`), **Search demand** (`keyword-metrics`), **Gaps** (`keyword-gaps`) and **Search competitors** (`competitor-discovery`). A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
 
 ## Profile and refresh
 
@@ -148,11 +144,11 @@ canonry seo market-rankings example --profile-id market-rankings --region north-
 Every search the refresh planned has a row in each market it answers, and `searchStatus` says how the search ended:
 
 - `completed`: `depth` is the requested depth. `rankOrganic` is the best organic position of the Target within it; null means the site was not in the checked results.
-- `partial`: the source could not retrieve some results pages and returned the rest, charging only for those. The rows keep them, and `depth` is the deepest organic position they reached, so an unranked site reads "Not in top 30" (partly checked) rather than claiming the requested 50.
-- `failed`: the search returned no usable results, so the rows have no rank, `depth` 0 and no `provenance`. The dashboard shows "Failed" and the CLI "Search failed". Refresh history names each failed search by its search text and location.
-- `cancelled`: the search never ran because the refresh stopped first (cancelled, a spending limit, or the source became unavailable). The dashboard and the CLI show "Not searched".
+- `partial`: the source could not retrieve some results pages and returned the rest, charging only for those. The rows keep them, and `depth` is the deepest organic position they reached, so an unranked site reads "Not in top 30" in the CLI and "Not finished" in the dashboard rather than claiming the requested 50.
+- `failed`: the search returned no usable results, so the rows have no rank, `depth` 0 and no `provenance`. The dashboard shows "Not read" and the CLI "Search failed". `canonry seo run show` names each failed search by its search text and location.
+- `cancelled`: the search never ran because the refresh stopped first (cancelled, a spending limit, or the source became unavailable). The dashboard shows "Not read" and the CLI "Not searched".
 
-A search that Google itself answered with an error is sent once more at the end of the refresh, after every other search, under the same spending limits. Its row then shows how the retry ended, and Refresh history marks it "retried once". A retry is never retried, other failures are not retried, and a retry that would pass a spending limit is skipped; the next refresh searches every failed search again. `regionKey` and `regionLabel` name the market's top-level group. Rows read in region, market and search-text order.
+A search that Google itself answered with an error is sent once more at the end of the refresh, after every other search, under the same spending limits. Its row then shows how the retry ended, and `canonry seo run show` marks it "retried once". A retry is never retried, other failures are not retried, and a retry that would pass a spending limit is skipped; the next refresh searches every failed search again. `regionKey` and `regionLabel` name the market's top-level group. Rows read in region, market and search-text order.
 
 ### Reading the results by outcome
 
@@ -176,27 +172,25 @@ A rank found in a partial search stands. `rivalAhead` is true when a tracked com
 
 ### Dashboard
 
-In **SEO → Manage profiles**, select **Edit profile**. Choose the scope and source, then the reports. The location picker offers [DataForSEO Labs locations](https://docs.dataforseo.com/v3/dataforseo_labs/locations_and_languages/) and accepts other supported codes. Search Settings by the provider name or the connection label. The host manages credentials and spending limits.
+A project without saved settings shows **No search data yet**. An administrator selects **Get search data** and chooses the country, the language and whether subdomains count. The country is never guessed. **Also find search competitors** is optional. Saving these settings costs nothing. The next step shows how many searches the first update makes, and only **Get search data** there starts it. If the install has no search data account, the page links to this guide instead.
 
-On a conflict, review the other editor’s saved values. Choose how to resolve overlapping changes. If switching sources, scope or reports affects which inputs apply, choose the reports and inputs together. **Review combined changes** returns to the editor. **Save profile** commits the reviewed values.
+**Update**, at the top right, reads the results again. Its panel shows the site, the country, the language and the number of searches, and says that charges may apply. Changing the country or the language saves it and counts the searches again. **Cancel** leaves the source untouched. Credentials and spending limits stay in the host's configuration file.
 
-**Review refresh** prepares an intent. Check the source, scope, locations, language and planned requests. Market locations come from the planned searches for this scope. **Cancel** leaves the provider untouched. **Confirm refresh** submits the work.
+The browser sets up one kind of settings: your own rankings in one country, with search competitors if you want them. Other reports, other sites and later changes to saved settings go through the CLI, API or MCP (see "Profile and refresh"). With settings for several sites, a menu beside the views chooses the site.
 
-SEO opens on Overview for the selected profile. Domain intelligence starts with
-searches in Google's top 10 when that metric has enough readings. Ranked
-searches and estimated organic traffic are also selectable. Market rankings
-charts the number of tracked non-brand query and market pairs on page one.
-Profiles with saved ranked-keyword results can chart the organic position of
-one search across refreshes. Choose another saved search from the chart. Back, Forward and reload restore that selection. If a linked search disappears, choose a different search explicitly. Pick a
-30-, 90- or 180-day range, ending on the latest observation. A gap marks an
-unavailable reading, and one reading has no change to report. Latest rankings
-opens the saved breakdown. If ranking readings are unavailable, search demand
-uses the source's saved calendar-month estimates for a selected search.
+The page shows a tab for each kind of saved result, and one menu in their place on a phone:
 
-The refresh toolbar shows progress, the last saved data and the next scheduled
-refresh. Refresh history opens the saved jobs, with details and cancellation
-where available. Links from project Activity or a completion notification open
-the exact refresh. View saved data opens that refresh's evidence.
+| View | What it shows |
+|---|---|
+| **Your rankings** | **Searches you rank for**, **On the first page** and **Estimated visits a month**, each with its trend. **Where you rank** splits the searches into Top 3, 4 to 10, 11 to 20, and 21 and lower. Below are the lists **Searches** and **Pages**. A menu narrows the searches to a range of positions. |
+| **Tracked queries** | The Google position of each tracked non-brand query, place by place, with the queries where a competitor ranks ahead. |
+| **Search demand** | Searches a month, the price of a click, how hard it is to rank and what people want. |
+| **Gaps** | Searches where a competitor ranks and you do not, where they rank higher, and where you rank higher. |
+| **Search competitors** | The sites that rank for the same searches, beside the competitors you track. |
+
+The line under the title names the site, the country and the day of the last update. If the newest update failed or missed some searches, a note there says so and the results from before it stay. The period menu covers 30, 90 or 180 days. A reading without a value gets no point, and one reading has no change to report. “Not supplied” means the source did not return a page address. The view and the period stay in the address.
+
+While an update runs, the page shows how many searches are done. A link from the run history or a finished-update message opens that exact update, and **View latest data** returns to the newest one.
 
 ```bash
 canonry seo trends example --profile-id us-organic --days 90 --format json
@@ -213,7 +207,7 @@ usable readings. A missing position means the refresh's saved sample did not
 supply a rank for that search. Estimated organic traffic is the provider's
 estimate. Search Engines and site analytics report their own measured performance.
 
-The Market rankings view shows Google rank counts with a caption naming the queries they leave out (partly checked, failed, not searched), followed by regions or markets five at a time and queries ten at a time. The queries open on Needs work, closest to page 1 first. Show picks another outcome, Find a query searches, and the Query and Google rank headers re-sort. The URL preserves the scope and filters (`seoRegion`, `seoMarket`, `seoShow`, `seoQ`, `seoSort`). Each row's Details shows the ranking page, the searched text and location, the position on the page, the tracked competitors and the source. Market-rankings profiles are set up through the API, CLI or MCP. The web editor keeps their search settings when editing other fields.
+Market-rankings profiles are set up through the API, CLI or MCP. The dashboard keeps their search settings when someone changes the country or the language.
 
 A refresh runs its searches one at a time, so a large one takes a while. Restarting the server mid-search leaves that search for operator reconciliation, as with any paid request; avoid restarts while a market-rankings refresh runs.
 
