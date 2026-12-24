@@ -10,6 +10,7 @@
  */
 import { and, asc, desc, eq } from 'drizzle-orm'
 import {
+  UNASSIGNED_TOPIC_NAME,
   aeroPreviewResponseSchema,
   compareText,
   formatPercent,
@@ -522,7 +523,7 @@ function summitGaps(facts: ProjectFacts): AeroPreviewStarter {
   const engines = enginesOf(latest)
   const unnamed = groups.filter(answers => answers.every(answer => !answer.mentioned))
   const partial = groups.filter(answers => answers.some(answer => answer.mentioned) && answers.some(answer => !answer.mentioned))
-  const topicOf = (query: string) => facts.topics.get(normalizeQueryText(query)) ?? 'No topic'
+  const topicOf = (query: string) => facts.topics.get(normalizeQueryText(query)) ?? UNASSIGNED_TOPIC_NAME
   const rivals = unique(unnamed.flatMap(answers => namedInstead(answers).map(entry => entry.label)))
 
   const rows = unnamed.map(answers => {
