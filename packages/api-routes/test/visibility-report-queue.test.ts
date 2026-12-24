@@ -79,6 +79,8 @@ it('attributes worker failure logs to the failing request scope instead of the r
     expect(spawned).toBeDefined()
 
     // Terminate the live worker while req-2 is active; log attribution must bind to req-2, never req-1.
+    // It never receives req-2, so it cannot answer before the termination takes effect.
+    spawned!.postMessage = () => {}
     const second = als.run('req-2', () => queue.read(current, response()))
     void spawned!.terminate()
     await expect(second).rejects.toMatchObject({ code: 'INTERNAL_ERROR', statusCode: 500 })

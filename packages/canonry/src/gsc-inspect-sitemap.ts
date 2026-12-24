@@ -1,5 +1,5 @@
 import crypto from 'node:crypto'
-import { eq } from 'drizzle-orm'
+import { and, eq } from 'drizzle-orm'
 import { claimSearchSite, reconnectProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, gscUrlInspections } from '@canonry/canonry-db'
@@ -8,10 +8,11 @@ import type { CanonryConfig } from './config.js'
 import { gscJobAccessToken } from './gsc-job-token.js'
 import { getGoogleAuthConfig, getGoogleConnection } from './google-config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
+import { checkSiteBlocks } from './discoverability.js'
 import { writeCoverageSnapshot } from './gsc-coverage-snapshot.js'
 import { createLogger } from './logger.js'
 import { inspectUrlsPaced, isRetryableGscInspectError, INSPECT_FAILFAST_THRESHOLD, INSPECT_SWEEP_MAX_URLS, INSPECT_DAILY_QUOTA } from './gsc-inspect-paced.js'
-import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+import { defaultSearchSitemapUrl, describeError, FeatureNames, googleOAuthSetupSteps, OutcomeReasonCodes, OutcomeStatuses, RunKinds, RunStatuses, SearchCrawlers } from '@canonry/canonry-contracts'
 import { claimSyncRun, isRunningSync, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
 import { googleRunFailure, startRunOutcome, syncFinalStatus, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
@@ -111,6 +112,7 @@ export async function executeInspectSitemap(
     }
 
     let lastInspectError: unknown
+    const inspectedUrls: string[] = []
     const { inspected, errors, aborted, abortError } = await inspectUrlsPaced(
       targetUrls,
       {
@@ -148,6 +150,7 @@ export async function executeInspectSitemap(
               createdAt: inspectedAt,
             }).run()
           }, { behavior: 'immediate' })
+          inspectedUrls.push(pageUrl)
 
           log.info('inspect.url-done', { runId, projectId, url: pageUrl, progress: `${index + 1}/${urls.length}` })
         },
@@ -193,6 +196,24 @@ export async function executeInspectSitemap(
         `URL inspection aborted after ${INSPECT_FAILFAST_THRESHOLD} consecutive rate/access failures (likely GSC URL Inspection quota exhaustion or property access loss). Last error: ${detail}`,
       )
     }
+
+    // What the site itself tells Googlebot about each page, stored on this
+    // run's rows beside Google's verdict.
+    const siteBlocks = await checkSiteBlocks({
+      urls: inspectedUrls,
+      crawler: SearchCrawlers.googlebot,
+      connectedSite: propertyId,
+      assertRunning,
+      save: (url, check) => {
+        db.transaction((tx) => {
+          requireRunningSync(tx, running)
+          tx.update(gscUrlInspections).set(check)
+            .where(and(eq(gscUrlInspections.projectId, projectId), eq(gscUrlInspections.syncRunId, runId), eq(gscUrlInspections.url, url)))
+            .run()
+        }, { behavior: 'immediate' })
+      },
+    })
+    log.info('inspect.site-blocks', { runId, projectId, ...siteBlocks })
 
     // Over-budget is a partial result even when every attempted URL succeeded —
     // pages were left unverified and the run should not read as complete.

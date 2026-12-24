@@ -336,6 +336,25 @@ describe('google CLI commands', () => {
     expect(await client.listRuns('test-proj', 2, RunKinds['gsc-sync'])).toHaveLength(1)
   }, 30_000)
 
+  it.each(['google', 'bing'])('%s inspections shows which signal blocks a page, and a question mark for one it could not read', async (engine) => {
+    const row = { id: 'i', url: 'https://example.com/a', inspectedAt: '2026-12-01T00:00:00.000Z' }
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => (input instanceof Request ? input.url : String(input)).includes('/inspections')
+      ? Response.json([
+        { ...row, localBlocked: true, localBlockReason: 'robots-disallow' }, { ...row, localBlocked: false, localBlockReason: null },
+        { ...row, localBlocked: null, localBlockReason: null }, row,
+      ])
+      : Response.json({}))
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    onTestFinished(() => {
+      output.mockRestore()
+      transport.mockRestore()
+    })
+    if (engine === 'google') await (await import('../src/commands/google.js')).googleInspections('test-proj', {})
+    else await (await import('../src/commands/bing.js')).bingInspections('test-proj', {})
+    const lines = output.mock.calls.flat().join('\n').split('\n')
+    expect(lines.filter((line) => line.includes(row.url)).map((line) => line.trim().split(/\s+/).at(-2))).toEqual(['robots', 'No', '?', '?'])
+  })
+
   it('googleSync --wait ends with the reason the run recorded, or with what the finished run saved', async () => {
     await client.putProject('test-proj', {
       displayName: 'Test',

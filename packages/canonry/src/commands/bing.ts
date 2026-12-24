@@ -1,5 +1,5 @@
-import type { BingSearchComparisonDto, BingSubmitResultDto, BingTrafficResponseDto, RunDetailDto } from '@canonry/canonry-contracts'
-import { BingAuthMethods, describeError, formatPercent, formatRunErrorOneLine, shellQuote } from '@canonry/canonry-contracts'
+import type { BingSearchComparisonDto, BingSubmitResultDto, BingTrafficResponseDto, BingUrlInspectionDto, RunDetailDto } from '@canonry/canonry-contracts'
+import { BingAuthMethods, describeError, formatPercent, formatRunErrorOneLine, localBlockLabel, shellQuote } from '@canonry/canonry-contracts'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { type ApiClient, createApiClient } from '../client.js'
 import { type CliExitCode, CliError, errorCodeFor, exitCodeFor, isMachineFormat, mostSevereExitCode, usageError } from '../cli-error.js'
@@ -313,14 +313,7 @@ export async function bingInspections(project: string, opts: { url?: string; for
   const params: Record<string, string> = {}
   if (opts.url) params.url = opts.url
 
-  const rows = await client.bingInspections(project, Object.keys(params).length > 0 ? params : undefined) as Array<{
-    id: string
-    url: string
-    httpCode: number | null
-    inIndex: boolean | null
-    lastCrawledDate: string | null
-    inspectedAt: string
-  }>
+  const rows = await client.bingInspections(project, Object.keys(params).length > 0 ? params : undefined) as BingUrlInspectionDto[]
 
   if (opts.format === 'json') {
     printJson(rows)
@@ -337,13 +330,13 @@ export async function bingInspections(project: string, opts: { url?: string; for
 
   console.log(`Bing URL inspection history (${rows.length} records):\n`)
   const urlWidth = Math.min(50, Math.max(10, ...rows.map((r) => r.url.length)))
-  console.log(`  ${'URL'.padEnd(urlWidth)}  ${'INDEXED'.padEnd(9)}${'HTTP'.padEnd(6)}${'INSPECTED'.padEnd(22)}`)
-  console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(9)}${'─'.repeat(6)}${'─'.repeat(22)}`)
+  console.log(`  ${'URL'.padEnd(urlWidth)}  ${'INDEXED'.padEnd(9)}${'HTTP'.padEnd(6)}${'BLOCKED'.padEnd(9)}${'INSPECTED'.padEnd(22)}`)
+  console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(9)}${'─'.repeat(6)}${'─'.repeat(9)}${'─'.repeat(22)}`)
   for (const row of rows) {
     const url = row.url.length > urlWidth ? row.url.slice(0, urlWidth - 3) + '...' : row.url
     const indexed = row.inIndex === true ? 'Yes' : row.inIndex === false ? 'No' : '?'
     console.log(
-      `  ${url.padEnd(urlWidth)}  ${indexed.padEnd(9)}${String(row.httpCode ?? '?').padEnd(6)}${row.inspectedAt}`,
+      `  ${url.padEnd(urlWidth)}  ${indexed.padEnd(9)}${String(row.httpCode ?? '?').padEnd(6)}${localBlockLabel(row.localBlocked ?? null, row.localBlockReason ?? null).padEnd(9)}${row.inspectedAt}`,
     )
   }
 }

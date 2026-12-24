@@ -6310,6 +6310,20 @@ export const MIGRATION_VERSIONS: ReadonlyArray<MigrationVersion> = [
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_stored_search_sites_project_engine ON stored_search_sites(project_id, engine)`,
     ],
   },
+  {
+    version: 244,
+    name: 'inspection-local-block',
+    // A legacy database that resumes past the migrations creating these tables
+    // may lack them, so each column is added only where its table exists.
+    statements: [],
+    run: (db) => {
+      for (const table of ['gsc_url_inspections', 'bing_url_inspections']) {
+        if (!tableExists(db, table)) continue
+        if (!columnExists(db, table, 'local_blocked')) db.run(sql.raw(`ALTER TABLE ${table} ADD COLUMN local_blocked INTEGER`))
+        if (!columnExists(db, table, 'local_block_reason')) db.run(sql.raw(`ALTER TABLE ${table} ADD COLUMN local_block_reason TEXT`))
+      }
+    },
+  },
 ]
 
 function sqlJsonStringArrayText(expr: string): string {

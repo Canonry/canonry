@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-item-errors.js'
+import { localBlockReasonSchema } from './discoverability.js'
 import { gscPeriodComparisonSchema } from './google.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
@@ -25,6 +26,13 @@ export const bingUrlInspectionDtoSchema = z.object({
   documentSize: z.number().nullable().optional(),
   anchorCount: z.number().nullable().optional(),
   discoveryDate: z.string().nullable().optional(),
+  /**
+   * Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+   * blocks this page for the engine's crawler. Null when it was not checked or
+   * could not be read, never "not blocked". Not the engine's verdict.
+   */
+  localBlocked: z.boolean().nullable().optional(),
+  localBlockReason: localBlockReasonSchema.nullable().optional(),
 })
 export type BingUrlInspectionDto = z.infer<typeof bingUrlInspectionDtoSchema>
 
