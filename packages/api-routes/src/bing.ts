@@ -451,7 +451,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       if (latest.inIndex == null) {
         const definitive = definitiveByUrl.get(url)
         if (definitive) {
-          latestByUrl.set(url, definitive)
+          // The site's own block is read afresh each time, so the latest reading stands.
+          latestByUrl.set(url, { ...definitive, localBlocked: latest.localBlocked, localBlockReason: latest.localBlockReason })
         }
       }
     }
@@ -492,6 +493,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       documentSize: r.documentSize ?? null,
       anchorCount: r.anchorCount ?? null,
       discoveryDate: r.discoveryDate ?? null,
+      localBlocked: r.localBlocked,
+      localBlockReason: r.localBlockReason,
     })
 
     // Save a daily coverage snapshot (idempotent per day via upsert)
@@ -588,6 +591,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       documentSize: r.documentSize ?? null,
       anchorCount: r.anchorCount ?? null,
       discoveryDate: r.discoveryDate ?? null,
+      localBlocked: r.localBlocked,
+      localBlockReason: r.localBlockReason,
     }))
   })
 

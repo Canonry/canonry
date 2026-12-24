@@ -2,7 +2,7 @@ import { sql } from 'drizzle-orm'
 import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { asRecord, competitorAutoAliasSchema, isIndependentRefreshKind } from '@canonry/canonry-contracts'
 import { parseJsonColumn } from './json.js'
-import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
+import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
 import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
@@ -1528,6 +1528,10 @@ export const gscUrlInspections = sqliteTable('gsc_url_inspections', {
   referringUrls: text('referring_urls', { mode: 'json' }).$type<string[]>().notNull().default([]),
   inspectedAt: text('inspected_at').notNull(),
   createdAt: text('created_at').notNull(),
+  // Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+  // blocks the page (migration 244). NULL means unchecked or unreadable.
+  localBlocked: integer('local_blocked', { mode: 'boolean' }),
+  localBlockReason: text('local_block_reason').$type<LocalBlockReason>(),
 }, (table) => [
   index('idx_gsc_inspect_project_url').on(table.projectId, table.url),
   index('idx_gsc_inspect_run').on(table.syncRunId),
@@ -2129,6 +2133,10 @@ export const bingUrlInspections = sqliteTable('bing_url_inspections', {
   documentSize: integer('document_size'),
   anchorCount: integer('anchor_count'),
   discoveryDate: text('discovery_date'),
+  // Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+  // blocks the page (migration 244). NULL means unchecked or unreadable.
+  localBlocked: integer('local_blocked', { mode: 'boolean' }),
+  localBlockReason: text('local_block_reason').$type<LocalBlockReason>(),
 }, (table) => [
   index('idx_bing_inspect_project_url').on(table.projectId, table.url),
   index('idx_bing_inspect_url_time').on(table.url, table.inspectedAt),

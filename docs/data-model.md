@@ -138,7 +138,7 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | **gsc_search_data** | GSC search analytics data synced per run (query × page × country × device × date) |
 | **gsc_daily_totals** | GSC property-level daily totals (no query/page dimensions). Headline clicks/impressions/CTR/position + daily trend source. Unique: `(project_id, date)` |
 | **gsc_query_daily_totals** | Per-QUERY daily totals fetched with `dimensions: ['date','query']` (no `page`). Summing `gsc_search_data` by query fans one SERP into one row per ranking page, inflating impressions ~0% for single-page queries but ~500% for terms where several pages rank together. Complete for queries Google NAMES; anonymized rare queries are still absent, so it does not sum to the property total. Unique: `(project_id, date, query)` |
-| **gsc_url_inspections** | URL inspection results from GSC |
+| **gsc_url_inspections** | URL inspection results from GSC. `local_blocked` and `local_block_reason` (migration 244) record whether the site's own robots.txt, meta robots tag or X-Robots-Tag header blocks the page for Googlebot. NULL means it was not checked or could not be read, never "not blocked". |
 | **gsc_coverage_snapshots** | Index coverage snapshots from GSC. `indexed` / `not_indexed` / `unknown_pages` are three distinct states — a page with no impressions and no inspection is UNKNOWN, never not-indexed. `verified_by_inspection` / `derived_from_impressions` record how much of the number is a real Google verdict versus derived free from search analytics. |
 
 ### Integrations — Bing
@@ -146,7 +146,7 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | Table | Purpose |
 |-------|---------|
 | **bing_connections** | Domain, site URL and originating project. The local configuration holds credentials. Unique `domain`. |
-| **bing_url_inspections** | URL inspection results from Bing |
+| **bing_url_inspections** | URL inspection results from Bing. `local_blocked` and `local_block_reason` (migration 244) mean the same as on `gsc_url_inspections`, read for Bingbot. |
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
 | **archived_connection_history** | Search Console, Bing and GA4 rows of a site or property the project no longer has selected (migration 243), as JSON chunks of up to 500 rows per table. Selecting it again moves them back. An empty `property_id` marks rows that never return: their site or property is unknown, or newer rows replaced them. |

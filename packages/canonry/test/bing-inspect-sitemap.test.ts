@@ -17,8 +17,14 @@ import { runBingJob } from '../src/bing-job-lane.js'
 import type { CanonryConfig } from '../src/config.js'
 import { INSPECT_FAILFAST_THRESHOLD } from '../src/gsc-inspect-paced.js'
 import { addLogListener, type LogEntry } from '../src/logger.js'
+import * as sitemapFetch from '../src/sitemap-fetch.js'
 
 const trackEvent = captureTelemetryEvents()
+
+// The fixture serves the sitemap; its pages are on a host that does not resolve, so they answer here.
+const missingPage = async (_url: string) => new Response('', { status: 404 })
+const readPage = vi.fn(missingPage)
+const fetchSiteUrl = sitemapFetch.fetchSiteUrl
 
 function startSitemapServer(routes: Record<string, string | undefined>): Promise<{ server: http.Server; baseUrl: string }> {
   return new Promise((resolve) => {
@@ -106,6 +112,9 @@ describe('executeBingInspectSitemap', () => {
 
     const bingModule = await import('@canonry/canonry-integration-bing')
     vi.spyOn(bingModule, 'getCrawlIssues').mockResolvedValue([])
+    readPage.mockReset().mockImplementation(missingPage)
+    vi.spyOn(sitemapFetch, 'fetchSiteUrl').mockImplementation((url, ...rest) =>
+      url.includes('.example.com') ? readPage(url) : fetchSiteUrl(url, ...rest))
   })
 
   afterEach(() => {
@@ -318,6 +327,50 @@ describe('executeBingInspectSitemap', () => {
     expect(snapshots[0]!.notIndexed).toBe(0)
     expect(snapshots[0]!.unknown).toBe(0)
     expect(snapshots[0]!.syncRunId).toBe(runId)
+  })
+
+  it('stores whether the site blocks each page for Bingbot', async () => {
+    const page = (name: string) => `https://harborline-coatings.example.com/${name}`
+    const s = await startSitemapServer({ '/sitemap.xml': `<urlset>${['hidden', 'open', 'gone'].map((name) => `<url><loc>${page(name)}</loc></url>`).join('')}</urlset>` })
+    server = s.server
+    const bing = await import('@canonry/canonry-integration-bing')
+    vi.spyOn(bing, 'getUrlInfo').mockImplementation(async (_key, _site, url) => ({ Url: url, HttpStatus: 200, DocumentSize: 1000 }))
+    readPage.mockImplementation(async (url) => {
+      if (url.endsWith('/robots.txt')) return new Response('User-agent: bingbot\nDisallow: /hidden\nUser-agent: *\nDisallow: /')
+      return new Response('', { status: url.endsWith('/open') ? 200 : 404 })
+    })
+    await executeBingInspectSitemap(db, await queueRun(), projectId, {
+      sitemapUrl: `${s.baseUrl}/sitemap.xml`,
+      config: buildConfig('harborline-coatings.example.com', s.baseUrl),
+      pacedDeps: { sleep: async () => {}, jitter: () => 0 },
+    })
+    expect(db.select({ url: bingUrlInspections.url, blocked: bingUrlInspections.localBlocked, reason: bingUrlInspections.localBlockReason })
+      .from(bingUrlInspections).orderBy(bingUrlInspections.url).all()).toEqual([
+      { url: page('gone'), blocked: null, reason: null },
+      { url: page('hidden'), blocked: true, reason: 'robots-disallow' },
+      { url: page('open'), blocked: false, reason: null },
+    ])
+  })
+
+  it('stops a cancel that lands while it reads the site, and writes no coverage', async () => {
+    const url = 'https://harborline-coatings.example.com/'
+    const s = await startSitemapServer({ '/sitemap.xml': `<urlset><url><loc>${url}</loc></url></urlset>` })
+    server = s.server
+    const bing = await import('@canonry/canonry-integration-bing')
+    vi.spyOn(bing, 'getUrlInfo').mockResolvedValue({ Url: url, HttpStatus: 200, DocumentSize: 1000 })
+    const runId = await queueRun()
+    readPage.mockImplementationOnce(async () => {
+      db.update(runs).set({ status: RunStatuses.cancelled, finishedAt: new Date().toISOString() }).where(eq(runs.id, runId)).run()
+      return new Response('')
+    })
+    await expect(executeBingInspectSitemap(db, runId, projectId, {
+      sitemapUrl: `${s.baseUrl}/sitemap.xml`,
+      config: buildConfig('harborline-coatings.example.com', s.baseUrl),
+      pacedDeps: { sleep: async () => {}, jitter: () => 0 },
+    })).resolves.toBe(false)
+    expect(readPage).toHaveBeenCalledTimes(1)
+    expect(db.select().from(bingUrlInspections).get()).toMatchObject({ localBlocked: null })
+    expect(db.select().from(bingCoverageSnapshots).all()).toEqual([])
   })
 
   it('marks the run partial when some URLs fail to inspect', async () => {

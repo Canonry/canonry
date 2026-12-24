@@ -1,13 +1,14 @@
 import crypto from 'node:crypto'
-import { eq, desc } from 'drizzle-orm'
+import { and, eq, desc } from 'drizzle-orm'
 import { claimSearchSite, type BingProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { runs, projects, bingUrlInspections, bingCoverageSnapshots } from '@canonry/canonry-db'
-import { RunKinds, RunStatuses, bingSignInFailure, defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomePhases, OutcomeOperationKinds, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, bingSignInFailure, defaultSearchSitemapUrl, describeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomePhases, OutcomeOperationKinds, SearchCrawlers, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
 import { BING_PAGE_CHECKS_PER_MINUTE, BingApiError, bingAccountKey, getUrlInfo, getCrawlIssues, isBlockingCrawlIssue, parseBingDate, type BingCredential } from '@canonry/canonry-integration-bing'
 import { getBingConnection } from './bing-config.js'
 import type { CanonryConfig } from './config.js'
 import { fetchAndParseSitemap } from './sitemap-parser.js'
+import { checkSiteBlocks } from './discoverability.js'
 import { inspectUrlsPaced } from './gsc-inspect-paced.js'
 import type { PacedInspectDeps } from './gsc-inspect-paced.js'
 import { credentialGateKey, sharedRateGate } from './inspect-rate-gate.js'
@@ -190,6 +191,7 @@ export async function executeBingInspectSitemap(
     const siteUrl = conn.siteUrl
 
     let lastInspectError: unknown
+    const inspectedUrls: string[] = []
     let lastInspectFailurePhase: OutcomePhase | undefined
 
     // Paced through the shared driver rather than a bare setTimeout loop: it
@@ -251,6 +253,7 @@ export async function executeBingInspectSitemap(
           }).run()
 
           inspected++
+          inspectedUrls.push(pageUrl)
           log.info('inspect.url-done', { runId, projectId, url: pageUrl, progress: `${inspected}/${targetUrls.length}` })
         },
         onError: (pageUrl, err) => {
@@ -312,6 +315,25 @@ export async function executeBingInspectSitemap(
           `coverage was left unchanged rather than re-dated from stored inspections. Last error: ${detail}`,
       )
     }
+
+    // What the site itself tells Bingbot about each page, stored on this run's
+    // rows beside Bing's verdict.
+    phase = OutcomePhases.crawl
+    const siteBlocks = await checkSiteBlocks({
+      urls: inspectedUrls,
+      crawler: SearchCrawlers.bingbot,
+      connectedSite: siteUrl,
+      assertRunning: () => requireRunningSync(db, running),
+      save: (url, check) => {
+        db.transaction((tx) => {
+          requireRunningSync(tx, running)
+          tx.update(bingUrlInspections).set(check)
+            .where(and(eq(bingUrlInspections.projectId, projectId), eq(bingUrlInspections.syncRunId, runId), eq(bingUrlInspections.url, url)))
+            .run()
+        }, { behavior: 'immediate' })
+      },
+    })
+    log.info('inspect.site-blocks', { runId, projectId, ...siteBlocks })
 
     // Coverage snapshot — pick the latest definitive (non-null) inspection per
     // URL across all history, mirroring the GET /bing/coverage logic so the

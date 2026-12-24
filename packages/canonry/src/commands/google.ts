@@ -11,7 +11,7 @@ import { type ApiClient, createApiClient } from '../client.js'
 import { batchIncompleteError, failedItemOutcome, itemSentLine, type FailedBatchItem } from '../batch-item-failures.js'
 import { CliError, isMachineFormat } from '../cli-error.js'
 import { emitJsonl, emitJsonlPage, printJson } from '../cli-output.js'
-import { formatPercent, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
+import { formatPercent, formatRunErrorOneLine, gscPlatformLabel, GscReportScopes, isGscPlatformProperty, localBlockLabel, RunStatuses, shellQuote } from '@canonry/canonry-contracts'
 import {
   dedupeGscSitemapUrls,
   requireGscSitemapUrls,
@@ -707,15 +707,7 @@ export async function googleInspections(project: string, opts: { url?: string; f
   const params: Record<string, string> = {}
   if (opts.url) params.url = opts.url
 
-  const rows = await client.gscInspections(project, Object.keys(params).length > 0 ? params : undefined) as Array<{
-    id: string
-    url: string
-    indexingState?: string
-    verdict?: string
-    coverageState?: string
-    isMobileFriendly?: boolean
-    inspectedAt: string
-  }>
+  const rows = await client.gscInspections(project, Object.keys(params).length > 0 ? params : undefined) as GscUrlInspectionDto[]
 
   if (opts.format === 'json') {
     printJson(rows)
@@ -732,12 +724,12 @@ export async function googleInspections(project: string, opts: { url?: string; f
 
   console.log(`URL inspection history (${rows.length} records):\n`)
   const urlWidth = Math.min(50, Math.max(10, ...rows.map((r) => r.url.length)))
-  console.log(`  ${'URL'.padEnd(urlWidth)}  ${'INDEXING'.padEnd(14)}${'VERDICT'.padEnd(10)}${'INSPECTED'.padEnd(22)}`)
-  console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(14)}${'─'.repeat(10)}${'─'.repeat(22)}`)
+  console.log(`  ${'URL'.padEnd(urlWidth)}  ${'INDEXING'.padEnd(14)}${'VERDICT'.padEnd(10)}${'BLOCKED'.padEnd(9)}${'INSPECTED'.padEnd(22)}`)
+  console.log(`  ${'─'.repeat(urlWidth)}  ${'─'.repeat(14)}${'─'.repeat(10)}${'─'.repeat(9)}${'─'.repeat(22)}`)
   for (const row of rows) {
     const url = row.url.length > urlWidth ? row.url.slice(0, urlWidth - 3) + '...' : row.url
     console.log(
-      `  ${url.padEnd(urlWidth)}  ${(row.indexingState ?? 'unknown').padEnd(14)}${(row.verdict ?? '-').padEnd(10)}${row.inspectedAt}`,
+      `  ${url.padEnd(urlWidth)}  ${(row.indexingState ?? 'unknown').padEnd(14)}${(row.verdict ?? '-').padEnd(10)}${localBlockLabel(row.localBlocked ?? null, row.localBlockReason ?? null).padEnd(9)}${row.inspectedAt}`,
     )
   }
 }

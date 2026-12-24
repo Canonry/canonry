@@ -1,10 +1,10 @@
 import { promisify } from 'node:util'
 import zlib from 'node:zlib'
-import { createGuardedFetch, EgressFailedError, EgressRefusedError } from '@canonry/canonry-api-routes'
+import { EgressFailedError, EgressRefusedError } from '@canonry/canonry-api-routes'
 import { createLogger } from './logger.js'
 import { classifyOutcomeError, describeError, OutcomeReasonCodes } from '@canonry/canonry-contracts'
 import { withOutcomeReason } from './sync-outcome.js'
-import { isLoopbackBindHost } from './serve-endpoint.js'
+import { fetchSiteUrl, localSiteOrigin } from './sitemap-fetch.js'
 
 const log = createLogger('SitemapParser')
 
@@ -16,21 +16,9 @@ const MAX_SITEMAPS = 100
 const LOC_REGEX = /<loc>([^<]+)<\/loc>/gi
 const SITEMAP_TAG_REGEX = /<sitemap>[\s\S]*?<\/sitemap>/gi
 
-// An override, saved sitemap or index entry is untrusted. Only an explicitly
-// selected local site can authorize loopback, on its exact origin at every hop.
-const publicFetch = createGuardedFetch()
-const localFetch = createGuardedFetch({ allowLoopback: true })
-
 async function fetchSitemap(url: string, localOrigin: string | undefined): Promise<Response> {
   try {
-    const init = { signal: AbortSignal.timeout(SITEMAP_FETCH_TIMEOUT_MS) }
-    if (!localOrigin) return await publicFetch(url, init)
-    return await localFetch(url, init, {
-      allowTarget: target => target.origin === localOrigin,
-      onRedirect: ({ to }) => {
-        if (to.origin !== localOrigin) throw new EgressRefusedError(`Refused to connect to ${to.host}: outside the selected local site`, true)
-      },
-    })
+    return await fetchSiteUrl(url, localOrigin, { signal: AbortSignal.timeout(SITEMAP_FETCH_TIMEOUT_MS) })
   } catch (err) {
     // The refusal names the hop it refused, which a redirect makes different
     // from the sitemap that was asked for, so the message names both.
@@ -108,9 +96,7 @@ export interface FetchSitemapOptions {
 }
 
 export async function fetchAndParseSitemap(sitemapUrl: string, connectedSite?: string, options: FetchSitemapOptions = {}): Promise<string[]> {
-  const site = connectedSite && URL.parse(connectedSite)
-  const localOrigin = site && site.hostname && isLoopbackBindHost(site.hostname) && URL.parse(sitemapUrl)?.origin === site.origin
-    ? site.origin : undefined
+  const localOrigin = localSiteOrigin(connectedSite, sitemapUrl)
   const urls = new Set<string>()
   const visited = new Set<string>()
   await parseSitemapRecursive(sitemapUrl, urls, visited, 0, localOrigin, options.beforeRequest)

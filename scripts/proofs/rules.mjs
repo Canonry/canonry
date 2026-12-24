@@ -130,6 +130,25 @@ export const rules = [
     '(outcome === "not-mentioned") === (answerMentioned === false)',
   ], { output: 'string | null' }),
 
+  // One proven block is enough. "Not blocked" needs all three signals read.
+  rule(contracts + 'discoverability.ts', 'localBlockState(robotsDisallowed, metaNoindex, headerNoindex)', [
+    '(outcome === true) === (robotsDisallowed === true || metaNoindex === true || headerNoindex === true)',
+    '(outcome === false) === (robotsDisallowed === false && metaNoindex === false && headerNoindex === false)',
+  ], { output: 'boolean | null' }),
+  rule(contracts + 'discoverability.ts', 'strongestLocalBlock(robotsDisallowed, metaNoindex, headerNoindex)', [
+    '(outcome === "robots-disallow") === (robotsDisallowed === true)',
+    '(outcome === "meta-noindex") === (robotsDisallowed !== true && metaNoindex === true)',
+    '(outcome === "x-robots-tag-noindex") === (robotsDisallowed !== true && metaNoindex !== true && headerNoindex === true)',
+    '(outcome === null) === (robotsDisallowed !== true && metaNoindex !== true && headerNoindex !== true)',
+  ], { strings: ['LocalBlockReason'], output: 'string | null' }),
+  rule(contracts + 'discoverability.ts', 'localBlockLabel(blocked, reason)', [
+    '(outcome === "?") === (blocked === null)',
+    '(outcome === "No") === (blocked === false)',
+    '(outcome === "robots") === (blocked === true && reason === "robots-disallow")',
+    '(outcome === "meta") === (blocked === true && reason === "meta-noindex")',
+    '(outcome === "header") === (blocked === true && reason === "x-robots-tag-noindex")',
+    '(outcome === "Yes") === (blocked === true && reason !== "robots-disallow" && reason !== "meta-noindex" && reason !== "x-robots-tag-noindex")',
+  ], { strings: ['LocalBlockReason'] }),
   rule(contracts + 'gbp.ts', 'businessProfileReviewsCover(access, v4HasWorked)', [
     'v4HasWorked ? outcome === (access === "ok" || access === "error") : outcome === (access === "ok")',
   ], { strings: ['GbpReviewsAccess'] }),
