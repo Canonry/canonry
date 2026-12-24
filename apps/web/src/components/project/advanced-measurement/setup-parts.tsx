@@ -1,5 +1,5 @@
 import { useContext, type ComponentProps, type ReactNode } from 'react'
-import { AlertTriangle, Check, X } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 
 import { cn } from '../../../lib/utils.js'
 import { DataTableSearch } from '../../shared/DataTableControls.js'
@@ -183,24 +183,6 @@ export function ViewerNotice() {
     <div className="flex flex-wrap items-center gap-2 text-copy-15 text-secondary">
       <ToneBadge tone="neutral">Viewer access</ToneBadge>
       <span>You can inspect this setup.</span>
-    </div>
-  )
-}
-
-/** A message about the whole step, with an icon in place of a tinted band. */
-export function Notice({ tone, role = 'status', action, children }: {
-  tone: 'caution' | 'negative'
-  role?: 'status' | 'alert'
-  action?: ReactNode
-  children: ReactNode
-}) {
-  return (
-    <div role={role} className="flex items-start gap-3 text-copy-15 text-primary">
-      <AlertTriangle className={cn('mt-1 size-4 shrink-0', tone === 'negative' ? 'text-negative' : 'text-caution')} aria-hidden="true" />
-      <div className="min-w-0 max-w-[640px]">
-        {children}
-        {action ? <div className="mt-3">{action}</div> : null}
-      </div>
     </div>
   )
 }

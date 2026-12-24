@@ -138,16 +138,20 @@ export const visibilityReportRateSchema = z.object({
   /**
    * Why an unavailable rate is unavailable. `citation-not-measured`: every
    * answer came from an engine that returns no sources (a local model), so no
-   * citation was observed, which is never a 0%.
+   * citation was observed, which is never a 0%. `name-unconfirmed`: every
+   * answer was asked only for Properties whose name nobody has confirmed yet.
    */
-  reason: z.enum(['no-population', 'incomplete', 'evidence-incomplete', 'identity-ambiguous', 'not-applicable', 'citation-not-measured']).optional(),
+  reason: z.enum(['no-population', 'incomplete', 'evidence-incomplete', 'identity-ambiguous', 'not-applicable', 'citation-not-measured', 'name-unconfirmed']).optional(),
   /**
    * Answers left out of a mention rate because they could not be tied to one
-   * Property (`mentionUnavailableReason: 'identity-ambiguous'`). They leave the
-   * numerator AND the denominator, so they are never counted as not mentioned.
-   * Present only on an available rate that left at least one answer out;
-   * absent means none were. When every answer is unattributable the rate is
-   * unavailable with reason `identity-ambiguous` instead.
+   * Property (`mentionUnavailableReason: 'identity-ambiguous'`), or were asked
+   * only for Properties whose name nobody has confirmed yet
+   * (`'name-unconfirmed'`). They leave the numerator AND the denominator, so
+   * they are never counted as not mentioned. Present only on an available rate
+   * that left at least one answer out; absent means none were. When every
+   * answer is left out the rate is unavailable instead, with reason
+   * `name-unconfirmed` if all of them wait for a name and `identity-ambiguous`
+   * otherwise.
    */
   unattributed: z.number().int().positive().optional(),
   /**
@@ -285,12 +289,19 @@ export const visibilityReportSummarySchema = z.object({
    * subset, never an extra bucket. Present only when at least one is.
    */
   notMeasuredNoSources: z.number().int().positive().optional(),
+  /**
+   * Of `outcomes.notMeasured`, the Properties whose own name lacks the brand
+   * and does not count as a mention until someone confirms it, so no mention of
+   * them was looked for. Disjoint from the two above; a subset, never an extra
+   * bucket. Present only when at least one is.
+   */
+  notMeasuredUnconfirmed: z.number().int().positive().optional(),
 }).strict().superRefine((value, ctx) => {
   if (value.notMeasuredUnchecked !== undefined && value.notMeasuredUnchecked > value.outcomes.notMeasured) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['notMeasuredUnchecked'], message: 'notMeasuredUnchecked is a subset of outcomes.notMeasured' })
   }
-  if ((value.notMeasuredUnchecked ?? 0) + (value.notMeasuredNoSources ?? 0) > value.outcomes.notMeasured) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['notMeasuredNoSources'], message: 'notMeasuredUnchecked and notMeasuredNoSources are disjoint subsets of outcomes.notMeasured' })
+  if ((value.notMeasuredUnchecked ?? 0) + (value.notMeasuredNoSources ?? 0) + (value.notMeasuredUnconfirmed ?? 0) > value.outcomes.notMeasured) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['notMeasuredNoSources'], message: 'notMeasuredUnchecked, notMeasuredNoSources and notMeasuredUnconfirmed are disjoint subsets of outcomes.notMeasured' })
   }
 })
 export type VisibilityReportSummary = z.output<typeof visibilityReportSummarySchema>
@@ -361,7 +372,8 @@ export const visibilityReportEvidenceRowSchema = z.object({
   location: z.string().nullable(),
   targetKeys: z.array(nonBlankIdSchema),
   mentioned: z.boolean().nullable(),
-  mentionUnavailableReason: z.literal('identity-ambiguous').optional(),
+  /** Why `mentioned` is null. `name-unconfirmed`: every Property the query was asked for waits for someone to confirm its name. */
+  mentionUnavailableReason: z.enum(['identity-ambiguous', 'name-unconfirmed']).optional(),
   cited: z.boolean().nullable(),
   /** Present when `cited` is null because the answer's engine returns no sources. */
   citationUnavailableReason: z.literal('citation-not-measured').optional(),

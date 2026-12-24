@@ -290,6 +290,11 @@ export const measurementDraftRenameTargetRequestSchema = z.object({
   label: z.string().trim().min(1),
 }).strict()
 
+/** Counts each Property's own name as a mention, next to the names it already has. */
+export const measurementDraftConfirmTargetNamesRequestSchema = z.object({
+  targetKeys: z.array(measurementV2StableKeySchema).min(1),
+}).strict()
+
 /** The survivor keeps its key, its assignments and its group membership. */
 export const measurementDraftMergeTargetsRequestSchema = z.object({
   targetKey: measurementV2StableKeySchema,

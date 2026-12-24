@@ -6,7 +6,9 @@ import {
   measurementNameWords,
   measurementTargetNameIssueMessage,
   measurementTargetNameIssues,
+  measurementTargetQueryNames,
   qualifiedNameIncludesName,
+  unconfirmedTargetNames,
 } from '../src/index.js'
 
 describe('measurementNameWords', () => {
@@ -73,6 +75,30 @@ describe('measurementTargetNameIssues', () => {
 
   it('skips blank entries instead of reporting them', () => {
     expect(measurementTargetNameIssues({ aliases: ['  '], identityAliases: [''], brandNames })).toEqual([])
+  })
+})
+
+describe('unconfirmedTargetNames', () => {
+  const named = (label: string, aliases: string[] = []) => ({ label, aliases })
+
+  it('lists the Properties without mention names whose own name lacks the brand', () => {
+    const botox = named('Botox')
+    const targets = [botox, named('Northstar Living Elm Court'), named('Fillers', ['Fillers']), named('Q-R')]
+    // The brand is in the second, someone confirmed the third, and the last is
+    // too short to count at all.
+    expect(unconfirmedTargetNames(targets, ['Northstar Living'])).toEqual([botox])
+    // Without a usable brand name there is nothing to miss.
+    expect(unconfirmedTargetNames(targets, [])).toEqual([])
+  })
+})
+
+describe('measurementTargetQueryNames', () => {
+  it('leaves out the name an import read from a page until the Property has a mention name', () => {
+    const discoveryIdentity = 'https://northstar.example/botox'
+    expect(measurementTargetQueryNames({ label: 'Botox', aliases: [], discoveryIdentity })).toEqual([])
+    expect(measurementTargetQueryNames({ label: 'Botox', aliases: ['Northstar Botox'], discoveryIdentity })).toEqual(['Botox', 'Northstar Botox'])
+    // Someone typed this one in, so its name is about the Property already.
+    expect(measurementTargetQueryNames({ label: 'Elm Court', aliases: [] })).toEqual(['Elm Court'])
   })
 })
 

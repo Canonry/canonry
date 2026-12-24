@@ -23,6 +23,9 @@ export function uncheckedSourcesLabel(value: { denominator?: number | null; unch
   return `${value.unchecked} of ${total} ${total === 1 ? 'answer' : 'answers'} had sources that could not be checked`
 }
 
+/** Why a mention is not measured: every Property the answer was asked for waits for someone to confirm its name. */
+export const NAME_UNCONFIRMED_REASON = 'The name does not include your brand, so it does not count as a mention until someone confirms it.'
+
 /** Why a citation is not measured: the answer's engine returns no sources (a local model with no web access). */
 export const CITATION_NOT_MEASURED_REASON = 'The engine returns no sources, so whether it cites you is not measured.'
 

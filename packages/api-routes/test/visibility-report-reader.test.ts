@@ -239,6 +239,51 @@ describe('mention coverage over attributable answers', () => {
   })
 })
 
+describe('answers asked only for Properties whose name is unconfirmed', () => {
+  /** North's branded answers beside a new page's own: "Botox" is in the plan, but nobody has said yet that its name counts. */
+  function reportWithNewPage(north: readonly BrandedAnswer[], newPageAnswers: number, marked = true, selection: Partial<VisibilityReportReaderInput['selection']> = {}) {
+    const total = north.length + newPageAnswers
+    const base = brandedRun([...north, ...Array.from({ length: newPageAnswers }, () => 'not-mentioned' as const)])
+    const frozen = {
+      ...base.definition,
+      targets: [...base.definition.targets, { id: 'botox', label: 'Botox', mentionEligible: false, ...(marked ? { nameUnconfirmed: true as const } : {}) }],
+      edges: base.definition.edges.map((edge, index) => index < north.length ? edge : { ...edge, targetKey: 'botox', groupKeys: [], marketKeys: [] }),
+    }
+    const selected = { ...base, definition: frozen }
+    expect(frozen.edges).toHaveLength(total)
+    return buildVisibilityReport(input({
+      activeDefinition: frozen,
+      runs: [selected],
+      selection: { queryClass: 'branded', scope: 'project', location: { kind: 'all' }, limit: 50, ...selection },
+    })).populations[0]!
+  }
+
+  it('leaves them out of the whole site\'s mentions instead of withholding the number', () => {
+    const population = reportWithNewPage(['mentioned', 'mentioned', 'not-mentioned'], 2)
+    expect(population.summary.mentionCoverage).toEqual({ numerator: 2, denominator: 3, rate: 2 / 3, unattributed: 2 })
+    // Citation needs no name, so it still reads all five answers.
+    expect(population.summary.citationCoverage).toMatchObject({ denominator: 5 })
+    expect(population.summary).toMatchObject({ notMeasuredUnconfirmed: 1, outcomes: { total: 3 } })
+    expect(population.trend.at(-1)!.mentionCoverage).toEqual(population.summary.mentionCoverage)
+    expect(population.breakdown.properties.find(row => row.id === 'botox')!.mentionCoverage)
+      .toEqual({ numerator: null, denominator: null, rate: null, reason: 'name-unconfirmed' })
+  })
+
+  it('names the reason on the answer itself and on a population of nothing else', () => {
+    const nothingElse = reportWithNewPage([], 2, true, { queryKey: 'brand:0' })
+    expect(nothingElse.summary.mentionCoverage).toEqual({ numerator: null, denominator: null, rate: null, reason: 'name-unconfirmed' })
+    expect(nothingElse.evidence.items[0]).toMatchObject({ mentioned: null, mentionUnavailableReason: 'name-unconfirmed' })
+  })
+
+  it('still withholds the number for a missing answer, and for any other Property without names', () => {
+    expect(reportWithNewPage(['mentioned', 'no-text'], 1).summary.mentionCoverage.reason).toBe('evidence-incomplete')
+    // Revisions published before the marker keep reading as they did.
+    const unmarked = reportWithNewPage(['mentioned', 'mentioned'], 1, false)
+    expect(unmarked.summary.mentionCoverage.reason).toBe('evidence-incomplete')
+    expect(unmarked.summary).not.toHaveProperty('notMeasuredUnconfirmed')
+  })
+})
+
 it('gives a Simple change on the same answers alone: same place, whole checks, and sources both times', () => {
   type Run = VisibilityReportReaderInput['runs'][number]
   const change = (previous: Run, current: Run, extra: Run[] = []) => buildVisibilityReport(input({

@@ -1878,6 +1878,10 @@ function ProjectPageContent({
     </Link>
   )
 
+  const namesLink = isEmbed() ? null : (
+    <Link to="/projects/$projectName/portfolio" params={{ projectName }} className="link text-copy-15-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)">Check the names</Link>
+  )
+
   function renderVisibilityOverview(overview: React.ReactNode) {
     // Simple keeps its own layout even when a unified report is available.
     // Advanced retains the report workspace and its existing legacy fallback.
@@ -1886,6 +1890,7 @@ function ProjectPageContent({
       <VisibilityOverview
         competitorHistory={competitorHistory}
         competitorsLink={competitorsLink}
+        namesLink={namesLink}
         hasPageTitle={Boolean(sectionTitle)}
         projectLabel={projectLabel}
         projectId={model.project.id}

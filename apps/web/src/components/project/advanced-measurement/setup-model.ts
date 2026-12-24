@@ -38,6 +38,8 @@ export interface SetupProperty {
   /** Names that count as a mention, and the longer names that settle a shared one. */
   aliases: readonly string[]
   identityAliases: readonly string[]
+  /** Its own name lacks the brand, so it counts as a mention only once someone says so. */
+  isUncounted: boolean
   /** `new` pages wait for a choice: they may be a Property that moved. */
   state: 'included' | 'left-out' | 'new'
   groupIds: readonly string[]

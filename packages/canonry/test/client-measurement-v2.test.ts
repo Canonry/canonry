@@ -362,6 +362,17 @@ describe('ApiClient Advanced Measurement v2 draft actions', () => {
       },
     },
     {
+      name: 'confirm target names',
+      invoke: (api: ApiClient) => api.confirmMeasurementDraftTargetNames(PROJECT, {
+        targetKeys: [target.stableKey],
+      }, IDEMPOTENCY_KEY, ETAG),
+      expected: {
+        method: 'POST',
+        pathname: `/api/v1/projects/${PROJECT}/measurement-plan/draft/actions/confirm-target-names`,
+        headers: ordinaryHeaders,
+      },
+    },
+    {
       name: 'merge targets',
       invoke: (api: ApiClient) => api.mergeMeasurementDraftTargets(PROJECT, {
         targetKey: target.stableKey,

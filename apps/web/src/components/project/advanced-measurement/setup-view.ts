@@ -1,4 +1,4 @@
-import { formatModelName, isOpenRouterRoute, isSweepProvider, measurementRebindFinder, measurementV2UsageEdgeKey, openRouterRouteModel } from '@canonry/canonry-contracts'
+import { formatModelName, isOpenRouterRoute, isSweepProvider, measurementRebindFinder, measurementV2UsageEdgeKey, openRouterRouteModel, unconfirmedTargetNames } from '@canonry/canonry-contracts'
 import type { MeasurementDraftAuthoring } from '@canonry/canonry-contracts'
 
 import { providerDisplayName } from '../../../lib/visibility-trend-helpers.js'
@@ -15,15 +15,21 @@ function propertyUrls(target: DraftTarget): string[] {
 
 const STATES = { included: 'included', excluded: 'left-out', proposed: 'new' } as const
 
-export function setupProperties(authoring: MeasurementDraftAuthoring, sharedNames: readonly SharedPropertyName[]): SetupProperty[] {
+export function setupProperties(
+  authoring: MeasurementDraftAuthoring,
+  sharedNames: readonly SharedPropertyName[],
+  brandNames: readonly string[],
+): SetupProperty[] {
   const names = new Map(authoring.targets.map(target => [target.stableKey, target.label]))
   const possibleProperties = measurementRebindFinder(authoring.targets)
+  const uncounted = unconfirmedTargetNames(authoring.targets.filter(target => target.status === 'included'), brandNames)
   return authoring.targets.map(target => ({
     id: target.stableKey,
     name: target.label,
     urls: propertyUrls(target),
     aliases: target.aliases,
     identityAliases: target.identityAliases ?? [],
+    isUncounted: uncounted.includes(target),
     state: STATES[target.status],
     groupIds: authoring.groups.filter(group => group.targetKeys.includes(target.stableKey)).map(group => group.stableKey),
     sharedNames: sharedNames.filter(shared => shared.propertyIds.includes(target.stableKey)).map(shared => ({

@@ -20,6 +20,7 @@ import {
   type VisibilityReportLocationSelection,
   type VisibilityReportMatchedChange,
   type VisibilityReportCompetitorAvailability,
+  type VisibilityReportEvidenceRow,
   type VisibilityReportPopulationClass,
   type VisibilityReportProvenance,
   type VisibilityReportQueryRow,
@@ -41,6 +42,8 @@ export interface VisibilityReportTargetInput {
   label: string
   /** Aliasless Properties are not a 0% mention result. */
   mentionEligible: boolean
+  /** Ineligible only until someone confirms its name, so its answers leave a mention rate instead of withholding it. */
+  nameUnconfirmed?: true
 }
 
 export interface VisibilityReportGroupInput {
@@ -252,7 +255,7 @@ function selectedClasses(value: VisibilityReportReaderSelection['queryClass']): 
   return value === 'all' ? ALL_CLASSES : [value]
 }
 
-function unavailable(reason: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured'): VisibilityReportRate {
+function unavailable(reason: NonNullable<VisibilityReportRate['reason']>): VisibilityReportRate {
   return { numerator: null, denominator: null, rate: null, reason }
 }
 
@@ -408,7 +411,7 @@ function targetValues(
 ): {
   mention: boolean | null
   citation: boolean | null
-  mentionUnavailableReason?: 'identity-ambiguous'
+  mentionUnavailableReason?: VisibilityReportEvidenceRow['mentionUnavailableReason']
 } {
   const observation = candidate.observation
   if (!observation) return { mention: null, citation: null }
@@ -416,19 +419,25 @@ function targetValues(
   // checks, so a duplicate cannot alter the result or the denominator.
   let cited = false
   let eligible = false
+  let nameless = false
   let mentioned = false
   let ambiguous = false
   const count = targetKey === undefined ? candidate.edges.length : 1
   for (let i = 0; i < count; i++) {
     const key = targetKey ?? candidate.edges[i]!.targetKey
     cited ||= observation.citedTargetKeys.includes(key)
-    if (!targets.get(key)?.mentionEligible) continue
+    const target = targets.get(key)
+    if (!target?.mentionEligible) {
+      nameless ||= target?.nameUnconfirmed !== true
+      continue
+    }
     eligible = true
     mentioned ||= observation.mentionedTargetKeys.includes(key)
     ambiguous ||= observation.unknownMentionTargetKeys?.includes(key) === true
   }
   const citation = observation.citationMeasured === false ? null
     : cited ? true : observation.citationComplete && count > 0 ? false : null
+  if (!eligible && !nameless && count > 0) return { mention: null, citation, mentionUnavailableReason: 'name-unconfirmed' }
   if (!eligible || !(observation.mentionComplete ?? observation.answerText !== null)) return { mention: null, citation }
   if (mentioned) return { mention: true, citation }
   if (ambiguous) return { mention: null, citation, mentionUnavailableReason: 'identity-ambiguous' }
@@ -494,24 +503,29 @@ function targetCitationRate(
 /**
  * Mention coverage over the answers whose identity could be resolved.
  *
- * An unattributable answer (`mentionUnavailableReason: 'identity-ambiguous'`)
- * leaves BOTH the numerator and the denominator and is counted in
- * `unattributed`; it is never read as not mentioned. Any other missing mention
- * signal still withholds the rate, and a population with no attributable
- * answer at all stays unavailable as `identity-ambiguous`.
+ * An unattributable answer (`mentionUnavailableReason: 'identity-ambiguous'`),
+ * and one asked only for Properties whose name is unconfirmed
+ * (`'name-unconfirmed'`), leaves BOTH the numerator and the denominator and is
+ * counted in `unattributed`; it is never read as not mentioned. Any other
+ * missing mention signal still withholds the rate. With no answer left the rate
+ * is unavailable: `name-unconfirmed` when all of them wait for a name, otherwise
+ * `identity-ambiguous`.
  */
 function mentionRate(candidates: readonly Candidate[], targets: ReadonlyMap<string, VisibilityReportTargetInput>, targetKey?: string): VisibilityReportRate {
   if (candidates.length === 0) return unavailable('no-population')
   let numerator = 0
   let unattributed = 0
+  let unconfirmed = 0
   for (const candidate of candidates) {
     const value = targetValues(candidate, targets, targetKey)
     if (value.mention === true) numerator++
     else if (value.mention === null) {
-      if (value.mentionUnavailableReason !== 'identity-ambiguous') return unavailable('evidence-incomplete')
+      if (value.mentionUnavailableReason === undefined) return unavailable('evidence-incomplete')
+      if (value.mentionUnavailableReason === 'name-unconfirmed') unconfirmed++
       unattributed++
     }
   }
+  if (unconfirmed === candidates.length) return unavailable('name-unconfirmed')
   return rateOverChecked(numerator, candidates.length, unattributed, 'unattributed') ?? unavailable('identity-ambiguous')
 }
 
@@ -663,6 +677,7 @@ function summary(
   )
   const notMeasuredUnchecked = targetRows.filter(row => row.uncheckedOnly).length
   const notMeasuredNoSources = targetRows.filter(row => row.noSourcesOnly).length
+  const notMeasuredUnconfirmed = targetRows.filter(row => targets.get(row.targetKey)?.nameUnconfirmed === true).length
   return {
     queryCount: base.queryCount,
     answerCount: base.answerCount,
@@ -672,6 +687,7 @@ function summary(
     outcomes: outcomeCounts(targetRows),
     ...(notMeasuredUnchecked > 0 ? { notMeasuredUnchecked } : {}),
     ...(notMeasuredNoSources > 0 ? { notMeasuredNoSources } : {}),
+    ...(notMeasuredUnconfirmed > 0 ? { notMeasuredUnconfirmed } : {}),
   }
 }
 

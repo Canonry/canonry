@@ -3,14 +3,15 @@ import { Diff, RefreshCw } from 'lucide-react'
 
 import { ShowMoreRows } from '../../shared/DataTableControls.js'
 import { InfoTooltip } from '../../shared/InfoTooltip.js'
+import { Notice } from '../../shared/Notice.js'
 import { Button } from '../../ui/button.js'
 import { DraftNamesForm } from './DraftNamesForm.js'
 import type { SetupIssue } from './setup-checks.js'
 import { useFocusAfter } from './setup-forms.js'
 import type { SetupGroup, SetupProperty, SetupPropertyNames, SetupQuery } from './setup-model.js'
-import { ACTION, Notice, StepActions, StepHeading, StepMark, ViewerNotice, type AdvancedMeasurementAccess } from './setup-parts.js'
+import { ACTION, StepActions, StepHeading, StepMark, ViewerNotice, type AdvancedMeasurementAccess } from './setup-parts.js'
 import type { AdvancedMeasurementSetupStep, SetupStepStatuses } from './setup-steps.js'
-import { counted, countedProperties } from './setup-text.js'
+import { counted, countedProperties, countNamesLabel } from './setup-text.js'
 
 export interface AdvancedMeasurementReviewStepProps {
   access?: AdvancedMeasurementAccess
@@ -29,6 +30,8 @@ export interface AdvancedMeasurementReviewStepProps {
   /** What publishing changes in the setup that is live now. */
   changes: string | null
   onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
+  /** Counts the own names of these Properties as mentions. */
+  onCountNames: (propertyIds: readonly string[]) => Promise<boolean>
   onEditStep: (step: AdvancedMeasurementSetupStep) => void
   /** A queued or running check uses the published setup, so publishing waits for it. */
   sweepActive: boolean
@@ -65,9 +68,10 @@ function queriesSummary(properties: readonly SetupProperty[], queries: readonly 
   return `${counted(assigned.length, 'query', 'queries')}, ${counted(assignments, 'assignment')}. ${without === 0 ? 'Every Property has at least one query.' : `${countedProperties(without)} ${without === 1 ? 'has' : 'have'} no query.`}`
 }
 
-function standing(check: AdvancedMeasurementReviewStepProps['check'], toFix: number): string {
+function standing(check: AdvancedMeasurementReviewStepProps['check'], toFix: number, toLookAt: number): string {
   if (check === 'checking') return 'Checking your setup…'
   if (toFix > 0) return `${toFix === 1 ? 'One thing' : `${toFix} things`} to fix before you can publish.`
+  if (toLookAt > 0) return `You can publish, but look at ${toLookAt === 1 ? 'one thing' : `${toLookAt} things`} first.`
   return 'Ready to publish.'
 }
 
@@ -85,6 +89,7 @@ export function AdvancedMeasurementReviewStep({
   eachRun,
   changes,
   onSaveNames,
+  onCountNames,
   onEditStep,
   sweepActive,
   canPublish,
@@ -112,6 +117,10 @@ export function AdvancedMeasurementReviewStep({
     return null
   }
 
+  async function countNames(propertyIds: readonly string[]) {
+    if (await onCountNames(propertyIds)) rowsRef.current?.focus()
+  }
+
   function issuesOf(step: SetupIssue['step']): ReactNode {
     return (
       <Issues
@@ -119,8 +128,10 @@ export function AdvancedMeasurementReviewStep({
         properties={properties}
         brandNames={brandNames}
         openIssue={openIssue}
+        isBusy={isBusy}
         onOpen={setOpenedIssue}
         onSaveNames={saveNames}
+        onCountNames={ids => { void countNames(ids) }}
       />
     )
   }
@@ -132,7 +143,7 @@ export function AdvancedMeasurementReviewStep({
 
   return (
     <section aria-labelledby="advanced-measurement-review-title" className="space-y-8">
-      <StepHeading id="advanced-measurement-review-title" description={viewer || check === 'failed' ? undefined : <span role="status">{standing(check, toFix)}</span>}>
+      <StepHeading id="advanced-measurement-review-title" description={viewer || check === 'failed' ? undefined : <span role="status">{standing(check, toFix, issues.length - toFix)}</span>}>
         {viewer ? 'Review' : 'Review and publish'}
       </StepHeading>
       {viewer ? <ViewerNotice /> : null}
@@ -212,13 +223,15 @@ function ReviewRow({ mark, title, summary, action, children }: { mark: ReactNode
   )
 }
 
-function Issues({ issues, properties, brandNames, openIssue, onOpen, onSaveNames }: {
+function Issues({ issues, properties, brandNames, openIssue, isBusy, onOpen, onSaveNames, onCountNames }: {
   issues: readonly SetupIssue[]
   properties: readonly SetupProperty[]
   brandNames: readonly string[]
   openIssue: SetupIssue | null
+  isBusy: boolean
   onOpen: (issue: SetupIssue | null) => void
   onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
+  onCountNames: (propertyIds: readonly string[]) => void
 }) {
   const [limit, setLimit] = useState(ISSUE_ROWS)
   if (issues.length === 0) return null
@@ -232,9 +245,11 @@ function Issues({ issues, properties, brandNames, openIssue, onOpen, onSaveNames
           brandNames={brandNames}
           open={openIssue?.id === issue.id}
           canOpen={openIssue === null}
+          isBusy={isBusy}
           onOpen={() => onOpen(issue)}
           onClose={() => onOpen(null)}
           onSaveNames={onSaveNames}
+          onCountNames={onCountNames}
         />
       ))}
       <ShowMoreRows visibleCount={Math.min(limit, issues.length)} totalCount={issues.length} itemLabel="problems" initialLimit={ISSUE_ROWS} onShowMore={() => setLimit(count => count + 100)} />
@@ -242,18 +257,21 @@ function Issues({ issues, properties, brandNames, openIssue, onOpen, onSaveNames
   )
 }
 
-function Issue({ issue, properties, brandNames, open, canOpen, onOpen, onClose, onSaveNames }: {
+function Issue({ issue, properties, brandNames, open, canOpen, isBusy, onOpen, onClose, onSaveNames, onCountNames }: {
   issue: SetupIssue
   properties: readonly SetupProperty[]
   brandNames: readonly string[]
   open: boolean
   canOpen: boolean
+  isBusy: boolean
   onOpen: () => void
   onClose: () => void
   onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
+  onCountNames: (propertyIds: readonly string[]) => void
 }) {
   const editRef = useRef<HTMLButtonElement>(null)
   const editable = properties.length > 0 && properties.length <= EDITABLE_IN_PLACE
+  const uncountedIds = issue.canCount ? properties.filter(property => property.isUncounted).map(property => property.id) : []
   useFocusAfter(open, editRef)
 
   return (
@@ -263,7 +281,12 @@ function Issue({ issue, properties, brandNames, open, canOpen, onOpen, onClose, 
           <p className="text-copy-15-strong text-primary wrap-anywhere">{issue.title}</p>
           <p className="mt-0.5 text-copy-15 text-secondary wrap-anywhere">{issue.detail}</p>
         </div>
-        {editable && !open ? <Button ref={editRef} type="button" size="sm" variant={issue.blocking ? 'default' : 'outline'} disabled={!canOpen} onClick={onOpen}>Edit names</Button> : null}
+        {open || !(editable || uncountedIds.length > 0) ? null : (
+          <div className="flex flex-wrap gap-2">
+            {uncountedIds.length > 0 ? <Button type="button" size="sm" variant="outline" disabled={!canOpen || isBusy} onClick={() => onCountNames(uncountedIds)}>{countNamesLabel(uncountedIds.length)}</Button> : null}
+            {editable ? <Button ref={editRef} type="button" size="sm" variant={issue.blocking ? 'default' : 'outline'} disabled={!canOpen} onClick={onOpen}>Edit names</Button> : null}
+          </div>
+        )}
       </div>
       {editable && open ? <div className="mt-6"><DraftNamesForm properties={properties} brandNames={brandNames} onSave={onSaveNames} onCancel={onClose} /></div> : null}
     </div>

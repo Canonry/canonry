@@ -400,6 +400,7 @@ export function measurementPlanV2ReportTargets(plan: MeasurementPlanV2): Measure
     id: target.stableKey,
     label: target.label,
     aliases: target.mentionNotApplicable ? [] : target.aliases,
+    ...(target.nameUnconfirmed === undefined ? {} : { nameUnconfirmed: target.nameUnconfirmed }),
     ...(target.identityAliases === undefined ? {} : { identityAliases: target.identityAliases }),
     urls: target.urlMatchers.map((matcher, index) => matcherInput(target.stableKey, matcher, index)),
   }))

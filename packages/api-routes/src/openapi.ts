@@ -1614,7 +1614,7 @@ const routeCatalog: OpenApiOperation[] = [
   measurementDraftAction({
     action: 'import-sitemap',
     summary: 'Import a sitemap into the draft',
-    description: 'Fetches an operator-supplied sitemap under strict egress policy and records the deterministic discovery inputs on the draft. It proposes Targets for review; it never publishes a plan or starts a run.',
+    description: 'Fetches an operator-supplied sitemap under strict egress policy and records the deterministic discovery inputs on the draft. It proposes Targets for review; it never publishes a plan or starts a run. A page name that includes a project brand name counts as a mention. Any other page name does not, and comes back as a `target-name-without-brand` warning: confirm it with `confirm-target-names`, or give the Target other names.',
     request: 'MeasurementDraftImportSitemapRequest',
   }),
   measurementDraftAction({
@@ -1633,6 +1633,12 @@ const routeCatalog: OpenApiOperation[] = [
     summary: 'Rename a draft Target',
     description: 'Changes the label only. The stable key, its assignments and its group membership are untouched.',
     request: 'MeasurementDraftRenameTargetRequest',
+  }),
+  measurementDraftAction({
+    action: 'confirm-target-names',
+    summary: 'Count draft Target names as mentions',
+    description: 'Adds each Target\'s own name to the names that count as a mention. Sitemap import leaves a name without the brand out, because an answer about another business can use it too. A name under the length floor stays out and comes back as a warning. The first name of an imported Target also makes queries with that name branded for it; a class an operator chose stays.',
+    request: 'MeasurementDraftConfirmTargetNamesRequest',
   }),
   measurementDraftAction({
     action: 'merge-targets',

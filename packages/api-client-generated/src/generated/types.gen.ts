@@ -2286,7 +2286,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2295,7 +2295,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2304,7 +2304,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2319,6 +2319,7 @@ export type VisibilityReportResponse = {
             };
             notMeasuredUnchecked?: number;
             notMeasuredNoSources?: number;
+            notMeasuredUnconfirmed?: number;
         };
         trend: Array<{
             runId: string;
@@ -2343,7 +2344,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2352,7 +2353,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2375,7 +2376,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2391,7 +2392,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2407,7 +2408,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2469,7 +2470,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2478,7 +2479,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2503,7 +2504,7 @@ export type VisibilityReportResponse = {
                 location: string | null;
                 targetKeys: Array<string>;
                 mentioned: boolean | null;
-                mentionUnavailableReason?: 'identity-ambiguous';
+                mentionUnavailableReason?: 'identity-ambiguous' | 'name-unconfirmed';
                 cited: boolean | null;
                 citationUnavailableReason?: 'citation-not-measured';
                 answerText: string | null;
@@ -2527,7 +2528,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2536,7 +2537,7 @@ export type VisibilityReportResponse = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -2555,7 +2556,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2564,7 +2565,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2578,7 +2579,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2587,7 +2588,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2601,7 +2602,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2610,7 +2611,7 @@ export type VisibilityReportResponse = {
                     numerator: number | null;
                     denominator: number | null;
                     rate: number | null;
-                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                    reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                     unattributed?: number;
                     unchecked?: number;
                     citationNotMeasured?: number;
@@ -2626,7 +2627,7 @@ export type VisibilityReportResponse = {
             numerator: number | null;
             denominator: number | null;
             rate: number | null;
-            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
             unattributed?: number;
             unchecked?: number;
             citationNotMeasured?: number;
@@ -2635,7 +2636,7 @@ export type VisibilityReportResponse = {
             numerator: number | null;
             denominator: number | null;
             rate: number | null;
-            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
             unattributed?: number;
             unchecked?: number;
             citationNotMeasured?: number;
@@ -6040,7 +6041,7 @@ export type ProjectOverviews = Array<{
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -6049,7 +6050,7 @@ export type ProjectOverviews = Array<{
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -13432,6 +13433,10 @@ export type MeasurementDraftClearAssignmentsRequest = {
     targetKey: string;
 };
 
+export type MeasurementDraftConfirmTargetNamesRequest = {
+    targetKeys: Array<string>;
+};
+
 export type MeasurementDraftCompilePreviewResponse = {
     ok: true;
     compiledChecksum: string;
@@ -13477,6 +13482,7 @@ export type MeasurementDraftCompilePreviewResponse = {
                 host: string;
             }>;
             mentionNotApplicable: boolean;
+            nameUnconfirmed?: true;
             discoveryIdentity: string | null;
         }>;
         groups: Array<{
@@ -13613,6 +13619,7 @@ export type MeasurementDraftDiffPreviewResponse = {
                 host: string;
             }>;
             mentionNotApplicable: boolean;
+            nameUnconfirmed?: true;
             discoveryIdentity: string | null;
         }>;
         groups: Array<{
@@ -16006,6 +16013,7 @@ export type MeasurementPlanResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -16120,6 +16128,7 @@ export type MeasurementPlanV2PublishResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -16316,6 +16325,7 @@ export type MeasurementPlanVersionResponse = {
                     host: string;
                 }>;
                 mentionNotApplicable: boolean;
+                nameUnconfirmed?: true;
                 discoveryIdentity: string | null;
             }>;
             groups: Array<{
@@ -18120,7 +18130,7 @@ export type ProjectOverviewDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -18129,7 +18139,7 @@ export type ProjectOverviewDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -19059,7 +19069,7 @@ export type ProjectOverviewSummaryDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -19068,7 +19078,7 @@ export type ProjectOverviewSummaryDto = {
                 numerator: number | null;
                 denominator: number | null;
                 rate: number | null;
-                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+                reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured' | 'name-unconfirmed';
                 unattributed?: number;
                 unchecked?: number;
                 citationNotMeasured?: number;
@@ -29583,6 +29593,66 @@ export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetRespon
 };
 
 export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponse = PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponses[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponses];
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesData = {
+    body: MeasurementDraftConfirmTargetNamesRequest;
+    headers: {
+        /**
+         * Current draft ETag. Missing returns 428; stale returns 412.
+         */
+        'If-Match': string;
+        /**
+         * Replay key. The same key with a different request body returns 409.
+         */
+        'Idempotency-Key': string;
+    };
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/measurement-plan/draft/actions/confirm-target-names';
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors = {
+    /**
+     * The action payload is invalid.
+     */
+    400: ErrorEnvelope;
+    /**
+     * The caller may read the draft but not mutate it.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project or draft not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * The idempotency key was already used with a different request body.
+     */
+    409: ErrorEnvelope;
+    /**
+     * The draft changed since it was loaded.
+     */
+    412: ErrorEnvelope;
+    /**
+     * The draft ETag was not supplied in `If-Match`.
+     */
+    428: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesError = PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesErrors];
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses = {
+    /**
+     * Draft mutated; the new ETag and counts are returned.
+     */
+    200: MeasurementDraftMutationResponse;
+};
+
+export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponse = PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses[keyof PostApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNamesResponses];
 
 export type PostApiV1ProjectsByNameMeasurementPlanDraftActionsMergeTargetsData = {
     body: MeasurementDraftMergeTargetsRequest;

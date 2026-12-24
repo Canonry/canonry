@@ -33,6 +33,7 @@ test('has its own words for everything the server checks, and names what each ch
     ['target-url-matcher-ambiguous', ['targets', 0, 'urlMatchers', 0], 'Property 001 · https://portfolio.example/properties/property-001'],
     ['target-identity-alias-unqualified', ['targets', 0, 'identityAliases', 0], 'Property 001 · Property 001 Harbor'],
     ['target-without-aliases', ['targets', 0, 'aliases'], 'Property 001'],
+    ['target-name-unconfirmed', ['targets', 0, 'aliases'], 'Property 001'],
     ['duplicate-group-key', ['groups', 0, 'stableKey'], 'Waterfront'],
     ['group-unknown-target', ['groups', 0, 'targetKeys', 2], 'Waterfront · a Property'],
     ['group-excluded-target', ['groups', 0, 'targetKeys', 1], 'Waterfront · Property 002'],

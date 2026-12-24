@@ -8,6 +8,7 @@ import { cn } from '../../../lib/utils.js'
 import { ActionMenu } from '../../shared/ActionMenu.js'
 import { DataTableSearch, ShowMoreRows } from '../../shared/DataTableControls.js'
 import { Fold } from '../../shared/Fold.js'
+import { Notice } from '../../shared/Notice.js'
 import { Field, Fields } from '../../shared/SettingRows.js'
 import { Button } from '../../ui/button.js'
 import { AddPropertyForm } from './AddPropertyForm.js'
@@ -19,10 +20,10 @@ import {
   type SetupGroup, type SetupGroupInput, type SetupNewProperty, type SetupProperty, type SetupPropertyNames,
 } from './setup-model.js'
 import {
-  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, Notice, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
+  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
   TickAllHead, TickAllLine, TickCell, ViewerNotice, type AdvancedMeasurementAccess,
 } from './setup-parts.js'
-import { counted, countedProperties, listed, pageAddress } from './setup-text.js'
+import { counted, countedProperties, countNamesLabel, listed, pageAddress } from './setup-text.js'
 
 export interface AdvancedMeasurementPropertiesStepProps {
   access?: AdvancedMeasurementAccess
@@ -33,6 +34,8 @@ export interface AdvancedMeasurementPropertiesStepProps {
   isBusy: boolean
   onAddProperty: (property: SetupNewProperty) => Promise<string | null>
   onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
+  /** Counts the own names of these Properties as mentions. */
+  onCountNames: (propertyIds: readonly string[]) => Promise<boolean>
   /** Measures these Properties, or leaves them out of the setup, its groups and its queries. */
   onSetIncluded: (propertyIds: readonly string[], included: boolean) => Promise<boolean>
   /** A new page is one of the Properties the setup already has, at another address. */
@@ -59,6 +62,14 @@ function newPagesLine(pages: readonly SetupProperty[]): string {
   return `${counted(pages.length, 'new page')} ${one ? 'is' : 'are'} not in the setup yet. ${next}`
 }
 
+/** Why these names wait, and what to think of before they count. */
+function uncountedNamesLine(properties: readonly SetupProperty[]): string {
+  const example = `“${properties[0]?.name}”`
+  return properties.length === 1
+    ? `${example} does not include your brand, so it does not count as a mention yet. An answer about another business can use the same name.`
+    : `${properties.length} names do not include your brand, so they do not count as mentions yet. An answer about another business can use a name like ${example} too.`
+}
+
 function PropertyPages({ urls, withHost }: { urls: readonly string[]; withHost: boolean }) {
   const [first] = urls
   if (!first) return null
@@ -74,6 +85,7 @@ function MentionNames({ property }: { property: SetupProperty }) {
   const names = [...property.aliases, ...property.identityAliases]
   return <>
     {names.length > 0 ? names.join(', ') : 'No names yet'}
+    {property.isUncounted ? <span className="block text-copy-14 text-secondary">“{property.name}” does not include your brand</span> : null}
     {property.sharedNames.map(({ name, others }) => (
       <span key={name} className="block text-copy-14 text-caution">{name} is also used by {listed(others)}</span>
     ))}
@@ -96,6 +108,7 @@ export function AdvancedMeasurementPropertiesStep({
   isBusy,
   onAddProperty,
   onSaveNames,
+  onCountNames,
   onSetIncluded,
   onMatchProperty,
   onSaveGroup,
@@ -116,14 +129,17 @@ export function AdvancedMeasurementPropertiesStep({
 
   const included = properties.filter(property => property.state === 'included')
   const newPages = properties.filter(property => property.state === 'new')
+  const unnamed = included.filter(property => property.aliases.length === 0)
+  const uncounted = unnamed.filter(property => property.isUncounted)
   const filters: { id: string; label: string; rows: readonly SetupProperty[]; group?: SetupGroup }[] = [
     { id: 'all', label: 'All', rows: properties },
     ...groups.map(group => ({ id: `group:${group.id}`, label: group.name, group, rows: properties.filter(property => property.groupIds.includes(group.id)) })),
     ...(groups.length > 0 ? [{ id: 'no-group', label: 'No group', rows: included.filter(property => property.groupIds.length === 0) }] : []),
+    ...(unnamed.length > 0 ? [{ id: 'no-names', label: 'No names', rows: unnamed }] : []),
     { id: 'left-out', label: 'Left out', rows: properties.filter(property => property.state === 'left-out') },
     ...(newPages.length > 0 ? [{ id: 'new', label: 'New', rows: newPages }] : []),
   ]
-  // A removed group takes its filter with it.
+  // A filter goes with the group it is for, or with the last row in it.
   const filter = filters.find(option => option.id === filterId) ?? filters[0]!
   const matching = filter.rows.filter(property => matchesSearch(property, search))
   const shown = withOpenRow(matching.slice(0, rowLimit), properties, openRowId)
@@ -152,6 +168,10 @@ export function AdvancedMeasurementPropertiesStep({
     finishSelection(include
       ? `${countedProperties(ids.length)} included.`
       : `${countedProperties(ids.length)} left out of this setup, its groups and its queries.`)
+  }
+
+  async function countNames(chosen: readonly SetupProperty[]) {
+    if (await onCountNames(chosen.filter(property => property.isUncounted).map(property => property.id))) finishSelection()
   }
 
   async function matchProperty(property: SetupProperty, existing: { id: string; name: string }) {
@@ -224,6 +244,14 @@ export function AdvancedMeasurementPropertiesStep({
           </Button>}
         >
           <p>{newPagesLine(newPages)}</p>
+        </Notice>
+      )}
+      {viewer || uncounted.length === 0 ? null : (
+        <Notice
+          tone="caution"
+          action={<Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={() => { void countNames(uncounted) }}>{countNamesLabel(uncounted.length)}</Button>}
+        >
+          <p>{uncountedNamesLine(uncounted)}</p>
         </Notice>
       )}
 
@@ -347,6 +375,9 @@ export function AdvancedMeasurementPropertiesStep({
           <AddToGroup groups={groups} count={picked.length} disabled={isBusy} onSave={saveGroup} />
           {filter.group ? (
             <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={() => { void removeFromGroup(filter.group!) }}>Remove from {filter.group.name}</Button>
+          ) : null}
+          {picked.some(property => property.isUncounted) ? (
+            <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={() => { void countNames(picked) }}>Count as mentions</Button>
           ) : null}
           {picked.some(property => property.state !== 'included') ? (
             <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={() => { void setIncluded(picked.map(property => property.id), true) }}>Include</Button>

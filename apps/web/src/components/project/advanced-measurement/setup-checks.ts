@@ -20,6 +20,8 @@ export interface SetupIssue {
   detail: string
   /** Properties whose names fix it, so their names can be edited where the issue is shown. */
   propertyIds?: readonly string[]
+  /** Counting those Properties' own names as mentions fixes it too. */
+  canCount?: true
 }
 
 /** A name that counts as a mention for more than one Property. */
@@ -41,6 +43,8 @@ interface RuleCopy {
   count?: (count: number) => string
   /** Saving the Property's names fixes it. */
   names?: true
+  /** So does saying that its own name counts as a mention. */
+  canCount?: true
 }
 
 const RULES: Readonly<Record<string, RuleCopy>> = {
@@ -83,6 +87,11 @@ const RULES: Readonly<Record<string, RuleCopy>> = {
   'target-identity-alias-unqualified': {
     step: 'properties', title: 'Fix a qualified name', names: true,
     detail: 'A qualified name must include one of the Property’s names plus more words, such as a street or city.',
+  },
+  'target-name-unconfirmed': {
+    step: 'properties', title: 'Names without your brand do not count as mentions yet', names: true, canCount: true,
+    detail: 'An answer about another business can use the same name. Count the names that only mean you.',
+    count: count => `Until then, Mentioned leaves ${count === 1 ? 'this Property' : `these ${countedProperties(count)}`} out.`,
   },
   'target-without-aliases': {
     step: 'properties', title: 'Add names that count as a mention', names: true,
@@ -318,6 +327,7 @@ export function setupIssues(checks: readonly MeasurementDraftCompileCheck[], con
       title: rule.title,
       detail: `${rule.detail}${count}${affectedLine(affected)}`,
       ...(rule.names ? { propertyIds: [...propertyIds] } : {}),
+      ...(rule.canCount ? { canCount: true } : {}),
     })
   }
   return issues

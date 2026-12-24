@@ -4,12 +4,13 @@ import { MEASUREMENT_DRAFT_MAX_TARGETS } from '@canonry/canonry-contracts'
 import { cn } from '../../../lib/utils.js'
 import { ShowMoreRows } from '../../shared/DataTableControls.js'
 import { Fold } from '../../shared/Fold.js'
+import { Notice } from '../../shared/Notice.js'
 import { Field, Fields, TickBox } from '../../shared/SettingRows.js'
 import { Button } from '../../ui/button.js'
 import { AddPropertyForm } from './AddPropertyForm.js'
 import { changeSelection, folderId, folderPages, type SetupImportDraft, type SetupNewProperty, type SetupSitemap } from './setup-model.js'
 import {
-  ACTION, CELL, HEAD_CELL, HEAD_ROW, Notice, ROW, StepActions, StepHeading, StepMark, TABLE, ViewerNotice, type AdvancedMeasurementAccess,
+  ACTION, CELL, HEAD_CELL, HEAD_ROW, ROW, StepActions, StepHeading, StepMark, TABLE, ViewerNotice, type AdvancedMeasurementAccess,
 } from './setup-parts.js'
 import { counted, countedProperties, folderPath, pageAddress } from './setup-text.js'
 

@@ -4,11 +4,14 @@ import {
   MEASUREMENT_DRAFT_MAX_TARGETS,
   measurementPlanV2ChecksumJson,
   measurementPlanV2Schema,
+  measurementTargetQueryNames,
   measurementV2UsageEdgeKey,
   normalizeMeasurementExactUrl,
   normalizeMeasurementHost,
   normalizeMeasurementPathPrefix,
   qualifiedNameIncludesName,
+  unconfirmedTargetNameMessage,
+  unconfirmedTargetNames,
   type LocationContext,
   type MeasurementDraftAuthoring,
   type MeasurementDraftCompileCheck,
@@ -101,10 +104,9 @@ export function proposeQueryClass(queryText: string, brandNames: readonly string
 export function proposeQueryClassForTarget(
   queryText: string,
   brandNames: readonly string[],
-  target: { label: string; aliases: readonly string[] } | undefined,
+  target: Parameters<typeof measurementTargetQueryNames>[0] | undefined,
 ): MeasurementDraftQueryClass {
-  const names = target ? [...brandNames, target.label, ...target.aliases] : brandNames
-  return proposeQueryClass(queryText, names)
+  return proposeQueryClass(queryText, target ? [...brandNames, ...measurementTargetQueryNames(target)] : brandNames)
 }
 
 /** True for the host itself and for its dot-boundary subdomains, never for a suffix match. */
@@ -352,6 +354,7 @@ export function compileMeasurementDraft(
     sink.fail('target-limit-exceeded', `A plan measures at most ${MEASUREMENT_DRAFT_MAX_TARGETS} Targets, and ${included.length} are included.`, ['targets'])
   }
 
+  const unconfirmed = new Set(unconfirmedTargetNames(included.map(entry => entry.target), context.brandNames))
   // Keyed rather than scanned: §6 sizes these collections at a thousand
   // Targets, where a linear search per matcher is a quadratic walk.
   const matcherClaims = new Map<string, string>()
@@ -400,7 +403,9 @@ export function compileMeasurementDraft(
         sink.fail('target-identity-alias-unqualified', 'An identity phrase must include a Property alias and additional identifying context.', ['targets', targetIndex, 'identityAliases', index])
       }
     })
-    if (aliases.length === 0) {
+    if (unconfirmed.has(target)) {
+      sink.warn('target-name-unconfirmed', unconfirmedTargetNameMessage(target.label), ['targets', targetIndex, 'aliases'])
+    } else if (aliases.length === 0) {
       sink.warn('target-without-aliases', `Target "${target.label}" has no aliases, so it can be cited but never mentioned.`, ['targets', targetIndex, 'aliases'])
     }
     compiledTargets.push({
@@ -411,6 +416,7 @@ export function compileMeasurementDraft(
         ...(target.identityAliases === undefined ? {} : { identityAliases: canonicalStrings(target.identityAliases) }),
         urlMatchers: matchers,
         mentionNotApplicable: aliases.length === 0,
+        ...(unconfirmed.has(target) ? { nameUnconfirmed: true as const } : {}),
         discoveryIdentity: target.discoveryIdentity ?? null,
       },
       targetIndex,

@@ -136,6 +136,10 @@ export function createFakeService({
       targets.splice(index === -1 ? targets.length : index, 1, structuredClone(target))
       return saved()
     }),
+    confirmTargetNames: vi.fn(async (_project, ifMatch, targetKeys) => {
+      for (const target of current(ifMatch).targets) if (targetKeys.includes(target.stableKey)) target.aliases.push(target.label)
+      return saved()
+    }),
     upsertGroup: vi.fn(async (_project, ifMatch, { competitors, ...next }) => {
       const { groups } = current(ifMatch)
       const index = groups.findIndex(item => item.stableKey === next.stableKey)

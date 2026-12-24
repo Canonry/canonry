@@ -1,4 +1,4 @@
-import { aggregateSentiment, createSentimentEvaluationDefinition, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
+import { aggregateSentiment, createSentimentEvaluationDefinition, NAME_UNCONFIRMED_REASON, VISIBILITY_DISPLAY_COPY } from '@canonry/canonry-contracts'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -1616,6 +1616,39 @@ describe('shared production visibility view', () => {
     expect(await screen.findByText('Recovered saved evidence.')).toBeTruthy()
     expect(requests.filter(request => !request.searchParams.has('queryKey'))).toHaveLength(1)
     expect(requests.filter(request => request.searchParams.has('queryKey'))).toHaveLength(2)
+  })
+
+  it('says why Mentioned is missing or leaves Properties out while their names do not count, and leads to the names', async () => {
+    const waiting = { numerator: null, denominator: null, rate: null, reason: 'name-unconfirmed' as const }
+    const noSources = { numerator: null, denominator: null, rate: null, reason: 'citation-not-measured' as const }
+    const report = reportFixture()
+    const { summary } = report.populations[0]!
+    Object.assign(summary, { mentionCoverage: waiting, citationCoverage: noSources, notMeasuredUnconfirmed: 225, outcomes: { ...summary.outcomes, mentionedOnly: 0, notMeasured: 225 } })
+    const open = async (selection = {}) => {
+      onTestFinished(mockFetch(url => {
+        const path = new URL(url).pathname
+        return path.endsWith('/visibility-report') ? jsonResponse(report) : jsonResponse({ error: { code: 'NOT_FOUND', message: '' } }, 404)
+      }))
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      onTestFinished(() => client.clear())
+      cleanup()
+      render(<QueryClientProvider client={client}><VisibilityOverview projectName="demo" selection={{ measurementScope: 'project', queryClass: 'non-brand', ...selection }} onSelectionChange={() => {}} namesLink={<a href="/names">Check the names</a>} /></QueryClientProvider>)
+      return within((await screen.findByRole('link', { name: 'Check the names' })).closest<HTMLElement>('[role="status"]')!)
+    }
+
+    expect((await open()).getByText('Mentioned leaves out 225 Properties. Their names do not include your brand, so they do not count as mentions yet.')).toBeTruthy()
+    // Mentioned and Properties named give the same reason.
+    expect(screen.getAllByText('No name counts yet')).toHaveLength(2)
+    expect(screen.getByText('These engines return no sources')).toBeTruthy()
+    expect((await open({ measurementScope: 'property', measurementScopeKey: 'p1' })).getByText('The name of this Property does not include your brand, so it does not count as a mention yet.')).toBeTruthy()
+
+    // A project whose other names count keeps its number.
+    Object.assign(summary, { mentionCoverage: { numerator: 2, denominator: 3, rate: 2 / 3, unattributed: 1 }, notMeasuredUnconfirmed: 1 })
+    expect((await open()).getByText('Mentioned leaves out one Property. Its name does not include your brand, so it does not count as a mention yet.')).toBeTruthy()
+    expect(screen.getByText('2 of 3 answers')).toBeTruthy()
+
+    render(<VisibilityReportView report={{ ...report, populations: [{ ...report.populations[0]!, queries: { ...report.populations[0]!.queries, items: [{ ...report.populations[0]!.queries.items[0]!, mentionCoverage: waiting }] } }] }} onSelectionChange={() => {}} />)
+    expect(screen.getByRole('button', { name: NAME_UNCONFIRMED_REASON }).closest('.text-secondary')!.textContent).toBe('Not measured')
   })
 
   it('starts the breakdown with top-level groups and opens a group on its properties', () => {

@@ -2,9 +2,8 @@ import crypto from 'node:crypto'
 import { and, eq } from 'drizzle-orm'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import {
-  brandKeyFromText,
+  effectiveBrandNames,
   effectiveDomains,
-  MIN_DOMAIN_BRAND_KEY_LENGTH,
   measurementDiscoveryIdentity,
   measurementDraftApplySitemapSelectionRequestSchema,
   measurementDraftAuthoringSchema,
@@ -16,15 +15,20 @@ import {
   measurementIdempotencyKeyConflict,
   measurementIdempotencyKeyRequired,
   measurementRebindFinder,
+  measurementTargetNameIssueMessage,
+  measurementTargetNameIssues,
+  MeasurementTargetNameIssueCodes,
   notFound,
   parseMeasurementDiscoveryIdentity,
   parseMeasurementDraftEtagVersion,
+  unconfirmedTargetNameMessage,
   validationError,
   type MeasurementDiscoveryRule,
   type MeasurementDraftAuthoring,
   type MeasurementDraftTarget,
   type MeasurementDraftWarning,
   type MeasurementRebindCandidate,
+  type MeasurementTargetNameIssue,
   describeError,
   compareText,
   sortedUnique,
@@ -372,10 +376,14 @@ function commitDraft(app: FastifyInstance, input: CommitInput) {
 /**
  * Warnings are the review channel: they never block, and the path carries the
  * proposed key and the Target a rebind would land on, so a browser can offer
- * the choice without parsing a sentence.
+ * the choice without parsing a sentence. A new page whose name does not count
+ * as a mention says so too; a moved one keeps the names its Target has.
  */
-function proposalWarnings(proposals: readonly MeasurementRebindProposal[]): MeasurementDraftWarning[] {
-  return proposals.flatMap((proposal): MeasurementDraftWarning[] => {
+function proposalWarnings(
+  proposals: readonly MeasurementRebindProposal[],
+  nameIssues: ReadonlyMap<number, MeasurementTargetNameIssue>,
+): MeasurementDraftWarning[] {
+  return proposals.flatMap((proposal, index): MeasurementDraftWarning[] => {
     if (proposal.kind === 'rebind') {
       return [{
         code: 'measurement.discovery.proposed_rebind',
@@ -392,11 +400,17 @@ function proposalWarnings(proposals: readonly MeasurementRebindProposal[]): Meas
         path: ['targets', proposal.stableKey, 'rebind', candidate.targetKey],
       }))
     }
+    const nameIssue = nameIssues.get(index)
     return [{
       code: 'measurement.discovery.proposed_new_target',
       message: `'${proposal.discoveredUrl}' matches no existing Target and is proposed as a new one.`,
       path: ['targets', proposal.stableKey],
-    }]
+    }, ...(nameIssue ? [{
+      code: nameIssue.code,
+      message: nameIssue.code === MeasurementTargetNameIssueCodes.withoutBrand
+        ? unconfirmedTargetNameMessage(proposal.label) : measurementTargetNameIssueMessage(nameIssue),
+      path: ['targets', proposal.stableKey, 'aliases'],
+    }] : [])]
   })
 }
 
@@ -502,18 +516,21 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
       taken.add(stableKey)
       return { ...proposal, stableKey }
     })
-    const added: MeasurementDraftTarget[] = placed.map(proposal => ({
+    // A page's name is read from its address. It counts as a mention from the
+    // start only when it meets the scorer's length floor and includes the
+    // brand: "Botox" also fits an answer about any other clinic, so a name like
+    // that waits until someone confirms it. A later display-label edit
+    // deliberately does not rewrite the names.
+    const nameIssues = new Map(measurementTargetNameIssues({
+      aliases: placed.map(proposal => proposal.label),
+      brandNames: effectiveBrandNames(project),
+    }).map(issue => [issue.index, issue]))
+    const added: MeasurementDraftTarget[] = placed.map((proposal, index) => ({
       stableKey: proposal.stableKey,
       label: proposal.label,
       // Proposed, never included: discovery reviews and the operator decides.
       status: 'proposed',
-      // The label is deterministic output from the reviewed sitemap rule, so
-      // it is safe to seed as mention identity when it meets the scorer's
-      // specificity floor. A later display-label edit deliberately does not
-      // rewrite this approved identity.
-      aliases: brandKeyFromText(proposal.label).length >= MIN_DOMAIN_BRAND_KEY_LENGTH
-        ? [proposal.label]
-        : [],
+      aliases: nameIssues.has(index) ? [] : [proposal.label],
       urlMatchers: proposal.urlMatchers,
       source: 'sitemap',
       discoveredUrl: proposal.discoveredUrl,
@@ -536,7 +553,7 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
       requestChecksum,
       authoring,
       changed: added.length > 0 || draft.authoring.discovery?.inputChecksum !== discovery.inputChecksum,
-      warnings: proposalWarnings(placed),
+      warnings: proposalWarnings(placed, nameIssues),
       audit: {
         action: 'measurement.discovery.imported',
         diff: {

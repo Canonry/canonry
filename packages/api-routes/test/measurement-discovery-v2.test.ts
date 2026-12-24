@@ -184,34 +184,45 @@ describe('import', () => {
     expect(db.select().from(runs).all()).toEqual([])
   })
 
-  test('seeds mention-safe generated Property labels as aliases and compiles them without an alias warning', async () => {
-    await importSitemap()
+  test('counts a page name with the brand in it, and leaves any other one uncounted with a warning', async () => {
+    fetchSitemap.mockResolvedValue(sitemap('/locations/{slug}', ['north-park', 'northstar-quay', 'inn']))
+    const response = await importSitemap()
 
     const imported = storedAuthoring().targets
     expect(imported.map(target => [target.label, target.aliases])).toEqual([
-      ['Harbour Quay', ['Harbour Quay']],
-      ['North Park', ['North Park']],
+      ['Inn', []],
+      ['North Park', []],
+      ['Northstar Quay', ['Northstar Quay']],
     ])
+    const nameWarnings = (response.json().warnings as Array<{ code: string; message: string; path: unknown[] }>)
+      .filter(warning => warning.path[2] === 'aliases')
+    expect(nameWarnings.map(warning => [warning.code, warning.path[1]])).toEqual([
+      ['target-name-short', 'target-inn'],
+      ['target-name-without-brand', 'target-north-park'],
+    ])
+    expect(nameWarnings[1]!.message).toBe('"North Park" does not include a project brand name, so it does not count as a mention until someone confirms it.')
 
     const selected = await post('apply-sitemap-selection', {
       selections: imported.map(target => ({ discoveryIdentity: target.discoveryIdentity, action: 'create' })),
     }, { 'if-match': '"mpd_2"' })
     expect(selected.statusCode).toBe(200)
-
     const compiled = await post('compile-preview', {}, { 'if-match': '"mpd_3"' })
-    expect(compiled.statusCode).toBe(200)
-    expect((compiled.json().checks as Array<{ ruleId: string }>).map(check => check.ruleId))
-      .not.toContain('target-without-aliases')
+    expect((compiled.json().checks as Array<{ ruleId: string; severity: string; path: unknown[] }>)
+      .filter(check => check.path[2] === 'aliases')
+      .map(check => [check.ruleId, check.severity, check.path[1]])).toEqual([
+      ['target-without-aliases', 'warn', 0],
+      ['target-name-unconfirmed', 'warn', 1],
+    ])
   })
 
   test('refuses to compile included generated aliases that normalize to one Property identity', async () => {
-    fetchSitemap.mockResolvedValue(sitemap('/locations/{slug}', ['north-park', 'north_park']))
+    fetchSitemap.mockResolvedValue(sitemap('/locations/{slug}', ['northstar-park', 'northstar_park']))
     await importSitemap()
 
     const imported = storedAuthoring().targets
     expect(imported.map(target => [target.stableKey, target.aliases])).toEqual([
-      ['target-north-park', ['North Park']],
-      ['target-north_park', ['North Park']],
+      ['target-northstar-park', ['Northstar Park']],
+      ['target-northstar_park', ['Northstar Park']],
     ])
     const selected = await post('apply-sitemap-selection', {
       selections: imported.map(target => ({ discoveryIdentity: target.discoveryIdentity, action: 'create' })),
@@ -230,18 +241,8 @@ describe('import', () => {
     })
   })
 
-  test('leaves a short generated Property label aliasless', async () => {
-    fetchSitemap.mockResolvedValue(sitemap('/locations/{slug}', ['inn']))
-
-    await importSitemap()
-
-    expect(storedAuthoring().targets).toEqual([
-      expect.objectContaining({ label: 'Inn', aliases: [] }),
-    ])
-  })
-
   test('does not rewrite the generated alias when the operator renames the Property', async () => {
-    fetchSitemap.mockResolvedValue(sitemap('/locations/{slug}', ['north-park']))
+    fetchSitemap.mockResolvedValue(sitemap('/locations/{slug}', ['northstar-park']))
     await importSitemap()
 
     const [proposal] = storedAuthoring().targets
@@ -254,19 +255,20 @@ describe('import', () => {
     }, { 'if-match': '"mpd_2"' })
     expect(selected.statusCode).toBe(200)
     expect(storedAuthoring().targets).toEqual([
-      expect.objectContaining({ label: 'North Point', aliases: ['North Park'] }),
+      expect.objectContaining({ label: 'North Point', aliases: ['Northstar Park'] }),
     ])
   })
 
   test('warns once per proposal so the operator can act on each one', async () => {
+    fetchSitemap.mockResolvedValue(sitemap('/locations/{slug}', ['northstar-park', 'northstar-quay']))
     const warnings = (await importSitemap()).json().warnings as Array<{ code: string; path: unknown[] }>
     expect(warnings.map(warning => warning.code)).toEqual([
       'measurement.discovery.proposed_new_target',
       'measurement.discovery.proposed_new_target',
     ])
     expect(warnings.map(warning => warning.path)).toEqual([
-      ['targets', 'target-harbour-quay'],
-      ['targets', 'target-north-park'],
+      ['targets', 'target-northstar-park'],
+      ['targets', 'target-northstar-quay'],
     ])
   })
 
@@ -328,6 +330,7 @@ describe('import', () => {
     const second = await importSitemap({ sitemapUrl: `https://${HOST}/sitemap.xml`, rule: MOVED_RULE }, { 'if-match': '"mpd_3"' })
     expect(second.json().warnings).toMatchObject([
       { code: 'measurement.discovery.proposed_new_target', path: ['targets', 'target-north-park-2'] },
+      { code: 'target-name-without-brand', path: ['targets', 'target-north-park-2', 'aliases'] },
     ])
   })
 

@@ -885,6 +885,14 @@ buckets; it does not infer queries or publish a plan.
 
 `folders` lists every sitemap folder on the project's domains, largest first, with its `host`, `pathTemplate`, `pages` and an `exampleUrl`. Leave out `--rule` to get only that list, then use the `host` and `pathTemplate` of the folder that holds the Properties as the rule's `primary`. `pages` is how many Targets that rule proposes before exclusions.
 
+The draft action `import-sitemap` names each Property after its page. A name without the brand ("Botox") also fits answers about other businesses, so it does not count as a mention until someone confirms it: the import and `compile-preview` warn with `target-name-unconfirmed`, which does not stop publishing. Ask the operator which of those names only mean their business, then confirm those:
+
+```bash
+echo '{"action":"confirm-target-names","request":{"targetKeys":["<target-key>"]},"etag":"<draft-etag>","idempotencyKey":"<key>"}' | cnry measurement-plan advanced <project> draft-action - --format json
+```
+
+Until then a published plan carries `nameUnconfirmed: true` on the Property, the mention rate leaves out answers asked only for such Properties (`unattributed`), and a rate with nothing else left reads `name-unconfirmed`. Citations count as usual.
+
 A rule file uses this shape:
 
 ```yaml

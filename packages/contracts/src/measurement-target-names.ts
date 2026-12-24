@@ -33,7 +33,7 @@ export function qualifiedNameIncludesName(qualifiedName: string, names: readonly
 
 /**
  * The shortest Property name worth matching, in letters and digits. Sitemap
- * discovery applies the same floor before it seeds a page label as a name.
+ * import applies the same floor before a page's own name counts as a mention.
  */
 export const MEASUREMENT_TARGET_NAME_MIN_KEY_LENGTH = MIN_DOMAIN_BRAND_KEY_LENGTH
 
@@ -84,6 +84,39 @@ export function measurementTargetNameIssues(input: {
     }
   })
   return issues
+}
+
+/**
+ * The Properties whose own name does not count as a mention until someone
+ * confirms it: they have no mention names yet, and the name does not include
+ * the brand. "Botox" read from a page address also fits an answer about any
+ * other clinic.
+ */
+export function unconfirmedTargetNames<Target extends { label: string; aliases: readonly string[] }>(
+  targets: readonly Target[],
+  brandNames: readonly string[],
+): Target[] {
+  const unnamed = targets.filter(target => target.aliases.length === 0)
+  return measurementTargetNameIssues({ aliases: unnamed.map(target => target.label), brandNames })
+    .flatMap(issue => issue.code === MeasurementTargetNameIssueCodes.withoutBrand ? [unnamed[issue.index]!] : [])
+}
+
+/** Why a Property's own name does not count yet, for the import's warnings and the publish check. */
+export function unconfirmedTargetNameMessage(label: string): string {
+  return `"${label}" does not include a project brand name, so it does not count as a mention until someone confirms it.`
+}
+
+/**
+ * The names that make a query one about this Property. Its own name is one of
+ * them, unless the sitemap import read it from the page address and it does not
+ * count as a mention yet: until then a query about "botox" is about any clinic.
+ */
+export function measurementTargetQueryNames(target: {
+  label: string
+  aliases: readonly string[]
+  discoveryIdentity?: string | null
+}): string[] {
+  return target.discoveryIdentity && target.aliases.length === 0 ? [] : [target.label, ...target.aliases]
 }
 
 /** One plain sentence per issue, shared by the draft API's warnings and the dashboard editor. */

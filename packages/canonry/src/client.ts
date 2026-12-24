@@ -891,6 +891,7 @@ import {
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplySitemapSelection,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsUpsertTarget,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTarget,
+  postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsMergeTargets,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsExcludeTarget,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsRebindTarget,
@@ -1187,6 +1188,7 @@ type MeasurementPlanDraftImportSitemapRequest = Parameters<typeof postApiV1Proje
 type MeasurementPlanDraftApplySitemapSelectionRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsApplySitemapSelection>[0]['body']
 type MeasurementPlanDraftUpsertTargetRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsUpsertTarget>[0]['body']
 type MeasurementPlanDraftRenameTargetRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTarget>[0]['body']
+type MeasurementPlanDraftConfirmTargetNamesRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames>[0]['body']
 type MeasurementPlanDraftMergeTargetsRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsMergeTargets>[0]['body']
 type MeasurementPlanDraftExcludeTargetRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsExcludeTarget>[0]['body']
 type MeasurementPlanDraftRebindTargetRequest = Parameters<typeof postApiV1ProjectsByNameMeasurementPlanDraftActionsRebindTarget>[0]['body']
@@ -2360,6 +2362,22 @@ export class ApiClient {
   ): Promise<DraftMutationResponse> {
     return this.invoke<DraftMutationResponse>(() =>
       postApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTarget({
+        client: this.heyClient,
+        path: { name: project },
+        body: request,
+        headers: this.measurementDraftMutationHeaders(idempotencyKey, etag) as never,
+      }),
+    )
+  }
+
+  async confirmMeasurementDraftTargetNames(
+    project: string,
+    request: MeasurementPlanDraftConfirmTargetNamesRequest,
+    idempotencyKey: string,
+    etag?: string,
+  ): Promise<DraftMutationResponse> {
+    return this.invoke<DraftMutationResponse>(() =>
+      postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames({
         client: this.heyClient,
         path: { name: project },
         body: request,

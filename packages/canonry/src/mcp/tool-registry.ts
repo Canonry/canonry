@@ -397,6 +397,7 @@ const measurementDraftActionOpenApiOperations = [
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/apply-sitemap-selection',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/upsert-target',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/rename-target',
+  'POST /api/v1/projects/{name}/measurement-plan/draft/actions/confirm-target-names',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/merge-targets',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/exclude-target',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/rebind-target',
@@ -4915,7 +4916,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_data_quality',
     title: 'Inspect stored measurement data quality',
-    description: 'Is the sweep complete, and is anything unreliable? For the displayed run (run.displayedRunId, or runId): completeness (expected, executed, answered and missing answers), capture, retrieval, population (expected, answered and missing questions), comparison (comparability with the previous run), unattributedByClass (per class, the answers every mention rate leaves out because they name the Property ambiguously; report per class, never pooled) and latestFill (the newest in-place fill: status, expected, filled; its answers already count in completeness). Quote expected, executed and missing. A Healthy run status is not a completeness check. For missing answers per engine and whether a fill would be admitted, pass run.displayedRunId to canonry_run_completeness. Reads stored data only; it never starts provider work.',
+    description: 'Is the sweep complete, and is anything unreliable? For the displayed run (run.displayedRunId, or runId): completeness (expected, executed, answered and missing answers), capture, retrieval, population (expected, answered and missing questions), comparison (comparability with the previous run), unattributedByClass (per class, the answers every mention rate leaves out because they name the Property ambiguously or nobody confirmed its name yet; report per class, never pooled) and latestFill (the newest in-place fill: status, expected, filled; its answers already count in completeness). Quote expected, executed and missing. A Healthy run status is not a completeness check. For missing answers per engine and whether a fill would be admitted, pass run.displayedRunId to canonry_run_completeness. Reads stored data only; it never starts provider work.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: measurementDataQualityInputSchema,
@@ -5015,7 +5016,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_draft_action',
     title: 'Act on an Advanced Measurement draft',
-    description: 'Create, edit, inspect, publish, or discard one v2 draft. Pass project plus exactly one typed operation branch; each operation correlates its action with the required request, ETag, and idempotency key so the live schema is self-describing. Requires measurement-plan write authority. Every mutating action needs idempotencyKey: reuse it only for an identical retry; a changed request with the same key is refused. Create has no ETag. Draft edits, publish, and discard should pass the latest ETag from canonry_measurement_draft_get; a missing ETag reaches the API as actionable 428, while a stale ETag returns 412. Compile-preview and diff-preview never mutate or start provider work and require neither header. Import-sitemap performs a bounded public sitemap fetch but does not publish or run measurement; publish replaces the active plan after validation, and discard permanently removes the draft.',
+    description: 'Create, edit, inspect, publish, or discard one v2 draft. Pass project plus exactly one typed operation branch; each operation correlates its action with the required request, ETag, and idempotency key so the live schema is self-describing. Requires measurement-plan write authority. Every mutating action needs idempotencyKey: reuse it only for an identical retry; a changed request with the same key is refused. Create has no ETag. Draft edits, publish, and discard should pass the latest ETag from canonry_measurement_draft_get; a missing ETag reaches the API as actionable 428, while a stale ETag returns 412. Compile-preview and diff-preview never mutate or start provider work and require neither header. Import-sitemap performs a bounded public sitemap fetch but does not publish or run measurement; a page name without the brand counts as a mention only after confirm-target-names, so ask the operator which names mean only their business; publish replaces the active plan after validation, and discard permanently removes the draft.',
     access: 'write',
     tier: 'setup',
     inputSchema: measurementDraftActionInputSchema,

@@ -24,6 +24,7 @@ import {
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplyGroupMembership,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplyPairedAssignments,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsApplySitemapSelection,
+  postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsCreate,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsDiffPreview,
   postApiV1ProjectsByNameMeasurementPlanDraftActionsDiscard,
@@ -138,6 +139,8 @@ export interface AdvancedMeasurementService {
   removeAssignment(projectName: string, etag: string, targetKeys: string[], queryId: string): Promise<DraftMutationResponse>
   excludeTarget(projectName: string, etag: string, targetKey: string): Promise<DraftMutationResponse>
   upsertTarget(projectName: string, etag: string, target: MeasurementDraftAuthoring['targets'][number]): Promise<DraftMutationResponse>
+  /** Counts each Property's own name as a mention, which an import does only for a name with the brand in it. */
+  confirmTargetNames(projectName: string, etag: string, targetKeys: string[]): Promise<DraftMutationResponse>
   upsertMarket(projectName: string, etag: string, market: NonNullable<MeasurementDraftAuthoring['reportingScopes']>[number]): Promise<DraftMutationResponse>
   upsertGroup(projectName: string, etag: string, group: {
     stableKey: string
@@ -283,6 +286,12 @@ export const advancedMeasurementService: AdvancedMeasurementService = {
     path: { name: projectName },
     headers: mutationHeaders(etag),
     body: { target },
+  })),
+  confirmTargetNames: (projectName, etag, targetKeys) => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsConfirmTargetNames({
+    client: heyClient,
+    path: { name: projectName },
+    headers: mutationHeaders(etag),
+    body: { targetKeys },
   })),
   upsertMarket: (projectName, etag, market) => invokeWeb(() => postApiV1ProjectsByNameMeasurementPlanDraftActionsUpsertMarket({
     client: heyClient,

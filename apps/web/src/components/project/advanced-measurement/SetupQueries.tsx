@@ -5,6 +5,7 @@ import { cn } from '../../../lib/utils.js'
 import { ActionMenu } from '../../shared/ActionMenu.js'
 import { DataTableSearch, ShowMoreRows } from '../../shared/DataTableControls.js'
 import { FoldRow, FoldRows } from '../../shared/Fold.js'
+import { Notice } from '../../shared/Notice.js'
 import { Field } from '../../shared/SettingRows.js'
 import { Button } from '../../ui/button.js'
 import { AddQueries, type QueryForProperty } from './AddQueries.js'
@@ -17,7 +18,7 @@ import {
   type SetupNewQueries, type SetupQuery,
 } from './setup-model.js'
 import {
-  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, Notice, OpenPoint, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
+  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, OpenPoint, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
   TickAllHead, TickAllLine, TickCell, ViewerNotice, type AdvancedMeasurementAccess,
 } from './setup-parts.js'
 import { counted, countedProperties, listed } from './setup-text.js'

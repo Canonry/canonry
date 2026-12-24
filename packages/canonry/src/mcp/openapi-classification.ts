@@ -115,6 +115,7 @@ export const MCP_OPENAPI_OPERATION_CLASSIFICATIONS = {
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/apply-sitemap-selection': 'included',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/upsert-target': 'included',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/rename-target': 'included',
+  'POST /api/v1/projects/{name}/measurement-plan/draft/actions/confirm-target-names': 'included',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/merge-targets': 'included',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/exclude-target': 'included',
   'POST /api/v1/projects/{name}/measurement-plan/draft/actions/rebind-target': 'included',

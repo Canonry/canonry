@@ -14,6 +14,7 @@ import {
   CITATION_NOT_MEASURED_REASON,
   competitorLabelFromDomain,
   formatZonedInstant,
+  NAME_UNCONFIRMED_REASON,
   onePerDay,
   ownValue,
   ProviderNames,
@@ -95,6 +96,7 @@ import {
   visibilityDot,
 } from '../shared/ChartPrimitives.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { Notice } from '../shared/Notice.js'
 import { Disclosure } from '../shared/Disclosure.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
 import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
@@ -231,8 +233,10 @@ function reportRateReason(value: VisibilityReportRate): string {
  * under Mentioned, answers whose sources could not be checked under Cited.
  */
 function ReportRate({ value, signal, compact = false }: { value: VisibilityReportRate; signal: CoverageSignal; compact?: boolean }) {
-  if (value.rate === null && value.reason === 'citation-not-measured') {
-    return <span className="inline-flex items-center text-label-14 text-secondary">{reportRateReason(value)}<InfoTooltip text={CITATION_NOT_MEASURED_REASON} /></span>
+  const help = value.reason === 'citation-not-measured' ? CITATION_NOT_MEASURED_REASON
+    : value.reason === 'name-unconfirmed' ? NAME_UNCONFIRMED_REASON : null
+  if (value.rate === null && help) {
+    return <span className="inline-flex items-center text-label-14 text-secondary">{reportRateReason(value)}<InfoTooltip text={help} /></span>
   }
   if (value.rate === null) return <span className="text-label-14 text-secondary">{reportRateReason(value)}</span>
   const excluded = excludedAnswersFlag(value, signal)
@@ -1679,7 +1683,7 @@ export function VisibilityWorkspace({ resultsOnly = false, competitorHistory, pr
  * through an unkeyed observer that keeps the previous report while the next one
  * loads, so it stays mounted, with its focus and open panel, across the reload.
  */
-export function VisibilityOverview({ competitorHistory, competitorsLink, hasPageTitle, projectLabel, projectName, projectId, selection, onSelectionChange, scopePicker, onManageQueries, renderPropertyLink, trackingChangedAt, nextSweepDate, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps & Pick<VisibilityResultsToolbarProps, 'scopePicker' | 'onManageQueries' | 'renderPropertyLink' | 'trackingChangedAt' | 'nextSweepDate'> & Pick<V8AiVisibilitySectionProps, 'competitorsLink' | 'hasPageTitle'>) {
+export function VisibilityOverview({ competitorHistory, competitorsLink, namesLink, hasPageTitle, projectLabel, projectName, projectId, selection, onSelectionChange, scopePicker, onManageQueries, renderPropertyLink, trackingChangedAt, nextSweepDate, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps & Pick<VisibilityResultsToolbarProps, 'scopePicker' | 'onManageQueries' | 'renderPropertyLink' | 'trackingChangedAt' | 'nextSweepDate'> & Pick<V8AiVisibilitySectionProps, 'competitorsLink' | 'namesLink' | 'hasPageTitle'>) {
   const firstPage = useVisibilityReportFirstPage(projectName, selection, { enabled: true })
   // Absent before the first report, on error (the workspace alert owns
   // recovery), and wherever the page's fallback replaces the report.
@@ -1695,6 +1699,7 @@ export function VisibilityOverview({ competitorHistory, competitorsLink, hasPage
         scopePicker={scopePicker}
         renderPropertyLink={renderPropertyLink}
         competitorsLink={competitorsLink}
+        namesLink={namesLink}
         hasPageTitle={hasPageTitle}
         fallback={fallback}
         showUnmeasuredFallback={showUnmeasuredFallback}
@@ -2015,10 +2020,25 @@ interface V8AiVisibilitySectionProps {
   onLocationChange?: (location: string) => void
   /** Opens the Competitors page from the brands list. */
   competitorsLink?: ReactNode
+  /** Advanced: opens the setup at the Properties' names. */
+  namesLink?: ReactNode
   /** The page already prints this section's name, so it is not repeated. */
   hasPageTitle?: boolean
   fallback?: ReactNode
   showUnmeasuredFallback?: boolean
+}
+
+/** Properties whose names do not count yet: what that leaves out of the page, and the way to change it. */
+function UnconfirmedNames({ count, isProperty, link }: { count: number; isProperty: boolean; link: ReactNode }) {
+  return (
+    <Notice tone="caution" action={link}>
+      <p>{isProperty
+        ? 'The name of this Property does not include your brand, so it does not count as a mention yet.'
+        : count === 1
+          ? 'Mentioned leaves out one Property. Its name does not include your brand, so it does not count as a mention yet.'
+          : `Mentioned leaves out ${count.toLocaleString('en-US')} Properties. Their names do not include your brand, so they do not count as mentions yet.`}</p>
+    </Notice>
+  )
 }
 
 function V8AiVisibilitySection({
@@ -2043,6 +2063,7 @@ function V8AiVisibilitySection({
   location: pickedLocation,
   onLocationChange,
   competitorsLink,
+  namesLink,
   hasPageTitle = false,
   fallback,
   showUnmeasuredFallback = false,
@@ -2616,7 +2637,8 @@ function V8AiVisibilitySection({
       label: 'Mentioned',
       value: mRate !== null ? formatPercent(mRate, RatioUnits.fraction) : 'Not measured',
       soft: mRate === null,
-      detail: mNum !== null && mDenom !== null ? `${mNum.toLocaleString('en-US')} of ${mDenom.toLocaleString('en-US')} answers` : undefined,
+      detail: mNum !== null && mDenom !== null ? `${mNum.toLocaleString('en-US')} of ${mDenom.toLocaleString('en-US')} answers`
+        : newestMentionCoverage?.reason === 'name-unconfirmed' ? 'No name counts yet' : undefined,
       interactive: collapsedChecks.length >= 2,
       ...(mRate !== null ? { change: mentionChangeInfo.change, changeMeta: mentionChangeInfo.meta } : {}),
     })
@@ -2629,7 +2651,8 @@ function V8AiVisibilitySection({
       label: 'Cited',
       value: cRate !== null ? formatPercent(cRate, RatioUnits.fraction) : 'Not measured',
       soft: cRate === null,
-      detail: cNum !== null && cDenom !== null ? `${cNum.toLocaleString('en-US')} of ${cDenom.toLocaleString('en-US')} answers` : undefined,
+      detail: cNum !== null && cDenom !== null ? `${cNum.toLocaleString('en-US')} of ${cDenom.toLocaleString('en-US')} answers`
+        : newestCitationCoverage?.reason === 'citation-not-measured' ? 'These engines return no sources' : undefined,
       interactive: collapsedChecks.length >= 2,
       ...(cRate !== null ? { change: citationChangeInfo.change, changeMeta: citationChangeInfo.meta } : {}),
     })
@@ -2671,7 +2694,7 @@ function V8AiVisibilitySection({
         soft: reach.rate === null,
         detail: reach.numerator !== null && reach.denominator !== null
           ? `${reach.numerator} of ${reach.denominator} in at least one answer`
-          : undefined,
+          : population.summary.notMeasuredUnconfirmed === population.summary.outcomes.total ? 'No name counts yet' : undefined,
         interactive: false,
       })
     }
@@ -3249,6 +3272,10 @@ function V8AiVisibilitySection({
             ? 'Could not refresh competitor results. These are the last ones read.'
             : 'Could not load competitor results.'}
         </FailedReads>
+      ) : null}
+
+      {mode === 'advanced' && population?.summary.notMeasuredUnconfirmed ? (
+        <UnconfirmedNames count={population.summary.notMeasuredUnconfirmed} isProperty={activeScope === 'property'} link={namesLink} />
       ) : null}
 
       {/* Numbers row (TrendCard v8) + Chart + 344px Rail */}

@@ -7,6 +7,7 @@ import { hostOf } from '@canonry/canonry-contracts'
 import type { QueryDto } from '@canonry/canonry-api-client'
 import type { MeasurementPlanResponse } from '@canonry/canonry-api-client'
 
+import { Notice } from '../../shared/Notice.js'
 import { Button } from '../../ui/button.js'
 import type { QueryForProperty } from './AddQueries.js'
 import { AdvancedMeasurementSetup } from './AdvancedMeasurementSetup.js'
@@ -17,7 +18,7 @@ import {
   type SetupAssignmentImpact, type SetupAudience, type SetupEngine, type SetupGroupInput, type SetupImportDraft, type SetupMarketInput, type SetupMarketRoutingImpact, type SetupNewProperty, type SetupPropertyNames, type SetupSitemap,
 } from './setup-model.js'
 import { publishedChanges } from './setup-checks.js'
-import { ACTION, Notice, SetupHead } from './setup-parts.js'
+import { ACTION, SetupHead } from './setup-parts.js'
 import { initialStepFor, recoveredStepFor, setupContents, setupStepStatuses, type AdvancedMeasurementSetupStep } from './setup-steps.js'
 import { counted, countedProperties, folderPath } from './setup-text.js'
 import {
@@ -414,7 +415,7 @@ export function AdvancedMeasurementSection({
   })
   const reviewed = check.reviewed
 
-  const properties = useMemo(() => authoring ? setupProperties(authoring, check.sharedNames) : [], [authoring, check.sharedNames])
+  const properties = useMemo(() => authoring ? setupProperties(authoring, check.sharedNames, brandNames) : [], [authoring, brandNames, check.sharedNames])
   const includedProperties = useMemo(() => (
     (authoring?.targets ?? []).filter(target => target.status === 'included').map(target => ({ id: target.stableKey, name: target.label }))
   ), [authoring])
@@ -621,6 +622,14 @@ export function AdvancedMeasurementSection({
       let latestEtag = currentEtag
       for (const target of renamed) latestEtag = (await service.upsertTarget(projectName, latestEtag, target)).etag
     }, 'Could not save these names.')
+  }
+
+  /** An import leaves a name without the brand out of the mention names until someone says that it counts. */
+  async function countNames(propertyIds: readonly string[]): Promise<boolean> {
+    const next = await mutate('count-names', currentEtag => service.confirmTargetNames(projectName, currentEtag, [...propertyIds]), 'Could not count these names.')
+    if (!next) return false
+    addToast({ title: propertyIds.length === 1 ? '1 name now counts as a mention.' : `${propertyIds.length} names now count as mentions.`, tone: 'positive' })
+    return true
   }
 
   /** Includes Properties or leaves them out, new pages among them, and answers with the version that made. */
@@ -1040,6 +1049,7 @@ export function AdvancedMeasurementSection({
             isBusy: busyAction !== null,
             onAddProperty: addProperty,
             onSaveNames: saveNames,
+            onCountNames: countNames,
             onSetIncluded: setIncluded,
             onMatchProperty: matchProperty,
             onSaveGroup: saveGroup,
@@ -1130,6 +1140,7 @@ export function AdvancedMeasurementSection({
             eachRun: reviewed?.eachRun ?? null,
             changes: reviewed && publishedChanges(reviewed, publishedPlan),
             onSaveNames: saveNames,
+            onCountNames: countNames,
             onEditStep: openStep,
             sweepActive,
             canPublish: reviewed !== null && !busyAction && !sweepActive,

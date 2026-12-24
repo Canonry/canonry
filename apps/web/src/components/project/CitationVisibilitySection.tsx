@@ -32,6 +32,7 @@ const RATE_REASON: Record<NonNullable<VisibilityReportRate['reason']>, string> =
   'identity-ambiguous': 'Brand identity unavailable',
   'not-applicable': 'Not measured',
   'citation-not-measured': CITATION_NOT_MEASURED.label,
+  'name-unconfirmed': 'No name counts yet',
 }
 
 export function EngineMetric({ value, queryClass }: { value: VisibilityReportRate; queryClass: VisibilityReportPopulationClass }) {

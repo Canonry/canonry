@@ -4,7 +4,7 @@ import type { MeasurementDraftCompileCheck } from '@canonry/canonry-contracts'
 
 import { ApiError } from '../src/api.js'
 import { assignmentPreviewErrorMessage, setupErrorMessage } from '../src/components/project/advanced-measurement/service.js'
-import { resetToasts } from '../src/lib/toast-store.js'
+import { getToasts, resetToasts } from '../src/lib/toast-store.js'
 import {
   PROJECT, checksumOf, clickReady, createFakeService, draftFixture, expectNoInternalWords, group, openStep, property, renderSection, stepButton,
 } from './advanced-measurement-fixture.js'
@@ -97,6 +97,42 @@ test('fixes a shared name where the check reports it, then publishes exactly the
   await waitFor(() => expect(onPublished).toHaveBeenCalledTimes(1))
   expect(fake.service.publish).toHaveBeenCalledTimes(1)
   expect(fake.service.publish).toHaveBeenCalledWith(PROJECT, '"mpd_9"', { expectedActiveRevision: 4, expectedCompiledChecksum: checksumOf(9) })
+})
+
+test('leaves a name without the brand uncounted until someone counts it, in the list or on Review', async () => {
+  const named = (index: number, label: string, aliases: string[] = []) => ({ ...property(index), label, aliases })
+  const spa = named(3, 'Northstar Spa', ['Northstar Spa'])
+  const fake = createFakeService({
+    initialDraft: draftFixture({ targets: [named(1, 'Botox'), named(2, 'Fillers'), spa, named(4, 'Peels'), { ...named(5, 'Lasers'), status: 'excluded' }], assignedQueryIds: ['q-nearby'], baseActiveRevision: 4 }),
+    checks: ({ targets }) => targets.flatMap((target, index) => target.status === 'included' && target.aliases.length === 0
+      ? [{ ruleId: 'target-name-unconfirmed', severity: 'warn', path: ['targets', index, 'aliases'], message: '' }] : []),
+  })
+  const names = () => fake.authoring().targets.map(target => target.aliases)
+  renderSection(fake, { brandNames: ['Northstar'] })
+  expect(await screen.findByText('3 names do not include your brand, so they do not count as mentions yet. An answer about another business can use a name like “Botox” too.')).toBeTruthy()
+  expect(screen.getByText('“Fillers” does not include your brand').closest('td')?.textContent).toContain('No names yet')
+  fireEvent.click(screen.getByRole('button', { name: /^No names/ }))
+  expect(screen.getAllByRole('checkbox', { name: /^Select (?!all)/ })).toHaveLength(3)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Peels' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Count as mentions' }))
+  await waitFor(() => expect(getToasts().at(-1)?.title).toBe('1 name now counts as a mention.'))
+  expect(names()).toEqual([[], [], ['Northstar Spa'], ['Peels'], []])
+  expect(screen.getByRole('table', { name: 'Properties' }).parentElement).toBe(document.activeElement)
+
+  await openStep('Review')
+  expect(await screen.findByText('You can publish, but look at one thing first.')).toBeTruthy()
+  expect(screen.getByText('An answer about another business can use the same name. Count the names that only mean you. Until then, Mentioned leaves these 2 Properties out. Affected: Botox and Fillers.')).toBeTruthy()
+  // The step has no tick, and nothing stops publishing.
+  expect((await stepButton('Properties')).textContent).toBe('2Properties4, no groups')
+  expect(publishButton()).toHaveProperty('disabled', false)
+  expect(screen.getByRole('button', { name: 'Edit names' })).toBeTruthy()
+  expectNoInternalWords()
+  fireEvent.click(screen.getByRole('button', { name: 'Count all 2 as mentions' }))
+  expect(await screen.findByText('Ready to publish.')).toBeTruthy()
+  expect(getToasts().at(-1)?.title).toBe('2 names now count as mentions.')
+  expect(screen.getByRole('list', { name: 'Setup' })).toBe(document.activeElement)
+  expect((await stepButton('Properties')).textContent).toBe('Properties4, no groupsDone')
+  expect(names()).toEqual([['Botox'], ['Fillers'], ['Northstar Spa'], ['Peels'], []])
 })
 
 test('publishes after a refused try, once the setup is checked under the settings that changed', async () => {

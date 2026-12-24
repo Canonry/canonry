@@ -7,6 +7,11 @@ export function countedProperties(count: number): string {
   return counted(count, 'Property', 'Properties')
 }
 
+/** The button that counts Properties' own names, for as many as there are. */
+export function countNamesLabel(count: number): string {
+  return count === 1 ? 'Count it as a mention' : `Count all ${count} as mentions`
+}
+
 /** "A", "A and B", "A, B and C", and past the limit "A, B, C and 4 more". */
 export function listed(names: readonly string[], limit = 3): string {
   const shown = names.length > limit ? [...names.slice(0, limit), `${names.length - limit} more`] : names

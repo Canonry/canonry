@@ -12,7 +12,7 @@ export const SETUP_STEPS: readonly { id: AdvancedMeasurementSetupStep; label: st
   { id: 'review', label: 'Review' },
 ]
 
-/** `open` keeps the step's number: nothing in it is wrong, and it is not finished either. */
+/** `open` keeps the step's number: nothing in it stops publishing, and it is not finished either. */
 export interface SetupStepStatus {
   state: 'done' | 'fix' | 'open'
   note?: string
@@ -45,7 +45,7 @@ export function setupStepStatuses(
   const groupNote = authoring.groups.length === 0 ? 'no groups'
     : ungrouped > 0 ? `${ungrouped} in no group` : null
   const properties: SetupStepStatus = fixes(issues ?? [], 'properties') ?? {
-    state: issues && hasIncluded && !hasUndecided ? 'done' : 'open',
+    state: issues && hasIncluded && !hasUndecided && !issues.some(issue => issue.step === 'properties') ? 'done' : 'open',
     ...(hasIncluded ? {
       note: groupNote ? `${included.length}, ${groupNote}` : `${included.length} in ${counted(authoring.groups.length, 'group')}`,
     } : {}),

@@ -310,7 +310,12 @@ function v2Definition(
     revision,
     provenance: { kind: 'frozen-advanced', definitionRevision: revision },
     scopeOptions: planScopeOptions(plan, { marketLinks: true }),
-    targets: plan.targets.map(target => ({ id: target.stableKey, label: target.label, mentionEligible: !target.mentionNotApplicable })),
+    targets: plan.targets.map(target => ({
+      id: target.stableKey,
+      label: target.label,
+      mentionEligible: !target.mentionNotApplicable,
+      ...(target.nameUnconfirmed === undefined ? {} : { nameUnconfirmed: target.nameUnconfirmed }),
+    })),
     groups: plan.groups.map(group => ({ id: group.stableKey, label: group.label, targetKeys: group.targetKeys })),
     competitorAvailability: { state: 'available' },
     slots,

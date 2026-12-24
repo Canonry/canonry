@@ -6,6 +6,7 @@ import {
   MEASUREMENT_GROUP_MEMBERSHIP_CSV_MAX_BYTES,
   canonicalMeasurementPlanV2,
   canonicalMeasurementPlanV2Json,
+  measurementDiscoveryIdentity,
   measurementPlanV2ChecksumJson,
   measurementPlanV2Schema,
   measurementDraftApplyGroupMembershipResponseSchema,
@@ -22,6 +23,7 @@ import {
   RunKinds,
   RunStatuses,
   RunTriggers,
+  type MeasurementDraftAuthoring,
 } from '@canonry/canonry-contracts'
 import { createTestDatabase } from '../../db/test/fixture.js'
 import {
@@ -289,6 +291,62 @@ describe('measurement draft Property names', () => {
     const etag = await createDraft()
     const response = await action('upsert-target', { payload: { target: WIDGETS_TARGET }, ifMatch: etag })
     expect(response.json()).toMatchObject({ changed: true, warnings: [] })
+  })
+
+  it('counts the own names someone confirms, for a mention and for the class the rule gives a query', async () => {
+    const page = (stableKey: string, label: string) => ({
+      stableKey,
+      label,
+      status: 'included' as const,
+      aliases: [],
+      urlMatchers: [`https://northwind.example/services/${stableKey}`],
+      source: 'sitemap' as const,
+      discoveryIdentity: measurementDiscoveryIdentity({ host: 'northwind.example', pathTemplate: '/services/{slug}', slug: stableKey }),
+    })
+    const session = await DraftSession.start()
+    for (const target of [page('delivery', 'Widget Delivery'), page('supplier', 'Best Widget Supplier'), page('inn', 'Inn'), WIDGETS_TARGET]) {
+      await session.run('upsert-target', { target })
+    }
+    const queryIds = [queryId('widget delivery times'), queryId('best widget supplier')]
+    await session.run('apply-assignments', { targetKeys: ['delivery', 'supplier'], queryIds })
+    await session.run('classify-assignments', { queryClass: 'non-brand', assignments: [{ targetKey: 'supplier', queryId: queryIds[1] }] })
+
+    const saved = async () => {
+      const { authoring } = (await request('GET', '/measurement-plan/draft')).json().draft as { authoring: MeasurementDraftAuthoring }
+      return {
+        names: Object.fromEntries(authoring.targets.map(target => [target.stableKey, target.aliases])),
+        classes: authoring.assignments.map(assignment => `${assignment.targetKey}: ${assignment.queryClass} by ${assignment.classificationSource}`),
+      }
+    }
+    // "widget delivery times" says nothing about Northwind while "Widget Delivery" is only what the page address says.
+    expect((await saved()).classes).toEqual([
+      'delivery: non-brand by rule', 'delivery: non-brand by rule', 'supplier: non-brand by rule', 'supplier: non-brand by operator',
+    ])
+
+    const confirmed = await session.run('confirm-target-names', { targetKeys: ['delivery', 'supplier', 'inn', 'delivery'] })
+    expect(confirmed.json()).toMatchObject({
+      changed: true,
+      warnings: [{ code: 'target-name-short', path: ['targets', 'inn', 'aliases'] }],
+    })
+    expect(await saved()).toEqual({
+      names: { delivery: ['Widget Delivery'], supplier: ['Best Widget Supplier'], inn: [], widgets: ['Northwind Widgets'] },
+      classes: ['delivery: branded by rule', 'delivery: non-brand by rule', 'supplier: non-brand by rule', 'supplier: non-brand by operator'],
+    })
+    const checks = (await action('compile-preview')).json().checks as Array<{ ruleId: string; path: unknown[] }>
+    expect(checks.filter(check => check.path[2] === 'aliases').map(check => check.ruleId)).toEqual(['target-without-aliases'])
+
+    // Its own name joins the names a Property has, and once is enough.
+    await session.run('confirm-target-names', { targetKeys: ['widgets'] })
+    expect((await saved()).names.widgets).toEqual(['Northwind Widgets', 'Widgets'])
+    expect((await session.run('confirm-target-names', { targetKeys: ['widgets', 'delivery'] })).json()).toMatchObject({ changed: false, warnings: [] })
+
+    // Without a name again, the page's own name stops making a query branded.
+    await session.run('upsert-target', { target: page('delivery', 'Widget Delivery') })
+    expect((await saved()).classes[0]).toBe('delivery: non-brand by rule')
+
+    const unknown = await action('confirm-target-names', { payload: { targetKeys: ['delivery', 'gone'] }, ifMatch: session.etag })
+    expect(unknown.statusCode).toBe(404)
+    expect((await saved()).names.delivery).toEqual([])
   })
 })
 
