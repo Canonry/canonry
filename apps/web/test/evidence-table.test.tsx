@@ -554,6 +554,21 @@ test('only measured engines count toward each signal and a pending check cannot 
   expect(screen.queryByText('First citation')).toBeNull()
 })
 
+test('a phone reads the lost and gained answers under the query, where the columns do not fit', () => {
+  const check = (runId: string, day: string, answerMentioned: boolean, citationState: 'cited' | 'not-cited') =>
+    ({ runId, createdAt: `2026-09-${day}T12:00:00Z`, answerMentioned, citationState })
+  render(<EvidenceTable evidence={['gemini', 'openai'].map(provider => evidence('Best widgets', provider, {
+    citationState: 'cited', answerMentioned: false,
+    runHistory: [check('run-0', '01', true, 'not-cited'), check('run-1', '08', false, 'cited')],
+  }))} />)
+  const [query, mentioned, cited] = screen.getByText('Best widgets').closest('tr')!.cells
+  for (const [column, line] of [[mentioned!, /^Mentioned/], [cited!, /^Cited/]] as const) {
+    const moved = within(column).getByText(/lost|gained/).textContent
+    expect(moved).toBe(column === mentioned ? '2 lost' : '2 gained')
+    expect(within(query!).getByText(line).textContent).toContain(moved)
+  }
+})
+
 test('"new query" marks only the latest sweep\'s added queries; an engine new to an old query keeps "First mention"', () => {
   const before = { runId: 'run-1', createdAt: '2026-09-29T09:41:26.139Z' }
   const latest = { runId: 'run-2', createdAt: '2026-09-29T09:59:38.415Z' }

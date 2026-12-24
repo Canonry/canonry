@@ -26,6 +26,10 @@ export type VisibilityReportPopulationClass = z.output<typeof visibilityReportPo
 export const visibilityReportScopeKindSchema = z.enum(['project', 'group', 'market', 'property'])
 export type VisibilityReportScopeKind = z.output<typeof visibilityReportScopeKindSchema>
 
+/** What an answer did with a mention or a citation since the compared sweep. */
+export const visibilityReportQueryChangeSchema = z.enum(['lost', 'gained'])
+export type VisibilityReportQueryChange = z.output<typeof visibilityReportQueryChangeSchema>
+
 export const visibilityReportLocationSelectionSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('all') }).strict(),
   z.object({ kind: z.literal('none') }).strict(),
@@ -73,6 +77,8 @@ const visibilityReportRequestShape = {
   queryId: nonBlankIdSchema.optional(),
   /** List-only refinement: it never changes summary, trend, evidence, or competitor populations. */
   search: z.string().trim().min(1).optional(),
+  /** List-only too: whole queries with an answer that lost or gained a signal. Empty without an available `comparison`. */
+  change: visibilityReportQueryChangeSchema.optional(),
   /** Opaque, selection-bound pagination token issued by this endpoint. */
   cursor: nonBlankIdSchema.optional(),
   limit: z.number().int().min(1).max(100).default(50),
@@ -359,6 +365,17 @@ export const visibilityReportQueryRowSchema = z.object({
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['citedTargetKeys'], message: 'citedTargetKeys is empty exactly when no saved link cites a Property' })
     }
   }).optional(),
+  /**
+   * This row's answers that lost or gained a signal since the sweep that
+   * `comparison` names. Only an answer that both sweeps measured can move.
+   * Absent when none did, and without an available comparison.
+   */
+  changes: z.object({
+    mentionsLost: z.number().int().nonnegative(),
+    mentionsGained: z.number().int().nonnegative(),
+    citationsLost: z.number().int().nonnegative(),
+    citationsGained: z.number().int().nonnegative(),
+  }).strict().optional(),
 }).strict()
 export type VisibilityReportQueryRow = z.output<typeof visibilityReportQueryRowSchema>
 
@@ -491,6 +508,14 @@ export const visibilityReportComparisonSchema = z.discriminatedUnion('state', [
     mentionCoverage: visibilityReportRateChangeSchema,
     citationCoverage: visibilityReportRateChangeSchema,
     propertyReach: visibilityReportRateChangeSchema,
+    /**
+     * Queries with an answer that lost, or gained, a mention or a citation. One
+     * query can be in both. They count the whole population, whatever part of
+     * the list was asked for. Absent where the earlier definition lacks the
+     * selected scope, and from servers that predate the fields.
+     */
+    queriesLost: z.number().int().nonnegative().optional(),
+    queriesGained: z.number().int().nonnegative().optional(),
   }).strict(),
   z.object({
     state: z.literal('unavailable'),

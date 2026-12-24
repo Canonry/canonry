@@ -113,7 +113,7 @@ export const rules = [
     '(outcome === "small-base") === (prior > 0 && prior < 30)',
     '(outcome === "percent") === (prior >= 30)',
   ]),
-  rule(routes + 'advanced-signal-changes.ts', 'change(before, now)', [
+  rule(routes + 'visibility-report-reader.ts', 'signalChange(before, now)', [
     '(outcome === "gained") === (before === false && now === true)',
     '(outcome === "lost") === (before === true && now === false)',
     '(outcome === null) === (before === null || now === null || before === now)',

@@ -823,8 +823,8 @@ test('the change compares each answer with the check before, whatever else has a
   await change('Change since Apr 3, without OpenAI', '62.5% 5 of 8 answers, down 25.0 pts since Apr 3')
   // The links count the queries their tabs list. The query asked only by hand is on the list and in no change.
   fireEvent.click(screen.getByRole('button', { name: '2 queries lost' }))
-  expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Lost2')
-  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All5', 'Lost2', 'Gained1', 'Not mentioned1', 'Not cited5'])
+  expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Lost 2')
+  expect(screen.getAllByRole('tab').map(tab => tab.textContent)).toEqual(['All 5', 'Lost 2', 'Gained 1', 'Not mentioned 1', 'Not cited 5'])
   // OpenAI's own change reaches back to the last check it answered.
   pick('All engines', 'OpenAI')
   await change('Change since Mar 27', '75.0% 3 of 4 answers, up 25.0 pts since Mar 27')
@@ -885,7 +885,7 @@ test('the change compares each answer with the check before, whatever else has a
     { id: 'apr-11-york', at: '2026-04-11T14:00:00.000Z', place: 'York', answers: { 'metal roofs': { gemini: true, openai: true }, 'roof repair': { gemini: false, openai: true } } },
   ], ['metal roofs', 'roof repair'], undefined, { placeReport: new Promise(resolve => { readPlace = resolve }) })
   const tabs = () => screen.getAllByRole('tab').map(tab => tab.textContent)
-  const york = ['All2', 'Lost1', 'Gained2', 'Not mentioned0', 'Not cited2']
+  const york = ['All 2', 'Lost 1', 'Gained 2', 'Not mentioned 0', 'Not cited 2']
   await change('Change since Apr 3, on the 4 answers both checks have', '75.0% 3 of 4 answers, up 25.0 pts since Apr 3')
   await waitFor(() => expect(tabs()).toEqual(york))
   const figures = () => screen.getAllByRole('button', { name: /^(Mentioned|Cited|Share of voice) / })
@@ -902,7 +902,7 @@ test('the change compares each answer with the check before, whatever else has a
   await waitFor(() => expect(tabs()).toEqual(york))
   pick('York', 'Leeds')
   await change('Change since Mar 27', '75.0% 3 of 4 answers, up 50.0 pts since Mar 27')
-  await waitFor(() => expect(tabs()).toEqual(['All2', 'Lost0', 'Gained2', 'Not mentioned0', 'Not cited2']))
+  await waitFor(() => expect(tabs()).toEqual(['All 2', 'Lost 0', 'Gained 2', 'Not mentioned 0', 'Not cited 2']))
 
   // Last checked in January. The answers are still on the page, so it never says there was no check, even before the runs are read.
   let readRuns!: () => void

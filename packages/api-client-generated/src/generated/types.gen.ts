@@ -2418,6 +2418,8 @@ export type VisibilityReportResponse = {
                 state: 'unavailable';
                 reason: 'current-unavailable' | 'previous-unavailable' | 'not-applicable';
             };
+            queriesLost?: number;
+            queriesGained?: number;
         } | {
             state: 'unavailable';
             reason: 'no-selected-run' | 'no-previous-run' | 'scoped-run' | 'partial-run' | 'definition-changed' | 'model-changed' | 'legacy-unknown';
@@ -2488,6 +2490,12 @@ export type VisibilityReportResponse = {
                     answers: number;
                     citedAnswers: number;
                     citedTargetKeys: Array<string>;
+                };
+                changes?: {
+                    mentionsLost: number;
+                    mentionsGained: number;
+                    citationsLost: number;
+                    citationsGained: number;
                 };
             }>;
             nextCursor: string | null;
@@ -3022,6 +3030,7 @@ export type AgentPromptRequest = {
             queryKey?: string;
             queryId?: string;
             search?: string;
+            change?: 'lost' | 'gained';
             cursor?: string;
             limit: number;
         };
@@ -31795,6 +31804,10 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          * Query list search only. Does not change summary or trend denominators.
          */
         search?: string;
+        /**
+         * Query list only: the queries with an answer that lost, or gained, a mention or a citation since the sweep in comparison. Empty when that comparison is unavailable.
+         */
+        change?: 'lost' | 'gained';
         /**
          * Exact frozen measurement revision.
          */

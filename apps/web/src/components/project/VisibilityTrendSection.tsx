@@ -59,7 +59,7 @@ import { AnswerMarkdown, ANSWER_SOURCES_LABEL } from '../shared/AnswerMarkdown.j
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { SourceLink } from '../shared/SourceLink.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
-import { dispatchQueriesTabJump, tallyEvidenceQueries, type EvidenceTallyResult } from './EvidenceTable.js'
+import { CountMoves, dispatchQueriesTabJump, QUERIES_TAB_JUMP_EVENT, tallyEvidenceQueries, type EvidenceTallyResult } from './EvidenceTable.js'
 import {
   CHART_AXIS_STROKE,
   CHART_AXIS_TICK,
@@ -98,6 +98,7 @@ import {
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { Notice } from '../shared/Notice.js'
 import { Disclosure } from '../shared/Disclosure.js'
+import { CountTabs } from '../shared/CountTabs.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
 import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, type CoverageSignal } from '../../lib/format-helpers.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
@@ -461,6 +462,29 @@ function QueryResultRate({ value, signal, singleAnswer, row, targetLabels }: {
   </span>
 }
 
+const QUERY_CHANGES = ['all', 'lost', 'gained'] as const
+type QueryChangeChoice = typeof QUERY_CHANGES[number]
+
+/** The Advanced queries behind the change over the chart: how many there are, since which check, and which of them the list shows. */
+export interface MovedQueries {
+  lost: number
+  gained: number
+  since: string
+  shown: QueryChangeChoice
+  onShow: (next: QueryChangeChoice) => void
+}
+
+/** What a row's answers did since the check before: one word for one answer, a count for several. */
+function RowMoves({ row, signal, since }: { row: VisibilityReportQueryRow; signal: 'mention' | 'citation'; since: string }) {
+  const { changes } = row
+  if (!changes) return null
+  const [lost, gained] = signal === 'mention' ? [changes.mentionsLost, changes.mentionsGained] : [changes.citationsLost, changes.citationsGained]
+  if (row.answerCount !== 1) return <CountMoves lost={lost} gained={gained} signal={signal} previousDate={since} />
+  if (lost + gained === 0) return null
+  const did = `${lost > 0 ? 'stopped' : 'started'} ${signal === 'mention' ? 'naming' : 'citing'} you`
+  return <span className={`text-label-13 ${lost > 0 ? 'text-negative' : 'text-positive'}`} title={`This answer ${did} since ${formatSweepDay(since)}`}>{lost > 0 ? 'Lost' : 'New'}</span>
+}
+
 function QueryProperties({ targetKeys, labels }: { targetKeys: string[]; labels: Map<string, string> }) {
   if (targetKeys.length === 0) return <span>No assigned properties</span>
   if (targetKeys.length === 1) return <span>{labels.get(targetKeys[0]!) ?? targetKeys[0]}</span>
@@ -475,7 +499,7 @@ function sourceSnapshotIds(row: Partial<Pick<VisibilityReportQueryRow, 'sourceSn
   return row.sourceSnapshotIds ?? []
 }
 
-function QueryResultGroup({ group, queryClass, sentimentReady, advanced, targetLabels, marketHeading, selected, onViewAnswers }: {
+function QueryResultGroup({ group, queryClass, sentimentReady, advanced, targetLabels, marketHeading, selected, movedSince, onViewAnswers }: {
   group: VisibilityQueryGroup
   sentimentReady: boolean
   queryClass: 'branded' | 'non-brand' | 'unknown'
@@ -483,6 +507,8 @@ function QueryResultGroup({ group, queryClass, sentimentReady, advanced, targetL
   marketHeading?: string
   selected?: VisibilityAnswerSelection
   targetLabels: Map<string, string>
+  /** Marks the answers that moved since this check. */
+  movedSince?: string
   onViewAnswers: (row: VisibilityReportQueryRow, trigger: HTMLButtonElement) => void
 }) {
   const columns = sentimentReady ? 5 : 4
@@ -523,8 +549,8 @@ function QueryResultGroup({ group, queryClass, sentimentReady, advanced, targetL
         {advanced && !sharedTargets ? <div className="mt-1 text-copy-13 text-secondary"><QueryProperties targetKeys={row.targetKeys} labels={targetLabels} /></div> : null}
         {!sharedLocation ? <span className="mt-1 block text-copy-13 text-secondary">{locationLabel(row.location)}</span> : null}
       </td>
-      <td><span className="measurement-result-mobile-label" aria-hidden="true">Mentioned</span><QueryResultRate value={row.mentionCoverage} signal="mentioned" singleAnswer={row.answerCount === 1} /></td>
-      <td><span className="measurement-result-mobile-label" aria-hidden="true">Cited</span><QueryResultRate value={row.citationCoverage} signal="cited" singleAnswer={row.answerCount === 1} row={row} targetLabels={targetLabels} /></td>
+      <td><span className="measurement-result-mobile-label" aria-hidden="true">Mentioned</span><span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1"><QueryResultRate value={row.mentionCoverage} signal="mentioned" singleAnswer={row.answerCount === 1} />{movedSince ? <RowMoves row={row} signal="mention" since={movedSince} /> : null}</span></td>
+      <td><span className="measurement-result-mobile-label" aria-hidden="true">Cited</span><span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1"><QueryResultRate value={row.citationCoverage} signal="cited" singleAnswer={row.answerCount === 1} row={row} targetLabels={targetLabels} />{movedSince ? <RowMoves row={row} signal="citation" since={movedSince} /> : null}</span></td>
       {sentimentReady && <td className="measurement-result-sentiment"><span className="measurement-result-mobile-label" aria-hidden="true">Sentiment</span><SentimentAnswerOutcome showSubjects={advanced} sharedSubject={row.targetKeys.length === 1 ? targetLabels.get(row.targetKeys[0]!) : undefined} queryId={row.queryId} sourceSnapshotIds={row.sourceSnapshotIds ?? []} queryClass={queryClass === 'unknown' ? null : queryClass} provider={row.provider} model={row.model} location={row.location} /></td>}
       <td className="measurement-result-action">
         <Button size="sm" variant="ghost" title={row.answerCount === 1 ? 'View answer' : 'View answers'}
@@ -910,6 +936,7 @@ function ReportPager({ paging, collection, nextCursor, total, loading }: {
 export interface VisibilityReportViewProps {
   /** Only the query list and its saved answers. */
   resultsOnly?: boolean
+  movedQueries?: MovedQueries
   revisionPinned?: boolean
   competitorHistory?: ReactNode
   projectLabel?: string
@@ -1226,7 +1253,7 @@ function ReportPeriod({ selection, onSelectionChange }: {
 }
 
 /** Presentation only: every displayed count, rate and population comes from the report. */
-export function VisibilityReportView({ resultsOnly = false, revisionPinned = false, competitorHistory, projectLabel, toolbarClass, projectName, projectId, report, sentimentReady = true, isRefreshing = false, retainingEvidencePage = false, onSelectionChange, queryPaging, onSearch, search = '', queryKey, answerSelection, evidenceReport, isEvidenceLoading = false, evidenceError, onRetryEvidence, answerPaging }: VisibilityReportViewProps) {
+export function VisibilityReportView({ resultsOnly = false, movedQueries, revisionPinned = false, competitorHistory, projectLabel, toolbarClass, projectName, projectId, report, sentimentReady = true, isRefreshing = false, retainingEvidencePage = false, onSelectionChange, queryPaging, onSearch, search = '', queryKey, answerSelection, evidenceReport, isEvidenceLoading = false, evidenceError, onRetryEvidence, answerPaging }: VisibilityReportViewProps) {
   const showSentiment = useSentimentConfigured() && sentimentReady
   const reportElement = useRef<HTMLElement>(null)
   const focusedQueryKey = useRef<string | undefined>(undefined)
@@ -1324,16 +1351,19 @@ export function VisibilityReportView({ resultsOnly = false, revisionPinned = fal
       <details open className="visibility-disclosure" data-query-results={population.queryClass} aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} query results`}>
         <summary className="visibility-disclosure-summary"><span className="visibility-disclosure-label">Query results</span><span className="visibility-disclosure-meta">{population.summary.queryCount} {population.summary.queryCount === 1 ? 'query' : 'queries'}<span className="sr-only"> · </span><span className="sr-only">{population.queries.total} {population.queries.total === 1 ? 'result' : 'results'} · {scopeLabel}</span></span></summary>
         <div className="visibility-disclosure-panel">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">{onSearch ? <DataTableSearch label={`Search ${REPORT_CLASS_LABEL[population.queryClass]}`} placeholder="Search queries" className="min-w-0 max-w-sm flex-1" value={search} onChange={onSearch} /> : null}<InfoTooltip text={selection.mode === 'advanced' ? 'Each tracked query is grouped once on this page. Its engine rows retain the recorded model, location, property scope, and answer counts. Mentioned and Cited count answers matching any assigned property, not the percentage of properties found.' : 'Each tracked query is grouped once on this page. Its engine rows retain the recorded model, location, and answer counts. Mentioned counts answers naming your brand. Cited counts answers linking to your site.'} /></div>
+        <div className="mb-3 flex flex-wrap items-center gap-3">
+          {movedQueries ? <CountTabs label="Filter queries" menuOnPhone className="mr-auto" value={movedQueries.shown} onChange={movedQueries.onShow}
+            tabs={[{ key: 'all', label: 'All', count: population.summary.queryCount }, { key: 'lost', label: 'Lost', count: movedQueries.lost }, { key: 'gained', label: 'Gained', count: movedQueries.gained }]} /> : null}
+          {onSearch ? <DataTableSearch label={`Search ${REPORT_CLASS_LABEL[population.queryClass]}`} placeholder="Search queries" className={movedQueries ? undefined : 'mr-auto min-w-0 max-w-sm flex-1'} value={search} onChange={onSearch} /> : null}<InfoTooltip text={selection.mode === 'advanced' ? 'Each tracked query is grouped once on this page. Its engine rows retain the recorded model, location, property scope, and answer counts. Mentioned and Cited count answers matching any assigned property, not the percentage of properties found.' : 'Each tracked query is grouped once on this page. Its engine rows retain the recorded model, location, and answer counts. Mentioned counts answers naming your brand. Cited counts answers linking to your site.'} /></div>
         <div className="measurement-reader">
         <div className="min-w-0">
         <div className="overflow-x-auto">
           <table className="evidence-table measurement-responsive-table measurement-results-table" aria-label={`${REPORT_CLASS_LABEL[population.queryClass]} engine results`}>
             <thead><tr><th scope="col">Answer engine</th><th scope="col">Mentioned</th><th scope="col">Cited</th>{showSentiment && <th scope="col">Sentiment</th>}<th scope="col"><span className="sr-only">Evidence</span></th></tr></thead>
-            {queryGroups.map((group, index) => <QueryResultGroup key={group.queryKey} selected={selected} sentimentReady={showSentiment} group={group} queryClass={population.queryClass} marketHeading={group.marketLabel !== queryGroups[index - 1]?.marketLabel ? group.marketLabel : undefined} advanced={selection.mode === 'advanced'} targetLabels={targetLabels} onViewAnswers={(row, trigger) => { answerTrigger.current = { row, element: trigger }; onSelectionChange({ measurementQueryKey: row.queryKey, measurementAnswer: JSON.stringify({ queryKey: row.queryKey, queryClass: population.queryClass, provider: row.provider, model: row.model, location: row.location, runId: selection.run.id, revision: selection.revision } satisfies VisibilityAnswerSelection) }) }} />)}
+            {queryGroups.map((group, index) => <QueryResultGroup key={group.queryKey} selected={selected} sentimentReady={showSentiment} group={group} queryClass={population.queryClass} marketHeading={group.marketLabel !== queryGroups[index - 1]?.marketLabel ? group.marketLabel : undefined} advanced={selection.mode === 'advanced'} targetLabels={targetLabels} movedSince={movedQueries?.since} onViewAnswers={(row, trigger) => { answerTrigger.current = { row, element: trigger }; onSelectionChange({ measurementQueryKey: row.queryKey, measurementAnswer: JSON.stringify({ queryKey: row.queryKey, queryClass: population.queryClass, provider: row.provider, model: row.model, location: row.location, runId: selection.run.id, revision: selection.revision } satisfies VisibilityAnswerSelection) }) }} />)}
           </table>
         </div>
-        {population.queries.items.length === 0 ? <p className="py-4 text-copy-14 text-secondary">No measured queries match this selection.</p> : <p className="mt-3 text-copy-14 text-secondary">{queryGroups.length} {queryGroups.length === 1 ? 'query' : 'queries'} · {population.queries.items.length} {population.queries.items.length === 1 ? 'engine result' : 'engine results'} shown of {population.queries.total} results</p>}
+        {population.queries.items.length === 0 ? <p className="py-4 text-copy-14 text-secondary">{!search.trim() && movedQueries && movedQueries.shown !== 'all' ? `No query ${movedQueries.shown} an answer since ${formatSweepDay(movedQueries.since)}.` : 'No measured queries match this selection.'}</p> : <p className="mt-3 text-copy-14 text-secondary">{queryGroups.length} {queryGroups.length === 1 ? 'query' : 'queries'} · {population.queries.items.length} {population.queries.items.length === 1 ? 'engine result' : 'engine results'} shown of {population.queries.total} results</p>}
         <ReportPager collection="queries" paging={queryPaging} total={population.queries.total} nextCursor={population.queries.nextCursor} loading={isRefreshing} />
         </div>
       {queryKey && answerClasses.includes(population.queryClass) ? <section tabIndex={-1} className="measurement-answer-pane" aria-label={VISIBILITY_ANSWERS_LABEL} aria-busy={isEvidenceLoading}
@@ -1433,7 +1463,7 @@ type BreakdownProps = Pick<VisibilityReportViewProps, 'projectName' | 'onSelecti
   scopeOptions: VisibilityReportResponse['scopeOptions']
   /** The query list with its saved answers, shown on a tab of its own. */
   queries?: ReactNode
-  /** Opens on that tab, for a link to one query. */
+  /** Opens on that tab, for a link to one query or to the lost ones. */
   queriesOpen?: boolean
 }
 
@@ -1494,6 +1524,23 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
   const queriesOnly = scope.kind === 'property' || (groups.length === 0 && population.breakdown.properties.length === 0)
   const [tab, setTab] = useState<'groups' | 'properties' | 'markets' | 'queries'>(() => queries && (queriesOpen || queriesOnly) ? 'queries' : scope.kind === 'project' && groups.length > 0 ? 'groups' : 'properties')
   useEffect(() => { if (queriesOpen) setTab('queries') }, [queriesOpen])
+  const heading = useRef<HTMLHeadingElement>(null)
+  // The links to the lost and gained queries open their tab, even after another one was picked.
+  const [jumps, setJumps] = useState(0)
+  useEffect(() => {
+    const showQueries = () => {
+      setTab('queries')
+      setJumps(count => count + 1)
+    }
+    window.addEventListener(QUERIES_TAB_JUMP_EVENT, showQueries)
+    return () => window.removeEventListener(QUERIES_TAB_JUMP_EVENT, showQueries)
+  }, [])
+  // Once the tab is drawn: before that the page can be too short to scroll that far.
+  useEffect(() => {
+    if (jumps === 0) return
+    heading.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    heading.current?.focus({ preventScroll: true })
+  }, [jumps])
   const showsQueries = Boolean(queries) && (tab === 'queries' || queriesOnly)
   const kind = tab === 'queries' || (tab === 'markets' && !markets.length) ? 'properties' : tab
   type Row = typeof groups[number] | typeof markets[number]
@@ -1501,7 +1548,7 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
   const table = useClientTable<Row>({ rows, getSearchText: row => row.label, pageSize: kind === 'markets' ? 5 : undefined })
   return <section className="report-breakdown" aria-label="Scope breakdown">
     <div className="flex flex-wrap items-center gap-3">
-      <h2 className="mr-auto text-heading-18 text-primary">{queriesOnly && queries ? 'Queries' : 'Breakdown'}</h2>
+      <h2 ref={heading} tabIndex={-1} className="mr-auto scroll-mt-24 text-heading-18 text-primary outline-none">{queriesOnly && queries ? 'Queries' : 'Breakdown'}</h2>
       {queriesOnly && queries ? null : <div role="group" aria-label="Break down by" className="segmented">
         {(['groups', 'properties', 'markets', 'queries'] as const).map(value => (value === 'markets' && markets.length === 0) || (value === 'queries' && !queries) ? null :
           <button type="button" key={value} aria-pressed={value === 'queries' ? showsQueries : !showsQueries && kind === value}
@@ -1545,6 +1592,7 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
 interface VisibilityWorkspaceProps {
   /** Only the query list and its saved answers; the caller shows the numbers, chart and breakdown. */
   resultsOnly?: boolean
+  movedQueries?: MovedQueries
   competitorHistory?: ReactNode
   projectLabel?: string
   toolbarClass?: VisibilitySelectionState['queryClass']
@@ -1562,11 +1610,18 @@ function usesUnmeasuredFallback(report: VisibilityReportResponse, showUnmeasured
   return showUnmeasuredFallback && report.selection.mode === 'simple' && report.selection.measurement.state === 'not-measured'
 }
 
-export function VisibilityWorkspace({ resultsOnly = false, competitorHistory, projectLabel, toolbarClass, projectName, projectId, selection, onSelectionChange, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps) {
+export function VisibilityWorkspace({ resultsOnly = false, movedQueries, competitorHistory, projectLabel, toolbarClass, projectName, projectId, selection, onSelectionChange, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps) {
   const [search, setSearch] = useState('')
   const queryClient = useQueryClient()
   const sharedQuery = visibilityReportFirstPageQuery(selection)
-  const reportParams = { ...sharedQuery, search: search.trim() || undefined }
+  const change = movedQueries && movedQueries.shown !== 'all' ? movedQueries.shown : undefined
+  const reportParams = { ...sharedQuery, search: search.trim() || undefined, change }
+  // A link to the lost or gained queries shows all of them, not the ones an earlier search left.
+  useEffect(() => {
+    const clearSearch = () => setSearch('')
+    window.addEventListener(QUERIES_TAB_JUMP_EVENT, clearSearch)
+    return () => window.removeEventListener(QUERIES_TAB_JUMP_EVENT, clearSearch)
+  }, [])
   const queryPaging = useReportPaging(projectName, reportParams)
   const { cursor } = queryPaging
   const reportQuery = useQuery({
@@ -1608,7 +1663,7 @@ export function VisibilityWorkspace({ resultsOnly = false, competitorHistory, pr
     // outside the aggregate page, including across a failed request and retry.
     if (selection.queryKey && !selection.answer && !matchingReportPopulation(reportQuery.data, selection.queryKey) && !evidenceQuery.data) return
     const population = selectedReportPopulation(reportQuery.data, selection.queryKey, selection.answer, evidenceQuery.data)
-    if (!cursor && !search) {
+    if (!cursor && !search && !change) {
       // The server's all-class response contains the exact independently paged
       // population. Keep its timestamp so normalization neither repeats the
       // read nor makes old evidence fresh. A changed scope/search still fetches.
@@ -1624,7 +1679,7 @@ export function VisibilityWorkspace({ resultsOnly = false, competitorHistory, pr
       queryClass: population.queryClass,
       ...(selection.queryKey ? { measurementQueryKey: selection.queryKey, measurementAnswer: selection.answer ? JSON.stringify(selection.answer) : undefined } : {}),
     }, { replace: true })
-  }, [selection.queryClass, selection.queryKey, selection.answer, reportQuery.data, reportQuery.dataUpdatedAt, reportQuery.isPlaceholderData, reportQuery.isFetching, reportQuery.isError, evidenceQuery.data, onSelectionChange, queryClient, projectName, cursor, search])
+  }, [selection.queryClass, selection.queryKey, selection.answer, reportQuery.data, reportQuery.dataUpdatedAt, reportQuery.isPlaceholderData, reportQuery.isFetching, reportQuery.isError, evidenceQuery.data, onSelectionChange, queryClient, projectName, cursor, search, change])
   if (reportQuery.data?.selection.availability.state === 'unsupported') return <>{fallback}{competitorHistory}</>
   if (reportQuery.data && usesUnmeasuredFallback(reportQuery.data, showUnmeasuredFallback)) return <>{fallback}{competitorHistory}</>
   if (reportQuery.error) {
@@ -1638,7 +1693,8 @@ export function VisibilityWorkspace({ resultsOnly = false, competitorHistory, pr
           : <Button variant="outline" onClick={() => queryPaging.retry(reportQuery.refetch)}>Retry</Button>}
     </section>{competitorHistory}</>
   }
-  if (!reportQuery.data && resultsOnly) return <p role="status" className="py-4 text-copy-14 text-secondary">Loading queries…</p>
+  // As tall as the screen, so a link to the list can already scroll to its place while the list loads.
+  if (!reportQuery.data && resultsOnly) return <p role="status" className="min-h-screen py-4 text-copy-14 text-secondary">Loading queries…</p>
   if (!reportQuery.data) return <><section className="mt-4 pt-1" role="status" aria-label="Loading AI visibility">
     <ReportFrame comparison={<ComparisonPlaceholder silent />}>
       <div aria-hidden="true" className="flex h-96 flex-col gap-6 motion-safe:animate-pulse">
@@ -1650,6 +1706,7 @@ export function VisibilityWorkspace({ resultsOnly = false, competitorHistory, pr
   </section>{competitorHistory}</>
   return <div aria-busy={reportQuery.isFetching}><VisibilityReportView
     resultsOnly={resultsOnly}
+    movedQueries={movedQueries}
     competitorHistory={competitorHistory}
     projectLabel={projectLabel}
     toolbarClass={toolbarClass}
@@ -2041,6 +2098,27 @@ function UnconfirmedNames({ count, isProperty, link }: { count: number; isProper
   )
 }
 
+/** Links under the change to the queries it comes from. They open the query list on those queries. */
+function MovedQueryLinks({ lost, gained, onPick }: { lost: number; gained: number; onPick: (tab: 'lost' | 'gained') => void }) {
+  const link = (tab: 'lost' | 'gained', text: string) => (
+    <button
+      type="button"
+      onClick={() => onPick(tab)}
+      className="underline decoration-dotted decoration-(--line-control) underline-offset-4 transition-colors hover:text-primary hover:decoration-(--rival) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+    >
+      {text}
+    </button>
+  )
+  const queries = (count: number) => `${count.toLocaleString('en-US')} ${count === 1 ? 'query' : 'queries'}`
+  return (
+    <span className="also mt-2.5 block text-copy-14 text-secondary">
+      {lost > 0 ? link('lost', `${queries(lost)} lost`) : null}
+      {lost > 0 && gained > 0 ? ', ' : null}
+      {gained > 0 ? link('gained', lost > 0 ? `${gained.toLocaleString('en-US')} gained` : `${queries(gained)} gained`) : null}
+    </span>
+  )
+}
+
 function V8AiVisibilitySection({
   mode,
   projectName,
@@ -2082,6 +2160,7 @@ function V8AiVisibilitySection({
 
   const [selectedMetric, setSelectedMetric] = usePageChoice<V8ChartMetricKey>('visibilityShow', 'mentioned', ['mentioned', 'cited', 'mentionShare'])
   const [railTab, setRailTab] = usePageChoice<V8RailTab>('visibilityList', 'brands', ['brands', 'engines'])
+  const [shownQueries, showQueries] = usePageChoice<QueryChangeChoice>('visibilityQueries', 'all', QUERY_CHANGES)
   const [pickedRival, setPickedRival] = useState<string | null>(null)
   const [showAllBrands, setShowAllBrands] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
@@ -2461,6 +2540,15 @@ function V8AiVisibilitySection({
   const isSettling = reportQuery.isPlaceholderData || simpleDashboard.evidenceLoading
   const prevCheckPoint = isSettling ? undefined : collapsedChecks.at(-2)
   const showsNewestAnswers = evidenceRows.some(row => row.sourceRunId === latestCheckPoint?.runId)
+  // An Advanced report counts its lost and gained queries against the sweep before it. Two sweeps on one
+  // day are one check on the chart, so they are shown only where both compare with the same one.
+  const checkBeforeLatest = collapsedChecks.at(-2)
+  const movedQueries = useMemo((): MovedQueries | undefined => {
+    const comparison = mode === 'advanced' ? population?.comparison : undefined
+    if (comparison?.state !== 'available' || comparison.queriesLost === undefined || comparison.queriesGained === undefined
+      || comparison.previousRun.id !== checkBeforeLatest?.runId || report?.selection.run.id !== latestCheckPoint?.runId) return undefined
+    return { lost: comparison.queriesLost, gained: comparison.queriesGained, since: comparison.previousRun.createdAt, shown: shownQueries, onShow: showQueries }
+  }, [checkBeforeLatest?.runId, latestCheckPoint?.runId, mode, population?.comparison, report?.selection.run.id, showQueries, shownQueries])
   const evidenceTally = useMemo(() => {
     if (mode !== 'simple' || !latestCheckPoint) return null
     const tally = tallyEvidenceQueries(evidenceRows, {
@@ -2762,42 +2850,27 @@ function V8AiVisibilitySection({
       primary = `Change since ${prevDay}${basis}${modelSuffix}`
     }
 
-    // The links open the Queries list, which always shows the newest check.
-    const showMoves = showsNewestAnswers
-      && evidenceTally?.hasComparableCheck
-      && (evidenceTally.lostCount > 0 || evidenceTally.gainedCount > 0)
+    // A Simple project's list always shows the newest check, whatever the period.
+    const moves = movedQueries ?? (showsNewestAnswers && evidenceTally?.hasComparableCheck
+      ? { lost: evidenceTally.lostCount, gained: evidenceTally.gainedCount }
+      : undefined)
 
     return (
       <>
         <span>{primary}</span>
-        {showMoves && evidenceTally ? (
-          <span className="also mt-2.5 block text-copy-14 text-secondary">
-            {evidenceTally.lostCount > 0 ? (
-              <button
-                type="button"
-                onClick={() => dispatchQueriesTabJump('lost')}
-                className="underline decoration-dotted decoration-(--line-control) underline-offset-4 transition-colors hover:text-primary hover:decoration-(--rival) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-              >
-                {evidenceTally.lostCount} {evidenceTally.lostCount === 1 ? 'query' : 'queries'} lost
-              </button>
-            ) : null}
-            {evidenceTally.lostCount > 0 && evidenceTally.gainedCount > 0 ? ', ' : null}
-            {evidenceTally.gainedCount > 0 ? (
-              <button
-                type="button"
-                onClick={() => dispatchQueriesTabJump('gained')}
-                className="underline decoration-dotted decoration-(--line-control) underline-offset-4 transition-colors hover:text-primary hover:decoration-(--rival) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-              >
-                {evidenceTally.lostCount === 0
-                  ? `${evidenceTally.gainedCount} ${evidenceTally.gainedCount === 1 ? 'query' : 'queries'} gained`
-                  : `${evidenceTally.gainedCount} gained`}
-              </button>
-            ) : null}
-          </span>
+        {moves && moves.lost + moves.gained > 0 ? (
+          <MovedQueryLinks
+            lost={moves.lost}
+            gained={moves.gained}
+            onPick={tab => {
+              movedQueries?.onShow(tab)
+              dispatchQueriesTabJump(tab)
+            }}
+          />
         ) : null}
       </>
     )
-  }, [collapsedChecks, evidenceTally, isFirstCheck, isSettling, latestCheckPoint, prevCheckPoint, showsNewestAnswers])
+  }, [collapsedChecks, evidenceTally, isFirstCheck, isSettling, latestCheckPoint, movedQueries, prevCheckPoint, showsNewestAnswers])
 
   // Brands ranked items (newest check) + optional rival trend series lookup
   const rivalDomainList = useMemo(() => {
@@ -3568,11 +3641,12 @@ function V8AiVisibilitySection({
           population={population}
           scopeOptions={report.scopeOptions}
           onSelectionChange={(patch) => onSelectionChange(patch)}
-          queriesOpen={Boolean(selection.queryKey)}
+          queriesOpen={Boolean(selection.queryKey) || (movedQueries !== undefined && shownQueries !== 'all')}
           queries={
             <VisibilityWorkspace
               key={`${projectName}:${JSON.stringify({ ...selection, queryKey: undefined, answer: undefined })}`}
               resultsOnly
+              movedQueries={movedQueries}
               projectName={projectName}
               projectLabel={projectLabel}
               selection={selection}

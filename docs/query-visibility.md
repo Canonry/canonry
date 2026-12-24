@@ -89,6 +89,7 @@ The project timeline groups answers by provider, model and location. When an eng
 5. Select **View answers** beside a query.
 
 Use the query type above the chart to change the report. Query search narrows only the list.
+The links under the change over the chart open the queries it comes from. **Lost** and **Gained** above the list do the same.
 Query results start open. **View competitors** moves to the comparison below the evidence.
 
 **Share of voice** compares each tracked brand's mentions with all tracked brand mentions in the selected check. One answer can mention several brands. A chart with up to five brands can switch between a donut and bars. Larger lists use bars. In Advanced portfolios, when a group or the whole portfolio has a matching competitor set, the chart shows its share. A property or a narrower selection shows engine results when available.
@@ -115,6 +116,9 @@ The date window and a selected run do not limit it, so the previous sweep can pr
 A change requires both sweeps to be complete, with a comparable definition and the same engines and models.
 Otherwise `comparison.reason` names the cause, such as `partial-run` or `model-changed`.
 Each available `delta` is the current rate minus the previous rate. An unavailable change is not a zero change.
+An available comparison also counts the queries behind the change. `queriesLost` counts those with an answer that stopped naming or citing the brand, or a selected property. `queriesGained` counts those with an answer that started. One query can be in both.
+Each row of the query list then carries `changes`, its answers that moved per signal. An answer that either sweep could not measure moves neither way.
+Send `change=lost` or `change=gained` to list only those queries. It leaves the rates and counts unchanged. When the comparison is unavailable, the filtered list is empty.
 When the previous sweep cannot be read, `comparison` is absent and the rest of the report still loads.
 
 On a Simple project each population also carries `matchedChange`, the change that the dashboard shows.

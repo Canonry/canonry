@@ -109,10 +109,10 @@ test('the query list reads ainyc\'s latest sweep, ten rows at first', async () =
   })
   const doc = new DOMParser().parseFromString(html, 'text/html')
   // The v8 query list shows 10 worst-first queries initially (`Show all 14 queries` reveals the 3 · New queries),
-  // and `Gained1` reflects the one comparable query that gained a signal (`NYC AEO Agency`).
+  // and `Gained 1` reflects the one comparable query that gained a signal (`NYC AEO Agency`).
   const list = doc.querySelector('#queries-list')!
   expect(list.querySelectorAll('tbody tr button[aria-expanded]')).toHaveLength(10)
-  expect(list.textContent).toContain('Gained1')
+  expect(list.textContent).toContain('Gained 1')
   expect(list.textContent).toContain('Show all 14 queries')
 
   const { page } = await renderScopeRoute('/projects/project_citypoint?queryClass=all', url => {

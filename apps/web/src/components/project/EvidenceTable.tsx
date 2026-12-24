@@ -24,7 +24,7 @@ import {
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import { MergedSources, SourceLink } from '../shared/SourceLink.js'
 import { AnswerMarkdown } from '../shared/AnswerMarkdown.js'
-import { ActionMenu } from '../shared/ActionMenu.js'
+import { CountTabs, type CountTab } from '../shared/CountTabs.js'
 import { SentimentControls, SentimentHeadlines, SentimentQueryScore, SentimentAnswerOutcome, useSentimentConfigured } from './SentimentSection.js'
 import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
@@ -684,16 +684,17 @@ export function QueryEvidenceSummary({ queryClass, actions, filters, children }:
   )
 }
 
-function CountMoves({
+/** How many answers stopped, or started, naming or citing the brand since the check before. */
+export function CountMoves({
   lost,
   gained,
-  modelChanged,
+  modelChanged = false,
   signal,
   previousDate,
 }: {
   lost: number
   gained: number
-  modelChanged: boolean
+  modelChanged?: boolean
   signal: 'mention' | 'citation'
   previousDate: string | null
 }) {
@@ -863,7 +864,7 @@ function AppQueriesList({
 
   const visibleRows = filteredRows.slice(0, visibleLimit)
 
-  const tabs: ReadonlyArray<{ key: QueriesFilterTab; label: string; count: number }> = [
+  const tabs: ReadonlyArray<CountTab<QueriesFilterTab>> = [
     { key: 'all', label: 'All', count: tally.totalCount },
     ...(tally.hasComparableCheck
       ? [
@@ -875,7 +876,6 @@ function AppQueriesList({
     { key: 'not-cited', label: 'Not cited', count: tally.notCitedCount },
   ]
 
-  const currentTabMeta = tabs.find(tab => tab.key === effectiveTab) ?? tabs[0]!
   const showSearch = tally.totalCount > INITIAL_VISIBLE_QUERIES || search.trim().length > 0
 
   const toggleRow = (key: string) => {
@@ -901,47 +901,16 @@ function AppQueriesList({
             Queries
           </h2>
 
-          {/* Count tabs on >=640px */}
-          <div role="tablist" aria-label="Filter queries" className="counts hidden flex-wrap items-center gap-1 sm:flex">
-            {tabs.map(tab => {
-              const selected = effectiveTab === tab.key
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => {
-                    setActiveTab(tab.key)
-                    setVisibleLimit(INITIAL_VISIBLE_QUERIES)
-                  }}
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-copy-14 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) ${
-                    selected ? 'bg-(--picked) text-primary' : 'text-secondary hover:bg-(--row-fill) hover:text-primary'
-                  }`}
-                >
-                  <span>{tab.label}</span>
-                  <span className="tabular-nums text-secondary">{tab.count}</span>
-                </button>
-              )
-            })}
-          </div>
-
-          {/* Count menu fallback on <640px */}
-          <div className="sm:hidden">
-            <ActionMenu
-              label={`${currentTabMeta.label} ${currentTabMeta.count}`}
-              menuLabel="Filter queries"
-              items={tabs.map(tab => ({
-                key: tab.key,
-                label: `${tab.label} ${tab.count}`,
-                selected: tab.key === effectiveTab,
-                onSelect: () => {
-                  setActiveTab(tab.key)
-                  setVisibleLimit(INITIAL_VISIBLE_QUERIES)
-                },
-              }))}
-            />
-          </div>
+          <CountTabs
+            label="Filter queries"
+            tabs={tabs}
+            value={effectiveTab}
+            menuOnPhone
+            onChange={next => {
+              setActiveTab(next)
+              setVisibleLimit(INITIAL_VISIBLE_QUERIES)
+            }}
+          />
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -1007,11 +976,13 @@ function AppQueriesList({
                         ) : null}
                       </button>
                       <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-copy-14 text-secondary md:hidden">
-                        <span>
+                        <span className="inline-flex flex-wrap items-center gap-x-2">
                           Mentioned {row.mentionMeasured > 0 ? `${row.mentionPresent} of ${row.mentionMeasured}` : 'Not checked'}
+                          <CountMoves lost={row.mentionLost} gained={row.mentionGained} modelChanged={row.mentionModelChanged} signal="mention" previousDate={row.previousDate} />
                         </span>
-                        <span>
+                        <span className="inline-flex flex-wrap items-center gap-x-2">
                           Cited {row.citedMeasured > 0 ? `${row.citedPresent} of ${row.citedMeasured}` : row.citedNotMeasured > 0 ? CITATION_NOT_MEASURED.label : 'Not checked'}
+                          <CountMoves lost={row.citedLost} gained={row.citedGained} modelChanged={row.citedModelChanged} signal="citation" previousDate={row.previousDate} />
                         </span>
                       </div>
                     </td>

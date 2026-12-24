@@ -23,6 +23,7 @@ import {
   type VisibilityReportEvidenceRow,
   type VisibilityReportPopulationClass,
   type VisibilityReportProvenance,
+  type VisibilityReportQueryChange,
   type VisibilityReportQueryRow,
   type VisibilityReportRate,
   type VisibilityReportRateChange,
@@ -157,8 +158,9 @@ export interface VisibilityReportReaderSelection {
   runId?: string
   queryKey?: string
   queryId?: string
-  /** Query-list-only refinement. */
+  /** Query-list-only refinements. */
   search?: string
+  change?: VisibilityReportQueryChange
   cursor?: string
   limit: number
 }
@@ -454,6 +456,19 @@ function citationForCoverage(candidate: Candidate, targets: ReadonlyMap<string, 
   return candidate.observation?.citationComplete ? targetValues(candidate, targets).citation : null
 }
 
+/** One answer's two signals as the rates count them, so its change is the rates' change. */
+function answerSignals(candidate: Candidate, targets: ReadonlyMap<string, VisibilityReportTargetInput>) {
+  return { mention: targetValues(candidate, targets).mention, citation: citationForCoverage(candidate, targets) }
+}
+
+export type SignalChange = VisibilityReportQueryChange | null
+
+/** A signal that either sweep does not know moves neither way. */
+export function signalChange(before: boolean | null, now: boolean | null): SignalChange {
+  if (before === null || now === null || before === now) return null
+  return now ? 'gained' : 'lost'
+}
+
 /**
  * Citation coverage over the answers whose source-link capture is complete.
  *
@@ -691,11 +706,57 @@ function summary(
   }
 }
 
+/** The compared sweep's part of one population: its figures, and each answer's signals by slot. A slot keeps its id in every comparable sweep. */
+interface PreviousPopulation {
+  summary: ReturnType<typeof summary>
+  signals: ReadonlyMap<string, ReturnType<typeof answerSignals>>
+}
+
+/** The answers that moved since the compared sweep, by slot, and the queries they belong to. */
+interface PopulationChanges {
+  answers: ReadonlyMap<string, { mention: SignalChange; citation: SignalChange }>
+  queries: Readonly<Record<VisibilityReportQueryChange, ReadonlySet<string>>>
+}
+
+function populationChanges(
+  candidates: readonly Candidate[],
+  definition: VisibilityReportDefinitionInput,
+  previous: PreviousPopulation,
+): PopulationChanges {
+  const targets = targetMap(definition)
+  const answers = new Map<string, { mention: SignalChange; citation: SignalChange }>()
+  const queries = { lost: new Set<string>(), gained: new Set<string>() }
+  for (const candidate of candidates) {
+    const before = previous.signals.get(candidate.slot.id)
+    if (before === undefined) continue
+    const now = answerSignals(candidate, targets)
+    const change = { mention: signalChange(before.mention, now.mention), citation: signalChange(before.citation, now.citation) }
+    if (change.mention === null && change.citation === null) continue
+    answers.set(candidate.slot.id, change)
+    for (const moved of [change.mention, change.citation]) {
+      if (moved !== null) queries[moved].add(candidate.slot.queryKey)
+    }
+  }
+  return { answers, queries }
+}
+
+function rowChanges(rows: readonly Candidate[], changes: PopulationChanges | null): VisibilityReportQueryRow['changes'] {
+  const moved = rows.flatMap(row => changes?.answers.get(row.slot.id) ?? [])
+  if (moved.length === 0) return undefined
+  return {
+    mentionsLost: moved.filter(({ mention }) => mention === 'lost').length,
+    mentionsGained: moved.filter(({ mention }) => mention === 'gained').length,
+    citationsLost: moved.filter(({ citation }) => citation === 'lost').length,
+    citationsGained: moved.filter(({ citation }) => citation === 'gained').length,
+  }
+}
+
 function queryPage(
   candidates: readonly Candidate[],
   input: VisibilityReportReaderInput,
   run: VisibilityReportRunInput,
   queryClass: VisibilityReportPopulationClass,
+  changes: PopulationChanges | null,
 ) {
   const { selection } = input
   const { definition } = run
@@ -707,6 +768,7 @@ function queryPage(
     if (selection.queryKey !== undefined && slot.queryKey !== selection.queryKey) continue
     if (selection.queryId !== undefined && slot.queryId !== selection.queryId) continue
     if (search !== undefined && !normalizeText(slot.query).includes(search)) continue
+    if (selection.change !== undefined && !changes?.queries[selection.change].has(slot.queryKey)) continue
     const key = [slot.queryKey, slot.provider, candidate.observation?.model ?? '', slot.location ?? ''].join('\u0000')
     const rows = groups.get(key)
     if (rows) rows.push(candidate)
@@ -734,6 +796,7 @@ function queryPage(
     const marketKeys = markets(rows)
     const value = coverageSummary(rows, definition, targets)
     const uncheckedSources = uncheckedSourceEvidence(rows)
+    const moved = rowChanges(rows, changes)
     return {
       sourceSnapshotIds: sortedUnique(rows.flatMap(row => row.observation ? [row.observation.answerId] : [])),
       queryKey: first.slot.queryKey,
@@ -748,6 +811,7 @@ function queryPage(
       mentionCoverage: value.mentionCoverage,
       citationCoverage: value.citationCoverage,
       ...(uncheckedSources === undefined ? {} : { uncheckedSources }),
+      ...(moved === undefined ? {} : { changes: moved }),
     }
   })
   return { ...result, items }
@@ -955,6 +1019,7 @@ function page<Row>(
     queryKey: input.selection.queryKey ?? null,
     queryId: input.selection.queryId ?? null,
     search: input.selection.search ?? null,
+    change: input.selection.change ?? null,
     evidence: rows.map(keyOf),
   })
   const cursor = parseCursor(input.selection.cursor)
@@ -1049,7 +1114,7 @@ type ComparisonBasis =
     state: 'available'
     previous: VisibilityReportRunInput
     /** Per query class; `null` where the older definition lacks the selected scope. */
-    summaries: ReadonlyMap<VisibilityReportPopulationClass, ReturnType<typeof summary> | null>
+    populations: ReadonlyMap<VisibilityReportPopulationClass, PreviousPopulation | null>
   }
 
 function comparedRun(run: VisibilityReportRunInput): VisibilityReportComparedRun {
@@ -1064,23 +1129,27 @@ function comparedRun(run: VisibilityReportRunInput): VisibilityReportComparedRun
  * runs already passed these reads in the trend, which fails closed, so only a
  * sweep from outside the loaded window can fail here.
  */
-function previousSummaries(
+function previousPopulations(
   run: VisibilityReportRunInput,
   selection: VisibilityReportReaderSelection,
   classes: readonly VisibilityReportPopulationClass[],
-): ReadonlyMap<VisibilityReportPopulationClass, ReturnType<typeof summary> | null> | undefined {
-  const summaries = new Map<VisibilityReportPopulationClass, ReturnType<typeof summary> | null>()
+): ReadonlyMap<VisibilityReportPopulationClass, PreviousPopulation | null> | undefined {
+  const populations = new Map<VisibilityReportPopulationClass, PreviousPopulation | null>()
   try {
     const resolution = scopeResolution(run.definition, selection)
     const keys = scopeTargetKeys(run.definition, selection, resolution)
+    const targets = targetMap(run.definition)
     for (const [queryClass, candidates] of candidatesFor(run, selection, classes, resolution)) {
-      summaries.set(queryClass, summary(candidates, run.definition, keys))
+      populations.set(queryClass, {
+        summary: summary(candidates, run.definition, keys),
+        signals: new Map(candidates.map(candidate => [candidate.slot.id, answerSignals(candidate, targets)])),
+      })
     }
   } catch (error) {
     if (!(error instanceof VisibilityReportScopeError)) return undefined
-    for (const queryClass of classes) summaries.set(queryClass, null)
+    for (const queryClass of classes) populations.set(queryClass, null)
   }
-  return summaries
+  return populations
 }
 
 /**
@@ -1105,8 +1174,8 @@ function comparisonBasis(
   if (selectedRun.state === 'partial' || previous.run.state === 'partial') {
     return { state: 'unavailable', reason: 'partial-run', previousRun: comparedRun(previous.run) }
   }
-  const summaries = previousSummaries(previous.run, selection, classes)
-  return summaries === undefined ? undefined : { state: 'available', previous: previous.run, summaries }
+  const populations = previousPopulations(previous.run, selection, classes)
+  return populations === undefined ? undefined : { state: 'available', previous: previous.run, populations }
 }
 
 function rateChange(current: VisibilityReportRate, previous: VisibilityReportRate | null): VisibilityReportRateChange {
@@ -1122,9 +1191,10 @@ function populationComparison(
   current: ReturnType<typeof summary>,
   selection: VisibilityReportReaderSelection,
   queryClass: VisibilityReportPopulationClass,
+  changes: PopulationChanges | null,
 ): VisibilityReportComparison {
   if (basis.state === 'unavailable') return { state: 'unavailable', reason: basis.reason, previousRun: basis.previousRun }
-  const previous = basis.summaries.get(queryClass) ?? null
+  const previous = basis.populations.get(queryClass)?.summary ?? null
   // A single selected Property's reach is its own mention signal, not a count
   // of Properties named, so Properties mentioned has no change to report.
   const currentReach = selection.scope === 'property' ? unavailable('not-applicable') : current.propertyReach
@@ -1134,6 +1204,7 @@ function populationComparison(
     mentionCoverage: rateChange(current.mentionCoverage, previous?.mentionCoverage ?? null),
     citationCoverage: rateChange(current.citationCoverage, previous?.citationCoverage ?? null),
     propertyReach: rateChange(currentReach, previous?.propertyReach ?? null),
+    ...(changes === null ? {} : { queriesLost: changes.queries.lost.size, queriesGained: changes.queries.gained.size }),
   }
 }
 
@@ -1297,11 +1368,13 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
       const empty = emptyPopulation(queryClass, definition, input, populationTargetKeys)
       return basis === undefined
         ? empty
-        : { ...empty, comparison: populationComparison(basis, empty.summary, input.selection, queryClass) }
+        : { ...empty, comparison: populationComparison(basis, empty.summary, input.selection, queryClass, null) }
     }
     const selected = selectedByClass.get(queryClass) ?? []
     const trend = trends.get(queryClass)!
-    const queries = queryPage(selected, input, selectedRun, queryClass)
+    const previous = basis?.state === 'available' ? basis.populations.get(queryClass) : null
+    const changes = previous ? populationChanges(selected, definition, previous) : null
+    const queries = queryPage(selected, input, selectedRun, queryClass, changes)
     const byTarget = candidatesByTarget(selected)
     const evidence = evidenceRows(selected, definition, input.selection)
     const selectedSummary = summary(selected, definition, populationTargetKeys, byTarget)
@@ -1310,7 +1383,7 @@ export function buildVisibilityReport(input: VisibilityReportReaderInput): Visib
       queryClass,
       summary: selectedSummary,
       trend,
-      ...(basis === undefined ? {} : { comparison: populationComparison(basis, selectedSummary, input.selection, queryClass) }),
+      ...(basis === undefined ? {} : { comparison: populationComparison(basis, selectedSummary, input.selection, queryClass, changes) }),
       ...(change === undefined ? {} : { matchedChange: change }),
       queries,
       evidence: page(evidence, row => [row.answerId, row.runId].join('\u0000'), 'evidence', queryClass, input, selectedRun),

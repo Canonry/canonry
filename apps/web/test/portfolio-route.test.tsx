@@ -52,7 +52,7 @@ test.each([false, true])('a Simple project retains its overview with or without 
   expectTrendChartFirst(doc)
   expectNoScopePicker(doc)
   // The query list follows the numbers; gap counts are its Not mentioned and Not cited tabs.
-  expect(within(doc.querySelector<HTMLElement>('#queries-list')!).getAllByRole('tab').map(tab => tab.textContent?.replace(/\d+$/, ''))).toEqual(
+  expect(within(doc.querySelector<HTMLElement>('#queries-list')!).getAllByRole('tab').map(tab => tab.textContent?.replace(/ \d+$/, ''))).toEqual(
     expect.arrayContaining(['All', 'Not mentioned', 'Not cited']))
   expect(html).not.toContain('Competitor gaps')
   const checks = within(sweepControls(doc))

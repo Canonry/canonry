@@ -475,6 +475,12 @@ that duplicate table below. A pooled share reads "All queries" with the "Set a
 brand name" note. The app has no gap counts of its own: the Not mentioned and Not
 cited tabs of the query list show the queries behind them, and GET /overview still
 returns `mentionGaps` and `gapQueries`.
+
+The change over the chart links to the queries behind it in both modes. Simple
+tallies them from the loaded answers. Advanced reads `queriesLost`, `queriesGained`
+and each row's `changes` from the report and filters on the server (`change=lost`),
+because its list is paged. Show its links, tabs and marks only while the report
+compares with the same check as the chart (two sweeps on one day are one point).
 The Simple report reads GET /visibility-report once for all classes, including
 legacy unclassified answers. Keep a row per stored engine or selected OpenRouter
 route with its model name and secondary route label.

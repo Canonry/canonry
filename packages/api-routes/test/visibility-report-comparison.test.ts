@@ -102,7 +102,7 @@ const THIRD_ANSWERS: NearbyAnswers = {
   gemini: { answerText: 'Harbor Homes is recommended.', cited: true },
 }
 
-/** SECOND_ANSWERS measured against FIRST_ANSWERS. */
+/** SECOND_ANSWERS measured against FIRST_ANSWERS: openai stopped citing, gemini started naming. */
 function secondVersusFirst(previousRunId: string) {
   return {
     state: 'available',
@@ -110,6 +110,8 @@ function secondVersusFirst(previousRunId: string) {
     mentionCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0.5 },
     citationCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: -0.5 },
     propertyReach: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0.5 },
+    queriesLost: 1,
+    queriesGained: 1,
   }
 }
 
@@ -121,6 +123,8 @@ function thirdVersusSecond(previousRunId: string) {
     mentionCoverage: { state: 'available', previous: { numerator: 2, denominator: 2, rate: 1 }, delta: 0 },
     citationCoverage: { state: 'available', previous: { numerator: 0, denominator: 2, rate: 0 }, delta: 1 },
     propertyReach: { state: 'available', previous: { numerator: 2, denominator: 2, rate: 1 }, delta: -0.5 },
+    queriesLost: 0,
+    queriesGained: 1,
   }
 }
 
@@ -274,6 +278,8 @@ function simpleChange(previousRunId: string) {
     mentionCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: 0.5 },
     citationCoverage: { state: 'available', previous: { numerator: 1, denominator: 2, rate: 0.5 }, delta: -0.5 },
     propertyReach: { state: 'available', previous: { numerator: 1, denominator: 1, rate: 1 }, delta: 0 },
+    queriesLost: 1,
+    queriesGained: 1,
   }
 }
 
@@ -369,6 +375,25 @@ describe('visibility report comparison: Advanced', () => {
     expect(latest.selection.run).toEqual({ id: third, explicit: false })
     expect(latest.populations[0]!.trend.map(point => point.runId)).toEqual([first, second, third])
     expect(latest.populations[0]!.comparison).toEqual(thirdVersusSecond(second))
+  })
+
+  it('lists the queries behind the change in one direction, and refuses a direction it does not know', async () => {
+    const frozenPlan = measurementPlanV2Fixture()
+    const versionId = seedVersion(1, frozenPlan)
+    activate(versionId)
+    seedAdvancedRun({ versionId, frozenPlan, createdAt: FIRST, nearby: FIRST_ANSWERS })
+    seedAdvancedRun({ versionId, frozenPlan, createdAt: SECOND, nearby: SECOND_ANSWERS })
+    seedAdvancedRun({ versionId, frozenPlan, createdAt: THIRD, nearby: THIRD_ANSWERS })
+
+    const changesIn = async (query: string) => (await report(`queryClass=non-brand&${query}`)).populations[0]!.queries.items
+      .map(row => [row.provider, row.changes ?? null])
+    const gainedCitation = { mentionsLost: 0, mentionsGained: 0, citationsLost: 0, citationsGained: 1 }
+
+    expect(await changesIn('change=gained')).toEqual([['gemini', gainedCitation], ['openai', gainedCitation]])
+    expect(await changesIn('change=lost')).toEqual([])
+
+    const refused = await app.inject({ method: 'GET', url: '/api/v1/projects/northstar/visibility-report?change=moved' })
+    expect(refused.statusCode, refused.body).toBe(400)
   })
 
   it('compares against a previous sweep that the date window excludes', async () => {
@@ -560,7 +585,7 @@ describe('visibility report comparison: Simple', () => {
   })
 })
 
-/** The same report with no population carrying a change. */
+/** The same report with no population, and no query row, carrying a change. */
 function withoutComparison(body: VisibilityReportResponse): VisibilityReportResponse {
   return {
     ...body,
@@ -568,7 +593,12 @@ function withoutComparison(body: VisibilityReportResponse): VisibilityReportResp
       const rest = { ...population }
       delete rest.comparison
       delete rest.matchedChange
-      return rest
+      const items = population.queries.items.map(row => {
+        const unmarked = { ...row }
+        delete unmarked.changes
+        return unmarked
+      })
+      return { ...rest, queries: { ...population.queries, items } }
     }),
   }
 }
