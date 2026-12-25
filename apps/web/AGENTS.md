@@ -468,8 +468,10 @@ sweep, point or window.
 
 **A read that failed is not an empty answer.** While a read is loading, show its
 skeleton. When it fails, name what could not load and offer Try again
-(`extractErrorMessage` for the reason). Never print Never, None, Not connected,
-Not scheduled, Not measured or an empty-list line for a value nobody has read.
+(`extractErrorMessage` for the reason; it also says in plain words that no answer
+came, where each browser has words of its own). Never print Never, None, Not
+connected, Not scheduled, Not measured or an empty-list line for a value nobody has
+read.
 
 **Tables on a phone.** Give a wide table `stack-table` and put each column's name
 in `data-label` on its cells. Where the table has less than 760 px, each row becomes

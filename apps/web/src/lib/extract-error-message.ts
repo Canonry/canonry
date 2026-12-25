@@ -16,8 +16,21 @@ export interface ApiErrorInfo {
   details?: Record<string, unknown>
 }
 
+/** How each browser words a request that got no answer. "… dynamically imported module" is a missing code file. */
+const NO_ANSWER_WORDS = [
+  /^Failed to fetch(?! dynamically)/, // Chrome, Edge
+  /^NetworkError when attempting to fetch/, // Firefox
+  /^Load failed/, // Safari
+]
+
+/** The request got no answer: the server is down, or the connection is. */
+export function isUnanswered(error: unknown): boolean {
+  return error instanceof TypeError && NO_ANSWER_WORDS.some(words => words.test(error.message))
+}
+
 /** A raw SDK rejection and a dashboard ApiError must expose the same fields. */
 export function extractApiErrorInfo(error: unknown, fallback?: string): ApiErrorInfo {
+  if (isUnanswered(error)) return { message: 'Canonry did not answer.' }
   const missing = fallback ?? 'Request failed'
   const outer = asRecord(error)
   const inner = error instanceof Error ? undefined : outer?.error
@@ -39,7 +52,8 @@ export function extractApiErrorInfo(error: unknown, fallback?: string): ApiError
  *
  * Any `Error` (including subclasses such as the API client's `ApiError`)
  * yields its `.message`; the raw `{ error: { message } }` SDK envelope yields
- * its inner message. Unrecognized objects receive a safe fallback.
+ * its inner message. A request without an answer says so in Canonry's words,
+ * not the browser's. Unrecognized objects receive a safe fallback.
  */
 export function extractErrorMessage(error: unknown): string {
   return extractApiErrorInfo(error).message

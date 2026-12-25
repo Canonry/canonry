@@ -1174,7 +1174,7 @@ function UpdateRankingsSheet({
   }
 
   const failure = sent
-    ? sent.failure && `${sent.failure} Try again reuses the same request.`
+    ? sent.failure && `${sent.failure.replace(/[^.!?]$/, '$&.')} Try again sends the same request, so it never starts a second update.`
     : checking || activeRun ? null
       : sizeWanted && size.isError ? `Could not check the size of this update: ${extractErrorMessage(size.error)}`
         : sizeWanted && latestRunError ? `Could not check for an update in progress: ${extractErrorMessage(latestRunError)}`

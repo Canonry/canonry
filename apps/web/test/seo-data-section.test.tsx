@@ -709,7 +709,7 @@ test('an ambiguous update retry reuses its idempotencyKey and a failed overview 
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Update' }))
   expect((await within(dialog).findByRole('alert')).textContent).toContain('Connection interrupted')
-  expect((await within(dialog).findByRole('alert')).textContent).toContain('Try again reuses the same request.')
+  expect((await within(dialog).findByRole('alert')).textContent).toContain('Try again sends the same request, so it never starts a second update.')
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Try again' }))
   expect((await screen.findByText('Could not load the ranking totals: Refresh status unavailable')).closest('[role="alert"]')).toBeTruthy()
@@ -1637,11 +1637,11 @@ test('a start without an answer stays the same start after Cancel, on another pa
   await panel.findByText('3 searches')
   api.once['POST /sync'] = interrupted
   panel.press('Update')
-  expect(await panel.alert()).toBe('Connection interrupted Try again reuses the same request.')
+  expect(await panel.alert()).toBe('Connection interrupted. Try again sends the same request, so it never starts a second update.')
 
   const unchanged = async () => {
     panel = await openUpdate()
-    expect(await panel.alert()).toBe('Connection interrupted Try again reuses the same request.')
+    expect(await panel.alert()).toBe('Connection interrupted. Try again sends the same request, so it never starts a second update.')
     // Another country would make it another start.
     expect(panel.country().disabled).toBe(true)
     expect(panel.getByText('3 searches')).toBeTruthy()
@@ -1679,7 +1679,7 @@ test('a page that answers in place of a start leaves it open, and the next press
   await panel.findByText('3 searches')
   api.once['POST /sync'] = () => new Response('<!doctype html><title>Sign in to the network</title>', { headers: { 'content-type': 'text/html' } })
   panel.press('Update')
-  expect(await panel.alert()).toBe('Another page answered in place of Canonry. Try again reuses the same request.')
+  expect(await panel.alert()).toBe('Another page answered in place of Canonry. Try again sends the same request, so it never starts a second update.')
   panel.press('Try again')
   await waitFor(() => expect(api.paidCountries()).toEqual([2840]))
   const [first, second] = api.bodies('POST /sync')
