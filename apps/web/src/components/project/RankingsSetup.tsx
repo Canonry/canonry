@@ -65,39 +65,44 @@ function siteSources(context: SeoContext) {
     .filter(source => RANKINGS.some(report => source.reports.includes(report)))
 }
 
+/** What the empty page offers: the first step, the way to an account that can read the site, or whom to ask. */
+function rankingsStart(mayUpdate: boolean, canWrite: boolean, hasSite: boolean, hasSource: boolean): 'start' | 'add-account' | 'ask-administrator' {
+  if (!mayUpdate || !canWrite) return 'ask-administrator'
+  return hasSite && hasSource ? 'start' : 'add-account'
+}
+
 /**
  * Rankings before any search data. An administrator starts here with the site, a country and a language.
  * Saving those is free. The sheet that follows names the size of the update before anything is paid.
  */
-export function RankingsStart({ projectName, site, context, canStart, onSaved }: {
+export function RankingsStart({ projectName, site, context, mayUpdate, onSaved }: {
   projectName: string
   /** The project's own domain, which the first reports read whole. */
   site: string | null
   context: SeoContext
-  /** The reader may change the project's search settings and start an update. */
-  canStart: boolean
+  /** The reader may start a paid update. */
+  mayUpdate: boolean
   onSaved: (profile: SeoProfile) => void
 }) {
   const [open, setOpen] = useState(false)
   const sources = siteSources(context)
-  const ready = canStart && site !== null && sources.length > 0
+  const step = rankingsStart(mayUpdate, context.access.canWrite, site !== null, sources.length > 0)
   return (
     <>
       <EmptyState
         title="No search data yet"
-        action={ready ? <Button type="button" size="lg" onClick={() => setOpen(true)}>Get search data</Button>
-          : canStart && shouldShowDashboardResourceLinks() && (
+        action={step === 'start' ? <Button type="button" size="lg" onClick={() => setOpen(true)}>Get search data</Button>
+          : step === 'add-account' && shouldShowDashboardResourceLinks() && (
             <Button asChild size="lg" variant="outline">
               <a href={DOCS_LINKS.searchData} target="_blank" rel="noopener noreferrer">{sources.length ? 'See how to set it up' : 'See how to add an account'}</a>
             </Button>
           )}
       >
         See where this site ranks on Google, how many people make those searches, and which competitors rank beside it.
-        {ready ? null : canStart
-          ? ' Canonry reads this from a search data account, and this install has none that covers a whole site.'
-          : ' An administrator of this project can set it up.'}
+        {step === 'add-account' && ' Canonry reads this from a search data account, and this install has none that covers a whole site.'}
+        {step === 'ask-administrator' && ' An administrator of this project can set it up.'}
       </EmptyState>
-      {ready && <RankingsStartSheet open={open} onOpenChange={setOpen} projectName={projectName} site={site} sources={sources} onSaved={onSaved} />}
+      {step === 'start' && site && <RankingsStartSheet open={open} onOpenChange={setOpen} projectName={projectName} site={site} sources={sources} onSaved={onSaved} />}
     </>
   )
 }

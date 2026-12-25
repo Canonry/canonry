@@ -46,6 +46,17 @@ export const dashboardRules = [
     `(outcome === "ask-again") === (!${accountDecides} && (session === "none" || (session === "signed-out" && account === "none")))`,
     `(outcome === "password-form") === (!${accountDecides} && !(session in ["none", "signed-in", "first-run"]) && !(session === "signed-out" && account === "none"))`,
   ], { strings: ['AccountAnswer', 'SessionAnswer'] }),
+  // A Rankings update is paid for. The empty page offers it only when it can also save the settings and read the site.
+  rule('components/project/SeoDataSection.tsx', 'mayUpdateRankings(isAdmin, canRun, embedded, publicDemo)', [
+    'outcome ==> isAdmin && canRun',
+    'embedded || publicDemo ==> !outcome',
+    'isAdmin && canRun && !embedded && !publicDemo ==> outcome',
+  ]),
+  rule('components/project/RankingsSetup.tsx', 'rankingsStart(mayUpdate, canWrite, hasSite, hasSource)', [
+    '(outcome === "start") === (mayUpdate && canWrite && hasSite && hasSource)',
+    '(outcome === "add-account") === (mayUpdate && canWrite && !(hasSite && hasSource))',
+    '(outcome === "ask-administrator") === !(mayUpdate && canWrite)',
+  ]),
   rule('lib/evidence-slot.ts', 'consensusModel(prior, next)', [
     'prior === undefined ==> outcome === next',
     '(outcome !== null) === (next !== null && (prior === undefined || prior === next))',

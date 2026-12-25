@@ -353,6 +353,11 @@ function RankingsError({ what, error, retry }: { what: string; error: unknown; r
   )
 }
 
+/** An update is paid for, so an administrator starts it, never somebody in an embed or the public demo. */
+function mayUpdateRankings(isAdmin: boolean, canRun: boolean, embedded: boolean, publicDemo: boolean): boolean {
+  return isAdmin && canRun && !embedded && !publicDemo
+}
+
 export function SeoDataSection({
   projectName,
   projectDomain,
@@ -519,7 +524,7 @@ export function SeoDataSection({
     )
   }
 
-  const canAdminRun = isAdmin && context.data.access.canRun && !embedded && !publicDemo
+  const canAdminRun = mayUpdateRankings(isAdmin, context.data.access.canRun, embedded, publicDemo)
   if (!selectedProfile) {
     return (
       <section aria-label="Rankings" className="min-w-0 space-y-6">
@@ -531,7 +536,7 @@ export function SeoDataSection({
           projectName={projectName}
           site={normalizeHost(projectDomain)}
           context={context.data}
-          canStart={canAdminRun && context.data.access.canWrite}
+          mayUpdate={canAdminRun}
           onSaved={saved => setUpdating(saved.id)}
         />
       </section>
