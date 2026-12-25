@@ -142,6 +142,9 @@ export function TickAllLine({ label, checked, disabled, onChange }: { label: str
 /** The first line in a `SelectionBar`: on a phone it stands alone, beside the button that clears the selection. */
 export const BAR_FIRST_LINE = 'max-sm:w-full max-sm:pr-9'
 
+/** A list with a bar over its end: a control that takes the focus scrolls clear of the bar. */
+export const LIST_UNDER_BAR = '[&_:is(a,button,input,textarea)]:scroll-mb-28'
+
 /** What to do with the ticked rows. It stays in view while the list scrolls under it. */
 export function SelectionBar({ label, wide = false, onClear, children }: { label: string; wide?: boolean; onClear: () => void; children: ReactNode }) {
   return (
@@ -188,7 +191,14 @@ export function ListFoot({ children }: { children: ReactNode }) {
   return <div className="mt-4 flex flex-wrap items-center gap-3 text-copy-14 text-secondary">{children}</div>
 }
 
-/** A step's last row: back at one side, the way on at the other. */
-export function StepActions({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cn('flex flex-wrap items-center gap-3 [&>:last-child]:ml-auto', className)}>{children}</div>
+/**
+ * A step's last row: back at one side, the way on at the other. It stays at the bottom of the window while a long list
+ * scrolls behind it. A selection or an open form has buttons of its own, and then this row waits under the list.
+ */
+export function StepActions({ pinned = true, children }: { pinned?: boolean; children: ReactNode }) {
+  return (
+    <div className={cn('flex flex-wrap items-center gap-3 border-t border-(--line-row) bg-bg py-4 [&>:last-child]:ml-auto', pinned && 'sticky bottom-0 z-10')}>
+      {children}
+    </div>
+  )
 }

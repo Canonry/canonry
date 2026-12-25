@@ -895,7 +895,7 @@ export function domClaims() {
     check(portfolio + 'AddQueries', 'AddQueries', 'submit:addPattern',
       '(and onAddPerProperty saving__null (not (or isBusy perProperty_length__zero)))', { branches: true, expand: ['locked'] })
     check(portfolio + 'SetupQueries', 'AdvancedMeasurementQueriesStep', 'onAssign',
-      '(and selectedQueryIds_length__positive assignmentImpact (not (or access__string_viewer needsEngine isBusy)))',
+      '(and selectedQueryIds_length__positive assignmentImpact (not (or access__string_viewer editing needsEngine isBusy)))',
       { branches: true, expand: ['viewer', 'hasSelection'] })
     check(portfolio + 'SetupQueries', 'AdvancedMeasurementQueriesStep', 'onContinue',
       '(not (or access__string_viewer assigned_length__zero isBusy))', { branches: true, expand: ['viewer'] })
@@ -908,7 +908,7 @@ export function domClaims() {
       '(and preview matchedRows_length__positive (not value_isApplying) (or (not attentionCount__positive) (and (not preview__null) acknowledgedPreview__equals__preview_previewChecksum)))',
       { branches: true, count: 2, expand: ['canApply', 'skippedRowsAcknowledged'] })
     check(portfolio + 'SetupReview', 'AdvancedMeasurementReviewStep', 'onPublish',
-      '(and canPublish openIssue__null (not (or access__string_viewer isPublishing)))', { branches: true, expand: ['viewer'] })
+      '(and canPublish openIssue__null (not (or access__string_viewer unchanged isPublishing)))', { branches: true, expand: ['viewer'] })
 
     // Never overlap file activation, pending imports and a source switch.
     const unlocked = '(not (or upload_busy switching confirmSwitch))'

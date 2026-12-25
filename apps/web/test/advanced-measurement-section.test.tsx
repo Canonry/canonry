@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
-import type { MeasurementDraftCompileCheck } from '@canonry/canonry-contracts'
+import type { MeasurementDraftCompileCheck, MeasurementPlanResponse } from '@canonry/canonry-contracts'
 
 import { ApiError } from '../src/api.js'
 import { assignmentPreviewErrorMessage, setupErrorMessage } from '../src/components/project/advanced-measurement/service.js'
@@ -299,30 +299,54 @@ test('lets a viewer read every step of the draft without a control that changes 
   for (const [name, method] of Object.entries(fake.service)) if (!name.startsWith('load')) expect(method, name).not.toHaveBeenCalled()
 })
 
+/** The setup that is live as revision 4. */
+function livePlan(compiledChecksum: string): MeasurementPlanResponse['active'] {
+  return {
+    revision: 4,
+    checksum: compiledChecksum,
+    createdAt: '2026-08-02T12:00:00.000Z',
+    plan: {
+      schemaVersion: 2,
+      identities: { projectBrand: { canonicalHost: 'portfolio.example', ownedHosts: ['portfolio.example'], names: ['Example Portfolio'] } },
+      targets: [{
+        stableKey: 'property-001', label: 'Harbor House', aliases: ['The Harbor'], mentionNotApplicable: false, discoveryIdentity: null,
+        urlMatchers: [
+          { kind: 'exact', url: 'https://portfolio.example/venues/harbor-house', pathCase: 'insensitive' },
+          { kind: 'prefix', host: 'portfolio.example', pathPrefix: '/harbor-house', pathCase: 'insensitive' },
+          { kind: 'host', host: 'harbor-house.example' },
+        ],
+      }],
+      groups: [group('Harbor', ['property-001'], ['rival.example'])],
+      querySnapshots: [], assignments: [{ targetKey: 'property-001', queryId: 'q-nearby', queryClass: 'non-brand', executionNodeKey: 'execution-1' }],
+      executionNodes: [], usageEdges: [], compiledChecksum,
+    },
+  }
+}
+
+test('has nothing to publish while the draft is the setup that is live', async () => {
+  const fake = createFakeService({ initialDraft: readyDraft() })
+  const check = vi.mocked(fake.service.diffPreview)
+  const answer = check.getMockImplementation()!
+  check.mockImplementation(async project => {
+    const found = await answer(project)
+    return found.ok ? { ...found, diff: { ...found.diff, targets: found.diff.groups, assignments: { added: 0, removed: 0, reclassified: 0 } } } : found
+  })
+  const view = renderSection(fake, { publishedPlan: livePlan(checksumOf(7)) })
+  await openStep('Review')
+  expect(await screen.findByText('This is the setup that is published now.')).toBeTruthy()
+  expect(screen.getByText('Nothing to publish')).toBeTruthy()
+  expect(publishButton()).toHaveProperty('disabled', true)
+
+  view.update({ publishedPlan: livePlan(checksumOf(6)) })
+  expect(await screen.findByText('Changes to markets or answer engines only.')).toBeTruthy()
+  expect(publishButton()).toHaveProperty('disabled', false)
+})
+
 test('shows a viewer the published setup when nobody has a draft open', async () => {
   const fake = createFakeService({ activeRevision: 4 })
   renderSection(fake, {
     canEdit: false,
-    publishedPlan: {
-      revision: 4,
-      checksum: checksumOf(4),
-      createdAt: '2026-08-02T12:00:00.000Z',
-      plan: {
-        schemaVersion: 2,
-        identities: { projectBrand: { canonicalHost: 'portfolio.example', ownedHosts: ['portfolio.example'], names: ['Example Portfolio'] } },
-        targets: [{
-          stableKey: 'property-001', label: 'Harbor House', aliases: ['The Harbor'], mentionNotApplicable: false, discoveryIdentity: null,
-          urlMatchers: [
-            { kind: 'exact', url: 'https://portfolio.example/venues/harbor-house', pathCase: 'insensitive' },
-            { kind: 'prefix', host: 'portfolio.example', pathPrefix: '/harbor-house', pathCase: 'insensitive' },
-            { kind: 'host', host: 'harbor-house.example' },
-          ],
-        }],
-        groups: [group('Harbor', ['property-001'], ['rival.example'])],
-        querySnapshots: [], assignments: [{ targetKey: 'property-001', queryId: 'q-nearby', queryClass: 'non-brand', executionNodeKey: 'execution-1' }],
-        executionNodes: [], usageEdges: [], compiledChecksum: checksumOf(4),
-      },
-    },
+    publishedPlan: livePlan(checksumOf(4)),
   })
 
   expect(await screen.findByText('Harbor House')).toBeTruthy()

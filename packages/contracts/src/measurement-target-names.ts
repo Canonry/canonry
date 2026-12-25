@@ -125,8 +125,8 @@ export function measurementTargetNameIssueMessage(issue: MeasurementTargetNameIs
     case MeasurementTargetNameIssueCodes.short:
       return `"${issue.value.trim()}" is too short to match safely. A name needs at least ${MEASUREMENT_TARGET_NAME_MIN_KEY_LENGTH} letters or numbers, or it can match unrelated words in an answer.`
     case MeasurementTargetNameIssueCodes.withoutBrand:
-      return `"${issue.value.trim()}" does not include your brand name, so answers about other places with this name can count for this property.`
+      return `"${issue.value.trim()}" does not include your brand name, so answers about other places with this name can count for this Property.`
     case MeasurementTargetNameIssueCodes.qualifiedWithoutName:
-      return `"${issue.value.trim()}" must include one of this property's names plus more words, such as a street or city. Publishing is refused until it does.`
+      return `"${issue.value.trim()}" must include one of this Property's names plus more words, such as a street or city. Publishing is refused until it does.`
   }
 }

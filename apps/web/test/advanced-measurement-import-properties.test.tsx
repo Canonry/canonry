@@ -357,8 +357,15 @@ test('edits the names that count as a mention in the row, and keeps what is type
   // The search still leaves its row out, so there is no button to go back to.
   await waitFor(() => expect(screen.getByText('No Properties match this search.').parentElement).toBe(document.activeElement))
   type('Search Properties', '')
+  // The form has buttons of its own, so the bar for a ticked Property waits until it closes.
+  const bar = () => screen.queryByRole('region', { name: 'Selected Properties' })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Friendly name' }))
+  expect(bar()).toBeTruthy()
   click('Edit names for Friendly name')
+  expect(bar()).toBeNull()
+  expect(screen.getByRole('checkbox', { name: 'Select Friendly name' })).toHaveProperty('disabled', true)
   click('Cancel')
+  expect(bar()).toBeTruthy()
   await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit names for Friendly name' })))
   expect(fake.service.upsertTarget).toHaveBeenLastCalledWith(PROJECT, '"mpd_8"', { ...target, aliases: ['Slug name', 'Their name', 'Specific product name'] })
   expect(fake.authoring().assignments).toHaveLength(1)

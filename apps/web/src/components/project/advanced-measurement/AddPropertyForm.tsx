@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { Button } from '../../ui/button.js'
 import { Field, Fields } from '../../shared/SettingRows.js'
@@ -21,8 +21,9 @@ export function AddPropertyForm({ onAdd, onClose }: {
   const [added, setAdded] = useState(false)
 
   useUnsavedInput(Boolean(name.trim() || url.trim()))
-  // While a Property is added the fields are disabled, and lose the focus.
-  useEffect(() => { if (!saving) nameRef.current?.focus() }, [saving])
+  // While a Property is added the fields are disabled, and lose the focus. A layout effect gives it back at once, so it
+  // cannot take the focus from the button that closed this form.
+  useLayoutEffect(() => { if (!saving) nameRef.current?.focus() }, [saving])
 
   async function add() {
     setSaving(true)

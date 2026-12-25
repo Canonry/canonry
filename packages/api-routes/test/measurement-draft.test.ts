@@ -278,9 +278,9 @@ describe('measurement draft Property names', () => {
     expect(response.json()).toMatchObject({
       changed: true,
       warnings: [
-        { code: 'target-name-without-brand', path: ['target', 'aliases', 1], message: '"Elm Court" does not include your brand name, so answers about other places with this name can count for this property.' },
+        { code: 'target-name-without-brand', path: ['target', 'aliases', 1], message: '"Elm Court" does not include your brand name, so answers about other places with this name can count for this Property.' },
         { code: 'target-name-short', path: ['target', 'aliases', 2], message: '"NW" is too short to match safely. A name needs at least 4 letters or numbers, or it can match unrelated words in an answer.' },
-        { code: 'target-qualified-name-without-name', path: ['target', 'identityAliases', 1], message: '"Larkfield Commons" must include one of this property\'s names plus more words, such as a street or city. Publishing is refused until it does.' },
+        { code: 'target-qualified-name-without-name', path: ['target', 'identityAliases', 1], message: '"Larkfield Commons" must include one of this Property\'s names plus more words, such as a street or city. Publishing is refused until it does.' },
       ],
     })
     const authoring = JSON.parse(db.select().from(measurementPlanDrafts).get()!.authoringJson)

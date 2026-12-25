@@ -18,7 +18,7 @@ import {
   type SetupNewQueries, type SetupQuery,
 } from './setup-model.js'
 import {
-  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, OpenPoint, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
+  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, LIST_UNDER_BAR, OpenPoint, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
   TickAllHead, TickAllLine, TickCell, ViewerNotice, type AdvancedMeasurementAccess,
 } from './setup-parts.js'
 import { counted, countedProperties, listed } from './setup-text.js'
@@ -141,8 +141,10 @@ export function AdvancedMeasurementQueriesStep({
   const unmeasured = properties.filter(property => !measured.has(property.id))
   const hasSelection = selectedQueryIds.length > 0
   const editingId = queries.some(query => query.id === openRowId) ? openRowId : null
+  // The form in the list has the floor: ticks and the bar for them wait until it closes.
+  const editing = editingId !== null
   useUnsavedInput(Boolean(newQueries.text.trim() || newQueries.pattern.trim()))
-  useFocusAfter(editingId !== null, menuRef, listRef)
+  useFocusAfter(editing, menuRef, listRef)
 
   // The bar goes with the selection it acted on, so the list takes the focus the bar had.
   useEffect(() => {
@@ -229,17 +231,17 @@ export function AdvancedMeasurementQueriesStep({
             />
           </div>
 
-          <div ref={listRef} tabIndex={-1} className="stack-table mt-3 outline-none has-[[role=menu]]:z-15">
+          <div ref={listRef} tabIndex={-1} className={cn('stack-table mt-3 outline-none has-[[role=menu]]:z-15', LIST_UNDER_BAR)}>
             {shown.length === 0 ? (
               <p className="border-t border-(--line-control) py-10 text-copy-15 text-secondary">
                 {wanted ? 'No queries match this search.' : filterId === 'assigned' ? 'No query is assigned yet.' : 'Every query is assigned.'}
               </p>
             ) : <>
-              {viewer || tickable.length === 0 ? null : <TickAllLine label="Select all shown" checked={allShownTicked} disabled={isBusy} onChange={tickShown} />}
+              {viewer || tickable.length === 0 ? null : <TickAllLine label="Select all shown" checked={allShownTicked} disabled={isBusy || editing} onChange={tickShown} />}
               <table className={TABLE} aria-label="Queries">
                 <thead>
                   <tr className={HEAD_ROW}>
-                    {viewer ? null : <TickAllHead label="Select all shown queries" checked={allShownTicked} disabled={isBusy || tickable.length === 0} onChange={tickShown} />}
+                    {viewer ? null : <TickAllHead label="Select all shown queries" checked={allShownTicked} disabled={isBusy || editing || tickable.length === 0} onChange={tickShown} />}
                     <th scope="col" className={HEAD_CELL}>Query</th>
                     <th scope="col" className={cn(HEAD_CELL, 'w-[28%]')}>Checked for</th>
                     <th scope="col" className={cn(HEAD_CELL, 'w-[16%]')}>Properties</th>
@@ -255,7 +257,7 @@ export function AdvancedMeasurementQueriesStep({
                       ticked={selectedQueryIds.includes(query.id)}
                       onTick={checked => onSelectedQueryIdsChange(changeSelection(selectedQueryIds, query.id, checked))}
                       checkedFor={coverageLabels(query.propertyIds, properties, groups)}
-                      disabled={isBusy || editingId !== null}
+                      disabled={isBusy || editing}
                       needsEngine={needsEngine}
                       onUnassign={() => { void unassign(query.id) }}
                       onEdit={menu => { menuRef.current = menu; setOpenRowId(query.id) }}
@@ -304,7 +306,7 @@ export function AdvancedMeasurementQueriesStep({
         </FoldRows>
       )}
 
-      {viewer || !hasSelection ? null : (
+      {viewer || editing || !hasSelection ? null : (
         <SelectionBar label="Selected queries" wide onClear={() => onSelectedQueryIdsChange([])}>
           {audience.kind === 'specific' ? (
             <PropertyPicker
@@ -346,7 +348,7 @@ export function AdvancedMeasurementQueriesStep({
       )}
 
       {viewer ? null : (
-        <StepActions className="pt-2">
+        <StepActions pinned={!editing && !hasSelection}>
           <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={onBack}>Back</Button>
           <Button type="button" variant={hasSelection ? 'outline' : 'default'} className={ACTION} disabled={isBusy || assigned.length === 0} onClick={onContinue}>
             {assigned.length === 0 ? 'Assign a query to continue' : 'Continue'}

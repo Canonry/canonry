@@ -118,10 +118,10 @@ test('tells apart a first publish, counted changes, changes that are not counted
     targets: { ...none, added: ['property-001'] }, groups: { ...none, changed: ['group-a'], removed: ['group-b'] }, assignments: { added: 1, removed: 2, reclassified: 1 },
   }))
   expect(counted).toBe('1 Property change, 4 query assignment changes, 2 group changes')
-  expect(said(counted, 'b')).toBe(counted)
+  expect(said(counted, 'b')).toEqual({ text: counted, none: false })
   expect(countedChanges([], diff())).toBeNull()
-  expect(said(null, 'b')).toBe('Changes to markets or answer engines only.')
-  expect(said(null)).toBe('No changes from the published setup.')
+  expect(said(null, 'b')).toEqual({ text: 'Changes to markets or answer engines only.', none: false })
+  expect(said(null)).toEqual({ text: 'No changes from the published setup.', none: true })
   expect(said(null, 'a', { ...published!, revision: 5 })).toBeNull()
 })
 

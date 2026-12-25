@@ -27,8 +27,8 @@ export interface AdvancedMeasurementReviewStepProps {
   issues: readonly SetupIssue[]
   /** What one run asks for. Null until the setup can be published. */
   eachRun: string | null
-  /** What publishing changes in the setup that is live now. */
-  changes: string | null
+  /** What publishing changes in the setup that is live now. With `none` there is nothing to publish. */
+  changes: { text: string; none: boolean } | null
   onSaveNames: (names: readonly SetupPropertyNames[]) => Promise<string | null>
   /** Counts the own names of these Properties as mentions. */
   onCountNames: (propertyIds: readonly string[]) => Promise<boolean>
@@ -68,8 +68,9 @@ function queriesSummary(properties: readonly SetupProperty[], queries: readonly 
   return `${counted(assigned.length, 'query', 'queries')}, ${counted(assignments, 'assignment')}. ${without === 0 ? 'Every Property has at least one query.' : `${countedProperties(without)} ${without === 1 ? 'has' : 'have'} no query.`}`
 }
 
-function standing(check: AdvancedMeasurementReviewStepProps['check'], toFix: number, toLookAt: number): string {
+function standing(check: AdvancedMeasurementReviewStepProps['check'], unchanged: boolean, toFix: number, toLookAt: number): string {
   if (check === 'checking') return 'Checking your setup…'
+  if (unchanged) return 'This is the setup that is published now.'
   if (toFix > 0) return `${toFix === 1 ? 'One thing' : `${toFix} things`} to fix before you can publish.`
   if (toLookAt > 0) return `You can publish, but look at ${toLookAt === 1 ? 'one thing' : `${toLookAt} things`} first.`
   return 'Ready to publish.'
@@ -101,6 +102,7 @@ export function AdvancedMeasurementReviewStep({
   const [openedIssue, setOpenedIssue] = useState<SetupIssue | null>(null)
   const rowsRef = useRef<HTMLUListElement>(null)
   const viewer = access === 'viewer'
+  const unchanged = changes?.none ?? false
   const toFix = issues.filter(issue => issue.blocking).length
   // Someone else can change the setup while names are typed for a problem. The problem stays as it was opened until
   // the names are saved or cancelled, unless none of its Properties is left.
@@ -143,7 +145,7 @@ export function AdvancedMeasurementReviewStep({
 
   return (
     <section aria-labelledby="advanced-measurement-review-title" className="space-y-8">
-      <StepHeading id="advanced-measurement-review-title" description={viewer || check === 'failed' ? undefined : <span role="status">{standing(check, toFix, issues.length - toFix)}</span>}>
+      <StepHeading id="advanced-measurement-review-title" description={viewer || check === 'failed' ? undefined : <span role="status">{standing(check, unchanged, toFix, issues.length - toFix)}</span>}>
         {viewer ? 'Review' : 'Review and publish'}
       </StepHeading>
       {viewer ? <ViewerNotice /> : null}
@@ -182,7 +184,7 @@ export function AdvancedMeasurementReviewStep({
           <ReviewRow
             mark={<Diff className="size-5 text-secondary" strokeWidth={1.5} aria-hidden="true" />}
             title="What publishing changes"
-            summary={changes}
+            summary={changes.text}
           />
         )}
       </ul>
@@ -193,8 +195,9 @@ export function AdvancedMeasurementReviewStep({
           <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-3">
             {sweepActive ? <p role="status" className="text-copy-15 text-secondary">A check is queued or running. Publish after it finishes.</p>
               : toFix > 0 ? <p className="text-copy-15 text-secondary">Fix {toFix === 1 ? '1 thing' : `${toFix} things`} to publish</p>
-                : openIssue ? <p className="text-copy-15 text-secondary">Save or cancel the names to publish</p> : null}
-            <Button type="button" className={ACTION} disabled={!canPublish || isPublishing || openIssue !== null} onClick={onPublish}>
+                : openIssue ? <p className="text-copy-15 text-secondary">Save or cancel the names to publish</p>
+                  : unchanged ? <p className="text-copy-15 text-secondary">Nothing to publish</p> : null}
+            <Button type="button" className={ACTION} disabled={!canPublish || unchanged || isPublishing || openIssue !== null} onClick={onPublish}>
               {isPublishing ? 'Publishing setup…' : 'Publish setup'}
             </Button>
           </div>

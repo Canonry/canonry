@@ -363,10 +363,11 @@ export function countedChanges(checks: readonly MeasurementDraftCompileCheck[], 
 export function publishedChanges(
   reviewed: { baseActiveRevision: number | null; compiledChecksum: string; changes: string | null },
   published: MeasurementPlanResponse['active'] | undefined,
-): string | null {
-  if (reviewed.changes) return reviewed.changes
+): { text: string; none: boolean } | null {
+  if (reviewed.changes) return { text: reviewed.changes, none: false }
   if (!published || published.revision !== reviewed.baseActiveRevision || published.plan.schemaVersion !== 2) return null
   // The counts leave out markets and engines, so only the checksum can tell that nothing changed.
   return published.plan.compiledChecksum === reviewed.compiledChecksum
-    ? 'No changes from the published setup.' : 'Changes to markets or answer engines only.'
+    ? { text: 'No changes from the published setup.', none: true }
+    : { text: 'Changes to markets or answer engines only.', none: false }
 }

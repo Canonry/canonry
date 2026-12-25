@@ -20,7 +20,7 @@ import {
   type SetupGroup, type SetupGroupInput, type SetupNewProperty, type SetupProperty, type SetupPropertyNames,
 } from './setup-model.js'
 import {
-  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
+  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, LIST_UNDER_BAR, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
   TickAllHead, TickAllLine, TickCell, ViewerNotice, type AdvancedMeasurementAccess,
 } from './setup-parts.js'
 import { counted, countedProperties, countNamesLabel, listed, pageAddress } from './setup-text.js'
@@ -149,7 +149,9 @@ export function AdvancedMeasurementPropertiesStep({
   const hosts = properties.flatMap(property => property.urls.slice(0, 1)).map(url => hostOf(url))
   const severalHosts = hosts.some(host => host !== hosts[0])
   const editingId = properties.some(property => property.id === openRowId) ? openRowId : null
-  useFocusAfter(editingId !== null, editRef, listRef)
+  // The form in the list has the floor: ticks and the bar for them wait until it closes.
+  const editing = editingId !== null
+  useFocusAfter(editing, editRef, listRef)
 
   function pickShown(pick: boolean) {
     const ids = shown.map(property => property.id)
@@ -275,17 +277,17 @@ export function AdvancedMeasurementPropertiesStep({
           <GroupCard key={filter.group.id} group={filter.group} readOnly={viewer} isBusy={isBusy} onSave={onSaveGroup} onRemove={() => { void removeGroup(filter.group!) }} />
         ) : null}
 
-        <div ref={listRef} tabIndex={-1} className="stack-table mt-3 outline-none has-[[role=menu]]:z-15">
+        <div ref={listRef} tabIndex={-1} className={cn('stack-table mt-3 outline-none has-[[role=menu]]:z-15', LIST_UNDER_BAR)}>
           {shown.length === 0 ? (
             <p className="border-t border-(--line-control) py-10 text-copy-15 text-secondary">
               {search.trim() ? 'No Properties match this search.' : filter.id === 'left-out' ? 'No Property is left out.' : 'No Properties here yet.'}
             </p>
           ) : <>
-            {viewer ? null : <TickAllLine label="Select all shown" checked={allShownPicked} disabled={isBusy} onChange={pickShown} />}
+            {viewer ? null : <TickAllLine label="Select all shown" checked={allShownPicked} disabled={isBusy || editing} onChange={pickShown} />}
             <table className={TABLE} aria-label="Properties">
               <thead>
                 <tr className={HEAD_ROW}>
-                  {viewer ? null : <TickAllHead label="Select all shown Properties" checked={allShownPicked} disabled={isBusy} onChange={pickShown} />}
+                  {viewer ? null : <TickAllHead label="Select all shown Properties" checked={allShownPicked} disabled={isBusy || editing} onChange={pickShown} />}
                   <th scope="col" className={HEAD_CELL}>Property</th>
                   <th scope="col" className={cn(HEAD_CELL, 'w-[35%]')}>Counts as a mention</th>
                   <th scope="col" className={cn(HEAD_CELL, 'w-[20%]')}>Group</th>
@@ -294,14 +296,14 @@ export function AdvancedMeasurementPropertiesStep({
               </thead>
               <tbody>
                 {shown.map(property => {
-                  const editing = editingId === property.id
+                  const isOpen = editingId === property.id
                   return <Fragment key={property.id}>
-                    <tr className={cn(ROW, editing && 'border-transparent')}>
+                    <tr className={cn(ROW, isOpen && 'border-transparent')}>
                       {viewer ? null : (
                         <TickCell
                           label={`Select ${property.name}`}
                           checked={selected.has(property.id)}
-                          disabled={isBusy}
+                          disabled={isBusy || editing}
                           onChange={checked => setSelectedIds(current => changeSelection(current, property.id, checked))}
                         />
                       )}
@@ -335,8 +337,8 @@ export function AdvancedMeasurementPropertiesStep({
                               size="sm"
                               variant="ghost"
                               className="-mr-3"
-                              disabled={isBusy || editingId !== null}
-                              aria-expanded={editing}
+                              disabled={isBusy || editing}
+                              aria-expanded={isOpen}
                               aria-label={`Edit names for ${property.name}`}
                               onClick={event => { editRef.current = event.currentTarget; setOpenRowId(property.id) }}
                             >
@@ -346,7 +348,7 @@ export function AdvancedMeasurementPropertiesStep({
                         </td>
                       )}
                     </tr>
-                    {editing ? (
+                    {isOpen ? (
                       <tr className="border-b border-(--line-row)">
                         <td colSpan={5} className="pt-2 pb-8 sm:pl-15">
                           <DraftNamesForm properties={[property]} brandNames={brandNames} onSave={saveNames} onCancel={() => setOpenRowId(null)} />
@@ -368,7 +370,7 @@ export function AdvancedMeasurementPropertiesStep({
         />
       </div>
 
-      {viewer || picked.length === 0 ? null : (
+      {viewer || editing || picked.length === 0 ? null : (
         <SelectionBar label="Selected Properties" onClear={() => finishSelection()}>
           <span className={cn('mr-1 text-copy-15-strong text-primary', BAR_FIRST_LINE)}>{picked.length} selected</span>
           <AddToGroup groups={groups} count={picked.length} disabled={isBusy} onSave={saveGroup} />
@@ -388,7 +390,7 @@ export function AdvancedMeasurementPropertiesStep({
       )}
 
       {viewer ? null : (
-        <StepActions className="pt-2">
+        <StepActions pinned={!editing && picked.length === 0}>
           <Button type="button" variant="outline" className={ACTION} disabled={isBusy} onClick={onBack}>Back</Button>
           <Button type="button" className={ACTION} disabled={isBusy || included.length === 0} onClick={onContinue}>
             {included.length === 0 ? 'Include a Property to continue' : `Continue with ${countedProperties(included.length)}`}
