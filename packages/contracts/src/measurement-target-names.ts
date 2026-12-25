@@ -1,5 +1,5 @@
-import { MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
-import { brandKeyFromText, compileBrandAliases, matcherMatchesText } from './brand-matching.js'
+import { MIN_DOMAIN_BRAND_KEY_LENGTH } from './answer-visibility.js'
+import { brandKeyFromText, brandWords, compileBrandAliases } from './brand-matching.js'
 
 /**
  * A Property name as Advanced Measurement reads it: NFKC, lowercased, split into
@@ -56,24 +56,37 @@ export interface MeasurementTargetNameIssue {
 }
 
 /**
+ * Whether neighboring words of a Property's name spell a brand name. A name read
+ * from a page address can split the brand ("At T Store") or join it ("Hm Soho"),
+ * and a brand can have two letters ("HP"). In an answer such short matches would
+ * be noise, but this text is a name on the brand's own site.
+ */
+function nameIncludesBrand(name: string, brandKeys: ReadonlySet<string>): boolean {
+  const words = brandWords(name)
+  return words.some((_, start) => {
+    let key = ''
+    return words.slice(start).some(word => brandKeys.has(key += word))
+  })
+}
+
+/**
  * Advisory checks on the names an operator gives a Property. At most one issue
  * per entry, the most specific first. `brandNames` are the project's brand
- * names; with none usable, the brand check is skipped rather than flagging every
- * name. Nothing here blocks a save: the publish review owns refusals.
+ * names; with none, the brand check is skipped rather than flagging every name.
+ * Nothing here blocks a save: the publish review owns refusals.
  */
 export function measurementTargetNameIssues(input: {
   aliases: readonly string[]
   identityAliases?: readonly string[]
   brandNames: readonly string[]
 }): MeasurementTargetNameIssue[] {
-  const brands = usableBrandAliases(input.brandNames)
-  const brandMatcher = brands.length > 0 ? compileBrandAliases(brands) : null
+  const brandKeys = compileBrandAliases(input.brandNames).keys
   const issues: MeasurementTargetNameIssue[] = []
   input.aliases.forEach((value, index) => {
     if (!value.trim()) return
     if (brandKeyFromText(value).length < MEASUREMENT_TARGET_NAME_MIN_KEY_LENGTH) {
       issues.push({ code: MeasurementTargetNameIssueCodes.short, field: 'aliases', index, value })
-    } else if (brandMatcher !== null && !matcherMatchesText(brandMatcher, value)) {
+    } else if (brandKeys.size > 0 && !nameIncludesBrand(value, brandKeys)) {
       issues.push({ code: MeasurementTargetNameIssueCodes.withoutBrand, field: 'aliases', index, value })
     }
   })

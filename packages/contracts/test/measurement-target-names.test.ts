@@ -47,14 +47,24 @@ describe('measurementTargetNameIssues', () => {
     ])
   })
 
-  it('flags a name without the brand, and only when the project has a usable brand name', () => {
+  it('flags a name without the brand, and only when the project has a brand name', () => {
     const aliases = ['Northstar Living Elm Court', 'Elm Court']
     expect(measurementTargetNameIssues({ aliases, brandNames })).toEqual([
       { code: MeasurementTargetNameIssueCodes.withoutBrand, field: 'aliases', index: 1, value: 'Elm Court' },
     ])
     // With no brand to look for there is nothing to check against, so nothing is flagged.
     expect(measurementTargetNameIssues({ aliases, brandNames: [] })).toEqual([])
-    expect(measurementTargetNameIssues({ aliases, brandNames: ['NS'] })).toEqual([])
+    expect(measurementTargetNameIssues({ aliases, brandNames: ['&'] })).toEqual([])
+  })
+
+  // A name read from a page address has no signs left, so a brand can arrive split or joined.
+  it.each([
+    ['HP Store Dallas', true], ['Dallas HP', true], ['Laser Printers', false], ['HPE Servers', false],
+    ['AT&T Store', true], ['At T Store Dallas', true], ['Hat Trick Store', false],
+    ['H&M Soho', true], ['Hm Soho', true], ['H M Soho', true], ['Home Soho', false],
+  ])('looks for brands of two letters or with signs too: %s', (name, included) => {
+    const issues = measurementTargetNameIssues({ aliases: [name], brandNames: ['HP', 'Hewlett-Packard', 'AT&T', 'H&M'] })
+    expect(issues.map(issue => issue.code)).toEqual(included ? [] : [MeasurementTargetNameIssueCodes.withoutBrand])
   })
 
   it('reports one issue per name, the short one first', () => {
