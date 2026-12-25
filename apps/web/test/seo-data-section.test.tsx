@@ -1314,6 +1314,7 @@ test('Update follows the saved scope revision and capabilities while prior evide
 function firstSetup({ conflict = false, runs = null as SeoRun | null } = {}) {
   let stored: SeoProfile[] = []
   let latest = runs
+  let overviewIsBusy = false
   const writes: { method: string; path: string; body: unknown }[] = []
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
@@ -1340,6 +1341,7 @@ function firstSetup({ conflict = false, runs = null as SeoRun | null } = {}) {
       return json(stored[0])
     }
     if (path === '/overview') {
+      if (overviewIsBusy) return busy()
       return json({
         ...overview(stored[0]!), latestRun: latest, evidenceRunId: null, evidenceRun: null, summary: null,
         keywordMetricsCount: 0, domainIntelligenceCount: 0, rankedKeywordCount: 0,
@@ -1358,7 +1360,7 @@ function firstSetup({ conflict = false, runs = null as SeoRun | null } = {}) {
     if (path === '/runs/first') return json(latest)
     throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
   })
-  return { writes }
+  return { writes, loseOverview: () => { overviewIsBusy = true } }
 }
 
 test('Rankings starts from an empty page: the settings are saved for free, and the size of the update shows before anything is paid', async () => {
@@ -1449,6 +1451,22 @@ test('the priced panel opens by itself once, right after the setup', async () =>
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
+test('the first purchase waits while the server cannot say whether an update runs', async () => {
+  pinClockIn2026()
+  const { writes, loseOverview } = firstSetup()
+  await mount(null, undefined, {}, { accountRole: 'admin' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Get search data' }))
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Country' }), { target: { value: '2840' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await screen.findByText('2 searches')
+
+  loseOverview()
+  const panel = within(screen.getByRole('dialog', { name: 'Get search data' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Get search data' }))
+  expect((await panel.findByRole('alert')).textContent).toBe('Could not check for an update in progress: Database is busy')
+  expect(writes.map(write => write.path)).toEqual(['/profiles/rankings', '/refresh-intents'])
+})
+
 test('a first update that failed says why beside the way to try again', async () => {
   pinClockIn2026()
   firstSetup({ runs: { ...saved, id: 'first', profileId: 'rankings', status: 'failed', error: 'The daily budget is used up.', failedTasks: 2, completedTasks: 0 } })
@@ -1465,6 +1483,13 @@ test('a first update that failed says why beside the way to try again', async ()
 const refused = (message: string, reason?: string) => json({ error: { code: 'VALIDATION_ERROR', message, details: reason ? { reason } : undefined } }, 400)
 const interrupted = () => { throw new TypeError('Connection interrupted') }
 
+/** An answer that arrives when the test lets it. */
+function held() {
+  let release = () => {}
+  const arrived = new Promise<void>(resolve => { release = resolve })
+  return { release: () => release(), answer: async (usual: () => Response) => { await arrived; return usual() } }
+}
+
 /** The API of a project with saved search settings. Revisions, prices and starts follow the server's rules. */
 function savedSettings(others: SeoProfile[] = []) {
   let profile = simple
@@ -1473,7 +1498,7 @@ function savedSettings(others: SeoProfile[] = []) {
   /** The country of every update that was paid for, by idempotency key. */
   const paid = new Map<unknown, number>()
   /** One other answer for a route. It gets the usual one, which a lost answer still sets in motion. */
-  const once: Record<string, (usual: () => Response) => Response> = {}
+  const once: Record<string, (usual: () => Response) => Response | Promise<Response>> = {}
   const change = (values: Partial<SeoProfile>) => { profile = { ...profile, ...values, revision: profile.revision + 1, updatedAt: '2026-10-21T12:00:00Z' } }
   const run = () => { latest = { ...saved, id: `run-${paid.size}`, status: 'running', completedTasks: 1, finishedAt: null } }
   vi.stubGlobal('fetch', async (request: Request) => {
@@ -1516,6 +1541,7 @@ function savedSettings(others: SeoProfile[] = []) {
   })
   return {
     once, change, run,
+    finish: () => { latest = { ...saved, id: 'finished-elsewhere' } },
     deleteRun: () => { latest = saved },
     paidCountries: () => [...paid.values()],
     bodies: (route: string) => sent.filter(request => request.route === route).map(request => request.body),
@@ -1563,8 +1589,15 @@ test('a new country is not for sale until its own size is known', async () => {
   const panel = await openUpdate()
   await panel.findByText('3 searches')
 
+  const save = held()
+  api.once['PUT /profiles/simple'] = save.answer
   api.once['POST /refresh-intents'] = busy
   fireEvent.change(panel.country(), { target: { value: '2250' } })
+  // The size on screen was one of the United States.
+  expect(panel.country().value).toBe('2250')
+  expect(panel.queryByText('3 searches')).toBeNull()
+  expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(true)
+  save.release()
   expect(await panel.alert()).toBe('Could not check the size of this update: Database is busy')
   expect(panel.country().value).toBe('2250')
   expect(panel.queryByText('3 searches')).toBeNull()
@@ -1638,6 +1671,24 @@ test('a start without an answer stays the same start after Cancel, on another pa
   expect(panel.getByText('3 searches')).toBeTruthy()
 })
 
+test('a start on its way is still that start when the panel opens again', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  let panel = await openUpdate()
+  await panel.findByText('3 searches')
+  const start = held()
+  api.once['POST /sync'] = start.answer
+  panel.press('Update')
+  await panel.findByRole('button', { name: 'Starting…' })
+  panel.press('Cancel')
+  panel = await openUpdate()
+  expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Starting…' }).disabled).toBe(true)
+  start.release()
+  await waitFor(() => expect(api.paidCountries()).toEqual([2840]))
+  expect(api.bodies('POST /sync')).toHaveLength(1)
+})
+
 test('a start that arrived although its answer was lost shows as running and is not offered again', async () => {
   pinClockIn2026()
   const api = savedSettings()
@@ -1664,9 +1715,50 @@ test('an update that somebody else started is seen before a second one can start
   expect(await panel.alert()).toBe('Could not check for an update in progress: Database is busy')
   expect(panel.queryByRole('button', { name: 'Update' })).toBeNull()
 
+  const newest = held()
+  api.once['GET /overview'] = newest.answer
   panel.press('Check again')
+  await waitFor(() => expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(true))
+  expect(panel.queryByText('3 searches')).toBeNull()
+  newest.release()
   await panel.findByText('An update is running. Start the next one when it has finished.')
   expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(true)
+  expect(api.bodies('POST /sync')).toEqual([])
+})
+
+test('a press on Update looks for one that another tab started since the panel opened', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  let panel = await openUpdate()
+  await panel.findByText('3 searches')
+
+  // One came and went in between, so the reader sees its results before paying for more.
+  api.finish()
+  panel.press('Update')
+  expect(await panel.alert()).toBe('Another update has just finished, so nothing was started. Press Update if you still want a new one.')
+
+  // The newest update could not be read. That is no permission to pay.
+  await waitFor(() => expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(false))
+  api.once['GET /overview'] = busy
+  panel.press('Update')
+  await waitFor(async () => expect(await panel.alert()).toBe('Could not check for an update in progress: Database is busy'))
+  panel.press('Check again')
+  await waitFor(() => expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(false))
+
+  // Cancel takes the press back while it still looks.
+  const newest = held()
+  api.once['GET /overview'] = newest.answer
+  panel.press('Update')
+  panel.press('Cancel')
+  newest.release()
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  panel = await openUpdate()
+  await panel.findByText('3 searches')
+
+  api.run()
+  panel.press('Update')
+  await panel.findByText('An update is running. Start the next one when it has finished.')
   expect(api.bodies('POST /sync')).toEqual([])
 })
 

@@ -140,13 +140,15 @@ can set it up, and an install without an account gets the link to the guide in
 **Updates.** Every paid update starts in `UpdateRankingsSheet`; Project settings only links
 here. The panel shows the number of searches for one revision of the saved settings, so a
 new country, a failed save or an edit made elsewhere can never sell one size for another.
-Opening it reads the newest update again, and nothing starts while one runs or while that
-read fails. A start stays in the query cache (`sentStartOptions`) from the press until the
+Opening it and every new start read the newest update again, and nothing starts while one
+runs, while that read fails, or when another one came in since the size was shown. The
+server itself takes a second update while one runs. A start stays in the query cache (`sentStartOptions`) from the press until the
 server answers. Without an answer only the same request goes out again, also after Cancel,
 another address or a visit to another page. A newer update settles it. A `VALIDATION_ERROR`
 means nothing started: the size is read again before the next press. `SeoDataSection` holds
 which panel is open, because the workspace is keyed by the address, and that key leaves the
-revision out: with it, saving a country remounted the page and closed the panel. Buttons
+revision out: with it, saving a country remounted the page and closed the panel. A change of
+address closes the panel, and an old update's page has none. Buttons
 follow the context's `canRun` and `canWrite`, and embeds and the public demo have none. Only
 active updates poll.
 

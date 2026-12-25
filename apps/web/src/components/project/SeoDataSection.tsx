@@ -939,7 +939,10 @@ function RankingsWorkspace({
           latestRun={latestRun ?? null}
           readingLatestRun={overview.isFetching}
           latestRunError={overview.error}
-          onReadLatestRun={() => { void overview.refetch({ cancelRefetch: false }) }}
+          readLatestRun={async () => {
+            const { data, isSuccess } = await overview.refetch({ cancelRefetch: false })
+            return isSuccess ? data.latestRun : undefined
+          }}
           first={overview.data !== undefined && views.length === 0}
           onStartedRun={run => {
             seenActiveRunRef.current = run.id
@@ -987,7 +990,7 @@ function UpdateRankingsSheet({
   latestRun,
   readingLatestRun,
   latestRunError,
-  onReadLatestRun,
+  readLatestRun,
   first,
   onStartedRun,
 }: {
@@ -1001,7 +1004,8 @@ function UpdateRankingsSheet({
   latestRun: SeoRun | null
   readingLatestRun: boolean
   latestRunError: unknown
-  onReadLatestRun: () => void
+  /** Reads the newest update again. Undefined when it could not be read. */
+  readLatestRun: () => Promise<SeoRun | null | undefined>
   /** Nothing was ever saved, so this is no update yet. */
   first: boolean
   onStartedRun: (run: SeoRun) => void
@@ -1112,15 +1116,25 @@ function UpdateRankingsSheet({
     }
   }
 
+  // Cancel and another page take a press back while the newest update is still being read.
+  const pressed = useRef(false)
+  useEffect(() => () => { pressed.current = false }, [open])
+
   const handleStartUpdate = async () => {
-    const start: SentStart | null = sent ?? (current && {
-      request: { quoteToken: current.token, idempotencyKey: crypto.randomUUID() },
-      quote: current,
-      latestRunId,
-      failure: null,
-    })
-    if (!start) return
     setProblem(null)
+    let start = sent
+    if (!start) {
+      if (!current) return
+      // Another tab or person may have started one since the panel opened. While that one runs, the panel says so.
+      pressed.current = true
+      const newest = await readLatestRun()
+      if (!pressed.current || newest === undefined) return
+      if ((newest?.id ?? null) !== latestRunId) {
+        setProblem(`Another update has just finished, so nothing was started. Press ${title} if you still want a new one.`)
+        return
+      }
+      start = { request: { quoteToken: current.token, idempotencyKey: crypto.randomUUID() }, quote: current, latestRunId, failure: null }
+    }
     remember({ ...start, failure: null })
     try {
       const run = await syncMutation.mutateAsync({ path, body: start.request })
@@ -1143,7 +1157,7 @@ function UpdateRankingsSheet({
       if (code !== 'VALIDATION_ERROR') {
         remember({ ...start, failure: message })
         // The update may have started. If it did, the newest update says so.
-        onReadLatestRun()
+        void readLatestRun()
         return
       }
       // Refused, so nothing started, and this size is not accepted any more.
@@ -1155,7 +1169,7 @@ function UpdateRankingsSheet({
   }
 
   const readAgain = () => {
-    if (latestRunError) onReadLatestRun()
+    if (latestRunError) void readLatestRun()
     if (!current) void size.refetch({ cancelRefetch: false })
   }
 
