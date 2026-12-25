@@ -3,7 +3,7 @@
  * domains and explicit fixture copy: they are never credentials or live provider
  * responses, and this module never starts a job or makes a network request.
  */
-import { domainAuthorityScore, GA_OVERVIEW_WINDOWS, gaOverviewComparisonRanges, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { domainAuthorityScore, GA_OVERVIEW_WINDOWS, gaOverviewComparisonRanges, RunKinds, RunStatuses, RunTriggers, type AuditAction } from '@canonry/canonry-contracts'
 import {
   adsAdGroups,
   adsAds,
@@ -208,7 +208,7 @@ async function seedProjectSignals(db: DatabaseClient, project: DemoSeedProject, 
     { id: `${prefix}-audit-2`, projectId: project.id, actor: 'sample-data', action: 'demo.site-health.snapshot', entityType: 'site-crawl', entityId: crawlRunId, diff: 'Synthetic completed crawl graph and findings stored.', createdAt: nowIso },
     { id: `${prefix}-audit-3`, projectId: project.id, actor: 'user:demo-team', action: 'project.updated', entityType: 'project', entityId: project.id, diff: 'Updated tracked query set and weekly schedule for the sample project.', createdAt: at(day(now, -18)) },
     { id: `${prefix}-audit-4`, projectId: project.id, actor: 'user:demo-team', action: 'competitor.added', entityType: 'competitor', entityId: project.id, diff: 'Added a synthetic competitor domain to track share of voice.', createdAt: at(day(now, -5)) },
-  ]).run()
+  ] satisfies Array<typeof auditLog.$inferInsert & { action: AuditAction }>).run()
   const noteEntries = variant === 0
     ? [
         { offset: -45, body: 'Published updated roof inspection checklist pages and refreshed service FAQs.', clientVisible: true },

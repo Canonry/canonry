@@ -99,6 +99,7 @@ import {
   type ConnectableIntegration,
 } from '@canonry/canonry-contracts'
 import type {
+  AuditAction,
   CloudflareWorkerIngestResponse,
   CloudRunTrafficSetup,
   NormalizedTrafficRequest,
@@ -4050,7 +4051,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     let windowStart: Date
     let allEvents: NormalizedTrafficRequest[]
     let nextCursor: string | undefined
-    let auditAction: string
+    let auditAction: AuditAction
     // The instant `lastSyncedAt` advances to on success. Defaults to windowEnd
     // (the pull's upper bound); the Vercel branch lowers it to the partial
     // boundary when an adaptive drain stops at its deadline mid-window.

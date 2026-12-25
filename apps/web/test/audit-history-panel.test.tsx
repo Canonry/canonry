@@ -39,17 +39,19 @@ test('switches between Made by someone, Automatic daily summary, and Team notes 
     const url = new URL(request.url)
     if (url.pathname === '/api/v1/projects/example/history/summary') {
       return jsonResponse({
-        total: 27,
-        person: 1,
-        automatic: 26,
+        total: 29,
+        person: 2,
+        automatic: 27,
         timeZone: 'UTC',
         automaticDays: [
           {
             day: '2026-12-10',
-            total: 26,
+            total: 27,
             kinds: [
-              { action: 'traffic.cloudflare.queue-synced', count: 24 },
-              { action: 'notification.dispatched', count: 2 },
+              { action: 'traffic.cloudflare.queue-synced', count: 20 },
+              { action: 'traffic.vercel.synced', count: 4 },
+              { action: 'notification.sent', count: 2 },
+              { action: 'notification.failed', count: 1 },
             ],
           },
         ],
@@ -69,6 +71,17 @@ test('switches between Made by someone, Automatic daily summary, and Team notes 
           diff: { aliases: { before: [], after: ['Acme'] } },
           userAgent: 'canonry-mcp/1.0',
           createdAt: '2026-12-10T14:20:00.000Z',
+        },
+        {
+          id: 'audit-person-2',
+          projectId: 'example',
+          actor: 'user:1',
+          action: 'measurement-draft.apply-assignments',
+          entityType: 'measurement-draft',
+          entityId: 'draft-1',
+          diff: { previousEtag: '"mpd_1"', etag: '"mpd_2"' },
+          userAgent: 'Mozilla/5.0',
+          createdAt: '2026-12-10T13:20:00.000Z',
         },
       ])
     }
@@ -100,11 +113,15 @@ test('switches between Made by someone, Automatic daily summary, and Team notes 
   expect(made.tabIndex).toBe(0)
   expect(auto.tabIndex).toBe(-1)
   expect(notes.tabIndex).toBe(-1)
-  await waitFor(() => expect(made.textContent).toContain('1'))
-  expect(auto.textContent).toContain('26')
+  await waitFor(() => expect(made.textContent).toContain('2'))
+  expect(auto.textContent).toContain('27')
   expect(notes.textContent).toContain('1')
 
   expect(await screen.findByText('Updated project settings')).toBeTruthy()
+  expect(screen.getByText('Assigned queries to Properties')).toBeTruthy()
+  // Only what a person can read opens: the second change recorded nothing but its request keys.
+  expect(screen.getAllByRole('button', { name: /^Show details for/ }).map(button => button.getAttribute('aria-label')))
+    .toEqual(['Show details for Updated project settings'])
   expect(screen.getByText('AI agent')).toBeTruthy()
   expect(historyRequests).toContainEqual({ actorClass: 'person' })
 
@@ -117,8 +134,8 @@ test('switches between Made by someone, Automatic daily summary, and Team notes 
   fireEvent.keyDown(notes, { key: 'ArrowLeft' })
   expect(document.activeElement).toBe(auto)
   expect(await screen.findByText('One row a day')).toBeTruthy()
-  expect(screen.getByText('Server logs read, 24. Alerts sent, 2')).toBeTruthy()
-  expect(screen.getByText('26', { selector: 'td' })).toBeTruthy()
+  expect(screen.getByText('Server logs read, 24. Alerts sent, 2. Alerts not delivered, 1')).toBeTruthy()
+  expect(screen.getByText('27', { selector: 'td' })).toBeTruthy()
 
   fireEvent.keyDown(auto, { key: 'Home' })
   expect(document.activeElement).toBe(made)

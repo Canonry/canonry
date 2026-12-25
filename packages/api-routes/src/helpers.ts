@@ -11,6 +11,7 @@ import {
   notFound,
   RunTriggers,
   type AnswerMentionMatcher,
+  type AuditAction,
   type MentionIdentity,
   type RunKind,
   type RunTrigger,
@@ -123,7 +124,8 @@ export function reconnectProject(
 export interface AuditEntry {
   projectId?: string | null
   actor: string
-  action: string
+  /** A new change needs a sentence in the contracts package first (`audit-actions.ts`). */
+  action: AuditAction
   entityType: string
   entityId?: string | null
   diff?: unknown

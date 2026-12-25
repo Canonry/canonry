@@ -1,4 +1,4 @@
-import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { RunKinds, RunStatuses, RunTriggers, type AuditAction } from '@canonry/canonry-contracts'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { and, asc, eq, gt, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm'
@@ -251,7 +251,7 @@ export class SentimentRepository {
       if (!input.enabled) cancelProject(tx, input.projectId, input.now, 'project-disabled')
       else if (input.forceNewEpoch && prior) cancelProject(tx, input.projectId, input.now, 'evaluator-upgraded')
       tx.insert(auditLog).values({ id: randomUUID(), projectId: input.projectId, actor: input.actor ?? 'system',
-        action: 'sentiment.settings-configured', entityType: 'sentiment-settings', entityId: input.projectId,
+        action: 'sentiment.settings-configured' satisfies AuditAction, entityType: 'sentiment-settings', entityId: input.projectId,
         diff: JSON.stringify({ enabled: value.enabled, enablementEpoch: value.enablementEpoch, evaluationDefinitionId: value.evaluationDefinitionId }), createdAt: input.now,
       }).run()
       return tx.select().from(sentimentSettings).where(eq(sentimentSettings.projectId, input.projectId)).get()!
@@ -347,7 +347,7 @@ export class SentimentRepository {
       }
       recountJobs(tx, [id], input.now)
       tx.insert(auditLog).values({ id: randomUUID(), projectId: input.projectId, actor: input.actor,
-        action: 'sentiment.job-admitted', entityType: 'sentiment-job', entityId: id,
+        action: 'sentiment.job-admitted' satisfies AuditAction, entityType: 'sentiment-job', entityId: id,
         diff: JSON.stringify({ origin: input.origin, evaluationDefinitionId: input.evaluationDefinitionId, enablementEpoch: input.enablementEpoch }), createdAt: input.now,
       }).run()
       return tx.select().from(sentimentJobs).where(eq(sentimentJobs.id, id)).get()!

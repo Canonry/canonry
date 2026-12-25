@@ -152,25 +152,22 @@ pointing people to feedback, such as the What's new note about
 changing it. The command-line flag takes precedence over the environment, which
 overrides YAML.
 
-The self-hosted navigation footer links to GitHub, Discord, X, and YouTube.
-Managed instances (`CANONRY_RUNTIME_MODE=cloud`) and the public demo show only
-GitHub. Embedded views omit the footer. Set the runtime mode when provisioning
-the managed engine.
+The documentation is linked in the account menu, in Search, and in **Settings →
+System → Help and community**. That last place also links to GitHub, Discord, X,
+and YouTube. Managed instances (`CANONRY_RUNTIME_MODE=cloud`) and the public demo
+leave out the community links and keep the documentation and GitHub. Embedded views
+have none of these places. Set the runtime mode when provisioning the managed
+engine.
 
-`showResourceLinks: false` hides the footer links, repository guides on Agent
+`showResourceLinks: false` hides all of these links, repository guides on Agent
 Setup, and release highlights that invite users to an external community.
 
-Self-hosted dashboards show available updates in the top bar. The version
-badge opens the release page. After installation, users can open **What’s new**
-to read highlights. An unread dot marks authored minor and major
-releases. Opening the panel clears the dot across tabs for that dashboard
-and account. Users can reopen it to read the notes again. A patch update
-keeps existing notes available and does not add an unread dot.
-
-The first visit features the latest applicable note at or below the running
-version. Returning users who skipped releases can read their missed
-highlights together. The server includes its installed version in the
-dashboard document, so an open tab keeps the notes for the build it loaded.
+**Settings → System → Version** shows the running version. When a newer one is
+out, it links to the release page and shows the command that installs it.
+**What’s new** in the same place opens the highlights of the latest applicable
+release, and people who skipped releases can read the highlights they missed
+together. The server includes its installed version in the dashboard document, so
+an open tab keeps the notes for the build it loaded.
 
 Live health views refresh service status every 15 seconds while visible.
 Elsewhere, a stale status used by the dashboard refreshes when you return to the

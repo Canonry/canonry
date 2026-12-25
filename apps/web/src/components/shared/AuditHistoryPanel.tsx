@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronRight } from 'lucide-react'
-import { asRecord, type AuditLogEntry } from '@canonry/canonry-contracts'
+import { asRecord, auditActionCountLabel, auditActionLabel, type AuditLogEntry } from '@canonry/canonry-contracts'
 import type { ProjectHistorySummaryDto } from '@canonry/canonry-api-client'
 import {
   getApiV1HistoryOptions,
@@ -41,52 +41,6 @@ export function sinceForHistoryWindow(window: HistoryWindow): string | undefined
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString()
 }
 
-const ACTION_PLAIN_LABELS: Readonly<Record<string, string>> = {
-  'api-key.created': 'Created an API key',
-  'api-key.revoked': 'Revoked an API key',
-  'note.created': 'Added a team note',
-  'note.updated': 'Updated a team note',
-  'note.deleted': 'Removed a team note',
-  'project.created': 'Created the project',
-  'project.updated': 'Updated project settings',
-  'project.deleted': 'Deleted a project',
-  'provider.updated': 'Changed an AI engine',
-  'provider.configured': 'Changed an AI engine',
-  'provider.disconnected': 'Disconnected an AI engine',
-  'settings.provider.updated': 'Changed an AI engine',
-  'settings.provider.disconnected': 'Disconnected an AI engine',
-  'settings.providers.reloaded': 'Reloaded connections from config file',
-  'notification.created': 'Added an alert',
-  'notification.updated': 'Changed an alert',
-  'notification.deleted': 'Removed an alert',
-  'schedule.updated': 'Changed a schedule',
-  'schedule.deleted': 'Removed a schedule',
-  'gsc.sitemap.submitted': 'Sent the sitemap to Google',
-  // A disconnect or another property put saved history away, or brought it back.
-  'gsc.history-moved': 'Moved saved Search Console history',
-  'bing.history-moved': 'Moved saved Bing history',
-  'ga4.history-moved': 'Moved saved Google Analytics history',
-  'run.started': 'Started an AI check',
-  'run.triggered': 'Started an AI check',
-  'sentiment.updated': 'Changed sentiment settings',
-  'sentiment.settings.updated': 'Changed sentiment settings',
-  'sentiment.job-admitted': 'Rated answers for sentiment',
-  'traffic.cloudflare.queue-synced': 'Server logs read',
-  'traffic.cloud-run.synced': 'Server logs read',
-  'traffic.vercel.synced': 'Server logs read',
-  'traffic.wordpress.synced': 'Server logs read',
-  'traffic.source.connected': 'Connected server logs',
-  'queries.added': 'Added tracked queries',
-  'queries.updated': 'Updated tracked queries',
-  'queries.deleted': 'Removed tracked queries',
-  'competitors.added': 'Added tracked competitors',
-  'competitors.updated': 'Updated tracked competitors',
-  'competitors.deleted': 'Stopped tracking a competitor',
-  'results.cleared': 'Cleared saved answers',
-  'demo.seeded': 'Demo project created',
-  'demo.site-health.snapshot': 'Agent Readiness results saved',
-}
-
 function clientLabel(entry: AuditLogEntry): string {
   const userAgent = entry.userAgent?.toLowerCase() ?? ''
   if (userAgent.includes('canonry-mcp') || entry.actor === 'agent' || entry.actor === 'mcp') return 'AI agent'
@@ -98,31 +52,11 @@ function clientLabel(entry: AuditLogEntry): string {
   return entry.actor
 }
 
-function actionLabel(action: string): string {
-  const mapped = ACTION_PLAIN_LABELS[action]
-  if (mapped) return mapped
-  const words = action
-    .replace(/[._-]+/g, ' ')
-    .replace(/\b(api|ga4|gbp|gtm|seo|gsc|mcp|cdp)\b/gi, word => word.toUpperCase())
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
-function automaticKindLabel(action: string): string {
-  if (action.startsWith('notification.')) return 'Alerts sent'
-  if (action.endsWith('.sync.requested') || action.endsWith('.sync-requested')) return 'Updates started'
-  if (action === 'sentiment.job-admitted') return 'Answers rated'
-  if (action === 'competitors.auto-aliases-updated') return 'Competitor names updated'
-  if (action === 'queries.merged') return 'Queries merged'
-  if (action === 'gtm.workspace-followed') return 'Tag Manager container followed'
-  if (action.startsWith('demo.')) return 'Sample data added'
-  return actionLabel(action)
-}
-
 /** What ran in a day, most often first. Actions with the same words are one entry, such as the logs of several sources. */
 function automaticKindsText(kinds: HistoryAutomaticDay['kinds']): string {
   const counts = new Map<string, number>()
   for (const { action, count } of kinds) {
-    const label = automaticKindLabel(action)
+    const label = auditActionCountLabel(action)
     counts.set(label, (counts.get(label) ?? 0) + count)
   }
   return [...counts].sort((a, b) => b[1] - a[1]).map(([label, count]) => `${label}, ${count.toLocaleString('en-US')}`).join('. ')
@@ -141,7 +75,20 @@ const DIFF_FIELD_LABELS: Readonly<Record<string, string>> = {
   occurredOn: 'Date',
   body: 'Note',
   clientVisible: 'Visible to client',
+  baseActiveRevision: 'Based on revision',
+  previousRevision: 'Revision before',
+  sitemapUrl: 'Sitemap',
+  cronExpr: 'Schedule',
+  timezone: 'Time zone',
 }
+
+/** Ids, hashes and request keys that tie a change to stored rows. The API and the command line show them. */
+const INTERNAL_DIFF_FIELDS: ReadonlySet<string> = new Set([
+  'actor', 'projectId', 'sourceId', 'invitationId', 'notificationId', 'eventId', 'packageId',
+  'etag', 'previousEtag', 'sourceDraftId', 'compiledChecksum', 'inputChecksum', 'compilerVersion',
+  'operationId', 'operationKey', 'grantId', 'fillId', 'manifestHash', 'executorApiKeyId', 'revokerApiKeyId',
+  'requestDigest', 'lookupDigest', 'targetDigest', 'evaluationDefinitionId', 'enablementEpoch',
+])
 
 function formatDiffField(key: string): string {
   const mapped = DIFF_FIELD_LABELS[key]
@@ -185,11 +132,12 @@ function extractDiffLines(diff: unknown): { lines: string[]; overflowCount: numb
   if (beforeObj && afterObj) {
     const keys = new Set([...Object.keys(beforeObj), ...Object.keys(afterObj)])
     for (const key of keys) {
-      if (valuesEqual(beforeObj[key], afterObj[key])) continue
+      if (INTERNAL_DIFF_FIELDS.has(key) || valuesEqual(beforeObj[key], afterObj[key])) continue
       lines.push(`${formatDiffField(key)}: ${formatDiffValue(beforeObj[key])} → ${formatDiffValue(afterObj[key])}`)
     }
   } else {
     for (const [key, value] of Object.entries(record)) {
+      if (INTERNAL_DIFF_FIELDS.has(key)) continue
       const nested = asRecord(value)
       if (nested && ('before' in nested || 'after' in nested)) {
         if (!valuesEqual(nested.before, nested.after)) {
@@ -226,7 +174,7 @@ function emptyRangeCopy(window: HistoryWindow, actorClass?: HistoryActorClass): 
 
 function searchableEntry(entry: AuditLogEntry, project?: string): string {
   return [
-    actionLabel(entry.action),
+    auditActionLabel(entry),
     clientLabel(entry),
     project,
     entry.project,
@@ -317,7 +265,7 @@ export function AuditHistoryPanel({
     if (!normalizedSearch) return automaticDays
     return automaticDays.filter(dayRow => {
       const dayLabel = formatDayOnly(dayRow.day).toLowerCase()
-      const kindsText = dayRow.kinds.map(kind => automaticKindLabel(kind.action).toLowerCase()).join(' ')
+      const kindsText = dayRow.kinds.map(kind => auditActionCountLabel(kind.action).toLowerCase()).join(' ')
       return dayLabel.includes(normalizedSearch) || dayRow.day.includes(normalizedSearch) || kindsText.includes(normalizedSearch)
     })
   }, [automaticDays, normalizedSearch, useAutomaticDailySummary])
@@ -497,10 +445,10 @@ export function AuditHistoryPanel({
                               onClick={() => toggleRow(entry.id)}
                               className="inline-flex items-center gap-2 rounded-sm text-left text-copy-15-strong text-primary transition-colors hover:text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
                             >
-                              <span>{actionLabel(entry.action)}</span>
+                              <span>{auditActionLabel(entry)}</span>
                             </button>
                           ) : (
-                            <span>{actionLabel(entry.action)}</span>
+                            <span>{auditActionLabel(entry)}</span>
                           )}
                         </td>
                         {!projectName ? (
@@ -516,12 +464,12 @@ export function AuditHistoryPanel({
                         <td className="py-4 pr-4 text-copy-14 tabular-nums text-secondary max-md:py-0 max-md:pr-0">
                           {formatTimestamp(entry.createdAt)}
                         </td>
-                        <td className="py-4 text-right max-md:ml-auto max-md:py-0">
+                        <td className="py-3 text-right max-md:ml-auto max-md:py-0">
                           {expandable ? (
                             <button
                               type="button"
                               aria-expanded={isOpen}
-                              aria-label={`${isOpen ? 'Hide' : 'Show'} details for ${actionLabel(entry.action)}`}
+                              aria-label={`${isOpen ? 'Hide' : 'Show'} details for ${auditActionLabel(entry)}`}
                               onClick={() => toggleRow(entry.id)}
                               className="inline-flex size-8 items-center justify-center rounded-lg text-secondary transition-colors hover:bg-(--picked) hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) pointer-coarse:min-h-11 pointer-coarse:min-w-11"
                             >

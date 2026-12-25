@@ -23,6 +23,7 @@ import {
   parseMeasurementDraftEtagVersion,
   unconfirmedTargetNameMessage,
   validationError,
+  type AuditAction,
   type MeasurementDiscoveryRule,
   type MeasurementDraftAuthoring,
   type MeasurementDraftTarget,
@@ -277,7 +278,7 @@ interface CommitInput {
   authoring: MeasurementDraftAuthoring
   changed: boolean
   warnings: MeasurementDraftWarning[]
-  audit: { action: string; diff: Record<string, unknown> }
+  audit: { action: AuditAction; diff: Record<string, unknown> }
   discovery?: {
     sitemapUrl: string
     rule: MeasurementDiscoveryRule

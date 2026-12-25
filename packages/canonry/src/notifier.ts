@@ -4,7 +4,7 @@ import { answerPlace, deliverWebhook, webhookUserAgent, isScopedRun, measurement
 import type { AdvancedSignalTransition, AdvancedSignalTransitions, SentimentInstallState } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { auditLog, doctorHealthState, siteLivenessState, gbpLocations, gbpReviewRatings, gbpReviews, groupRunsByCreatedAt, insightNotifyState, notifications, projects, queries, querySnapshots, readNegativeReviewMaxStars, runs } from '@canonry/canonry-db'
-import type { CitationState, GbpReviewAlertState, MentionState, HealthAlertCopy, NotificationEvent, WebhookPayload, InsightWebhookPayload, HealthWebhookPayload, RatingWebhookPayload, ReviewAlertLocation, ReviewWebhookPayload, UnrecognizedAgentWebhookPayload } from '@canonry/canonry-contracts'
+import type { AuditAction, CitationState, GbpReviewAlertState, MentionState, HealthAlertCopy, NotificationEvent, WebhookPayload, InsightWebhookPayload, HealthWebhookPayload, RatingWebhookPayload, ReviewAlertLocation, ReviewWebhookPayload, UnrecognizedAgentWebhookPayload } from '@canonry/canonry-contracts'
 import { CitationStates, HEALTH_NO_LONGER_URGENT, MentionStates, businessProfileReviewsCover, isCitationStateMeasured, isNegativeReviewRating, readCitationState, resolveNegativeReviewMaxStars } from '@canonry/canonry-contracts'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 import type { RunCompletionOrigin, SentimentUnfavorableAnswer, SentimentWebhookPayload, SiteHealthIssueWebhookPayload } from '@canonry/canonry-contracts'
@@ -1919,12 +1919,12 @@ export class Notifier {
     return false
   }
 
-  private logDelivery(projectId: string, notificationId: string, event: string, status: string, error: string | null): void {
+  private logDelivery(projectId: string, notificationId: string, event: string, status: 'sent' | 'failed', error: string | null): void {
     this.db.insert(auditLog).values({
       id: crypto.randomUUID(),
       projectId,
       actor: 'scheduler',
-      action: `notification.${status}`,
+      action: `notification.${status}` satisfies AuditAction,
       entityType: 'notification',
       entityId: notificationId,
       diff: JSON.stringify({ event, error }),
