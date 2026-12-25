@@ -332,6 +332,8 @@
 
   h1, h2, h3, h4, h5, h6 {
     @apply text-heading-14;
+    /* A title that wraps on a phone leaves no single word on its last line. */
+    text-wrap: balance;
   }
 
   code, kbd, samp, pre {

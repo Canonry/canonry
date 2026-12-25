@@ -2299,7 +2299,8 @@ test('orders unified list tabs, uses plain check names, computes Fixed by stable
   const strip = numbersStrip()
   expect(within(strip).getByText('Things to fix')).not.toBeNull()
   expect(within(strip).getByText('1')).not.toBeNull()
-  expect(within(strip).getByText('1 more to look at')).not.toBeNull()
+  // The second line names the other list, and stays empty without one.
+  expect(within(strip).getByText('1 more worth a look')).not.toBeNull()
 
   const detailsList = screen.getByRole('tablist', { name: 'Agent Readiness lists' })
   expect(within(detailsList).getAllByRole('tab').map(tab => tab.textContent)).toEqual([
@@ -2356,6 +2357,12 @@ test('orders unified list tabs, uses plain check names, computes Fixed by stable
   expect(within(detailsList).getByRole('tab', { name: 'Pages 2' }).getAttribute('aria-selected')).toBe('true')
   expect(screen.getByText('was 50').getAttribute('title')).toBe('50 at the scan before')
   expect(screen.getByText('The page is too thin.')).not.toBeNull()
+
+  // Without a finding worth a look, neither the list nor a "0 more" is named.
+  act(() => { seedIssues(queryClient, 'run_1', [actionable]) })
+  await waitFor(() => expect(within(detailsList).queryByRole('tab', { name: /Worth a look/ })).toBeNull())
+  expect(within(strip).getByText('Things to fix')).not.toBeNull()
+  expect(within(strip).queryByText(/worth a look/)).toBeNull()
 })
 
 test('SiteAtlasMap renders six states, section dimming, and keyboard navigation', () => {

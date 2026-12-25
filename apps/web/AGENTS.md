@@ -467,6 +467,9 @@ Not scheduled, Not measured or an empty-list line for a value nobody has read.
 **Tables on a phone.** Give a wide table `stack-table` and put each column's name
 in `data-label` on its cells. Where the table has less than 760 px, each row becomes
 a labelled block and the columns that sort keep their buttons in one row above.
+A list whose rows open in place (Agent Readiness, Change history) takes its phone
+classes from `phone-rows.ts` instead: the name with the arrow at the end of the first
+line, then the facts, each with its column's word in a `md:hidden` span.
 The Overview table scrolls sideways instead. Keep its scroller `relative`, or its
 visually hidden headings widen the page.
 

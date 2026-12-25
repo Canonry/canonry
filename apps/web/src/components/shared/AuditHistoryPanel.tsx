@@ -11,6 +11,7 @@ import {
 
 import { heyClient } from '../../api.js'
 import { DataTableSearch, ShowMoreRows } from './DataTableControls.js'
+import { PHONE_ROW, PHONE_ROW_ARROW, PHONE_ROW_FACT, PHONE_ROW_NAME_BESIDE_ARROW } from './phone-rows.js'
 import { PeriodMenu } from './PeriodMenu.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import { formatSweepDay, formatTimestamp } from '../../lib/format-helpers.js'
@@ -436,8 +437,8 @@ export function AuditHistoryPanel({
 
                   return (
                     <Fragment key={entry.id}>
-                      <tr className="min-h-15 border-b border-(--line-row) max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:py-3">
-                        <td className="py-4 pr-4 text-copy-15-strong text-primary max-md:w-full max-md:py-0 max-md:pr-0">
+                      <tr className={cn('min-h-15 border-b border-(--line-row)', PHONE_ROW)}>
+                        <td className={cn('py-4 pr-4 text-copy-15-strong text-primary', PHONE_ROW_NAME_BESIDE_ARROW)}>
                           {expandable ? (
                             <button
                               type="button"
@@ -452,19 +453,19 @@ export function AuditHistoryPanel({
                           )}
                         </td>
                         {!projectName ? (
-                          <td className="py-4 pr-4 text-copy-14 text-secondary max-md:py-0 max-md:pr-0">
+                          <td className={cn('py-4 pr-4 text-copy-14 text-secondary', PHONE_ROW_FACT)}>
                             {entry.projectId
                               ? project ?? (deleted ? 'Deleted project' : 'Project unavailable')
                               : 'All projects'}
                           </td>
                         ) : null}
-                        <td className="py-4 pr-4 text-copy-14 text-secondary max-md:py-0 max-md:pr-0">
+                        <td className={cn('py-4 pr-4 text-copy-14 text-secondary', PHONE_ROW_FACT)}>
                           {clientLabel(entry)}
                         </td>
-                        <td className="py-4 pr-4 text-copy-14 tabular-nums text-secondary max-md:py-0 max-md:pr-0">
+                        <td className={cn('py-4 pr-4 text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}>
                           {formatTimestamp(entry.createdAt)}
                         </td>
-                        <td className="py-3 text-right max-md:ml-auto max-md:py-0">
+                        <td className={cn('py-3 text-right', PHONE_ROW_ARROW)}>
                           {expandable ? (
                             <button
                               type="button"

@@ -68,6 +68,7 @@ import { WriteButton } from '../shared/AccessControls.js'
 import { formatObservedInstantLabel, observedInstant } from '../shared/ChartPrimitives.js'
 import { DataTableSearch, ShowMoreRows } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { PHONE_ROW, PHONE_ROW_ARROW, PHONE_ROW_FACT, PHONE_ROW_NAME, PHONE_ROW_NAME_BESIDE_ARROW } from '../shared/phone-rows.js'
 import { PageHead } from './page-head.js'
 import { RankedList, type RankedListItem } from '../shared/RankedList.js'
 import { Field, Fields, Saves, Tick, Ticks } from '../shared/SettingRows.js'
@@ -2577,8 +2578,8 @@ export function SiteHealthSection({
                   const findingLabel = formatIssueFinding(issue.message)
                   return (
                     <Fragment key={issue.id}>
-                      <tr className="min-h-15 border-b border-(--line-row) max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:py-3">
-                        <td className="py-4 pr-4 text-copy-15-strong text-primary max-md:w-full max-md:py-0 max-md:pr-0">
+                      <tr className={cn('min-h-15 border-b border-(--line-row)', PHONE_ROW)}>
+                        <td className={cn('py-4 pr-4 text-copy-15-strong text-primary', PHONE_ROW_NAME_BESIDE_ARROW)}>
                           <button
                             type="button"
                             aria-expanded={isOpen}
@@ -2588,13 +2589,14 @@ export function SiteHealthSection({
                             <span data-quote="">{findingLabel}</span>
                           </button>
                         </td>
-                        <td className={cn('py-4 pr-4 text-copy-14 text-secondary max-md:py-0 max-md:pr-0', checkColWidth)}>
+                        <td className={cn('py-4 pr-4 text-copy-14 text-secondary', checkColWidth, PHONE_ROW_FACT)}>
                           <span title={factorRaw} className="block truncate">{factorPlain}</span>
                         </td>
-                        <td className="w-[130px] py-4 pr-4 text-copy-14 tabular-nums text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[130px] py-4 pr-4 text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}>
                           {issue.affectedPages.toLocaleString('en-US')} of {displayedPagesAudited.toLocaleString('en-US')}
+                          <span className="md:hidden"> pages</span>
                         </td>
-                        <td className="py-4 text-right max-md:ml-auto max-md:py-0">
+                        <td className={cn('py-4 text-right', PHONE_ROW_ARROW)}>
                           <button
                             type="button"
                             aria-expanded={isOpen}
@@ -2664,15 +2666,16 @@ export function SiteHealthSection({
                 const factorRaw = issue.factorId ? (factorNameMap.get(issue.factorId) ?? issue.factorId) : UNASSIGNED_FACTOR_PLAIN_NAME
                 const factorPlain = issue.factorId ? plainFactorName(issue.factorId, factorRaw) : UNASSIGNED_FACTOR_PLAIN_NAME
                 return (
-                  <tr key={issue.id} className="min-h-15 border-b border-(--line-row) max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:py-3">
-                    <td className="py-4 pr-4 text-copy-15-strong text-primary max-md:w-full max-md:py-0 max-md:pr-0">
+                  <tr key={issue.id} className={cn('min-h-15 border-b border-(--line-row)', PHONE_ROW)}>
+                    <td className={cn('py-4 pr-4 text-copy-15-strong text-primary', PHONE_ROW_NAME)}>
                       <span data-quote="">{formatIssueFinding(issue.message)}</span>
                     </td>
-                    <td className="w-[240px] py-4 pr-4 text-copy-14 text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                    <td className={cn('w-[240px] py-4 pr-4 text-copy-14 text-secondary', PHONE_ROW_FACT)}>
                       <span title={factorRaw} className="block truncate">{factorPlain}</span>
                     </td>
-                    <td className="w-[150px] py-4 text-right text-copy-14 tabular-nums text-secondary max-md:ml-auto max-md:w-auto max-md:py-0">
+                    <td className={cn('w-[150px] py-4 text-right text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}>
                       {issue.affectedPages.toLocaleString('en-US')}
+                      <span className="md:hidden"> {issue.affectedPages === 1 ? 'page' : 'pages'} fixed</span>
                     </td>
                   </tr>
                 )
@@ -2736,8 +2739,8 @@ export function SiteHealthSection({
 
                   return (
                     <Fragment key={factor.id}>
-                      <tr className="min-h-15 border-b border-(--line-row) max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:py-3">
-                        <td className="py-4 pr-4 text-copy-15-strong text-primary max-md:w-full max-md:py-0 max-md:pr-0">
+                      <tr className={cn('min-h-15 border-b border-(--line-row)', PHONE_ROW)}>
+                        <td className={cn('py-4 pr-4 text-copy-15-strong text-primary', PHONE_ROW_NAME_BESIDE_ARROW)}>
                           <button
                             type="button"
                             title={factor.name}
@@ -2748,23 +2751,23 @@ export function SiteHealthSection({
                             {plainName}
                           </button>
                         </td>
-                        <td className="w-[120px] py-4 pr-4 text-right text-copy-14 tabular-nums text-primary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[120px] py-4 pr-4 text-right text-copy-14 tabular-nums text-primary', PHONE_ROW_FACT)}>
                           <span className="md:hidden text-secondary">Score </span>
                           {Math.round(factor.avgScore)}
                         </td>
-                        <td className="w-[160px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[160px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}>
                           {factor.pagesPassing.toLocaleString('en-US')}
                           <span className="md:hidden"> pass</span>
                         </td>
-                        <td className="w-[130px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[130px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}>
                           {factor.pagesPartial.toLocaleString('en-US')}
                           <span className="md:hidden"> partly pass</span>
                         </td>
-                        <td className="w-[120px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[120px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}>
                           {factor.pagesFailing.toLocaleString('en-US')}
                           <span className="md:hidden"> fail</span>
                         </td>
-                        <td className="py-4 text-right max-md:ml-auto max-md:py-0">
+                        <td className={cn('py-4 text-right', PHONE_ROW_ARROW)}>
                           <button
                             type="button"
                             aria-expanded={isOpen}
@@ -2886,20 +2889,20 @@ export function SiteHealthSection({
 
                   return (
                     <Fragment key={page.nodeKey}>
-                      <tr className="min-h-15 border-b border-(--line-row) max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:py-3">
-                        <td className="py-4 pr-4 text-copy-15-strong text-primary max-md:w-full max-md:py-0 max-md:pr-0">
+                      <tr className={cn('min-h-15 border-b border-(--line-row)', PHONE_ROW)}>
+                        <td className={cn('py-4 pr-4 text-copy-15-strong text-primary', PHONE_ROW_NAME_BESIDE_ARROW)}>
                           <button
                             ref={pinnedPageUrl === page.url ? pinnedPageButtonRef : undefined}
                             type="button"
                             title={page.url}
                             aria-expanded={isOpen}
                             onClick={() => setOpenRowKey(isOpen ? null : page.url)}
-                            className="block max-w-full truncate text-left text-copy-15-strong text-primary transition-colors hover:text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                            className="block max-w-full truncate text-left text-copy-15-strong text-primary transition-colors hover:text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) max-md:whitespace-normal"
                           >
                             <span data-quote="">{display}</span>
                           </button>
                         </td>
-                        <td className="w-[110px] py-4 pr-4 text-right text-copy-14 tabular-nums text-primary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[110px] py-4 pr-4 text-right text-copy-14 tabular-nums text-primary', PHONE_ROW_FACT)}>
                           <span className="md:hidden text-secondary">Score </span>
                           {roundedPageScore ?? '—'}
                           {hasMultipleScans && roundedPageScore !== null && prevScore !== null && prevScore !== roundedPageScore && (
@@ -2912,16 +2915,16 @@ export function SiteHealthSection({
                           )}
                         </td>
                         <td
-                          className="w-[130px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary max-md:w-auto max-md:py-0 max-md:pr-0"
+                          className={cn('w-[130px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}
                           title={`${page.inboundUniqueEdges.toLocaleString('en-US')} ${page.inboundUniqueEdges === 1 ? 'link' : 'links'} to it`}
                         >
                           {page.inboundUniqueEdges.toLocaleString('en-US')}
                           <span className="md:hidden"> {page.inboundUniqueEdges === 1 ? 'link' : 'links'} to it</span>
                         </td>
-                        <td className="w-[190px] py-4 pr-4 text-copy-14 text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[190px] py-4 pr-4 text-copy-14 text-secondary', PHONE_ROW_FACT)}>
                           {pageDepthLabel(page.depth)}
                         </td>
-                        <td className="w-[140px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[140px] py-4 pr-4 text-right text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}>
                           {weakCount !== undefined ? (
                             <>
                               {weakCount.toLocaleString('en-US')}
@@ -2929,7 +2932,7 @@ export function SiteHealthSection({
                             </>
                           ) : '—'}
                         </td>
-                        <td className="py-4 text-right max-md:ml-auto max-md:py-0">
+                        <td className={cn('py-4 text-right', PHONE_ROW_ARROW)}>
                           <button
                             type="button"
                             aria-expanded={isOpen}
@@ -3011,11 +3014,11 @@ export function SiteHealthSection({
                 {visible.map(page => {
                   const display = pageDisplayCell(page.url, page.path, rootHost, crawlSiteHosts)
                   return (
-                    <tr key={page.nodeKey} className="min-h-15 border-b border-(--line-row) max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:py-3">
-                      <td className="py-4 pr-4 text-copy-15-strong text-primary max-md:w-full max-md:py-0 max-md:pr-0">
-                        <span data-quote="" title={page.url} className="block truncate">{display}</span>
+                    <tr key={page.nodeKey} className={cn('min-h-15 border-b border-(--line-row)', PHONE_ROW)}>
+                      <td className={cn('py-4 pr-4 text-copy-15-strong text-primary', PHONE_ROW_NAME)}>
+                        <span data-quote="" title={page.url} className="block truncate max-md:whitespace-normal">{display}</span>
                       </td>
-                      <td className="w-[360px] py-4 text-copy-14 text-secondary max-md:w-auto max-md:py-0">
+                      <td className={cn('w-[360px] py-4 text-copy-14 text-secondary', PHONE_ROW_FACT)}>
                         {unlistedReasonLabel(page.healthReason)}
                       </td>
                     </tr>
@@ -3079,26 +3082,26 @@ export function SiteHealthSection({
                   const countText = `${item.sources.length.toLocaleString('en-US')} ${item.sources.length === 1 ? 'page' : 'pages'}`
                   return (
                     <Fragment key={item.targetUrl}>
-                      <tr className="min-h-15 border-b border-(--line-row) max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-1 max-md:py-3">
-                        <td className="py-4 pr-4 text-copy-15-strong text-primary max-md:w-full max-md:py-0 max-md:pr-0">
+                      <tr className={cn('min-h-15 border-b border-(--line-row)', PHONE_ROW)}>
+                        <td className={cn('py-4 pr-4 text-copy-15-strong text-primary', PHONE_ROW_NAME_BESIDE_ARROW)}>
                           <button
                             type="button"
                             title={item.targetUrl}
                             aria-expanded={isOpen}
                             onClick={() => setOpenRowKey(isOpen ? null : item.targetUrl)}
-                            className="block max-w-full truncate text-left text-copy-15-strong text-primary transition-colors hover:text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
+                            className="block max-w-full truncate text-left text-copy-15-strong text-primary transition-colors hover:text-link focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) max-md:whitespace-normal"
                           >
                             <span data-quote="">{display}</span>
                           </button>
                         </td>
-                        <td className="w-[150px] py-4 pr-4 text-copy-14 text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[150px] py-4 pr-4 text-copy-14 text-secondary', PHONE_ROW_FACT)}>
                           {item.statusCode !== null ? `Error ${item.statusCode}` : 'Not known'}
                         </td>
-                        <td className="w-[150px] py-4 pr-4 text-copy-14 tabular-nums text-secondary max-md:w-auto max-md:py-0 max-md:pr-0">
+                        <td className={cn('w-[150px] py-4 pr-4 text-copy-14 tabular-nums text-secondary', PHONE_ROW_FACT)}>
                           <span className="md:hidden">Linked from </span>
                           {countText}
                         </td>
-                        <td className="py-4 text-right max-md:ml-auto max-md:py-0">
+                        <td className={cn('py-4 text-right', PHONE_ROW_ARROW)}>
                           <button
                             type="button"
                             aria-expanded={isOpen}
@@ -3367,7 +3370,7 @@ export function SiteHealthSection({
                   </span>
                 </div>
                 <div className="b mt-1 block min-h-6 whitespace-nowrap text-copy-14 text-secondary">
-                  {worthALookIssues.length.toLocaleString('en-US')} more to look at
+                  {worthALookIssues.length > 0 ? `${worthALookIssues.length.toLocaleString('en-US')} more worth a look` : null}
                 </div>
               </div>
             )}
