@@ -1,5 +1,5 @@
-import { MIN_DOMAIN_BRAND_KEY_LENGTH } from './answer-visibility.js'
-import { brandKeyFromText, brandWords, compileBrandAliases } from './brand-matching.js'
+import { MIN_DOMAIN_BRAND_KEY_LENGTH, usableBrandAliases } from './answer-visibility.js'
+import { brandKeyFromText, brandKeyLength, brandWords, compileBrandAliases, matcherMatchesText } from './brand-matching.js'
 
 /**
  * A Property name as Advanced Measurement reads it: NFKC, lowercased, split into
@@ -56,37 +56,46 @@ export interface MeasurementTargetNameIssue {
 }
 
 /**
- * Whether neighboring words of a Property's name spell a brand name. A name read
- * from a page address can split the brand ("At T Store") or join it ("Hm Soho"),
- * and a brand can have two letters ("HP"). In an answer such short matches would
- * be noise, but this text is a name on the brand's own site.
+ * A check whether a name includes one of the project's brand names, or null when
+ * none of them could be found in one. It reads a name as an answer is read, and
+ * short brands also by their own words in a row: an answer ignores brands of two
+ * letters ("HP"), and a name made from a page address has lost the signs that
+ * hold three together ("At T Store"). Other words that happen to spell a short
+ * brand are not it: "Crowns In A Day" is not about INA.
  */
-function nameIncludesBrand(name: string, brandKeys: ReadonlySet<string>): boolean {
-  const words = brandWords(name)
-  return words.some((_, start) => {
-    let key = ''
-    return words.slice(start).some(word => brandKeys.has(key += word))
+function brandFinder(brandNames: readonly string[]): ((name: string) => boolean) | null {
+  const brands = compileBrandAliases(usableBrandAliases(brandNames))
+  const shortBrands = brandNames.map(brandWords).filter(words => {
+    const length = brandKeyLength(words.join(''))
+    return length === 2 || (length === 3 && words.length > 1)
   })
+  if (brands.keys.size === 0 && shortBrands.length === 0) return null
+  return name => {
+    if (matcherMatchesText(brands, name)) return true
+    const words = brandWords(name)
+    return shortBrands.some(brand => words.some((_, start) => brand.every((word, at) => word === words[start + at])))
+  }
 }
 
 /**
  * Advisory checks on the names an operator gives a Property. At most one issue
  * per entry, the most specific first. `brandNames` are the project's brand
- * names; with none, the brand check is skipped rather than flagging every name.
- * Nothing here blocks a save: the publish review owns refusals.
+ * names; with none that a name could include, the brand check is skipped rather
+ * than flagging every name. Nothing here blocks a save: the publish review owns
+ * refusals.
  */
 export function measurementTargetNameIssues(input: {
   aliases: readonly string[]
   identityAliases?: readonly string[]
   brandNames: readonly string[]
 }): MeasurementTargetNameIssue[] {
-  const brandKeys = compileBrandAliases(input.brandNames).keys
+  const includesBrand = brandFinder(input.brandNames)
   const issues: MeasurementTargetNameIssue[] = []
   input.aliases.forEach((value, index) => {
     if (!value.trim()) return
     if (brandKeyFromText(value).length < MEASUREMENT_TARGET_NAME_MIN_KEY_LENGTH) {
       issues.push({ code: MeasurementTargetNameIssueCodes.short, field: 'aliases', index, value })
-    } else if (brandKeys.size > 0 && !nameIncludesBrand(value, brandKeys)) {
+    } else if (includesBrand && !includesBrand(value)) {
       issues.push({ code: MeasurementTargetNameIssueCodes.withoutBrand, field: 'aliases', index, value })
     }
   })

@@ -55,15 +55,21 @@ describe('measurementTargetNameIssues', () => {
     // With no brand to look for there is nothing to check against, so nothing is flagged.
     expect(measurementTargetNameIssues({ aliases, brandNames: [] })).toEqual([])
     expect(measurementTargetNameIssues({ aliases, brandNames: ['&'] })).toEqual([])
+    expect(measurementTargetNameIssues({ aliases, brandNames: ['X'] })).toEqual([])
   })
 
-  // A name read from a page address has no signs left, so a brand can arrive split or joined.
+  // A name read from a page address has no signs left, so "AT&T" arrives as "At T".
   it.each([
-    ['HP Store Dallas', true], ['Dallas HP', true], ['Laser Printers', false], ['HPE Servers', false],
-    ['AT&T Store', true], ['At T Store Dallas', true], ['Hat Trick Store', false],
-    ['H&M Soho', true], ['Hm Soho', true], ['H M Soho', true], ['Home Soho', false],
-  ])('looks for brands of two letters or with signs too: %s', (name, included) => {
-    const issues = measurementTargetNameIssues({ aliases: [name], brandNames: ['HP', 'Hewlett-Packard', 'AT&T', 'H&M'] })
+    ['HP', 'HP Store Dallas', true], ['HP', 'Dallas HP', true], ['HP', 'Laser Printers', false], ['HP', 'HPE Servers', false],
+    ['AT&T', 'AT&T Store', true], ['AT&T', 'At T Store Dallas', true], ['AT&T', 'Hat Trick Store', false],
+    ['H&M', 'H&M Soho', true], ['H&M', 'H M Soho', true], ['H&M', 'Home Soho', false],
+    ['C&A', 'C A Berlin', true], ['C&A', 'Los Angeles CA', false],
+    ['INA', 'INA Larkfield', true], ['INA', 'Crowns In A Day', false], ['ISA', 'What Is A Crown', false],
+    ['247', '247 Towing', true], ['247', '24 7 Towing', false],
+    // An answer's own rules hold here too.
+    ['UPS', 'The Ups Store', true], ['UPS', 'Follow-Ups', false], ['Kia', 'Hyundai-Kia Downtown', false],
+  ])('finds the short brand %s only by its own words: %s', (brand, name, included) => {
+    const issues = measurementTargetNameIssues({ aliases: [name], brandNames: [brand] })
     expect(issues.map(issue => issue.code)).toEqual(included ? [] : [MeasurementTargetNameIssueCodes.withoutBrand])
   })
 
