@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForDispatch } from './helpers/wait-for-dispatch.js'
 import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { and, eq } from 'drizzle-orm'
-import { queries, seoBudgets, seoJobs, seoTasks } from '@canonry/canonry-db'
+import { queries, seoBudgets, seoJobs, seoProfiles, seoTasks } from '@canonry/canonry-db'
 import type { SeoMarketRanking, SeoTask } from '@canonry/canonry-contracts'
 import type { SeoInstallConfig } from '@canonry/canonry-config'
 import { SeoRuntime } from '../src/seo-runtime.js'
@@ -367,6 +367,34 @@ describe('cloro SEO connection', () => {
     const refused = await h.app.inject({ method: 'PUT', url: '/api/v1/projects/alpha/seo/profiles/main', payload: { ...seoProfileFixture, connectionId: 'rankings' } })
     expect(refused.statusCode).toBe(400)
     expect(refused.json().error.message).toMatch(/does not support every requested capability/)
+  })
+
+  it('refuses a depth past result 30 when a cloro profile is saved or quoted', async () => {
+    const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { rankings: { provider: 'cloro', label: 'Search rankings', enabled: true, apiKey: 'test-secret', creditMicros: 800 } } }
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
+    const runtime = new SeoRuntime(h.db, () => config)
+    cleanups.push(async () => { await runtime.stop(); await h.close() })
+    h.db.insert(queries).values({ id: 'q1', projectId: 'alpha', query: 'solar installer', createdAt: new Date().toISOString() }).run()
+    const base = '/api/v1/projects/alpha/seo'
+    const profile = (depth: number) => ({
+      ...seoProfileFixture, connectionId: 'rankings', name: 'Market rankings', capabilities: ['market-rankings'], keywords: [], targets: [{ kind: 'domain', value: 'alpha.com', includeSubdomains: true }],
+      scope: { kind: 'project' }, rankings: { locations: [], depth, device: 'desktop', searchText: 'query' },
+    })
+    const refusal = { code: 'VALIDATION_ERROR', message: 'cloro checks Google results up to position 30 only. Set a result depth of 10, 20 or 30 for this connection.' }
+    const deep = await h.app.inject({ method: 'PUT', url: `${base}/profiles/markets`, payload: profile(50) })
+    expect([deep.statusCode, deep.json().error]).toEqual([400, refusal])
+    const saved = await h.app.inject({ method: 'PUT', url: `${base}/profiles/markets`, payload: profile(30) })
+    expect(saved.statusCode, saved.body).toBe(200)
+    const quote = () => h.app.inject({ method: 'POST', url: `${base}/refresh-intents`, payload: { profileId: 'markets' } })
+    expect((await quote()).statusCode).toBe(200)
+    // A depth-50 profile saved before the limit is refused when it is quoted.
+    const stored = h.db.select().from(seoProfiles).where(eq(seoProfiles.id, 'markets')).get()!
+    h.db.update(seoProfiles).set({ input: { ...stored.input, rankings: { ...stored.input.rankings!, depth: 50 } } }).where(eq(seoProfiles.id, 'markets')).run()
+    const quoted = await quote()
+    expect([quoted.statusCode, quoted.json().error]).toEqual([400, refusal])
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   /** A market-rankings refresh of two tracked queries at depth 10 through a cloro connection (5 credits at 800 microUSD a search). */

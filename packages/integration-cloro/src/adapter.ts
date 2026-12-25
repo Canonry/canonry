@@ -11,6 +11,11 @@ import { countryOfCriterion, countryOfName } from './countries.js'
 /** cloro accepts a Google query of up to 10,000 characters. */
 const MAX_SEARCH_TEXT_LENGTH = 10_000
 const RESULTS_PER_PAGE = 10
+/**
+ * Since 2026-12-16 cloro refuses a Google search that reaches past result 30 with a 400, because
+ * Google asks for sign-in on results page 4 and later.
+ */
+const MAX_DEPTH = 30
 
 /**
  * Credits for one sync Google search, from cloro's pricing guide (checked 2026-11-18): 3 for the
@@ -67,6 +72,7 @@ function searchPayload(request: SeoAdapterRequest): Record<string, unknown> {
   if (!seoRankingSettingsSchema.shape.depth.safeParse(search.depth).success || !seoDeviceSchema.safeParse(search.device).success) {
     throw validationError('Market rankings need a result depth from 10 to 100 in steps of 10 and a device.')
   }
+  if (search.depth > MAX_DEPTH) throw validationError(`cloro checks Google results up to position ${MAX_DEPTH} only. Set a result depth of 10, 20 or 30 for this connection.`)
   if (search.markets.length === 0) throw validationError('Market rankings need at least one market for each search.')
   if (!Number.isSafeInteger(request.locationCode) || request.locationCode <= 0 || !/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*$/i.test(request.languageCode)) {
     throw validationError('Check the SEO provider location and language.')

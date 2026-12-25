@@ -60,12 +60,12 @@ describe('cloro market rankings', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const adapter = createCloroSeoAdapter(credentials)
-    // 3 credits for page 1, 2 for each further page and 2 for sync (5, 7 and 23 credits at 800 microUSD), and 0.1 credits (80 microUSD) for each result's possible redirect lookup.
+    // 3 credits for page 1, 2 for each further page and 2 for sync (5, 7 and 9 credits at 800 microUSD), and 0.1 credits (80 microUSD) for each result's possible redirect lookup.
     expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 10 } })).toEqual({ maxCostMicros: 4_800, catalogRevision: 'cloro-google-sync-2026-12-07' })
     expect(adapter.estimate(request).maxCostMicros).toBe(7_200)
     // Each lookup receipt rounds 0.1 credits up to whole microUSD (80.5 to 81), so the estimate keeps the rounded amount: 5 × 805 + 10 × 81.
     expect(createCloroSeoAdapter({ ...credentials, creditMicros: 805 }).estimate({ ...request, search: { ...request.search!, depth: 10 } }).maxCostMicros).toBe(4_835)
-    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 100 } }).maxCostMicros).toBe(26_400)
+    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 30 } }).maxCostMicros).toBe(9_600)
     expect(adapter.capabilities).toEqual([SeoCapabilities['market-rankings']])
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -91,6 +91,10 @@ describe('cloro market rankings', () => {
     }
     expect(() => adapter.estimate({ ...request, capability: SeoCapabilities['keyword-metrics'] })).toThrow(/market rankings only/)
     expect(() => adapter.estimate({ ...request, search: { ...request.search!, depth: 25 } })).toThrow(/depth/)
+    // Since 2026-12-16 cloro answers a search past result 30 with a 400, so a deeper search is refused before it is sent.
+    for (const depth of [40, 50, 100]) {
+      expect(() => adapter.estimate({ ...request, search: { ...request.search!, depth } })).toThrow('cloro checks Google results up to position 30 only. Set a result depth of 10, 20 or 30 for this connection.')
+    }
     expect(() => adapter.estimate({ ...request, keywords: ['a', 'b'] })).toThrow(/one tracked query/)
   })
 
