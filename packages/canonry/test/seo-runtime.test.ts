@@ -420,6 +420,24 @@ describe('cloro SEO connection', () => {
     expect(h.holds()).toEqual([[0, 8000], [0, 8000], [0, 8000]])
   })
 
+  it('settles a search with a 0.1-credit redirect lookup and runs the next search', async () => {
+    let searches = 0
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/goto')) return Response.json({ url: 'https://forum.example.org/thread/1' }, { headers: { 'X-Credits-Charged': '0.1', 'X-Request-ID': 'goto-1' } })
+      const answer = await cloroAnswer(init).json() as { success: true; result: { organicResults: Record<string, unknown>[] } }
+      // In the first search, result 1 shows no address, so only a redirect lookup names its site.
+      if (++searches === 1) answer.result.organicResults[0] = { position: 1, link: null, displayedLink: '', redirectLink: 'https://www.google.com/goto?url=CAES' }
+      return Response.json(answer, { headers: { 'X-Credits-Charged': '5', 'X-Request-ID': `request-${searches}` } })
+    })
+    const h = await cloroRefresh(fetch)
+    h.runtime.start()
+    await vi.waitFor(() => expect(h.status()).toBe('completed'), { timeout: 5000 })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://api.cloro.dev/v1/monitor/google', 'https://api.cloro.dev/v1/monitor/google/goto', 'https://api.cloro.dev/v1/monitor/google'])
+    expect((await h.rows()).map(row => [row.searchText, row.searchStatus, row.rankOrganic])).toEqual([['home battery', 'completed', 7], ['solar installer', 'completed', 4]])
+    // Two searches at 5 credits and one lookup at 0.1 credits, at 800 microUSD a credit: 4,000 + 4,000 + 80.
+    expect(h.holds()).toEqual([[0, 8080], [0, 8080], [0, 8080]])
+  })
+
   it('waits for a cloro search that ends after 90 seconds, saves its result and charge once, and runs the next search', async () => {
     let finish = () => {}
     const fetch = vi.fn((_url: string, init?: RequestInit) => fetch.mock.calls.length === 1

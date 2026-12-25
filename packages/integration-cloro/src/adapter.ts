@@ -5,7 +5,7 @@ import {
   compareText, emptySeoResults, normalizeHostname, registrableDomain, seoDeviceSchema, seoRankingSettingsSchema, validationError,
   type SeoAdapter, type SeoAdapterEstimate, type SeoAdapterReceipt, type SeoAdapterRequest, type SeoAdapterResult, type SeoMarketRanking, type SeoTarget,
 } from '@canonry/canonry-contracts'
-import { cloroFetch, CloroTransportError, REQUEST_DEADLINE_MS, type CloroCredentials } from './client.js'
+import { cloroFetch, CloroTransportError, costMicros, REQUEST_DEADLINE_MS, type CloroCredentials } from './client.js'
 import { countryOfCriterion, countryOfName } from './countries.js'
 
 /** cloro accepts a Google query of up to 10,000 characters. */
@@ -24,10 +24,13 @@ function searchCredits(depth: number): number {
 /**
  * A `/v1/monitor/google/goto` call names the site of a result that has only a Google redirect, or
  * resolves the target's page address. Each result needs at most one, so a search makes at most
- * `depth` of them. cloro charges 0 credits for one on a paid account and 1 credit on an unpaid
- * one, so the estimate keeps 1 credit for each result.
+ * `depth` of them. Since 2026-12-07 cloro charges 0.1 credits for a successful one and nothing for
+ * a failed one. Each receipt rounds 0.1 credits up to whole microUSD, so the estimate keeps that
+ * rounded amount for each result.
  */
-const LOOKUP_CREDITS_PER_RESULT = 1
+function lookupMicros(creditMicros: number): number {
+  return Math.ceil(creditMicros / 10)
+}
 
 /**
  * Where cloro searches from. A Google Ads country criterion (2840 is the United States) is sent
@@ -245,10 +248,9 @@ async function resolveRedirect(auth: CloroCredentials, redirect: string, signal?
     const response = await cloroFetch(auth, 'monitor/google/goto', { url: redirect }, signal)
     const parsed = gotoSchema.safeParse(response.body)
     const url = parsed.success ? parseUrl(parsed.data.url) : null
-    const cost = response.creditsCharged === null ? null : response.creditsCharged * auth.creditMicros
     return {
       url: url && /^https?:$/.test(url.protocol) && !isGoogleRedirect(url) ? url.href : null,
-      task: { remoteTaskId: response.requestId, statusCode: response.status, costMicros: cost },
+      task: { remoteTaskId: response.requestId, statusCode: response.status, costMicros: costMicros(response.creditsCharged, auth.creditMicros) },
     }
   } catch (error) {
     const refused = error instanceof CloroTransportError
@@ -261,7 +263,6 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
   const auth = { apiKey: credentials.apiKey.trim(), creditMicros: credentials.creditMicros }
   // cloro accounts have no login, so the funding identity is a hash of the key: a new key is a new ledger.
   const accountKey = createHash('sha256').update(`cloro:${auth.apiKey}`).digest('hex')
-  const micros = (count: number | null) => count === null ? null : count * auth.creditMicros
   return {
     provider: SeoProviders.cloro,
     accountKey,
@@ -269,7 +270,7 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
     requestTimeoutMs: REQUEST_DEADLINE_MS,
     estimate(request): SeoAdapterEstimate {
       searchPayload(request)
-      return { maxCostMicros: (searchCredits(request.search!.depth) + LOOKUP_CREDITS_PER_RESULT * request.search!.depth) * auth.creditMicros, catalogRevision: 'cloro-google-sync-2026-11-18' }
+      return { maxCostMicros: searchCredits(request.search!.depth) * auth.creditMicros + request.search!.depth * lookupMicros(auth.creditMicros), catalogRevision: 'cloro-google-sync-2026-12-07' }
     },
     async execute(request, options): Promise<SeoAdapterResult> {
       const payload = searchPayload(request)
@@ -278,7 +279,7 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
       try {
         const response = await cloroFetch(auth, 'monitor/google', payload, options?.signal)
         const fetchedAt = new Date().toISOString()
-        const tasks: SeoAdapterReceipt[] = [{ remoteTaskId: response.requestId, statusCode: response.status, costMicros: micros(response.creditsCharged) }]
+        const tasks: SeoAdapterReceipt[] = [{ remoteTaskId: response.requestId, statusCode: response.status, costMicros: costMicros(response.creditsCharged, auth.creditMicros) }]
         let sites: OrganicSite[]
         try {
           sites = organicSites(response.body)

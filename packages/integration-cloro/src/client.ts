@@ -8,8 +8,8 @@ export interface CloroCredentials {
 
 export interface CloroResponse {
   status: number
-  /** `X-Credits-Charged`: the credits cloro billed for this request, or null when the header is missing. */
-  creditsCharged: number | null
+  /** `X-Credits-Charged` as cloro sent it, such as `5` or `0.1`, or null when the header is missing or is not a number. */
+  creditsCharged: string | null
   requestId: string | null
   /** The decoded JSON body, or null when it could not be read. The status, ID and charge are kept either way. */
   body: unknown
@@ -44,10 +44,23 @@ const MAX_RETRIES = 2
  */
 export const REQUEST_DEADLINE_MS = 2 * TIMEOUT_MS + MAX_RETRIES * MAX_RETRY_DELAY_MS
 
-function credits(value: string | null): number | null {
-  if (value === null || !/^\d+$/.test(value.trim())) return null
-  const parsed = Number(value.trim())
-  return Number.isSafeInteger(parsed) ? parsed : null
+/** cloro charges whole credits for a search and 0.1 credits for a redirect lookup, so the header can be a decimal. */
+function credits(value: string | null): string | null {
+  const text = value?.trim() ?? ''
+  return /^\d+(?:\.\d+)?$/.test(text) ? text : null
+}
+
+/**
+ * The money value of a charge in whole microUSD, rounded up. The charge stays decimal text until
+ * here, because a binary float makes 0.1 credits at 800 microUSD 80.00000000000001, not 80.
+ * Null when the charge is unknown or too large to count.
+ */
+export function costMicros(charged: string | null, creditMicros: number): number | null {
+  if (charged === null) return null
+  const [whole = '', fraction = ''] = charged.split('.')
+  const scale = 10n ** BigInt(fraction.length)
+  const micros = (BigInt(whole + fraction) * BigInt(creditMicros) + scale - 1n) / scale
+  return micros <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(micros) : null
 }
 
 /** `path` is the API path under `/v1/`, such as `monitor/google`. */
