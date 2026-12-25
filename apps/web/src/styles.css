@@ -1509,7 +1509,8 @@
   }
 
   .segmented-option {
-    @apply rounded-md px-3 py-[5px] text-secondary transition-colors text-copy-15-strong;
+    /* A little narrower on a phone, so "Non-brand / Branded" fits beside "All markets" at 390 px. */
+    @apply rounded-md px-3 py-[5px] text-secondary transition-colors text-copy-15-strong max-sm:px-2.5;
     @apply hover:text-heading;
     @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500/50;
   }
