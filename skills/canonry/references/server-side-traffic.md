@@ -1323,8 +1323,10 @@ therefore return, alongside the unchanged `crawlerHits` total:
   breakdown; the five buckets sum to `crawlerHits`, and
   `content + infra + other == crawlerHits`. `other` captures non-page downloads
   and feeds (PDF, CSV, RSS) plus WordPress polling endpoints that are not page
-  reads (`/feed`, `/<path>/feed`, `/wp-json/...`, `xmlrpc.php`, `wp-cron.php`), so
-  they stay out of `crawlerContentHits`.
+  reads (`/feed`, `/<path>/feed`, `/wp-json/...`, `xmlrpc.php`, `wp-cron.php`)
+  and API calls under a root `/api/` folder, so they stay out of
+  `crawlerContentHits`. Pages about an API still count as content: `/api`
+  itself, `/docs/api/...` and `/api/<page>.html`.
 
 Each crawler row from `traffic events` also carries a `pathClass`
 (`content | sitemap | robots | asset | other`). The dashboard leads with the
