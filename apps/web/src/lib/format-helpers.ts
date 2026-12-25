@@ -135,12 +135,14 @@ export function viewerIsoDay(iso: string): string {
 /**
  * A clock time in the viewer's zone, which it names: "5:41 AM EST". People in
  * different zones read the same page and send each other its times. An hour
- * bucket leaves out the minutes ("5 AM EST").
+ * bucket leaves out the minutes ("5 AM EST"), unless the zone puts it on the
+ * half hour ("10:30 AM GMT+5:30").
  */
 export function formatClock(iso: string, precision: 'hour' | 'minute' | 'second' = 'minute'): string {
-  return new Date(iso).toLocaleTimeString('en-US', {
+  const date = new Date(iso)
+  return date.toLocaleTimeString('en-US', {
     hour: 'numeric',
-    ...(precision === 'hour' ? {} : { minute: '2-digit' }),
+    ...(precision === 'hour' && date.getMinutes() === 0 ? {} : { minute: '2-digit' }),
     ...(precision === 'second' ? { second: '2-digit' } : {}),
     timeZoneName: 'short',
   })
