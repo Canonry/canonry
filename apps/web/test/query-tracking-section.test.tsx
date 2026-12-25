@@ -1546,6 +1546,15 @@ test('requires a market for a saved market template before sending its identity 
   fireEvent.change(screen.getByLabelText('Query source'), { target: { value: 'template' } })
   expect(screen.getByRole('alert').textContent).toBe('Tick a market for this template.')
 
+  // "Every Property" hides the markets, so it has to go first.
+  const every = screen.getByRole('checkbox', { name: /^Every Property/ })
+  fireEvent.click(every)
+  expect(screen.queryByRole('checkbox', { name: 'New York (1)' })).toBeNull()
+  expect(screen.getByRole('alert').textContent).toBe('Untick Every Property, then tick a market for this template.')
+  expect(screen.getByLabelText('Saved template').parentElement?.textContent).toContain('This template also needs a market. Untick Every Property under Check for, then tick one.')
+  fireEvent.click(every)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme' }))
+
   fireEvent.click(screen.getByRole('checkbox', { name: 'New York (1)' }))
   expect(screen.queryByRole('alert')).toBeNull()
   fireEvent.click(review)
@@ -1611,23 +1620,31 @@ test('keeps simple measurements classifier-only with no Check for choices and ne
   })
 })
 
-test('tells a simple project that a market template cannot be used, without naming Check for', async () => {
+test.each([
+  { project: 'a simple project', mode: 'simple' as const },
+  { project: 'an Advanced project without markets', mode: 'advanced' as const },
+])('tells $project that a market template cannot be used, without sending anyone to Check for', async ({ mode }) => {
   const template = {
     id: 'template-market', projectId: 'project-demo', name: 'Market comparison', description: null,
     pattern: 'Best {property} provider in {market}', variables: ['property', 'market'],
     createdAt: '2026-09-01T12:00:00.000Z', updatedAt: '2026-09-04T12:00:00.000Z',
   }
-  installWorkspaceApi(undefined, [template], { ...workspace(), mode: 'simple', groups: [], markets: [] })
+  installWorkspaceApi(undefined, [template], { ...workspace(), mode, groups: [], markets: [] })
   renderWorkspace()
 
   await screen.findByText('Acme pricing')
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query source'), { target: { value: 'template' } })
   fireEvent.change(screen.getByLabelText('Saved template'), { target: { value: 'template-market' } })
-  expect(screen.getByText('This template needs a market, and this project has no markets. Write a query instead.')).toBeTruthy()
-  expect(screen.queryByText(/Check for/)).toBeNull()
+  const useless = 'This template needs a market, and this project has no markets. Write a query instead.'
+  expect(screen.getByText(useless)).toBeTruthy()
+  expect(screen.queryByText(/under Check for/)).toBeNull()
+  if (mode === 'advanced') {
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Every Property/ }))
+    chooseContext()
+  }
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
-  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(screen.getAllByRole('alert').map(alert => alert.textContent)).toEqual([useless])
   expect(document.activeElement).toBe(screen.getByLabelText('Saved template'))
 })
 

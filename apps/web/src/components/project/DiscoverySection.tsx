@@ -1561,13 +1561,16 @@ function missingInput(action: TrackingAction, draft: TrackingDraft, workspace: Q
   if (action.kind === 'edit') return draft.text.trim() ? {} : { query: SOURCE_MISSING.manual }
   const missing: MissingInput = {}
   if (!sourceInputForDraft(draft)) missing.query = SOURCE_MISSING[draft.source]
-  if (workspace.mode === 'simple') {
-    if (needsTemplateMarket(draft)) missing.query = NO_MARKET_FOR_TEMPLATE
-    return missing
-  }
+  const needsMarket = needsTemplateMarket(draft)
+  if (needsMarket && !workspaceHasMarkets(workspace)) missing.query = NO_MARKET_FOR_TEMPLATE
+  if (workspace.mode === 'simple') return missing
   if (!draft.wholeSite && draft.targetKeys.length + draft.groupKeys.length + draft.marketKeys.length === 0) {
     missing.destination = `Tick at least one ${destinationKinds(workspace)}.`
-  } else if (needsTemplateMarket(draft)) missing.destination = 'Tick a market for this template.'
+  } else if (needsMarket && workspaceHasMarkets(workspace)) {
+    missing.destination = draft.wholeSite
+      ? 'Untick Every Property, then tick a market for this template.'
+      : 'Tick a market for this template.'
+  }
   if (!hasMarketOnlyAudience(draft) && draft.contexts.length === 0) missing.context = 'Choose a location and engines.'
   return missing
 }
@@ -1576,6 +1579,11 @@ function missingInput(action: TrackingAction, draft: TrackingDraft, workspace: Q
 function destinationKinds({ groups, markets }: QueryTrackingWorkspaceResponse): string {
   const others = [...(groups.length > 0 ? ['group'] : []), ...(markets.length > 0 ? ['market'] : [])]
   return others.length === 0 ? 'Property' : `${['Property', ...others.slice(0, -1)].join(', ')} or ${others.at(-1)}`
+}
+
+/** Only an Advanced project can name a market in a query. */
+function workspaceHasMarkets({ mode, markets }: QueryTrackingWorkspaceResponse): boolean {
+  return mode === 'advanced' && markets.length > 0
 }
 
 function hasMarketOnlyAudience(draft: TrackingDraft): boolean {
@@ -1887,7 +1895,7 @@ function NewQueryFields({ workspace, templates, draft, missing, onDraftChange }:
       {draft.source === 'manual' ? <QueryTextField label="Query" draft={draft} missing={missing.query} onDraftChange={onDraftChange} /> : null}
 
       {draft.source === 'template' ? (
-        <TemplateSourceField templates={templates} advanced={advanced} draft={draft} missing={missing.query} onDraftChange={onDraftChange} />
+        <TemplateSourceField templates={templates} hasMarkets={workspaceHasMarkets(workspace)} draft={draft} missing={missing.query} onDraftChange={onDraftChange} />
       ) : null}
 
       {draft.source === 'research' ? (
@@ -1977,14 +1985,15 @@ function ClassificationField({ draft, canKeep = false, help, onDraftChange }: Dr
   )
 }
 
-function TemplateSourceField({ templates, advanced, draft, missing, onDraftChange }: DraftFieldProps & {
+function TemplateSourceField({ templates, hasMarkets, draft, missing, onDraftChange }: DraftFieldProps & {
   templates: readonly MeasurementQueryTemplate[]
-  advanced: boolean
+  hasMarkets: boolean
   missing?: string
 }) {
   const needsMarket = needsTemplateMarket(draft)
   // Without markets nothing else in the form can help, so this does not wait for Review.
-  const error = missing ?? (needsMarket && !advanced ? NO_MARKET_FOR_TEMPLATE : undefined)
+  const error = missing ?? (needsMarket && !hasMarkets ? NO_MARKET_FOR_TEMPLATE : undefined)
+  const where = draft.wholeSite ? 'Untick Every Property under Check for, then tick one.' : 'Tick one under Check for.'
   return (
     <MissingMark missing={missing}>
       <Field
@@ -1992,7 +2001,7 @@ function TemplateSourceField({ templates, advanced, draft, missing, onDraftChang
         label="Saved template"
         htmlFor="tracking-template-source"
         error={error}
-        help={draft.template ? <>{draft.template}{needsMarket && advanced ? <><br />This template also needs a market. Tick one under Check for.</> : null}</> : undefined}
+        help={draft.template ? <>{draft.template}{needsMarket && hasMarkets ? <><br />This template also needs a market. {where}</> : null}</> : undefined}
       >
         <select
           id="tracking-template-source"
