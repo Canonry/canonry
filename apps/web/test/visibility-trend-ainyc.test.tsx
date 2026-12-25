@@ -86,7 +86,7 @@ function renderAinycEmbed(window: 'all' | '7d' = 'all', props: { sweepTimes?: re
     <QueryClientProvider client={queryClient}>
       <VisibilityTrendSection
         projectName="ainyc"
-        competitorDomains={['pbjmarketing.com']}
+        competitors={[{ domain: 'pbjmarketing.com', label: 'PBJ Marketing' }]}
         queryTexts={QUERY_TEXTS}
         classifyQuery={classifyQuery}
         {...props}
@@ -327,7 +327,7 @@ test('share of voice separates non-brand from branded answers and compares track
           sourceResults: 44,
           brands: [
             { domain: 'canonry.ai', label: 'Canonry', mentionCount: 12, citationCount: 8, shareOfVoice: 34.2857 },
-            { domain: 'pbjmarketing.com', label: 'pbjmarketing', mentionCount: 23, citationCount: 12, shareOfVoice: 65.7143 },
+            { domain: 'pbjmarketing.com', label: 'PBJ Marketing', mentionCount: 23, citationCount: 12, shareOfVoice: 65.7143 },
           ],
         },
         {
@@ -339,7 +339,7 @@ test('share of voice separates non-brand from branded answers and compares track
           sourceResults: 44,
           brands: [
             { domain: 'canonry.ai', label: 'Canonry', mentionCount: 13, citationCount: 10, shareOfVoice: 31.707317 },
-            { domain: 'pbjmarketing.com', label: 'pbjmarketing', mentionCount: 28, citationCount: 16, shareOfVoice: 68.292683 },
+            { domain: 'pbjmarketing.com', label: 'PBJ Marketing', mentionCount: 28, citationCount: 16, shareOfVoice: 68.292683 },
           ],
         },
       ],
@@ -363,7 +363,7 @@ test('share of voice separates non-brand from branded answers and compares track
           sourceResults: 12,
           brands: [
             { domain: 'canonry.ai', label: 'Canonry', mentionCount: 12, citationCount: 12, shareOfVoice: 100 },
-            { domain: 'pbjmarketing.com', label: 'pbjmarketing', mentionCount: 0, citationCount: 0, shareOfVoice: 0 },
+            { domain: 'pbjmarketing.com', label: 'PBJ Marketing', mentionCount: 0, citationCount: 0, shareOfVoice: 0 },
           ],
         },
       ],
@@ -464,7 +464,7 @@ test('share of voice separates non-brand from branded answers and compares track
         projectName="ainyc"
         projectLabel="Canonry"
         domain="canonry.ai"
-        competitorDomains={['pbjmarketing.com']}
+        competitors={[{ domain: 'pbjmarketing.com', label: 'PBJ Marketing' }]}
         evidence={[]}
         queryClassSplit
       />

@@ -14,6 +14,7 @@ import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { CHART_SERIES_COLORS, CHART_TONE } from '../shared/ChartPrimitives.js'
 import { DataTablePagination, useClientTable } from '../shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../shared/SegmentedRadioGroup.js'
+import { competitorNamer, type NamedCompetitor } from '../../lib/companies-named.js'
 import { brandColors, brandLabels } from './brand-colors.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
 import type { VisibilitySelectionState } from '../../lib/measurement-view-url.js'
@@ -116,7 +117,7 @@ function CheckTable({ name, rows, display, queryClass, advanced }: {
     <table aria-label={tableLabel}>
       <thead><tr><th scope="col">{name}</th><th scope="col">Mentioned</th><th scope="col">Cited</th></tr></thead>
       <tbody>{table.rows.map(row => <tr key={row.key}>
-        <th scope="row" aria-label={row.domain} title={row.domain}><span className="check-name">{row.name}</span></th>
+        <th scope="row" title={row.domain}><span className="check-name">{row.name}</span></th>
         <CheckMetric value={row.mentionCoverage} signal="mentioned" queryClass={queryClass} display={display} brand={brand} />
         <CheckMetric value={row.citationCoverage} signal="cited" queryClass={queryClass} display={display} brand={brand} />
       </tr>)}</tbody>
@@ -127,7 +128,7 @@ function CheckTable({ name, rows, display, queryClass, advanced }: {
 }
 
 /** A single frozen selection supplies every row. Each brand has its own eligible answers. */
-export function LatestCheckBreakdown({ population, projectLabel, advanced = false, checkedAt, partial, historical, hideEngines, scopeLabel, brandLabel }: {
+export function LatestCheckBreakdown({ population, projectLabel, advanced = false, checkedAt, partial, historical, hideEngines, scopeLabel, names }: {
   population: VisibilityReportPopulation
   projectLabel: string
   advanced?: boolean
@@ -136,7 +137,7 @@ export function LatestCheckBreakdown({ population, projectLabel, advanced = fals
   historical?: boolean
   hideEngines?: boolean
   scopeLabel?: string
-  brandLabel?: (domain: string) => string
+  names?: readonly NamedCompetitor[]
 }) {
   const [display, setDisplay] = useState<Display>('bars')
   const titleId = useId()
@@ -151,7 +152,8 @@ export function LatestCheckBreakdown({ population, projectLabel, advanced = fals
     return <p className="report-empty">{breakdown.providers ? `No ${label.toLowerCase()} queries in this check.` : 'Engine breakdown unavailable for this report.'}</p>
   }
 
-  const labelFor = brandLabel ?? brandLabels(competitors, projectLabel)
+  const nameOf = competitorNamer(names)
+  const labelFor = brandLabels(competitors.map(row => ({ domain: row.domain, label: nameOf(row.domain) })), projectLabel)
   const colors = brandColors(competitors.map(row => row.domain))
   const heading = historical ? 'Saved check' : 'Latest check'
   const day = checkedAt ? formatSweepDay(checkedAt) : null

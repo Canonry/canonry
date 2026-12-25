@@ -343,7 +343,10 @@ the picked number and the Brands or AI engines list beside it. Queries follow
 (`EvidenceTable`), then any configured topics. A project with a published
 Advanced plan shows one Breakdown instead, with Groups, Properties, Markets and
 Queries tabs. Competitors has its own page (`CompetitorsPage`) and past checks
-live on Runs.
+live on Runs. Every page calls a competitor by the name the server picks: the
+`label` of a landscape row, or the overview's `competitorNames`, looked up with
+`competitorNamer` (`lib/companies-named.ts`). Never make a name from its
+address.
 
 An embed keeps `EmbeddedVisibilityTrendSection` ("AI answers over time"), then
 Query evidence, Competitors and Latest check in that order, also while an

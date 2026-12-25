@@ -3,9 +3,10 @@
  *
  * Everything here reads the run-pinned revision: identities, aliases,
  * competitors and questions all come from the frozen plan the displayed run
- * measured, never from live project configuration. Metrics are computed before
- * `search` is applied, and a metric with no evidence is withheld with a reason
- * rather than serialized as zero.
+ * measured, never from live project configuration. Only what a competitor is
+ * called is live, so it has one name on every page (`readCompetitorNames`).
+ * Metrics are computed before `search` is applied, and a metric with no
+ * evidence is withheld with a reason rather than serialized as zero.
  */
 
 import { createHash } from 'node:crypto'
@@ -53,6 +54,7 @@ import {
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
+import { readCompetitorNames } from './competitor-names.js'
 import { resolveProject } from './helpers.js'
 import {
   buildMeasurementOverview,
@@ -1008,22 +1010,24 @@ function planV2Overview(
     evidenceFingerprint,
   )
 
-  const credited = new Map((overview.namedShareOfVoice?.entries ?? []).map(entry => [entry.key, entry]))
-  const namedShareOfVoice: NamedShareOfVoice | undefined = overview.namedShareOfVoice === null || scope.key === undefined
-    ? undefined
-    : {
-        groupKey: scope.key,
-        queryClass: 'non-brand',
-        denominator: overview.namedShareOfVoice.denominator,
-        entries: identities.map(identity => ({
-          kind: identity.kind,
-          stableKey: identity.stableKey,
-          label: identity.label,
-          domain: identity.domain,
-          credits: credited.get(identity.key)?.credits ?? 0,
-          share: credited.get(identity.key)?.share ?? 0,
-        })),
-      }
+  let namedShareOfVoice: NamedShareOfVoice | undefined
+  if (overview.namedShareOfVoice !== null && scope.key !== undefined) {
+    const credited = new Map(overview.namedShareOfVoice.entries.map(entry => [entry.key, entry]))
+    const competitorNames = readCompetitorNames(db, projectId)
+    namedShareOfVoice = {
+      groupKey: scope.key,
+      queryClass: 'non-brand',
+      denominator: overview.namedShareOfVoice.denominator,
+      entries: identities.map(identity => ({
+        kind: identity.kind,
+        stableKey: identity.stableKey,
+        label: identity.kind === 'competitor' ? competitorNames.of(identity.domain) : identity.label,
+        domain: identity.domain,
+        credits: credited.get(identity.key)?.credits ?? 0,
+        share: credited.get(identity.key)?.share ?? 0,
+      })),
+    }
+  }
 
   const brandPresence = coverageMetric(overview.brandPresence)
   return {

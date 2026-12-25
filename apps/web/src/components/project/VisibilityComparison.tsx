@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowDown, ChartBar, ChartPie } from 'lucide-react'
-import { competitorLabelFromDomain, formatPercent, RatioUnits, type RatioUnit, type VisibilityReportPopulation, type VisibilityReportResponse } from '@canonry/canonry-contracts'
+import { formatPercent, RatioUnits, type RatioUnit, type VisibilityReportPopulation, type VisibilityReportResponse } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAnalyticsCompetitorsOptions } from '@canonry/canonry-api-client/react-query'
 import { heyClient } from '../../api.js'
 import { prefersReducedMotion } from '../../lib/reduced-motion.js'
+import type { CompetitorNamer } from '../../lib/companies-named.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import type { ProjectCommandCenterVm } from '../../view-models.js'
 import { Pie, PieChart } from '../shared/ChartPrimitives.js'
@@ -36,7 +37,7 @@ const VIEWS = [
   { value: 'bars', label: 'Bar chart', icon: <ChartBar size={16} /> },
 ] as const
 
-export function latestRanking(summary: ProjectCommandCenterVm['mentionShareSummary'], projectLabel: string, branded: boolean): Ranking | undefined {
+export function latestRanking(summary: ProjectCommandCenterVm['mentionShareSummary'], projectLabel: string, nameOf: CompetitorNamer, branded: boolean): Ranking | undefined {
   const data = branded ? summary.branded : summary.breakdown
   if (summary.unavailable || summary.scope === 'pooled' && branded || !data.combinedMentionSnapshots
     || data.score === null || !data.ranking.some(row => row.kind === 'competitor')) return undefined
@@ -48,7 +49,7 @@ export function latestRanking(summary: ProjectCommandCenterVm['mentionShareSumma
     brands: data.ranking.map(row => ({
       project: row.kind === 'project',
       domain: row.domain ?? '',
-      label: row.kind === 'project' ? projectLabel : competitorLabelFromDomain(row.domain ?? ''),
+      label: row.kind === 'project' ? projectLabel : nameOf(row.domain ?? ''),
       mentions: row.mentionSnapshots,
       share: row.share,
     })),
@@ -172,7 +173,7 @@ export function ComparisonPlaceholder({ silent = false }: { silent?: boolean }) 
 
 export function AdvancedComparison({ projectName, selection, population, refreshing, historical, children }: ComparisonProps & {
   historical: boolean
-  children: (comparison: ReactNode, showsEngines: boolean, labels?: (domain: string) => string) => ReactNode
+  children: (comparison: ReactNode, showsEngines: boolean) => ReactNode
 }) {
   const { scope, run, revision, measurement } = selection
   const queryClass = population.queryClass
@@ -224,7 +225,7 @@ export function AdvancedComparison({ projectName, selection, population, refresh
         scope: queryClass === 'branded' ? 'Branded' : 'Non-brand',
         check: historical ? 'Saved check' : 'Latest check',
         unit: RatioUnits.percent, total: data.evidence.mentionCredits, brands,
-      }} />, false, brandLabels(data.pinned, data.project.label))
+      }} />, false)
     }
   }
   const scopeLabel = queryClass === 'branded' ? 'Branded queries' : queryClass === 'unknown' ? 'Unclassified queries' : 'Non-brand queries'

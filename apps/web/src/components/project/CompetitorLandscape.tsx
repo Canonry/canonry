@@ -1,4 +1,4 @@
-import { competitorLabelFromDomain, formatPercent, RatioUnits } from '@canonry/canonry-contracts'
+import { formatPercent, RatioUnits } from '@canonry/canonry-contracts'
 import React, { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { getApiV1ProjectsByNameCompetitorSuggestionsOptions } from '@canonry/canonry-api-client/react-query'
@@ -106,11 +106,10 @@ function plural(count: number, one: string, many: string): string {
   return count === 1 ? one : many
 }
 
-/** A display name that says more than its domain, or null when it only repeats it. */
+/** The brand's name, or null when it has none and the server labels it with its domain. */
 function displayName(row: Pick<CompetitorLandscapeRow, 'domain' | 'label'>): string | null {
   const label = row.label.trim()
-  const generated = competitorLabelFromDomain(row.domain)
-  return label && label.toLowerCase() !== row.domain.toLowerCase() && label.toLowerCase() !== generated.toLowerCase() ? label : null
+  return label && label.toLowerCase() !== row.domain.toLowerCase() ? label : null
 }
 
 /**
@@ -125,6 +124,7 @@ function BrandName({ row, aliases = [], autoAliases = [] }: {
 }) {
   const name = displayName(row)
   const named = [...aliases.map(alias => ({ alias, auto: false })), ...autoAliases.map(alias => ({ alias, auto: true }))]
+    .filter(({ alias }) => alias !== name)
   const aliasNote = named.length > 0
     ? (
         <span className="av-of block">
@@ -305,7 +305,7 @@ function MostMentionedCompetitors({ projectName, landscape, onRetry, details }: 
       Sites cited in answers with source links
       <ul className="mt-1">
         {sites.map(row => <li key={row.domain} className="wrap-anywhere">
-          {row.name} ({row.domain}) · {row.citingAnswers} of {data.evidence.sourceResults}
+          {brandText({ domain: row.domain ?? '', label: row.name })} · {row.citingAnswers} of {data.evidence.sourceResults}
         </li>)}
       </ul>
     </div>
@@ -562,7 +562,7 @@ export function CompetitorLandscape({
       <button
         type="button"
         className="competitor-brand focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you)"
-        title={`Compare ${row.domain} with you in the chart`}
+        title={`Compare ${brand.label} with you in the chart`}
         onKeyDown={event => { if (event.key === 'Escape') selectDomain(undefined) }}
         aria-pressed={selected?.domain === row.domain}
         onClick={() => selectDomain(selected?.domain === row.domain ? undefined : row.domain)}
@@ -619,7 +619,7 @@ export function CompetitorLandscape({
       details.push(
         <>
           Mention share: you <strong>{landscape.project.mentionCount}</strong>
-          {frameRows.map(row => <React.Fragment key={row.domain}>, {row.domain} <strong>{row.mentionCount}</strong></React.Fragment>)}
+          {frameRows.map(row => <React.Fragment key={row.domain}>, {labelFor(row.domain)} <strong>{row.mentionCount}</strong></React.Fragment>)}
           {' '}of <strong>{evidence.mentionCredits}</strong> {observedBasis ? 'brand mentions' : 'tracked-brand mentions'}
         </>,
       )
@@ -658,7 +658,7 @@ export function CompetitorLandscape({
       </details>,
     )
   }
-  const pages = [...(landscape ? [{ name: 'You', row: landscape.project }] : []), ...frameRows.map(row => ({ name: row.domain, row }))]
+  const pages = [...(landscape ? [{ name: 'You', row: landscape.project }] : []), ...frameRows.map(row => ({ name: brandText(row), row }))]
     .filter(entry => entry.row.sampleUrls.length > 0)
   if (metricState === 'measured' && pages.length > 0) {
     details.push(

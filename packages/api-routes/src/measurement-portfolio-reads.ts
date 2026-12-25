@@ -67,6 +67,7 @@ import {
   normalizeIdentityText as normalizeText,
 } from '@canonry/canonry-contracts'
 import { querySnapshots, runFills, runs, type DatabaseClient } from '@canonry/canonry-db'
+import { readCompetitorNames, type CompetitorNames } from './competitor-names.js'
 import { resolveProject } from './helpers.js'
 import {
   activeMeasurementPlan,
@@ -483,11 +484,13 @@ function targetAliasKeys(target: MeasurementPlanV2['targets'][number]): Set<stri
 /**
  * Every name an answer wrote instead of this Property, keyed by brand, in the
  * answers that neither named nor cited it. `firstInAnswer` is false for a
- * second spelling of a brand the same answer already wrote.
+ * second spelling of a brand the same answer already wrote. `nameOf` gives a
+ * tracked competitor its own name, so its spellings are one brand.
  */
 function forEachNameWrittenInstead(
   target: MeasurementPlanV2['targets'][number],
   answers: readonly TargetAnswer[],
+  nameOf: CompetitorNames['inAnswer'],
   visit: (key: string, name: string, answer: TargetAnswer, firstInAnswer: boolean) => void,
 ): void {
   const aliases = targetAliasKeys(target)
@@ -499,9 +502,11 @@ function forEachNameWrittenInstead(
     // answers even when the stored list spells one brand two ways.
     const seenInAnswer = new Set<string>()
     for (const rawName of answer.snapshot.recommendedCompetitors) {
-      const name = rawName.normalize('NFKC').trim().replace(/\s+/g, ' ')
+      const written = rawName.normalize('NFKC').trim().replace(/\s+/g, ' ')
+      if (aliases.has(brandKeyFromText(written))) continue
+      const name = nameOf(written)
       const key = brandKeyFromText(name)
-      if (!key || aliases.has(key)) continue
+      if (!key) continue
       visit(key, name, answer, !seenInAnswer.has(key))
       seenInAnswer.add(key)
     }
@@ -511,9 +516,10 @@ function forEachNameWrittenInstead(
 function recommendationRows(
   target: MeasurementPlanV2['targets'][number],
   population: ReturnType<typeof targetAnswers>,
+  nameOf: CompetitorNames['inAnswer'],
 ): RecommendationRow[] {
   const grouped = new Map<string, { name: string; occurrences: number; providers: Set<string>; questions: Set<string> }>()
-  forEachNameWrittenInstead(target, population.answers, (key, name, answer, firstInAnswer) => {
+  forEachNameWrittenInstead(target, population.answers, nameOf, (key, name, answer, firstInAnswer) => {
     const existing = grouped.get(key)
     if (existing) {
       // Every spelling competes for the displayed name; only the first in an answer counts it.
@@ -1055,18 +1061,19 @@ function portfolioResponse(
     }
   }).sort(compareWeakest)
   const displayed = ranked.slice(0, limit)
+  const nameOf = query.compact ? undefined : readCompetitorNames(db, active.version.projectId).inAnswer
   const rows = (query.compact ? ranked : displayed).map(({ target, population, ...row }) => {
-    if (query.compact) return row
+    if (!nameOf) return row
     const evidenceLimit = query.limit === undefined ? MEASUREMENT_PORTFOLIO_DEFAULT_ROW_EVIDENCE_LIMIT : MEASUREMENT_PORTFOLIO_ROW_EVIDENCE_LIMIT
     const domains = domainRows(population.sourceAnswers, evidenceLimit)
     return {
       ...row,
-      ...namedInsteadFields(recommendationRows(target, population), evidenceLimit),
+      ...namedInsteadFields(recommendationRows(target, population, nameOf), evidenceLimit),
       citedDomains: domains.rows,
       citedDomainsTotal: domains.total,
     }
   })
-  const tie = weakestTie(ranked, !query.compact)
+  const tie = weakestTie(ranked, nameOf)
   const engines = new Set<string>()
   for (const population of populations.values()) for (const provider of population.providers) engines.add(provider)
   const answerEvidence = query.answers !== 'not-mentioned' ? undefined : portfolioAnswerEvidence(plan, materialized, filters, targetKeys)
@@ -1127,8 +1134,8 @@ interface TiedRow extends PropertyLocation {
  */
 function weakestTie<Row extends TiedRow>(
   ranked: readonly Row[],
-  /** Compact reads omit where the tie sits and what its answers named, so they never read every tied answer for it. */
-  detailed: boolean,
+  /** A compact read passes none. It omits where the tie sits and what its answers named, so it never reads every tied answer for it. */
+  nameOf: CompetitorNames['inAnswer'] | undefined,
 ): { summary: MeasurementPortfolioWeakestTie | null; rows: Row[] } {
   if (ranked.length === 0) return { summary: null, rows: [] }
   const first = ranked[0]!
@@ -1144,8 +1151,8 @@ function weakestTie<Row extends TiedRow>(
   ))
   if (rows.length < 2) return { summary: null, rows: [] }
   const summary: MeasurementPortfolioWeakestTie = { count: rows.length, mentionRate, citationRate, note: MEASUREMENT_PORTFOLIO_TIE_NOTE }
-  if (!detailed) return { summary, rows }
-  const namedInstead = tieNamedInstead(rows)
+  if (!nameOf) return { summary, rows }
+  const namedInstead = tieNamedInstead(rows, nameOf)
   return {
     summary: {
       ...summary,
@@ -1191,10 +1198,11 @@ function tieByMetro(rows: readonly PropertyLocation[]): Array<{ metro: string | 
  */
 function tieNamedInstead(
   rows: readonly Pick<TiedRow, 'target' | 'population'>[],
+  nameOf: CompetitorNames['inAnswer'],
 ): { rows: Array<{ name: string; answers: number }>; total: number } {
   const grouped = new Map<string, { name: string; answers: Set<string> }>()
   for (const { target, population } of rows) {
-    forEachNameWrittenInstead(target, population.answers, (key, name, answer) => {
+    forEachNameWrittenInstead(target, population.answers, nameOf, (key, name, answer) => {
       const existing = grouped.get(key)
       if (existing) {
         if (compareText(name, existing.name) < 0) existing.name = name
@@ -1314,7 +1322,7 @@ function propertyCompetitorsResponse(
     })
   }
 
-  const competitors = recommendationRows(target, population)
+  const competitors = recommendationRows(target, population, readCompetitorNames(db, active.version.projectId).inAnswer)
   const targetMissResults = population.answers.filter(answer => answer.mentioned === false && answer.cited === false)
   const recommendationOccurrences = competitors.reduce((total, row) => total + row.occurrences, 0)
   const limit = query.limit ?? DEFAULT_LIMIT

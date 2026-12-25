@@ -1,5 +1,7 @@
 import type { InsightActionGroup, McpHealth, MentionIdentity, ProjectDto, ProjectOverviewDto, QueryClass, RunDto, RunStatus, GroundingSource, MentionShareDto, MovementComparisonDto, ProjectOverviewProviderScoreDto, SuggestedQueriesSummaryDto, SentimentOverview, ProviderConnectionLastTestDto } from '@canonry/canonry-contracts'
 
+import type { NamedCompetitor } from './lib/companies-named.js'
+
 export type MetricTone = 'positive' | 'caution' | 'negative' | 'neutral'
 /** `disabled` is a service switched off on purpose, such as the public demo's worker. */
 export type HealthState = 'checking' | 'ok' | 'disabled' | 'error'
@@ -286,6 +288,8 @@ export interface ProjectCommandCenterVm {
   insights: ProjectInsightVm[]
   visibilityEvidence: CitationInsightVm[]
   competitors: CompetitorVm[]
+  /** What every page calls each competitor, those that only an Advanced market tracks included. */
+  competitorNames: NamedCompetitor[]
   /** The newest five runs of any status: a presentation slice for Past sweeps and the running state. */
   recentRuns: RunListItemVm[]
   /**

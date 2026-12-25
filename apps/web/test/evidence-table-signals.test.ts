@@ -8,7 +8,7 @@ import {
 } from '../src/components/project/EvidenceTable.js'
 import type { ApiRunDetail, ApiTimelineEntry } from '../src/api.js'
 import { buildEvidenceFromTimeline } from '../src/build-dashboard.js'
-import { companiesNamed } from '../src/lib/companies-named.js'
+import { companiesNamed, competitorNamer } from '../src/lib/companies-named.js'
 import type { CitationInsightVm, RunHistoryPoint } from '../src/view-models.js'
 
 function point(overrides: Partial<RunHistoryPoint>): RunHistoryPoint {
@@ -47,15 +47,16 @@ function item(history: RunHistoryPoint[], overrides: Partial<CitationInsightVm> 
 }
 
 test('one company named in several ways counts once, and two companies stay two', () => {
+  const nameOf = competitorNamer([{ domain: 'shipwell.example', label: 'Shipwell' }])
   expect(companiesNamed({
     mentionedCompetitorDomains: ['www.shipwell.example', 'shipwell.example'],
     mentionedCompetitorTerms: ['Shipwell'],
     recommendedCompetitors: ['Shipwell Inc.', 'Shipwell', 'Harbor Point', 'Harbor-Point', ' HARBOR POINT ', 'Harbor Pointe', ''],
-  })).toEqual(['Shipwell', 'Harbor Point', 'Harbor Pointe'])
+  }, nameOf)).toEqual(['Shipwell', 'Harbor Point', 'Harbor Pointe'])
   // An older answer kept no matched name, so the site's own label counts.
-  expect(companiesNamed({ mentionedCompetitorDomains: ['shipwell.example'], recommendedCompetitors: ['Shipwell'] })).toEqual(['Shipwell'])
+  expect(companiesNamed({ mentionedCompetitorDomains: ['shipwell.example'], recommendedCompetitors: ['Shipwell'] }, nameOf)).toEqual(['Shipwell'])
   // Without a tracked competitor in the answer, the same words are a company of their own.
-  expect(companiesNamed({ recommendedCompetitors: ['Shipwell Inc.', 'shipwell'] })).toEqual(['Shipwell Inc.', 'shipwell'])
+  expect(companiesNamed({ recommendedCompetitors: ['Shipwell Inc.', 'shipwell'] }, nameOf)).toEqual(['Shipwell Inc.', 'shipwell'])
 })
 
 test('summarizeSignalHistory detects a new mention independently from citation state', () => {

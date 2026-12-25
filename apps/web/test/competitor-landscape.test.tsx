@@ -113,8 +113,8 @@ describe('CompetitorLandscape', () => {
     expect(ownHeader.querySelector('.av-of')?.textContent).toBe('(you)')
     // 31.7% sits in the mention-share caution band, which applies only to share.
     expect(you.querySelectorAll('.text-caution-400')).toHaveLength(1)
-    const rival = gridRow('pbjmarketing.com')
-    expect(rival.textContent).toBe('pbjmarketing.com68.3%28 of 8828 of 88')
+    const rival = gridRow('PBJ Marketing pbjmarketing.com')
+    expect(rival.textContent).toBe('PBJ Marketing pbjmarketing.com68.3%28 of 8828 of 88')
     // History sends percentages, unlike the latest-check fractions.
     expect([you, rival].map(tr => tr.querySelector<HTMLElement>('.mention-share-bar-fill')?.style.width)).toEqual(['31.707317%', '68.292683%'])
     expect(rival.querySelector('.text-caution-400')).toBeNull()
@@ -124,7 +124,7 @@ describe('CompetitorLandscape', () => {
     expect(details.open).toBe(false)
     expect(bullets).toEqual([
       'Base: 2 checks, 88 answers',
-      'Mention share: you 13, pbjmarketing.com 28 of 41 tracked-brand mentions',
+      'Mention share: you 13, PBJ Marketing 28 of 41 tracked-brand mentions',
       'Answers with source links: 86',
       // No other competitor site; the 59 company names are listed separately.
       'Other competitors seen: none',
@@ -134,7 +134,7 @@ describe('CompetitorLandscape', () => {
       'Company names in answers: top 50 of 59',
       'Other sites cited: top 100',
     ])
-    expect(details.textContent).toContain('Competitor · pbjmarketing.com')
+    expect(details.textContent).toContain('Competitor · PBJ Marketing pbjmarketing.com')
     expect(container.textContent).not.toMatch(/not tracked|Share of voice/)
     expect(bullets).not.toContain('Tracked competitors only')
 
@@ -429,19 +429,19 @@ test('charts only your line until a competitor is picked, then that one competit
   expect(within(gridRow(YOU)).queryByRole('button')).toBeNull()
   expect(screen.getByText('Select a brand to compare its line with yours.')).toBeTruthy()
 
-  const beta = within(grid()).getByRole('button', { name: 'beta' })
+  const beta = within(grid()).getByRole('button', { name: 'Beta' })
   fireEvent.click(beta)
   expect(beta.getAttribute('aria-pressed')).toBe('true')
-  expect(lines()).toEqual(['Canonry', 'beta'])
+  expect(lines()).toEqual(['Canonry', 'Beta'])
   // A competitor is gray; you stay blue.
   expect(beta.querySelector<HTMLElement>('span[aria-hidden]')!.style.backgroundColor).toContain('--chart-neutral-text')
   expect(gridRow(YOU).querySelector<HTMLElement>('span[aria-hidden]')!.style.backgroundColor).toContain('--chart-series-2')
 
   // One competitor at a time: picking another swaps it in, picking it again clears it.
-  fireEvent.click(within(grid()).getByRole('button', { name: 'alpha' }))
-  expect(lines()).toEqual(['Canonry', 'alpha'])
+  fireEvent.click(within(grid()).getByRole('button', { name: 'Alpha' }))
+  expect(lines()).toEqual(['Canonry', 'Alpha'])
   expect(beta.getAttribute('aria-pressed')).toBe('false')
-  fireEvent.click(within(grid()).getByRole('button', { name: 'alpha' }))
+  fireEvent.click(within(grid()).getByRole('button', { name: 'Alpha' }))
   expect(lines()).toEqual(['Canonry'])
 })
 
@@ -471,7 +471,7 @@ test('an observed basis puts the admitted competitors in the grid and says so', 
     expect(within(manage).getByRole('button', { name: 'Pin admitted.example' })).toBeTruthy()
     expect(container.querySelector('.av-card-meta')?.textContent).toBe('Non-brand · Observed competitors')
     expect(detailsList(container).bullets).toEqual(expect.arrayContaining([
-      'Mention share: you 4, admitted.example 6 of 11 brand mentions',
+      'Mention share: you 4, Rival 6 of 11 brand mentions',
       fixture.otherNote,
     ]))
     expect(detailsList(container).bullets).not.toContain('Tracked competitors only')
@@ -512,9 +512,11 @@ describe('CompetitorLandscape restored figures (a cleanup never removes data)', 
     renderLandscape({ landscape: landscape({ pinned: [named] }) })
     expect(within(grid()).getByRole('rowheader', { name: 'Harbor Lofts harbor.example' })).toBeTruthy()
     cleanup()
-    // ainyc's generated label "pbjmarketing" says nothing the domain does not.
+    // A site without a name is labelled with its address, which shows once.
+    renderLandscape({ landscape: landscape({ pinned: [row({ domain: 'harbor.example', label: 'harbor.example', pinned: true })] }) })
+    expect(within(grid()).getByRole('rowheader', { name: 'harbor.example' }).textContent).toBe('harbor.example')
+    cleanup()
     const complete = renderLandscape({ landscape: ainycLandscape() })
-    expect(within(grid()).getByRole('rowheader', { name: 'pbjmarketing.com' })).toBeTruthy()
     const sites = screen.getByText(/Other sites cited/).closest('details')!
     fireEvent.click(within(sites).getByText(/Other sites cited/))
     expect(within(sites).getByText('webtonic.io · Unclassified · 27 citations')).toBeTruthy()
@@ -563,41 +565,41 @@ describe('CompetitorLandscape restored figures (a cleanup never removes data)', 
 test('shows a pinned competitor\'s curated aliases beside its domain, and only on pinned rows', () => {
   renderLandscape({
     landscape: landscape({
-      pinned: [row({ domain: 'spoketuneworks.example', label: 'spoketuneworks', pinned: true })],
+      pinned: [row({ domain: 'spoketuneworks.example', label: 'TuneSpoke', pinned: true })],
     }),
     competitorAliases: { 'spoketuneworks.example': ['TuneSpoke', 'Tune Spoke'], 'observed.example': ['Ignored'] },
   })
   const grid = screen.getByRole('table', { name: 'Competitors over time' })
-  expect(within(grid).getByRole('rowheader', { name: 'spoketuneworks.example' })).toBeTruthy()
+  expect(within(grid).getByRole('rowheader', { name: 'TuneSpoke spoketuneworks.example' })).toBeTruthy()
   const summary = screen.getByText('Brand types and aliases')
   fireEvent.click(screen.getByText('Details'))
   fireEvent.click(summary)
   const pinnedRow = within(summary.closest('details')!).getByRole('listitem')
-  expect(pinnedRow.textContent).toBe('Competitor · spoketuneworks.exampleAlso named TuneSpoke, Tune Spoke')
+  expect(pinnedRow.textContent).toBe('Competitor · TuneSpoke spoketuneworks.exampleAlso named Tune Spoke')
   expect(screen.queryByText(/Ignored/)).toBeNull()
 })
 
 test('labels a pinned competitor\'s answer-derived names "auto" after its curated aliases', () => {
   renderLandscape({
     landscape: landscape({
-      pinned: [row({ domain: 'spoketuneworks.example', label: 'spoketuneworks', pinned: true })],
+      pinned: [row({ domain: 'spoketuneworks.example', label: 'TuneSpoke', pinned: true })],
     }),
-    competitorAliases: { 'spoketuneworks.example': ['TuneSpoke'] },
+    competitorAliases: { 'spoketuneworks.example': ['TuneSpoke', 'Tune Spoke'] },
     competitorAutoAliases: { 'spoketuneworks.example': ['Spoke Tune Works Co'] },
   })
   const grid = screen.getByRole('table', { name: 'Competitors over time' })
-  expect(within(grid).getByRole('rowheader', { name: 'spoketuneworks.example' })).toBeTruthy()
+  expect(within(grid).getByRole('rowheader', { name: 'TuneSpoke spoketuneworks.example' })).toBeTruthy()
   const summary = screen.getByText('Brand types and aliases')
   fireEvent.click(screen.getByText('Details'))
   fireEvent.click(summary)
   const pinnedRow = within(summary.closest('details')!).getByRole('listitem')
-  expect(pinnedRow.textContent).toBe('Competitor · spoketuneworks.exampleAlso named TuneSpoke, Spoke Tune Works Co (auto)')
+  expect(pinnedRow.textContent).toBe('Competitor · TuneSpoke spoketuneworks.exampleAlso named Tune Spoke, Spoke Tune Works Co (auto)')
   expect(within(pinnedRow).getByTitle("Detected automatically from this project's stored answers").textContent).toBe(' (auto)')
 })
 
 test('renders a pinned competitor without aliases exactly as before', () => {
   renderLandscape({
-    landscape: landscape({ pinned: [row({ domain: 'qvx.example', label: 'qvx', pinned: true })] }),
+    landscape: landscape({ pinned: [row({ domain: 'qvx.example', label: 'qvx.example', pinned: true })] }),
     competitorAliases: { 'qvx.example': [] },
   })
   const grid = screen.getByRole('table', { name: 'Competitors over time' })

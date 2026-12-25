@@ -152,12 +152,15 @@ function allTooltipTexts(container: HTMLElement): string[] {
   })
 }
 
+/** A tracked competitor without a name. */
+const site = (domain: string) => ({ domain, label: domain })
+
 function renderEmbedSection(competitorDomains: readonly string[] = [], view: 'engines' | 'default' = 'engines', initialData?: ReturnType<typeof metricsDto>) {
   enableEmbed()
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, initialData, initialDataUpdatedAt: 0 } } })
   const page = render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={competitorDomains} />
+      <VisibilityTrendSection projectName="test-project" competitors={competitorDomains.map(site)} />
     </QueryClientProvider>,
   )
   if (view === 'engines') fireEvent.change(screen.getByRole('combobox', { name: 'Metric' }), { target: { value: 'mentioned' } })
@@ -523,7 +526,7 @@ test('carries pooled classification-unavailable scope without labeling an unspli
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com']} queryClass="unknown" evidence={[]} />
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com')]} queryClass="unknown" evidence={[]} />
     </QueryClientProvider>,
   )
   await screen.findByText('The trend starts with the next check')
@@ -600,7 +603,7 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const section = (analyticsRevision: string) => (
     <QueryClientProvider client={client}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com']} evidence={[]} analyticsRevision={analyticsRevision} />
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com')]} evidence={[]} analyticsRevision={analyticsRevision} />
     </QueryClientProvider>
   )
   const { rerender } = render(section('run-1'))
@@ -1152,7 +1155,7 @@ test('refetches mention-share metrics when the competitor frame changes', async 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com']} />
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com')]} />
     </QueryClientProvider>,
   )
 
@@ -1162,7 +1165,7 @@ test('refetches mention-share metrics when the competitor frame changes', async 
 
   view.rerender(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com', 'new-rival.com']} />
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com'), site('new-rival.com')]} />
     </QueryClientProvider>,
   )
 
@@ -1579,7 +1582,7 @@ test('opens on non-brand answers with a class toggle, and reads each class from 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['competitor.com']} queryClassSplit evidence={[]} />
+      <VisibilityTrendSection projectName="test-project" competitors={[site('competitor.com')]} queryClassSplit evidence={[]} />
     </QueryClientProvider>,
   )
 

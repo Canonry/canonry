@@ -14,7 +14,6 @@ import {
 } from '@canonry/canonry-db'
 import {
   brandKeyFromText,
-  brandLabelFromDomain,
   canonicalSimpleMeasurementDefinitionJson,
   CitedUrlCaptureStatuses,
   compareText as compareStoredIds,
@@ -67,6 +66,7 @@ import { measurementRunCompleteness } from './measurement-run-completeness.js'
 import { classifyModelEvidence } from './model-evidence.js'
 import { createTargetMentionReader } from './measurement-report.js'
 import { competitorIdentityColumns } from './competitor-writes.js'
+import { readCompetitorNames } from './competitor-names.js'
 import { readMarketCompetitorNames } from './market-competitor-names.js'
 import { marketPinsFromGroups, storedPlanPinGroups } from './plan-competitors.js'
 import { readStoredGroundingSources } from './snapshot-competitor-refresh.js'
@@ -608,7 +608,9 @@ function landscapeContext(
     }
 
     // Curated and auto-detected aliases reinterpret stored history at read
-    // time, like the pin itself; the generated domain label stays the display label.
+    // time, like the pin itself. The names a page shows (`competitorNames`) are never matched.
+    // An Advanced read lists the draft's competitors too, so it takes their names from there.
+    const competitorNames = readCompetitorNames(app.db, project.id, advanced?.pendingPins)
     const projectPinInputs = identity?.projectCompetitors ?? app.db.select(competitorIdentityColumns)
       .from(competitors)
       .where(eq(competitors.projectId, project.id))
@@ -616,7 +618,7 @@ function landscapeContext(
       .all()
     const projectPins = projectPinInputs.map(row => ({
         domain: row.domain,
-        label: brandLabelFromDomain(row.domain) || row.domain,
+        label: row.domain,
         labelSource: 'domain' as const,
         aliases: competitorIdentityAliases(row),
       }))
@@ -653,20 +655,23 @@ function landscapeContext(
       // Sorted by answer count, so the cap keeps the most-named. On a large
       // portfolio the full list runs to thousands of names.
       const allObservedNames = observedCompetitorNames(selectedSnapshots)
+      const history = buildCompetitorLandscapeHistory({
+        project: projectIdentity,
+        pinned,
+        classifications,
+        // Share of voice needs one query class behind it. `all` pools branded
+        // and non-brand, so withhold the ratio and publish the counts instead.
+        shareOfVoiceEligible: filters.queryClass !== undefined && filters.queryClass !== 'all',
+        ...(filters.answers === 'not-mentioned' ? { shareOfVoiceUnavailableReason: 'answer-selection' as const } : {}),
+        ...(observedFrame ? { observedFrame } : {}),
+        snapshots: mapHistorySnapshots(selectedSnapshots, i => inputs.snapshots[i]!.projectMentioned, trendRunIds),
+      })
       return {
         observedNames: allObservedNames.slice(0, COMPETITOR_LANDSCAPE_OBSERVED_NAME_LIMIT),
         observedNamesTotal: allObservedNames.length,
-        ...buildCompetitorLandscapeHistory({
-          project: projectIdentity,
-          pinned,
-          classifications,
-          // Share of voice needs one query class behind it. `all` pools branded
-          // and non-brand, so withhold the ratio and publish the counts instead.
-          shareOfVoiceEligible: filters.queryClass !== undefined && filters.queryClass !== 'all',
-          ...(filters.answers === 'not-mentioned' ? { shareOfVoiceUnavailableReason: 'answer-selection' as const } : {}),
-          ...(observedFrame ? { observedFrame } : {}),
-          snapshots: mapHistorySnapshots(selectedSnapshots, i => inputs.snapshots[i]!.projectMentioned, trendRunIds),
-        }),
+        ...history,
+        pinned: history.pinned.map(row => ({ ...row, label: competitorNames.of(row.domain) })),
+        observed: history.observed.map(row => ({ ...row, label: competitorNames.of(row.domain) })),
       }
     }
     const countTrendCheck = (checkSnapshots: typeof snapshots) => buildCompetitorLandscapeHistory({

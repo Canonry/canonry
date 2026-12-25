@@ -80,7 +80,7 @@ test('the Simple trend data table hides inside an sr-only wrapper in embeds, not
 
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={[]} />
+      <VisibilityTrendSection projectName="test-project" competitors={[]} />
     </QueryClientProvider>,
   )
 
@@ -140,7 +140,7 @@ test('the v8 AI Visibility trend data table hides inside an sr-only wrapper, not
 
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={[]} evidence={[]} />
+      <VisibilityTrendSection projectName="test-project" competitors={[]} evidence={[]} />
     </QueryClientProvider>,
   )
 

@@ -62,7 +62,7 @@ async function mount(plan: () => unknown, competitors: () => unknown, results: (
   onTestFinished(mockFetch((url, init) => {
     const path = pathOf(url).split('?')[0]!.replace(/^\/api\/v1/, '')
     if (init?.method && init.method !== 'GET') {
-      writes.push({ path, body: JSON.parse(String(init.body)) })
+      writes.push({ path, body: init.body ? JSON.parse(String(init.body)) : undefined })
       return refuse() ?? jsonResponse(path.endsWith('/pin-competitor') ? { draftCreated: true } : [], 200)
     }
     if (path === '/projects/stays') return jsonResponse({ id: 'p1', name: 'stays', displayName: 'Stays', canonicalDomain: 'stays.example', providers: ['openai'], locations: [] })
@@ -153,6 +153,30 @@ test('a picked market shows its own cited sites and queries, not every market\'s
   fireEvent.click(screen.getByRole('tab', { name: 'Cited sites 2' }))
   const rows = within(screen.getByRole('table', { name: 'Cited sites' })).getAllByRole('row').slice(1).map(row => row.textContent)
   expect(rows).toEqual([expect.stringMatching(/^lake-guide\.example.*75.*3 of 4/), expect.stringMatching(/^lake-rival\.example.*25.*1 of 4/)])
+})
+
+test('the chart calls a competitor only a market tracks by its name, and the page names one it stops tracking', async () => {
+  const rows = [['stays.example', 'Stays', 3], ['shared-rival.example', 'Shared Rival', 2], ['coast-rival.example', 'Coast Rival Homes', 1]] as const
+  const results = competitorLandscapeResponseSchema.parse({
+    ...NO_CHECKS, runCount: 2, runIds: ['july', 'august'], latestCheck: { createdAt, runIds: ['august'] }, project: { ...NO_CHECKS.project, mentionCount: 3 },
+    pinned: rows.slice(1).map(([domain, label, mentionCount]) => ({ ...cited(domain, 0), label, pinned: true, mentionCount })),
+    evidence: { ...NO_CHECKS.evidence, answeredResults: 6, sourceResults: 6, citationMeasuredResults: 6, mentionCredits: 6 },
+    trend: { truncated: false, points: [['july', '2026-07-04T12:00:00.000Z'], ['august', createdAt]].map(([runId, at]) => ({
+      runId, createdAt: at, comparableToPrevious: runId === 'august', mentionCredits: 6, answeredResults: 6, sourceResults: 6, citationMeasuredResults: 6,
+      brands: rows.map(([domain, , mentionCount]) => ({ domain, mentionCount, citationCount: 0, shareOfVoice: (mentionCount / 6) * 100 })),
+    })) },
+  })
+  let list: unknown = [{ id: 'c1', domain: 'shared-rival.example', aliases: ['Shared Rival'], autoAliases: [], createdAt }]
+  await mount(() => ({ active: null }), () => list, () => jsonResponse(results))
+  const brands = async () => within(await screen.findByRole('table', { name: /at each check/ })).getAllByRole('columnheader').map(cell => cell.textContent)
+  expect(await brands()).toEqual(['Date', 'Stays', 'Shared Rival', 'Coast Rival Homes', 'What changed'])
+
+  list = []
+  fireEvent.click(screen.getByRole('button', { name: 'Expand Shared Rival' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop tracking' }))
+  expect(await screen.findByText('Stopped tracking Shared Rival')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+  await waitFor(() => expect(screen.queryByText('Stopped tracking Shared Rival')).toBeNull())
 })
 
 test('a site without an Advanced plan adds to its one list, and keeps it on screen when a refresh fails', async () => {

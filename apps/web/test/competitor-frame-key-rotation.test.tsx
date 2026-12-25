@@ -49,6 +49,8 @@ const EMPTY_METRICS = {
   modelAttribution: {},
 }
 
+const rival = (domain: string) => ({ domain, label: domain })
+
 function analyticsMetricsKeys(queryClient: QueryClient): unknown[][] {
   return queryClient.getQueryCache()
     .getAll()
@@ -61,7 +63,7 @@ function analyticsMetricsKeys(queryClient: QueryClient): unknown[][] {
  * NOT invalidate `['analytics-metrics', projectName]` after the write — the
  * same trade-off `queries/run-invalidations.ts` makes for a completed sweep.
  * Both rely on a key segment rotating instead: here it is `metricsFrameKey`,
- * `competitorFrameKey(competitorDomains)` of the same DB competitor list the
+ * `competitorFrameKey(competitors)` of the same DB competitor list the
  * server builds the mention-share denominator from. This test is what makes
  * that deletion safe — if the frame key ever stops depending on the competitor
  * list, the page would silently serve a stale mention share with nothing left
@@ -80,19 +82,19 @@ test('the trend key rotates when the competitor list changes, so no invalidation
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const { rerender } = render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['rival.example']} />
+      <VisibilityTrendSection projectName="test-project" competitors={[rival('rival.example')]} />
     </QueryClientProvider>,
   )
 
   await waitFor(() => expect(analyticsMetricsKeys(queryClient).length).toBe(1))
   const before = analyticsMetricsKeys(queryClient)[0]!
 
-  // A competitor add/remove reaches the section as a new `competitorDomains`.
+  // A competitor add/remove reaches the section as new `competitors`.
   rerender(
     <QueryClientProvider client={queryClient}>
       <VisibilityTrendSection
         projectName="test-project"
-        competitorDomains={['rival.example', 'newcomer.example']}
+        competitors={[rival('rival.example'), rival('newcomer.example')]}
       />
     </QueryClientProvider>,
   )
@@ -121,14 +123,14 @@ test('a competitor list that differs only in order or case does not rotate the k
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const { rerender } = render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['a.example', 'b.example']} />
+      <VisibilityTrendSection projectName="test-project" competitors={[rival('a.example'), rival('b.example')]} />
     </QueryClientProvider>,
   )
   await waitFor(() => expect(analyticsMetricsKeys(queryClient).length).toBe(1))
 
   rerender(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={[' B.example ', 'a.example']} />
+      <VisibilityTrendSection projectName="test-project" competitors={[rival(' B.example '), rival('a.example')]} />
     </QueryClientProvider>,
   )
 
@@ -150,7 +152,7 @@ test('the trend key rotates when a competitor\'s curated aliases change', async 
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const { rerender } = render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['spoketuneworks.example']} competitorAliases={{ 'spoketuneworks.example': [] }} />
+      <VisibilityTrendSection projectName="test-project" competitors={[rival('spoketuneworks.example')]} competitorAliases={{ 'spoketuneworks.example': [] }} />
     </QueryClientProvider>,
   )
   await waitFor(() => expect(analyticsMetricsKeys(queryClient).length).toBe(1))
@@ -158,7 +160,7 @@ test('the trend key rotates when a competitor\'s curated aliases change', async 
 
   rerender(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={['spoketuneworks.example']} competitorAliases={{ 'spoketuneworks.example': ['TuneSpoke'] }} />
+      <VisibilityTrendSection projectName="test-project" competitors={[rival('spoketuneworks.example')]} competitorAliases={{ 'spoketuneworks.example': ['TuneSpoke'] }} />
     </QueryClientProvider>,
   )
   await waitFor(() => expect(analyticsMetricsKeys(queryClient).length).toBe(2))

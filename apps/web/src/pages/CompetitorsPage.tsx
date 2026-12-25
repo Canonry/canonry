@@ -57,7 +57,7 @@ import { useAccount } from '../contexts/account-context.js'
 import { usePageChoice, usePagePeriod } from '../hooks/use-page-choice.js'
 import { useProjectNotes } from '../hooks/use-project-notes.js'
 import { asyncHandler } from '../lib/async-handler.js'
-import { competitorNamerOf } from '../lib/companies-named.js'
+import { competitorNamer } from '../lib/companies-named.js'
 import { extractApiErrorInfo } from '../lib/extract-error-message.js'
 import { formatSweepDay, formatSweepInstant } from '../lib/format-helpers.js'
 import { patchVisibilitySelection } from '../lib/measurement-view-url.js'
@@ -156,6 +156,8 @@ interface CompetitorMarket {
 
 interface RemovedCompetitorUndo {
   domain: string
+  /** What the list called it while it was tracked. */
+  name: string
   aliases: string[]
 }
 
@@ -712,7 +714,7 @@ export function CompetitorsPage(props: {
   const latestMentionRate = latestAnswered > 0 ? (latestMentionCount / latestAnswered) * 100 : null
   const latestCitationRate = latestCitedBase > 0 ? (latestCitationCount / latestCitedBase) * 100 : null
 
-  const rivalName = useMemo(() => competitorNamerOf(periodLandscape), [periodLandscape])
+  const rivalName = useMemo(() => competitorNamer(periodLandscape?.pinned), [periodLandscape?.pinned])
 
   const trackedRows: TrackedBrandRow[] = useMemo(() => {
     const latestPinnedMap = new Map<string, CompetitorLandscapeRow>()
@@ -1029,9 +1031,11 @@ export function CompetitorsPage(props: {
   // "Named here and you were not", for the opened row.
   const namedInstead = namedInsteadQuery.data?.namedInstead?.queries ?? []
 
+  // An Advanced market can track a competitor that the project's own list lacks.
   const brandMetaList: CompetitorTrendBrandMeta[] = useMemo(
-    () => trackedCompetitors.map(c => ({ domain: c.domain, label: rivalName(c.domain) })),
-    [rivalName, trackedCompetitors],
+    () => [...new Set([...trackedCompetitors, ...(periodLandscape?.pinned ?? [])].map(row => row.domain))]
+      .map(domain => ({ domain, label: rivalName(domain) })),
+    [periodLandscape?.pinned, rivalName, trackedCompetitors],
   )
 
   async function refreshAfterCompetitorMutation() {
@@ -1052,6 +1056,7 @@ export function CompetitorsPage(props: {
     setActionError(null)
     const snapshot: RemovedCompetitorUndo = {
       domain: competitor.domain,
+      name: rivalName(competitor.domain),
       aliases: [...competitor.aliases],
     }
     try {
@@ -1097,7 +1102,7 @@ export function CompetitorsPage(props: {
       })
       setUndoState(null)
       await refreshAfterCompetitorMutation()
-      addToast({ title: `Restored ${payload.domain}`, tone: 'positive' })
+      addToast({ title: `Restored ${payload.name}`, tone: 'positive' })
     } catch (err) {
       setActionError(extractApiErrorInfo(err, describeError(err)).message)
     }
@@ -1845,7 +1850,7 @@ export function CompetitorsPage(props: {
         <div className="toast-viewport" aria-label="Competitor actions">
           <section role="status" aria-live="polite" data-state="open" className="toast-card toast-card-neutral">
             <div className="toast-copy">
-              <p className="toast-title">Stopped tracking {undoState.domain}</p>
+              <p className="toast-title">Stopped tracking {undoState.name}</p>
               <button
                 type="button"
                 className="toast-action"

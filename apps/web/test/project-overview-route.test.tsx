@@ -2,7 +2,7 @@ import { expect, onTestFinished, test, vi } from 'vitest'
 import { act, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query'
 import { RouterProvider } from '@tanstack/react-router'
-import type { MeasurementPlanResponse } from '@canonry/canonry-contracts'
+import type { MeasurementPlanResponse, ProjectDto, ProjectOverviewDto } from '@canonry/canonry-contracts'
 import { projectDtoSchema, projectOverviewDtoSchema, runPreviewDtoSchema } from '@canonry/canonry-contracts'
 
 import { createDashboardFixture } from '../src/mock-data.js'
@@ -176,6 +176,35 @@ test('one query type control switches the numbers and the query list together', 
   expect(await report.findByText('1 of 11 answers', { selector: '.b' })).toBeTruthy()
 })
 
+/** The overview of a project with four queries, `mentioned` of them naming the brand and two citing it. */
+function overviewResponse({ project, run, totalRuns = 1, mentioned = 1, competitorNames }: {
+  project: ProjectDto
+  run: object
+  totalRuns?: number
+  mentioned?: number
+  competitorNames?: ProjectOverviewDto['competitorNames']
+}) {
+  const score = { label: 'Not measured', value: 'No data', delta: '', tone: 'neutral', description: '', trend: [] }
+  const mentionShareBase = { projectMentionSnapshots: 0, competitorMentionSnapshots: 0, combinedMentionSnapshots: 0, perCompetitor: [], ranking: [], snapshotsWithAnswerText: 0, snapshotsTotal: 0, score: null }
+  const movement = { gained: 0, lost: 0, tone: 'neutral', hasPreviousRun: false }
+  return jsonResponse(projectOverviewDtoSchema.parse({
+    project, latestRun: { totalRuns, run }, health: null, topInsights: [],
+    queryCounts: { totalQueries: 4, citedQueries: 2, notCitedQueries: 2, citedRate: 0.5, citationNotMeasuredQueries: 0, mentionedQueries: mentioned, notMentionedQueries: 4 - mentioned, mentionRate: mentioned / 4 },
+    providers: [{ provider: 'openai', cited: 2, total: 4, citedRate: 0.5, citationNotMeasured: 0 }],
+    transitions: { since: null, gained: 0, lost: 0, emerging: 0 },
+    scores: {
+      mention: { ...score, label: 'Mentioned', value: `${mentioned * 25}%` },
+      visibility: { ...score, label: 'Cited', value: '50%' },
+      mentionShare: { ...score, scope: 'non-brand', breakdown: { ...mentionShareBase, projectMentionSnapshots: mentioned, combinedMentionSnapshots: mentioned, snapshotsWithAnswerText: 4, snapshotsTotal: 4 }, branded: mentionShareBase },
+      gapQueries: score, mentionGaps: score, indexCoverage: score, competitorPressure: score, runStatus: score,
+    },
+    movementSummary: movement, citationMovement: movement, mentionMovement: movement,
+    movementComparison: { hasPreviousRun: false, comparable: false, querySetChanged: false, previousRunAt: null, currentQueryCount: 4, previousQueryCount: 0, comparableQueryCount: 0, addedQueryCount: 0, removedQueryCount: 0, addedQueries: [], removedQueries: [] },
+    competitors: [], competitorNames, providerScores: [{ provider: 'openai', model: null, cited: 2, total: 4, score: 50, citationNotMeasured: 0 }], attentionItems: [], runHistory: [],
+    suggestedQueries: { rows: [], totalCandidates: 0, skippedAlreadyTracked: 0 }, dateRangeLabel: 'All time', contextLabel: 'US / EN',
+  }))
+}
+
 test('a completed sweep discovered by the mounted Simple route refreshes the numbers without a completion event', async () => {
   let generation = 0
   let engineReads = 0
@@ -188,28 +217,7 @@ test('a completed sweep discovered by the mounted Simple route refreshes the num
     if (url.pathname.endsWith('/measurement-plan')) return jsonResponse({ active: null })
     if (url.pathname.endsWith('/measurement-setup')) return jsonResponse(simpleMeasurementSetupResponse())
     if (url.pathname.endsWith('/runs') && url.searchParams.get('kind') === 'answer-visibility') return jsonResponse([completedRuns[generation]])
-    if (url.pathname.endsWith('/overview')) {
-      const score = { label: 'Not measured', value: 'No data', delta: '', tone: 'neutral', description: '', trend: [] }
-      const mentioned = generation === 0 ? 1 : 3
-      const mentionShareBase = { projectMentionSnapshots: 0, competitorMentionSnapshots: 0, combinedMentionSnapshots: 0, perCompetitor: [], ranking: [], snapshotsWithAnswerText: 0, snapshotsTotal: 0, score: null }
-      const movement = { gained: 0, lost: 0, tone: 'neutral', hasPreviousRun: false }
-      return jsonResponse(projectOverviewDtoSchema.parse({
-        project, latestRun: { totalRuns: generation + 1, run: completedRuns[generation] }, health: null, topInsights: [],
-        queryCounts: { totalQueries: 4, citedQueries: 2, notCitedQueries: 2, citedRate: 0.5, citationNotMeasuredQueries: 0, mentionedQueries: mentioned, notMentionedQueries: 4 - mentioned, mentionRate: generation === 0 ? 0.25 : 0.75 },
-        providers: [{ provider: 'openai', cited: 2, total: 4, citedRate: 0.5, citationNotMeasured: 0 }],
-        transitions: { since: null, gained: 0, lost: 0, emerging: 0 },
-        scores: {
-          mention: { ...score, label: 'Mentioned', value: generation === 0 ? '25%' : '75%' },
-          visibility: { ...score, label: 'Cited', value: '50%' },
-          mentionShare: { ...score, scope: 'non-brand', breakdown: { ...mentionShareBase, projectMentionSnapshots: mentioned, combinedMentionSnapshots: mentioned, snapshotsWithAnswerText: 4, snapshotsTotal: 4 }, branded: mentionShareBase },
-          gapQueries: score, mentionGaps: score, indexCoverage: score, competitorPressure: score, runStatus: score,
-        },
-        movementSummary: movement, citationMovement: movement, mentionMovement: movement,
-        movementComparison: { hasPreviousRun: false, comparable: false, querySetChanged: false, previousRunAt: null, currentQueryCount: 4, previousQueryCount: 0, comparableQueryCount: 0, addedQueryCount: 0, removedQueryCount: 0, addedQueries: [], removedQueries: [] },
-        competitors: [], providerScores: [{ provider: 'openai', model: null, cited: 2, total: 4, score: 50, citationNotMeasured: 0 }], attentionItems: [], runHistory: [],
-        suggestedQueries: { rows: [], totalCandidates: 0, skippedAlreadyTracked: 0 }, dateRangeLabel: 'All time', contextLabel: 'US / EN',
-      }))
-    }
+    if (url.pathname.endsWith('/overview')) return overviewResponse({ project, run: completedRuns[generation]!, totalRuns: generation + 1, mentioned: generation === 0 ? 1 : 3 })
     if (url.pathname.endsWith('/visibility-report')) {
       engineReads += 1
       const report = visibilityReportResponse({ mode: 'simple', queryClass: 'non-brand' })
@@ -246,7 +254,7 @@ test('a completed sweep discovered by the mounted Simple route refreshes the num
   expect(report.queryByText('1 of 4 answers')).toBeNull()
 })
 
-test('picking a place lists, rates and opens the answers of that place\'s own newest check', async () => {
+test('picking a place lists, rates and opens the answers of that place\'s own newest check, with the competitors named as everywhere', async () => {
   const project = projectDtoSchema.parse({ id: 'project_citypoint', name: 'Citypoint Dental NYC', canonicalDomain: 'citypoint.example', country: 'US', language: 'en' })
   // Leeds was checked once. York has been checked again since. The engine ignored both places, so it saved neither.
   const runs = [['leeds-1', 'Leeds', '2026-09-01T12:00:00.000Z'], ['york-1', 'York', '2026-09-01T12:00:00.000Z'], ['york-2', 'York', '2026-09-15T12:00:00.000Z']].map(([id, location, createdAt]) => ({
@@ -261,7 +269,7 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
     const path = decodeURIComponent(url.pathname)
     if (path.endsWith('/projects')) return jsonResponse([project])
     if (path.endsWith(`/projects/${project.name}`)) return jsonResponse(project)
-    if (path.endsWith('/overview')) return jsonResponse(null)
+    if (path.endsWith('/overview')) return overviewResponse({ project, run: runs[2]!, competitorNames: [{ domain: 'harbordental.example', label: 'Harbor Dental' }] })
     if (url.pathname.endsWith('/measurement-plan')) return jsonResponse({ active: null })
     if (url.pathname.endsWith('/measurement-setup')) return jsonResponse(simpleMeasurementSetupResponse())
     if (url.pathname.endsWith('/visibility-report')) return jsonResponse(report)
@@ -272,7 +280,7 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
     const run = runs.find(item => url.pathname.endsWith(`/runs/${item.id}`))
     const detail = run && jsonResponse({ ...run, snapshots: [{
       id: `${run.id}-answer`, runId: run.id, queryId: 'dentist', query: 'dentist near me', provider: 'openai', model: 'search-model', location: null, citationState: 'not-cited', answerMentioned: false,
-      mentionState: 'not-mentioned', answerText: `The ${run.id} answer`, citedDomains: [], competitorOverlap: [], groundingSources: [], searchQueries: [], createdAt: run.createdAt,
+      mentionState: 'not-mentioned', mentionedCompetitorDomains: ['harbordental.example'], answerText: `The ${run.id} answer`, citedDomains: [], competitorOverlap: [], groundingSources: [], searchQueries: [], createdAt: run.createdAt,
     }] })
     return run?.id === 'leeds-1' ? leedsRead.then(() => detail!) : detail
   }, { seeded: false })
@@ -286,6 +294,7 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
     fireEvent.click(await page.findByRole('button', { name: 'Read answer' }))
     const drawer = within(await page.findByRole('dialog', { name: 'dentist near me' }))
     expect(await drawer.findByText(`The ${runId} answer`)).toBeTruthy()
+    expect(drawer.getByText('Harbor Dental')).toBeTruthy()
     return drawer
   }
 
@@ -309,6 +318,45 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
   fireEvent.click(york.getByRole('button', { name: /Sep 15/ }))
   fireEvent.click(await page.findByRole('menuitemradio', { name: /^Sep 1(?!5)/ }))
   expect(await york.findByText('The york-1 answer')).toBeTruthy()
+  // The names came with the overview the page had read.
+  expect(observed.filter(url => url.pathname.endsWith('/overview'))).toHaveLength(1)
+})
+
+test.each([
+  ['the name a market gave it', (overview: (names: ProjectOverviewDto['competitorNames']) => Response) => overview([{ domain: 'harbordental.example', label: 'Harbor Dental' }]), 'Also names Harbor Dental, Bright Smiles'],
+  ['its address when an older server sends no names', (overview: (names: ProjectOverviewDto['competitorNames']) => Response) => overview(undefined), 'Also names harbordental.example, Bright Smiles'],
+  ['its address when the names cannot be read', () => jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Database is busy' } }, 500), 'Also names harbordental.example, Bright Smiles'],
+])('an answer opened from a link is readable at once, then gives a competitor %s', async (_, reply, names) => {
+  const project = projectDtoSchema.parse({ id: 'project_citypoint', name: 'citypoint', canonicalDomain: 'citypoint.example', country: 'US', language: 'en' })
+  const createdAt = '2026-09-01T12:00:00.000Z'
+  const run = { id: 'run-1', createdAt, projectId: project.id, kind: 'answer-visibility', status: 'completed', trigger: 'manual', startedAt: createdAt, finishedAt: createdAt, location: null, error: null }
+  const point = { runId: run.id, createdAt, location: null, citationState: 'not-cited', transition: 'new', answerMentioned: true, mentionState: 'mentioned', mentionTransition: 'new' }
+  let readNames!: () => void
+  const namesRead = new Promise<void>(resolve => { readNames = resolve })
+  const { page, queryClient } = await renderScopeRoute('/projects/citypoint/history?evidenceId=evidence_citypoint_0', (url) => {
+    if (url.pathname.endsWith('/projects')) return jsonResponse([project])
+    if (url.pathname.endsWith('/projects/citypoint')) return jsonResponse(project)
+    if (url.pathname.endsWith('/overview')) return namesRead.then(() => reply(competitorNames => overviewResponse({ project, run, competitorNames })))
+    if (url.pathname.endsWith('/queries')) return jsonResponse([{ id: 'dentist', query: 'dentist near me', createdAt }])
+    if (url.pathname.endsWith('/timeline')) return jsonResponse([{ query: 'dentist near me', runs: [point], providerRuns: { openai: [point] }, modelRuns: {} }])
+    if (url.pathname.endsWith('/projects/citypoint/runs')) return jsonResponse([run])
+    if (url.pathname.endsWith('/runs/run-1')) return jsonResponse({ ...run, snapshots: [{
+      id: 'answer-1', runId: run.id, queryId: 'dentist', query: 'dentist near me', provider: 'openai', model: 'search-model', location: null, citationState: 'not-cited', answerMentioned: true, mentionState: 'mentioned',
+      mentionedCompetitorDomains: ['harbordental.example'], recommendedCompetitors: ['Bright Smiles'], answerText: 'Citypoint and Harbor both open on weekends.', citedDomains: [], competitorOverlap: [], groundingSources: [], searchQueries: [], createdAt,
+    }] })
+    return undefined
+  }, { seeded: false })
+  onTestFinished(() => queryClient.clear())
+
+  const drawer = within(await page.findByRole('dialog', { name: 'dentist near me' }))
+  expect(drawer.getByText(/both open on weekends/)).toBeTruthy()
+  // An address that turns into a name a moment later reads as two companies.
+  expect(drawer.getByText('Loading names…')).toBeTruthy()
+  expect(drawer.queryByText(/harbordental/)).toBeNull()
+
+  readNames()
+  await waitFor(() => expect(drawer.getByText(/^Also names/).textContent).toBe(names))
+  expect(drawer.queryByText('Loading names…')).toBeNull()
 })
 
 test('a running spot check keeps the Run button waiting', async () => {

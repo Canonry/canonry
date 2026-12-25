@@ -36,7 +36,7 @@ import { apiErrorDetails, fetchAnalyticsMetrics, heyClient, isDashboardManagedSw
 import { usePageChoice, usePagePeriod } from '../../hooks/use-page-choice.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
-import { competitorNamerOf } from '../../lib/companies-named.js'
+import { competitorNamer, type NamedCompetitor } from '../../lib/companies-named.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
 import { visibilityReportFirstPageQuery } from '../../lib/measurement-view-url.js'
@@ -936,6 +936,7 @@ export interface VisibilityReportViewProps {
   resultsOnly?: boolean
   movedQueries?: MovedQueries
   revisionPinned?: boolean
+  competitors?: readonly NamedCompetitor[]
   competitorHistory?: ReactNode
   projectLabel?: string
   toolbarClass?: VisibilitySelectionState['queryClass']
@@ -1251,7 +1252,7 @@ function ReportPeriod({ selection, onSelectionChange }: {
 }
 
 /** Presentation only: every displayed count, rate and population comes from the report. */
-export function VisibilityReportView({ resultsOnly = false, movedQueries, revisionPinned = false, competitorHistory, projectLabel, toolbarClass, projectName, projectId, report, sentimentReady = true, isRefreshing = false, retainingEvidencePage = false, onSelectionChange, queryPaging, onSearch, search = '', queryKey, answerSelection, evidenceReport, isEvidenceLoading = false, evidenceError, onRetryEvidence, answerPaging }: VisibilityReportViewProps) {
+export function VisibilityReportView({ resultsOnly = false, movedQueries, revisionPinned = false, competitors, competitorHistory, projectLabel, toolbarClass, projectName, projectId, report, sentimentReady = true, isRefreshing = false, retainingEvidencePage = false, onSelectionChange, queryPaging, onSearch, search = '', queryKey, answerSelection, evidenceReport, isEvidenceLoading = false, evidenceError, onRetryEvidence, answerPaging }: VisibilityReportViewProps) {
   const showSentiment = useSentimentConfigured() && sentimentReady
   const reportElement = useRef<HTMLElement>(null)
   const focusedQueryKey = useRef<string | undefined>(undefined)
@@ -1406,7 +1407,7 @@ export function VisibilityReportView({ resultsOnly = false, movedQueries, revisi
       </details>
       )
       if (resultsOnly) return <Fragment key={population.queryClass}>{queryResults}</Fragment>
-      const renderPopulation = (comparison: ReactNode, showsEngines: boolean, labels?: (domain: string) => string) => (
+      const renderPopulation = (comparison: ReactNode, showsEngines: boolean) => (
         <section key={population.queryClass} aria-label={REPORT_CLASS_LABEL[population.queryClass]} className="pt-1">
       <ReportFrame className="visibility-frame" comparison={comparison}>
         <div className="report-period-row visibility-panel-heading">
@@ -1444,7 +1445,7 @@ export function VisibilityReportView({ resultsOnly = false, movedQueries, revisi
         {!competitorHistory && <div className="flex items-center pb-4"><h3 className="text-heading-20 text-heading">Competitors</h3><span className="visibility-disclosure-meta">{population.competitorAvailability.state === 'unavailable' ? 'Not available' : `${population.competitors.length} measured`}</span></div>}
         <LatestCheckBreakdown population={population} projectLabel={selection.scope.kind === 'property' ? selection.scope.label : projectLabel || projectName || 'You'}
           scopeLabel={!competitorHistory || selection.scope.kind !== 'project' ? scopeLabel : undefined} advanced={selection.mode === 'advanced'}
-          hideEngines={showsEngines} brandLabel={labels} checkedAt={selection.measurement.completedAt} partial={selection.measurement.state === 'partial'} historical={historical} />
+          hideEngines={showsEngines} names={competitors} checkedAt={selection.measurement.completedAt} partial={selection.measurement.state === 'partial'} historical={historical} />
         {population.observedCompetitors.length > 0 ? <details className="mt-4 text-label-14"><summary className="min-h-11 cursor-pointer py-3 text-heading">Other names in answers</summary><ul className="divide-y divide-default">{population.observedCompetitors.map(row => <li key={row.name} className="flex items-center justify-between gap-4 py-3"><span>{row.name}</span><span className="tabular-nums text-secondary">{row.answerCount} {row.answerCount === 1 ? 'answer' : 'answers'}</span></li>)}</ul><p className="py-2 text-secondary">Observed names, not additions to your tracked competitors.</p></details> : null}
       </section>
         </section>
@@ -1613,6 +1614,8 @@ interface VisibilityWorkspaceProps {
   /** Only the query list and its saved answers; the caller shows the numbers, chart and breakdown. */
   resultsOnly?: boolean
   movedQueries?: MovedQueries
+  /** Names for the competitors in the results. */
+  competitors?: readonly NamedCompetitor[]
   competitorHistory?: ReactNode
   projectLabel?: string
   toolbarClass?: VisibilitySelectionState['queryClass']
@@ -1630,7 +1633,7 @@ function usesUnmeasuredFallback(report: VisibilityReportResponse, showUnmeasured
   return showUnmeasuredFallback && report.selection.mode === 'simple' && report.selection.measurement.state === 'not-measured'
 }
 
-export function VisibilityWorkspace({ resultsOnly = false, movedQueries, competitorHistory, projectLabel, toolbarClass, projectName, projectId, selection, onSelectionChange, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps) {
+export function VisibilityWorkspace({ resultsOnly = false, movedQueries, competitors, competitorHistory, projectLabel, toolbarClass, projectName, projectId, selection, onSelectionChange, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps) {
   const [search, setSearch] = useState('')
   const queryClient = useQueryClient()
   const sharedQuery = visibilityReportFirstPageQuery(selection)
@@ -1727,6 +1730,7 @@ export function VisibilityWorkspace({ resultsOnly = false, movedQueries, competi
   return <div aria-busy={reportQuery.isFetching}><VisibilityReportView
     resultsOnly={resultsOnly}
     movedQueries={movedQueries}
+    competitors={competitors}
     competitorHistory={competitorHistory}
     projectLabel={projectLabel}
     toolbarClass={toolbarClass}
@@ -1760,7 +1764,7 @@ export function VisibilityWorkspace({ resultsOnly = false, movedQueries, competi
  * through an unkeyed observer that keeps the previous report while the next one
  * loads, so it stays mounted, with its focus and open panel, across the reload.
  */
-export function VisibilityOverview({ competitorHistory, competitorsLink, namesLink, hasPageTitle, projectLabel, projectName, projectId, selection, onSelectionChange, scopePicker, onManageQueries, renderPropertyLink, trackingChangedAt, nextSweepDate, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps & Pick<VisibilityResultsToolbarProps, 'scopePicker' | 'onManageQueries' | 'renderPropertyLink' | 'trackingChangedAt' | 'nextSweepDate'> & Pick<V8AiVisibilitySectionProps, 'competitorsLink' | 'namesLink' | 'hasPageTitle'>) {
+export function VisibilityOverview({ competitors, competitorHistory, competitorsLink, namesLink, hasPageTitle, projectLabel, projectName, projectId, selection, onSelectionChange, scopePicker, onManageQueries, renderPropertyLink, trackingChangedAt, nextSweepDate, fallback, showUnmeasuredFallback = false }: VisibilityWorkspaceProps & Pick<VisibilityResultsToolbarProps, 'scopePicker' | 'onManageQueries' | 'renderPropertyLink' | 'trackingChangedAt' | 'nextSweepDate'> & Pick<V8AiVisibilitySectionProps, 'competitorsLink' | 'namesLink' | 'hasPageTitle'>) {
   const firstPage = useVisibilityReportFirstPage(projectName, selection, { enabled: true })
   // Absent before the first report, on error (the workspace alert owns
   // recovery), and wherever the page's fallback replaces the report.
@@ -1775,6 +1779,7 @@ export function VisibilityOverview({ competitorHistory, competitorsLink, namesLi
         onSelectionChange={onSelectionChange}
         scopePicker={scopePicker}
         renderPropertyLink={renderPropertyLink}
+        competitors={competitors}
         competitorsLink={competitorsLink}
         namesLink={namesLink}
         hasPageTitle={hasPageTitle}
@@ -1791,6 +1796,7 @@ export function VisibilityOverview({ competitorHistory, competitorsLink, namesLi
     {/* The report's Sentiment block carries Manage sentiment; without a report view it lives here. */}
     {!showsReport && (report || firstPage.error) ? <div className="mb-3 flex justify-end"><SentimentControls /></div> : null}
     <VisibilityWorkspace
+      competitors={competitors}
       competitorHistory={competitorHistory}
       projectLabel={projectLabel}
       toolbarClass={showsReport && report
@@ -2048,8 +2054,8 @@ interface V8AiVisibilitySectionProps {
   onQueryClassChange?: (value: VisibilitySelectionState['queryClass']) => void
   availableQueryClasses?: readonly VisibilitySelectionState['queryClass'][]
   queryClassSplit?: boolean
-  competitorDomains?: readonly string[]
-  competitorAliases?: Readonly<Record<string, readonly string[]>>
+  /** The tracked competitors, by the names every page gives them. An Advanced report lists its own scope's. */
+  competitors?: readonly NamedCompetitor[]
   analyticsRevision?: string
   selection?: VisibilitySelectionState
   onSelectionChange?: (patch: Record<string, unknown>, options?: { replace?: boolean }) => void
@@ -2103,6 +2109,9 @@ function MovedQueryLinks({ lost, gained, onPick }: { lost: number; gained: numbe
   )
 }
 
+/** One empty list, so a missing prop does not rebuild the names each render. */
+const NO_COMPETITORS: readonly NamedCompetitor[] = []
+
 function V8AiVisibilitySection({
   mode,
   projectName,
@@ -2114,7 +2123,7 @@ function V8AiVisibilitySection({
   onQueryClassChange,
   availableQueryClasses,
   queryClassSplit,
-  competitorDomains = [],
+  competitors = NO_COMPETITORS,
   analyticsRevision,
   selection,
   onSelectionChange,
@@ -2864,12 +2873,12 @@ function V8AiVisibilitySection({
   const rivalDomainList = useMemo(() => {
     const pinnedDomains = new Set<string>()
     for (const row of periodCompetitors?.pinned ?? []) pinnedDomains.add(row.domain)
-    for (const comp of competitorDomains) pinnedDomains.add(comp)
+    for (const competitor of mode === 'simple' ? competitors : []) pinnedDomains.add(competitor.domain)
     for (const row of population?.competitors ?? []) pinnedDomains.add(row.domain)
     return [...pinnedDomains]
-  }, [competitorDomains, periodCompetitors?.pinned, population?.competitors])
+  }, [competitors, mode, periodCompetitors?.pinned, population?.competitors])
 
-  const rivalName = useMemo(() => competitorNamerOf(periodCompetitors), [periodCompetitors])
+  const rivalName = useMemo(() => competitorNamer([...competitors, ...(periodCompetitors?.pinned ?? [])]), [competitors, periodCompetitors?.pinned])
 
   const brandRowsData = useMemo(() => {
     const youLabelText = project?.displayName || projectLabel || projectName
@@ -4346,7 +4355,7 @@ function TrendDataSummary({
  * views keep the engine breakdown and the full history of setup changes. */
 export interface VisibilityTrendSectionProps {
   projectName: string
-  competitorDomains?: readonly string[]
+  competitors?: readonly NamedCompetitor[]
   /** Domain to curated aliases; part of the trend's cache key because aliases change mention share. */
   competitorAliases?: Readonly<Record<string, readonly string[]>>
   /** Latest completed answer-visibility logical-sweep revision from dashboard polling. */
@@ -4397,8 +4406,7 @@ export function VisibilityTrendSection(props: VisibilityTrendSectionProps) {
         onQueryClassChange={props.onQueryClassChange}
         availableQueryClasses={props.availableQueryClasses}
         queryClassSplit={props.queryClassSplit}
-        competitorDomains={props.competitorDomains}
-        competitorAliases={props.competitorAliases}
+        competitors={props.competitors}
         analyticsRevision={props.analyticsRevision}
         provider={props.provider}
         onProviderChange={props.onProviderChange}
@@ -4414,7 +4422,7 @@ export function VisibilityTrendSection(props: VisibilityTrendSectionProps) {
 
 function EmbeddedVisibilityTrendSection({
   projectName,
-  competitorDomains = [],
+  competitors = NO_COMPETITORS,
   competitorAliases,
   analyticsRevision = 'none',
   queryTexts = [],
@@ -4459,7 +4467,7 @@ function EmbeddedVisibilityTrendSection({
   const [hiddenEngines, setHiddenEngines] = useState<string[]>([])
   const titleId = useId()
   const metricDescriptionId = useId()
-  const metricsFrameKey = useMemo(() => competitorFrameKey(competitorDomains, competitorAliases), [competitorDomains, competitorAliases])
+  const metricsFrameKey = useMemo(() => competitorFrameKey(competitors.map(competitor => competitor.domain), competitorAliases), [competitors, competitorAliases])
 
   const metricsOptions = (queryClass: QueryClassFilter) => ({
     // The class rides last, so the frame key and revision keep their places.
@@ -4585,7 +4593,7 @@ function EmbeddedVisibilityTrendSection({
     ? formatPointDelta(windowChange.delta)
     : null
   const changeQualified = pointChange !== null && !sameQueries
-  const competitorCount = competitorDomains.length
+  const competitorCount = competitors.length
 
   const trendDetails: ReactNode[] = []
   if (embedded && !error) {
@@ -4645,7 +4653,7 @@ function EmbeddedVisibilityTrendSection({
   // describes the same latest check. Never backfill an unmeasured rate.
   const ranking = !embedded && mentionShareSummary && (mentionShareSummary.scope !== 'pooled' || activeClass === 'all')
     && !unclassified && !error && both && (last || metricsQuery.isLoading)
-    ? latestRanking(mentionShareSummary, projectLabel || projectName, activeClass === 'branded')
+    ? latestRanking(mentionShareSummary, projectLabel || projectName, competitorNamer(competitors), activeClass === 'branded')
     : undefined
   const pending = !unclassified && metricsQuery.isLoading && !data
   const showShare = !embedded && !ranking && competitorCount > 0 && requestedClass !== 'branded'
@@ -4713,7 +4721,7 @@ function EmbeddedVisibilityTrendSection({
 
   if (separateClasses) {
     const nonBrandRanking = mentionShareSummary?.scope === 'non-brand'
-      ? latestRanking(mentionShareSummary, projectLabel || projectName, false) : undefined
+      ? latestRanking(mentionShareSummary, projectLabel || projectName, competitorNamer(competitors), false) : undefined
     return <div className="visibility-trend-stack">
       {controls}
       <ReportFrame className="visibility-frame" comparison={nonBrandRanking && <ShareComparison ranking={nonBrandRanking} />}>

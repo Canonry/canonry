@@ -111,8 +111,9 @@ describe('GET competitor suggestions', () => {
     db.update(querySnapshots).set({ answerText: 'Try [Harbor Dental](https://rival.example/), also known as Rival.\n## Sources\n- [BrightDesk](https://reference.example)' })
       .where(eq(querySnapshots.id, 'snapshot_partial')).run()
     const pinned = await app.inject({ method: 'GET', url: '/api/v1/projects/demo/competitor-suggestions?window=all&minAnswers=1' })
+    // The saved name, as on every other page, not the first spelling in a link.
     expect(pinned.json().mostMentioned).toEqual([
-      { name: 'Rival', answerCount: 4, domain: 'rival.example', citingAnswers: 4 },
+      { name: 'Harbor Dental', answerCount: 4, domain: 'rival.example', citingAnswers: 4 },
       { name: 'BrightDesk', answerCount: 3, domain: null, citingAnswers: null },
     ])
     // A source-only snapshot can still credit the site, never dilute the name counts.

@@ -103,7 +103,7 @@ A client embed keeps the older frame around the trend, with both lines at once, 
 **Competitors.** Its own page, linked from the Brands list. It uses the same colors, names and units as AI Visibility.
 
 1. **The numbers** are Share of voice, Mentioned, Cited and Place, such as “1st of 3 brands”. Picking one of the first three draws it.
-2. **The chart** plots the saved checks in order, at most the newest 50, on a scale in percent. The project’s own line keeps its color. Up to three rivals are gray and told apart by the pattern of their line. Names and values stand at the ends of the lines, and below the chart on a phone. A rival’s name is the one given to it, else the one the answers use, else its site.
+2. **The chart** plots the saved checks in order, at most the newest 50, on a scale in percent. The project’s own line keeps its color. Up to three rivals are gray and told apart by the pattern of their line. Names and values stand at the ends of the lines, and below the chart on a phone. A rival’s name is the one saved for it, else the one AI answers use, else its full address, and it is the same on every page.
 3. **Three lists.** Tracked compares the competitors that someone chose. Also named holds the brands that answers name and nobody tracks. Cited sites holds the pages the answers link to. A row opens in place. Tracking or stopping a competitor is offered only to people who may change the project.
 4. **Advanced** follows the group and the query class. For a Property, a market or an earlier check, use the brands saved with that check. Keep whole-domain citations distinct from qualifying Property pages. Never put today’s competitors in their place.
 5. **Without a check in the period**, the page keeps the tracked sites.

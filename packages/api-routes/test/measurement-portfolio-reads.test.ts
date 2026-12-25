@@ -1315,6 +1315,32 @@ describe('measurement portfolio reads', () => {
     expect(body.truncated).toBe(false)
   })
 
+  it('gives a tracked competitor one row, under its saved name, however the answers write it', async () => {
+    plan.groups[0]!.competitors = [{ stableKey: 'challenger', label: 'Challenger Homes', domain: 'challenger.example', aliases: ['Challenger'] }]
+    const versionId = seedVersion(1)
+    activate(versionId)
+    const runId = seedFullRun(versionId)
+    for (const [provider, names] of [['openai', ['Challenger', 'challenger.example', 'Rival One']], ['gemini', ['CHALLENGER', 'Challenger Motors']]] as const) {
+      db.update(querySnapshots).set({ recommendedCompetitors: [...names] }).where(and(
+        eq(querySnapshots.runId, runId), eq(querySnapshots.measurementExecutionId, 'exec-nearby'), eq(querySnapshots.provider, provider),
+      )).run()
+    }
+
+    const { body } = await competitors('targetKey=harbor&queryClass=non-brand')
+
+    expect(body.competitors.map(({ name, occurrences, providers }) => ({ name, occurrences, providers }))).toEqual([
+      { name: 'Challenger Homes', occurrences: 2, providers: ['gemini', 'openai'] },
+      // Another company, though its name starts with the same word.
+      { name: 'Challenger Motors', occurrences: 1, providers: ['gemini'] },
+      { name: 'Rival One', occurrences: 1, providers: ['openai'] },
+    ])
+    // The portfolio counts the same names, for the Property and for all those tied with it.
+    const summary = await portfolio('queryClass=non-brand&limit=5')
+    const named = body.competitors.map(({ name, occurrences }) => ({ name, answers: occurrences }))
+    expect(summary.body.weakestProperties.find(row => row.targetKey === 'harbor')?.namedInsteadInAnswerText).toEqual(named)
+    expect(summary.body.tiedAtWeakest?.namedInstead).toEqual(named)
+  })
+
   it('never reads an answer from an engine without sources as a miss or a source list', async () => {
     const versionId = seedVersion(1)
     activate(versionId)

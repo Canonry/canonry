@@ -10,6 +10,7 @@ import {
   hostOf,
   normalizeCompetitorDomain,
   parseWindow,
+  repeatsAddress,
   surfaceClassFromCompetitorType,
   type CompetitorIdentityInput,
   type CompetitorSuggestionsResponse,
@@ -19,6 +20,7 @@ import { domainClassifications } from '@canonry/canonry-db'
 import { buildCompetitorSuggestions, mentionRankingAnswerBody, type CompetitorLandscapeSurfaceClass } from '@canonry/canonry-intelligence'
 import { claimedCompetitorAdds, readStoredCompetitors } from './competitor-writes.js'
 import { readMarketCompetitorPins } from './plan-competitors.js'
+import { readCompetitorNames } from './competitor-names.js'
 import { readMarketCompetitorNames } from './market-competitor-names.js'
 import { resolveProject } from './helpers.js'
 import { buildMentionShareInputs, projectQueryClassifier } from './mention-share-inputs.js'
@@ -188,6 +190,12 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
         competitorCount: built.competitorCount,
       }
     }
+    // Names go on last. Which companies count, and their order, never depend on what a page calls them.
+    const competitorNames = readCompetitorNames(app.db, project.id)
+    const trackedDomains = new Set(tracked.map(row => normalizeCompetitorDomain(row.domain)))
+    const mostMentioned = built.mostMentioned?.map(row => (
+      row.domain && (trackedDomains.has(row.domain) || repeatsAddress(row.domain, row.name)) ? { ...row, name: competitorNames.of(row.domain) } : row
+    ))
     const response: CompetitorSuggestionsResponse = {
       project: project.name,
       window,
@@ -196,9 +204,9 @@ export async function competitorSuggestionRoutes(app: FastifyInstance) {
         : advanced?.kind === 'all-markets' ? { kind: 'all-markets' } : { kind: 'project' },
       filters: { queryClass, groupKey: filters.groupKey ?? null, limit, minAnswers },
       thresholds: { minAnswers },
-      candidates: candidates.slice(0, limit),
+      candidates: candidates.slice(0, limit).map(row => ({ ...row, label: competitorNames.of(row.domain) })),
       candidatesTotal: candidates.length,
-      ...(built.mostMentioned && mentionTotals ? { mostMentioned: built.mostMentioned, mentionTotals } : {}),
+      ...(mostMentioned && mentionTotals ? { mostMentioned, mentionTotals } : {}),
       excludedCounts,
       unresolvedNames: built.unresolvedNames,
       evidence: {

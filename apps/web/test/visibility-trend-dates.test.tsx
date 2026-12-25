@@ -186,7 +186,7 @@ test('the rendered trend never shows a bucket boundary as a date', async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={queryClient}>
-      <VisibilityTrendSection projectName="test-project" competitorDomains={[]} />
+      <VisibilityTrendSection projectName="test-project" competitors={[]} />
     </QueryClientProvider>,
   )
 

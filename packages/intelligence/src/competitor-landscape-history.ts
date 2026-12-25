@@ -199,7 +199,7 @@ export function buildCompetitorLandscapeHistory(
     if (surfaceClass !== 'direct-competitor' || hostMatchesAnyDomain(domain, projectDomains) || pinned.has(domain)) continue
     putCandidate(classifiedDirect, candidateFor({
       domain,
-      label: brandLabelFromDomain(domain) || domain,
+      label: domain,
       labelSource: 'domain',
       pinned: false,
       tracked: false,
@@ -239,7 +239,7 @@ export function buildCompetitorLandscapeHistory(
       const surfaceClass = surfaceClassForSource(source, domain, options.classifications, groupedClassifications)
       const candidate = candidateFor({
         domain,
-        label: brandLabelFromDomain(domain) || domain,
+        label: domain,
         labelSource: 'domain',
         pinned: false,
         tracked: false,

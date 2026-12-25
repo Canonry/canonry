@@ -31,7 +31,7 @@ import { CitationTimeline, mergeProviderHistories } from './CitationTimeline.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
 import { usePageChoice } from '../../hooks/use-page-choice.js'
 import { isEmbed } from '../../api.js'
-import { companiesNamed, companyKey, competitorNamerFrom, type CompetitorNamer } from '../../lib/companies-named.js'
+import { companiesNamed, companyKey, competitorNamer, type CompetitorNamer, type NamedCompetitor } from '../../lib/companies-named.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { providerDisplayName } from '../../lib/visibility-trend-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
@@ -500,8 +500,6 @@ function summarizeQueryRow(group: EvidenceGroup, nameOf: CompetitorNamer, previo
 
 export interface EvidenceTallyResult {
   rows: QueryRowSummary[]
-  /** Names a tracked competitor the way most of these answers spell it. */
-  nameOf: CompetitorNamer
   totalCount: number
   lostCount: number
   gainedCount: number
@@ -536,9 +534,11 @@ export function tallyEvidenceQueries(
     compareLocations?: boolean
     /** When the check to read started. Without it, each row reads the check its own answer came from. */
     checkAt?: string
+    /** Names the tracked competitors in `namedInstead`. */
+    nameOf?: CompetitorNamer
   } = {},
 ): EvidenceTallyResult {
-  const { queryClass = 'all', provider = '', compareLocations = false, checkAt } = options
+  const { queryClass = 'all', provider = '', compareLocations = false, checkAt, nameOf = competitorNamer() } = options
   const selection = queryClass === 'unknown' ? 'unclassified' : queryClass
   const map = new Map<string, EvidenceGroup>()
 
@@ -558,7 +558,6 @@ export function tallyEvidenceQueries(
 
   const groups = [...map.values()]
   const previousDate = checkBefore(groups.flatMap(group => group.rawItems), checkAt)
-  const nameOf = competitorNamerFrom(evidence)
   const summaries = groups.map(group => summarizeQueryRow(group, nameOf, previousDate, checkAt))
   // Sort worst first: most mention losses, most citation losses, lowest mention rate, lowest citation rate, A to Z.
   summaries.sort((a, b) => {
@@ -616,7 +615,6 @@ export function tallyEvidenceQueries(
 
   return {
     rows: summaries,
-    nameOf,
     totalCount: summaries.length,
     lostCount: summaries.filter(row => row.isLost).length,
     gainedCount: summaries.filter(row => row.isGained).length,
@@ -635,9 +633,9 @@ export function tallyEvidenceQueries(
   }
 }
 
-/** Names on one line. When there is no room, a name is cut, never how many more there are. */
+/** One or two names, whole, on a second line if they need it. Of more, the first is cut before their count is. */
 function SeveralNames({ names }: { names: readonly string[] }) {
-  if (names.length < 3) return <span className="truncate">{names.join(', ') || '—'}</span>
+  if (names.length < 3) return <span className="min-w-0 [overflow-wrap:anywhere]">{names.join(', ') || '—'}</span>
   return (
     <>
       <span className="truncate">{names[0]}</span>
@@ -732,6 +730,7 @@ export function CountMoves({
 
 export function EvidenceTable({
   evidence,
+  competitors,
   compareLocations = false,
   defaultDensity = 'detailed',
   queryClass: reportClass = 'all',
@@ -743,6 +742,8 @@ export function EvidenceTable({
   locationFilters,
 }: {
   evidence: CitationInsightVm[]
+  /** The project's tracked competitors, for the names of those an answer names. */
+  competitors?: readonly NamedCompetitor[]
   compareLocations?: boolean
   defaultDensity?: Density
   queryClass?: VisibilitySelectionState['queryClass']
@@ -755,11 +756,13 @@ export function EvidenceTable({
 }) {
   const { openEvidence } = useDrawer()
   const embedded = isEmbed()
+  const nameOf = useMemo(() => competitorNamer(competitors), [competitors])
 
   if (embedded) {
     return (
       <EmbeddedEvidenceTable
         evidence={evidence}
+        nameOf={nameOf}
         compareLocations={compareLocations}
         defaultDensity={defaultDensity}
         reportClass={reportClass}
@@ -773,6 +776,7 @@ export function EvidenceTable({
   return (
     <AppQueriesList
       evidence={evidence}
+      nameOf={nameOf}
       compareLocations={compareLocations}
       reportClass={reportClass}
       controlledProvider={controlledProvider}
@@ -787,6 +791,7 @@ export function EvidenceTable({
 
 function AppQueriesList({
   evidence,
+  nameOf,
   compareLocations,
   reportClass,
   controlledProvider,
@@ -797,6 +802,7 @@ function AppQueriesList({
   openEvidence,
 }: {
   evidence: CitationInsightVm[]
+  nameOf: CompetitorNamer
   compareLocations: boolean
   reportClass: VisibilitySelectionState['queryClass']
   controlledProvider?: string
@@ -821,8 +827,9 @@ function AppQueriesList({
       queryClass: reportClass,
       provider: controlledProvider ?? '',
       compareLocations,
+      nameOf,
     }),
-    [evidence, reportClass, controlledProvider, compareLocations],
+    [evidence, reportClass, controlledProvider, compareLocations, nameOf],
   )
 
   // Listen for jump links from VisibilityTrendSection (`{N} queries lost, {M} gained`).
@@ -1070,7 +1077,7 @@ function AppQueriesList({
                                 : evalPair.citationNotMeasured
                                   ? CITATION_NOT_MEASURED.label
                                   : 'Not checked'
-                            const insteadList = namedInsteadForItems([item], tally.nameOf)
+                            const insteadList = namedInsteadForItems([item], nameOf)
                             const enginePlace = [
                               item.provider ? providerDisplayName(item.provider) : 'Unknown engine',
                               !compareLocations && item.location ? item.location : null,
@@ -1187,6 +1194,7 @@ function AppQueriesList({
  */
 function EmbeddedEvidenceTable({
   evidence,
+  nameOf,
   compareLocations,
   defaultDensity,
   reportClass,
@@ -1195,6 +1203,7 @@ function EmbeddedEvidenceTable({
   addedQueries,
 }: {
   evidence: CitationInsightVm[]
+  nameOf: CompetitorNamer
   compareLocations: boolean
   defaultDensity: Density
   reportClass: VisibilitySelectionState['queryClass']
@@ -1440,6 +1449,7 @@ function EmbeddedEvidenceTable({
                                 <EmbeddedEvidence
                                   key={JSON.stringify([mode, density, item.provider, item.location, item.sourceSnapshotId])}
                                   item={item}
+                                  nameOf={nameOf}
                                   mode={mode}
                                   density={density}
                                 />
@@ -1496,15 +1506,16 @@ export function isCitedCompetitorDomain(item: CitationInsightVm, domain: string)
   )
 }
 
-function EmbeddedEvidence({ item, mode, density }: {
+function EmbeddedEvidence({ item, nameOf, mode, density }: {
   item: CitationInsightVm
+  nameOf: CompetitorNamer
   mode: CoverageMode
   density: Density
 }) {
   const [expanded, setExpanded] = useState(false)
   const compact = density === 'compact'
   const showAnswer = mode === 'mentions'
-  if (showAnswer && !item.answerSnippet.trim()) return <AnswerInlinePanel item={item} />
+  if (showAnswer && !item.answerSnippet.trim()) return <AnswerInlinePanel item={item} nameOf={nameOf} />
   const showLabel = showAnswer ? 'View full answer' : 'View sources'
   const hideLabel = !compact ? 'Show preview' : showAnswer ? 'Hide answer' : 'Hide sources'
   return (
@@ -1516,8 +1527,8 @@ function EmbeddedEvidence({ item, mode, density }: {
         </Button>
       )}
       {(expanded || !compact) && (showAnswer
-        ? <AnswerInlinePanel item={item} preview={!expanded} />
-        : <EvidenceInlinePanel item={item} mode={mode} />)}
+        ? <AnswerInlinePanel item={item} nameOf={nameOf} preview={!expanded} />
+        : <EvidenceInlinePanel item={item} nameOf={nameOf} mode={mode} />)}
       {(expanded || !compact) && item.servedModel && (
         <details className="av-details text-copy-13 text-secondary wrap-anywhere">
           <summary>Model details</summary>
@@ -1530,14 +1541,15 @@ function EmbeddedEvidence({ item, mode, density }: {
   )
 }
 
-function EvidenceInlinePanel({ item, mode, onViewFull }: {
+function EvidenceInlinePanel({ item, nameOf, mode, onViewFull }: {
   item: CitationInsightVm
+  nameOf: CompetitorNamer
   mode: CoverageMode
   onViewFull?: () => void
 }) {
   const [answerExpanded, setAnswerExpanded] = useState(false)
   const [sourcesExpanded, setSourcesExpanded] = useState(false)
-  if (mode === 'mentions') return <AnswerInlinePanel item={item} onViewFull={onViewFull} />
+  if (mode === 'mentions') return <AnswerInlinePanel item={item} nameOf={nameOf} onViewFull={onViewFull} />
 
   const sources = item.evidenceUrls.length > 0
     ? item.evidenceUrls.map(url => ({ uri: url, title: item.groundingSources.find(source => source.uri === url)?.title }))
@@ -1580,7 +1592,7 @@ function EvidenceInlinePanel({ item, mode, onViewFull }: {
       {item.answerSnippet.trim() ? (
         <details open={answerExpanded} className="border-t border-subtle pt-1">
           <summary className="min-h-11 cursor-pointer py-3 text-label-14 text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400" onClick={event => { event.preventDefault(); setAnswerExpanded(expanded => !expanded) }}>Answer text</summary>
-          {answerExpanded && <AnswerInlinePanel item={item} onViewFull={onViewFull} contextOnly />}
+          {answerExpanded && <AnswerInlinePanel item={item} nameOf={nameOf} onViewFull={onViewFull} contextOnly />}
         </details>
       ) : <p className="text-copy-14 text-secondary">No answer text captured for this run.</p>}
     </div>
@@ -1589,11 +1601,13 @@ function EvidenceInlinePanel({ item, mode, onViewFull }: {
 
 function AnswerInlinePanel({
   item,
+  nameOf,
   onViewFull,
   preview = Boolean(onViewFull),
   contextOnly = false,
 }: {
   item: CitationInsightVm
+  nameOf: CompetitorNamer
   onViewFull?: () => void
   preview?: boolean
   contextOnly?: boolean
@@ -1649,7 +1663,7 @@ function AnswerInlinePanel({
                     key={`co-${d}`}
                     className="[overflow-wrap:anywhere]"
                   >
-                    {d}
+                    {nameOf(d)}
                   </span>
                 ))}
                 {onViewFull && item.mentionedCompetitorDomains!.length > 4 && (

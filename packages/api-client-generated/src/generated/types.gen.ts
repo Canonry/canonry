@@ -6718,6 +6718,10 @@ export type ProjectOverviews = Array<{
         pressureLabel: 'None' | 'Low' | 'Moderate' | 'High';
         citedQueries: Array<string>;
     }>;
+    competitorNames?: Array<{
+        domain: string;
+        label: string;
+    }>;
     providerScores: Array<{
         provider: string;
         model: string | null;
@@ -18806,6 +18810,10 @@ export type ProjectOverviewDto = {
         totalQueries: number;
         pressureLabel: 'None' | 'Low' | 'Moderate' | 'High';
         citedQueries: Array<string>;
+    }>;
+    competitorNames?: Array<{
+        domain: string;
+        label: string;
     }>;
     providerScores: Array<{
         provider: string;

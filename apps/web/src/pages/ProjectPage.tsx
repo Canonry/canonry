@@ -19,7 +19,7 @@ import {
   queryWorkspaceFromSearch,
 } from '../lib/project-scope.js'
 import { useQueryClient } from '@tanstack/react-query'
-import { compileQueryClassifier, effectiveBrandNames, formatZonedTimestamp, normalizeQueryText, parseVisibilityReportScopeErrorDetails, providerConnectionName, RunKinds, RunStatuses, untrackedQueryTexts } from '@canonry/canonry-contracts'
+import { compileQueryClassifier, effectiveBrandNames, formatZonedTimestamp, normalizeQueryText, parseVisibilityReportScopeErrorDetails, providerConnectionName, repeatsAddress, RunKinds, RunStatuses, untrackedQueryTexts } from '@canonry/canonry-contracts'
 import type { CloudRunTrafficSetup, MeasurementOverviewSort, RunPreviewDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
@@ -68,6 +68,7 @@ import {
 } from '../components/project/advanced-measurement/v2-overview-adapter.js'
 import { formatTimestamp } from '../lib/format-helpers.js'
 import { siteCitationLabel } from '../lib/project-evidence.js'
+import { competitorNamer } from '../lib/companies-named.js'
 import type { QueryClassLookup } from '../lib/answer-movement.js'
 import { addToast } from '../lib/toast-store.js'
 import { asyncHandler } from '../lib/async-handler.js'
@@ -1161,7 +1162,6 @@ function ProjectPageContent({
     configuredApiProviders,
     cdpConfigured,
   })
-  const competitorDomains = useMemo(() => model.competitors.map(c => c.domain), [model.competitors])
   const competitorAliases = useMemo<Record<string, readonly string[]>>(
     () => Object.fromEntries(model.competitors.map(c => [c.domain, c.aliases ?? []])),
     [model.competitors],
@@ -1544,10 +1544,15 @@ function ProjectPageContent({
     : competitorLandscapeQuery.data === undefined
       ? 'Could not load competitors over time. Your pinned competitors remain available.'
       : 'Could not refresh competitors over time. Showing the last available data.'
+  const competitorName = useMemo(() => competitorNamer(model.competitorNames), [model.competitorNames])
+  const trackedCompetitors = useMemo(
+    () => model.competitors.map(({ domain }) => ({ domain, label: competitorName(domain) })),
+    [competitorName, model.competitors],
+  )
   const projectPinnedCompetitorFallback = useMemo<CompetitorLandscapeRow[]>(() => (
     model.competitors.map(competitor => ({
       domain: competitor.domain,
-      label: competitor.domain,
+      label: competitorName(competitor.domain),
       surfaceClass: 'direct-competitor',
       pinned: true,
       mentionCount: 0,
@@ -1558,7 +1563,7 @@ function ProjectPageContent({
       lastSeenAt: null,
       sampleUrls: [],
     }))
-  ), [model.competitors])
+  ), [competitorName, model.competitors])
   const advancedPinnedCompetitorFallback = useMemo<CompetitorLandscapeRow[]>(() => {
     if (activeMeasurementPlan?.plan.schemaVersion !== 2) return projectPinnedCompetitorFallback
     const marketCompetitors = competitorLandscapeGroupKey
@@ -1570,7 +1575,8 @@ function ProjectPageContent({
       if (!key || merged.has(key)) continue
       merged.set(key, {
         domain: competitor.domain,
-        label: competitor.label,
+        // Advanced reads the overview, which has every name, only on request.
+        label: repeatsAddress(competitor.domain, competitor.label) ? competitorName(competitor.domain) : competitor.label,
         surfaceClass: 'direct-competitor',
         pinned: true,
         mentionCount: 0,
@@ -1588,7 +1594,7 @@ function ProjectPageContent({
       merged.set(key, competitor)
     }
     return [...merged.values()]
-  }, [activeMeasurementPlan, competitorLandscapeGroupKey, projectPinnedCompetitorFallback, selectedCompetitorLandscapeGroup])
+  }, [activeMeasurementPlan, competitorLandscapeGroupKey, competitorName, projectPinnedCompetitorFallback, selectedCompetitorLandscapeGroup])
   const competitorLandscapePinnedFallback = activeMeasurementPlanSchemaVersion === 2
     ? advancedPinnedCompetitorFallback
     : projectPinnedCompetitorFallback
@@ -1877,6 +1883,7 @@ function ProjectPageContent({
     // The overview keys its results by the selection and keeps its toolbar mounted.
     const content = isSimpleOverview ? overview : (
       <VisibilityOverview
+        competitors={competitorLandscapeQuery.data?.pinned ?? competitorLandscapePinnedFallback}
         competitorHistory={competitorHistory}
         competitorsLink={competitorsLink}
         namesLink={namesLink}
@@ -2067,7 +2074,7 @@ function ProjectPageContent({
       )}
     </>
   ) : (
-    <EvidenceTable defaultDensity="compact" queryClass={simpleQueryClass} evidence={listEvidence} providerSelection={evidenceProvider} onProviderSelectionChange={setEvidenceProvider} addedQueries={model.movementComparison.addedQueries} actions={evidenceActions} actionPanel={evidenceQueryEditor} />
+    <EvidenceTable defaultDensity="compact" queryClass={simpleQueryClass} evidence={listEvidence} competitors={model.competitorNames} providerSelection={evidenceProvider} onProviderSelectionChange={setEvidenceProvider} addedQueries={model.movementComparison.addedQueries} actions={evidenceActions} actionPanel={evidenceQueryEditor} />
   )
 
   const visibilityActions = showVisibilityChecks ? (
@@ -2303,8 +2310,8 @@ function ProjectPageContent({
               queryClass={simpleQueryClass}
               onQueryClassChange={selectSimpleClass}
               availableQueryClasses={availableQueryClasses}
-              mentionShareSummary={hasVisibilityBaseline && competitorDomains.length > 0 && simpleQueryClass !== 'unknown' ? model.mentionShareSummary : undefined}
-              competitorDomains={competitorDomains}
+              mentionShareSummary={hasVisibilityBaseline && model.competitors.length > 0 && simpleQueryClass !== 'unknown' ? model.mentionShareSummary : undefined}
+              competitors={trackedCompetitors}
               competitorAliases={competitorIdentityNames}
               analyticsRevision={latestVisibilityRevision}
               queryTexts={trackedQueryTexts}

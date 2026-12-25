@@ -27,7 +27,7 @@ import { fetchRunDetail, type GroundingSource } from '../../api.js'
 import { evidenceRowPlace } from '../../build-dashboard.js'
 import { useDrawer } from '../../hooks/use-drawer.js'
 import { CITATION_NOT_MEASURED } from '../../lib/citation-not-measured-copy.js'
-import { companiesNamed, competitorNamerFrom } from '../../lib/companies-named.js'
+import { companiesNamed, competitorNamer, type NamedCompetitor } from '../../lib/companies-named.js'
 import { addEvidenceAnswer, type EvidenceSlot } from '../../lib/evidence-slot.js'
 import { formatSweepDay, formatSweepInstant } from '../../lib/format-helpers.js'
 import { competitorHighlightTerms, type HighlightTermGroup } from '../../lib/highlight.js'
@@ -431,6 +431,8 @@ export function EvidenceDrawer({ projectName, dashboard, evidenceId, initialTab,
 }) {
   const { commandCenter, evidenceLoading, evidenceError, isError, refetch } = useProjectDashboard(projectName,
     { evidence: true, place: projectName ? evidenceRowPlace(projectName, evidenceId) : undefined })
+  // The competitors' names. AI Visibility reads the same whole-project overview, so an answer opened there asks for nothing more.
+  const { commandCenter: overview, overviewLoading } = useProjectDashboard(projectName, { overview: true })
   const selected = findEvidenceForModal(commandCenter, dashboard, evidenceId)
   if (selected) {
     // A refresh can reuse a row index for a different answer. Keep the open
@@ -439,7 +441,7 @@ export function EvidenceDrawer({ projectName, dashboard, evidenceId, initialTab,
     const lastCheck = evidence.runHistory.at(-1)
     const key = JSON.stringify([project.project.id, evidence.queryId, evidence.query, evidence.provider,
       evidence.location, evidence.sourceSnapshotId ?? evidence.sourceRunId ?? (lastCheck && checkKey(lastCheck))])
-    return <EvidenceDetailModal key={key} initialTab={initialTab} {...selected} onClose={onClose} onClosed={onClosed} />
+    return <EvidenceDetailModal key={key} initialTab={initialTab} {...selected} competitors={overviewLoading ? null : (overview ?? project).competitorNames} onClose={onClose} onClosed={onClosed} />
   }
   if (evidenceLoading) return loading
   return (
@@ -454,6 +456,7 @@ export function EvidenceDetailModal({
   evidence,
   initialTab: _initialTab = 'mentions',
   project,
+  competitors = project.competitorNames,
   onClose,
   onClosed,
   onSelectEvidence,
@@ -461,6 +464,8 @@ export function EvidenceDetailModal({
   evidence: CitationInsightVm
   initialTab?: 'mentions' | 'sources'
   project: ProjectCommandCenterVm
+  /** What every page calls the competitors. Null while the names load. */
+  competitors?: readonly NamedCompetitor[] | null
   onClose: () => void
   onClosed?: () => void
   onSelectEvidence?: (id: string) => void
@@ -678,8 +683,9 @@ export function EvidenceDetailModal({
     ? `History spans ${evidence.modelsSeen.length} models.`
     : null
 
-  // Competitor names mentioned in prose
-  const competitorNames = companiesNamed(display, competitorNamerFrom(project.visibilityEvidence))
+  // Competitor names mentioned in prose. Only a tracked one waits for its name.
+  const competitorNames = companiesNamed(display, competitorNamer(competitors ?? []))
+  const namesLoading = competitors === null && Boolean(display.mentionedCompetitorDomains?.length)
 
   // Cached sentiment verdict (when SentimentContext / QueryClient has loaded it)
   const sentimentVerdict = readCachedSentimentVerdict(queryClient, project.project.name, {
@@ -884,8 +890,12 @@ export function EvidenceDetailModal({
 
             {competitorNames.length > 0 && (
               <p className="also mt-2.5 text-copy-15 text-secondary">
-                {isMentioned ? 'Also names' : 'Names'}{' '}
-                <span data-quote="">{competitorNames.join(', ')}</span>
+                {namesLoading ? 'Loading names…' : (
+                  <>
+                    {isMentioned ? 'Also names' : 'Names'}{' '}
+                    <span data-quote="">{competitorNames.join(', ')}</span>
+                  </>
+                )}
               </p>
             )}
 

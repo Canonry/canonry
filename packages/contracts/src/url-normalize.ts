@@ -238,6 +238,11 @@ export function competitorLabelFromDomain(domain: string): string {
   return brandLabelFromDomain(domain) || domain
 }
 
+/** Whether a name only repeats the address, with or without its ending. Advanced setup fills one in for a website added without a name. */
+export function repeatsAddress(domain: string, name: string): boolean {
+  return [domain.replace(/^www\./, ''), normalizeCompetitorDomain(domain), brandLabelFromDomain(domain)].includes(name.trim())
+}
+
 /**
  * True when `candidate` is the same host as `domain`, or a subdomain of it.
  * Both inputs may be bare hosts or full URLs.

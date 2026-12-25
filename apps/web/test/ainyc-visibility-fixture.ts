@@ -317,14 +317,14 @@ export function ainycLandscape(): CompetitorLandscapeResponse {
       sampleUrls: ['https://canonry.ai/how-to-choose-an-nyc-aeo-agency', 'https://ainyc.ai/', 'https://canonry.ai/about'],
     }),
     pinned: [landscapeRow({
-      domain: 'pbjmarketing.com', label: 'pbjmarketing', surfaceClass: 'direct-competitor', pinned: true, mentionCount: 28, shareOfVoice: 68.292683, citationCount: 28,
+      domain: 'pbjmarketing.com', label: 'PBJ Marketing', surfaceClass: 'direct-competitor', pinned: true, mentionCount: 28, shareOfVoice: 68.292683, citationCount: 28,
       sampleUrls: ['https://pbjmarketing.com/aeo-location/nyc-aeo-agency?utm_source=openai', 'https://pbjmarketing.com/aeo-location/nyc-aeo-agency', 'https://pbjmarketing.com/location/nyc-aeo-agency'],
     })],
     observed: [],
     otherSources: [
-      landscapeRow({ domain: 'webtonic.io', label: 'webtonic', citationCount: 27, sampleUrls: ['https://www.webtonic.io/locations/new-york-city-geo-aeo'] }),
-      landscapeRow({ domain: 'aeoengine.ai', label: 'aeoengine', citationCount: 21, sampleUrls: ['https://aeoengine.ai/'] }),
-      landscapeRow({ domain: 'semrush.com', label: 'semrush', citationCount: 20, sampleUrls: ['https://www.semrush.com/blog/ai-citations/'] }),
+      landscapeRow({ domain: 'webtonic.io', label: 'webtonic.io', citationCount: 27, sampleUrls: ['https://www.webtonic.io/locations/new-york-city-geo-aeo'] }),
+      landscapeRow({ domain: 'aeoengine.ai', label: 'aeoengine.ai', citationCount: 21, sampleUrls: ['https://aeoengine.ai/'] }),
+      landscapeRow({ domain: 'semrush.com', label: 'semrush.com', citationCount: 20, sampleUrls: ['https://www.semrush.com/blog/ai-citations/'] }),
       ...Array.from({ length: 97 }, (_, index) => landscapeRow({ domain: `site-${index + 1}.example`, label: `site-${index + 1}`, citationCount: 1 })),
     ],
     evidence: { answeredResults: 88, sourceResults: 86, missingAnswerTextResults: 0, mentionCredits: 41, incompleteSourceResults: 2, excludedProbeResults: 0, excludedNonCompletedResults: 0 },
