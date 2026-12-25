@@ -34,7 +34,7 @@ import { BrandMarkImage } from '../shared/BrandLockup.js'
 import { ChatGptButton } from '../shared/ChatGptPlan.js'
 import { Button } from '../ui/button.js'
 import { Card, CardContent, CardDescription, CardHeader } from '../ui/card.js'
-import { ServerWaitCard, isWithoutAnswer, nextServerWait, type ServerWait } from './ServerWait.js'
+import { ServerWaitCard, isWithoutAnswer, nextServerWait, signInFailure, type ServerWait } from './ServerWait.js'
 import { gateStep, type AccountAnswer, type SessionAnswer } from './gate-step.js'
 
 const SESSION_RECHECK_MS = 60_000
@@ -483,7 +483,7 @@ export function AuthGate() {
         setSetupNeedsRootKey(true)
         return
       }
-      setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Setup failed')
+      setError(signInFailure(err))
     } finally {
       setSubmitting(false)
     }
@@ -534,7 +534,7 @@ export function AuthGate() {
       setShowPassword(false)
       setSessionExpired(false)
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Authentication failed')
+      setError(signInFailure(err))
     } finally {
       setSubmitting(false)
     }
@@ -566,9 +566,8 @@ export function AuthGate() {
       setApiKeyPending(false)
       setAuthState('ready')
     } catch (err) {
-      // The server answers the same way for every failure, so whatever it says
-      // is what the person is shown.
-      setError(err instanceof ApiError ? err.message : 'Incorrect name or password.')
+      // The server says the same thing whatever was wrong with the name or password.
+      setError(signInFailure(err))
     } finally {
       setSubmitting(false)
     }

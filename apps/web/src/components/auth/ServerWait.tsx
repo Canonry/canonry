@@ -54,6 +54,12 @@ export function isWithoutAnswer(error: unknown): boolean {
   return !(error instanceof ApiError) || isRetryableHttpError({ status: error.statusCode })
 }
 
+/** What a sign-in form says when its request failed: the server's own words, or that none came. */
+export function signInFailure(error: unknown): string {
+  const answered = error instanceof ApiError && !(error.code === 'UNKNOWN' && isWithoutAnswer(error))
+  return answered ? error.message : 'Canonry did not answer. Check your connection, or try again in a moment.'
+}
+
 function waitReason(error: unknown): ServerWait['reason'] {
   if (error instanceof ApiError) return error.statusCode === 429 ? 'busy' : 'silent'
   // A page where JSON was due does not parse.

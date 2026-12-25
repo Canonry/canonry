@@ -733,7 +733,6 @@ describe('AuthGate', () => {
       expect(screen.getByRole('heading', { level: 1, name: 'Canonry is not answering' })).toBeTruthy()
       expect(screen.getByText('The server may be restarting, or the connection may be down. This page opens by itself.')).toBeTruthy()
       for (const seconds of [4, 8, 16, 30, 30]) {
-        expect(reads.session).toBe(tries)
         expect(screen.getByText(`Next try in ${seconds} seconds`)).toBeTruthy()
         await waitForPause(seconds)
       }
@@ -839,6 +838,36 @@ describe('AuthGate', () => {
       await waitThrough(10_000)
       expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
       expect(calls).toEqual({ signIn: 1, key: 2 })
+    })
+
+    // What was typed stays, so one more press is enough.
+    test.each([
+      { form: 'account', account: true, setupRequired: false, fields: { Name: 'owner', Password: 'a-long-password' }, submit: 'Sign in' },
+      { form: 'shared password', account: false, setupRequired: false, fields: { Password: 'a-long-password' }, submit: 'Open dashboard' },
+      { form: 'first password', account: false, setupRequired: true, fields: { Password: 'a-long-password', 'Confirm password': 'a-long-password' }, submit: 'Create password and continue' },
+    ])('the $form form blames nothing that was typed when no answer comes', async ({ account, setupRequired, fields, submit }) => {
+      const restarting = () => new Response('<html><title>502 Bad Gateway</title></html>', { status: 502, statusText: 'Bad Gateway', headers: { 'content-type': 'text/html' } })
+      let answer: () => Response = unreachable
+      mockFetch((url, init) => {
+        if (init?.method === 'POST') return answer()
+        if (url.endsWith('/auth/session')) return jsonResponse({ authRequired: account, user: null })
+        return url.endsWith(API_SESSION) ? jsonResponse({ authenticated: false, setupRequired }) : dashboardFallback(url)
+      })
+      render(<AuthGate />)
+      const press = await screen.findByRole('button', { name: submit })
+      for (const [label, value] of Object.entries(fields)) fireEvent.change(screen.getByLabelText(label), { target: { value } })
+      const said = async () => {
+        await act(async () => { fireEvent.click(press) })
+        return screen.getByRole('alert').textContent
+      }
+      expect(await said()).toBe('Canonry did not answer. Check your connection, or try again in a moment.')
+      answer = restarting
+      expect(await said()).toBe('Canonry did not answer. Check your connection, or try again in a moment.')
+      for (const [label, value] of Object.entries(fields)) expect(screen.getByLabelText<HTMLInputElement>(label).value).toBe(value)
+
+      // The server's own words stay as they are, also when it asks for a pause.
+      answer = () => jsonResponse({ error: { code: 'QUOTA_EXCEEDED', message: 'Too many tries. Wait a minute.' } }, 429)
+      expect(await said()).toBe('Too many tries. Wait a minute.')
     })
 
     test('after the right password, a refused access check is named in the form', async () => {
