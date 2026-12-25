@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import { roundPreservingTotal } from '../src/rounding.js'
 
@@ -21,19 +22,32 @@ describe('roundPreservingTotal', () => {
   })
 
   it('gives a tied remainder to the earlier value, so the caller order decides', () => {
+    expect(roundPreservingTotal([10.04, 10.04, 10.04], 1)).toEqual([10.1, 10, 10])
     const third = 100 / 3
     expect(roundPreservingTotal([third, third, third], 1)).toEqual([33.4, 33.3, 33.3])
     expect(roundPreservingTotal([33.5, 33.5, 33], 0)).toEqual([34, 33, 33])
   })
 
-  it('leaves values that are already exact at the precision untouched', () => {
-    expect(roundPreservingTotal([25, 25, 50], 1)).toEqual([25, 25, 50])
-    expect(roundPreservingTotal([10.9, 9, 80.1], 1)).toEqual([10.9, 9, 80.1])
-  })
-
-  it('preserves the rounded total when the values do not add up to a round number', () => {
-    // 30.12 rounds to 30.1, so exactly one of the three gains the tenth.
-    expect(roundPreservingTotal([10.04, 10.04, 10.04], 1)).toEqual([10.1, 10, 10])
+  it('conserves the rounded total and moves each item by less than one unit at every precision', () => {
+    // Generate integer hundredths of the display unit. Determine the target
+    // exactly, independently of the floating point inputs to the function.
+    const parts = fc.array(fc.integer({ min: -100_000, max: 100_000 }), { maxLength: 32 })
+    fc.assert(fc.property(parts, fc.integer({ min: 0, max: 6 }), (amounts, decimals) => {
+      const scale = 10 ** decimals
+      const rounded = roundPreservingTotal(amounts.map(n => n / (100 * scale)), decimals)
+      const units = rounded.map(n => Math.round(n * scale))
+      expect(rounded).toEqual(units.map(n => n / scale))
+      expect(units).toHaveLength(amounts.length)
+      expect(sum(units)).toBe(Math.floor((sum(amounts) + 50) / 100))
+      const errors = units.map((n, i) => 100 * n - amounts[i])
+      expect(errors.every(delta => Math.abs(delta) < 100)).toBe(true)
+      // If a smaller remainder won, its upward error plus the larger
+      // remainder's downward error would exceed one display unit.
+      expect(Math.max(0, ...errors) - Math.min(0, ...errors)).toBeLessThanOrEqual(100)
+    }), {
+      seed: 111, numRuns: 100,
+      examples: [[[], 1], [[0, 0], 1], [[25000, 25000, 50000], 1], [[10900, 9000, 80100], 1]],
+    })
   })
 
   it('removes the float error of the scaling before it decides a remainder', () => {
@@ -45,11 +59,6 @@ describe('roundPreservingTotal', () => {
     // 1.4000000000000001 and 3.4000000000000004. Compared raw, the float noise
     // would hand the one spare tenth to the later value; the tie is the earlier one's.
     expect(roundPreservingTotal([0.14, 0.34, 0.02], 1)).toEqual([0.2, 0.3, 0])
-  })
-
-  it('handles an empty list and an all-zero list', () => {
-    expect(roundPreservingTotal([], 1)).toEqual([])
-    expect(roundPreservingTotal([0, 0], 1)).toEqual([0, 0])
   })
 
   it('refuses a value it cannot round and a precision outside 0 to 6', () => {

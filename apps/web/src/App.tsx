@@ -74,9 +74,7 @@ import { TrackedProjects, type ProjectScroll } from './components/layout/Tracked
 import { FooterLinks } from './components/layout/FooterLinks.js'
 import { SourceLink } from './components/shared/SourceLink.js'
 import { resolveProjectNameFromPathname } from './lib/project-route.js'
-import { findEvidenceForModal, findRunById } from './mock-data.js'
 import { useDashboardOverview as useDashboard } from './queries/use-dashboard-overview.js'
-import { useProjectDashboard } from './queries/use-project-dashboard.js'
 import { useHealth } from './queries/use-health.js'
 import { useRunDetail } from './queries/use-run-detail.js'
 import { useDrawer } from './hooks/use-drawer.js'
@@ -93,12 +91,12 @@ import { toRunListItem } from './build-dashboard.js'
 import { Outlet, Link, lazyRouteComponent, useLocation, useNavigate } from '@tanstack/react-router'
 
 const AeroBarHost = lazyRouteComponent(() => import('./components/shared/AeroBar.js'), 'AeroBarHost')
-const EvidenceDetailModal = lazyRouteComponent(() => import('./components/layout/EvidenceDetailModal.js'), 'EvidenceDetailModal')
+const EvidenceDrawer = lazyRouteComponent(() => import('./components/layout/EvidenceDetailModal.js'), 'EvidenceDrawer')
 const AnswerMarkdown = lazyRouteComponent(() => import('./components/shared/AnswerMarkdown.js'), 'AnswerMarkdown')
 
 /** The server-rendered fixtures cannot wait for a suspended drawer or agent bar. */
 export function preloadShellDetails() {
-  return Promise.all([AeroBarHost.preload?.(), EvidenceDetailModal.preload?.(), AnswerMarkdown.preload?.()])
+  return Promise.all([AeroBarHost.preload?.(), EvidenceDrawer.preload?.(), AnswerMarkdown.preload?.()])
 }
 
 function terminalToneForRun(status: string): ToastTone {
@@ -547,21 +545,13 @@ export function RootLayout() {
               ?? safeDashboard?.projects.find((project) => project.project.id === runDetail.projectId)?.project.name
               ?? 'Unknown project',
           )
-        : undefined) ?? (safeDashboard ? findRunById(safeDashboard, runId) : undefined)
+        : undefined) ?? safeDashboard?.runs.find(run => run.id === runId)
     : undefined
 
-  // The slim portfolio model has no answer evidence. Load it only while a
-  // drawer is requested; an idle shell must not start the full history read.
   const currentProjectName = useMemo(
     () => resolveProjectNameFromPathname(location.pathname, safeDashboard),
     [location.pathname, safeDashboard],
   )
-  const { commandCenter: currentProjectCommandCenter, evidenceLoading, evidenceError, isError: evidenceProjectError, refetch: refetchEvidence } = useProjectDashboard(evidenceId ? currentProjectName : null, { evidence: true })
-
-  const selectedEvidenceContext = useMemo(() => {
-    if (!evidenceId) return undefined
-    return findEvidenceForModal(currentProjectCommandCenter, safeDashboard, evidenceId)
-  }, [evidenceId, currentProjectCommandCenter, safeDashboard])
 
   // Derive breadcrumb label from current location
   const breadcrumbLabel = (() => {
@@ -986,9 +976,9 @@ export function RootLayout() {
                 Run queued, waiting for execution slot…
               </div>
             ) : runDetail && runDetail.error ? (
-              <div className="rounded-md border border-negative-800/40 bg-negative-950/20 p-3">
-                <p className="text-copy-14-strong text-negative mb-2">Run failed</p>
-                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-copy-13-mono text-negative">{formatErrorLog(runDetail.error)}</pre>
+              <div className={`rounded-md border p-3 ${runDetail.status === RunStatuses.partial ? 'border-caution-800/40 bg-caution-950/20 text-caution' : 'border-negative-800/40 bg-negative-950/20 text-negative'}`}>
+                <p className="text-copy-14-strong mb-2">{runDetail.status === RunStatuses.partial ? 'Partly finished' : 'Run failed'}</p>
+                <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words text-copy-13-mono">{formatErrorLog(runDetail.error)}</pre>
               </div>
             ) : selectedRun.kind !== RunKinds['answer-visibility'] ? (
               <p className="text-copy-14 text-secondary">
@@ -1007,14 +997,15 @@ export function RootLayout() {
 
       {evidenceId ? (
         <Suspense fallback={loadingAnswer}>
-          {selectedEvidenceContext ? (
-            <EvidenceDetailModal evidence={selectedEvidenceContext.evidence} project={selectedEvidenceContext.project} onClose={closeDrawer} onClosed={restoreDetailFocus} />
-          ) : evidenceLoading ? loadingAnswer : (
-            <Drawer open title="Answer unavailable" subtitle="Query evidence" onClose={closeDrawer} onClosed={restoreDetailFocus}>
-              <p role="alert" className="text-copy-14 text-secondary">{evidenceError || evidenceProjectError ? 'Could not load this answer.' : 'This answer is not in the available query evidence.'}</p>
-              <Button type="button" variant="outline" onClick={() => { void refetchEvidence() }}>Retry</Button>
-            </Drawer>
-          )}
+          <EvidenceDrawer
+            key={evidenceId}
+            evidenceId={evidenceId}
+            projectName={currentProjectName}
+            dashboard={safeDashboard}
+            loading={loadingAnswer}
+            onClose={closeDrawer}
+            onClosed={restoreDetailFocus}
+          />
         </Suspense>
       ) : null}
 

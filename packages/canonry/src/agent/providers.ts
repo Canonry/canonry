@@ -1,7 +1,4 @@
-import {
-  type KnownProvider,
-  type Model,
-} from '@earendil-works/pi-ai'
+import type { KnownProvider, Model } from '@earendil-works/pi-ai'
 import { aeroModels, openRouterModels } from './pi-models.js'
 import {
   AGENT_PROVIDER_IDS,

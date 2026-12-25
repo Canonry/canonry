@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { countsAsMention, mentionIdentityFromSentiment, type SentimentIdentityResult } from '../src/mention-identity.js'
+import { mentionIdentityFromSentiment, type SentimentIdentityResult } from '../src/mention-identity.js'
 
 const result = (outcome: SentimentIdentityResult['outcome'], completedAt: string, workItemId = completedAt): SentimentIdentityResult =>
   ({ outcome, completedAt, workItemId })
@@ -17,12 +17,5 @@ describe('sentiment identity verdicts on mentions', () => {
   ] as const)('settles %s', (_label, results, expected) => {
     expect(mentionIdentityFromSentiment(results)).toBe(expected)
     expect(mentionIdentityFromSentiment([...results].reverse())).toBe(expected)
-  })
-
-  it('stops a name match from counting only on a wrong-subject verdict', () => {
-    expect(countsAsMention(true, 'wrong-subject')).toBe(false)
-    expect(countsAsMention(true, null)).toBe(true)
-    expect(countsAsMention(true, undefined)).toBe(true)
-    expect(countsAsMention(false, null)).toBe(false)
   })
 })

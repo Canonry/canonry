@@ -34,6 +34,7 @@ import {
 import type { CompetitorAliasRejection, CompetitorAutoAliasDrop, CompetitorAutoAliasMode, ConfigNotification, LocationContext, MeasurementConfig, ProjectConfigExport, ProjectCreateRequest, ProjectPatchRequest, ProjectUpsertRequest, ProviderDispatchModesMap, ProviderModels } from '@canonry/canonry-contracts'
 import { projectCreationRefused, requireProjectCreation, requireScope, requireSecretExportScope } from './auth.js'
 import { resolveProject, writeAuditLog } from './helpers.js'
+import { moveSearchHistoryToDomain, type SearchSiteLookup } from './search-site-change.js'
 import { exportConfigTopics } from './query-topics.js'
 import { withFeatureOutcome } from './feature-outcome.js'
 import { competitorIdentityChanged, competitorIdentityColumns, competitorNames, planCompetitorSet, readStoredCompetitors, syncCompetitorSet } from './competitor-writes.js'
@@ -47,6 +48,8 @@ import { readProjectRunsWithOutstandingProviderBatch } from './provider-batches.
 import { redactNotificationUrl } from './notification-redaction.js'
 
 export interface ProjectRoutesOptions {
+  /** Lets a project's search history follow a change of `canonicalDomain`. */
+  selectedSearchSite?: SearchSiteLookup
   /**
    * Runs synchronously right before the project-delete transaction, after
    * `cancelRunProviderBatches` and a re-read of the project. It may throw to
@@ -82,6 +85,19 @@ export interface ProjectRoutesOptions {
   onCompetitorAliasesChanged?: (projectId: string, projectName: string) => void
   /** Full descriptors from registered adapters — validate names and model overrides. */
   providerAdapters?: ProviderAdapterInfo[]
+}
+
+/**
+ * The CLI's parser reads an argument that starts with `-` as an option, so a
+ * command naming such a project fails with "Unknown option" however it is
+ * quoted, and every fix the doctor prints names the project. POST /projects
+ * strips leading dashes and `apply` refuses them, so only this route could
+ * create one. A project stored with such a name before still updates here.
+ */
+function refuseOptionLikeProjectName(name: string): void {
+  if (!name.startsWith('-')) return
+  const remediation = 'Choose a name that starts with a letter or number.'
+  throw validationError(`A project name cannot start with "-": the CLI reads "${name}" as an option. ${remediation}`, { reason: 'name-leading-dash', remediation, name })
 }
 
 export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOptions) {
@@ -398,6 +414,7 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
         const actual = app.db.select({ configRevision: projects.configRevision }).from(projects).where(eq(projects.id, existing.id)).get()?.configRevision ?? existing.configRevision
         throw projectRevisionConflict(options.expectedConfigRevision ?? existing.configRevision, actual)
       }
+      moveSearchHistoryToDomain(tx, existing.id, existing.canonicalDomain, body.canonicalDomain, opts.selectedSearchSite)
       writeNegativeReviewMaxStars(tx, existing.id, prepared.nextNegativeReviewMaxStars, prepared.now)
       if (prepared.competitorAliasPrune && competitorIdentityChanged(prepared.competitorAliasPrune)) {
         const pruned = syncCompetitorSet(tx, existing.id, [], {
@@ -476,7 +493,10 @@ export async function projectRoutes(app: FastifyInstance, opts: ProjectRoutesOpt
 
     const existing = app.db.select().from(projects).where(eq(projects.name, name)).get()
     // A new name creates a project: the same gate as POST /projects.
-    if (!existing) requireProjectCreation(request)
+    if (!existing) {
+      requireProjectCreation(request)
+      refuseOptionLikeProjectName(name)
+    }
     const prepared = prepareProjectUpdate(request, body, existing)
 
     if (existing) {

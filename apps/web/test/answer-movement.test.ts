@@ -1,18 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coverageTone } from '../src/lib/answer-movement.js'
 import { formatSweepInstant } from '../src/lib/format-helpers.js'
-
-describe('coverageTone', () => {
-  it('reads 70% and up positive and anything less caution, never negative', () => {
-    expect(coverageTone(7, 10)).toBe('positive')
-    expect(coverageTone(69, 100)).toBe('caution')
-    expect(coverageTone(4, 10)).toBe('caution')
-    // A non-brand 4 of 11 is amber, and so is 0.
-    expect(coverageTone(4, 11)).toBe('caution')
-    expect(coverageTone(0, 11)).toBe('caution')
-    expect(coverageTone(0, 0)).toBe('neutral')
-  })
-})
 
 describe('formatSweepInstant', () => {
   const at = (year: number, month: number, day: number, hour: number, minute: number) => new Date(year, month - 1, day, hour, minute).toISOString()

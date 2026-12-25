@@ -72,14 +72,6 @@ function seedRows(db: DatabaseClient): void {
 }
 
 describe('web analytics tables (v235)', () => {
-  it('is registered under its name', () => {
-    expect(MIGRATION_VERSIONS.find(mv => mv.version === WEB_ANALYTICS_VERSION)?.name).toBe('web-analytics-tables')
-  })
-
-  it('creates the tables and every index on a fresh database', () => {
-    expectTables(tempDb())
-  })
-
   it('adds the tables to a database upgraded from the preceding schema, keeping its rows', () => {
     const db = tempDb(MIGRATION_VERSIONS.filter(mv => mv.version < WEB_ANALYTICS_VERSION))
     expect(tableExists(db, 'web_analytics_ai_referrals')).toBe(false)

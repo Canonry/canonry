@@ -1,28 +1,26 @@
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buildSimpleMeasurementDefinition, canonicalMeasurementPlanV2Json, formatPercent, RatioUnits, rankCriticizedProperties, SENTIMENT_CRITICIZED_PROPERTY_LIMIT, sentimentBackfillPreviewSchema,
   sentimentEvidencePageSchema, sentimentOutcomeSchema, sentimentSelectionSchema, sentimentSummarySchema, sentimentOverviewSchema, storedSentimentClassifierInputSchema,
   type MeasurementPlanV2, type SentimentClassifierOutput, type SentimentEvidencePage, type SentimentOutcome, type SentimentSelection,
 } from '@canonry/canonry-contracts'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  apiKeys, createClient, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs,
+  apiKeys, measurementPlanVersions, projects, queries, querySnapshots, runs,
   sentimentWorkItems, simpleMeasurementDefinitions, SentimentRepository, type DatabaseClient,
 } from '@canonry/canonry-db'
 
-/** Counts frozen source selections; the real selector still answers every call. */
-const selections = vi.hoisted(() => ({ count: 0 }))
-vi.mock('../src/sentiment-source.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/sentiment-source.js')>()
-  return { ...actual, selectSentimentSources: (...args: Parameters<typeof actual.selectSentimentSources>) => { selections.count++; return actual.selectSentimentSources(...args) } }
-})
-
+import * as sources from '../src/sentiment-source.js'
 import { apiRoutes } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
 import { SentimentService } from '../src/sentiment-service.js'
 import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapter.js'
 import { HARBOR_CONTEXT, measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
+
+const selections = vi.spyOn(sources, 'selectSentimentSources')
+afterAll(() => { selections.mockRestore() })
 
 const NOW = '2026-09-28T00:00:00.000Z'
 const ANSWER = 'Acme Co offers excellent service.'
@@ -31,15 +29,33 @@ let service: SentimentService
 let repository: SentimentRepository
 const install = { enabled: true, ready: true, reason: null as string | null, model: 'jev-1.13.0' }
 const options = { install: () => ({ ...install }), now: () => new Date(NOW), previewSecret: 'service-test-secret' }
-beforeEach(() => {
-  Object.assign(install, { enabled: true, ready: true, reason: null })
-  db = createClient(':memory:'); migrate(db)
+const app = Fastify()
+beforeAll(async () => {
+  db = createTestDatabase()
   db.insert(projects).values({ id: 'p', name: 'p', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   db.insert(apiKeys).values({ id: 'root', name: 'root', keyHash: hashApiKey('cnry_service-root'), keyPrefix: 'cnry_test', scopes: ['*'], createdAt: NOW }).run()
   service = new SentimentService(db, options); repository = new SentimentRepository(db)
-  selections.count = 0
+  app.register(apiRoutes, { db, sentiment: options })
+  await app.ready()
 })
-afterEach(() => db.$client.close())
+// One in-memory connection serves every request and repository operation.
+beforeEach(() => {
+  db.$client.exec('SAVEPOINT sentiment_case')
+  Object.assign(install, { enabled: true, ready: true, reason: null })
+  selections.mockClear()
+})
+afterEach(() => { db.$client.exec('ROLLBACK TO sentiment_case; RELEASE sentiment_case') })
+afterAll(async () => {
+  await app.close()
+  db.$client.close()
+})
+
+const get = (url: string) => app.inject({ method: 'GET', url, headers: { authorization: 'Bearer cnry_service-root' } })
+async function readSentiment(path: string) {
+  const response = await get(`/api/v1/projects/p/sentiment${path}`)
+  expect(response.statusCode, response.body).toBe(200)
+  return response.json()
+}
 
 function simple(runId: string, labels: string[], location: string | null = null, providers = ['openai'], identity: { aliases?: string[]; qualifiedAliases?: string[] } = {}) {
   db.insert(runs).values({ id: runId, projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', location, createdAt: NOW }).run()
@@ -52,6 +68,13 @@ function simple(runId: string, labels: string[], location: string | null = null,
 function admit(runId: string, queryClass: 'branded' | 'non-brand' = 'branded') {
   const preview = service.preview('p', { runId, queryClass })
   return service.submit('p', preview.previewToken!, `${runId}:${queryClass}`, 'fixture')
+}
+function admitHistory(runIds: string[], queryClass: 'branded' | 'non-brand' = 'branded') {
+  const preview = service.preview('p', { runIds, queryClass })
+  service.submit('p', preview.previewToken!, 'history', 'fixture')
+  // A partial admission could leave the comparison without a candidate to reject.
+  const admitted = db.selectDistinct({ runId: sentimentWorkItems.runId }).from(sentimentWorkItems).all()
+  expect(admitted.map(row => row.runId).sort()).toEqual([...runIds].sort())
 }
 /** Completes claimable work. A null model is a local abstention that never reached the classifier. */
 function finish(decide: (snapshotId: string, subjectId: string) => { outcome: SentimentOutcome; model?: string | null } = () => ({ outcome: 'favorable' })) {
@@ -68,20 +91,12 @@ function finish(decide: (snapshotId: string, subjectId: string) => { outcome: Se
   }
 }
 async function overviewSentiment() {
-  const app = Fastify(); app.register(apiRoutes, { db, sentiment: options }); await app.ready()
-  try {
-    const response = await app.inject({ method: 'GET', url: '/api/v1/projects/p/overview', headers: { authorization: 'Bearer cnry_service-root' } })
-    expect(response.statusCode, response.body).toBe(200)
-    return response.json().sentiment
-  } finally { await app.close() }
+  const response = await get('/api/v1/projects/p/overview')
+  expect(response.statusCode, response.body).toBe(200)
+  return response.json().sentiment
 }
 
 describe('sentiment service reads', () => {
-  it('refuses sentiment self-comparison before returning a no-change verdict', () => {
-    simple('current', ['Acme reviews'])
-    expect(() => service.compare('p', sentimentSelectionSchema.parse({}), 'current', 'current')).toThrow('two distinct runs')
-  })
-
   it('resolves the previous rated run within the selected class', () => {
     service.configure('p', { enabled: true })
     for (const runId of ['older', 'unrated', 'probe', 'current']) simple(runId, ['Acme reviews', 'best services'])
@@ -104,9 +119,9 @@ describe('sentiment service reads', () => {
       db.update(runs).set({ createdAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString() }).where(eq(runs.id, id)).run()
     }
     simple('current', ['Acme reviews']); admit('current'); finish()
-    selections.count = 0
+    selections.mockClear()
     expect(service.compare('p', sentimentSelectionSchema.parse({}), 'previous-rated', 'current')).toMatchObject({ from: { selection: { runId: 'rated' } }, verdict: 'no-clear-change' })
-    expect(selections.count).toBeLessThanOrEqual(4)
+    expect(selections.mock.calls.length).toBeLessThanOrEqual(4)
   })
 
   it('distinguishes incompatible rated history and an incomplete comparison target', () => {
@@ -122,15 +137,18 @@ describe('sentiment service reads', () => {
 
   it('bounds rated predecessor search without claiming older ratings do not exist', () => {
     service.configure('p', { enabled: true })
-    simple('matching', ['Acme reviews']); admit('matching'); finish()
+    simple('matching', ['Acme reviews'])
     db.update(runs).set({ createdAt: '2025-01-01' }).where(eq(runs.id, 'matching')).run()
-    for (let index = 0; index < 55; index++) {
-      const id = `different-${index}`
-      simple(id, ['Acme pricing']); admit(id); finish()
+    // The only matching candidate sits immediately past the search limit.
+    const history = Array.from({ length: 50 }, (_, index) => `different-${index}`)
+    history.forEach((id, index) => {
+      simple(id, ['Acme pricing'])
       db.update(runs).set({ createdAt: new Date(Date.UTC(2026, 0, index + 1)).toISOString() }).where(eq(runs.id, id)).run()
-    }
-    simple('current', ['Acme reviews']); admit('current'); finish()
-    selections.count = 0
+    })
+    simple('current', ['Acme reviews'])
+    admitHistory(['matching', ...history, 'current'])
+    finish()
+    selections.mockClear()
     // A candidate whose population differs is judged from its frozen source alone: only the
     // target resolves its evaluator and stored work.
     const resolve = vi.spyOn(SentimentService.prototype as unknown as { resolve: () => unknown }, 'resolve')
@@ -138,48 +156,31 @@ describe('sentiment service reads', () => {
       expect(() => service.compare('p', sentimentSelectionSchema.parse({}), 'previous-rated', 'current')).toThrowError(expect.objectContaining({ details: expect.objectContaining({ reason: 'previous-rated-search-limit', candidateLimit: 50 }) }))
       expect(resolve).toHaveBeenCalledTimes(1)
     } finally { resolve.mockRestore() }
-    expect(selections.count).toBeLessThanOrEqual(51)
+    expect(selections.mock.calls.length).toBeLessThanOrEqual(51)
     expect(service.compare('p', sentimentSelectionSchema.parse({}), 'matching', 'current').verdict).toBe('no-clear-change')
   })
 
-  it.each([
-    { change: 'location', labels: ['Acme reviews'], location: 'Bayside', providers: ['openai'], identity: {} },
-    { change: 'query text', labels: ['Acme support'], location: 'Harbor', providers: ['openai'], identity: {} },
-    { change: 'provider', labels: ['Acme reviews'], location: 'Harbor', providers: ['gemini'], identity: {} },
-    { change: 'subject identity', labels: ['Acme reviews'], location: 'Harbor', providers: ['openai'], identity: { aliases: ['Acme Services'] } },
-    { change: 'query population', labels: ['Acme reviews', 'Acme support'], location: 'Harbor', providers: ['openai'], identity: {} },
-  ])('skips a newer rated run with a different $change when resolving previous-rated', ({ labels, location, providers, identity }) => {
+  it('matches the same frozen population before and after target admission, skipping every closer mismatch', () => {
     service.configure('p', { enabled: true })
     simple('matching', ['Acme reviews'], 'Harbor')
-    simple('different', labels, location, providers, identity)
+    simple('location', ['Acme reviews'], 'Bayside')
+    simple('text', ['Acme support'], 'Harbor')
+    simple('provider', ['Acme reviews'], 'Harbor', ['gemini'])
+    simple('identity', ['Acme reviews'], 'Harbor', ['openai'], { aliases: ['Acme Services'] })
+    simple('basket', ['Acme reviews', 'Acme support'], 'Harbor')
     simple('current', ['Acme reviews'], 'Harbor')
-    for (const runId of ['matching', 'different', 'current']) admit(runId)
+    const runIds = ['matching', 'location', 'text', 'provider', 'identity', 'basket']
+    runIds.forEach((id, index) => {
+      db.update(runs).set({ createdAt: `2026-01-0${index + 1}` }).where(eq(runs.id, id)).run()
+    })
+    admitHistory(runIds)
     finish()
-    for (const [runId, date] of [['matching', '2026-01-01'], ['different', '2026-01-02'], ['current', '2026-01-03']]) db.update(runs).set({ createdAt: date }).where(eq(runs.id, runId!)).run()
-    const comparison = service.compare('p', sentimentSelectionSchema.parse({}), 'previous-rated', 'current')
-    expect(comparison).toMatchObject({ from: { selection: { runId: 'matching' } }, commonUnits: 1, changedScope: false, refusalReasons: [], verdict: 'no-clear-change' })
-  })
-
-  it('matches the target source population before target sentiment admission', () => {
-    service.configure('p', { enabled: true })
-    simple('matching', ['Acme reviews'], 'Harbor'); admit('matching')
-    simple('different', ['Acme reviews'], 'Bayside'); admit('different')
-    simple('current', ['Acme reviews'], 'Harbor')
-    finish()
-    for (const [runId, date] of [['matching', '2026-01-01'], ['different', '2026-01-02'], ['current', '2026-01-03']]) db.update(runs).set({ createdAt: date }).where(eq(runs.id, runId!)).run()
-    const comparison = service.compare('p', sentimentSelectionSchema.parse({}), 'previous-rated', 'current')
-    expect(comparison.from.selection.runId).toBe('matching')
-    expect(comparison.verdict).toBeNull()
-    expect(comparison.refusalReasons).toContain('classification-coverage-gap')
-  })
-
-  it('labels compatibility sentiment as pooled and leads the overview with the branded population', async () => {
-    service.configure('p', { enabled: true })
-    simple('rated', ['Acme reviews', 'best services'])
-    admit('rated'); admit('rated', 'non-brand'); finish()
-    const result = await overviewSentiment()
-    expect(result).toMatchObject({ headlineQueryClass: 'branded', branded: { selection: { queryClass: 'branded' } }, nonBrand: { selection: { queryClass: 'non-brand' } }, pooledOverall: { queryClass: 'all', pooled: true }, overall: { queryClass: 'all', pooled: true } })
-    expect(result.pooledOverall).toEqual(result.overall)
+    const selection = sentimentSelectionSchema.parse({})
+    const previous = () => service.compare('p', selection, 'previous-rated', 'current')
+    expect(previous()).toMatchObject({ from: { selection: { runId: 'matching' } }, verdict: null, refusalReasons: expect.arrayContaining(['classification-coverage-gap']) })
+    admit('current'); finish()
+    expect(previous()).toMatchObject({ from: { selection: { runId: 'matching' } }, commonUnits: 1, changedScope: false, refusalReasons: [], verdict: 'no-clear-change' })
+    expect(() => service.compare('p', selection, 'current', 'current')).toThrowError(expect.objectContaining({ code: 'VALIDATION_ERROR', details: { reason: 'same-run' } }))
   })
 
   it('distinguishes classified absent subjects from unrated source answers', () => {
@@ -194,14 +195,14 @@ describe('sentiment service reads', () => {
     simple('harbor', ['Acme reviews'], 'Harbor'); simple('bayside', ['Acme reviews'], 'Bayside')
     const off = { configured: false, branded: { state: 'disabled', runIds: [], coverage: { selected: 0, eligibleAssessments: 0, eligibleAnswers: 0, ratedAnswers: 0, ratedAnswerRate: null }, score: { favorableRate: null } }, nonBrand: { state: 'disabled', runIds: [] }, overall: { queryClass: 'all', state: 'disabled', runIds: [], coverage: { selected: 0, judged: 0, eligibleAnswers: 0, ratedAnswers: 0, ratedAnswerRate: null }, score: { favorableRate: null } } }
     expect(await overviewSentiment()).toMatchObject(off)
-    expect(selections.count).toBe(0)
+    expect(selections.mock.calls.length).toBe(0)
     service.configure('p', { enabled: true }); admit('harbor'); finish()
-    service.configure('p', { enabled: false }); selections.count = 0
+    service.configure('p', { enabled: false }); selections.mockClear()
     expect(await overviewSentiment()).toMatchObject(off)
-    expect(selections.count).toBe(0)
-    service.configure('p', { enabled: true }); install.enabled = false; install.ready = false; selections.count = 0
+    expect(selections.mock.calls.length).toBe(0)
+    service.configure('p', { enabled: true }); install.enabled = false; install.ready = false; selections.mockClear()
     expect(service.overview('p', ['harbor', 'bayside'])).toMatchObject(off)
-    expect(selections.count).toBe(0)
+    expect(selections.mock.calls.length).toBe(0)
   })
 
   it('selects each run source once per class for configured overview, summary and comparison reads', () => {
@@ -209,18 +210,18 @@ describe('sentiment service reads', () => {
     simple('harbor', ['Acme reviews', 'best service options'], 'Harbor'); simple('bayside', ['Acme reviews', 'best service options'], 'Bayside')
     for (const runId of ['harbor', 'bayside']) for (const queryClass of ['branded', 'non-brand'] as const) admit(runId, queryClass)
     finish(snapshotId => ({ outcome: snapshotId === 'bayside-q-0' ? 'unfavorable' : 'favorable' }))
-    selections.count = 0
+    selections.mockClear()
     const overview = service.overview('p', ['harbor', 'bayside'])
     expect(overview).toMatchObject({ configured: true, branded: { coverage: { selected: 2, judged: 2, eligibleAnswers: 2, ratedAnswers: 2, ratedAnswerRate: 1 }, score: { favorableRate: 0.5 } }, nonBrand: { coverage: { selected: 2, judged: 2, eligibleAnswers: 2, ratedAnswers: 2, ratedAnswerRate: 1 }, score: { favorableRate: 1 } } })
     expect(overview.branded.runIds).toEqual(['bayside', 'harbor'])
     expect(overview.overall).toMatchObject({ queryClass: 'all', coverage: { selected: 4, judged: 4, distinctSourceAnswers: 4, eligibleAnswers: 4, ratedAnswers: 4, ratedAnswerRate: 1, expectedProviderSlots: 4, completedProviderSlots: 4 }, score: { favorableRate: 0.75, favorableDisplay: '75.0%' }, runIds: ['bayside', 'harbor'] })
-    expect(selections.count).toBe(4)
-    selections.count = 0
+    expect(selections.mock.calls.length).toBe(4)
+    selections.mockClear()
     expect(service.summary('p', sentimentSelectionSchema.parse({ runId: 'harbor' }))).toMatchObject({ coverage: { selected: 1, judged: 1 } })
-    expect(selections.count).toBe(1)
-    selections.count = 0
+    expect(selections.mock.calls.length).toBe(1)
+    selections.mockClear()
     service.compare('p', sentimentSelectionSchema.parse({}), 'harbor', 'bayside')
-    expect(selections.count).toBe(2)
+    expect(selections.mock.calls.length).toBe(2)
   })
 
   it('computes overall from Simple judgments rather than averaging class percentages', async () => {
@@ -230,6 +231,8 @@ describe('sentiment service reads', () => {
     const outcomes: SentimentOutcome[] = ['favorable', 'favorable', 'mixed', 'unfavorable', 'factual', 'subject-not-mentioned', 'unsupported-language']
     finish(snapshotId => ({ outcome: outcomes[Number(snapshotId.split('-').at(-1))]! }))
     const overview = sentimentOverviewSchema.parse(await overviewSentiment())
+    expect(overview).toMatchObject({ headlineQueryClass: 'branded', branded: { selection: { queryClass: 'branded' } }, nonBrand: { selection: { queryClass: 'non-brand' } }, pooledOverall: { queryClass: 'all', pooled: true }, overall: { queryClass: 'all', pooled: true } })
+    expect(overview.pooledOverall).toEqual(overview.overall)
     expect(overview.overall).toMatchObject({ queryClass: 'all', state: 'complete', provisional: false, reason: null, runIds: ['mixed'], coverage: { selected: 7, eligibleAssessments: 7, unadmittedAssessments: 0, judged: 4, distinctSourceAnswers: 7, expectedProviderSlots: 7, completedProviderSlots: 7, counts: { favorable: 2, mixed: 1, unfavorable: 1, factual: 1, 'subject-not-mentioned': 1, 'unsupported-language': 1 } }, score: { favorableRate: 0.5, mixedRate: 0.25, unfavorableRate: 0.25, favorableDisplay: '50.0%', mixedDisplay: '25.0%', unfavorableDisplay: '25.0%', interval: { low: 0.15, high: 0.85 } } })
     expect(Object.values(overview.overall!.coverage.counts).reduce((sum, count) => sum + count, 0)).toBe(7)
     expect(overview.overall).not.toHaveProperty('selection')
@@ -262,9 +265,10 @@ describe('sentiment service reads', () => {
       branded: { coverage: { selected: 0, eligibleAnswers: 1, ratedAnswers: 0, ratedAnswerRate: 0 } }, nonBrand: { coverage: { selected: 0, eligibleAnswers: 1, ratedAnswers: 0, ratedAnswerRate: 0 } },
     })
     admit('partial'); finish()
-    expect(service.overview('p', ['partial']).overall).toMatchObject({ state: 'partial', provisional: true, coverage: { selected: 1, eligibleAssessments: 2, unadmittedAssessments: 1, judged: 1, eligibleAnswers: 2, ratedAnswers: 1, ratedAnswerRate: 0.5 }, score: { favorableRate: 1, favorableDisplay: '100%' } })
+    const partial = service.overview('p', ['partial'])
+    expect(partial.overall).toMatchObject({ state: 'partial', provisional: true, coverage: { selected: 1, eligibleAssessments: 2, unadmittedAssessments: 1, judged: 1, eligibleAnswers: 2, ratedAnswers: 1, ratedAnswerRate: 0.5 }, score: { favorableRate: 1, favorableDisplay: '100%' } })
     // The never-admitted non-brand class still has its one answer: 0 of 1.
-    expect(service.overview('p', ['partial'])).toMatchObject({ branded: { coverage: { eligibleAnswers: 1, ratedAnswers: 1, ratedAnswerRate: 1 } }, nonBrand: { state: 'not-measured', coverage: { selected: 0, eligibleAnswers: 1, ratedAnswers: 0, ratedAnswerRate: 0 } } })
+    expect(partial).toMatchObject({ branded: { coverage: { eligibleAnswers: 1, ratedAnswers: 1, ratedAnswerRate: 1 } }, nonBrand: { state: 'not-measured', coverage: { selected: 0, eligibleAnswers: 1, ratedAnswers: 0, ratedAnswerRate: 0 } } })
     simple('unjudged', ['Acme facts', 'service facts']); admit('unjudged'); admit('unjudged', 'non-brand')
     finish(snapshotId => ({ outcome: snapshotId.endsWith('0') ? 'factual' : 'subject-not-mentioned' }))
     expect(service.overview('p', ['unjudged']).overall).toMatchObject({ state: 'complete', coverage: { selected: 2, judged: 0, counts: { factual: 1, 'subject-not-mentioned': 1 } }, score: { favorableRate: null, favorableDisplay: 'Unavailable', interval: null } })
@@ -276,7 +280,7 @@ describe('sentiment service reads', () => {
     plan.usageEdges.push(reused)
     plan.assignments.push({ ...reused, queryClass: 'non-brand' })
     db.insert(measurementPlanVersions).values({ id: 'v', projectId: 'p', revision: 1, canonicalJson: canonicalMeasurementPlanV2Json(plan), checksum: 'v', schemaVersion: 2, compiledChecksum: plan.compiledChecksum, createdAt: NOW }).run()
-    db.insert(runs).values({ id: 'advanced', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', measurementPlanVersionId: 'v', measurementManifest: buildMeasurementPlanV2Manifest(plan), measurementExecutionIdentity: { language: 'en' }, createdAt: NOW }).run()
+    db.insert(runs).values({ id: 'advanced', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', measurementPlanVersionId: 'v', measurementManifest: buildMeasurementPlanV2Manifest(plan), measurementExecutionIdentity: { schemaVersion: 1, language: 'en', providers: ['openai', 'gemini'], models: {}, checksum: 'test-identity' }, createdAt: NOW }).run()
     for (const node of plan.executionNodes) for (const provider of ['openai', 'gemini']) db.insert(querySnapshots).values({ id: `${node.stableKey}-${provider}`, runId: 'advanced', measurementExecutionId: node.stableKey, queryText: node.queryText, provider, model: `${provider}-requested`, servedModel: `${provider}-served`, answerText: 'Harbor Homes and Bayside Homes offer homes.', citationState: 'cited', createdAt: NOW }).run()
     service.configure('p', { enabled: true }); admit('advanced'); admit('advanced', 'non-brand')
     finish((snapshotId, subjectId) => ({ outcome: snapshotId.startsWith('exec-brand') ? snapshotId.endsWith('openai') ? 'favorable' : 'mixed' : subjectId === 'harbor' ? 'unfavorable' : 'factual' }))
@@ -439,9 +443,9 @@ describe('sentiment service reads', () => {
     simple('kept', ['Acme reviews']); simple('probed', ['Acme reviews']); simple('partial', ['Acme reviews'])
     db.$client.prepare("UPDATE runs SET trigger = 'probe' WHERE id = 'probed'").run()
     db.$client.prepare("UPDATE runs SET status = 'partial' WHERE id = 'partial'").run()
-    selections.count = 0
+    selections.mockClear()
     const preview = service.preview('p', { from: '2026-09-27T00:00:00.000Z', to: '2026-09-29T00:00:00.000Z' })
-    expect(selections.count).toBe(1)
+    expect(selections.mock.calls.length).toBe(1)
     expect(preview.eligibleAssessments).toBe(1)
     expect([...preview.skipped].sort((a, b) => a.runId.localeCompare(b.runId))).toEqual([{ runId: 'partial', reason: 'incomplete-run', count: 1 }, { runId: 'probed', reason: 'probe', count: 1 }])
   })
@@ -489,7 +493,7 @@ describe('sentiment service reads', () => {
     plan.assignments = plan.assignments.map(item => item.targetKey === 'bayside' ? { ...item, executionNodeKey: 'exec-pinned' } : item)
     plan.usageEdges = plan.usageEdges.map(item => item.targetKey === 'bayside' ? { ...item, executionNodeKey: 'exec-pinned' } : item)
     db.insert(measurementPlanVersions).values({ id: 'v', projectId: 'p', revision: 1, canonicalJson: canonicalMeasurementPlanV2Json(plan), checksum: 'v', schemaVersion: 2, compiledChecksum: plan.compiledChecksum, createdAt: NOW }).run()
-    db.insert(runs).values({ id: 'nodes', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', measurementPlanVersionId: 'v', measurementManifest: buildMeasurementPlanV2Manifest(plan), measurementExecutionIdentity: { language: 'en' }, createdAt: NOW }).run()
+    db.insert(runs).values({ id: 'nodes', projectId: 'p', kind: 'answer-visibility', status: 'completed', trigger: 'manual', measurementPlanVersionId: 'v', measurementManifest: buildMeasurementPlanV2Manifest(plan), measurementExecutionIdentity: { schemaVersion: 1, language: 'en', providers: ['openai', 'gemini'], models: {}, checksum: 'test-identity' }, createdAt: NOW }).run()
     for (const node of plan.executionNodes) for (const provider of ['openai', 'gemini']) db.insert(querySnapshots).values({ id: `${node.stableKey}-${provider}`, runId: 'nodes', measurementExecutionId: node.stableKey, queryText: node.queryText, provider, model: `${provider}-requested`, servedModel: `${provider}-served`, answerText: 'Harbor Homes and Bayside Homes offer homes.', citationState: 'cited', createdAt: NOW }).run()
     service.configure('p', { enabled: true }); admit('nodes', 'non-brand')
     finish(snapshotId => ({ outcome: snapshotId.startsWith('exec-pinned') ? 'unfavorable' : 'favorable' }))
@@ -523,35 +527,27 @@ describe('sentiment service reads', () => {
       const input = storedSentimentClassifierInputSchema.parse(work.input)
       repository.completeWork({ workItemId: work.id, owner: `o-${index}`, now: NOW, outcome: 'favorable', returnedModel: 'jev-1.13.0', result: { kind: 'classified', outcome: 'favorable', returnedModel: 'jev-1.13.0', usage: { kind: 'reported', inputTokens: 10, outputTokens: 1 }, conclusion: input.sentences.slice(0, 1), complaint: null, confidence: null } })
     }
-    const app = Fastify(); app.register(apiRoutes, { db, sentiment: options }); await app.ready()
-    const get = async (path: string) => {
-      const response = await app.inject({ method: 'GET', url: `/api/v1/projects/p/sentiment${path}`, headers: { authorization: 'Bearer cnry_service-root' } })
-      expect(response.statusCode, response.body).toBe(200)
-      return response.json()
-    }
-    try {
-      const compact = sentimentSummarySchema.parse(await get('?runId=r&queryLimit=2'))
-      expect(compact.queries.map(row => [row.queryText, row.assessments.length, row.locations.length])).toEqual([['Acme complaints', 0, 0], ['Acme pricing', 0, 0]])
-      expect(compact.queryPage).toMatchObject({ total: 3, limit: 2, nextCursor: expect.any(String) })
-      expect(compact.breakdowns.map(row => row.dimension)).not.toContain('query')
-      const rest = sentimentSummarySchema.parse(await get(`?runId=r&queryLimit=2&include=assessments,locations&queryCursor=${encodeURIComponent(compact.queryPage!.nextCursor!)}`))
-      expect(rest.queries.map(row => [row.queryText, row.assessments.length, row.locations.length])).toEqual([['Acme reviews', 1, 1]])
-      expect(rest.queryPage).toMatchObject({ total: 3, nextCursor: null })
-      // The generated SDK repeats array parameters; a comma list is accepted too.
-      const repeated = sentimentSummarySchema.parse(await get('?runId=r&include=assessments&include=locations'))
-      expect(repeated.queries.map(row => [row.assessments.length, row.locations.length])).toEqual([[1, 1], [1, 1], [1, 1]])
-      const named = sentimentSummarySchema.parse(await get('?runId=r&queryId=q-1'))
-      expect(named.queries.map(row => [row.queryId, row.assessments.length])).toEqual([['q-1', 1]])
-      const jobs = await get('/jobs')
-      expect(jobs.jobs).toEqual([expect.objectContaining({ id: job.id, state: 'complete', attemptCount: 3, counts: expect.objectContaining({ favorable: 3 }) })])
-      expect(jobs.jobs[0]).not.toHaveProperty('attempts')
-      const page = await get(`/jobs/${job.id}?attemptLimit=2`)
-      expect(page).toMatchObject({ attemptCount: 3, nextAttemptCursor: expect.any(String) })
-      expect(page.attempts).toHaveLength(2)
-      const last = await get(`/jobs/${job.id}?attemptLimit=2&attemptCursor=${encodeURIComponent(page.nextAttemptCursor)}`)
-      expect(last).toMatchObject({ attemptCount: 3, nextAttemptCursor: null })
-      expect([...page.attempts, ...last.attempts].map((attempt: { id: string }) => attempt.id).sort()).toEqual(service.job('p', job.id).attempts.map(attempt => attempt.id).sort())
-    } finally { await app.close() }
+    const compact = sentimentSummarySchema.parse(await readSentiment('?runId=r&queryLimit=2'))
+    expect(compact.queries.map(row => [row.queryText, row.assessments.length, row.locations.length])).toEqual([['Acme complaints', 0, 0], ['Acme pricing', 0, 0]])
+    expect(compact.queryPage).toMatchObject({ total: 3, limit: 2, nextCursor: expect.any(String) })
+    expect(compact.breakdowns.map(row => row.dimension)).not.toContain('query')
+    const rest = sentimentSummarySchema.parse(await readSentiment(`?runId=r&queryLimit=2&include=assessments,locations&queryCursor=${encodeURIComponent(compact.queryPage!.nextCursor!)}`))
+    expect(rest.queries.map(row => [row.queryText, row.assessments.length, row.locations.length])).toEqual([['Acme reviews', 1, 1]])
+    expect(rest.queryPage).toMatchObject({ total: 3, nextCursor: null })
+    // The generated SDK repeats array parameters; a comma list is accepted too.
+    const repeated = sentimentSummarySchema.parse(await readSentiment('?runId=r&include=assessments&include=locations'))
+    expect(repeated.queries.map(row => [row.assessments.length, row.locations.length])).toEqual([[1, 1], [1, 1], [1, 1]])
+    const named = sentimentSummarySchema.parse(await readSentiment('?runId=r&queryId=q-1'))
+    expect(named.queries.map(row => [row.queryId, row.assessments.length])).toEqual([['q-1', 1]])
+    const jobs = await readSentiment('/jobs')
+    expect(jobs.jobs).toEqual([expect.objectContaining({ id: job.id, state: 'complete', attemptCount: 3, counts: expect.objectContaining({ favorable: 3 }) })])
+    expect(jobs.jobs[0]).not.toHaveProperty('attempts')
+    const page = await readSentiment(`/jobs/${job.id}?attemptLimit=2`)
+    expect(page).toMatchObject({ attemptCount: 3, nextAttemptCursor: expect.any(String) })
+    expect(page.attempts).toHaveLength(2)
+    const last = await readSentiment(`/jobs/${job.id}?attemptLimit=2&attemptCursor=${encodeURIComponent(page.nextAttemptCursor)}`)
+    expect(last).toMatchObject({ attemptCount: 3, nextAttemptCursor: null })
+    expect([...page.attempts, ...last.attempts].map((attempt: { id: string }) => attempt.id).sort()).toEqual(service.job('p', job.id).attempts.map(attempt => attempt.id).sort())
   })
 
   it('never rescores a run captured before the project qualified an alias, and gives a later run its own subject', () => {
@@ -583,25 +579,15 @@ describe('sentiment service reads', () => {
   })
 
   it('discloses every category of data a request sends to TypeSafe', () => {
-    const { disclosure } = service.settings('p')
+    const { disclosure, experimental } = service.settings('p')
     for (const sent of ['answer\'s text', 'subject identity', 'qualified aliases', 'tracked query text', 'query class', 'answer engine', 'requested and served models', 'location', 'identifiers']) expect(disclosure).toContain(sent)
     expect(disclosure).not.toContain('\u2014')
-  })
-
-  it('no longer labels sentiment experimental, keeping the field for older clients', () => {
-    const settings = service.settings('p')
-    expect(settings.experimental).toBe(false)
-    expect(settings.disclosure).not.toMatch(/experimental/i)
-    expect(settings.disclosure.startsWith('English sentiment classification.')).toBe(true)
+    expect(experimental).toBe(false)
+    expect(disclosure).not.toMatch(/experimental/i)
+    expect(disclosure.startsWith('English sentiment classification.')).toBe(true)
   })
 })
 
-/** The HTTP routes over the same database and preview secret, so a cursor moves between the service and HTTP. */
-async function routes() {
-  const app = Fastify(); app.register(apiRoutes, { db, sentiment: options }); await app.ready()
-  const get = (path: string) => app.inject({ method: 'GET', url: path, headers: { authorization: 'Bearer cnry_service-root' } })
-  return { app, get }
-}
 const EVIDENCE = '/api/v1/projects/p/sentiment/evidence'
 /** Each evidence item as `snapshot:outcome`, sorted: assessment IDs, and so page order, are opaque. */
 const answersOf = (page: SentimentEvidencePage) => page.items.map(item => `${item.sourceSnapshotId}:${item.outcome}`).sort()
@@ -642,21 +628,18 @@ describe('sentiment evidence outcome filter', () => {
     const mixed = all.items.find(item => item.sourceSnapshotId === 'r-q-1')!
     expect(service.evidence('p', { ...selection, assessmentId: mixed.assessmentId, outcome: ['mixed'] }, 100).items).toEqual([mixed])
     expect(service.evidence('p', { ...selection, assessmentId: mixed.assessmentId, outcome: ['unfavorable'] }, 100).items).toEqual([])
-  })
 
-  it('pages every match once and binds the cursor to the outcome set', () => {
-    const selection = seed()
+    // Traversing the set in pages must preserve every item and its order.
     const filter: SentimentSelection & { outcome: SentimentOutcome[] } = { ...selection, outcome: ['mixed', 'unfavorable'] }
-    const whole = service.evidence('p', filter, 100)
     const pages = [service.evidence('p', filter, 1)]
     while (pages.at(-1)!.nextCursor) pages.push(service.evidence('p', filter, 1, pages.at(-1)!.nextCursor!))
     expect(pages.map(page => page.items.length)).toEqual([1, 1, 1, 1])
-    expect(pages.flatMap(page => page.items)).toEqual(whole.items)
+    expect(pages.flatMap(page => page.items)).toEqual(criticized.items)
     expect(new Set(pages.flatMap(page => page.items.map(item => item.assessmentId))).size).toBe(4)
     const first = service.evidence('p', filter, 3)
-    expect(first.items).toEqual(whole.items.slice(0, 3))
+    expect(first.items).toEqual(criticized.items.slice(0, 3))
     const rest = service.evidence('p', filter, 3, first.nextCursor!)
-    expect([rest.items, rest.nextCursor]).toEqual([whole.items.slice(3), null])
+    expect([rest.items, rest.nextCursor]).toEqual([criticized.items.slice(3), null])
     // The cursor binds the set, not the order or repetition it was written with.
     expect(service.evidence('p', { ...selection, outcome: ['unfavorable', 'mixed', 'mixed'] }, 3, first.nextCursor!).items).toEqual(rest.items)
     for (const outcome of [['mixed'], ['unfavorable'], ['favorable', 'mixed', 'unfavorable'], null] as const) {
@@ -670,49 +653,46 @@ describe('sentiment evidence outcome filter', () => {
 
   it('accepts a comma list or repeated values over HTTP with identical pages and rejects unknown outcomes', async () => {
     const selection = seed()
-    const { app, get } = await routes()
-    try {
-      const ok = async (path: string) => {
-        const response = await get(path)
-        expect(response.statusCode, response.body).toBe(200)
-        return sentimentEvidencePageSchema.parse(response.json())
-      }
-      const comma = await ok(`${EVIDENCE}?runId=r&outcome=unfavorable,mixed`)
-      expect(comma.selection.outcome).toEqual(['mixed', 'unfavorable'])
-      expect(answersOf(comma)).toEqual(CRITICIZED)
-      expect(await ok(`${EVIDENCE}?runId=r&outcome=mixed&outcome=unfavorable`)).toEqual(comma)
-      expect(await ok(`${EVIDENCE}?runId=r&outcome=${encodeURIComponent(' unfavorable , mixed ')}`)).toEqual(comma)
-      expect(await ok(`${EVIDENCE}?runId=r&outcome=mixed&outcome=unfavorable&outcome=mixed`)).toEqual(comma)
-      expect(comma).toEqual(JSON.parse(JSON.stringify(service.evidence('p', { ...selection, outcome: ['mixed', 'unfavorable'] }, 50))))
-      const plain = await ok(`${EVIDENCE}?runId=r`)
-      expect(plain.items).toHaveLength(7)
-      expect(plain.selection).not.toHaveProperty('outcome')
-      // A cursor follows the same set in either wire form and refuses any other.
-      const page = await ok(`${EVIDENCE}?runId=r&outcome=mixed,unfavorable&limit=2`)
-      const cursor = encodeURIComponent(page.nextCursor!)
-      const next = await ok(`${EVIDENCE}?runId=r&outcome=unfavorable&outcome=mixed&limit=2&cursor=${cursor}`)
-      expect([...page.items, ...next.items]).toEqual(comma.items)
-      expect(next.nextCursor).toBeNull()
-      for (const changed of ['&outcome=mixed', '&outcome=mixed,unfavorable,favorable', '']) {
-        const response = await get(`${EVIDENCE}?runId=r&limit=2&cursor=${cursor}${changed}`)
-        expect(response.statusCode, changed).toBe(400)
-        expect(response.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Evidence cursor does not match the resolved selection.' })
-      }
-      for (const invalid of ['outcome=positive', 'outcome=mixed,positive', 'outcome=mixed&outcome=positive', 'outcome=', 'outcome=,', 'outcome=Mixed']) {
-        const response = await get(`${EVIDENCE}?runId=r&${invalid}`)
-        expect(response.statusCode, invalid).toBe(400)
-        expect(response.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/^Invalid sentiment request: /) })
-        expect(response.json().error.details.issues.map((issue: { path: unknown[] }) => issue.path[0]), invalid).toContain('outcome')
-      }
-      // The filter narrows evidence only; the summary refuses it.
-      expect((await get('/api/v1/projects/p/sentiment?runId=r&outcome=mixed')).statusCode).toBe(400)
-      // The spec declares the repeated form the generated SDK sends.
-      const spec = (await get('/api/v1/openapi.json')).json()
-      const parameters: Array<{ name: string }> = spec.paths['/api/v1/projects/{name}/sentiment/evidence'].get.parameters
-      expect(parameters.map(parameter => parameter.name).slice(-4)).toEqual(['assessmentId', 'outcome', 'cursor', 'limit'])
-      expect(parameters.find(parameter => parameter.name === 'outcome')).toMatchObject({ in: 'query', style: 'form', explode: true, schema: { type: 'array', minItems: 1, items: { type: 'string', enum: [...sentimentOutcomeSchema.options] } } })
-      expect(spec.paths['/api/v1/projects/{name}/sentiment'].get.parameters.map((parameter: { name: string }) => parameter.name)).not.toContain('outcome')
-    } finally { await app.close() }
+    const ok = async (path: string) => {
+      const response = await get(path)
+      expect(response.statusCode, response.body).toBe(200)
+      return sentimentEvidencePageSchema.parse(response.json())
+    }
+    const comma = await ok(`${EVIDENCE}?runId=r&outcome=unfavorable,mixed`)
+    expect(comma.selection.outcome).toEqual(['mixed', 'unfavorable'])
+    expect(answersOf(comma)).toEqual(CRITICIZED)
+    expect(await ok(`${EVIDENCE}?runId=r&outcome=mixed&outcome=unfavorable`)).toEqual(comma)
+    expect(await ok(`${EVIDENCE}?runId=r&outcome=${encodeURIComponent(' unfavorable , mixed ')}`)).toEqual(comma)
+    expect(await ok(`${EVIDENCE}?runId=r&outcome=mixed&outcome=unfavorable&outcome=mixed`)).toEqual(comma)
+    expect(comma).toEqual(JSON.parse(JSON.stringify(service.evidence('p', { ...selection, outcome: ['mixed', 'unfavorable'] }, 50))))
+    const plain = await ok(`${EVIDENCE}?runId=r`)
+    expect(plain.items).toHaveLength(7)
+    expect(plain.selection).not.toHaveProperty('outcome')
+    // A cursor follows the same set in either wire form and refuses any other.
+    const page = await ok(`${EVIDENCE}?runId=r&outcome=mixed,unfavorable&limit=2`)
+    const cursor = encodeURIComponent(page.nextCursor!)
+    const next = await ok(`${EVIDENCE}?runId=r&outcome=unfavorable&outcome=mixed&limit=2&cursor=${cursor}`)
+    expect([...page.items, ...next.items]).toEqual(comma.items)
+    expect(next.nextCursor).toBeNull()
+    for (const changed of ['&outcome=mixed', '&outcome=mixed,unfavorable,favorable', '']) {
+      const response = await get(`${EVIDENCE}?runId=r&limit=2&cursor=${cursor}${changed}`)
+      expect(response.statusCode, changed).toBe(400)
+      expect(response.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: 'Evidence cursor does not match the resolved selection.' })
+    }
+    for (const invalid of ['outcome=positive', 'outcome=mixed,positive', 'outcome=mixed&outcome=positive', 'outcome=', 'outcome=,', 'outcome=Mixed']) {
+      const response = await get(`${EVIDENCE}?runId=r&${invalid}`)
+      expect(response.statusCode, invalid).toBe(400)
+      expect(response.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/^Invalid sentiment request: /) })
+      expect(response.json().error.details.issues.map((issue: { path: unknown[] }) => issue.path[0]), invalid).toContain('outcome')
+    }
+    // The filter narrows evidence only; the summary refuses it.
+    expect((await get('/api/v1/projects/p/sentiment?runId=r&outcome=mixed')).statusCode).toBe(400)
+    // The spec declares the repeated form the generated SDK sends.
+    const spec = (await get('/api/v1/openapi.json')).json()
+    const parameters: Array<{ name: string }> = spec.paths['/api/v1/projects/{name}/sentiment/evidence'].get.parameters
+    expect(parameters.map(parameter => parameter.name).slice(-4)).toEqual(['assessmentId', 'outcome', 'cursor', 'limit'])
+    expect(parameters.find(parameter => parameter.name === 'outcome')).toMatchObject({ in: 'query', style: 'form', explode: true, schema: { type: 'array', minItems: 1, items: { type: 'string', enum: [...sentimentOutcomeSchema.options] } } })
+    expect(spec.paths['/api/v1/projects/{name}/sentiment'].get.parameters.map((parameter: { name: string }) => parameter.name)).not.toContain('outcome')
   })
 
   it('still returns no items while sentiment is off, echoing the filter', async () => {
@@ -722,12 +702,9 @@ describe('sentiment evidence outcome filter', () => {
     for (const disable of [() => service.configure('p', { enabled: false }), () => { service.configure('p', { enabled: true }); install.enabled = false }]) {
       disable()
       expect(service.evidence('p', filter, 50)).toMatchObject({ state: 'disabled', items: [], nextCursor: null, selection: { runId: 'r', outcome: ['mixed', 'unfavorable'] } })
-      const { app, get } = await routes()
-      try {
-        const response = await get(`${EVIDENCE}?runId=r&outcome=mixed,unfavorable`)
-        expect(response.statusCode, response.body).toBe(200)
-        expect(response.json()).toMatchObject({ state: 'disabled', items: [], nextCursor: null, selection: { outcome: ['mixed', 'unfavorable'] } })
-      } finally { await app.close() }
+      const response = await get(`${EVIDENCE}?runId=r&outcome=mixed,unfavorable`)
+      expect(response.statusCode, response.body).toBe(200)
+      expect(response.json()).toMatchObject({ state: 'disabled', items: [], nextCursor: null, selection: { outcome: ['mixed', 'unfavorable'] } })
     }
   })
 })
@@ -796,12 +773,31 @@ describe('most criticized Properties on the branded summary', () => {
     })
   }
 
-  it('resolves previous-rated within an explicit Advanced revision and Property scope', () => {
+  it('ranks each revision independently and omits rankings from comparisons and incompatible pools', async () => {
     service.configure('p', { enabled: true })
     sweep('matching', 1); sweep('different-revision', 2); sweep('current', 1)
     for (const [runId, date] of [['matching', '2026-01-01'], ['different-revision', '2026-01-02'], ['current', '2026-01-03']]) db.update(runs).set({ createdAt: date }).where(eq(runs.id, runId!)).run()
     const comparison = service.compare('p', sentimentSelectionSchema.parse({ revision: 1, scope: 'property', scopeKey: 'mostly-unfavorable' }), 'previous-rated', 'current')
     expect(comparison).toMatchObject({ from: { selection: { runId: 'matching', revision: 1, scope: 'property', scopeKey: 'mostly-unfavorable' } }, commonUnits: 6, changedScope: false, refusalReasons: [] })
+
+    for (const runId of ['matching', 'different-revision', 'current']) {
+      const summary = service.summary('p', sentimentSelectionSchema.parse({ runId }))
+      expect(summary.criticizedProperties, runId).toEqual({ total: 6, keys: RANKED })
+      expect(summary.coverage.judged, runId).toBe(33)
+    }
+    const periods = service.compare('p', sentimentSelectionSchema.parse({}), 'matching', 'current')
+    for (const period of [periods.from, periods.to]) {
+      expect(period).not.toHaveProperty('criticizedProperties')
+      expect(period.coverage.judged).toBe(33)
+    }
+
+    const pooled = service.summary('p', sentimentSelectionSchema.parse({ runIds: ['matching', 'different-revision'] }))
+    expect(pooled).toMatchObject({ state: 'unsupported', reason: 'measurement-revision-changed', score: { favorableRate: null } })
+    expect(pooled.breakdowns.filter(row => row.dimension === 'property').map(row => row.state)).toEqual(Array(7).fill('unsupported'))
+    expect(pooled.criticizedProperties).toBeUndefined()
+    const body = await readSentiment('?runIds=matching&runIds=different-revision')
+    expect(body).toMatchObject({ state: 'unsupported', reason: 'measurement-revision-changed' })
+    expect(body).not.toHaveProperty('criticizedProperties')
   })
 
   it('ranks a branded multi-Property read by criticism count and ties every listed Property to its answers', async () => {
@@ -830,45 +826,29 @@ describe('most criticized Properties on the branded summary', () => {
     expect(pages.map(page => page.items.length)).toEqual([5, 5, 5, 3])
     expect(new Set(pages.flatMap(page => page.items.map(item => item.assessmentId))).size).toBe(18)
     expect(pages.flatMap(page => page.items.map(item => item.outcome)).filter(outcome => outcome === 'mixed')).toHaveLength(12)
-    const { app, get } = await routes()
-    try {
-      const response = await get('/api/v1/projects/p/sentiment?runId=advanced')
-      expect(response.statusCode, response.body).toBe(200)
-      expect(response.json().criticizedProperties).toEqual({ total: 6, keys: RANKED })
-    } finally { await app.close() }
-  })
+    expect((await readSentiment('?runId=advanced')).criticizedProperties).toEqual(summary.criticizedProperties)
 
-  it('lists no Property when the read spans one Property, Simple or Advanced', async () => {
-    service.configure('p', { enabled: true }); sweep('advanced', 1)
     const scoped = service.summary('p', sentimentSelectionSchema.parse({ runId: 'advanced', scope: 'property', scopeKey: 'mostly-unfavorable' }))
     // The one Property in view is criticized four times, but there is nothing to rank it against.
     expect(properties(scoped)).toEqual([['mostly-unfavorable', 'Mostly Unfavorable Homes', 1, 3, 2, 6]])
     expect(scoped.criticizedProperties).toEqual({ total: 0, keys: [] })
-    simple('solo', ['Acme reviews'], null, ['openai', 'gemini']); admit('solo')
-    finish(snapshotId => ({ outcome: snapshotId.endsWith('-gemini') ? 'unfavorable' : 'mixed' }))
-    const solo = sentimentSummarySchema.parse(service.summary('p', sentimentSelectionSchema.parse({ runId: 'solo' })))
-    expect(properties(solo)).toEqual([['p', 'Acme', 1, 1, 0, 2]])
-    expect(solo.criticizedProperties).toEqual({ total: 0, keys: [] })
-    const { app, get } = await routes()
-    try {
-      expect((await get('/api/v1/projects/p/sentiment?runId=solo')).json().criticizedProperties).toEqual({ total: 0, keys: [] })
-    } finally { await app.close() }
-  })
 
-  it('never ranks non-brand Properties, though their answers criticize two', async () => {
-    service.configure('p', { enabled: true }); sweep('advanced', 1)
     const nonBrand = sentimentSummarySchema.parse(service.summary('p', sentimentSelectionSchema.parse({ runId: 'advanced', queryClass: 'non-brand' })))
     expect(properties(nonBrand)).toEqual([['a-willow', 'Willow Homes', 0, 2, 0, 2], ['praised', 'Praised Homes', 0, 2, 0, 2]])
     // The rows would rank; the server leaves non-brand unranked by design.
     expect(rankCriticizedProperties(nonBrand.breakdowns)).toEqual({ total: 2, keys: ['praised', 'a-willow'] })
     expect(nonBrand.criticizedProperties).toBeUndefined()
-    expect(service.summary('p', sentimentSelectionSchema.parse({ runId: 'advanced', queryClass: 'non-brand' }), { queryLimit: 5 }).criticizedProperties).toBeUndefined()
-    const { app, get } = await routes()
-    try {
-      const response = await get('/api/v1/projects/p/sentiment?runId=advanced&queryClass=non-brand')
-      expect(response.statusCode, response.body).toBe(200)
-      expect(response.json()).not.toHaveProperty('criticizedProperties')
-    } finally { await app.close() }
+    expect(await readSentiment('?runId=advanced&queryClass=non-brand&queryLimit=5')).not.toHaveProperty('criticizedProperties')
+  })
+
+  it('has no second Property to rank in a Simple portfolio', async () => {
+    service.configure('p', { enabled: true })
+    simple('solo', ['Acme reviews'], null, ['openai', 'gemini']); admit('solo')
+    finish(snapshotId => ({ outcome: snapshotId.endsWith('-gemini') ? 'unfavorable' : 'mixed' }))
+    const solo = sentimentSummarySchema.parse(service.summary('p', sentimentSelectionSchema.parse({ runId: 'solo' })))
+    expect(properties(solo)).toEqual([['p', 'Acme', 1, 1, 0, 2]])
+    expect(solo.criticizedProperties).toEqual({ total: 0, keys: [] })
+    expect((await readSentiment('?runId=solo')).criticizedProperties).toEqual(solo.criticizedProperties)
   })
 
   it('withholds the ranking while sentiment is off', async () => {
@@ -879,41 +859,10 @@ describe('most criticized Properties on the branded summary', () => {
       const summary = service.summary('p', selection)
       expect(summary).toMatchObject({ state: 'disabled', coverage: { selected: 42, judged: 0, counts: { mixed: 0, unfavorable: 0 } } })
       expect(summary.criticizedProperties).toBeUndefined()
-      const { app, get } = await routes()
-      try {
-        const response = await get('/api/v1/projects/p/sentiment?runId=advanced')
-        expect(response.statusCode, response.body).toBe(200)
-        expect(response.json()).not.toHaveProperty('criticizedProperties')
-      } finally { await app.close() }
+      expect(await readSentiment('?runId=advanced')).not.toHaveProperty('criticizedProperties')
     }
     install.enabled = true
     expect(service.summary('p', selection).criticizedProperties).toEqual({ total: 6, keys: RANKED })
-  })
-
-  it('omits the ranking from comparison periods, which score matched units only', () => {
-    service.configure('p', { enabled: true }); sweep('advanced', 1); sweep('later', 1)
-    for (const runId of ['advanced', 'later']) expect(service.summary('p', sentimentSelectionSchema.parse({ runId })).criticizedProperties, runId).toEqual({ total: 6, keys: RANKED })
-    const comparison = service.compare('p', sentimentSelectionSchema.parse({}), 'advanced', 'later')
-    expect(comparison.from).not.toHaveProperty('criticizedProperties')
-    expect(comparison.to).not.toHaveProperty('criticizedProperties')
-    // Everything else about a period is unchanged by the omission.
-    expect(comparison.from.coverage.judged).toBe(service.summary('p', sentimentSelectionSchema.parse({ runId: 'advanced' })).coverage.judged)
-  })
-
-  it('drops the ranking from an unavailable pooled read', async () => {
-    service.configure('p', { enabled: true }); sweep('advanced', 1); sweep('later', 2)
-    for (const runId of ['advanced', 'later']) expect(service.summary('p', sentimentSelectionSchema.parse({ runId })).criticizedProperties, runId).toEqual({ total: 6, keys: RANKED })
-    const pooled = service.summary('p', sentimentSelectionSchema.parse({ runIds: ['advanced', 'later'] }))
-    expect(pooled).toMatchObject({ state: 'unsupported', reason: 'measurement-revision-changed', score: { favorableRate: null } })
-    expect(pooled.breakdowns.filter(row => row.dimension === 'property').map(row => row.state)).toEqual(Array(7).fill('unsupported'))
-    expect(pooled.criticizedProperties).toBeUndefined()
-    const { app, get } = await routes()
-    try {
-      const response = await get('/api/v1/projects/p/sentiment?runIds=advanced&runIds=later')
-      expect(response.statusCode, response.body).toBe(200)
-      expect(response.json()).toMatchObject({ state: 'unsupported', reason: 'measurement-revision-changed' })
-      expect(response.json()).not.toHaveProperty('criticizedProperties')
-    } finally { await app.close() }
   })
 })
 
@@ -933,7 +882,6 @@ describe('previous-rated within a scope rated only elsewhere', () => {
       ...(revision === 2 ? { assignments: [...base.assignments, { ...added, queryClass: 'non-brand' as const }], usageEdges: [...base.usageEdges, added] } : {}),
     })
   }
-  /** One completed non-brand sweep. Only Harbor's ChatGPT answers are rated; every other assessment abstains. */
   function sweep(runId: string, createdAt: string, revision = 1) {
     const frozen = plan(revision)
     const versionId = `plan-${revision}`
@@ -944,109 +892,103 @@ describe('previous-rated within a scope rated only elsewhere', () => {
     for (const node of frozen.executionNodes) for (const provider of PROVIDERS) {
       db.insert(querySnapshots).values({ id: `${runId}-${node.stableKey}-${provider}`, runId, measurementExecutionId: node.stableKey, queryText: node.queryText, provider, model: `${provider}-requested`, servedModel: `${provider}-served`, answerText: 'Harbor Homes is great.', citationState: 'cited', createdAt }).run()
     }
-    admit(runId, 'non-brand')
+  }
+
+  /** Only Harbor's ChatGPT answers are rated. Every other assessment abstains. */
+  function rateHistory(runIds: string[]) {
+    admitHistory(runIds, 'non-brand')
     finish((snapshotId, subjectId) => ({ outcome: subjectId === 'harbor' && snapshotId.endsWith('-openai') ? 'favorable' : 'subject-not-mentioned' }))
   }
   const day = (index: number) => new Date(Date.UTC(2026, 0, index + 1)).toISOString()
-  const unavailable = expect.objectContaining({ details: { reason: 'previous-rated-run-unavailable' } })
+  const unavailable = expect.objectContaining({ code: 'VALIDATION_ERROR', details: { reason: 'previous-rated-run-unavailable' } })
 
-  it.each([
-    { name: 'Property', selection: { scope: 'property', scopeKey: 'bayside' } },
-    { name: 'group', selection: { scope: 'group', scopeKey: 'bayside-only' } },
-    { name: 'market scope', selection: { scope: 'market', scopeKey: 'bayside-market' } },
-    { name: 'market filter', selection: { marketKey: 'bayside-market' } },
-    { name: 'engine', selection: { provider: 'gemini' } },
-    { name: 'engine within a rated Property', selection: { scope: 'property', scopeKey: 'harbor', provider: 'gemini' } },
-  ])('reports no previous rated run for a never-rated $name past the candidate limit', ({ selection }) => {
+  it('selects the newest rated run only inside each requested scope', () => {
     service.configure('p', { enabled: true })
-    for (let index = 0; index < 55; index++) sweep(`history-${index}`, day(index))
+    // One more than the SQL candidate cap. Off-scope ratings must use none of that budget.
+    const history = Array.from({ length: 51 }, (_, index) => `history-${index}`)
+    history.forEach((id, index) => sweep(id, day(index)))
     sweep('current', NOW)
-    const query = sentimentSelectionSchema.parse({ queryClass: 'non-brand', ...selection })
-    selections.count = 0
-    expect(() => service.compare('p', query, 'previous-rated', 'current')).toThrowError(unavailable)
-    // Runs rated only outside the selection never reach source reconstruction: only the target is selected.
-    expect(selections.count).toBe(1)
-    expect(service.compare('p', sentimentSelectionSchema.parse({ queryClass: 'non-brand', scope: 'property', scopeKey: 'harbor', provider: 'openai' }), 'previous-rated', 'current').from.selection.runId).toBe('history-54')
-  })
+    rateHistory([...history, 'current'])
 
-  it.each([
-    { name: 'Property and engine', selection: { scope: 'property', scopeKey: 'harbor', provider: 'openai' } },
-    { name: 'group', selection: { scope: 'group', scopeKey: 'regional' } },
-    { name: 'market scope', selection: { scope: 'market', scopeKey: 'harbor-market' } },
-    { name: 'market filter', selection: { marketKey: 'harbor-market' } },
-    { name: 'query', selection: { queryId: 'q-nearby' } },
-    { name: 'execution node', selection: { executionNodeKey: 'exec-nearby' } },
-    { name: 'served model', selection: { model: 'openai-served' } },
-    { name: 'location', selection: { location: 'Harbor' } },
-  ])('still finds the newest run rated within a $name selection', ({ selection }) => {
-    service.configure('p', { enabled: true })
-    for (let index = 0; index < 3; index++) sweep(`history-${index}`, day(index))
-    sweep('current', NOW)
-    expect(service.compare('p', sentimentSelectionSchema.parse({ queryClass: 'non-brand', ...selection }), 'previous-rated', 'current').from.selection.runId).toBe('history-2')
+    const previous = (selection: Partial<SentimentSelection>) =>
+      service.compare('p', sentimentSelectionSchema.parse({ queryClass: 'non-brand', ...selection }), 'previous-rated', 'current')
+    for (const selection of [
+      { scope: 'property', scopeKey: 'bayside' },
+      { scope: 'group', scopeKey: 'bayside-only' },
+      { scope: 'market', scopeKey: 'bayside-market' },
+      { marketKey: 'bayside-market' },
+      { provider: 'gemini' },
+      { scope: 'property', scopeKey: 'harbor', provider: 'gemini' },
+    ] as const) {
+      selections.mockClear()
+      expect(() => previous(selection), JSON.stringify(selection)).toThrowError(unavailable)
+      // Only the target can reach source reconstruction.
+      expect(selections.mock.calls.length, JSON.stringify(selection)).toBe(1)
+    }
+    for (const selection of [
+      { scope: 'property', scopeKey: 'harbor', provider: 'openai' },
+      { scope: 'group', scopeKey: 'regional' },
+      { scope: 'market', scopeKey: 'harbor-market' },
+      { marketKey: 'harbor-market' },
+      { queryId: 'q-nearby' },
+      { executionNodeKey: 'exec-nearby' },
+      { model: 'openai-served' },
+      { location: 'Harbor' },
+    ] as const) {
+      expect(previous(selection).from.selection.runId, JSON.stringify(selection)).toBe('history-50')
+    }
   })
 
   it('does not report a population change from runs rated only for another Property', () => {
     service.configure('p', { enabled: true })
-    for (let index = 0; index < 5; index++) sweep(`history-${index}`, day(index))
+    sweep('older', day(0))
     sweep('current', NOW, 2)
+    rateHistory(['older', 'current'])
     expect(() => service.compare('p', sentimentSelectionSchema.parse({ queryClass: 'non-brand', scope: 'property', scopeKey: 'bayside' }), 'previous-rated', 'current')).toThrowError(unavailable)
-    expect(service.compare('p', sentimentSelectionSchema.parse({ queryClass: 'non-brand', scope: 'property', scopeKey: 'harbor' }), 'previous-rated', 'current').from.selection.runId).toBe('history-4')
+    expect(service.compare('p', sentimentSelectionSchema.parse({ queryClass: 'non-brand', scope: 'property', scopeKey: 'harbor' }), 'previous-rated', 'current').from.selection.runId).toBe('older')
   })
 })
 
 describe('answers sentiment newly rates unfavorable', () => {
-  /**
-   * `q-0` names Acme (branded); `q-1` and `q-2` do not (non-brand). A class
-   * is compared only with a sweep that rated one of its answers, so each
-   * class keeps a favorable answer unless a case names it.
-   */
-  const BASKET = ['Acme reviews', 'best services', 'top services']
-  /** One Simple sweep, admitted in both classes, each answer rated by query id (favorable unless named). */
-  function rated(runId: string, createdAt: string, outcomes: Record<string, SentimentOutcome>, servedModel?: string) {
-    simple(runId, BASKET)
-    db.update(runs).set({ createdAt }).where(eq(runs.id, runId)).run()
-    if (servedModel) db.update(querySnapshots).set({ servedModel }).where(eq(querySnapshots.runId, runId)).run()
-    admit(runId); admit(runId, 'non-brand')
-    finish(snapshotId => ({ outcome: outcomes[snapshotId.slice(runId.length + 1)] ?? 'favorable' }))
-  }
-  const turned = (queryIndex: 0 | 1 | 2, previousOutcome: SentimentOutcome) => ({
-    query: BASKET[queryIndex], queryId: `q-${queryIndex}`, queryClass: queryIndex === 0 ? 'branded' : 'non-brand',
-    provider: 'openai', location: null, previousRunId: 'older', previousOutcome, conclusion: [ANSWER], complaint: null,
-  })
-
-  it.each([
-    { name: 'a favorable branded answer turned unfavorable', before: { 'q-0': 'favorable' }, after: { 'q-0': 'unfavorable' }, expected: [turned(0, 'favorable')] },
-    { name: 'answers in both classes turned', before: { 'q-0': 'mixed', 'q-1': 'factual' }, after: { 'q-0': 'unfavorable', 'q-1': 'unfavorable' }, expected: [turned(0, 'mixed'), turned(1, 'factual')] },
-    { name: 'an answer that did not name the brand before', before: { 'q-1': 'subject-not-mentioned' }, after: { 'q-1': 'unfavorable' }, expected: [turned(1, 'subject-not-mentioned')] },
-    { name: 'an answer that stays unfavorable', before: { 'q-0': 'unfavorable' }, after: { 'q-0': 'unfavorable' }, expected: [] },
-    { name: 'an answer whose previous verdict is unknown', before: { 'q-1': 'input-too-large' }, after: { 'q-1': 'unfavorable' }, expected: [] },
-    { name: 'an answer that turned favorable', before: { 'q-0': 'unfavorable' }, after: { 'q-0': 'favorable' }, expected: [] },
-  ] satisfies Array<{ name: string; before: Record<string, SentimentOutcome>; after: Record<string, SentimentOutcome>; expected: unknown[] }>)('$name', ({ before, after, expected }) => {
+  it('alerts only on transitions from known non-negative outcomes across both classes', () => {
     service.configure('p', { enabled: true })
-    rated('older', '2026-01-01T00:00:00.000Z', before)
-    rated('current', '2026-01-02T00:00:00.000Z', after)
-    expect(service.newlyUnfavorable('p', 'current')).toEqual(expected)
-  })
-
-  it('reports nothing without a previous rated sweep, and cannot read while sentiment is off', () => {
-    service.configure('p', { enabled: true })
-    rated('older', '2026-01-01T00:00:00.000Z', {})
+    // Keep a rated witness per class, so an abstention cannot hide its entire predecessor.
+    const transitions: Array<[string, SentimentOutcome, SentimentOutcome]> = [
+      ['Acme complaints', 'mixed', 'unfavorable'],
+      ['Acme reviews', 'favorable', 'unfavorable'],
+      ['best services', 'factual', 'unfavorable'],
+      ['local services', 'subject-not-mentioned', 'unfavorable'],
+      ['nearby services', 'wrong-subject', 'unfavorable'],
+      ['Acme costs', 'unfavorable', 'unfavorable'],
+      ['Acme support', 'unfavorable', 'favorable'],
+      ['top services', 'input-too-large', 'unfavorable'],
+      ['service facts', 'favorable', 'favorable'],
+      ['Acme pricing', 'favorable', 'unfavorable'], // Model changed.
+    ]
+    for (const runId of ['older', 'current']) {
+      simple(runId, transitions.map(([text]) => text))
+      if (runId === 'older') db.update(runs).set({ createdAt: '2026-01-01' }).where(eq(runs.id, runId)).run()
+      else db.update(querySnapshots).set({ servedModel: 'openai-served-next' }).where(eq(querySnapshots.id, 'current-q-9')).run()
+      admit(runId); admit(runId, 'non-brand')
+      finish(snapshotId => {
+        const row = transitions[Number(snapshotId.split('-').at(-1))]!
+        return { outcome: row[runId === 'older' ? 1 : 2] }
+      })
+    }
     expect(service.newlyUnfavorable('p', 'older')).toEqual([])
-    rated('current', '2026-01-02T00:00:00.000Z', { 'q-0': 'unfavorable' })
-    expect(service.newlyUnfavorable('p', 'current')).toEqual([turned(0, 'favorable')])
+    const turned = (index: number, queryClass: 'branded' | 'non-brand') => ({
+      query: transitions[index]![0], queryId: `q-${index}`, queryClass, previousOutcome: transitions[index]![1],
+      provider: 'openai', location: null, previousRunId: 'older', conclusion: [ANSWER], complaint: null,
+    })
+    expect(service.newlyUnfavorable('p', 'current')).toEqual([
+      turned(0, 'branded'), turned(1, 'branded'), turned(2, 'non-brand'), turned(3, 'non-brand'), turned(4, 'non-brand'),
+    ])
     // Off is "nothing read", never "nothing turned": the alert holds the sweep instead of closing it.
     install.enabled = false
     expect(service.newlyUnfavorable('p', 'current')).toBeNull()
     install.enabled = true
     service.configure('p', { enabled: false })
     expect(service.newlyUnfavorable('p', 'current')).toBeNull()
-  })
-
-  it('reports nothing for an answer whose engine served another model', () => {
-    service.configure('p', { enabled: true })
-    rated('older', '2026-01-01T00:00:00.000Z', {})
-    rated('current', '2026-01-02T00:00:00.000Z', { 'q-0': 'unfavorable' }, 'openai-served-next')
-    expect(service.newlyUnfavorable('p', 'current')).toEqual([])
   })
 
   it('names the Property and its markets on a custom portfolio', () => {

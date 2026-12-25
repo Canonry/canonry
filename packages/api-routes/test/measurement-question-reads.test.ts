@@ -1,18 +1,15 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import {
   canonicalMeasurementPlanV2Json,
   type MeasurementPlanV2,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runs,
@@ -71,7 +68,6 @@ interface QuestionResultResponse {
   retrievalContract: string | null
 }
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let projectId: string
@@ -188,10 +184,8 @@ async function questionResult(query: string): Promise<{ status: number; body: Qu
   return { status: response.statusCode, body: response.json() as QuestionResultResponse }
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-question-reads-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+beforeAll(async () => {
+  db = createTestDatabase()
   projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -206,19 +200,19 @@ beforeEach(async () => {
     createdAt: NOW,
     updatedAt: NOW,
   }).run()
-  plan = measurementPlanV2Fixture()
-  for (const node of plan.executionNodes) {
-    node.context.models = { openai: 'gpt-planned', gemini: 'gemini-planned' }
-  }
 
   app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()
 })
 
-afterEach(async () => {
-  if (app) await app.close()
-  if (directory) fs.rmSync(directory, { recursive: true, force: true })
+useSharedRouteFixture(() => ({ app, db }))
+
+beforeEach(() => {
+  plan = measurementPlanV2Fixture()
+  for (const node of plan.executionNodes) {
+    node.context.models = { openai: 'gpt-planned', gemini: 'gemini-planned' }
+  }
 })
 
 describe('measurement question reads', () => {
@@ -383,6 +377,7 @@ describe('measurement question reads', () => {
       rawResponse: 'not-json:' + 'x'.repeat(256_000),
     })
     const prepare = vi.spyOn(db.$client, 'prepare')
+    onTestFinished(() => prepare.mockRestore())
 
     const listed = await questions('targetKey=harbor&runId=' + runId + '&queryClass=non-brand&provider=openai')
     const detail = await questionResult('targetKey=harbor&resultId=' + resultId)
@@ -411,6 +406,7 @@ describe('measurement question reads', () => {
       }),
     })
     const prepare = vi.spyOn(db.$client, 'prepare')
+    onTestFinished(() => prepare.mockRestore())
 
     const listed = await questions('targetKey=harbor&runId=' + runId + '&queryClass=non-brand&provider=openai')
 
@@ -422,7 +418,6 @@ describe('measurement question reads', () => {
     expect(rawStatements).toHaveLength(1)
     expect(rawStatements[0]).toContain('query_snapshots')
     expect(rawStatements[0]).toContain('"id"')
-    prepare.mockRestore()
 
     const detail = await questionResult('targetKey=harbor&resultId=' + resultId)
     expect(detail.status).toBe(200)

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { fetchWebAnalyticsAiReferrals, verifyWebAnalyticsConnection, WebAnalyticsAdapterError } from '../../../src/index.js'
 import { amplitudeProvider, AMPLITUDE_DEFAULT_SETTINGS } from '../../../src/providers/amplitude/index.js'
 import { parseAmplitudeEventTypes, parseAmplitudeSegmentation } from '../../../src/providers/amplitude/parse.js'
-import { AMPLITUDE_GROUP_LIMIT, AMPLITUDE_REQUEST_COST_BUDGET, amplitudeEventsListRequest, amplitudeSegmentationRequest, referrerSourcesEvent, utmSourcesEvent } from '../../../src/providers/amplitude/request.js'
+import { AMPLITUDE_GROUP_LIMIT, AMPLITUDE_REQUEST_COST_BUDGET, amplitudeEventsListRequest, amplitudeRequestRanges, amplitudeSegmentationRequest, referrerSourcesEvent, utmSourcesEvent } from '../../../src/providers/amplitude/request.js'
 import { AI_SOURCE_FRAGMENTS } from '../../../src/core/ai-sources.js'
 import { DATES, PAIR_LABELS_SEGMENTATION, RANGE, REFERRER_SEGMENTATION, TOTALS_SEGMENTATION, dailyAmplitude, eventOf, fakeAmplitude, requestDates } from './fixtures.js'
 
@@ -231,6 +231,8 @@ describe('Amplitude AI-referral plan', () => {
   it('keeps every request of a 180-day sync within the cost budget and covers each day exactly once', async () => {
     const fake = dailyAmplitude()
     const range = { startDate: '2026-06-04', endDate: '2026-11-30' }
+    expect.soft(() => amplitudeRequestRanges(range, 1.5)).toThrow(RangeError)
+    expect.soft(() => amplitudeRequestRanges({ ...range, startDate: '2026-11-31' }, 20)).toThrow(RangeError)
     const report = await fetchWebAnalyticsAiReferrals(amplitudeProvider, connection(), range, { fetchImpl: fake.fetchImpl })
 
     // Amplitude's documented formula, written out apart from the adapter: days

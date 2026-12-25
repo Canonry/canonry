@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { metricsWindowSchema } from './analytics.js'
 import { canonicalCitedUrl, citationUrlEntrySchema, citationUrlSortSchema, citedUrlHost } from './citation-urls.js'
 import { queryClassFilterSchema } from './query-class.js'
+import { ownValue } from './record.js'
 import { SOCIAL_PLATFORM_DEFINITIONS, SocialPlatforms, socialPlatformLabel, socialPlatformSchema, type SocialPlatform } from './social-platform.js'
 
 /**
@@ -166,7 +167,7 @@ const PATH_PARSERS: Partial<Record<SocialPlatform, (segments: ReadonlyArray<stri
     if ((first === 'people' || first === 'pages') && b && c) return owned('account', group('facebook', `${first}/${b}/${c}`, b))
     if (first === 'watch' || first === 'reel') return { kind: 'video' }
     if (FACEBOOK_RESERVED.has(first) || !HANDLE.test(a)) return {}
-    return owned((b && c && FACEBOOK_ITEMS[b]) || 'account', group('facebook', a, a))
+    return owned((b && c && ownValue(FACEBOOK_ITEMS, b)) || 'account', group('facebook', a, a))
   },
   linkedin: ([a, b]) => {
     if (!a || !b) return {}

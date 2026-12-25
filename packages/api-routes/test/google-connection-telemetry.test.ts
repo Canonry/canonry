@@ -1,21 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, gbpLocations, migrate, projects } from '@canonry/canonry-db'
+import { eq } from 'drizzle-orm'
+import * as google from '@canonry/canonry-integration-google'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { gbpLocations, projects } from '@canonry/canonry-db'
 import { exchangeCode, GoogleAuthError } from '@canonry/canonry-integration-google'
 import { googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 import { buildSignedGoogleOAuthState, GOOGLE_OAUTH_STATE_MAX_AGE_MS } from '../src/google-oauth-state.js'
 import { connectionOutcomes, outcomeApp } from './outcome-capture.js'
 
-vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@canonry/canonry-integration-google')>(),
-  exchangeCode: vi.fn(),
-}))
-
 const STATE_SECRET = 'test-secret-32-bytes-long-enough!'
 const NOW = '2026-10-09T00:00:00.000Z'
 
 async function harness() {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: 'proj-1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
   }).run()
@@ -57,11 +54,12 @@ async function harness() {
 
 let current: Awaited<ReturnType<typeof harness>> | undefined
 beforeEach(() => {
-  vi.mocked(exchangeCode).mockReset().mockResolvedValue({
+  vi.spyOn(google, 'exchangeCode').mockResolvedValue({
     access_token: 'access', refresh_token: 'refresh', expires_in: 3600, scope: 'scope-a', token_type: 'Bearer',
   })
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   await current?.app.close()
   current?.db.$client.close()
   current = undefined
@@ -135,19 +133,43 @@ describe('Google OAuth connection outcomes', () => {
     ])
   })
 
-  it('reports a connection another project owns as already connected', async () => {
+  it('reports a connection another project owns as already connected, and lets this one connect once that project left the domain', async () => {
     current = await harness()
+    current.db.insert(projects).values({
+      id: 'other-project', name: 'other', displayName: 'Other', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
+    }).run()
+    // The other project connects while this one is on Google's consent screen.
+    const state = await current.connect('gsc')
     current.connections.push({
       domain: 'acme.example', connectionType: 'gsc', propertyId: null, accessToken: 'a', refreshToken: 'r',
       tokenExpiresAt: NOW, scopes: [], createdByProjectId: 'other-project', createdAt: NOW, updatedAt: NOW,
     })
-    const state = await current.connect('gsc')
-    expect((await current.app.inject({ url: `/google/callback?code=abc&state=${state}` })).statusCode).toBe(403)
+    const late = await current.app.inject({ url: `/google/callback?code=abc&state=${state}` })
+    expect(late.statusCode).toBe(403)
+    // From now on the refusal comes before the consent screen, for an administrator too.
+    const refused = await current.app.inject({ method: 'POST', url: '/projects/acme/google/connect', payload: { type: 'gsc' } })
+    expect(refused.statusCode).toBe(400)
+    // The repair is a reconnect. A disconnect there would take the saved data away from both projects.
+    expect(refused.json().error.message).toBe('This Google GSC connection is owned by a different project. Reconnect Google Search Console from the project that made the connection, which is another project with this domain. From the CLI: `canonry google connect <project>`. The saved data and property stay.')
+    expect(late.payload).toBe(refused.json().error.message)
 
     expect(connectionOutcomes(current.outcomes)).toEqual([
-      { integration: 'gsc', action: 'reauth', status: 'started' },
+      { integration: 'gsc', action: 'connect', status: 'started' },
+      { integration: 'gsc', action: 'reauth', status: 'failed', reasonCode: 'ALREADY_CONNECTED', durationBucket: 'under_1s' },
       { integration: 'gsc', action: 'reauth', status: 'failed', reasonCode: 'ALREADY_CONNECTED', durationBucket: 'under_1s' },
     ])
+    expect(current.connections).toMatchObject([{ accessToken: 'a', createdByProjectId: 'other-project' }])
+
+    current.db.update(projects).set({ canonicalDomain: 'other.example' }).where(eq(projects.id, 'other-project')).run()
+    const finish = async (harnessed: NonNullable<typeof current>) =>
+      (await harnessed.app.inject({ url: `/google/callback?code=abc&state=${await harnessed.connect('gsc')}` })).statusCode
+    // Google can leave the refresh token out. The one of the project before is another account's.
+    const signedIn = { access_token: 'access', expires_in: 3600, scope: 'scope-a', token_type: 'Bearer' }
+    for (const [answer, refreshToken] of [[{}, null], [{ refresh_token: 'own' }, 'own'], [{}, 'own']] as const) {
+      vi.mocked(exchangeCode).mockResolvedValueOnce({ ...signedIn, ...answer })
+      expect(await finish(current)).toBe(200)
+      expect(current.connections).toMatchObject([{ accessToken: 'access', refreshToken, createdByProjectId: 'proj-1' }])
+    }
   })
 
   it('reports nothing for a connect that names no Google integration', async () => {

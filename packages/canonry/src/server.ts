@@ -6,7 +6,7 @@ import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import { and, eq, isNotNull, isNull, lte, max, ne, or, sql } from "drizzle-orm";
-import { dashboardManagedRunKindsSchema, resolveOperatorApiKeyIds, sentimentInstallReadiness } from "@canonry/canonry-config";
+import { dashboardManagedIntegrationKindsSchema, dashboardManagedRunKindsSchema, resolveOperatorApiKeyIds, sentimentInstallReadiness } from "@canonry/canonry-config";
 import { CliError } from "./cli-error.js";
 import { isManagedCanonryInstall } from "./support-links.js";
 import { SeoRuntime } from "./seo-runtime.js";
@@ -22,7 +22,7 @@ const { version: PKG_VERSION } = _require("../package.json") as {
 };
 import Fastify from "fastify";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
-import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions } from "@canonry/canonry-api-routes";
+import { anyUsersExist, apiRoutes, assertCookieWriteOrigin, auditFromRequest, createProjectPassQueue, hashApiKey, hasProxyHeaders, LoginAttemptLimiter, previewCompetitorAutoAliases, registerResponseCompression, resolveCallerKey, resolveTrustProxy, resolveCloudflareQueueSyncDeadlineMs, resolveVercelSyncDeadlineMs, runChecks, scheduledHealthCheckIds, SITE_REACHABILITY_CHECK_ID, SITE_REACHABILITY_CHECKS, startScheduledSeoRefreshes, syncRunClaimKey, writeAuditLog, type ApiRoutesOptions, type BingProject } from "@canonry/canonry-api-routes";
 import {
   apiKeys,
   auditLog,
@@ -70,6 +70,7 @@ import {
   frameAncestorsHeaderValue,
   RunKinds,
   SchedulableRunKinds,
+  isIndependentRefreshKind,
   type SchedulableRunKind,
   RunStatuses,
   RunTriggers,
@@ -83,12 +84,15 @@ import {
   adsConversionEventSettingListResponseSchema,
   GoogleMarketingProviders,
   FeatureNames,
+  isAgentProviderId,
   OutcomeReasonCodes,
+  OutcomeStatuses,
   OutcomeSurfaces,
   OPERATION_ACCESS_HEADER,
   OperationAccesses,
   type AdsCampaignBiddingType,
   type AdsAdGroupBillingEventType,
+  type BingSettingsUpdateRequest,
   type ProviderAdapter,
   type ProviderSummaryEntryDto,
   type AgentPluginState,
@@ -111,6 +115,7 @@ import {
   PROVIDER_SETUP_STEPS,
 } from "@canonry/canonry-contracts";
 import type {
+  BingConnectionConfigEntry,
   CanonryConfig,
   CloudRunConnectionConfigEntry,
   CloudflareTrafficConnectionConfigEntry,
@@ -121,6 +126,7 @@ import { resolveEmbedConfig, SERVER_ENFORCED_EMBED_PROJECT_TABS, unsupportedEmbe
 import { resolveAgentAllowViewers, resolveAgentEnabled, resolveAgentProactiveEnabled } from "./agent-config.js";
 import { editWordpressConnection, saveConfig, saveConfigPatch, loadConfig, loadConfigRaw, loadedConfigPath, getConfigPath } from "./config.js";
 import { getPlacesConfig } from "./places-config.js";
+import { BING_LOCAL_HOST, bingCredentialFor, bingRedirectUri, getBingConnection, getBingOAuthClient } from "./bing-config.js";
 import {
   getGoogleAuthConfig,
   getGoogleConnection,
@@ -285,7 +291,7 @@ import {
 } from "@canonry/canonry-db";
 import { ProviderRegistry, type RegisteredProvider } from "./provider-registry.js";
 import { batchEligibleProviderNames, providersWithUnsupportedBatch } from "./provider-batch-config.js";
-import { handleRouteOutcome, outcomeAttribution } from "./outcome-telemetry.js";
+import { handleRouteOutcome, outcomeAttribution, trackFeatureCompleted } from "./outcome-telemetry.js";
 import { startInstallStateTelemetry } from "./install-state-telemetry.js";
 import { trackTrafficIngested, trackTrafficSynced } from "./traffic-telemetry.js";
 import { reportUnstartedRun } from "./sync-outcome.js";
@@ -301,13 +307,16 @@ import { startUnrecognizedAgentAlertLoop } from "./unrecognized-agent-alerts.js"
 import { startSentimentAlertLoop } from "./sentiment-alerts.js";
 import { startTrafficReclassification } from "./traffic-reclassify.js";
 import { startProviderBatchPoller } from "./provider-batch-poller.js";
-import { refreshAllIntegrations } from "./data-refresh.js";
+import { refreshIntegration } from "./data-refresh.js";
+import { RefreshQueue, type RefreshRevision } from "./refresh-queue.js";
+import { refreshRevision } from "./refresh-revision.js";
+import { createScheduledRefreshClient, schedulerClientOptions } from "./scheduled-refresh-client.js";
 import { Notifier } from "./notifier.js";
 import { IntelligenceService } from "./intelligence-service.js";
 import { RunCoordinator } from "./run-coordinator.js";
 import { SessionRegistry } from "./agent/session-registry.js";
 import { ViewerAeroSessions } from "./agent/viewer-sessions.js";
-import { buildAgentProvidersResponse, resolveApiKeyFor } from "./agent/providers.js";
+import { buildAgentProvidersResponse, isAgentModelAvailable, resolveApiKeyFor } from "./agent/providers.js";
 import { describeAgentPin } from "./agent/session.js";
 import { registerMcpHttpRoutes, mcpTransportPaths, mcpHttpHealth } from "./mcp-http.js";
 import { ChatGptAccounts } from "@canonry/canonry-api-routes";
@@ -387,7 +396,7 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
  * measurement series instead of quietly changing what its rows mean.
  */
 function effectiveProviderModels(registry: ProviderRegistry): Record<string, string> {
-  const models: Record<string, string> = {};
+  const models = Object.create(null) as Record<string, string>;
   for (const provider of registry.getAll()) {
     const model = provider.config.model ?? provider.adapter.modelRegistry.defaultModel;
     if (model) models[provider.adapter.name] = model;
@@ -433,6 +442,10 @@ function resolveDashboardManagedRunKinds(env: NodeJS.ProcessEnv, config: Canonry
   if (!configured.success) {
     throw new CliError({ code: 'CONFIG_INVALID', message: 'dashboard.managedRunKinds must be a list of schedulable run kinds.' });
   }
+  const integrations = dashboardManagedIntegrationKindsSchema.safeParse(config.dashboard?.managedIntegrationKinds);
+  if (!integrations.success) {
+    throw new CliError({ code: 'CONFIG_INVALID', message: 'dashboard.managedIntegrationKinds must list independent integration kinds.' });
+  }
   const envValue = env.CANONRY_DASHBOARD_MANAGED_RUN_KINDS?.trim();
   if (envValue) {
     const parsed = dashboardManagedRunKindsSchema.safeParse(envValue.split(',').map(kind => kind.trim()));
@@ -445,7 +458,8 @@ function resolveDashboardManagedRunKinds(env: NodeJS.ProcessEnv, config: Canonry
   // each source the explicit list wins; an empty YAML list disables management.
   const legacyEnv = parseBooleanEnv(env.CANONRY_DASHBOARD_MANAGED_SWEEPS);
   if (legacyEnv !== undefined) return legacyEnv ? [SchedulableRunKinds['answer-visibility']] : [];
-  return [...new Set(configured.data ?? (config.dashboard?.managedSweeps ? [SchedulableRunKinds['answer-visibility']] : []))];
+  const kinds = configured.data ?? (config.dashboard?.managedSweeps ? [SchedulableRunKinds['answer-visibility']] : []);
+  return [...new Set([...kinds, ...(integrations.data ?? [])])];
 }
 
 function resolveResearchAllowViewers(env: NodeJS.ProcessEnv, config: CanonryConfig): boolean {
@@ -872,7 +886,7 @@ function buildAllowedHosts(
   bindHost: string | undefined,
   ...configuredUrls: (string | undefined)[]
 ): Set<string> {
-  const allowed = new Set<string>(["localhost", "127.0.0.1", "::1"]);
+  const allowed = new Set<string>(["localhost", BING_LOCAL_HOST, "127.0.0.1", "::1"]);
   if (bindHost) {
     const normalized = bindHost.trim().toLowerCase().replace(/^\[|\]$/g, "");
     if (normalized && !isLoopbackBindHost(normalized)) {
@@ -1154,6 +1168,18 @@ export async function createServer(opts: {
   const embed = resolveEmbedConfig(process.env, opts.config);
   const operatorApiKeyIds = resolveOperatorApiKeyIds(process.env);
   const dashboardManagedRunKinds = resolveDashboardManagedRunKinds(process.env, opts.config);
+  // Split hand-edited lists in the server's own file before older clients connect.
+  if (persistedConfigPath && opts.config.dashboard?.managedRunKinds?.some(isIndependentRefreshKind)) {
+    try {
+      const file = fs.lstatSync(persistedConfigPath, { throwIfNoEntry: false });
+      if (file?.isFile() && (file.mode & 0o222) !== 0) persistConfigPatch({});
+    } catch (error) {
+      log.warn("dashboard.config-migration-failed", {
+        msg: "For older clients, move independent timers to dashboard.managedIntegrationKinds.",
+        error: describeError(error),
+      });
+    }
+  }
   const operationalLogs = new OperationalLogStore(opts.db, {
     retention: opts.config.database === ':memory:' ? 'process' : 'durable',
   });
@@ -1315,16 +1341,19 @@ export async function createServer(opts: {
   // that real agent requests need. Usage telemetry skips them like the CLI;
   // the jobs report through their own events (`traffic.synced`, ...). The
   // `system` label lets outcome telemetry report this work as scheduled.
-  const schedulerClient = new ApiClient(opts.config.apiUrl, opts.config.apiKey, {
-    skipProbe: true,
-    surface: OutcomeSurfaces.system,
-  });
+  const schedulerClient = new ApiClient(opts.config.apiUrl, opts.config.apiKey, schedulerClientOptions);
+  const getRefreshRevision: RefreshRevision = (projectId, kind, domain) =>
+    refreshRevision(opts.db, projectId, kind, domain, opts.config);
+  const refreshQueue: RefreshQueue = new RefreshQueue(opts.db, getRefreshRevision, (name, kind, now) =>
+    refreshIntegration(refreshClient, name, kind, now, () => refreshQueue.requeued()), opts.config);
   // Releases the backlinks schedule asked POST /backlinks/syncs for, so the
   // release sync that request starts reports a scheduled trigger.
   const scheduledBacklinkReleases = new Set<string>();
   const scheduledSyncClaims = new Set<string>();
   const claimScheduledSync = (projectName: string, kind: RunKind, sourceId?: string): boolean =>
-    scheduledSyncClaims.delete(syncRunClaimKey(projectName, kind, sourceId));
+    kind === RunKinds["traffic-sync"]
+      ? scheduledSyncClaims.delete(syncRunClaimKey(projectName, kind, sourceId))
+      : refreshQueue.claim(projectName, kind);
   // Built-in Aero agent kill-switch. When disabled (config `agent.mode:
   // 'disabled'` or env CANONRY_AGENT_DISABLED=1) we skip the SessionRegistry,
   // the proactive wake on run completion, and the interactive agent routes —
@@ -1574,19 +1603,31 @@ export async function createServer(opts: {
     ) => googleMarketingRuntime.listGtmWorkspaces(project, accountId, containerId),
   };
 
+  // A selection change and a cancelled run can share an outcome reason.
+  // The run row distinguishes failed work from a user cancellation.
+  const marketingRunCancelled = (runId: string) => {
+    try {
+      return opts.db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId)).get()?.status === RunStatuses.cancelled;
+    } catch {
+      // Keep the failure visible if the database is already closed.
+      return false;
+    }
+  };
   const runGoogleAdsMarketingSync = (runId: string, projectId: string): void => {
-    executeGoogleAdsMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
+    refreshQueue.track(executeGoogleAdsMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
       .then(() => runCoordinator.onRunCompleted(runId, projectId))
       .catch(() => {
+        if (marketingRunCancelled(runId)) return;
         app.log.error({ runId, projectId }, "Google Ads sync failed");
-      });
+      }));
   };
   const runGtmMarketingSync = (runId: string, projectId: string): void => {
-    executeGtmMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
+    refreshQueue.track(executeGtmMarketingSync(opts.db, googleMarketingRuntime, runId, projectId)
       .then(() => runCoordinator.onRunCompleted(runId, projectId))
       .catch(() => {
+        if (marketingRunCancelled(runId)) return;
         app.log.error({ runId, projectId }, "GTM sync failed");
-      });
+      }));
   };
 
   // OpenClaw gateway was removed in the native-agent-loop rewrite. If the user
@@ -1617,21 +1658,23 @@ export async function createServer(opts: {
     const { clientId: googleClientId, clientSecret: googleClientSecret } =
       getGoogleAuthConfig(opts.config);
     if (!googleClientId || !googleClientSecret) {
-      app.log.error(
-        "GBP sync requested but Google OAuth credentials are not configured in the local config",
-      );
-      reportUnstartedRun(opts.db, runId, FeatureNames.gbp, "sync", OutcomeReasonCodes.NOT_CONNECTED);
+      const message = "GBP sync requested but Google OAuth credentials are not configured in the local config";
+      app.log.error(message);
+      reportUnstartedRun(opts.db, runId, projectId, RunKinds["gbp-sync"], FeatureNames.gbp, "sync", OutcomeReasonCodes.NOT_CONNECTED, message);
       return;
     }
-    executeGbpSync(opts.db, runId, projectId, {
+    refreshQueue.track(executeGbpSync(opts.db, runId, projectId, {
       ...syncOpts,
       config: opts.config,
       saveConfigPatch: persistConfigPatch,
     })
-      .then(() => runCoordinator.onRunCompleted(runId, projectId))
+      .then((claimed) => {
+        if (claimed) return runCoordinator.onRunCompleted(runId, projectId);
+      })
       .catch((err: unknown) => {
         app.log.error({ runId, err }, "GBP sync failed");
-      });
+        scheduler.failUnstartedSync(runId, projectId, RunKinds["gbp-sync"], err);
+      }));
   };
 
   // Shared ads-sync worker entry point. Used by the scheduled `ads-sync`
@@ -1639,11 +1682,12 @@ export async function createServer(opts: {
   // created by the caller (scheduler / route handler), this only runs the
   // sync and hands off to the post-run coordinator on completion.
   const runAdsSync = (runId: string, projectId: string): void => {
-    executeAdsSync(opts.db, runId, projectId, { config: opts.config })
-      .then(() => runCoordinator.onRunCompleted(runId, projectId))
+    refreshQueue.track(executeAdsSync(opts.db, runId, projectId, { config: opts.config })
+      .then((claimed) => { if (claimed) return runCoordinator.onRunCompleted(runId, projectId); })
       .catch((err: unknown) => {
         app.log.error({ runId, err }, "Ads sync failed");
-      });
+        scheduler.failUnstartedSync(runId, projectId, RunKinds["ads-sync"], err);
+      }));
   };
 
   // Shared Agent Readiness site-audit worker. Used by BOTH the manual
@@ -1684,16 +1728,9 @@ export async function createServer(opts: {
       adAccountId?: string | null;
       createdAt: string;
       updatedAt: string;
-    }) => {
-      const updated = upsertOpenAiAdsConnection(opts.config, connection);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    removeConnection: (projectName: string) => {
-      const removed = removeOpenAiAdsConnection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    }) => saveConnections("openaiAds", draft => upsertOpenAiAdsConnection(draft, connection)),
+    removeConnection: (projectName: string) =>
+      saveConnections("openaiAds", draft => removeOpenAiAdsConnection(draft, projectName)),
   };
 
   const normalizeAdsAccount = (account: Awaited<ReturnType<typeof getAdAccount>>) =>
@@ -2136,6 +2173,12 @@ export async function createServer(opts: {
         );
       });
     },
+    getGbpGrantId: (domain) => {
+      const { clientId, clientSecret } = getGoogleAuthConfig(opts.config);
+      const grant = getGoogleConnection(opts.config, domain, "gbp");
+      if (!clientId || !clientSecret || !grant?.refreshToken) return undefined;
+      return grant.grantId ?? grant.createdAt;
+    },
     onGbpSyncRequested: (runId, projectId) => {
       // The scheduler already created the gbp-sync run row; run the same
       // worker the manual route uses (selected-location sync).
@@ -2176,12 +2219,8 @@ export async function createServer(opts: {
         }
       })();
     },
-    onDataRefreshRequested: (projectName) => {
-      // Fan out to every connected data integration (GSC, Bing, GA, GBP) via
-      // the same in-process client. refreshAllIntegrations isolates each
-      // integration's failure with Promise.allSettled and never rejects.
-      void refreshAllIntegrations(schedulerClient, projectName, new Date(), scheduledSyncClaims);
-    },
+    getRefreshRevision,
+    onDataRefreshRequested: refreshQueue.wake,
     onBacklinksSyncRequested: (projectName) => {
       void syncLatestReleaseOnSchedule(projectName, {
         db: opts.db,
@@ -2210,6 +2249,14 @@ export async function createServer(opts: {
         for (const outcome of outcomes) {
           if (outcome.status === "skipped") {
             app.log.warn({ projectId, profileId: outcome.profileId, runId: outcome.runId, reason: outcome.reason, detail: outcome.detail }, "Scheduled SEO refresh did not start");
+            trackFeatureCompleted({
+              feature: FeatureNames.seo,
+              operation: 'sync',
+              status: OutcomeStatuses.failed,
+              trigger: OutcomeTriggers.scheduled,
+              surface: OutcomeSurfaces.system,
+              reasonCode: outcome.reasonCode ?? OutcomeReasonCodes.UNKNOWN,
+            });
           } else {
             app.log.info({ projectId, profileId: outcome.profileId, runId: outcome.runId, status: outcome.status }, "Scheduled SEO refresh admitted");
           }
@@ -2227,19 +2274,30 @@ export async function createServer(opts: {
       opts.config.google?.clientId && opts.config.google?.clientSecret,
     ),
   };
+  // Read from the config each time, because a save or a sign-in changes it.
   const bingSettingsSummary = {
-    // Treat Bing as configured if there is at least one connection with an API key,
+    // Treat Bing as configured if there is at least one usable connection,
     // OR if a global bing.apiKey is set. The CLI stores keys per-connection
     // (bing.connections[].apiKey), so checking only bing.apiKey missed existing connections.
-    configured: Boolean(
-      opts.config.bing?.apiKey ||
-      opts.config.bing?.connections?.some((c) => c.apiKey),
-    ),
+    get configured() {
+      return Boolean(
+        opts.config.bing?.apiKey ||
+        opts.config.bing?.connections?.some((c) => c.apiKey || c.oauth),
+      );
+    },
+    get oauth() {
+      return { configured: getBingOAuthClient(opts.config) !== undefined, redirectUri: bingReturnAddress ?? null };
+    },
   };
 
-  // Keep the previous site live if its config write fails and the evidence
-  // transaction rolls back. A retry must still see the previous site.
-  function saveSearchConnection<K extends "bing" | "google", T>(
+  // Save one section of connections, the file first. If the write fails, the
+  // previous connection stays live and a retry still sees it. The patch names
+  // the section, so a removed last connection leaves the file too: saving the
+  // whole config without that section keeps the saved one.
+  function saveConnections<
+    K extends "bing" | "cloudflareTraffic" | "ga4" | "google" | "openaiAds" | "vercelTraffic" | "wordpressTraffic",
+    T,
+  >(
     section: K,
     change: (draft: CanonryConfig) => T,
   ): T {
@@ -2247,7 +2305,8 @@ export async function createServer(opts: {
     const result = change(draft);
     if (result) {
       persistConfigPatch({ [section]: draft[section] });
-      opts.config[section] = draft[section];
+      if (draft[section]) opts.config[section] = draft[section];
+      else delete opts.config[section];
     }
     return result;
   }
@@ -2259,17 +2318,9 @@ export async function createServer(opts: {
   // Bing connection store — stores connections in ~/.canonry/config.yaml
   const bingConnectionStore = {
     getSavedApiKey: () => opts.config.bing?.apiKey,
-    getConnection: (domain: string) => {
-      return opts.config.bing?.connections?.find((c) => c.domain === domain);
-    },
-    upsertConnection: (connection: {
-      domain: string;
-      apiKey: string;
-      siteUrl?: string | null;
-      createdByProjectId?: string | null;
-      createdAt: string;
-      updatedAt: string;
-    }) => saveSearchConnection("bing", (draft) => {
+    getConnection: (domain: string) => getBingConnection(opts.config, domain),
+    getCredential: (project: BingProject) => bingCredentialFor(opts.db, opts.config, project, change => saveConnections("bing", change)),
+    upsertConnection: (connection: BingConnectionConfigEntry) => saveConnections("bing", (draft) => {
       if (!draft.bing) draft.bing = {};
       if (!draft.bing.connections) draft.bing.connections = [];
       const idx = draft.bing.connections.findIndex(
@@ -2288,20 +2339,14 @@ export async function createServer(opts: {
     }),
     updateConnection: (
       domain: string,
-      patch: Partial<{
-        apiKey: string;
-        siteUrl: string | null;
-        updatedAt: string;
-      }>,
-    ) => saveSearchConnection("bing", (draft) => {
-      const conn = draft.bing?.connections?.find(
-        (c) => c.domain === domain,
-      );
+      patch: Partial<Omit<BingConnectionConfigEntry, "domain">>,
+    ) => saveConnections("bing", (draft) => {
+      const conn = getBingConnection(draft, domain);
       if (!conn) return undefined;
       Object.assign(conn, patch);
       return conn;
     }),
-    deleteConnection: (domain: string) => saveSearchConnection("bing", (draft) => {
+    deleteConnection: (domain: string) => saveConnections("bing", (draft) => {
       if (!draft.bing?.connections) return false;
       const idx = draft.bing.connections.findIndex(
         (c) => c.domain === domain,
@@ -2324,16 +2369,9 @@ export async function createServer(opts: {
       privateKey: string;
       createdAt: string;
       updatedAt: string;
-    }) => {
-      const updated = upsertGa4Connection(opts.config, connection);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    deleteConnection: (projectName: string) => {
-      const removed = removeGa4Connection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    }) => saveConnections("ga4", draft => upsertGa4Connection(draft, connection)),
+    deleteConnection: (projectName: string) =>
+      saveConnections("ga4", draft => removeGa4Connection(draft, projectName)),
   } as const;
 
   // Cloud Run credential store — stores SA keys / OAuth tokens in ~/.canonry/config.yaml
@@ -2362,19 +2400,9 @@ export async function createServer(opts: {
       applicationPassword: string;
       createdAt: string;
       updatedAt: string;
-    }) => {
-      const updated = upsertWordpressTrafficConnection(opts.config, record);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    deleteConnection: (projectName: string) => {
-      const removed = removeWordpressTrafficConnection(
-        opts.config,
-        projectName,
-      );
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    }) => saveConnections("wordpressTraffic", draft => upsertWordpressTrafficConnection(draft, record)),
+    deleteConnection: (projectName: string) =>
+      saveConnections("wordpressTraffic", draft => removeWordpressTrafficConnection(draft, projectName)),
   } as const;
 
   // Vercel traffic credential store — stores Vercel API tokens in
@@ -2391,16 +2419,9 @@ export async function createServer(opts: {
       environment: "production" | "preview";
       createdAt: string;
       updatedAt: string;
-    }) => {
-      const updated = upsertVercelTrafficConnection(opts.config, record);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    deleteConnection: (projectName: string) => {
-      const removed = removeVercelTrafficConnection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    }) => saveConnections("vercelTraffic", draft => upsertVercelTrafficConnection(draft, record)),
+    deleteConnection: (projectName: string) =>
+      saveConnections("vercelTraffic", draft => removeVercelTrafficConnection(draft, projectName)),
   } as const;
 
   // Cloudflare Worker traffic credential store — stores per-source bearer
@@ -2414,24 +2435,12 @@ export async function createServer(opts: {
     getConnectionBySourceId: (sourceId: string) => {
       return getCloudflareTrafficConnectionBySourceId(opts.config, sourceId);
     },
-    upsertConnection: (record: CloudflareTrafficConnectionConfigEntry) => {
-      const updated = upsertCloudflareTrafficConnection(opts.config, record);
-      persistConfigPatch(opts.config);
-      return updated;
-    },
-    deleteConnection: (projectName: string) => {
-      const removed = removeCloudflareTrafficConnection(opts.config, projectName);
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
-    deleteConnectionBySourceId: (sourceId: string) => {
-      const removed = removeCloudflareTrafficConnectionBySourceId(
-        opts.config,
-        sourceId,
-      );
-      if (removed) persistConfigPatch(opts.config);
-      return removed;
-    },
+    upsertConnection: (record: CloudflareTrafficConnectionConfigEntry) =>
+      saveConnections("cloudflareTraffic", draft => upsertCloudflareTrafficConnection(draft, record)),
+    deleteConnection: (projectName: string) =>
+      saveConnections("cloudflareTraffic", draft => removeCloudflareTrafficConnection(draft, projectName)),
+    deleteConnectionBySourceId: (sourceId: string) =>
+      saveConnections("cloudflareTraffic", draft => removeCloudflareTrafficConnectionBySourceId(draft, sourceId)),
   } as const;
 
   const googleStateSecret =
@@ -2454,7 +2463,7 @@ export async function createServer(opts: {
       createdByProjectId?: string | null;
       createdAt: string;
       updatedAt: string;
-    }) => saveSearchConnection("google", draft => upsertGoogleConnection(draft, connection)),
+    }) => saveConnections("google", draft => upsertGoogleConnection(draft, connection)),
     updateConnection: (
       domain: string,
       connectionType: "gsc" | "ga4" | "gbp",
@@ -2467,11 +2476,11 @@ export async function createServer(opts: {
         scopes?: string[];
         updatedAt: string;
       }>,
-    ) => saveSearchConnection("google", draft => patchGoogleConnection(draft, domain, connectionType, patch)),
+    ) => saveConnections("google", draft => patchGoogleConnection(draft, domain, connectionType, patch)),
     deleteConnection: (
       domain: string,
       connectionType: "gsc" | "ga4" | "gbp",
-    ) => saveSearchConnection("google", draft => removeGoogleConnection(draft, domain, connectionType)),
+    ) => saveConnections("google", draft => removeGoogleConnection(draft, domain, connectionType)),
   } as const;
 
   const webflowConnectionStore = createWebflowConnectionStore(
@@ -2528,6 +2537,7 @@ export async function createServer(opts: {
     : undefined;
   const basePath: string | undefined =
     normalizedBasePath === "/" ? undefined : normalizedBasePath;
+  const refreshClient = createScheduledRefreshClient(app, basePath, opts.config.apiKey);
 
   // Read-only embed mode (#716). Resolve once at boot (env over config.yaml).
   // When disabled, the injected SPA config stays byte-for-byte unchanged and no
@@ -2586,6 +2596,7 @@ export async function createServer(opts: {
   })
 
   const googlePublicUrl = resolveGooglePublicUrl(opts.config, basePath);
+  const bingReturnAddress = bingRedirectUri(googlePublicUrl);
   // The OAuth issuer is an ORIGIN, never a base path: RFC 9728 inserts the
   // well-known segment between host and path, so the document lives at the
   // root of the host regardless of where the resource itself is mounted.
@@ -3447,6 +3458,7 @@ export async function createServer(opts: {
     onOutcome: handleRouteOutcome,
     db: opts.db,
     claimScheduledSync,
+    canContinueScheduledWebAnalyticsSync: () => refreshQueue.canStart(),
     sentiment: {
       install: sentimentInstall,
       previewSecret: opts.config.apiKey,
@@ -3480,6 +3492,7 @@ export async function createServer(opts: {
     ...(embed.enabled && embed.projectTabs ? { embedProjectTabs: embed.projectTabs } : {}),
     explainContentRecommendation,
     briefContentRecommendation,
+    isPublicTelemetryModel: (provider, model) => isAgentProviderId(provider) && isAgentModelAvailable(provider, model),
     briefPromptVersion: RECOMMENDATION_BRIEF_PROMPT_VERSION,
     // On-disk paths the daemon depends on. The api-routes plugin uses these
     // to fail loud (HTTP 503) when the operator wipes the DB or config out
@@ -3631,30 +3644,32 @@ export async function createServer(opts: {
       const { clientId: googleClientId, clientSecret: googleClientSecret } =
         getGoogleAuthConfig(opts.config);
       if (!googleClientId || !googleClientSecret) {
-        app.log.error(
-          "GSC sync requested but Google OAuth credentials are not configured in the local config",
-        );
-        reportUnstartedRun(opts.db, runId, FeatureNames.search_console, "sync", OutcomeReasonCodes.NOT_CONNECTED);
+        const message = "GSC sync requested but Google OAuth credentials are not configured in the local config";
+        app.log.error(message);
+        reportUnstartedRun(opts.db, runId, projectId, RunKinds["gsc-sync"], FeatureNames.search_console, "sync", OutcomeReasonCodes.NOT_CONNECTED, message);
         return;
       }
-      executeGscSync(opts.db, runId, projectId, {
+      refreshQueue.track(executeGscSync(opts.db, runId, projectId, {
         ...syncOpts,
         config: opts.config,
         saveConfigPatch: persistConfigPatch,
       })
-        // executeGscSync resolves only when the sync completed, so a full
-        // sitemap-coverage refresh chains directly off success. `gsc-sync`
+        // executeGscSync resolves true only when the sync completed, so a full
+        // sitemap-coverage refresh chains directly off success. It resolves
+        // false for a run it did not claim or that was cancelled. `gsc-sync`
         // itself inspects NO URLs, so this chain is the only thing that can
         // move index coverage — which is why a user-initiated sync is not
         // subject to the hour-long scheduled spacing.
-        .then(() =>
-          maybeRefreshGscCoverage(opts.db, opts.config, projectId, coverageRefreshDeps, Date.now(), {
+        .then((claimed) => {
+          if (!claimed) return;
+          refreshQueue.releaseSlot();
+          return maybeRefreshGscCoverage(opts.db, opts.config, projectId, coverageRefreshDeps, Date.now(), {
             userInitiated: runWasUserInitiated(opts.db, runId),
-          }),
-        )
+          });
+        })
         .catch((err: unknown) => {
           app.log.error({ runId, err }, "GSC sync failed");
-        });
+        }));
     },
     onInspectSitemapRequested: (
       runId: string,
@@ -3664,10 +3679,9 @@ export async function createServer(opts: {
       const { clientId: googleClientId, clientSecret: googleClientSecret } =
         getGoogleAuthConfig(opts.config);
       if (!googleClientId || !googleClientSecret) {
-        app.log.error(
-          "Inspect sitemap requested but Google OAuth credentials are not configured",
-        );
-        reportUnstartedRun(opts.db, runId, FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED);
+        const message = "Inspect sitemap requested but Google OAuth credentials are not configured";
+        app.log.error(message);
+        reportUnstartedRun(opts.db, runId, projectId, RunKinds["inspect-sitemap"], FeatureNames.search_console, "inspect", OutcomeReasonCodes.NOT_CONNECTED, message);
         return;
       }
       executeInspectSitemap(opts.db, runId, projectId, {
@@ -3861,20 +3875,24 @@ export async function createServer(opts: {
     googleSettingsSummary,
     bingSettingsSummary,
     bingConnectionStore,
+    bingSignIn: { client: () => getBingOAuthClient(opts.config), redirectUri: bingReturnAddress },
     indexNowKeyStore,
     onBingInspectSitemapRequested: (
       runId: string,
       projectId: string,
       inspectOpts?: { sitemapUrl?: string },
     ) => {
-      // One Bing job per API key at a time, syncs first: see bing-job-lane.ts.
-      runBingJob(opts.db, opts.config, projectId, "inspect", () =>
-        executeBingInspectSitemap(opts.db, runId, projectId, {
+      // One Bing job per Bing account at a time, as far as Canonry can tell the accounts apart, syncs first: see bing-job-lane.ts.
+      refreshQueue.track(runBingJob(opts.db, opts.config, projectId, "inspect", async () => {
+        if (!refreshQueue.canStart(runId)) return false;
+        return executeBingInspectSitemap(opts.db, runId, projectId, {
           ...inspectOpts,
           config: opts.config,
-        }),
-      )
-        .then(() => {
+          getCredential: bingConnectionStore.getCredential,
+        });
+      })
+        .then((claimed) => {
+          if (!claimed) return null;
           // Unlike executeGscSync, the Bing executor resolves even when the run
           // ends `failed` (every URL errored), so gate the cross-engine GSC
           // coverage refresh on the run actually completing. maybeRefreshGscCoverage
@@ -3888,6 +3906,7 @@ export async function createServer(opts: {
             finished?.status === RunStatuses.completed ||
             finished?.status === RunStatuses.partial
           ) {
+            refreshQueue.releaseSlot();
             return maybeRefreshGscCoverage(
               opts.db,
               opts.config,
@@ -3901,14 +3920,15 @@ export async function createServer(opts: {
         })
         .catch((err: unknown) => {
           app.log.error({ runId, err }, "Bing inspect sitemap failed");
-        });
+        }));
     },
     onBingSyncRequested: (runId: string, projectId: string) => {
-      runBingJob(opts.db, opts.config, projectId, "sync", () =>
-        executeBingSync(opts.db, runId, projectId, { config: opts.config }),
-      ).catch((err: unknown) => {
+      refreshQueue.track(runBingJob(opts.db, opts.config, projectId, "sync", async () => {
+        if (!refreshQueue.canStart(runId)) return false;
+        return executeBingSync(opts.db, runId, projectId, { config: opts.config, getCredential: bingConnectionStore.getCredential });
+      }).catch((err: unknown) => {
         app.log.error({ runId, err }, "Bing sync failed");
-      });
+      }));
     },
     wordpressConnectionStore,
     webflowConnectionStore,
@@ -4027,15 +4047,12 @@ export async function createServer(opts: {
         return null;
       }
     },
-    onBingSettingsUpdate: (apiKey: string) => {
+    onBingSettingsUpdate: (update: BingSettingsUpdateRequest) => {
       try {
-        if (!opts.config.bing) opts.config.bing = {};
-        opts.config.bing.apiKey = apiKey;
-        persistConfigPatch(opts.config);
-        bingSettingsSummary.configured = true;
+        saveConnections("bing", draft => Object.assign(draft.bing ??= {}, update));
         return { ...bingSettingsSummary };
       } catch (err) {
-        app.log.error({ err }, "Failed to save Bing API key config");
+        app.log.error({ err }, "Failed to save the Bing settings");
         return null;
       }
     },
@@ -4599,9 +4616,9 @@ export async function createServer(opts: {
   app.addHook("onListen", () => {
     if (runtimeStartupSettled) return;
     try {
-      jobRunner.recoverStaleRuns();
+      jobRunner.recoverStaleRuns((runId, projectId) => scheduler.resumeGbpSync(runId, projectId));
       seoRuntime.start();
-      scheduler.start();
+      scheduler.start(() => refreshQueue.recover());
       stopSiteLiveness = startSiteLivenessLoop({
         db: opts.db,
         // In-process, so a pass writes no HTTP request logs, and the check is
@@ -4677,6 +4694,7 @@ export async function createServer(opts: {
     stopInstallState?.();
     stopInstallState = null;
     scheduler.stop();
+    refreshQueue.stop();
     await closeAllCdpConnections();
   });
 

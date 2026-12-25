@@ -1,9 +1,7 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { createClient, migrate, projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, type DatabaseClient } from '@canonry/canonry-db'
 import { AppError, notFound, validationError, agentViewContextSchema } from '@canonry/canonry-contracts'
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai'
 import { aeroEvidenceFixture } from '../../contracts/test/fixtures/aero-evidence.js'
@@ -13,7 +11,6 @@ import { registerAgentRoutes } from '../src/agent/agent-routes.js'
 import type { ApiClient } from '../src/client.js'
 import type { CanonryConfig } from '../src/config.js'
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let registry: SessionRegistry
@@ -22,9 +19,7 @@ const read = vi.fn()
 const context = agentViewContextSchema.parse({ view: 'property', selection: { scope: 'property', scopeKey: 'hotel', marketKey: 'london', queryClass: 'non-brand', runId: 'run-3' } })
 
 beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aero-turn-'))
-  db = createClient(path.join(directory, 'data.db'))
-  migrate(db)
+  db = createTestDatabase()
   const now = new Date().toISOString()
   db.insert(projects).values({ id: 'demo', name: 'demo', displayName: 'Demo', canonicalDomain: 'demo.example', country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   read.mockReset().mockResolvedValue(aeroEvidenceFixture('advanced'))
@@ -42,7 +37,7 @@ beforeEach(async () => {
 afterEach(async () => {
   await app?.close()
   faux.unregister()
-  fs.rmSync(directory, { recursive: true, force: true })
+  db.$client.close()
 })
 
 it('streams evidence with limits, persists view metadata, and clears scope on the next turn', async () => {

@@ -154,19 +154,43 @@ function taskPayload(request: SeoAdapterRequest): Record<string, unknown> {
   }
 }
 
+function serpReservationMicros(pages: number, surcharged: boolean): number {
+  return 2_000 * pages * (surcharged ? OPERATOR_SURCHARGE : 1)
+}
+
+function labsReservationMicros(capability: SeoAdapterRequest['capability'], keywords: number, limit: number): number {
+  const rows = capability === SeoCapabilities['keyword-metrics']
+    ? keywords
+    : capability === SeoCapabilities['domain-intelligence'] ? 1 : limit
+  return 12_000 + 120 * rows
+}
+
 function estimate(request: SeoAdapterRequest): SeoAdapterEstimate {
   taskPayload(request)
   if (request.capability === SeoCapabilities['market-rankings']) {
     // Published live SERP prices checked 2026-10-25: $0.002 for each 10 results requested, five
     // times that for a search using an operator. Location and device do not change the price.
-    const surcharge = usesSurchargedOperator(request.keywords[0]!) ? OPERATOR_SURCHARGE : 1
-    return { maxCostMicros: 2_000 * (request.search!.depth / 10) * surcharge, catalogRevision: 'dataforseo-google-serp-live-2026-10-25-operators' }
+    const maxCostMicros = serpReservationMicros(request.search!.depth / 10, usesSurchargedOperator(request.keywords[0]!))
+    return { maxCostMicros, catalogRevision: 'dataforseo-google-serp-live-2026-10-25-operators' }
   }
-  const rows = request.capability === SeoCapabilities['keyword-metrics']
-    ? request.keywords.length
-    : request.capability === SeoCapabilities['domain-intelligence'] ? 1 : request.limit
+  const maxCostMicros = labsReservationMicros(request.capability, request.keywords.length, request.limit)
   // Published Google Labs prices checked 2026-10-22; optional clickstream is disabled.
-  return { maxCostMicros: 12_000 + 120 * rows, catalogRevision: 'dataforseo-google-labs-2026-10-22' }
+  return { maxCostMicros, catalogRevision: 'dataforseo-google-labs-2026-10-22' }
+}
+
+function collectedTask(status: number, capability: SeoAdapterRequest['capability']): 'partial' | 'complete' | null {
+  if (status === 20000) return 'complete'
+  if (status === PARTIAL_RESULTS && capability === SeoCapabilities['market-rankings']) return 'partial'
+  return null
+}
+
+function collectionOutcome(total: number, complete: number, partial: number): SeoAdapterResult['outcome'] {
+  if (complete === total) return SeoAdapterOutcomes.completed
+  return complete + partial > 0 ? SeoAdapterOutcomes.partial : SeoAdapterOutcomes.failed
+}
+
+function retryableSearchReceipt(status: number, costMicros: number | null): boolean {
+  return status === SEARCH_ENGINE_ERROR && costMicros !== null
 }
 
 function appendResults(target: SeoResults, source: SeoResults): void {
@@ -211,8 +235,9 @@ export function createDataForSeoAdapter(credentials: DataForSeoCredentials): Seo
         let partial = 0
         for (const task of tasks) {
           // Only a results page can arrive partly collected; Labs reads are kept only when complete.
-          const partly = task.status_code === PARTIAL_RESULTS && request.capability === SeoCapabilities['market-rankings']
-          if (task.status_code !== 20000 && !partly) continue
+          const collected = collectedTask(task.status_code, request.capability)
+          if (!collected) continue
+          const partly = collected === 'partial'
           try {
             appendResults(results, normalizeDataForSeoResults(task.result ?? [], request, fetchedAt, { partial: partly }))
             if (partly) partial++
@@ -221,11 +246,10 @@ export function createDataForSeoAdapter(credentials: DataForSeoCredentials): Seo
             // Preserve the financial receipt even when a changed payload cannot be decoded.
           }
         }
-        const outcome = complete === tasks.length ? SeoAdapterOutcomes.completed
-          : complete + partial > 0 ? SeoAdapterOutcomes.partial : SeoAdapterOutcomes.failed
+        const outcome = collectionOutcome(tasks.length, complete, partial)
         // Only a definite search-engine error with a known charge may be sent again; anything uncertain may already be paid for.
         const retryable = request.capability === SeoCapabilities['market-rankings'] && outcome === SeoAdapterOutcomes.failed
-          && receipts.every(receipt => receipt.statusCode === SEARCH_ENGINE_ERROR && receipt.costMicros !== null)
+          && receipts.every(receipt => retryableSearchReceipt(receipt.statusCode, receipt.costMicros))
         return {
           outcome, tasks: receipts, results, fetchedAt,
           error: outcome === SeoAdapterOutcomes.completed ? null : 'Some SEO provider results could not be collected.',

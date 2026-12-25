@@ -6,9 +6,10 @@ import { parse } from 'yaml'
 const workflow = parse(fs.readFileSync(new URL('../.github/workflows/publish.yml', import.meta.url), 'utf8')) as {
   jobs: Record<string, {
     needs?: string[]
+    if?: string
     outputs?: Record<string, string>
     permissions?: Record<string, string>
-    steps?: { id?: string; name?: string; uses?: string; with?: Record<string, string> }[]
+    steps?: { id?: string; name?: string; uses?: string; if?: string; 'continue-on-error'?: boolean; with?: Record<string, string> }[]
   }>
 }
 const ciWorkflow = parse(fs.readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')) as {
@@ -100,11 +101,47 @@ test('publication downloads the smoke-tested artifact from the authorized CI run
   expect(gate.id).toBeTruthy()
   expect(ci.outputs?.run_id).toBe(`\${{ steps.${gate.id}.outputs.run_id }}`)
   const publish = workflow.jobs['publish-npm']!
-  const download = publish.steps!.find(step => step.uses?.startsWith('actions/download-artifact@'))!
+  const download = publish.steps!.find(step => step.uses?.startsWith('actions/download-artifact@') && step.with?.['run-id'])!
   expect(publish.permissions?.actions).toBe('read')
   expect(download.with?.['run-id']).toBe('${{ needs.ci.outputs.run_id }}')
   expect(download.with?.['github-token']).toBe('${{ github.token }}')
   expect(download.with?.name).toBe('canonry-package')
+})
+
+test('only a successful owner package check authorizes its artifact for npm', () => {
+  const owner = workflow.jobs['owner-package']!
+  const publish = workflow.jobs['publish-npm']!
+  expect(publish.needs).toContain('owner-package')
+  expect(owner.permissions).toEqual({ contents: 'read' })
+  const smoke = owner.steps!.find(step => step.uses === './.github/actions/smoke-package')!
+  const upload = owner.steps!.find(step => step.uses?.startsWith('actions/upload-artifact@'))!
+  expect(smoke.if).toBeUndefined()
+  expect(smoke['continue-on-error']).toBeUndefined()
+  expect(owner.steps!.indexOf(upload)).toBeLessThan(owner.steps!.indexOf(smoke))
+  const downloads = publish.steps!.filter(step => step.uses?.startsWith('actions/download-artifact@'))
+  // These conditions use only comparisons, boolean operators and cancelled().
+  const allowed = (condition: string, ownerOnly: boolean, result: string) => new Script(condition).runInNewContext({
+    cancelled: () => false,
+    github: { ref_name: 'main', event_name: 'push', event: { repository: { default_branch: 'main' } } },
+    needs: {
+      policy: { result: 'success', outputs: { owner_only: String(ownerOnly) } },
+      version: { result: 'success', outputs: { version_changed: 'true' } },
+      'owner-package': { result },
+      'plugin-drift': { result: ownerOnly ? 'skipped' : 'success' },
+      ci: { result: ownerOnly ? 'skipped' : 'success', outputs: { run_id: ownerOnly ? '' : '10' } },
+    },
+  }) as boolean
+  for (const result of ['success', 'failure', 'cancelled', 'skipped']) {
+    expect(allowed(publish.if!, true, result)).toBe(result === 'success')
+  }
+  expect(allowed(publish.if!, false, 'skipped')).toBe(true)
+  for (const ownerOnly of [true, false]) {
+    expect(allowed(owner.if!, ownerOnly, 'skipped')).toBe(ownerOnly)
+    const selected = downloads.filter(step => allowed(step.if!, ownerOnly, 'success'))
+    expect(selected).toHaveLength(1)
+    expect(selected[0]!.with?.name).toBe(upload.with?.name)
+    expect(Boolean(selected[0]!.with?.['run-id'])).toBe(!ownerOnly)
+  }
 })
 
 test('the gate waits for CI to appear and validate to complete', async () => {

@@ -1,3 +1,5 @@
+import * as prompts from '../src/cli-prompt.js'
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UserDto, UserListDto } from '@canonry/canonry-contracts'
 
@@ -5,18 +7,17 @@ const mockListUsers = vi.fn()
 const mockCreateUser = vi.fn()
 const mockDeleteUser = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listUsers: mockListUsers,
-    createUser: mockCreateUser,
-    deleteUser: mockDeleteUser,
-  }),
+mockApiClient(() => ({
+  listUsers: mockListUsers,
+  createUser: mockCreateUser,
+  deleteUser: mockDeleteUser,
 }))
 
 const mockPromptPassword = vi.fn()
-vi.mock('../src/cli-prompt.js', () => ({
-  promptHiddenInput: mockPromptPassword,
-}))
+beforeEach(() => {
+  const prompt = vi.spyOn(prompts, 'promptHiddenInput').mockImplementation(mockPromptPassword)
+  return () => { prompt.mockRestore() }
+})
 
 function captureLog(): { logs: string[]; restore: () => void } {
   const logs: string[] = []

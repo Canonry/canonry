@@ -1,24 +1,18 @@
-import { beforeEach, test, expect, onTestFinished, vi } from 'vitest'
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
+import { test, expect, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createSchemaFixture } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { runSiteLivenessPass, startSiteLivenessLoop, SITE_LIVENESS_INTERVAL_MS, type SiteLivenessCheckResult } from '../src/site-liveness-loop.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
-beforeEach(() => trackEvent.mockReset())
+const trackEvent = captureTelemetryEvents()
 
 // The loop is deliberately not a schedule row: a row carries a kind, and an
 // older build would run an unknown kind as a paid answer-visibility sweep after
 // a rollback. These pin the behaviour that replaces it.
 
 function harness(names: string[]) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cnry-liveness-loop-'))
-  onTestFinished(() => fs.rmSync(tmp, { recursive: true, force: true }))
-  const db = createClient(path.join(tmp, 'test.db'))
-  migrate(db)
+  const db = createSchemaFixture()
   const now = new Date().toISOString()
   for (const name of names) {
     db.insert(projects).values({

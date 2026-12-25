@@ -49,7 +49,8 @@ export const notificationEventSchema = z.enum([
    * `run.completed` — a success signal — while producing wrong numbers.
    *
    * Edge-triggered: `health.degraded` is emitted when a check starts failing
-   * or gets worse, and `health.recovered` when every check passes again. A
+   * or gets worse, and `health.recovered` when no check fails any more: each
+   * one passes again, or a person turned off the schedule behind it. A
    * scheduled pass that finds the same problems, or fewer, sends nothing, so
    * a persistent warning does not train the operator to ignore the channel.
    */
@@ -134,9 +135,9 @@ export const NOTIFICATION_EVENT_DESCRIPTIONS: Readonly<Record<NotificationEvent,
   'insight.critical': 'A critical-severity insight was generated',
   'insight.high': 'A high-severity insight was generated',
   'health.degraded': 'A scheduled health check found the measurement degraded, daily data stopped arriving, or the website stopped answering (sent when a check starts failing or gets worse, not every pass)',
-  'health.recovered': 'A degraded health check is passing again, or a website that was paged as down answers again',
+  'health.recovered': 'No health check fails any more (each passes again, or its schedule was turned off), or a website that was paged as down answers again',
   'health.urgent': 'An urgent problem started: the website is down, GA4 or Search Console data is stale, or a sync keeps failing. A webhook that lists this receives only the health events it lists, so it is not sent routine warnings',
-  'health.urgent-resolved': 'The urgent problems that were reported have cleared (the website check and the scheduled health pass each send their own)',
+  'health.urgent-resolved': 'The urgent problems that were reported have cleared, or their schedule was turned off (the website check and the scheduled health pass each send their own)',
   'review.negative': "A new or edited Google review at or below the project's negative-review threshold, 3 stars by default (Business Profile reviews, or the public listing when Google has not enabled review access)",
   'review.rating-dropped': "A location's public Google rating fell (sent for locations without Business Profile review access)",
   'traffic.agent.discovered': 'A bot or agent no Canonry rule recognizes showed up in server-side traffic (first seen in the last 7 days, at least 3 hits, after the first week of recorded traffic), once per name',
@@ -216,8 +217,9 @@ export interface HealthWebhookPayload {
   eventId?: string
   /**
    * On the two urgent events `health` describes the urgent problems only:
-   * `failing` and `added` list urgent checks, and `cleared` lists the urgent
-   * checks that are no longer a problem.
+   * `failing` and `added` list urgent checks, `cleared` lists the urgent
+   * checks that are no longer a problem, and `scheduleOff` the urgent ones a
+   * turned-off schedule closed.
    */
   event: 'health.degraded' | 'health.recovered' | 'health.urgent' | 'health.urgent-resolved'
   project: { name: string; canonicalDomain: string }
@@ -250,20 +252,30 @@ export interface HealthWebhookPayload {
      * Codes of the checks that were failing when the last alert was
      * delivered, or on the pass before this one, and are not failing now. A
      * pass that only clears checks sends no alert, so the next alert reports
-     * what cleared since. A check that still fails under another code, or
-     * that was set aside under its failing cause, has not cleared. Absent on
-     * website liveness alerts, when the earlier set is unknown, and on a pass
-     * where no check could be graded.
+     * what cleared since. A check that still fails under another code, that
+     * was set aside under its failing cause, that `scheduleOff` lists, or that
+     * this pass skipped, has not cleared. A finding with its own cause
+     * (`hasOwnCause`) is never set aside, so it has once its check stands aside
+     * for something else. Absent on website liveness alerts, when the earlier
+     * set is unknown, and on a pass where no check could be graded.
      */
     cleared?: string[]
+    /**
+     * Checks that would be in `cleared` but were not fixed: a person turned
+     * off the schedule that feeds them, so they stopped alerting. `code` is
+     * the problem as last reported, `summary` says which schedule is off, and
+     * `remediation` how to turn it back on. A problem still there then alerts
+     * again. Absent when there is none.
+     */
+    scheduleOff?: Array<{ id: string; code: string; summary: string; remediation: string | null }>
   }
   dashboardUrl: string
 }
 
 /**
- * How a `health.urgent-resolved` summary starts when its one problem only
- * eased (still a warning, no longer urgent) rather than cleared, so an alert
- * never calls it fixed.
+ * How a `health.urgent-resolved` summary starts when a problem in it was not
+ * fixed: it only eased (still a warning, no longer urgent), or a person turned
+ * off the schedule behind it. An alert then never calls it fixed.
  */
 export const HEALTH_NO_LONGER_URGENT = 'No longer urgent.'
 

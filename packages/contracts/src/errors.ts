@@ -203,7 +203,7 @@ export function noProvider(projectName: string, details?: Record<string, unknown
     'NO_PROVIDER',
     `No runnable answer provider is configured for '${projectName}'. ${PROVIDER_SETUP_STEPS}`,
     503,
-    { reason: 'provider-not-configured', projectName, remediation: PROVIDER_SETUP_STEPS, ...details },
+    { ...details, reason: 'provider-not-configured', projectName, remediation: PROVIDER_SETUP_STEPS },
   )
 }
 
@@ -259,6 +259,17 @@ function activeRunRemediation(projectName: string, kind: string, activeRunId?: s
     : `Wait for it to finish or cancel it, then retry. From the CLI: \`canonry run cancel ${project}\`.`
 }
 
+/**
+ * A schedule refused because its kind calls no answer engine, so it takes no
+ * providers: integration, traffic and backlinks syncs, site audits and SEO.
+ */
+export function providersNotApplicable(kind: string): AppError {
+  const remediation = 'Send the schedule without providers. From the CLI: leave out `--provider`.'
+  return validationError(`"providers" is not valid for kind "${kind}". ${remediation}`, {
+    reason: 'providers-not-applicable', kind, remediation,
+  })
+}
+
 export function runInProgress(projectName: string, kind = 'answer-visibility', activeRunId?: string): AppError {
   const remediation = activeRunRemediation(projectName, kind, activeRunId)
   return new AppError(
@@ -270,11 +281,13 @@ export function runInProgress(projectName: string, kind = 'answer-visibility', a
 }
 
 /**
- * A run stopped before it stored anything: a caller cancelled it, or a newer
- * run of the same work superseded it. `details.reason` says which.
+ * A run that stopped before it finished: a caller cancelled it, or a newer run
+ * of the same work superseded it. `details.reason` says which. The message says
+ * what the run kept: some syncs stop before they store anything, and a GA4 sync
+ * keeps what it saved before the cancel.
  */
 export function runCancelled(runId: string, message: string, details?: Record<string, unknown>): AppError {
-  return new AppError('RUN_CANCELLED', message, 409, { runId, ...details })
+  return new AppError('RUN_CANCELLED', message, 409, { ...details, runId })
 }
 
 /**
@@ -407,6 +420,18 @@ export function notConnectedRefusal(
 ): AppError {
   const remediation = connectSteps(integration, projectName)
   return factory(`${cause} ${remediation}`, { reason: 'integration-not-connected', integration, remediation })
+}
+
+export function webAnalyticsNotConnected(project: string, provider?: string, targetKey?: string): AppError {
+  const scope = targetKey === undefined ? '' : ` --target-key ${shellQuote(targetKey)}`
+  const source = provider === undefined ? '<id>' : shellQuote(provider)
+  const remediation = `Run \`canonry web-analytics connect ${shellQuote(project)} --provider ${source}${scope} --credentials-file <path>\`.`
+  const cause = targetKey !== undefined
+    ? `No ${provider ?? 'web analytics'} connection is bound to Property "${targetKey}" in project "${project}".`
+    : provider === undefined
+      ? `No web analytics provider is connected to project "${project}".`
+      : `${provider} is not connected to project "${project}".`
+  return integrationNotConnected(`${cause} ${remediation}`, { reason: 'integration-not-connected', integration: 'web-analytics', remediation })
 }
 
 export function operationInProgress(

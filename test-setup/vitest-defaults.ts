@@ -51,6 +51,10 @@ import path from 'node:path'
 import { afterAll, inject, vi } from 'vitest'
 import { replayingMigrate } from './migrated-database.js'
 
+// Each fork executes one file at a time. Count worker CPU through teardown,
+// excluding time asleep and work done by the parent Vitest process.
+const cpuStart = process.cpuUsage()
+
 interface WorkerStart {
   env: NodeJS.ProcessEnv
   cwd: string
@@ -59,7 +63,9 @@ interface WorkerStart {
   resolve6: typeof dns.resolve6
 }
 
-const workerGlobals = globalThis as typeof globalThis & { __canonryTestWorkerStart?: WorkerStart }
+// A VM fork has a fresh globalThis per file, but its Node process and DNS
+// functions persist. Capture the real environment once for the whole fork.
+const workerGlobals = process as NodeJS.Process & { __canonryTestWorkerStart?: WorkerStart }
 const workerStart = workerGlobals.__canonryTestWorkerStart ??= {
   env: { ...process.env },
   cwd: process.cwd(),
@@ -151,7 +157,8 @@ process.env.USERPROFILE = testHome
 // machine. After hooks run in reverse order, so the test file's own afterAll
 // hooks, which close its servers and databases, have run by then. A
 // CANONRY_CONFIG_DIR set before this file ran is never in the list.
-afterAll(() => {
+// oxlint-disable-next-line no-empty-pattern -- Vitest requires destructuring even when only the suite argument is used.
+afterAll(({}, suite) => {
   for (const dir of throwawayDirs) {
     try {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
@@ -160,17 +167,11 @@ afterAll(() => {
       // may hold a file open. Leaving the directory is better than failing.
     }
   }
+  const { user, system } = process.cpuUsage(cpuStart)
+  Object.assign(suite.meta, { canonryCpuSeconds: (user + system) / 1e6 })
 })
 
-// corepack's download cache keeps the real home's location. corepack stores
-// the pnpm a `packageManager` field pins under the home directory unless
-// COREPACK_HOME, XDG_CACHE_HOME or LOCALAPPDATA moves it, so under a fresh
-// home every test file that ran pnpm through corepack
-// (test/lint-changed.test.ts) downloaded pnpm again: about 60 MB and 18 s,
-// left behind in the temp directory. The variable is set to the path corepack
-// uses outside tests. A global pnpm that switches to the pinned version needs
-// nothing here: it hands its child processes the switched binary on PATH and
-// `npm_config_manage_package_manager_versions=false`.
+// Keep Corepack's download cache outside the temporary home.
 const realHome = workerStart.env.HOME ?? os.userInfo().homedir
 if (!process.env.COREPACK_HOME && !process.env.XDG_CACHE_HOME && !process.env.LOCALAPPDATA) {
   process.env.COREPACK_HOME = path.join(realHome, process.platform === 'win32' ? 'AppData/Local' : '.cache', 'node', 'corepack')

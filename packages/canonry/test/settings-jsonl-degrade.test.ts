@@ -1,4 +1,7 @@
+import * as config from '../src/config.js'
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { captureLog } from './helpers/command-output.js'
 
 const mockGetSettings = vi.fn()
 const mockUpdateProvider = vi.fn()
@@ -6,32 +9,22 @@ const mockUpdateGoogleSettings = vi.fn()
 const mockReloadProviders = vi.fn()
 const mockSaveConfigPatch = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getSettings: mockGetSettings,
-    updateProvider: mockUpdateProvider,
-    updateGoogleSettings: mockUpdateGoogleSettings,
-    reloadProviders: mockReloadProviders,
-  }),
+mockApiClient(() => ({
+  getSettings: mockGetSettings,
+  updateProvider: mockUpdateProvider,
+  updateGoogleSettings: mockUpdateGoogleSettings,
+  reloadProviders: mockReloadProviders,
 }))
 
-vi.mock('../src/config.js', () => ({
-  loadConfig: () => ({ google: { clientId: 'cid', clientSecret: 'secret' } }),
-  saveConfigPatch: mockSaveConfigPatch,
-  getConfigPath: () => '/tmp/canonry/config.yaml',
-}))
-
-/** Capture console.log lines (the json / jsonl degrade path uses console.log). */
-function captureLog(fn: () => Promise<void> | void): Promise<string> {
-  const logs: string[] = []
-  const origLog = console.log
-  console.log = (...args: unknown[]) => logs.push(args.join(' '))
-  return Promise.resolve(fn())
-    .finally(() => {
-      console.log = origLog
-    })
-    .then(() => logs.join('\n'))
-}
+beforeEach(() => {
+  vi.spyOn(config, 'loadConfig').mockReturnValue({
+    apiUrl: 'https://unused.invalid', apiKey: 'fake', database: ':memory:',
+    google: { clientId: 'cid', clientSecret: 'secret' },
+  })
+  vi.spyOn(config, 'saveConfigPatch').mockImplementation(mockSaveConfigPatch)
+  vi.spyOn(config, 'getConfigPath').mockReturnValue('/tmp/canonry/config.yaml')
+  return () => { vi.restoreAllMocks() }
+})
 
 const { showSettings, setGoogleAuth, setProvider, reloadProviders } = await import('../src/commands/settings.js')
 
@@ -61,19 +54,14 @@ describe('showSettings — jsonl degrades to the json document', () => {
     mockGetSettings.mockResolvedValue(settings)
   })
 
-  it('format=jsonl emits parseable JSON equal to format=json (the degrade)', async () => {
+  it('emits the same document for JSON and JSONL', async () => {
     const jsonOut = await captureLog(() => showSettings('json'))
     const jsonlOut = await captureLog(() => showSettings('jsonl'))
 
     expect(jsonlOut).toBe(jsonOut)
-    expect(JSON.parse(jsonlOut)).toEqual(JSON.parse(jsonOut))
     expect(JSON.parse(jsonlOut)).toEqual(settings)
-  })
-
-  it('format=jsonl does NOT print the human settings table', async () => {
-    const out = await captureLog(() => showSettings('jsonl'))
-    expect(out).not.toMatch(/Provider settings:/)
-    expect(out).not.toMatch(/Google OAuth:/)
+    expect(jsonlOut).not.toMatch(/Provider settings:/)
+    expect(jsonlOut).not.toMatch(/Google OAuth:/)
   })
 
   it('no format → human text output is unchanged', async () => {
@@ -82,6 +70,12 @@ describe('showSettings — jsonl degrades to the json document', () => {
     expect(out).toMatch(/Google OAuth:/)
     expect(out).toMatch(/not configured/)
     expect(() => JSON.parse(out)).toThrow()
+
+    // This server is older than the Bing sign-in. The next one has nothing for Bing yet, and says what is missing.
+    expect(out).toMatch(/Bing Webmaster Tools:\s+Access: +configured$/)
+    mockGetSettings.mockResolvedValue({ ...settings, bing: { configured: false, oauth: { configured: false, redirectUri: null } } })
+    expect(await captureLog(() => showSettings(undefined)))
+      .toMatch(/Access: +no saved API key and no connected project\s+Sign-in: +not configured\s+Redirect URI: unknown; set publicUrl in config\.yaml/)
   })
 })
 
@@ -121,7 +115,7 @@ describe('setProvider — jsonl degrades to the json document', () => {
     mockUpdateProvider.mockResolvedValue(result)
   })
 
-  it('format=jsonl emits parseable JSON equal to format=json (the degrade)', async () => {
+  it('emits the same document for JSON and JSONL', async () => {
     const jsonOut = await captureLog(() => setProvider('openai', { format: 'json' }))
     const jsonlOut = await captureLog(() => setProvider('openai', { format: 'jsonl' }))
 

@@ -1,50 +1,40 @@
-import fs from 'node:fs'
-import path from 'node:path'
-import os from 'node:os'
 import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { googleApiOff, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { AppError } from '@canonry/canonry-contracts'
-// `GoogleApiError` / `GoogleAuthError` are spread through from the real module
-// by the mock below, so these are the same class identities google.ts checks
-// `instanceof` against.
+import * as google from '@canonry/canonry-integration-google'
 import { GoogleApiError, GoogleAuthError } from '@canonry/canonry-integration-google'
 import { googleRoutes } from '../src/google.js'
 
-// Make the live GSC calls throwable on demand without touching the network.
-// `state.listError` / `state.refreshError` are read inside the hoisted mock
-// factory, so a test can set the next thrown error before injecting a request.
-// `importActual` keeps the real error classes so `instanceof` in google.ts
-// still matches what we throw.
-const state = vi.hoisted(() => ({ listError: null as Error | null, refreshError: null as Error | null }))
+const state = { listError: null as Error | null, refreshError: null as Error | null }
 
-vi.mock('@canonry/canonry-integration-google', async (importActual) => {
-  const actual = await importActual<typeof import('@canonry/canonry-integration-google')>()
-  return {
-    ...actual,
-    listSites: vi.fn(async () => {
-      if (state.listError) throw state.listError
-      return []
-    }),
-    // Exercised only when the connection token is expired (see buildApp opts),
-    // which forces getValidToken down the refresh path.
-    refreshAccessToken: vi.fn(async () => {
-      if (state.refreshError) throw state.refreshError
-      return { access_token: 'refreshed-token', expires_in: 3600, token_type: 'Bearer', scope: '' }
-    }),
-  }
+const RECONNECT_HERE = 'Reconnect Google Search Console from the project. From the CLI: `canonry google connect proxter`. The saved data and property stay.'
+const RECONNECT_ELSEWHERE = 'Reconnect Google Search Console from the project that made the connection, which is another project with this domain. '
+  + 'From the CLI: `canonry google connect <project>`. The saved data and property stay.'
+
+beforeEach(() => {
+  vi.spyOn(google, 'listSites').mockImplementation(async () => {
+    if (state.listError) throw state.listError
+    return []
+  })
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation(async () => {
+    if (state.refreshError) throw state.refreshError
+    return { access_token: 'refreshed-token', expires_in: 3600, token_type: 'Bearer', scope: '' }
+  })
 })
+afterEach(() => { vi.restoreAllMocks() })
 
-function buildApp(opts: { tokenExpiresAt?: string } = {}) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gsc-properties-error-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+function buildApp(opts: { tokenExpiresAt?: string; madeBy?: string } = {}) {
+  const db = createTestDatabase()
 
   const now = new Date().toISOString()
-  db.insert(projects).values({
-    id: 'proj_1',
-    name: 'proxter',
-    displayName: 'Proxter',
+  // Two projects of one domain, which share its connection.
+  for (const [id, name] of [['proj_1', 'proxter'], ['proj_2', 'sibling']] as const) db.insert(projects).values({
+    id,
+    name,
+    displayName: name,
     canonicalDomain: 'proxter.com',
     ownedDomains: '[]',
     country: 'US',
@@ -70,7 +60,8 @@ function buildApp(opts: { tokenExpiresAt?: string } = {}) {
     accessToken: 'fresh-access-token',
     refreshToken: 'refresh-token',
     tokenExpiresAt: opts.tokenExpiresAt ?? new Date(Date.now() + 60 * 60 * 1000).toISOString(),
-    scopes: ['https://www.googleapis.com/auth/webmasters.readonly'],
+    scopes: ['https://www.googleapis.com/auth/webmasters'],
+    createdByProjectId: opts.madeBy ?? 'proj_1',
     createdAt: now,
     updatedAt: now,
   }
@@ -100,25 +91,23 @@ function buildApp(opts: { tokenExpiresAt?: string } = {}) {
     },
     googleStateSecret: 'test-secret-32-bytes-long-enough!',
   })
-  return { app, tmpDir }
+  app.addHook('onClose', async () => { db.$client.close() })
+  return { app, connection }
 }
 
 describe('GET /projects/:name/google/properties — upstream Google failure mapping', () => {
-  let app: Awaited<ReturnType<typeof buildApp>>['app']
-  let tmpDir: string
+  let app: ReturnType<typeof buildApp>['app']
+  let connection: ReturnType<typeof buildApp>['connection']
 
   beforeEach(async () => {
     state.listError = null
     state.refreshError = null
-    const built = await buildApp()
-    app = built.app
-    tmpDir = built.tmpDir
+    ;({ app, connection } = buildApp())
     await app.ready()
   })
 
   afterEach(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   async function getProperties() {
@@ -134,21 +123,25 @@ describe('GET /projects/:name/google/properties — upstream Google failure mapp
   // here is that this is NEVER a 401 (the only status that means "session
   // invalid, re-login") and that config errors are non-retryable 403s.
   it('maps a Google 403 (API not enabled) to 403 FORBIDDEN with structured remediation', async () => {
-    state.listError = new GoogleApiError(
-      'GSC API error (403): {"error":{"status":"PERMISSION_DENIED","message":"Google Search Console API has not been used in project 729411988784 before or it is disabled. Enable it by visiting https://console.developers.google.com/apis/api/searchconsole.googleapis.com/overview?project=729411988784 then retry.","errors":[{"reason":"accessNotConfigured"}]}}',
-      403,
-    )
+    // As the client builds it from Google's answer. A Retry-After must not turn it into a rate limit.
+    state.listError = new GoogleApiError(`GSC API error (403): ${JSON.stringify(googleApiOff(SEARCH_CONSOLE_API))}`, 403, '30')
     const res = await getProperties()
     expect(res.statusCode).toBe(403)
     const body = res.json() as { error: { code: string; message: string; details?: Record<string, unknown> } }
     expect(body.error.code).toBe('FORBIDDEN')
-    expect(body.error.message).toMatch(/not enabled/i)
+    const enableUrl = 'https://console.developers.google.com/apis/api/searchconsole.googleapis.com/overview?project=123456789'
+    const remediation = `Enable it on this page, wait a few minutes, then try again: ${enableUrl}`
+    expect(body.error.message).toBe(
+      `Failed to list Search Console properties: the Google Search Console API is not enabled for your Google Cloud project (project 123456789). ${remediation}`,
+    )
     // The dashboard reads these to render the one-click "Action needed" banner.
-    expect(body.error.details).toMatchObject({
+    expect(body.error.details).toEqual({
       reason: 'gsc-api-disabled',
-      projectNumber: '729411988784',
-      enableUrl: 'https://console.developers.google.com/apis/api/searchconsole.googleapis.com/overview?project=729411988784',
-      indexingApiUrl: 'https://console.developers.google.com/apis/api/indexing.googleapis.com/overview?project=729411988784',
+      upstreamStatus: 403,
+      projectNumber: '123456789',
+      enableUrl,
+      indexingApiUrl: 'https://console.developers.google.com/apis/api/indexing.googleapis.com/overview?project=123456789',
+      remediation,
     })
   })
 
@@ -162,16 +155,18 @@ describe('GET /projects/:name/google/properties — upstream Google failure mapp
     expect(body.error.details).toMatchObject({ reason: 'gsc-no-property-access' })
   })
 
-  it('maps a Google 401 (token revoked) to 403 FORBIDDEN, never 401', async () => {
+  it.each([['proj_1', RECONNECT_HERE], ['proj_2', RECONNECT_ELSEWHERE], ['a deleted project', RECONNECT_HERE]])('maps a Google 401 (token revoked) to 403 FORBIDDEN, never 401, when %s made the connection', async (madeBy, remediation) => {
+    connection.createdByProjectId = madeBy
     state.listError = new GoogleApiError('Access token expired or revoked', 401)
     const res = await getProperties()
     // The critical invariant: NOT 401, so the dashboard never reads this as a
     // canonry session expiry and never boots the operator.
     expect(res.statusCode).toBe(403)
-    const body = res.json() as { error: { code: string; message: string; details?: Record<string, unknown> } }
-    expect(body.error.code).toBe('FORBIDDEN')
-    expect(body.error.message).toMatch(/expired or was revoked/i)
-    expect(body.error.details).toMatchObject({ reason: 'gsc-reconnect' })
+    expect(res.json()).toEqual({ error: {
+      code: 'FORBIDDEN',
+      message: `Failed to list Search Console properties: the Google connection has expired or was revoked. ${remediation}`,
+      details: { reason: 'gsc-reconnect', upstreamStatus: 401, remediation },
+    } })
   })
 
   // Google's limit, not the caller's: a 502, so the CLI exits 2 (retry later).
@@ -201,7 +196,7 @@ describe('GET /projects/:name/google/properties — upstream Google failure mapp
   })
 
   it('maps a transient Google 5xx to 502 PROVIDER_ERROR (retryable)', async () => {
-    state.listError = new GoogleApiError('GSC API error (503): backend unavailable', 503)
+    state.listError = new GoogleApiError('GSC API error (500): backend unavailable', 500)
     const res = await getProperties()
     expect(res.statusCode).toBe(502)
     expect((res.json() as { error: { code: string } }).error.code).toBe('PROVIDER_ERROR')
@@ -224,53 +219,62 @@ describe('GET /projects/:name/google/properties — upstream Google failure mapp
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ sites: [] })
   })
-
-  it('never responds 401 for any upstream Google status (would falsely boot the operator)', async () => {
-    for (const status of [401, 403, 429, 500, 503]) {
-      state.listError = new GoogleApiError(`GSC API error (${status}): upstream`, status)
-      const res = await getProperties()
-      expect(res.statusCode).not.toBe(401)
-    }
-  })
 })
 
-describe('GET /projects/:name/google/properties — credential refresh failure mapping', () => {
-  let app: Awaited<ReturnType<typeof buildApp>>['app']
-  let tmpDir: string
+// Every live Search Console call renews the sign-in first, so each route can be the one that finds it refused.
+const LIVE_ROUTES = [
+  { method: 'GET', url: 'properties', context: 'Failed to list Search Console properties' },
+  { method: 'GET', url: 'gsc/report?startDate=2026-12-01&endDate=2026-12-02', context: 'Failed to read Search Console performance' },
+  { method: 'POST', url: 'gsc/inspect', payload: { url: 'https://proxter.com/' }, context: 'Failed to inspect URL in Search Console' },
+  { method: 'GET', url: 'gsc/sitemaps', context: 'Failed to list Search Console sitemaps' },
+  { method: 'POST', url: 'gsc/sitemaps/submit', payload: { sitemapUrls: ['https://proxter.com/sitemap.xml'] }, context: 'Failed to authorize Search Console sitemap submission' },
+  { method: 'POST', url: 'gsc/discover-sitemaps', payload: {}, context: 'Failed to discover Search Console sitemaps' },
+  { method: 'POST', url: 'indexing/request', payload: { urls: ['https://proxter.com/'] }, context: 'Failed to request indexing' },
+] as const
+
+describe('live Search Console routes — credential refresh failure mapping', () => {
+  let app: ReturnType<typeof buildApp>['app']
+  let connection: ReturnType<typeof buildApp>['connection']
 
   beforeEach(async () => {
     state.listError = null
     state.refreshError = null
     // An already-expired token forces getValidToken down the refresh path, so
     // whatever `state.refreshError` holds is what the route has to map.
-    const built = await buildApp({ tokenExpiresAt: new Date(Date.now() - 60_000).toISOString() })
-    app = built.app
-    tmpDir = built.tmpDir
+    ;({ app, connection } = buildApp({ tokenExpiresAt: new Date(Date.now() - 60_000).toISOString() }))
     await app.ready()
   })
 
   afterEach(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   async function getProperties() {
     return app.inject({ method: 'GET', url: '/projects/proxter/google/properties' })
   }
 
-  // Regression guard: a revoked refresh token comes back as 400 invalid_grant.
-  // refreshAccessToken throws a GoogleAuthError WITHOUT a statusCode for that
-  // case (it only sets one for 429) — exactly as the real module does — so the
-  // mapper must recover 400 from the message and classify it as a non-retryable
-  // reconnect (403 gsc-reconnect) rather than a retryable 502, and never a 401.
-  it('maps a revoked refresh token (GoogleAuthError 400, no statusCode) to 403 FORBIDDEN gsc-reconnect', async () => {
-    state.refreshError = new GoogleAuthError('Token refresh failed (400): invalid_grant')
-    const res = await getProperties()
-    expect(res.statusCode).toBe(403)
-    const body = res.json() as { error: { code: string; message: string; details?: Record<string, unknown> } }
-    expect(body.error.code).toBe('FORBIDDEN')
-    expect(body.error.message).toMatch(/no longer valid/i)
-    expect(body.error.details).toMatchObject({ reason: 'gsc-reconnect', upstreamStatus: 400 })
+  // Regression guard: refreshAccessToken throws a GoogleAuthError WITHOUT a
+  // statusCode for a refused refresh (it only sets one for 429), so the mapper
+  // must recover the status from the message and answer a non-retryable 403,
+  // never a retryable 502 and never a 401.
+  it.each([
+    { cause: 'a sign-in that ended', madeBy: 'proj_1', status: 400, code: 'invalid_grant', said: 'the Google sign-in ended.', remediation: RECONNECT_HERE },
+    { cause: 'a sign-in that ended and another project made', madeBy: 'proj_2', status: 400, code: 'invalid_grant', said: 'the Google sign-in ended.', remediation: RECONNECT_ELSEWHERE },
+    {
+      cause: 'a Google app that Google refuses', madeBy: 'proj_1', status: 401, code: 'invalid_client',
+      said: 'the stored Google credentials are no longer valid (token refresh failed: invalid_client).',
+      remediation: `Make sure that the client ID and secret of the Google app are correct. ${RECONNECT_HERE}`,
+    },
+  ])('answers 403 FORBIDDEN gsc-reconnect with the repair on every route for $cause', async ({ madeBy, status, code, said, remediation }) => {
+    connection.createdByProjectId = madeBy
+    state.refreshError = new GoogleAuthError(`Token refresh failed (${status}): ${code}`, undefined, code)
+    for (const { context, url, ...request } of LIVE_ROUTES) {
+      const res = await app.inject({ ...request, url: `/projects/proxter/google/${url}` })
+      expect({ context, status: res.statusCode, body: res.json() }).toEqual({
+        context, status: 403,
+        body: { error: { code: 'FORBIDDEN', message: `${context}: ${said} ${remediation}`, details: { reason: 'gsc-reconnect', upstreamStatus: status, remediation } } },
+      })
+    }
   })
 
   it('maps an OAuth 429 refresh rate-limit to 502 PROVIDER_ERROR with reason provider-rate-limited', async () => {

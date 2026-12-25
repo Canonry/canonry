@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
   crawlerEventsHourly,
   createClient,
-  migrate,
   projects,
   socialReferralEventsHourly,
   trafficSources,
@@ -56,9 +57,8 @@ describe('server-side social referrals ingest and /traffic/events read', () => {
   const projectId = 'proj-social-1'
   const sourceId = 'src-social-1'
 
-  beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     const now = '2026-12-01T00:00:00.000Z'
     db.insert(projects).values({
       id: projectId,
@@ -86,10 +86,7 @@ describe('server-side social referrals ingest and /traffic/events read', () => {
     await app.ready()
   })
 
-  afterEach(async () => {
-    if (app) await app.close()
-    db.$client.close()
-  })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('matches a shared Meta click to the original platform before attributing same-site requests', async () => {
     const push = (...events: NormalizedTrafficRequest[]) => writeTrafficEventBatch({
@@ -172,7 +169,7 @@ describe('server-side social referrals ingest and /traffic/events read', () => {
           observedAt: '2026-12-01T14:12:00.000Z',
           remoteIp: '198.51.100.14',
           referer: 'https://l.instagram.com/',
-          path: '/services/coatings',
+          path: '/anext/static/guide',
           status: 304,
         }),
         makeEvent({

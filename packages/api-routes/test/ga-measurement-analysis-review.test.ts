@@ -3,14 +3,13 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   gaAcquisitionDaily,
   gaLeadEventsDaily,
   gaMeasurementSyncStates,
   gscDailyTotals,
   gscQueryDailyTotals,
-  migrate,
   projects,
 } from '@canonry/canonry-db'
 import { buildGaMeasurementAnalysis } from '../src/ga-measurement-analysis.js'
@@ -31,8 +30,7 @@ describe('GA measurement analysis review regressions', () => {
       path.join(os.tmpdir(), 'canonry-ga-analysis-review-'),
     )
     temporaryDirectories.push(temporaryDirectory)
-    const db = createClient(path.join(temporaryDirectory, 'test.db'))
-    migrate(db)
+    const db = createTestDatabase(path.join(temporaryDirectory, 'test.db'))
     const projectId = crypto.randomUUID()
     db.insert(projects).values({
       id: projectId,

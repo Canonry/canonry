@@ -28,6 +28,13 @@ export interface CompetitorRow {
 
 export type CompetitorPressureLabel = 'None' | 'Low' | 'Moderate' | 'High'
 
+// Use the exact 1/2 and 1/5 cutoffs on counts, before display rounding.
+function pressureBand(overlap: number, total: number): CompetitorPressureLabel {
+  if (total > 0 && overlap * 2 >= total) return 'High'
+  if (total > 0 && overlap * 5 >= total) return 'Moderate'
+  return overlap > 0 ? 'Low' : 'None'
+}
+
 /**
  * Computes the "Competitor Pressure" score gauge — how often configured
  * competitors are CITED alongside the project in the latest run. Pressure is
@@ -69,12 +76,7 @@ export function buildCompetitorPressureScore(
       overlapCount++
     }
   }
-  const ratio = overlapCount / snapshots.length
-  const label: CompetitorPressureLabel =
-    ratio >= 0.5 ? 'High'
-    : ratio >= 0.2 ? 'Moderate'
-    : overlapCount > 0 ? 'Low'
-    : 'None'
+  const label = pressureBand(overlapCount, snapshots.length)
 
   return {
     label: 'Competitor Pressure',
@@ -121,12 +123,7 @@ export function buildOverviewCompetitors(
       }
     }
     const citedQueries = [...citedQuerySet].map(renderQuery).sort()
-    const ratio = uniqueQueries.size > 0 ? citedQuerySet.size / uniqueQueries.size : 0
-    const pressureLabel: CompetitorPressureLabel =
-      ratio >= 0.5 ? 'High'
-      : ratio >= 0.2 ? 'Moderate'
-      : citedQuerySet.size > 0 ? 'Low'
-      : 'None'
+    const pressureLabel = pressureBand(citedQuerySet.size, uniqueQueries.size)
 
     return {
       id: competitor.id || `comp_${index}`,

@@ -1,10 +1,5 @@
-import {
-  isModelType,
-  type Api,
-  type Model,
-  type MutableModels,
-  type Provider,
-} from '@earendil-works/pi-ai'
+import type { Api, Model, MutableModels, Provider } from '@earendil-works/pi-ai'
+import { isModelType } from '@earendil-works/pi-ai/utils/model-operations'
 import { ProviderIds, type ModelDefinition } from '@canonry/canonry-contracts'
 
 /**

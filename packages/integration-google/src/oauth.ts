@@ -148,25 +148,37 @@ const TOKEN_REFRESH_RETRY = {
   computeDelayMs: (_attempt: number, _err: unknown, jitteredMs: number) => 500 + jitteredMs,
 }
 
+export interface RefreshAccessTokenOptions {
+  /**
+   * Runs before each attempt, a retry included. A job passes its run check: a
+   * throw ends the refresh with that error, so no retry goes out after a cancel.
+   */
+  beforeRequest?: () => void
+}
+
 export async function refreshAccessToken(
   clientId: string,
   clientSecret: string,
   currentRefreshToken: string,
+  options: RefreshAccessTokenOptions = {},
 ): Promise<GoogleTokenResponse> {
   validateClientId(clientId)
   validateClientSecret(clientSecret)
   validateRefreshToken(currentRefreshToken)
-  const res = await withRetry(() => fetch(GOOGLE_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      client_id: clientId,
-      client_secret: clientSecret,
-      refresh_token: currentRefreshToken,
-      grant_type: 'refresh_token',
-    }),
-    signal: AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS),
-  }), TOKEN_REFRESH_RETRY)
+  const res = await withRetry(() => {
+    options.beforeRequest?.()
+    return fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        refresh_token: currentRefreshToken,
+        grant_type: 'refresh_token',
+      }),
+      signal: AbortSignal.timeout(GOOGLE_REQUEST_TIMEOUT_MS),
+    })
+  }, TOKEN_REFRESH_RETRY)
 
   if (res.status === 429) {
     throw new GoogleAuthError('Google OAuth rate limit exceeded', 429)
@@ -176,8 +188,10 @@ export async function refreshAccessToken(
     const body = await res.text()
     // Sanitize: avoid leaking sensitive details from raw OAuth error responses
     let detail = ''
+    let refreshError: string | undefined
     try {
       const parsed = JSON.parse(body) as { error?: string; error_description?: string }
+      refreshError = parsed.error
       if (parsed.error) detail = parsed.error
       if (parsed.error_description) {
         // Redact any values from error_description that might look like secrets
@@ -194,7 +208,7 @@ export async function refreshAccessToken(
         .replace(new RegExp(escapeRegExp(clientSecret), 'g'), '***')
         .replace(new RegExp(escapeRegExp(currentRefreshToken), 'g'), '***')
     }
-    throw new GoogleAuthError(`Token refresh failed (${res.status}): ${detail}`)
+    throw new GoogleAuthError(`Token refresh failed (${res.status}): ${detail}`, undefined, refreshError)
   }
 
   return (await res.json()) as GoogleTokenResponse

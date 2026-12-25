@@ -8,10 +8,9 @@ import {
   RunStatuses,
   RunTriggers,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   competitors,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -38,8 +37,7 @@ function definition(queryId = 'query-a') {
 }
 
 beforeEach(() => {
-  db = createClient(':memory:')
-  migrate(db)
+  db = createTestDatabase()
   for (const suffix of ['a', 'b']) {
     db.insert(projects).values({
       id: `project-${suffix}`, name: `project-${suffix}`, displayName: 'Northstar',

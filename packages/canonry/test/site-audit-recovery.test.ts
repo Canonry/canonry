@@ -4,7 +4,8 @@ import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects, runs, siteCrawlAttempts } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, siteCrawlAttempts } from '@canonry/canonry-db'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
 
 const cleanup: string[] = []
@@ -18,8 +19,7 @@ describe('site-audit crash recovery', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-site-audit-recovery-'))
     cleanup.push(dir)
     const dbPath = path.join(dir, 'data.db')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const now = new Date().toISOString()
     db.insert(projects).values({
       id: 'project', name: 'project', displayName: 'Project', canonicalDomain: 'example.com',
@@ -105,6 +105,7 @@ describe('site-audit crash recovery', () => {
       expect(db.select().from(siteCrawlAttempts).where(eq(siteCrawlAttempts.id, 'terminal-attempt')).get()?.state).toBe('running')
     } finally {
       await app.close()
+      db.$client.close()
     }
   })
 })

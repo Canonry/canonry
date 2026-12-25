@@ -1,18 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import { escapeRegExp } from '../src/regexp.js'
 
-const METACHARACTERS = ['.', '*', '+', '?', '^', '$', '{', '}', '(', ')', '|', '[', ']', '\\'] as const
-
 describe('escapeRegExp', () => {
-  it('backslash-escapes every RegExp metacharacter', () => {
-    expect(escapeRegExp(METACHARACTERS.join(''))).toBe('\\.\\*\\+\\?\\^\\$\\{\\}\\(\\)\\|\\[\\]\\\\')
-  })
-
-  it.each(METACHARACTERS)('builds a pattern that matches %s only as itself', (character) => {
-    const pattern = new RegExp(`^${escapeRegExp(character)}$`)
-    expect(pattern.test(character)).toBe(true)
-    expect(pattern.test('a')).toBe(false)
-    expect(pattern.test('')).toBe(false)
+  it('treats arbitrary punctuation in names and query text as literal text', () => {
+    const query = 'C++ (guide) [2026] | $5.00? ^*{2} \\'
+    const escaped = escapeRegExp(query)
+    expect(escaped).toBe(String.raw`C\+\+ \(guide\) \[2026\] \| \$5\.00\? \^\*\{2\} \\`)
+    const pattern = new RegExp(`^${escaped}$`)
+    expect(pattern.test(query)).toBe(true)
+    expect(pattern.test(query.replace('5.00', '5x00'))).toBe(false)
   })
 
   it('returns an empty string for empty input', () => {

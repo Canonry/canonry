@@ -10,6 +10,35 @@ export const SMOKE_ADMIN = 'cnry_sentiment_synthetic_admin'
 export const SMOKE_READ = 'cnry_sentiment_synthetic_read'
 export const SMOKE_SCOPED = 'cnry_sentiment_synthetic_simple_scope'
 export const SMOKE_NOW = '2026-09-28T00:00:00.000Z'
+
+// A separate portfolio keeps worker coverage independent of the sentiment
+// receipts, latest-sweep selection and paid assessment budgets below.
+export function seedReportSmoke(database: string) {
+  const db = createClient(database)
+  try {
+    db.transaction(tx => {
+      tx.insert(projects).values({
+        id: 'history', name: 'history', displayName: 'Aurora Service', canonicalDomain: 'aurora.example',
+        country: 'US', language: 'en', createdAt: SMOKE_NOW, updatedAt: SMOKE_NOW,
+      }).run()
+      tx.insert(runs).values({
+        id: 'legacy', projectId: 'history', kind: 'answer-visibility', status: 'completed',
+        trigger: 'manual', createdAt: SMOKE_NOW, finishedAt: SMOKE_NOW,
+      }).run()
+      for (let i = 0; i < 300; i++) {
+        tx.insert(querySnapshots).values({
+          id: `answer-${i}`, runId: 'legacy', queryText: `Which home repair service covers district ${i}?`,
+          provider: 'openai', citationState: i % 2 ? 'cited' : 'not-cited', answerMentioned: i % 3 === 0,
+          answerText: i % 3 === 0 ? 'Aurora Service covers this area.' : 'Try Beacon Repairs.',
+          createdAt: SMOKE_NOW,
+        }).run()
+      }
+    })
+  } finally {
+    db.$client.close()
+  }
+}
+
 export function seedSentimentSmoke(database: string, options: { queryClass?: 'branded' | 'non-brand'; absentSubject?: boolean; previousPeriod?: boolean; datedCrawls?: boolean } = {}): void {
   const queryClass = options.queryClass ?? 'branded'
   const simpleQuery = queryClass === 'branded' ? 'Aurora Service reviews' : 'Reliable local repair services'

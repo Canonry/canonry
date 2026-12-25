@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GaAttributionTrendResponse, GaChannelTrend, GaSocialReferralTrendResponse, GaSourceMover, GaTrafficResponse } from '@canonry/canonry-contracts'
 import { gaAttributionTrendResponseSchema, gaSocialReferralTrendResponseSchema } from '@canonry/canonry-contracts'
@@ -6,9 +7,7 @@ const gaTraffic = vi.fn()
 const gaAttributionTrend = vi.fn()
 const gaSocialReferralTrend = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ gaTraffic, gaAttributionTrend, gaSocialReferralTrend }),
-}))
+mockApiClient(() => ({ gaTraffic, gaAttributionTrend, gaSocialReferralTrend }))
 
 const { gaAttribution, gaSocialReferralSummary, gaTraffic: showGaTraffic } = await import('../src/commands/ga.js')
 

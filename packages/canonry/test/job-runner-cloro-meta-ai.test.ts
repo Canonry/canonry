@@ -3,11 +3,12 @@ import { afterEach, expect, test } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { buildMeasurementRunManifestV1, canonicalMeasurementPlanJson, compileMeasurementPlan, parseRunError, RUN_FILL_PROVIDER_BREAKER, RunStatuses } from '@canonry/canonry-contracts'
 import { buildMeasurementRunManifest, queueRunFill } from '@canonry/canonry-api-routes'
-import { createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs, type DatabaseClient } from '@canonry/canonry-db'
 import { ANSWER_SERVICES, createAnswerServiceAdapter } from '@canonry/canonry-provider-answer-services'
 import { ProviderRegistry } from '../src/provider-registry.js'
 import { JobRunner } from '../src/job-runner.js'
 import { resetSharedProviderExecutionGates } from '../src/provider-execution-gate.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 
 const ROUTE = 'cloro:meta-ai'
 const cloro = ANSWER_SERVICES.find(service => service.descriptor.id === 'cloro')!
@@ -33,7 +34,7 @@ function metaAnswer(): Response {
 }
 
 /** A project that tracks `queryCount` queries on `cloro:meta-ai`, with a queued run. */
-function seed(db: ReturnType<typeof createClient>, kind: 'Simple' | 'Advanced', queryCount: number) {
+function seed(db: DatabaseClient, kind: 'Simple' | 'Advanced', queryCount: number) {
   const projectId = crypto.randomUUID(); const runId = crypto.randomUUID(); const now = new Date().toISOString()
   const providers = [ROUTE]
   db.insert(projects).values({ id: projectId, name: 'northstar', displayName: 'Northstar', aliases: ['Northstar'], canonicalDomain: 'example.com',
@@ -57,7 +58,7 @@ function seed(db: ReturnType<typeof createClient>, kind: 'Simple' | 'Advanced', 
 }
 
 /** A runner whose cloro calls get `respond(call)`, counting calls from 1. */
-function runner(db: ReturnType<typeof createClient>, respond: (call: number) => Response) {
+function runner(db: DatabaseClient, respond: (call: number) => Response) {
   const counter = { calls: 0 }
   const fetchImpl = (async () => respond(++counter.calls)) as typeof fetch
   const registry = new ProviderRegistry()
@@ -67,7 +68,7 @@ function runner(db: ReturnType<typeof createClient>, respond: (call: number) => 
   return { counter, jobs: new JobRunner(db, registry) }
 }
 
-function outcome(db: ReturnType<typeof createClient>, runId: string) {
+function outcome(db: DatabaseClient, runId: string) {
   return {
     run: db.select().from(runs).where(eq(runs.id, runId)).get()!,
     snapshots: db.select().from(querySnapshots).where(eq(querySnapshots.runId, runId)).all(),
@@ -76,7 +77,7 @@ function outcome(db: ReturnType<typeof createClient>, runId: string) {
 
 /** Runs one sweep of `cloro:meta-ai` over `queryCount` queries. */
 async function sweep(kind: 'Simple' | 'Advanced', queryCount: number, respond: (call: number) => Response) {
-  const db = createClient(':memory:'); migrate(db)
+  const db = createTestDatabase()
   try {
     const { projectId, runId } = seed(db, kind, queryCount)
     const { counter, jobs } = runner(db, respond)
@@ -116,7 +117,7 @@ test.each(['Simple', 'Advanced'] as const)('%s sweeps stop Meta AI after two 500
 })
 
 test('an Advanced fill does not count refused queries toward its breaker, and tries every missing slot', async () => {
-  const db = createClient(':memory:'); migrate(db)
+  const db = createTestDatabase()
   try {
     const { projectId, runId } = seed(db, 'Advanced', 5)
     // The sweep answers the first query and leaves four refused.

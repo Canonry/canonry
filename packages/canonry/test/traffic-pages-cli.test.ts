@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,9 +9,7 @@ import { invokeCli } from './cli-test-utils.js'
 
 const mockTrafficPages = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ trafficPages: mockTrafficPages }),
-}))
+mockApiClient(() => ({ trafficPages: mockTrafficPages }))
 
 const { trafficPages } = await import('../src/commands/traffic.js')
 

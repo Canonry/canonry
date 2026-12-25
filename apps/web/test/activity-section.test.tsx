@@ -1662,7 +1662,7 @@ test('a hidden chart series stays hidden when a new range reorders the series', 
  * The GA4 overview card. Every figure, change and day is the API's; the card
  * decides only which figure is charted and how a change is coloured.
  */
-test('Site traffic shows GA4 figures with their change against the previous period', async () => {
+test('Site traffic distinguishes falling engagement from improving bounce rate and missing prior data', async () => {
   window.localStorage.clear()
   onTestFinished(() => window.localStorage.clear())
   onTestFinished(mockConnectedGa({}))
@@ -1685,16 +1685,7 @@ test('Site traffic shows GA4 figures with their change against the previous peri
   // A fall in engagement is bad news; a rise in sessions is good news.
   expect(within(tabs.getByRole('tab', { name: /^Sessions/ })).getByText('6.4%').className).toContain('text-positive')
   expect(within(tabs.getByRole('tab', { name: /^Engagement rate/ })).getByText('0.5%').className).toContain('text-negative')
-})
 
-test('a falling bounce rate reads as good news', async () => {
-  window.localStorage.clear()
-  onTestFinished(() => window.localStorage.clear())
-  onTestFinished(mockConnectedGa({}))
-
-  renderActivitySection()
-
-  const tabs = within(await screen.findByRole('tablist', { name: 'Site traffic figures' }))
   // Put Bounce rate in the fifth slot through its picker.
   fireEvent.change(screen.getByRole('combobox', { name: 'Figure 5' }), { target: { value: 'bounceRate' } })
   const bounce = await tabs.findByRole('tab', { name: 'Bounce rate 39.2%, down 1.8% vs prior 30 days, an improvement' })

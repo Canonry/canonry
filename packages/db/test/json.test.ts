@@ -1,34 +1,17 @@
-import { describe, it, expect } from 'vitest'
+import fc from 'fast-check'
+import { expect, test } from 'vitest'
 import { parseJsonColumn } from '../src/json.js'
 
-describe('parseJsonColumn', () => {
-  it('returns fallback for null', () => {
-    expect(parseJsonColumn(null, [])).toEqual([])
-  })
+test('preserves JSON column values and returns the supplied fallback only for missing or corrupt storage', () => {
+  const fallback = { url: '', events: [] as string[] }
+  expect(parseJsonColumn(null, fallback)).toBe(fallback)
+  expect(parseJsonColumn(undefined, fallback)).toBe(fallback)
+  expect(parseJsonColumn('', fallback)).toBe(fallback)
 
-  it('returns fallback for undefined', () => {
-    expect(parseJsonColumn(undefined, {})).toEqual({})
-  })
-
-  it('returns fallback for empty string', () => {
-    expect(parseJsonColumn('', [])).toEqual([])
-  })
-
-  it('returns fallback for invalid JSON', () => {
-    expect(parseJsonColumn('not-json', [])).toEqual([])
-  })
-
-  it('parses valid JSON array', () => {
-    expect(parseJsonColumn('["a","b"]', [])).toEqual(['a', 'b'])
-  })
-
-  it('parses valid JSON object', () => {
-    expect(parseJsonColumn('{"key":"value"}', {})).toEqual({ key: 'value' })
-  })
-
-  it('uses typed fallback', () => {
-    const fallback = { url: '', events: [] as string[] }
-    const result = parseJsonColumn<typeof fallback>(null, fallback)
-    expect(result).toBe(fallback)
-  })
+  fc.assert(fc.property(fc.jsonValue({ maxDepth: 3 }), value => {
+    const stored = JSON.stringify(value)
+    // Round-tripping through storage canonicalizes negative zero.
+    expect(JSON.stringify(parseJsonColumn(stored, fallback))).toBe(stored)
+    expect(parseJsonColumn(stored + '!', fallback)).toBe(fallback)
+  }), { seed: 480, numRuns: 24, examples: [[null], [false], [0], [['a', 'b']], [{ key: 'value' }]] })
 })

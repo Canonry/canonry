@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { bingIndexingRequestResponseDtoSchema, RunKinds } from '@canonry/canonry-contracts'
+import { bingIndexingRequestResponseDtoSchema, bingConnectionChanged, bingOAuthNotConfigured, bingSignInEnded, bingSignInNotSaved, RunKinds, RunStatuses } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   bingCrawlStats,
   bingKeywordDemand,
@@ -16,12 +17,11 @@ import {
   bingSitemaps,
   bingTrafficDaily,
   createClient,
-  migrate,
   projects,
   queries,
   runs,
 } from '@canonry/canonry-db'
-import { __resetBingThrottleCooldownForTest } from '@canonry/canonry-integration-bing'
+import { __resetBingThrottleCooldownForTest, BingAuthError } from '@canonry/canonry-integration-bing'
 import { bingRoutes } from '../src/bing.js'
 import type { BingConnectionRecord, BingConnectionStore } from '../src/bing.js'
 import { resolveBingWindow } from '../src/bing-data.js'
@@ -30,10 +30,12 @@ import { errorResponseFor } from '../src/error-response.js'
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../integration-bing/test/fixtures')
 const fixture = (name: string): string => fs.readFileSync(path.join(FIXTURES, name), 'utf8')
 
-function buildApp(onSyncRequested: (runId: string, projectId: string) => void, opts: { apiErrorEnvelope?: boolean } = {}) {
+function buildApp(
+  onSyncRequested: (runId: string, projectId: string) => void,
+  opts: { apiErrorEnvelope?: boolean; getCredential?: BingConnectionStore['getCredential'] } = {},
+) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-data-routes-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const connections = new Map<string, BingConnectionRecord>()
   const bingConnectionStore: BingConnectionStore = {
     getConnection: (domain) => connections.get(domain),
@@ -49,6 +51,7 @@ function buildApp(onSyncRequested: (runId: string, projectId: string) => void, o
       return next
     },
     deleteConnection: (domain) => connections.delete(domain),
+    getCredential: opts.getCredential,
   }
   const app = Fastify()
   app.decorate('db', db)
@@ -523,14 +526,13 @@ describe('Bing data routes', () => {
     })
   })
 
-  // A throttle passes, so once the client's retries run out the API answers
-  // it as the provider's 502 with reason provider-rate-limited (CLI exit 2),
-  // not the QUOTA_EXCEEDED 429 (exit 1) it used to be.
-  describe('a throttle, as the API answers it', () => {
+  describe('a failure, as the API answers it', () => {
     let enveloped: ReturnType<typeof buildApp>
+    /** What the connection calls Bing with, in place of its API key. */
+    let signIn: BingConnectionStore['getCredential']
 
     beforeAll(async () => {
-      enveloped = buildApp(vi.fn(), { apiErrorEnvelope: true })
+      enveloped = buildApp(vi.fn(), { apiErrorEnvelope: true, getCredential: project => signIn?.(project) })
       await enveloped.app.ready()
       const now = new Date().toISOString()
       enveloped.db.insert(projects).values({
@@ -541,11 +543,76 @@ describe('Bing data routes', () => {
       enveloped.connections.set('example.com', { domain: 'example.com', apiKey: 'test-key', siteUrl: 'https://example.com/', createdAt: now, updatedAt: now })
     })
 
+    beforeEach(() => { signIn = undefined })
+
     afterAll(async () => {
       await enveloped.app.close()
       fs.rmSync(enveloped.tmpDir, { recursive: true, force: true })
     })
 
+    // Bing's own refusals of a sign-in are 400s and 401s. None of them may
+    // reach a caller, who would take the 401 for the end of their own session.
+    it('says on every route how to replace a sign-in that ended, and calls Bing with nothing', async () => {
+      const calls = mockBing({})
+      signIn = ({ name }) => {
+        const ended = () => bingSignInEnded(name)
+        return { accountKey: 'account', accessToken: async () => { throw ended() }, ended }
+      }
+      const route = '/projects/test-project/bing'
+      const requests = [
+        { method: 'GET', url: `${route}/sites` },
+        { method: 'GET', url: `${route}/fetched-urls` },
+        { method: 'POST', url: `${route}/sitemaps`, payload: { sitemapUrl: 'https://example.com/sitemap.xml' } },
+        { method: 'POST', url: `${route}/inspect-url`, payload: { url: 'https://example.com/a' } },
+        { method: 'POST', url: `${route}/request-indexing`, payload: { urls: ['https://example.com/a', 'https://example.com/b'] } },
+      ] as const
+      const remediation = 'Sign in again. From the CLI: `canonry bing connect test-project --sign-in`.'
+      const message = `The Bing sign-in ended. ${remediation}`
+      for (const request of requests) {
+        const answer = await enveloped.app.inject(request)
+        expect(answer.statusCode, request.url).toBe(400)
+        expect(answer.json(), request.url).toEqual({
+          error: { code: 'VALIDATION_ERROR', message, details: { reason: 'bing-sign-in-ended', remediation } },
+        })
+      }
+      expect(calls).toEqual([])
+      expect(enveloped.db.select().from(runs).all()).toMatchObject([{ kind: RunKinds['bing-inspect'], status: RunStatuses.failed, error: message }])
+    })
+
+    it('marks URLs as not sent when the sign-in stopped working after the quota read, and sends nothing when it did before', async () => {
+      const causes = [
+        { error: new BingAuthError('Bing refused the sign-in request (503)', 503, true, '0'), code: 'PROVIDER_ERROR', says: 'could not be renewed' },
+        { error: bingSignInEnded('test-project'), code: 'VALIDATION_ERROR', says: '--sign-in' },
+        { error: bingOAuthNotConfigured(), code: 'VALIDATION_ERROR', says: '--client-id' },
+        { error: bingConnectionChanged(), code: 'VALIDATION_ERROR', says: 'Try again.' },
+        { error: bingSignInNotSaved(), code: 'PROVIDER_ERROR', says: 'config.yaml' },
+      ]
+      for (const { error, code, says } of causes) {
+        let works = 1
+        signIn = () => ({ accountKey: 'account', accessToken: async () => { if (works-- > 0) return 'token'; throw error }, ended: () => error })
+        const submit = () => enveloped.app.inject({
+          method: 'POST', url: '/projects/test-project/bing/request-indexing', payload: { urls: ['https://example.com/a', 'https://example.com/b'] },
+        })
+        const calls = mockBing({ GetUrlSubmissionQuota: { body: '{"d":{"DailyQuota":100,"MonthlyQuota":1000}}' } })
+        const answer = await submit()
+        expect(answer.statusCode).toBe(200)
+        const { results } = bingIndexingRequestResponseDtoSchema.parse(answer.json())
+        expect(results).toMatchObject(['a', 'b'].map(page => ({
+          url: `https://example.com/${page}`, status: 'error', code, sent: false, error: expect.stringContaining(says),
+        })))
+        expect(calls.map(call => call.method)).toEqual(['GetUrlSubmissionQuota'])
+
+        // Now it fails for the quota read already. One refusal says it once, except that Bing being away blocks nothing.
+        const refused = await submit()
+        if (error instanceof BingAuthError) expect(refused.statusCode).toBe(200)
+        else expect([refused.statusCode, refused.json()]).toEqual([error.statusCode, error.toJSON()])
+        expect(calls).toHaveLength(1)
+      }
+    })
+
+    // A throttle passes, so once the client's retries run out the API answers
+    // it as the provider's 502 with reason provider-rate-limited (CLI exit 2),
+    // not the QUOTA_EXCEEDED 429 (exit 1) it used to be.
     it('answers a live read Bing throttled with its 400 ThrottleHost, after the client retried it', async () => {
       let calls = 0
       // Retry-After: 0 keeps the client's throttle retries instant.

@@ -1,3 +1,4 @@
+import { queryProviderKey } from '../src/snapshot-key.js'
 import { describe, it, expect } from 'vitest'
 import { generateInsights, QUERY_LEVEL_PROVIDER } from '../src/insights.js'
 import type { Regression, Gain, HealthScore, CauseAnalysis, GenerateInsightsInput } from '../src/index.js'
@@ -92,7 +93,7 @@ describe('generateInsights', () => {
       { query: 'k1', provider: 'chatgpt', currentRunId: 'r2', previousRunId: 'r1' },
     ]
     const causes = new Map<string, CauseAnalysis>([
-      ['k1:chatgpt', { cause: 'competitor_gain', competitorDomain: 'rival.com', details: 'Competitor rival.com displaced us' }],
+      [queryProviderKey(regressions[0]!), { cause: 'competitor_gain', competitorDomain: 'rival.com', details: 'Competitor rival.com displaced us' }],
     ])
 
     const insights = generateInsights(makeInput({ regressions, causes }))

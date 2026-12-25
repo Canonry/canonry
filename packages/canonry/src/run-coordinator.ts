@@ -75,6 +75,23 @@ export type AeroEventContext =
       criticalOrHigh: number
     }
 
+interface RunCompletionPolicy {
+  probe: boolean
+  recordAnswers: boolean
+  wakeSentiment: boolean
+}
+
+/** Scope and plan completeness further restrict derived work, never evidence. */
+function runCompletionPolicy(kind: RunKind, trigger: string | undefined, status: string | undefined): RunCompletionPolicy {
+  const probe = trigger === RunTriggers.probe
+  const answers = !probe && kind === RunKinds['answer-visibility']
+  return {
+    probe,
+    recordAnswers: answers && (status === RunStatuses.completed || status === RunStatuses.partial),
+    wakeSentiment: answers && status === RunStatuses.completed,
+  }
+}
+
 /**
  * Post-run orchestrator that dispatches to multiple subscribers with
  * failure isolation. One subscriber failing must not starve the others.
@@ -108,7 +125,8 @@ export class RunCoordinator {
     // no Aero wake-up. Skip the entire post-run pipeline. The dashboard +
     // analytics endpoints filter trigger='probe' separately so the snapshots
     // never feed aggregations either.
-    if (runRow?.trigger === RunTriggers.probe) {
+    const policy = runCompletionPolicy(kind, runRow?.trigger, runRow?.status)
+    if (policy.probe) {
       log.info('probe.skip-side-effects', { runId, projectId, kind })
       return
     }
@@ -116,11 +134,7 @@ export class RunCoordinator {
     // Answer evidence, not a conclusion about the run: a partial run or an
     // incomplete plan run still stored real answers, so this runs before the
     // completeness gate below.
-    if (
-      kind === RunKinds['answer-visibility']
-      && (runRow?.status === RunStatuses.completed || runRow?.status === RunStatuses.partial)
-      && this.onAnswersRecorded
-    ) {
+    if (policy.recordAnswers && this.onAnswersRecorded) {
       try { await this.onAnswersRecorded(runId, projectId) }
       catch (err) { log.error('answers-recorded.failed', { runId, projectId, error: describeError(err) }) }
     }
@@ -161,7 +175,7 @@ export class RunCoordinator {
       return
     }
 
-    if (kind === RunKinds['answer-visibility'] && runRow?.status === 'completed' && this.onSentimentCompleted) {
+    if (policy.wakeSentiment && this.onSentimentCompleted) {
       try { await this.onSentimentCompleted(runId, projectId) }
       catch { log.error('sentiment.wakeup-failed', { runId, projectId }) }
     }

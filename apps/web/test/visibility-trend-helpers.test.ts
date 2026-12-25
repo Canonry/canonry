@@ -2,15 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { compileQueryClassifier } from '@canonry/canonry-contracts'
 import type { BrandMetricsDto, ModelAttribution, ModelEvidenceState, ModelPointerChangeDisclosure } from '@canonry/canonry-contracts'
 import {
-  buildMentionShareTrendRows,
   providerDisplayName,
   buildSelectedTrendRows,
-  buildTrendRows,
   partitionModelAttributionEvents,
   truncatedProviderCounts,
   formatMixedModels,
   formatModelEvidence,
-  groupModelAttributionEvents,
   isPerplexityPreset,
   modelChangeRows,
   querySetChanges,
@@ -37,7 +34,7 @@ import {
   MENTIONED_KEY,
   normalizeProviderKey,
 } from '../src/lib/visibility-trend-helpers.js'
-import { observedInstant } from '../src/components/shared/ChartPrimitives.js'
+import { observedInstant, providerSeriesColor } from '../src/components/shared/ChartPrimitives.js'
 import { AINYC_SWEEP_TIMES, ainycMetrics } from './ainyc-visibility-fixture.js'
 import { cancelledSweepBetweenMetrics, removedAndReAddedMetrics, roundTripInsidePointMetrics } from './basket-scenarios-fixture.js'
 
@@ -74,54 +71,39 @@ function dto(buckets: BrandMetricsDto['buckets']): BrandMetricsDto {
   }
 }
 
-describe('buildTrendRows — overall mode', () => {
-  it('plots the single metric the toggle selects (cited / mentioned), 0-100', () => {
+describe('buildSelectedTrendRows', () => {
+  it('selects the requested signal and rounds plotted values without rounding the underlying rates', () => {
     const d = dto([
-      bucket('2026-04-01', { gemini: provider(0.25, 0.1) }, { citationRate: 0.25, mentionRate: 0.1 }),
-      bucket('2026-04-08', { gemini: provider(0.5, 0.4) }, { citationRate: 0.5, mentionRate: 0.4 }),
+      bucket('2026-04-01', {}, { citationRate: 0.0004, mentionRate: 0.3333 }),
+      bucket('2026-04-08', {}, { citationRate: 0.9996, mentionRate: 0 }),
     ])
-
-    const cited = buildTrendRows(d, 'cited', 'overall')
+    const cited = buildSelectedTrendRows(d, 'cited', 'overall')
     expect(cited.series).toEqual([CITED_KEY])
-    expect(cited.rows.map(r => r[CITED_KEY])).toEqual([25, 50])
-    expect(cited.rows[0]![MENTIONED_KEY]).toBeUndefined()
-
-    const mentioned = buildTrendRows(d, 'mentioned', 'overall')
+    expect(cited.rows).toEqual([{ date: '2026-04-01', [CITED_KEY]: 0 }, { date: '2026-04-08', [CITED_KEY]: 100 }])
+    const mentioned = buildSelectedTrendRows(d, 'mentioned', 'overall')
     expect(mentioned.series).toEqual([MENTIONED_KEY])
-    expect(mentioned.rows.map(r => r[MENTIONED_KEY])).toEqual([10, 40])
-    expect(mentioned.rows[0]![CITED_KEY]).toBeUndefined()
+    expect(mentioned.rows).toEqual([{ date: '2026-04-01', [MENTIONED_KEY]: 33.3 }, { date: '2026-04-08', [MENTIONED_KEY]: 0 }])
+    expect(plottedMetricRates(d, 'cited')).toEqual([0.0004, 0.9996])
+    expect(plottedMetricRates(d, 'mentioned')).toEqual([0.3333, 0])
   })
 
-  it('rounds to one decimal place', () => {
-    const d = dto([bucket('2026-04-01', { gemini: provider(1 / 3, 0) }, { citationRate: 1 / 3, mentionRate: 0 })])
-    expect(buildTrendRows(d, 'cited', 'overall').rows[0]![CITED_KEY]).toBe(33.3)
-  })
-})
-
-describe('buildTrendRows — byProvider mode', () => {
-  it('returns the sorted union of providers across all buckets', () => {
+  it('orders engines, plots gaps and reads the latest measured point for each signal', () => {
     const d = dto([
-      bucket('2026-04-01', { openai: provider(0.5, 0.5), gemini: provider(0.25, 0.25) }),
-      bucket('2026-04-08', { gemini: provider(0.75, 0.5), claude: provider(1, 1) }),
+      bucket('2026-04-01', { openai: provider(0.5, 0.4), gemini: provider(0.25, 0.2), ['__proto__']: provider(0, 1) }),
+      bucket('2026-04-08', { gemini: provider(0.7504, 0.5), claude: provider(1, 1), date: provider(0.5, 0), constructor: provider(0.25, 1) }),
     ])
-    expect(buildTrendRows(d, 'cited', 'byProvider').series).toEqual(['claude', 'gemini', 'openai'])
-  })
-
-  it('emits null for a provider absent from a bucket (so the line bridges the gap)', () => {
-    const d = dto([
-      bucket('2026-04-01', { gemini: provider(0.5, 0.5) }),
-      bucket('2026-04-08', { gemini: provider(0.75, 0.5), claude: provider(1, 1) }),
+    const { series, rows } = buildSelectedTrendRows(d, 'cited', 'byProvider')
+    expect(series).toEqual(['__proto__', 'claude', 'constructor', 'date', 'gemini', 'openai'])
+    expect(rows.map(row => row.date)).toEqual(['2026-04-01', '2026-04-08'])
+    expect(rows.map(row => series.map(name => row[`provider:${name}`]))).toEqual([
+      [0, null, null, null, 25, 50],
+      [null, 100, 25, 50, 75, null],
     ])
-    const { rows } = buildTrendRows(d, 'cited', 'byProvider')
-    expect(rows[0]!.claude).toBeNull()
-    expect(rows[0]!.gemini).toBe(50)
-    expect(rows[1]!.claude).toBe(100)
-    expect(rows[1]!.gemini).toBe(75)
-  })
-
-  it('selects the mention rate when metric is mentioned', () => {
-    const d = dto([bucket('2026-04-01', { gemini: provider(0.5, 0.2) })])
-    expect(buildTrendRows(d, 'mentioned', 'byProvider').rows[0]!.gemini).toBe(20)
+    expect(buildSelectedTrendRows(d, 'mentioned', 'byProvider').rows[0]!['provider:gemini']).toBe(20)
+    expect(latestProviderRate(d, 'gemini', 'cited')).toBe(0.7504)
+    expect(latestProviderRate(d, 'gemini', 'mentioned')).toBe(0.5)
+    expect(latestProviderRate(d, 'openai', 'cited')).toBe(0.5)
+    expect(latestProviderRate(d, 'local', 'cited')).toBeNull()
   })
 
   it('degrades to no provider lines when buckets omit byProvider (older backend ≤4.67.0)', () => {
@@ -139,14 +121,15 @@ describe('buildTrendRows — byProvider mode', () => {
       queryChanges: [],
     } as unknown as BrandMetricsDto
 
-    const res = buildTrendRows(legacy, 'cited', 'byProvider')
+    const res = buildSelectedTrendRows(legacy, 'cited', 'byProvider')
     expect(res.series).toEqual([])
     expect(res.hasData).toBe(true)
     expect(res.rows).toEqual([{ date: '2026-04-01' }])
+    expect(res.singleBucket).toBe(true)
   })
 })
 
-describe('buildTrendRows — cited rates that were not measured', () => {
+describe('buildSelectedTrendRows — cited rates that were not measured', () => {
   it('plots a gap where no answer carried sources, never a point at 0', () => {
     // Local has no web access: its cited rate is null while its mention rate is real.
     const local = { citationRate: null, cited: 0, total: 4, citationNotMeasured: 4, mentionRate: 0.5, mentionedCount: 2 }
@@ -154,30 +137,27 @@ describe('buildTrendRows — cited rates that were not measured', () => {
       bucket('2026-04-01', { gemini: provider(0.5, 0.5), local }),
       { ...bucket('2026-04-08', { local }), citationRate: null },
     ])
-    expect(buildTrendRows(d, 'cited', 'overall').rows.map(row => row[CITED_KEY])).toEqual([50, null])
-    expect(buildTrendRows(d, 'cited', 'byProvider').rows.map(row => row.local)).toEqual([null, null])
-    expect(buildTrendRows(d, 'mentioned', 'byProvider').rows.map(row => row.local)).toEqual([50, 50])
+    expect(buildSelectedTrendRows(d, 'cited', 'overall').rows.map(row => row[CITED_KEY])).toEqual([50, null])
+    expect(buildSelectedTrendRows(d, 'cited', 'byProvider').rows.map(row => row['provider:local'])).toEqual([null, null])
+    expect(buildSelectedTrendRows(d, 'mentioned', 'byProvider').rows.map(row => row['provider:local'])).toEqual([50, 50])
   })
 })
 
-describe('buildTrendRows — data flags', () => {
+describe('buildSelectedTrendRows — data flags', () => {
   it('reports no data for empty buckets without throwing', () => {
-    const res = buildTrendRows(dto([]), 'cited', 'overall')
-    expect(res.rows).toEqual([])
-    expect(res.hasData).toBe(false)
-    expect(res.singleBucket).toBe(false)
-  })
-
-  it('flags a single bucket', () => {
-    const res = buildTrendRows(dto([bucket('2026-04-01', { gemini: provider(0.5, 0.5) })]), 'cited', 'overall')
-    expect(res.hasData).toBe(true)
-    expect(res.singleBucket).toBe(true)
+    const d = dto([])
+    expect(buildSelectedTrendRows(d, 'cited', 'overall')).toMatchObject({ rows: [], hasData: false, singleBucket: false })
+    expect(latestProviderRate(d, 'gemini', 'cited')).toBeNull()
+    expect(plottedMetricRates(d, 'cited')).toEqual([])
+    expect(plottedMetricRates(d, 'mentionShare')).toEqual([])
   })
 })
 
 describe('model attribution helpers', () => {
   it('normalizes provider keys so trend series can join analytics evidence safely', () => {
     expect(normalizeProviderKey(' Gemini ')).toBe('gemini')
+    expect(providerSeriesColor('__proto__')).toEqual(expect.any(String))
+    expect(providerSeriesColor('constructor')).toEqual(expect.any(String))
   })
 
   it('formats known, unknown, and mixed evidence without pretending mixed evidence is a selected model', () => {
@@ -212,7 +192,7 @@ describe('model attribution helpers', () => {
   })
 
   it('groups categorical evidence changes by existing trend bucket for chart markers and summaries', () => {
-    const events = groupModelAttributionEvents({
+    const { buckets, beforeWindow } = partitionModelAttributionEvents({
       gemini: {
         latestObservation: { observedAt: '2026-04-08T09:00:00.000Z', state: { status: 'known', model: 'gemini-2.5-flash' } },
         events: [{
@@ -224,7 +204,8 @@ describe('model attribution helpers', () => {
       },
     })
 
-    expect(events).toEqual([{
+    expect(beforeWindow).toEqual([])
+    expect(buckets).toEqual([{
       bucketStartDate: '2026-04-08',
       events: [{ provider: 'gemini', event: {
         observedAt: '2026-04-08T09:00:00.000Z',
@@ -236,111 +217,32 @@ describe('model attribution helpers', () => {
   })
 })
 
-describe('buildMentionShareTrendRows', () => {
-  it('plots bucket mention share as percentages', () => {
-    const d = dto([
-      { ...bucket('2026-04-01', { gemini: provider(0.25, 0.1) }), mentionShare: { scope: 'non-brand' as const, rate: 0.25, projectMentionSnapshots: 1, competitorMentionSnapshots: 3 } },
-      { ...bucket('2026-04-08', { gemini: provider(0.5, 0.4) }), mentionShare: { scope: 'non-brand' as const, rate: 0.75, projectMentionSnapshots: 3, competitorMentionSnapshots: 1 } },
-    ])
-
-    const res = buildMentionShareTrendRows(d)
-    expect(res.series).toEqual([MENTION_SHARE_KEY])
-    expect(res.rows.map(r => r[MENTION_SHARE_KEY])).toEqual([25, 75])
-    expect(res.hasData).toBe(true)
-  })
-
+describe('mention-share trends', () => {
   it('emits null when a bucket has no competitive brand mentions', () => {
     const d = dto([
       { ...bucket('2026-04-01', { gemini: provider(0.25, 0.1) }), mentionShare: { scope: 'non-brand' as const, rate: null, projectMentionSnapshots: 0, competitorMentionSnapshots: 0 } },
       { ...bucket('2026-04-08', { gemini: provider(0.5, 0.4) }), mentionShare: { scope: 'non-brand' as const, rate: 0.5, projectMentionSnapshots: 1, competitorMentionSnapshots: 1 } },
     ])
 
-    const res = buildMentionShareTrendRows(d)
+    const res = buildSelectedTrendRows(d, 'mentionShare', 'byProvider')
     expect(res.rows[0]![MENTION_SHARE_KEY]).toBeNull()
     expect(res.rows[1]![MENTION_SHARE_KEY]).toBe(50)
     expect(res.singleBucket).toBe(true)
   })
 })
 
-describe('buildSelectedTrendRows', () => {
-  it('delegates mentioned and cited metrics to the presence trend builder', () => {
-    const d = dto([
-      bucket('2026-04-01', { gemini: provider(0.25, 0.1) }, { citationRate: 0.25, mentionRate: 0.1 }),
-    ])
-
-    expect(buildSelectedTrendRows(d, 'mentioned', 'overall')).toEqual(buildTrendRows(d, 'mentioned', 'overall'))
-    expect(buildSelectedTrendRows(d, 'cited', 'byProvider')).toEqual(buildTrendRows(d, 'cited', 'byProvider'))
-  })
-
-  it('uses mention-share rows regardless of requested series mode', () => {
-    const d = dto([
-      { ...bucket('2026-04-01', { gemini: provider(0.25, 0.1) }), mentionShare: { scope: 'non-brand' as const, rate: 0.25, projectMentionSnapshots: 1, competitorMentionSnapshots: 3 } },
-    ])
-
-    expect(buildSelectedTrendRows(d, 'mentionShare', 'byProvider')).toEqual(buildMentionShareTrendRows(d))
-  })
-})
-
-describe('latestProviderRate', () => {
-  it('returns the API rate behind the right end of the line, unrounded', () => {
-    const d = dto([
-      bucket('2026-04-01', { gemini: provider(0.25, 0.1), openai: provider(0.5, 0.4) }),
-      bucket('2026-04-08', { gemini: provider(0.7504, 0.5) }),
-    ])
-    // gemini is in both buckets → its latest cited rate is bucket 2's. The
-    // chart row for that point is rounded to the axis (75); the rate is not.
-    expect(buildTrendRows(d, 'cited', 'byProvider').rows[1]!.gemini).toBe(75)
-    expect(latestProviderRate(d, 'gemini', 'cited')).toBe(0.7504)
-    expect(latestProviderRate(d, 'gemini', 'mentioned')).toBe(0.5)
-  })
-
-  it('skips buckets the engine is missing from, so the value matches the visible line end', () => {
-    const d = dto([
-      bucket('2026-04-01', { openai: provider(0.5, 0.4) }),
-      bucket('2026-04-08', { gemini: provider(0.75, 0.5) }),
-    ])
-    // openai only has data in bucket 1; its bucket 2 row is null. Latest = 0.5, not null.
-    expect(buildTrendRows(d, 'cited', 'byProvider').rows[1]!.openai).toBeNull()
-    expect(latestProviderRate(d, 'openai', 'cited')).toBe(0.5)
-  })
-
-  it('returns null for an engine that never appears', () => {
-    const d = dto([bucket('2026-04-01', { gemini: provider(0.5, 0.5) })])
-    expect(latestProviderRate(d, 'claude', 'cited')).toBeNull()
-  })
-
-  it('returns null for empty buckets', () => {
-    expect(latestProviderRate(dto([]), 'gemini', 'cited')).toBeNull()
-  })
-})
-
 describe('plottedMetricRates', () => {
-  it('returns each bucket overall rate for the selected presence metric, oldest first and unrounded', () => {
-    const d = dto([
-      bucket('2026-04-01', {}, { citationRate: 0.0004, mentionRate: 0.3333 }),
-      bucket('2026-04-08', {}, { citationRate: 0.9996, mentionRate: 0 }),
-    ])
-    // The chart rows round these to the axis (0 and 100); the rates keep what
-    // the API sent, so text can still read <0.1% and >99.9%.
-    expect(buildTrendRows(d, 'cited', 'overall').rows.map(row => row[CITED_KEY])).toEqual([0, 100])
-    expect(plottedMetricRates(d, 'cited')).toEqual([0.0004, 0.9996])
-    expect(plottedMetricRates(d, 'mentioned')).toEqual([0.3333, 0])
-  })
-
   it('returns only the buckets that plot a mention-share point', () => {
     const d = dto([
       { ...bucket('2026-04-01', {}), mentionShare: { scope: 'non-brand' as const, rate: 0.25, projectMentionSnapshots: 1, competitorMentionSnapshots: 3 } },
       { ...bucket('2026-04-08', {}), mentionShare: { scope: 'non-brand' as const, rate: null, projectMentionSnapshots: 0, competitorMentionSnapshots: 0 } },
       { ...bucket('2026-04-15', {}), mentionShare: { scope: 'non-brand' as const, rate: 0.6667, projectMentionSnapshots: 2, competitorMentionSnapshots: 1 } },
     ])
-    const plotted = buildMentionShareTrendRows(d).rows.filter(row => typeof row[MENTION_SHARE_KEY] === 'number')
+    const plotted = buildSelectedTrendRows(d, 'mentionShare', 'overall')
+    expect(plotted.series).toEqual([MENTION_SHARE_KEY])
+    expect(plotted.rows.map(row => row[MENTION_SHARE_KEY])).toEqual([25, null, 66.7])
+    expect(plotted.hasData).toBe(true)
     expect(plottedMetricRates(d, 'mentionShare')).toEqual([0.25, 0.6667])
-    expect(plotted).toHaveLength(plottedMetricRates(d, 'mentionShare').length)
-  })
-
-  it('returns nothing for empty buckets', () => {
-    expect(plottedMetricRates(dto([]), 'cited')).toEqual([])
-    expect(plottedMetricRates(dto([]), 'mentionShare')).toEqual([])
   })
 })
 
@@ -412,7 +314,7 @@ describe('partitionModelAttributionEvents', () => {
 
   it('separates the two kinds when a provider has both', () => {
     const partition = partitionModelAttributionEvents({
-      gemini: {
+      ['__proto__']: {
         latestObservation,
         events: [
           {
@@ -432,25 +334,8 @@ describe('partitionModelAttributionEvents', () => {
       },
     })
 
-    expect(partition.buckets.map(bucket => bucket.bucketStartDate)).toEqual(['2026-04-08'])
+    expect(partition.buckets.map(bucket => [bucket.bucketStartDate, bucket.events[0]?.provider])).toEqual([['2026-04-08', '__proto__']])
     expect(partition.beforeWindow.map(row => row.event.observedAt)).toEqual(['2026-04-02T09:00:00.000Z'])
-  })
-
-  it('leaves an all-in-window attribution grouped exactly as before', () => {
-    const attribution = {
-      gemini: {
-        latestObservation,
-        events: [{
-          observedAt: '2026-04-08T09:00:00.000Z',
-          bucketStartDate: '2026-04-08',
-          from: { status: 'known', model: 'gemini-2.0-flash' },
-          to: { status: 'known', model: 'gemini-2.5-flash' },
-        }],
-      },
-    } as const
-    expect(partitionModelAttributionEvents(attribution).buckets)
-      .toEqual(groupModelAttributionEvents(attribution))
-    expect(partitionModelAttributionEvents(attribution).beforeWindow).toEqual([])
   })
 })
 
@@ -763,11 +648,7 @@ describe('the change figure (decision 3)', () => {
     })
     expect(showsChangeFigure(shift, 'mentioned', 'non-brand', classify)).toBe(false)
     expect(showsChangeFigure(shift, 'cited', 'non-brand', classify)).toBe(false)
-  })
-
-  it('keeps mention share\'s change when every added query is branded, since it reads non-brand answers only', () => {
-    const metrics = ainyc('all')
-    const shift = querySetShift(metrics.buckets, readBasketChanges(metrics))
+    // Only non-brand mention share is unaffected by the branded additions.
     expect(showsChangeFigure(shift, 'mentionShare', 'non-brand', classify)).toBe(true)
     // Pooled mention share reads branded answers too, and no classifier means no proof.
     expect(showsChangeFigure(shift, 'mentionShare', 'pooled', classify)).toBe(false)

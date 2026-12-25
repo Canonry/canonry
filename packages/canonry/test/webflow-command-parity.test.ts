@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -10,10 +11,7 @@ import { createCanonryMcpServer, getCanonryMcpTools, type CanonryMcpScope } from
 import { invokeCli } from './cli-test-utils.js'
 
 let api: ApiClient
-vi.mock('../src/client.js', async load => ({
-  ...await load<typeof import('../src/client.js')>(),
-  createApiClient: () => api,
-}))
+mockApiClient(() => api)
 
 const project = 'example'
 const siteId = '12345678901234567890abcd'

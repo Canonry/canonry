@@ -75,6 +75,15 @@ describe('measurement service contracts', () => {
   })
 
   it('rejects malformed expected-slot manifests', () => {
+    const first = { executionId: 'group\u0000north', queryText: 'homes', provider: 'Primary', context: null }
+    const other = { ...first, executionId: 'group', provider: 'north\u0000primary' }
+    expect(measurementRunManifestV1Schema.safeParse({ schemaVersion: 1, expectedSlots: [first, other] }).success).toBe(true)
+    const duplicate = measurementRunManifestV1Schema.safeParse({
+      schemaVersion: 1, expectedSlots: [first, { ...first, provider: ' primary ' }],
+    })
+    expect(duplicate.error?.issues).toMatchObject([
+      { code: 'custom', path: ['expectedSlots', 1], message: 'Duplicate expected provider slot' },
+    ])
     expect(measurementRunManifestV1Schema.safeParse({
       schemaVersion: 1,
       expectedSlots: [{ executionId: 'exec-a', queryText: 'homes', provider: 'gemini' }],

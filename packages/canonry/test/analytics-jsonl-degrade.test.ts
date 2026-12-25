@@ -1,27 +1,15 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { captureLog } from './helpers/command-output.js'
 import type { BrandMetricsDto, GapAnalysisDto, SourceBreakdownDto } from '@canonry/canonry-contracts'
 
 const mockGetMetrics = vi.fn()
 const mockGetReport = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getAnalyticsMetrics: mockGetMetrics,
-    getAnalyticsReport: mockGetReport,
-  }),
+mockApiClient(() => ({
+  getAnalyticsMetrics: mockGetMetrics,
+  getAnalyticsReport: mockGetReport,
 }))
-
-/** Capture console.log lines (the json / jsonl degrade path uses console.log). */
-function captureLog(fn: () => Promise<void>): Promise<string> {
-  const logs: string[] = []
-  const origLog = console.log
-  console.log = (...args: unknown[]) => logs.push(args.join(' '))
-  return fn()
-    .finally(() => {
-      console.log = origLog
-    })
-    .then(() => logs.join('\n'))
-}
 
 const { showAnalytics } = await import('../src/commands/analytics.js')
 
@@ -50,14 +38,16 @@ describe('showAnalytics — jsonl degrades to the json document', () => {
     mockGetReport.mockResolvedValue({ metrics, gaps, sources })
   })
 
-  it('format=jsonl emits parseable JSON equal to format=json (the degrade)', async () => {
+  it('emits the same document for JSON and JSONL', async () => {
     const jsonOut = await captureLog(() => showAnalytics('demo', { format: 'json' }))
     const jsonlOut = await captureLog(() => showAnalytics('demo', { format: 'jsonl' }))
 
     // jsonl emits the same JSON document as json — byte-identical, both parseable.
     expect(jsonlOut).toBe(jsonOut)
-    expect(JSON.parse(jsonlOut)).toEqual(JSON.parse(jsonOut))
     expect(JSON.parse(jsonlOut)).toMatchObject({ metrics, gaps, sources })
+    expect(jsonlOut).not.toMatch(/Citation Rate Trends/)
+    expect(jsonlOut).not.toMatch(/Brand Gap Analysis/)
+    expect(jsonlOut).not.toMatch(/Source Origin Breakdown/)
   })
 
   it('format=jsonl with a single feature emits only that feature, equal to json', async () => {
@@ -69,13 +59,6 @@ describe('showAnalytics — jsonl degrades to the json document', () => {
     expect(parsed).toHaveProperty('metrics')
     expect(parsed).not.toHaveProperty('gaps')
     expect(parsed).not.toHaveProperty('sources')
-  })
-
-  it('format=jsonl does NOT print the human metrics table', async () => {
-    const out = await captureLog(() => showAnalytics('demo', { format: 'jsonl' }))
-    expect(out).not.toMatch(/Citation Rate Trends/)
-    expect(out).not.toMatch(/Brand Gap Analysis/)
-    expect(out).not.toMatch(/Source Origin Breakdown/)
   })
 
   it('no format → human text output is unchanged (prints the decorated tables)', async () => {

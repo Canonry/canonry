@@ -5,7 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { stringify } from 'yaml'
-import { createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { type DatabaseClient } from '@canonry/canonry-db'
 import { localAdapter } from '@canonry/canonry-provider-local'
 import { createServer } from '../src/server.js'
 import { loadConfig, type CanonryConfig } from '../src/config.js'
@@ -72,8 +73,7 @@ beforeEach(() => {
     apiKey: 'cnry_provider_connection_test', port: 4100,
     agent: { mode: 'disabled' }, providers: {},
   }
-  db = createClient(config.database)
-  migrate(db)
+  db = createTestDatabase(config.database)
 })
 
 afterEach(async () => {
@@ -82,6 +82,7 @@ afterEach(async () => {
   for (const close of closers.splice(0)) await close()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
+  db.$client.close()
   fs.rmSync(directory, { recursive: true, force: true })
 })
 

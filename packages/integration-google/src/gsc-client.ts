@@ -1,4 +1,4 @@
-import { GSC_API_BASE, URL_INSPECTION_API, GSC_MAX_ROWS_PER_REQUEST, INDEXING_API_BASE, GOOGLE_REQUEST_TIMEOUT_MS, GSC_MAX_PAGES } from './constants.js'
+import { GSC_API_BASE, URL_INSPECTION_API, GSC_MAX_ROWS_PER_REQUEST, INDEXING_API, INDEXING_API_BASE, SEARCH_CONSOLE_API, GOOGLE_REQUEST_TIMEOUT_MS, GSC_MAX_PAGES } from './constants.js'
 import {
   describeFetchError, gscPlatformPropertyIdSchema, GscReportDimensions, GscReportScopes, gscReportValidationError,
   inclusiveDayCount, isRetryableHttpError, retryAfterDelayMs, withRetry,
@@ -154,7 +154,8 @@ async function gscFetchResponse(accessToken: string, url: string, opts?: { metho
     if (accessToken) {
       sanitizedDetail = sanitizedDetail.replace(new RegExp(escapeRegExp(accessToken), 'g'), '***')
     }
-    throw new GoogleApiError(`GSC API error (${res.status}): ${sanitizedDetail}`, res.status, res.headers.get('retry-after'))
+    const api = url.startsWith(INDEXING_API_BASE) ? INDEXING_API : SEARCH_CONSOLE_API
+    throw new GoogleApiError(`GSC API error (${res.status}): ${sanitizedDetail}`, res.status, res.headers.get('retry-after'), api)
   }
 
   return res
@@ -210,20 +211,31 @@ export async function submitSitemap(accessToken: string, siteUrl: string, sitema
 
 export type FetchGscReportOptions = Required<Omit<GscReportParams, 'siteUrl' | 'view'>>
 
+function reportRowLimit(dimension: FetchGscReportOptions['dimension'], limit: number): number {
+  return dimension === GscReportDimensions.total ? 1 : limit
+}
+
+/** Position is absent for generative AI. A position would indicate an unscoped result. */
+function matchesReportScope(
+  scope: FetchGscReportOptions['scope'],
+  finitePosition: boolean | undefined,
+): boolean {
+  return finitePosition === undefined || (scope !== GscReportScopes.generativeAi && finitePosition)
+}
+
 function isReportPage(data: unknown, { dimension, scope, limit }: FetchGscReportOptions): data is GscReportResponse {
   if (!data || typeof data !== 'object' || Array.isArray(data) || 'error' in data) return false
   if ('responseAggregationType' in data && typeof data.responseAggregationType !== 'string') return false
   // Google omits rows when a property has no impressions for the requested scope.
   if (!('rows' in data)) return true
   const grouped = dimension !== GscReportDimensions.total
-  if (!Array.isArray(data.rows) || data.rows.length > (grouped ? limit : 1)) return false
+  if (!Array.isArray(data.rows) || data.rows.length > reportRowLimit(dimension, limit)) return false
   return data.rows.every((row: unknown) =>
     typeof row === 'object' && row !== null
     && 'clicks' in row && typeof row.clicks === 'number' && Number.isFinite(row.clicks) && row.clicks >= 0
     && 'impressions' in row && typeof row.impressions === 'number' && Number.isFinite(row.impressions) && row.impressions >= 0
     && 'ctr' in row && typeof row.ctr === 'number' && row.ctr >= 0 && row.ctr <= 1
-    // A response with position may be overall traffic returned by an API that ignored scope.
-    && (!('position' in row) || (scope !== GscReportScopes.generativeAi && Number.isFinite(row.position)))
+    && matchesReportScope(scope, 'position' in row ? Number.isFinite(row.position) : undefined)
     && (grouped
       ? 'keys' in row && Array.isArray(row.keys) && row.keys.length === 1 && typeof row.keys[0] === 'string'
       : !('keys' in row) || (Array.isArray(row.keys) && row.keys.length === 0)),
@@ -279,6 +291,15 @@ export interface FetchSearchAnalyticsOptions {
   dimensions?: string[]
   query?: string
   page?: string
+  /** Runs before each page's request. A sync passes its run check: throwing stops paging. */
+  beforeRequest?: () => void
+}
+
+// A full last page cannot tell us whether a sync is complete. Probe one
+// more row at the boundary before letting the sync replace stored rows.
+function searchAnalyticsPage(offset: number, received: number): 'done' | 'more' | 'overflow' {
+  if (offset + received > GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES) return 'overflow'
+  return received < GSC_MAX_ROWS_PER_REQUEST ? 'done' : 'more'
 }
 
 export async function fetchSearchAnalytics(
@@ -295,15 +316,13 @@ export async function fetchSearchAnalytics(
   const dimensions = opts.dimensions ?? ['query', 'page', 'country', 'device', 'date']
 
   for (;;) {
-    if (startRow >= GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES) {
-      gscClientLog('error', 'pagination.safety-limit', { siteUrl, startRow, maxRows: GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES })
-      break
-    }
+    const atLimit = startRow >= GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES
+    opts.beforeRequest?.()
     const requestBody: GscSearchAnalyticsRequest = {
       startDate: opts.startDate,
       endDate: opts.endDate,
       dimensions,
-      rowLimit: GSC_MAX_ROWS_PER_REQUEST,
+      rowLimit: atLimit ? 1 : GSC_MAX_ROWS_PER_REQUEST,
       startRow,
     }
 
@@ -324,11 +343,14 @@ export async function fetchSearchAnalytics(
     )
 
     const rows = data.rows ?? []
-    allRows.push(...rows)
-
-    if (rows.length < GSC_MAX_ROWS_PER_REQUEST) {
-      break
+    const action = searchAnalyticsPage(startRow, rows.length)
+    if (action === 'overflow') {
+      const maxRows = GSC_MAX_ROWS_PER_REQUEST * GSC_MAX_PAGES
+      gscClientLog('error', 'pagination.safety-limit', { siteUrl, startRow, maxRows })
+      throw new GoogleApiError(`Search Console returned more than ${maxRows} rows. Sync a shorter date range.`, 502)
     }
+    allRows.push(...rows)
+    if (action === 'done') break
     startRow += rows.length
   }
 

@@ -14,6 +14,7 @@ import {
   RunKinds,
   RunStatuses,
   brandKeyFromText,
+  integerInput,
   measurementPropertyQuestionsQuerySchema,
   measurementPropertyQuestionsResponseSchema,
   measurementQuestionResultQuerySchema,
@@ -78,8 +79,8 @@ function excerptOf(answer: string): string {
 function parsePropertyQuestionsQuery(raw: Record<string, unknown>) {
   const candidate = {
     ...raw,
-    ...(raw.offset === undefined ? {} : { offset: Number(raw.offset) }),
-    ...(raw.limit === undefined ? {} : { limit: Number(raw.limit) }),
+    ...(raw.offset === undefined ? {} : { offset: integerInput(raw.offset) }),
+    ...(raw.limit === undefined ? {} : { limit: integerInput(raw.limit) }),
   }
   const parsed = measurementPropertyQuestionsQuerySchema.safeParse(candidate)
   if (!parsed.success) {

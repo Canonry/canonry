@@ -5,10 +5,8 @@ import {
   answerCostBasisLabel,
   answerEvidenceSchema,
   answerSourceSchema,
-  citationBasisFor,
   clampAnswerSourceExcerpts,
   finalizeLocationTreatment,
-  hasDirectCitedUrls,
   citationEligibleSources,
   deriveCitedDomains,
   deriveRetrievalStatus,
@@ -48,13 +46,6 @@ describe('citation evidence', () => {
       { uri: 'https://www.alpha.example/a', title: 'Alpha' },
       { uri: 'https://blog.alpha.example/b', title: 'blog.alpha.example' },
     ])
-  })
-
-  it('names the citation basis a set of relationships supports', () => {
-    expect(citationBasisFor(['explicit-citation', 'search-result'])).toBe('explicit-citation')
-    expect(citationBasisFor(['answer-support'])).toBe('answer-support')
-    expect(citationBasisFor(['answer-support', 'explicit-citation'])).toBe('mixed')
-    expect(citationBasisFor(['search-result', 'page-read'])).toBe('none')
   })
 })
 
@@ -146,14 +137,6 @@ describe('source excerpts', () => {
     expect(answerSourceSchema.safeParse(clamped).success).toBe(true)
     expect(untouched).toEqual({ ...base, excerpts: ['kept'] })
     expect(bare).toBe(base)
-  })
-})
-
-describe('direct source URLs', () => {
-  it('stores cited page URLs only when citations are measurable and the URLs are the pages themselves', () => {
-    expect(hasDirectCitedUrls({ citationMeasurable: true, directSourceUrls: true })).toBe(true)
-    expect(hasDirectCitedUrls({ citationMeasurable: true, directSourceUrls: false })).toBe(false)
-    expect(hasDirectCitedUrls({ citationMeasurable: false, directSourceUrls: true })).toBe(false)
   })
 })
 

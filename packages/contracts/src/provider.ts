@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ownValue } from './record.js'
 import type { GroundingSource, RetrievedSource } from './run.js'
 import type { ModelDefinition, ProviderModelRegistry } from './models.js'
 import { RetrievalStatuses, type RetrievalContract, type RetrievalStatus } from './retrieval.js'
@@ -99,7 +100,7 @@ const PROVIDER_DISPLAY_NAMES: Readonly<Record<string, string>> = {
  * `providerConnectionName` first.
  */
 export function defaultProviderDisplayName(name: string): string {
-  return PROVIDER_DISPLAY_NAMES[name.trim().toLowerCase()] ?? name.charAt(0).toUpperCase() + name.slice(1)
+  return ownValue(PROVIDER_DISPLAY_NAMES, name.trim().toLowerCase()) ?? name.charAt(0).toUpperCase() + name.slice(1)
 }
 
 /**
@@ -255,7 +256,7 @@ const UNKNOWN_PROVIDER_HANDLING: ProviderLocationHandling = {
 }
 
 export function getProviderLocationHandling(provider: string): ProviderLocationHandling {
-  return PROVIDER_LOCATION_HANDLING[provider] ?? UNKNOWN_PROVIDER_HANDLING
+  return ownValue(PROVIDER_LOCATION_HANDLING, provider) ?? UNKNOWN_PROVIDER_HANDLING
 }
 
 /** A search-tool location cannot apply when the provider reports no search. */

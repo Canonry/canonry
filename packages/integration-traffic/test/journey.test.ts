@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import {
   TrafficEventConfidences,
   TrafficEvidenceKinds,
@@ -278,19 +279,15 @@ describe('sessionizeJourneyRequests', () => {
     expect(result.visits.map(v => [v.entry.entryClass, v.requestCount])).toEqual([['ai', 4]])
   })
 
-  it.each([
-    'https://api.mews.com/',
-    'https://hotels.cloudbeds.com/reservation/abc',
-    'https://be.synxis.com/?hotel=1',
-    'https://pay.shopify.com/',
-  ])('treats a return from %s as a step', (referer) => {
-    const [request] = extractJourneyRequests([event({ eventId: 'r', observedAt: '2026-10-18T12:00:00.000Z', path: '/thanks', referer })])
-    expect(request!.stepReferer).toBe(true)
-  })
-
-  it('still treats a listing marketplace as a referral, not a step', () => {
-    const [request] = extractJourneyRequests([event({ eventId: 'r', observedAt: '2026-10-18T12:00:00.000Z', path: '/', referer: 'https://www.opentable.com/r/some-place' })])
-    expect(request!.stepReferer).toBe(false)
+  it('keeps booking and payment returns as steps and listing marketplaces as referrals', () => {
+    const returns = [
+      'https://api.mews.com/', 'https://hotels.cloudbeds.com/reservation/abc',
+      'https://be.synxis.com/?hotel=1', 'https://pay.shopify.com/', 'https://www.opentable.com/r/some-place',
+    ]
+    const batch = returns.map((referer, i) => event({ eventId: String(i), path: '/thanks', referer }))
+    expect(extractJourneyRequests(batch).map(row => [row.eventId, row.stepReferer])).toEqual([
+      ['0', true], ['1', true], ['2', true], ['3', true], ['4', false],
+    ])
   })
 
   it('treats a referer on the project domain as a step when the provider reports no host', () => {
@@ -434,19 +431,21 @@ describe('sessionizeJourneyRequests', () => {
 })
 
 describe('maskJourneyPath', () => {
-  it.each([
-    ['/reset/3f2a9c1e-8b4d-4e2f-9a1b-2c3d4e5f6a7b', '/reset/:token'],
-    ['/invite/a8f3k2j9d0s8f7g6h5j4k3', '/invite/:token'],
-    ['/share/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig', '/share/:token'],
-    ['/files/0123456789abcdef0123', '/files/:token'],
-    ['/u/jane.doe@example.com/settings', '/u/:email/settings'],
-    ['/u/jane.doe%40example.com', '/u/:email'],
-    ['/cart;jsessionid=ABC123', '/cart'],
-  ])('masks %s', (path, masked) => {
-    expect(maskJourneyPath(path)).toBe(masked)
-  })
-
-  it.each([['/blog/top-10-hotels-in-venice-beach-2026'], ['/orders/12345'], ['/rooms/ocean-view-suite'], ['/']])('keeps %s', path => {
-    expect(maskJourneyPath(path)).toBe(path)
+  it('masks only sensitive segments wherever they occur along a path', () => {
+    const segments = [
+      ['reset/3f2a9c1e-8b4d-4e2f-9a1b-2c3d4e5f6a7b', 'reset/:token'],
+      ['invite/a8f3k2j9d0s8f7g6h5j4k3', 'invite/:token'],
+      ['share/eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig', 'share/:token'],
+      ['files/0123456789abcdef0123', 'files/:token'],
+      ['u/jane.doe@example.com/settings', 'u/:email/settings'],
+      ['u/jane.doe%40example.com', 'u/:email'],
+      ['cart;jsessionid=ABC123', 'cart'],
+      ['blog/top-10-hotels-in-venice-beach-2026', 'blog/top-10-hotels-in-venice-beach-2026'],
+      ['orders/12345', 'orders/12345'], ['rooms/ocean-view-suite', 'rooms/ocean-view-suite'],
+    ]
+    fc.assert(fc.property(fc.array(fc.constantFrom(...segments), { maxLength: segments.length }), parts => {
+      const raw = '/' + parts.map(([input]) => input).join('/')
+      expect(maskJourneyPath(raw)).toBe('/' + parts.map(([, safe]) => safe).join('/'))
+    }), { seed: 1452, numRuns: 20, examples: [[[]], [segments]] })
   })
 })

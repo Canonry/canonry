@@ -1,7 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, trafficSources, aiReferralEventsHourly, gaAiReferrals, gaTrafficSummaries, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, trafficSources, aiReferralEventsHourly, gaAiReferrals, gaTrafficSummaries, measurementPlans, measurementPlanVersions } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
@@ -30,16 +32,15 @@ describe('stored referral assessment', () => {
     db.insert(gaTrafficSummaries).values({ id: `summary-${syncedAt}`, projectId: 'project', periodStart, periodEnd, totalSessions: 420, totalOrganicSessions: 200, totalUsers: 300, syncedAt }).run()
   }
   const comparison = async (query = '') => (await app.inject({ method: 'GET', url: `${url}${query}` })).json().comparison
-  beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     db.insert(projects).values({ id: 'project', name: 'example', displayName: 'Example', canonicalDomain: 'https://EXAMPLE.com', country: 'US', language: 'en', createdAt: date, updatedAt: date }).run()
     db.insert(trafficSources).values({ id: 'source', projectId: 'project', sourceType: 'cloudflare', displayName: 'Edge', status: 'connected', createdAt: date, updatedAt: date }).run()
     app = Fastify()
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('conserves raw, redirect, subresource, suspicious and adjusted classes across split dimensions', async () => {
     row()

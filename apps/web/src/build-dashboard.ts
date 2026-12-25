@@ -1,5 +1,5 @@
 import type { ProjectDto, InsightDto, MentionShareBreakdownDto, ProjectOverviewDto, ProjectOverviewSummaryDto, QueryClassifier, RunErrorDto, RunKind } from '@canonry/canonry-contracts'
-import { RunKinds, RunStatuses, RunTriggers, CitationStates, compileQueryClassifier, effectiveBrandNames, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
+import { changedModels, RunKinds, RunStatuses, RunTriggers, CitationStates, MentionStates, VisibilityStates, formatRunErrorOneLine, isWhatChangedActiveRun, overviewActivityRuns, portfolioWhatChangedItems } from '@canonry/canonry-contracts'
 import type {
   ApiCompetitor,
   ApiBingCoverageSummary,
@@ -10,6 +10,7 @@ import type {
   ApiRunDetail,
   ApiSettings,
   ApiTimelineEntry,
+  ApiTimelineRunEntry,
 } from './api.js'
 import type {
   CitationInsightVm,
@@ -26,6 +27,8 @@ import type {
   SettingsVm,
 } from './view-models.js'
 import { mapInsightDtosToVms } from './mappers/insight-mapper.js'
+import { addEvidenceAnswer, consensusModel, type EvidenceSlot } from './lib/evidence-slot.js'
+import { mentionDisplayStatus, mentionDisplayTransition } from './lib/mention-display-status.js'
 import { formatSweepInstant } from './lib/format-helpers.js'
 
 function toProjectDto(p: ApiProject): ProjectDto {
@@ -173,13 +176,15 @@ function summaryFromRun(run: ApiRun): string {
   }
 }
 
-/** Count unique queries that are cited by at least one provider. */
-function buildEvidenceFromTimeline(
+export type EvidenceScope = 'history' | 'latest'
+
+export function buildEvidenceFromTimeline(
   projectName: string,
   timeline: ApiTimelineEntry[],
   latestRunDetails: ApiRunDetail[],
   savedQueries: ApiQuery[],
   queryClassifier: QueryClassifier | null,
+  scope: EvidenceScope = 'history',
 ): CitationInsightVm[] {
   const results: CitationInsightVm[] = []
   let idx = 0
@@ -192,12 +197,13 @@ function buildEvidenceFromTimeline(
     // Snapshots are optional on `RunDetailDto` (a queued/running run has none).
     // Default to [] when missing so the rest of the logic sees a homogeneous array.
     const allSnapshots = latestRunDetails.flatMap(r => r.snapshots ?? [])
-    type SnapshotItem = NonNullable<ApiRunDetail['snapshots']>[number]
-    const snapshotsByKey = new Map<string, SnapshotItem>()
+    const snapshotsByKey = new Map<string, EvidenceSlot>()
+    const slotKey = (query: string, provider: string, location?: string | null) =>
+      JSON.stringify([query, provider, location ?? null])
     for (const snap of allSnapshots) {
       if (snap.query) {
-        const key = `${snap.query}::${snap.provider}::${snap.location ?? ''}`
-        snapshotsByKey.set(key, snap)
+        const key = slotKey(snap.query, snap.provider, snap.location)
+        snapshotsByKey.set(key, addEvidenceAnswer(snapshotsByKey.get(key), snap))
       }
     }
 
@@ -222,7 +228,13 @@ function buildEvidenceFromTimeline(
     // above are the authority on which queries it answered.
     const queriesInLatestRun = new Set(allSnapshots.flatMap(snap => (snap.query ? [snap.query] : [])))
 
-    for (const entry of timeline) {
+    // The embed opens answers inline. Only this sweep's snapshots can supply
+    // them, even if a partial check missed a previously measured query or engine.
+    const historyByQuery = new Map(timeline.map(entry => [entry.query, entry]))
+    const entries: ApiTimelineEntry[] = scope === 'latest'
+      ? savedQueries.filter(q => queriesInLatestRun.has(q.query)).map(q => historyByQuery.get(q.query) ?? { query: q.query, runs: [] })
+      : timeline
+    for (const entry of entries) {
       // Never run yet: the pending fallback below handles it.
       if (entry.runs.length === 0 && !queriesInLatestRun.has(entry.query)) continue
       seenQueries.add(entry.query)
@@ -235,24 +247,25 @@ function buildEvidenceFromTimeline(
         // history, emit a single synthetic fallback row so the badge
         // still appears without multiplying it N× across locations.
         const locationsWithSnap = [...locationsInLatestRun]
-          .filter(loc => snapshotsByKey.has(`${entry.query}::${provider}::${loc ?? ''}`))
-        const hasHistory = (entry.providerRuns?.[provider]?.length ?? 0) > 0
+          .filter(loc => snapshotsByKey.has(slotKey(entry.query, provider, loc)))
+        const hasHistory = scope === 'history' && (entry.providerRuns?.[provider]?.length ?? 0) > 0
         const rowLocations: (string | null)[] = locationsWithSnap.length > 0
           ? locationsWithSnap
           : (hasHistory ? [null] : [])
+        if (!rowLocations.length) continue
+        const { byModel, byRun } = indexProviderModels(entry, provider)
         for (const location of rowLocations) {
-          const locKey = location ?? ''
-          const snap = snapshotsByKey.get(`${entry.query}::${provider}::${locKey}`)
+          const slot = snapshotsByKey.get(slotKey(entry.query, provider, location))
+          const snap = slot?.answer
 
           // Prefer provider-level history for continuity across model changes;
-          // fall back to model-scoped then query-level. Filter to this loop's
+          // fall back to model-scoped history. Filter to this loop's
           // location so transition/streak labels reflect the actual location
           // being rendered — otherwise the most recent cross-location snapshot
           // would leak into every per-location row.
           const model = snap?.model ?? null
-          const modelKey = model ? `${provider}:${model}` : null
           const rawProviderHistory = entry.providerRuns?.[provider]
-          const rawModelHistory = modelKey ? entry.modelRuns?.[modelKey] : undefined
+          const rawModelHistory = snap ? byModel.get(model) : undefined
           const filterByLocation = <T extends { location?: string | null }>(rows: T[] | undefined): T[] | undefined =>
             rows?.filter(r => (r.location ?? null) === location)
           // History-only synthetic rows (location === null, snap missing)
@@ -284,53 +297,72 @@ function buildEvidenceFromTimeline(
           const stateHistory = snap
             ? (ownRunIndex >= 0 ? effectiveHistory!.slice(0, ownRunIndex + 1) : null)
             : effectiveHistory
-          const ownStateOnly = snap !== undefined && stateHistory === null
+          const ownStateOnly = slot !== undefined && stateHistory === null
           const effectiveTransition = stateHistory
             ? stateHistory.at(-1)!.transition
             : ownStateOnly
-              ? steadyCitationState(snap.citationState)
+              ? steadyCitationState(slot.citationState)
               : transition
-          const effectiveVisibilityTransition = stateHistory
-            ? (stateHistory.at(-1)!.visibilityTransition ?? (stateHistory.at(-1)!.visibilityState === 'visible' ? 'visible' : 'not-visible'))
-            : ownStateOnly
-              ? (snap.visibilityState === 'visible' ? 'visible' : 'not-visible')
-              : (latestRun?.visibilityTransition ?? (latestRun?.visibilityState === 'visible' ? 'visible' : 'not-visible'))
+          // A rescore can leave the timeline one assessment behind the saved answer.
+          // Never borrow a signal from another check, provider or location.
+          const point = stateHistory?.at(-1)
+          const signal = snap && mentionDisplayStatus(snap) !== 'unmeasured' ? snap : point
+          const status = mentionDisplayStatus(signal ?? {})
+          const mentionState = status === 'unmeasured' ? undefined : status
+          const snapVisibilityState: CitationInsightVm['visibilityState'] = status === MentionStates.mentioned ? VisibilityStates.visible
+            : status === MentionStates['not-mentioned'] ? VisibilityStates['not-visible']
+            : status === 'pending' ? 'pending' : undefined
+          const assessment = { answerMentioned: signal?.answerMentioned, mentionState, visibilityState: snapVisibilityState }
+          const effectiveVisibilityTransition = mentionDisplayTransition(status, point?.mentionTransition ?? point?.visibilityTransition)
 
           // When a provider is missing from the latest run, keep showing its last
           // observed provider-level state instead of leaking the query-level
           // transition from another provider into this synthetic badge row.
           const latestProviderState = effectiveHistory?.at(-1)?.citationState
-          const latestProviderVisibilityState = effectiveHistory?.at(-1)?.visibilityState
           // An answer without sources is never lost or new: its citation was not measured.
-          const snapState: CitationState = snap
-            ? snap.citationState === CitationStates['not-measured'] ? 'not-measured'
+          const snapState: CitationState = slot
+            ? slot.citationState === CitationStates['not-measured'] ? 'not-measured'
               : effectiveTransition === 'lost' ? 'lost'
               : effectiveTransition === 'emerging' ? 'emerging'
-              : steadyCitationState(snap.citationState)
+              : steadyCitationState(slot.citationState)
             : steadyCitationState(latestProviderState)
-          const snapVisibilityState = (snap?.visibilityState as CitationInsightVm['visibilityState'] | undefined)
-            ?? (latestProviderVisibilityState === 'visible' ? 'visible' : latestProviderVisibilityState === 'pending' ? 'pending' : 'not-visible')
-
-          const streak = stateHistory
-            ? computeStreak(stateHistory)
+          // A historical-only badge keeps all locations for the detail view.
+          // Its transition and streak both refer to the last point's location.
+          const streakHistory = !snap && point
+            ? stateHistory?.filter(row => (row.location ?? null) === (point.location ?? null))
+            : stateHistory
+          const streak = streakHistory
+            ? computeStreak(streakHistory)
             : ownStateOnly ? 1 : computeStreak(entry.runs)
-          const visibilityStreak = stateHistory
-            ? computeVisibilityStreak(stateHistory)
-            : ownStateOnly ? 1 : computeVisibilityStreak(entry.runs)
+          const visibilityStreak = streakHistory ? computeVisibilityStreak(streakHistory, status) : 1
 
-          const runModels = buildRunModelMap(entry, provider)
-          const runHistory = (effectiveHistory ?? entry.runs)
+          // Query-wide runs can belong to another provider or location when
+          // the displayed snapshot has fallen outside the timeline window.
+          const displayedHistory = scope === 'latest' ? stateHistory : effectiveHistory
+          const runHistory: RunHistoryPoint[] = (displayedHistory ?? [])
             .map(r => ({
               runId: r.runId,
+              location: r.location,
               citationState: r.citationState,
               createdAt: r.createdAt,
-              model: runModels.get(r.runId) ?? null,
+              model: baseHistoryScope === 'model' ? model : byRun.get(r.runId)?.get(r.location ?? null) ?? null,
               answerMentioned: r.answerMentioned,
               visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
               visibilityTransition: r.visibilityTransition,
               mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
               mentionTransition: r.mentionTransition,
+              ...(r === point ? { ...assessment, mentionTransition: effectiveVisibilityTransition } : {}),
             }))
+          // A completed sweep can fall outside the capped timeline. Its own
+          // snapshot still supplies the latest signal and the openable answer.
+          if (scope === 'latest' && slot && !runHistory.length) {
+            const { runId, createdAt } = slot.answer
+            runHistory.push({
+              runId, location, model: slot.historyModel, citationState: slot.citationState,
+              createdAt: latestRunDetails.find(run => run.id === runId)?.createdAt ?? createdAt,
+              ...assessment,
+            })
+          }
           const modelsSeen = collectModels(runHistory)
           const historyScope: EvidenceHistoryScope = baseHistoryScope === 'provider' && modelsSeen.length <= 1
             ? 'model'
@@ -351,14 +383,15 @@ function buildEvidenceFromTimeline(
             query: entry.query,
             queryId: snap?.queryId ?? null,
             sourceSnapshotId: snap?.id ?? null,
+            mergedSources: slot?.mergedSources,
             sourceRunId: snap?.runId ?? null,
             queryClass: queryClassifier?.classify(entry.query) ?? null,
             provider: snap?.provider ?? provider,
             model: snap?.model ?? null,
+            servedModel: snap?.servedModel ?? null,
             location: snap?.location ?? location,
             citationState: snapState,
-            answerMentioned: snap?.answerMentioned,
-            visibilityState: snapVisibilityState,
+            ...assessment,
             visibilityChangeLabel: changeLabel(effectiveVisibilityTransition, visibilityStreak, {
               positive: 'mentioned',
               negative: 'not mentioned',
@@ -389,9 +422,10 @@ function buildEvidenceFromTimeline(
     }
   }
 
-  // Show saved queries that haven't been run yet
+  // Show saved queries with no answer in the selected scope.
   for (const q of savedQueries) {
     if (seenQueries.has(q.query)) continue
+    const awaiting = scope === 'latest' ? 'No answer in the latest check' : 'Awaiting first check'
     results.push({
       id: `evidence_${projectName}_${idx++}`,
       query: q.query,
@@ -404,8 +438,8 @@ function buildEvidenceFromTimeline(
       location: null,
       citationState: 'pending',
       visibilityState: 'pending',
-      visibilityChangeLabel: 'Awaiting first check',
-      changeLabel: 'Awaiting first check',
+      visibilityChangeLabel: awaiting,
+      changeLabel: awaiting,
       answerSnippet: '',
       citedDomains: [],
       evidenceUrls: [],
@@ -418,7 +452,7 @@ function buildEvidenceFromTimeline(
       relatedTechnicalSignals: [],
       groundingSources: [],
       searchQueries: [],
-      summary: `"${q.query}" has been added but not checked yet.`,
+      summary: scope === 'latest' ? `No answer for "${q.query}" in the latest check.` : `"${q.query}" has been added but not checked yet.`,
       runHistory: [],
       historyScope: 'query',
       modelsSeen: [],
@@ -429,20 +463,37 @@ function buildEvidenceFromTimeline(
   return results
 }
 
-function buildRunModelMap(entry: ApiTimelineEntry, provider: string): Map<string, string | null> {
-  const modelsByRunId = new Map<string, string | null>()
+function indexProviderModels(entry: ApiTimelineEntry, provider: string) {
+  const byModel = new Map<string | null, ApiTimelineRunEntry[]>()
+  const byRun = new Map<string, Map<string | null, string | null>>()
   const prefix = `${provider}:`
 
   for (const [modelKey, runs] of Object.entries(entry.modelRuns ?? {})) {
-    if (!modelKey.startsWith(prefix)) continue
-    const modelName = modelKey.slice(prefix.length)
-    const normalizedModel = modelName === 'unknown' ? null : modelName
+    // A routed provider can share a prefix with its connection. Only parse
+    // the legacy provider:model label when the server supplied no identity.
+    const identity = entry.modelRunIdentities?.[modelKey]
+    let model: string | null
+    if (identity) {
+      if (identity.provider !== provider) continue
+      model = identity.model
+    } else {
+      if (!modelKey.startsWith(prefix)) continue
+      const legacyName = modelKey.slice(prefix.length)
+      model = legacyName === 'unknown' ? null : legacyName
+    }
+    byModel.set(model, runs)
     for (const run of runs) {
-      modelsByRunId.set(run.runId, normalizedModel)
+      let locations = byRun.get(run.runId)
+      if (!locations) {
+        locations = new Map()
+        byRun.set(run.runId, locations)
+      }
+      const location = run.location ?? null
+      locations.set(location, consensusModel(locations.get(location), model))
     }
   }
 
-  return modelsByRunId
+  return { byModel, byRun }
 }
 
 function collectModels(history: RunHistoryPoint[]): string[] {
@@ -454,23 +505,12 @@ function collectModels(history: RunHistoryPoint[]): string[] {
 }
 
 function computeModelTransitions(history: RunHistoryPoint[]): ModelTransitionVm[] {
-  const transitions: ModelTransitionVm[] = []
-  let previousModel: string | null = null
-
-  for (const point of history) {
-    const currentModel = point.model ?? null
-    if (currentModel !== previousModel && previousModel !== null) {
-      transitions.push({
-        runId: point.runId,
-        createdAt: point.createdAt,
-        fromModel: previousModel,
-        toModel: currentModel,
-      })
-    }
-    previousModel = currentModel
-  }
-
-  return transitions
+  const changes = changedModels(history)
+  return history.flatMap(({ runId, createdAt, model, location }, i) => {
+    const fromModel = changes[i]
+    if (!fromModel || !model) return []
+    return [{ runId, createdAt, fromModel, toModel: model, ...(location != null && { location }) }]
+  })
 }
 
 /**
@@ -496,14 +536,9 @@ function computeStreak(runs: { citationState: string }[]): number {
   return streak
 }
 
-function computeVisibilityStreak(runs: { visibilityState?: string }[]): number {
-  if (runs.length === 0) return 0
-  const latest = runs[runs.length - 1]!.visibilityState ?? 'not-visible'
-  let streak = 0
-  for (let i = runs.length - 1; i >= 0; i--) {
-    if ((runs[i]!.visibilityState ?? 'not-visible') === latest) streak++
-    else break
-  }
+function computeVisibilityStreak(runs: ApiTimelineRunEntry[], latest: ReturnType<typeof mentionDisplayStatus>): number {
+  let streak = 1
+  for (let i = runs.length - 2; i >= 0 && mentionDisplayStatus(runs[i]!) === latest; i--) streak++
   return streak
 }
 
@@ -519,12 +554,16 @@ function changeLabel(
   }
   switch (transition) {
     case 'new': return 'First observation'
+    case 'pending': return 'Awaiting first check'
+    case 'unmeasured': return 'Mention not measured'
     case 'cited':
+    case 'mentioned':
     case 'visible':
       return streak <= 1 ? `${capitalizeLabel(resolved.positive)} in the latest check` : `${capitalizeLabel(resolved.positive)} in the last ${streak} checks`
     case 'lost': return 'Lost since the previous check'
     case 'emerging': return capitalizeLabel(resolved.first)
     case 'not-cited':
+    case 'not-mentioned':
     case 'not-visible':
       return streak <= 1 ? `${capitalizeLabel(resolved.negative)} in the latest check` : `${capitalizeLabel(resolved.negative)} in the last ${streak} checks`
     // The engine returns no sources: neither cited nor not cited.
@@ -555,8 +594,8 @@ function visibilityEvidenceSummary(
       return `Your brand or domain is mentioned in AI answers for "${query}".`
     case 'pending':
       return `"${query}" has been added but not checked yet.`
+    case undefined: return 'Mention not measured'
     case 'not-visible':
-    default:
       return `Your brand or domain was not mentioned in AI answers for "${query}".`
   }
 }
@@ -587,19 +626,19 @@ export interface ProjectData {
   overviewSummary?: ProjectOverviewSummaryDto | null
 }
 
-export function buildProjectCommandCenter(data: ProjectData): ProjectCommandCenterVm {
+type PortfolioData = Pick<ProjectData, 'project' | 'runs' | 'overview' | 'overviewSummary'>
+
+export function projectRunItems({ runs, project }: PortfolioData): RunListItemVm[] {
+  return [...runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map(run => toRunListItem(run, project.displayName || project.name))
+}
+
+export function projectSummary(
+  data: PortfolioData,
+  runItems: RunListItemVm[],
+  evidence: CitationInsightVm[],
+): ProjectCommandCenterVm {
   const dto = toProjectDto(data.project)
-  // Evidence cards stay client-side for now: per Q8 of the deepening plan, the
-  // /timeline endpoint is the source for per-query history. Eventually a
-  // dedicated /evidence endpoint replaces this client-side derivation.
-  // This project-wide evidence has no Target assignments. Advanced Measurement
-  // uses its own frozen assignment classes in the scoped overview adapters.
-  const queryClassifier = compileQueryClassifier(effectiveBrandNames(data.project))
-  const evidence = buildEvidenceFromTimeline(dto.name, data.timeline, data.latestRunDetails, data.queries, queryClassifier)
-
-  const sortedRuns = [...data.runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-  const runItems = sortedRuns.map(r => toRunListItem(r, data.project.displayName || data.project.name))
-
   if (data.overview) {
     return adaptOverviewToCommandCenter(dto, data.overview, evidence, runItems)
   }
@@ -767,9 +806,7 @@ function emptyCommandCenter(
   }
 }
 
-export function buildPortfolioProject(data: ProjectData): PortfolioProjectVm {
-  const dto = toProjectDto(data.project)
-  const sortedRuns = [...data.runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+function buildPortfolioProject(data: PortfolioData, dto: ProjectDto, runs: RunListItemVm[]): PortfolioProjectVm {
   // `data.runs` is narrowed client-side from the global /runs list, which is
   // capped (LIMIT 500) and windowed to the last 30 days. A project quiet for
   // >30 days therefore has an empty `data.runs` even though it has plenty of
@@ -777,15 +814,10 @@ export function buildPortfolioProject(data: ProjectData): PortfolioProjectVm {
   // yet" beside a real mention score. Fall back to the authoritative latest run
   // from the per-project overview composite (uncapped) so the card stays
   // accurate. Same class of fix as the project page (#761).
-  const latestRun =
-    sortedRuns.find(r => r.kind === RunKinds['answer-visibility'])
-    ?? sortedRuns[0]
-    ?? data.overview?.latestRun?.run
-    ?? undefined
-  const projectLabel = data.project.displayName || data.project.name
-  const runItem = latestRun
-    ? toRunListItem(latestRun, projectLabel)
-    : emptyRunListItem(data.project.id, projectLabel)
+  const fallback = data.overview?.latestRun?.run
+  const projectLabel = dto.displayName || dto.name
+  const runItem = runs.find(run => run.kind === RunKinds['answer-visibility']) ?? runs[0]
+    ?? (fallback ? toRunListItem(fallback, projectLabel) : emptyRunListItem(dto.id, projectLabel))
 
   const overview = data.overviewSummary ?? data.overview
   if (!overview) {
@@ -828,18 +860,19 @@ function emptyRunListItem(projectId: string, projectName: string): RunListItemVm
   }
 }
 
-export function buildDashboard(projectDataList: ProjectData[], apiSettings?: ApiSettings | null): DashboardVm {
+export function buildDashboard(projectDataList: PortfolioData[], apiSettings?: ApiSettings | null): DashboardVm {
   const allRuns: RunListItemVm[] = []
   const projectCenters: ProjectCommandCenterVm[] = []
   const portfolioProjects: PortfolioProjectVm[] = []
 
   for (const data of projectDataList) {
-    projectCenters.push(buildProjectCommandCenter(data))
-    portfolioProjects.push(buildPortfolioProject(data))
-    const sortedRuns = [...data.runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    for (const run of sortedRuns) {
-      allRuns.push(toRunListItem(run, data.project.displayName || data.project.name))
-    }
+    // The portfolio carries no query history. Share the ordered runs across
+    // the sidebar, project rows and activity without compiling brand aliases.
+    const runs = projectRunItems(data)
+    const summary = projectSummary(data, runs, [])
+    projectCenters.push(summary)
+    portfolioProjects.push(buildPortfolioProject(data, summary.project, runs))
+    allRuns.push(...runs)
   }
 
   // Sort all runs by createdAt desc

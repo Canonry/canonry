@@ -1,39 +1,25 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
-import type { ProjectDto } from '@canonry/canonry-contracts'
+import { captureJsonl, captureLog } from './helpers/command-output.js'
+import { projectDtoSchema } from '@canonry/canonry-contracts'
 
 const mockListProjects = vi.fn()
 const mockListLocations = vi.fn()
+const mockPutProject = vi.fn()
+const mockGetProject = vi.fn()
+const mockRemoveLocation = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listProjects: mockListProjects,
-    listLocations: mockListLocations,
-  }),
+mockApiClient(() => ({
+  listProjects: mockListProjects,
+  listLocations: mockListLocations,
+  putProject: mockPutProject,
+  getProject: mockGetProject,
+  removeLocation: mockRemoveLocation,
 }))
 
-/** Capture `process.stdout.write` (the jsonl path) rather than console.log. */
-function captureStdout(fn: () => Promise<void>): { run: Promise<void>; lines: () => string[] } {
-  let buf = ''
-  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-    buf += String(chunk)
-    return true
-  })
-  const run = fn().finally(() => spy.mockRestore())
-  return { run, lines: () => buf.split('\n').filter(Boolean) }
-}
+const { listProjects, listLocations, createProject, showProject, removeLocation } = await import('../src/commands/project.js')
 
-/** Capture `console.log` (the json + human paths). */
-function captureLog(fn: () => Promise<void>): { run: Promise<void>; text: () => string } {
-  const logs: string[] = []
-  const origLog = console.log
-  console.log = (...args: unknown[]) => logs.push(args.join(' '))
-  const run = fn().finally(() => { console.log = origLog })
-  return { run, text: () => logs.join('\n') }
-}
-
-const { listProjects, listLocations } = await import('../src/commands/project.js')
-
-const projectA: ProjectDto = {
+const projectA = projectDtoSchema.parse({
   id: 'proj_a',
   name: 'alpha',
   displayName: 'Alpha',
@@ -48,15 +34,15 @@ const projectA: ProjectDto = {
   labels: {},
   locations: [],
   defaultLocation: null,
-}
+})
 
-const projectB: ProjectDto = {
+const projectB = projectDtoSchema.parse({
   ...projectA,
   id: 'proj_b',
   name: 'bravo',
   displayName: 'Bravo',
   canonicalDomain: 'bravo.com',
-}
+})
 
 describe('listProjects --format jsonl', () => {
   beforeEach(() => {
@@ -65,9 +51,7 @@ describe('listProjects --format jsonl', () => {
 
   it('emits one self-contained project per line, BARE (global, no tag)', async () => {
     mockListProjects.mockResolvedValue([projectA, projectB])
-    const cap = captureStdout(() => listProjects('jsonl'))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => listProjects('jsonl'))
     expect(lines).toHaveLength(2)
     const records = lines.map(l => JSON.parse(l))
     // Each record self-identifies via name/id — no injected project tag.
@@ -80,17 +64,15 @@ describe('listProjects --format jsonl', () => {
 
   it('emits nothing for an empty project list', async () => {
     mockListProjects.mockResolvedValue([])
-    const cap = captureStdout(() => listProjects('jsonl'))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => listProjects('jsonl'))
+    expect(lines).toHaveLength(0)
   })
 
-  it('leaves the --format json branch unchanged (full envelope, pretty-printed)', async () => {
+  it('leaves the --format json branch unchanged (full envelope)', async () => {
     const projects = [projectA, projectB]
     mockListProjects.mockResolvedValue(projects)
-    const cap = captureLog(() => listProjects('json'))
-    await cap.run
-    expect(JSON.parse(cap.text())).toEqual(projects)
+    const out = await captureLog(() => listProjects('json'))
+    expect(JSON.parse(out)).toEqual(projects)
   })
 })
 
@@ -107,52 +89,123 @@ describe('listLocations --format jsonl', () => {
 
   it('emits one self-contained location per line, tagged with project + isDefault', async () => {
     mockListLocations.mockResolvedValue(result)
-    const cap = captureStdout(() => listLocations('demo', 'jsonl'))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => listLocations('demo', 'jsonl'))
     expect(lines).toHaveLength(2)
     const records = lines.map(l => JSON.parse(l))
-    // Every line carries the project tag it loses by leaving the envelope.
-    expect(records.every(r => r.project === 'demo')).toBe(true)
     // isDefault is derived per line by comparing label to the envelope's default.
-    expect(records[0]).toMatchObject({ project: 'demo', label: 'hq', city: 'Detroit', isDefault: true })
-    expect(records[1]).toMatchObject({ project: 'demo', label: 'west', city: 'Los Angeles', isDefault: false })
-  })
-
-  it('record fields win over injected context (record spread last)', async () => {
-    mockListLocations.mockResolvedValue(result)
-    const cap = captureStdout(() => listLocations('demo', 'jsonl'))
-    await cap.run
-    const record = JSON.parse(cap.lines()[0]!)
-    // Location's own fields (label/city/region/country/timezone) are intact.
-    expect(record).toMatchObject({
-      label: 'hq',
-      city: 'Detroit',
-      region: 'MI',
-      country: 'US',
-      timezone: 'America/Detroit',
-    })
+    expect(records[0]).toMatchObject({ project: 'demo', ...locations[0], isDefault: true })
+    expect(records[1]).toMatchObject({ project: 'demo', ...locations[1], isDefault: false })
   })
 
   it('marks no location default when defaultLocation is null', async () => {
     mockListLocations.mockResolvedValue({ locations, defaultLocation: null })
-    const cap = captureStdout(() => listLocations('demo', 'jsonl'))
-    await cap.run
-    const records = cap.lines().map(l => JSON.parse(l))
-    expect(records.every(r => r.isDefault === false)).toBe(true)
+    const lines = await captureJsonl(() => listLocations('demo', 'jsonl'))
+    const records = lines.map(l => JSON.parse(l))
+    expect(records.map(r => r.isDefault)).toEqual([false, false])
   })
 
   it('emits nothing for an empty location list', async () => {
     mockListLocations.mockResolvedValue({ locations: [], defaultLocation: null })
-    const cap = captureStdout(() => listLocations('demo', 'jsonl'))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => listLocations('demo', 'jsonl'))
+    expect(lines).toHaveLength(0)
   })
 
-  it('leaves the --format json branch unchanged (full envelope, pretty-printed)', async () => {
+  it('leaves the --format json branch unchanged (full envelope)', async () => {
     mockListLocations.mockResolvedValue(result)
-    const cap = captureLog(() => listLocations('demo', 'json'))
-    await cap.run
-    expect(JSON.parse(cap.text())).toEqual(result)
+    const out = await captureLog(() => listLocations('demo', 'json'))
+    expect(JSON.parse(out)).toEqual(result)
+  })
+})
+
+const project = projectDtoSchema.parse({
+  id: 'proj-1',
+  name: 'demo',
+  displayName: 'Demo',
+  canonicalDomain: 'demo.com',
+  ownedDomains: [],
+  aliases: ['Demo'],
+  country: 'US',
+  language: 'en',
+  configSource: 'api',
+  configRevision: 1,
+  tags: [],
+  labels: {},
+  createdAt: '2026-04-01T00:00:00.000Z',
+  updatedAt: '2026-04-01T00:00:00.000Z',
+})
+
+describe('project mutations — jsonl degrades to the json document', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  describe('createProject', () => {
+    beforeEach(() => {
+      mockPutProject.mockResolvedValue(project)
+    })
+
+    it('emits the same document for JSON and JSONL', async () => {
+      const base = {
+        domain: 'demo.com',
+        country: 'US',
+        language: 'en',
+        displayName: 'Demo',
+      }
+      const jsonOut = await captureLog(() => createProject('demo', { ...base, format: 'json' }))
+      const jsonlOut = await captureLog(() => createProject('demo', { ...base, format: 'jsonl' }))
+      expect(jsonlOut).toBe(jsonOut)
+      expect(JSON.parse(jsonlOut)).toEqual(project)
+    })
+
+    it('no format → human line unchanged', async () => {
+      const out = await captureLog(() => createProject('demo', {
+        domain: 'demo.com', country: 'US', language: 'en', displayName: 'Demo',
+      }))
+      expect(out).toBe('Project created: demo (proj-1)')
+    })
+  })
+
+  describe('showProject (single-object read)', () => {
+    beforeEach(() => {
+      mockGetProject.mockResolvedValue(project)
+    })
+
+    it('emits the same document for JSON and JSONL', async () => {
+      const jsonOut = await captureLog(() => showProject('demo', 'json'))
+      const jsonlOut = await captureLog(() => showProject('demo', 'jsonl'))
+      expect(jsonlOut).toBe(jsonOut)
+      expect(JSON.parse(jsonlOut)).toEqual(project)
+    })
+
+    it('no format → human text block unchanged', async () => {
+      const out = await captureLog(() => showProject('demo', undefined))
+      expect(out).toContain('Project: Demo')
+      expect(out).toContain('Name:             demo')
+      expect(() => JSON.parse(out)).toThrow()
+    })
+
+    it('human text exposes a pending stored answer-field recompute', async () => {
+      mockGetProject.mockResolvedValue({ ...project, answerFieldsRecompute: 'competitors' })
+      const out = await captureLog(() => showProject('demo', undefined))
+      expect(out).toContain('Answer fields recompute: competitors')
+    })
+  })
+
+  describe('removeLocation', () => {
+    beforeEach(() => {
+      mockRemoveLocation.mockResolvedValue(undefined)
+    })
+
+    it('emits the same document for JSON and JSONL', async () => {
+      const jsonOut = await captureLog(() => removeLocation('demo', 'hq', 'json'))
+      const jsonlOut = await captureLog(() => removeLocation('demo', 'hq', 'jsonl'))
+      expect(jsonlOut).toBe(jsonOut)
+      expect(JSON.parse(jsonlOut)).toEqual({ project: 'demo', label: 'hq', removed: true })
+    })
+
+    it('no format → human line unchanged', async () => {
+      const out = await captureLog(() => removeLocation('demo', 'hq', undefined))
+      expect(out).toBe('Location removed: hq')
+    })
   })
 })

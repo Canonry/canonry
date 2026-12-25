@@ -64,7 +64,9 @@ The manifest lists the expected answers by execution and provider. The published
 | **provider_batch_requests** | Maps each batch line's short `custom_id` (the row id) to its slot: execution id, query, requested model and location, and the ingest `outcome`. | FK: batchId → provider_batches (CASCADE), queryId → queries (SET NULL, indexed); unique `(batchId, executionId)` |
 | **research_runs** | Ad hoc research history. `initiatedBy` records the initiating account or key. Older rows can lack this value. | FK `projectId` → projects. Unique `(projectId, idempotencyKey)` |
 | **research_run_queries** | One persisted answer/evidence result per research batch query. | FK: researchRunId → research_runs, unique `(researchRunId, position)` |
-| **schedules** | One schedule per project and run kind. Each row stores timing, timezone, and enablement. | Unique: `(projectId, kind)` |
+| **schedules** | One schedule per project and run kind. Each row stores timing, timezone, and enablement. Migration 238 records `last_refresh_reserved_at` alongside `last_run_at` when a refresh reserves work. The nullable `calendar_dispatch` digest identifies the latest recoverable Google Business Profile sync (migration 236). For GBP, Ads and combined refreshes, `enabled` stays authoritative. A null `integration_enabled` identifies a legacy timer, and new timers store false. | Unique: `(projectId, kind)` |
+| **integration_schedules** | Migration 239 moves the seven newer kinds here, preserving IDs, timer versions and `integration_enabled`. The `all_schedules` view combines both tables for current readers. Older servers only read `schedules`. | Unique: `(projectId, kind)` |
+| **scheduled_refreshes** | Latest scheduled refresh slot per project and integration kind. Stores the due time, schedule identity and version, integration revision, and when dispatch started and finished. The slot survives schedule deletion so a change of schedule cannot dispatch the same slot again. | Unique `(projectId, kind)`. FK `projectId` → projects. |
 | **notifications** | Alert configurations per project | FK: projectId → projects |
 | **review_webhook_deliveries** | One durable delivery per negative-review event and destination (v189), empty on upgrade. `state` is `pending`, `attempting`, `sent`, `uncertain` (a chat send that got no answer, never resent), `failed` (refused, or out of retries) or `canceled`; `retry_at` is when a pending delivery is next due. An engine timer drains due rows every minute. | FK: projectId → projects, notificationId → notifications; unique (project_id, notification_id, event_id) |
 | **audit_log** | Change tracking. Authenticated actor plus nullable `credentialId` and `requestId`; client/session hints are not identity. Credential IDs remain after key deletion. | FK: projectId → projects (optional) |
@@ -110,7 +112,7 @@ The map can show template links without using them to position pages.
 
 | Table | Purpose | Key Constraints |
 |-------|---------|----------------|
-| **site_crawl_run_requests** | Canonical effective options and identity for a queued crawl. Its stored `maxPages` option is the resolved budget: the request's, else the project's `site_audit_max_pages`, else the full site. Its `sites` (identity schema 4) are the extra owned domains it covers: the request's, else the project's `site_audit_domains`. Identical requests may reuse one active run; different options receive a conflict. | PK: `runId`; composite FK `(projectId, runId)` → runs |
+| **site_crawl_run_requests** | Canonical effective options and identity for a queued crawl. Migration 241 rejects writes with a null run ID. Its stored `maxPages` option is the resolved budget: the request's, else the project's `site_audit_max_pages`, else the full site. Its `sites` (identity schema 4) are the extra owned domains it covers: the request's, else the project's `site_audit_domains`. Identical requests may reuse one active run; different options receive a conflict. | PK: `runId`; composite FK `(projectId, runId)` → runs |
 | **site_crawl_attempts** | Mutable event-stream progress for one execution attempt. | Unique: `(runId, attemptNumber)`; composite FK to runs |
 | **site_crawl_snapshots** | Published crawl metadata. Includes the requested and effective roots, sites, coverage, termination reason and link classification rules. Older scans without `sites` cover the main domain only. | Unique `runId`. Composite keys identify the run and optional attempt. |
 | **site_crawl_pages** | URL inventory with discovery provenance, fetch/indexability state, depth, internal-link counts, and link score. `site` (migration 219) is the bare host of another owned site the scan covered; NULL is the main domain, which is every row of an older scan. `path` never carries a host. | Unique: `(projectId, runId, attemptId, nodeKey)` |
@@ -136,7 +138,7 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | **gsc_search_data** | GSC search analytics data synced per run (query × page × country × device × date) |
 | **gsc_daily_totals** | GSC property-level daily totals (no query/page dimensions). Headline clicks/impressions/CTR/position + daily trend source. Unique: `(project_id, date)` |
 | **gsc_query_daily_totals** | Per-QUERY daily totals fetched with `dimensions: ['date','query']` (no `page`). Summing `gsc_search_data` by query fans one SERP into one row per ranking page, inflating impressions ~0% for single-page queries but ~500% for terms where several pages rank together. Complete for queries Google NAMES; anonymized rare queries are still absent, so it does not sum to the property total. Unique: `(project_id, date, query)` |
-| **gsc_url_inspections** | URL inspection results from GSC |
+| **gsc_url_inspections** | URL inspection results from GSC. `local_blocked` and `local_block_reason` (migration 244) record whether the site's own robots.txt, meta robots tag or X-Robots-Tag header blocks the page for Googlebot. NULL means it was not checked or could not be read, never "not blocked". |
 | **gsc_coverage_snapshots** | Index coverage snapshots from GSC. `indexed` / `not_indexed` / `unknown_pages` are three distinct states — a page with no impressions and no inspection is UNKNOWN, never not-indexed. `verified_by_inspection` / `derived_from_impressions` record how much of the number is a real Google verdict versus derived free from search analytics. |
 
 ### Integrations — Bing
@@ -144,9 +146,11 @@ A change in pages or links alone cannot establish that an issue has cleared.
 | Table | Purpose |
 |-------|---------|
 | **bing_connections** | Domain, site URL and originating project. The local configuration holds credentials. Unique `domain`. |
-| **bing_url_inspections** | URL inspection results from Bing |
+| **bing_url_inspections** | URL inspection results from Bing. `local_blocked` and `local_block_reason` (migration 244) mean the same as on `gsc_url_inspections`, read for Bingbot. |
 | **bing_keyword_stats** | Keyword performance data from Bing |
 | **bing_coverage_snapshots** | Bing index coverage snapshots |
+| **archived_connection_history** | Search Console, Bing and GA4 rows of a site or property the project no longer has selected (migration 243), as JSON chunks of up to 500 rows per table. Selecting it again moves them back. An empty `property_id` marks rows that never return: their site or property is unknown, or newer rows replaced them. |
+| **stored_search_sites** | The site a project's live Search Console (`google`) or Bing (`bing`) rows came from (migration 243). The config file names the selected site and can change outside the product, so each job compares the two before it stores rows, and each site change moves the rows by this record. |
 
 ### Integrations — IndexNow
 
@@ -156,14 +160,14 @@ A change in pages or links alone cannot establish that an issue has cleared.
 
 ### Integrations — Google Analytics
 
-Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry clears its sync data and state. The next sync backfills acquisition and lead events in full.
+Each project syncs data from one GA4 property. Sync coverage and Search Console landing-page windows record the property ID with the data. When a connection change moves a project to another property or removes its property, Canonry puts its sync data and state away in `archived_connection_history`, and brings back what it kept for the property the project has now. The first sync of a property without kept history backfills acquisition and lead events in full.
 
 | Table | Purpose |
 |-------|---------|
 | **ga_connections** | GA4 property connection (1:1 with project) |
 | **ga_traffic_snapshots** | Per-page daily traffic snapshots. Includes `sessions`, `organic_sessions`, and `direct_sessions` (nullable; populated by GA4 sync) — supports per-channel landing-page breakdowns. |
 | **ga_daily_totals** | GA4 property totals by date. GA4 deduplicates users within each date. `SUM(users)` over `ga_traffic_snapshots` overcounts visitors who land on multiple pages. v116 adds nullable `engagement_rate` and `new_users`. v188 adds nullable `active_users`, `organic_sessions`, `views`, `event_count`, `key_events`, `engagement_seconds`, and `bounce_rate`. The sync plans 360 complete days plus the current day in the property's reporting time zone. It replaces the date ranges that the coverage plan requests. Unique key `(project_id, date)`. |
-| **ga_sync_coverage** | Successful sync dates by project and report component, including dates with no rows. Canonry reuses older coverage for the same property and report definition for 30 days. Each sync refreshes the latest 14 days in scope. Primary key `(project_id, component, date)`. |
+| **ga_sync_coverage** | Successful sync dates by project and report component, including dates with no rows. Canonry reuses older coverage for the same property and report definition for 30 days. Each sync refreshes the latest 14 days in scope. It also reads the days before its scope, from the first day ever read and at most 180 days back, that no sync read or that the last one read before GA4 had `settled` them. Where landing pages are older than coverage, the days they span count as read. Primary key `(project_id, component, date)`. |
 | **ga_window_metrics** | GA4 totals for each overview window (`7d` / `30d` / `90d` / `180d`) and the preceding period of equal length. Both use complete days in the property's reporting time zone. Each sync replaces the `current` and `previous` rows together (v188). GA4 computes distinct users and rates over each whole period. Figures are nullable because GA4 can return no row for a period. Unique key `(project_id, window_key, period)`. |
 | **ga_traffic_summaries** | Aggregated traffic summaries |
 | **ga_ai_referrals** | AI engine referral tracking. `traffic_class` splits `paid` AI traffic (paid/cpc/sponsored UTM values or GA4 paid channel groups, including tagged ChatGPT ads) from `organic`/non-paid AI referrals. Unique: `(projectId, date, source, medium, sourceDimension, channelGroup, landingPage)` |
@@ -173,6 +177,31 @@ Each project syncs data from one GA4 property. Sync coverage and Search Console 
 | **ga_measurement_sync_state** | Sync status for acquisition, leads and Search Console landing pages. If GA4 refuses the metrics, the landing page status can be `unavailable`. `attempted_at` records the last attempt. A failed attempt preserves the previous snapshot and `synced_at`. A change to `lead_event_names` triggers a full refresh. `key_event_names` records the last successful read of the property settings. `key_events_error` records the latest failure. |
 | **ga_search_landing_windows** | GA4's "Google organic search traffic: Landing page + query string" report (Search Console link). Each window (`7d` / `28d` / `90d` / `180d`) ends yesterday in the property's reporting time zone. The row records the property ID, date range, time zone, GA4's TOTAL row, row count, and cap and data-quality flags. CTR and position are null when GA4 reports zero impressions. The sync can reuse fresh windows with identical request definitions. A failed sync keeps the last successful snapshot for the same property. Unique key `(project_id, window_key)`. |
 | **ga_search_landing_pages** | One landing page of one window of that report: GA4's raw `landingPagePlusQueryString` in `landing_page` (never normalized), `clicks`, `impressions`, `ctr` (0..1) and `average_position` (both null with no impressions), `active_users` (GA4's plain `activeUsers`). At most 10,000 rows per window, the most clicks, then impressions, first. Unique: `(project_id, window_key, landing_page)` |
+
+Both HTTP hosts repair normalized landing pages once per table and normalization
+version. Version 2 preserves punctuation in query values, drops empty separators,
+recognizes escaped and mixed-case tracking keys and collapses slash-only paths
+and root index files. Version 3 keeps balanced parentheses in slugs.
+Version 4 limits pasted HTML space cleanup to the part before the query.
+Before reading a table, startup records its highest started version separately
+from completion. Each page checks both versions in its write transaction.
+This prevents participating repairs from overwriting a newer version's keys
+while it runs or awaits retry. The repair
+updates only the derived key, leaving raw URLs,
+session counts, channel-only leads and analytics buckets untouched. A failed or
+conflicting pass resumes from the stored rows at the next startup.
+
+Stop other writers before upgrading. Ordinary syncs and legacy binaries can
+write older keys without consulting the repair records. If any ran after a
+rollback, stop the hosts and back up the database. Before restarting the newest
+version, remove only the following completion records so it rechecks all five
+tables. Keep the separate start records.
+
+```sql
+DELETE FROM data_repair_completions
+WHERE name IN ('ga-traffic-paths', 'ga-ai-referral-paths', 'ga-acquisition-paths',
+               'ga-lead-event-paths', 'web-analytics-referral-paths');
+```
 
 ### Integrations — Web analytics providers
 
@@ -191,7 +220,7 @@ Local-AEO signals. The OAuth connection reuses `google_connections` with `connec
 | Table | Purpose |
 |-------|---------|
 | **gbp_locations** | Locations per project. `selected` controls sync and analytics. `place_id` and `maps_uri` link the location to Google Places. `reviews_access`, `reviews_access_reason` and `reviews_checked_at` describe the latest attempt to read reviews. |
-| **gbp_daily_metrics** | Daily performance metrics per (location, date, metric). Range-replaced each sync. |
+| **gbp_daily_metrics** | Daily performance metrics per (location, date, metric). Each sync updates the days Google sent and never deletes a stored day. |
 | **gbp_keyword_impressions** | Search-keyword impressions over the trailing synced window (one aggregate per keyword; `period_start`/`period_end` are YYYY-MM). Range-replaced each sync. Unique: `(projectId, locationName, periodEnd, keyword)` |
 | **gbp_keyword_monthly** | Per-month keyword impressions series — **accumulates** across syncs (recent complete months upserted, older in-retention months preserved) so intelligence can detect month-over-month keyword drops. Unique: `(projectId, locationName, month, keyword)` |
 | **gbp_place_actions** | Booking / reservation / order CTAs per location (`provider_type` MERCHANT = direct, AGGREGATOR = OTA). Range-replaced each sync. |
@@ -254,7 +283,7 @@ erDiagram
 | **sentiment_completion_receipts** | Monotonic AUTOINCREMENT completion order, including fills. Enablement uses the sequence high-water mark, which survives source deletion. |
 | **sentiment_jobs / sentiment_job_items** | Project/action/idempotency-key admissions and frozen selections. Per-selection cancellation remains visible when a later explicit backfill reuses the assessment. Jobs keep incremental member counts by dispatch state. |
 | **sentiment_work_items** | One leased work identity per project, snapshot, source-text hash, subject hash, and evaluator definition. Exact frozen inputs and usage edges, durable retry time, attempt count, and dispatch priority (automatic before backfill); indexed by (run_id, snapshot_id) for snapshot cascades. |
-| **sentiment_results** | One stored result per assessment work item. Composite foreign keys prevent cross-project source/result links and cascade evidence cleanup with source deletion. |
+| **sentiment_results** | One stored result per assessment work item. Migration 240 rejects writes with a null work item ID. Composite foreign keys prevent cross-project source/result links and cascade evidence cleanup with source deletion. |
 | **sentiment_attempts** | Each external dispatch, requested/returned model, reported or unknown usage, safe failure, and estimated rate-limit tokens. Reported tokens also enter `llm_usage_events` as provider `typesafe`. Result uniqueness does not guarantee exactly-once remote billing after a crash. |
 | **sentiment_alert_runs** | One row per sweep a project has decided on for the `sentiment.unfavorable` alert (migration 224), PK `(projectId, runId)`, both cascading: `sent` (a webhook accepted it), `skipped` (nothing subscribed), `quiet` (no answer newly unfavorable) or `baseline` (settled before the project's first alert pass). Written only by `Notifier.dispatchSentimentAlerts` once the sweep's automatic sentiment jobs have no pending, retrying or running assessment, the worker has admitted every class of its newest completion receipt (`sentiment_settings.reconciled_sequence`), and every earlier sweep has settled. A sweep no webhook accepted, or one read while sentiment is off, has no row and is retried while its jobs are under 7 days old. |
 | **sentiment_dispatch_state** | One install-wide row: the provider rate-limit or credential pause, next dispatch time, rate-limit streak and a one-way credential fingerprint (never the key). |

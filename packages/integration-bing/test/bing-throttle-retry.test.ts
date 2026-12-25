@@ -1,7 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { getUrlInfo, getSites, submitUrlBatch, __resetBingThrottleCooldownForTest } from '../src/bing-client.js'
+import { getUrlInfo, getSites, submitUrl, submitUrlBatch, __resetBingThrottleCooldownForTest } from '../src/bing-client.js'
+import { BING_OAUTH_TOKEN_URL } from '../src/constants.js'
+import type { BingOAuthClient } from '../src/oauth.js'
+import { bingSignIn, type BingCredential, type BingGrant } from '../src/sign-in.js'
 import { BingApiError, BingErrorCodes, BING_SERVER_FAULT_ERROR_CODES, BING_THROTTLE_ERROR_CODES } from '../src/types.js'
-import { isRetryableHttpError } from '@canonry/canonry-contracts'
+import { BING_RECONNECT_ELSEWHERE, bingSignInEnded, isRetryableHttpError } from '@canonry/canonry-contracts'
 
 /**
  * Bing does not use HTTP 429 to report throttling. It answers `400` and puts
@@ -21,66 +24,40 @@ function errorResponse(status: number, body: string): Response {
   return new Response(body, { status, headers: { 'Content-Type': 'application/json' } })
 }
 
-describe('Bing throttle classification', () => {
-  it('marks Bing\'s throttle codes as throttles', () => {
-    expect(new BingApiError('x', 400, 5).isThrottle).toBe(true)
-    expect(new BingApiError('x', 400, 4).isThrottle).toBe(true)
-    expect([...BING_THROTTLE_ERROR_CODES].sort()).toEqual([4, 5])
-  })
+/** Run `p` while auto-advancing timers, so backoff sleeps do not stall the test. */
+async function withTimersRun<T>(p: Promise<T>): Promise<T> {
+  const settled = p.then(
+    (value) => ({ ok: true as const, value }),
+    (err: unknown) => ({ ok: false as const, err }),
+  )
+  await vi.runAllTimersAsync()
+  const outcome = await settled
+  if (!outcome.ok) throw outcome.err
+  return outcome.value
+}
 
-  it('does not mark other Bing error codes as throttles', () => {
-    // 14 is NotAuthorized — a real failure that must not be retried.
-    expect(new BingApiError('x', 400, 14).isThrottle).toBe(false)
-    expect(new BingApiError('x', 400, null).isThrottle).toBe(false)
-  })
+it('distinguishes throttles, server faults and refusals across Bing HTTP 400 error codes', () => {
+  // Numeric identities come from Microsoft's ApiErrorCode, independently of our sets.
+  expect(BingErrorCodes).toMatchObject({ InternalError: 1, UnknownError: 2, ThrottleUser: 4, ThrottleHost: 5 })
+  expect(BING_THROTTLE_ERROR_CODES).toEqual(new Set([4, 5]))
+  expect(BING_SERVER_FAULT_ERROR_CODES).toEqual(new Set([1, 2]))
 
-  it('is retryable through the shared predicate despite the 400', () => {
-    const err = new BingApiError(`Bing API error (400): ${THROTTLE_HOST_BODY}`, 400, 5)
-    expect(isRetryableHttpError(err)).toBe(true)
-  })
-
-  it('leaves a genuine 400 non-retryable', () => {
-    const err = new BingApiError('Bing API error (400): {"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}', 400, 7)
-    expect(isRetryableHttpError(err)).toBe(false)
-  })
-
-  it('keys the throttle codes to the names Microsoft publishes for them', () => {
-    expect(BingErrorCodes.ThrottleUser).toBe(4)
-    expect(BingErrorCodes.ThrottleHost).toBe(5)
-    expect(BING_THROTTLE_ERROR_CODES).toEqual(new Set([BingErrorCodes.ThrottleUser, BingErrorCodes.ThrottleHost]))
-  })
-})
-
-describe('Bing server-fault classification', () => {
-  it('marks InternalError and UnknownError as a failure on Bing\'s side, though Bing answers them with 400', () => {
-    expect(BingErrorCodes.InternalError).toBe(1)
-    expect(BingErrorCodes.UnknownError).toBe(2)
-    expect([...BING_SERVER_FAULT_ERROR_CODES].sort()).toEqual([1, 2])
-    expect(new BingApiError('x', 400, BingErrorCodes.InternalError).isServerFault).toBe(true)
-    expect(new BingApiError('x', 400, BingErrorCodes.UnknownError).isServerFault).toBe(true)
-    expect(new BingApiError('x', 503).isServerFault).toBe(true)
-  })
-
-  it('does not mark a refused request or a throttle as a failure on Bing\'s side', () => {
-    const refused = [
-      BingErrorCodes.InvalidApiKey,
-      BingErrorCodes.ThrottleUser,
-      BingErrorCodes.ThrottleHost,
-      BingErrorCodes.InvalidUrl,
-      BingErrorCodes.InvalidParameter,
-      BingErrorCodes.NotFound,
-      BingErrorCodes.NotAuthorized,
-    ]
-    expect(refused.filter((code) => new BingApiError('x', 400, code).isServerFault)).toEqual([])
-    expect(new BingApiError('x', 400, null).isServerFault).toBe(false)
-    expect(new BingApiError('x', 429).isServerFault).toBe(false)
-  })
-
-  it('does not make the client retry a server fault: retries are unchanged', () => {
-    const err = new BingApiError('Bing API error (400): {"ErrorCode":1,"Message":"ERROR!!! InternalError"}', 400, 1)
-    expect(err.isThrottle).toBe(false)
-    expect(isRetryableHttpError(err)).toBe(false)
-  })
+  const bodies = new Map([
+    [1, '{"ErrorCode":1,"Message":"ERROR!!! InternalError"}'],
+    [4, THROTTLE_USER_BODY], [5, THROTTLE_HOST_BODY],
+    [7, '{"ErrorCode":7,"Message":"ERROR!!! InvalidUrl"}'],
+  ])
+  // The proof covers numeric classification. Keep the message-based retry
+  // check for real bodies, absent codes and numeric-only errors.
+  for (const code of [null, 0, 1, 2, 4, 5, 7, 999]) {
+    const error = new BingApiError(`Bing API error (400): ${code == null ? '' : bodies.get(code) ?? code}`, 400, code)
+    const throttle = code === 4 || code === 5
+    expect(error, String(code)).toMatchObject({ isThrottle: throttle, isServerFault: code === 1 || code === 2 })
+    // Body-level server faults stay non-retryable. A throttle carries a retry marker.
+    expect(isRetryableHttpError(error), String(code)).toBe(throttle)
+  }
+  expect(new BingApiError('x', 429)).toMatchObject({ isThrottle: true, isServerFault: false })
+  expect(new BingApiError('x', 503)).toMatchObject({ isThrottle: false, isServerFault: true })
 })
 
 describe('bingFetch retry behaviour', () => {
@@ -100,42 +77,48 @@ describe('bingFetch retry behaviour', () => {
     vi.useRealTimers()
   })
 
-  /** Run `p` while auto-advancing timers, so backoff sleeps do not stall the test. */
-  async function withTimersRun<T>(p: Promise<T>): Promise<T> {
-    const settled = p.then(
-      (value) => ({ ok: true as const, value }),
-      (err: unknown) => ({ ok: false as const, err }),
-    )
-    await vi.runAllTimersAsync()
-    const outcome = await settled
-    if (!outcome.ok) throw outcome.err
-    return outcome.value
-  }
-
-  it('retries a throttled call and succeeds', async () => {
-    let calls = 0
-    globalThis.fetch = vi.fn(async () => {
-      calls++
-      if (calls <= 2) return errorResponse(400, THROTTLE_HOST_BODY)
-      return jsonResponse({ d: { HttpStatus: 200, DocumentSize: 1234 } })
-    }) as unknown as typeof globalThis.fetch
-
-    const info = await withTimersRun(getUrlInfo('key', 'https://example.com', 'https://example.com/page'))
-
-    expect(calls).toBe(3)
-    expect(info.DocumentSize).toBe(1234)
+  it('retries a page check once, right after the minute that refused it ends', async () => {
+    const minuteTurns = Date.parse('2026-12-22T13:03:00Z')
+    const check = async (sentAt: string, body: string, answersInMs = 0, credential: BingCredential = 'key') => {
+      vi.setSystemTime(new Date(sentAt))
+      const calls: number[] = []
+      globalThis.fetch = vi.fn(async () => {
+        const at = calls[calls.length] = Date.now()
+        await new Promise(resolve => setTimeout(resolve, answersInMs))
+        return at < minuteTurns ? errorResponse(400, body) : jsonResponse({ d: { HttpStatus: 200, DocumentSize: 1234 } })
+      })
+      const info = await withTimersRun(getUrlInfo(credential, 'https://example.com', 'https://example.com/page'))
+      expect(info.DocumentSize).toBe(1234)
+      return calls
+    }
+    // A real refusal: 34 seconds were left, more than four backoffs can cover.
+    for (const body of [THROTTLE_HOST_BODY, THROTTLE_USER_BODY]) {
+      expect(await check('2026-12-22T13:02:26Z', body)).toEqual([Date.parse('2026-12-22T13:02:26Z'), minuteTurns + 2_000])
+    }
+    // A refusal that arrives after the turn must not cost another minute.
+    expect(await check('2026-12-22T13:02:59.800Z', THROTTLE_HOST_BODY, 500)).toEqual([minuteTurns - 200, minuteTurns + 2_000])
+    // Bing counts the check in the minute it went out, not in the one where the sign-in began to renew.
+    let renewsInMs = 20_000
+    const renewing = {
+      accountKey: 'account', ended: () => new Error('ended'),
+      accessToken: async () => { await new Promise(resolve => setTimeout(resolve, renewsInMs)); renewsInMs = 0; return 'token' },
+    }
+    expect(await check('2026-12-22T13:01:50Z', THROTTLE_HOST_BODY, 0, renewing)).toEqual([Date.parse('2026-12-22T13:02:10Z'), minuteTurns + 2_000])
   })
 
-  it('retries the per-key throttle too', async () => {
-    let calls = 0
-    globalThis.fetch = vi.fn(async () => {
-      calls++
-      if (calls === 1) return errorResponse(400, THROTTLE_USER_BODY)
-      return jsonResponse({ d: [] })
-    }) as unknown as typeof globalThis.fetch
-
-    await withTimersRun(getSites('key'))
-    expect(calls).toBe(2)
+  it('keeps the backoff for a plain 429 and for every call that is not a page check', async () => {
+    const page = () => getUrlInfo('key', 'https://example.com', 'https://example.com/page')
+    for (const [call, status, body] of [[page, 429, 'rate limited'], [() => getSites('key'), 400, THROTTLE_USER_BODY], [() => getSites('key'), 400, THROTTLE_HOST_BODY]] as const) {
+      vi.setSystemTime(new Date('2026-12-22T13:02:26Z'))
+      const calls: number[] = []
+      globalThis.fetch = vi.fn(async () => {
+        calls.push(Date.now())
+        return calls.length === 1 ? errorResponse(status, body) : jsonResponse({ d: [] })
+      })
+      await withTimersRun<unknown>(call())
+      expect(calls).toHaveLength(2)
+      expect(calls[1]! - calls[0]!).toBeLessThan(2_000)
+    }
   })
 
   it.each([
@@ -278,64 +261,39 @@ describe('throttle cooldown', () => {
     __resetBingThrottleCooldownForTest()
   })
 
-  async function withTimersRun<T>(p: Promise<T>): Promise<T> {
-    const settled = p.then(
-      (value) => ({ ok: true as const, value }),
-      (err: unknown) => ({ ok: false as const, err }),
-    )
-    await vi.runAllTimersAsync()
-    const outcome = await settled
-    if (!outcome.ok) throw outcome.err
-    return outcome.value
-  }
+  const signedIn = (accountKey: string, token: string): BingCredential =>
+    ({ accountKey, accessToken: async () => token, ended: () => new Error('ended') })
 
-  it('stops calling the API once a full retry budget ends in a throttle', async () => {
-    let calls = 0
-    globalThis.fetch = vi.fn(async () => {
-      calls++
-      return errorResponse(400, THROTTLE_USER_BODY)
-    }) as unknown as typeof globalThis.fetch
+  it.each([
+    { account: 'key', first: 'key-a', second: 'key-a', other: 'key-b', sent: ['key-a', 'key-b', 'key-a'] },
+    {
+      account: 'account that signed in twice',
+      first: signedIn('account-a', 'token-1'), second: signedIn('account-a', 'token-2'), other: signedIn('account-b', 'token-3'),
+      sent: ['Bearer token-1', 'Bearer token-3', 'Bearer token-2'],
+    },
+  ])('pauses all sites on the throttled $account until expiry while another keeps working', async ({ first, second, other, sent }) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => errorResponse(400, THROTTLE_USER_BODY))
+    globalThis.fetch = fetch
+    await expect(withTimersRun(getUrlInfo(first, 'https://a.test/', 'https://a.test/p'))).rejects.toMatchObject({
+      retryCount: 4, status: 400, bingErrorCode: 4, isThrottle: true,
+    })
+    expect(fetch).toHaveBeenCalledTimes(5)
 
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toMatchObject({ retryCount: 4, status: 400, bingErrorCode: 4 })
-    const afterFirst = calls
-    expect(afterFirst).toBeGreaterThan(1) // it did retry
+    fetch.mockImplementation(async () => jsonResponse({ d: { HttpStatus: 200 } }))
+    for (const [credential, site] of [[first, 'https://a.test/'], [second, 'https://other.test/']] as const) {
+      await expect(getUrlInfo(credential, site, site + 'q')).rejects.toMatchObject({
+        retryCount: 0, status: 429, message: expect.stringMatching(/cooldown/i), headers: { 'retry-after': '600' },
+      })
+    }
+    expect(fetch).toHaveBeenCalledTimes(5)
+    await expect(getUrlInfo(other, 'https://b.test/', 'https://b.test/p')).resolves.toEqual({ HttpStatus: 200 })
+    expect(fetch).toHaveBeenCalledTimes(6)
 
-    // Second call: refused locally, no HTTP issued at all.
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/q'))).rejects.toMatchObject({ retryCount: 0, status: 429, headers: { 'retry-after': '600' } })
-    expect(calls).toBe(afterFirst)
-  })
-
-  it('cools down the CREDENTIAL, so every site on that key stops too', async () => {
-    // The failure that made this necessary: a per-site cooldown would have let
-    // the other projects on the same key keep hammering the account.
-    globalThis.fetch = vi.fn(async () => errorResponse(400, THROTTLE_USER_BODY)) as unknown as typeof globalThis.fetch
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toThrow()
-
-    const before = (globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://other.test/', 'https://other.test/p'))).rejects.toThrow(
-      /cooldown/i,
-    )
-    expect((globalThis.fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length).toBe(before)
-  })
-
-  it('leaves a DIFFERENT credential untouched', async () => {
-    globalThis.fetch = vi.fn(async (input: unknown) => {
-      return String(input).includes('key-a') ? errorResponse(400, THROTTLE_USER_BODY) : jsonResponse({ Url: 'ok' })
-    }) as unknown as typeof globalThis.fetch
-
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toThrow()
-    // Two Bing accounts on one instance must not take each other down.
-    await expect(withTimersRun(getUrlInfo('key-b', 'https://b.test/', 'https://b.test/p'))).resolves.toBeTruthy()
-  })
-
-  it('expires, so a throttle does not disable the integration forever', async () => {
-    globalThis.fetch = vi.fn(async () => errorResponse(400, THROTTLE_USER_BODY)) as unknown as typeof globalThis.fetch
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/p'))).rejects.toThrow()
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/q'))).rejects.toThrow(/cooldown/i)
-
-    clock += 11 * 60 * 1000 // past BING_THROTTLE_COOLDOWN_MS
-    globalThis.fetch = vi.fn(async () => jsonResponse({ Url: 'ok' })) as unknown as typeof globalThis.fetch
-    await expect(withTimersRun(getUrlInfo('key-a', 'https://a.test/', 'https://a.test/r'))).resolves.toBeTruthy()
+    clock += 11 * 60 * 1000
+    await expect(getUrlInfo(second, 'https://a.test/', 'https://a.test/r')).resolves.toEqual({ HttpStatus: 200 })
+    expect(fetch.mock.calls.map(([url, init]) =>
+      new URL(String(url)).searchParams.get('apikey') ?? new Headers(init?.headers).get('authorization')))
+      .toEqual([...Array.from({ length: 5 }, () => sent[0]), sent[1], sent[2]])
   })
 
   it('keeps the account quiet for a final Retry-After longer than the default cooldown', async () => {
@@ -409,5 +367,189 @@ describe('throttle cooldown', () => {
     clock += 20 * 60 * 1000
     await expect(getSites('key-a')).resolves.toEqual([])
     expect(globalThis.fetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('calls made with a sign-in', () => {
+  const START = Date.parse('2026-12-01T12:00:00.000Z')
+  const SITE = 'https://a.test/'
+  const REFUSED_TOKEN = () => errorResponse(400, '{"ErrorCode":18,"Message":"ERROR!!! InvalidToken"}')
+  const tokens = (body: object) => jsonResponse({ token_type: 'bearer', expires_in: 3599, ...body })
+  const refusal = (error: string) => errorResponse(400, JSON.stringify({ error, error_description: 'no refresh-1 for client-secret' }))
+
+  let originalFetch: typeof globalThis.fetch
+  let grant: BingGrant | undefined
+  let app: BingOAuthClient | undefined
+  let saved: unknown[]
+  /** What Bing's token address and its API answer, in order. A missing answer fails the call that needed it. */
+  let bing: { token: Array<() => Response | Promise<Response>>; api: Array<() => Response> }
+  /** Every request, as `token:<refresh token>` or `<authorization> <operation>`. */
+  let sent: string[]
+
+  /** The sign-in as `project` uses it, or as a project that may not sign in again. */
+  const credential = (project: string | null = 'acme') => bingSignIn('account-1', {
+    read: () => grant,
+    save: (next) => { saved.push(next); grant = { ...grant!, ...next } },
+    client: () => app,
+    ended: () => bingSignInEnded(project),
+  })
+  const ended = (remediation: string) => ({
+    code: 'VALIDATION_ERROR', statusCode: 400, message: expect.stringMatching(/^The Bing sign-in ended\. /),
+    details: { reason: 'bing-sign-in-ended', remediation: expect.stringContaining(remediation) },
+  })
+  const AGAIN = '`canonry bing connect acme --sign-in`'
+  const signedIn = (overrides: Partial<BingGrant> = {}): BingGrant => ({
+    grantId: 'grant-1', accountKey: 'account-1', accessToken: 'access-1', refreshToken: 'refresh-1',
+    tokenExpiresAt: new Date(START + 3_600_000).toISOString(), ...overrides,
+  })
+
+  beforeEach(() => {
+    originalFetch = globalThis.fetch
+    vi.useFakeTimers({ now: START })
+    __resetBingThrottleCooldownForTest()
+    grant = signedIn()
+    app = { clientId: 'client-id', clientSecret: 'client-secret' }
+    saved = []
+    sent = []
+    bing = { token: [], api: [] }
+    globalThis.fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      const url = new URL(String(input))
+      if (String(url) === BING_OAUTH_TOKEN_URL) {
+        const form = new URLSearchParams(String(init?.body))
+        expect(Object.fromEntries(form)).toEqual({
+          grant_type: 'refresh_token', refresh_token: form.get('refresh_token'), client_id: 'client-id', client_secret: 'client-secret',
+        })
+        sent.push(`token:${form.get('refresh_token')}`)
+        return bing.token.shift()!()
+      }
+      expect(url.searchParams.has('apikey')).toBe(false)
+      sent.push(`${new Headers(init?.headers).get('authorization')} ${url.pathname.split('/').at(-1)}`)
+      return bing.api.shift()!()
+    })
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    vi.useRealTimers()
+  })
+
+  it('renews once for calls made together and for a token Bing refuses, until Bing ends the sign-in', async () => {
+    // Still valid for 30 seconds: it could end on its way to Bing.
+    grant = signedIn({ tokenExpiresAt: new Date(START + 30_000).toISOString() })
+    bing.token = [() => tokens({ access_token: 'access-2' })]
+    bing.api = [() => jsonResponse({ d: [] }), () => jsonResponse({ d: { HttpStatus: 200 } })]
+    await Promise.all([getSites(credential()), getUrlInfo(credential(), SITE, SITE)])
+    expect(sent).toEqual(['token:refresh-1', 'Bearer access-2 GetUserSites', 'Bearer access-2 GetUrlInfo'])
+    // Bing sends no new refresh token with a renewal, so the one it was asked with stays.
+    expect(saved).toEqual([{ accessToken: 'access-2', refreshToken: 'refresh-1', tokenExpiresAt: '2026-12-01T12:59:59.000Z' }])
+
+    // Bing refuses a token before it acts, so even a submission goes out again. A plain 401 says the same.
+    sent = []
+    bing.token = [() => tokens({ access_token: 'access-3', refresh_token: 'refresh-2' })]
+    bing.api = [() => errorResponse(401, ''), () => jsonResponse({ d: null })]
+    await submitUrl(credential(), SITE, SITE)
+    expect(sent).toEqual(['Bearer access-2 SubmitUrl', 'token:refresh-1', 'Bearer access-3 SubmitUrl'])
+    expect(grant).toMatchObject({ accessToken: 'access-3', refreshToken: 'refresh-2' })
+
+    // A new token that Bing refuses too, then a renewal that Bing refuses. Two
+    // projects wait for that one renewal, and only one of them may sign in again.
+    sent = []
+    bing.token = [() => tokens({ access_token: 'access-4' }), () => refusal('invalid_grant')]
+    bing.api = Array.from({ length: 4 }, () => REFUSED_TOKEN)
+    await expect(getSites(credential())).rejects.toMatchObject(ended(AGAIN))
+    await Promise.all([
+      expect(getSites(credential())).rejects.toMatchObject(ended(AGAIN)),
+      expect(getSites(credential(null))).rejects.toMatchObject(ended(BING_RECONNECT_ELSEWHERE)),
+    ])
+    expect(sent).toEqual([
+      'Bearer access-3 GetUserSites', 'token:refresh-2', 'Bearer access-4 GetUserSites',
+      'Bearer access-4 GetUserSites', 'Bearer access-4 GetUserSites', 'token:refresh-2',
+    ])
+  })
+
+  it('never saves a renewal over a newer sign-in, an API key or a disconnect', async () => {
+    const expired = { tokenExpiresAt: new Date(START).toISOString() }
+    const newer = signedIn({ grantId: 'grant-2', accessToken: 'access-new' })
+    for (const answer of [() => tokens({ access_token: 'late' }), () => refusal('invalid_grant')]) {
+      for (const replacement of [newer, undefined]) {
+        grant = signedIn(expired)
+        sent = []
+        bing.token = [async () => { grant = replacement; return answer() }]
+        bing.api = [() => jsonResponse({ d: [] })]
+        const read = getSites(credential())
+        await (replacement
+          ? expect(read).resolves.toEqual([])
+          : expect(read).rejects.toMatchObject({ statusCode: 409, code: 'OPERATION_IN_PROGRESS', details: { reason: 'bing-connection-changed' } }))
+        expect(sent).toEqual(['token:refresh-1', ...(replacement ? ['Bearer access-new GetUserSites'] : [])])
+        expect(grant).toBe(replacement)
+      }
+    }
+    expect(saved).toEqual([])
+  })
+
+  it('repeats a renewal that Bing could not answer, and sends the submission once or not at all', async () => {
+    const down = () => { throw new TypeError('fetch failed') }
+    grant = signedIn({ tokenExpiresAt: new Date(START).toISOString() })
+    bing.token = [
+      down, () => errorResponse(503, ''),
+      // Two refusals that only mean "later", the second as the rest of Bing's API says it.
+      () => new Response('', { status: 400, headers: { 'retry-after': '0' } }),
+      () => errorResponse(400, THROTTLE_USER_BODY),
+      () => tokens({ access_token: 'access-2' }),
+    ]
+    bing.api = [() => jsonResponse({ d: null })]
+    await withTimersRun(submitUrl(credential(), SITE, SITE))
+    expect(sent).toEqual([...Array.from({ length: 5 }, () => 'token:refresh-1'), 'Bearer access-2 SubmitUrl'])
+
+    for (const [busy, status] of [[() => errorResponse(400, THROTTLE_USER_BODY), 502], [() => errorResponse(429, ''), 429]] as const) {
+      grant = signedIn({ tokenExpiresAt: new Date(START).toISOString() })
+      sent = []
+      bing.token = [down, down, down, () => refusal('temporarily_unavailable'), busy]
+      await expect(withTimersRun(submitUrl(credential(), SITE, SITE))).rejects.toMatchObject({
+        name: 'BingApiError', status, retryCount: 4, wasSent: false,
+      })
+      expect(sent).toEqual(Array.from({ length: 5 }, () => 'token:refresh-1'))
+
+      // Busy is Bing's sign-in, not this account, so the next call goes out.
+      bing.token = [() => tokens({ access_token: 'access-3' })]
+      bing.api = [() => jsonResponse({ d: [] })]
+      await expect(getSites(credential())).resolves.toEqual([])
+    }
+  })
+
+  it('does not renew for a refusal that a new token cannot change, and shows no secret', async () => {
+    // Bing knows the account and does not let it read this site.
+    bing.api = [() => errorResponse(403, ''), () => errorResponse(400, '{"ErrorCode":7,"Message":"access-1 is not a url"}')]
+    await expect(getSites(credential())).rejects.toMatchObject({ name: 'BingApiError', status: 403 })
+    await expect(getSites(credential())).rejects.toThrow('*** is not a url')
+    expect(sent).toEqual(['Bearer access-1 GetUserSites', 'Bearer access-1 GetUserSites'])
+
+    // Bing refuses the instance's own client, or the sign-in. No repeat repairs either, so none is an outage.
+    const log = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+    grant = signedIn({ tokenExpiresAt: new Date(START).toISOString() })
+    sent = []
+    const client = { code: 'VALIDATION_ERROR', statusCode: 400, details: { reason: 'bing-oauth-client-refused' } }
+    for (const [answer, refused] of [
+      [() => refusal('invalid_client'), client],
+      [() => errorResponse(401, ''), client],
+      [() => refusal('invalid_request'), ended(AGAIN)],
+      [() => errorResponse(400, 'not json'), ended(AGAIN)],
+    ] as const) {
+      bing.token = [answer]
+      await expect(getSites(credential())).rejects.toMatchObject(refused)
+    }
+    expect(sent).toEqual(Array.from({ length: 4 }, () => 'token:refresh-1'))
+    expect(saved).toEqual([])
+    // The answer names no cause, so the log keeps Bing's own words.
+    const logged = log.mock.calls.map(([line]) => String(line)).join('')
+    log.mockRestore()
+    expect(logged).toContain('invalid_request: no *** for ***')
+    expect(logged).not.toMatch(/refresh-1|client-secret/)
+
+    // Somebody removed the client, so there is nothing to ask Bing with.
+    app = undefined
+    sent = []
+    await expect(getSites(credential())).rejects.toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400, details: { reason: 'bing-oauth-not-configured' } })
+    expect(sent).toEqual([])
   })
 })

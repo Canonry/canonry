@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import { journeyEvents, journeyVisitorAliases, journeyVisitors, journeyVisits, projects, trafficSources } from '@canonry/canonry-db'
 import {
+  integerInput,
   formatValidationIssues,
   JOURNEY_LIST_VISITS_PER_VISITOR,
   JOURNEY_LOOKBACK_DAYS,
@@ -480,7 +481,7 @@ function window(since: string | undefined, until: string | undefined): { windowS
 
 function parseQuery<S extends z.ZodType>(schema: S, raw: Record<string, unknown>): z.infer<S> {
   const input = { ...raw }
-  for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = Number(input[key])
+  for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = integerInput(input[key])
   const parsed = schema.safeParse(input)
   if (!parsed.success) {
     throw validationError(formatValidationIssues(parsed.error.issues), { issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) })

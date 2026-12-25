@@ -1,9 +1,26 @@
 export const GA4_DATA_API_BASE = 'https://analyticsdata.googleapis.com/v1beta'
 export const GA4_ADMIN_API_BASE = 'https://analyticsadmin.googleapis.com/v1beta'
+/** The two Analytics APIs as Google Cloud names them, for a refusal that one is off. */
+export const GA4_DATA_API = { service: 'analyticsdata.googleapis.com', apiName: 'Google Analytics Data API' } as const
+export const GA4_ADMIN_API = { service: 'analyticsadmin.googleapis.com', apiName: 'Google Analytics Admin API' } as const
 export const GA4_SCOPE = 'https://www.googleapis.com/auth/analytics.readonly'
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 export const GA4_DEFAULT_SYNC_DAYS = 30
 export const GA4_MAX_SYNC_DAYS = 180
+
+interface Ga4SyncWindow {
+  /** What the caller asked for, after defaulting. Never `NaN`. */
+  requestedDays: number
+  /** What will actually be fetched — `requestedDays` bounded to `[1, GA4_MAX_SYNC_DAYS]`. */
+  effectiveDays: number
+  /** True when the bound moved the window, i.e. the caller did not get the range they asked for. */
+  clamped: boolean
+}
+
+function boundSyncWindow(requestedDays: number): Ga4SyncWindow {
+  const effectiveDays = Math.min(Math.max(1, requestedDays), GA4_MAX_SYNC_DAYS)
+  return { requestedDays, effectiveDays, clamped: effectiveDays !== requestedDays }
+}
 
 /**
  * Resolve a caller-supplied sync window into the window that will actually be
@@ -17,19 +34,11 @@ export const GA4_MAX_SYNC_DAYS = 180
  * A non-finite `days` (e.g. `parseInt('abc')`) falls back to the default
  * rather than propagating `NaN` into the response contract.
  */
-export function resolveGa4SyncDays(days?: number | null): {
-  /** What the caller asked for, after defaulting. Never `NaN`. */
-  requestedDays: number
-  /** What will actually be fetched — `requestedDays` bounded to `[1, GA4_MAX_SYNC_DAYS]`. */
-  effectiveDays: number
-  /** True when the bound moved the window, i.e. the caller did not get the range they asked for. */
-  clamped: boolean
-} {
+export function resolveGa4SyncDays(days?: number | null): Ga4SyncWindow {
   const requestedDays = days != null && Number.isFinite(days)
     ? Math.trunc(days)
     : GA4_DEFAULT_SYNC_DAYS
-  const effectiveDays = Math.min(Math.max(1, requestedDays), GA4_MAX_SYNC_DAYS)
-  return { requestedDays, effectiveDays, clamped: effectiveDays !== requestedDays }
+  return boundSyncWindow(requestedDays)
 }
 
 // Timeout for the OAuth token exchange and Admin API reads (30 s): small
@@ -154,4 +163,4 @@ export const GA4_SEARCH_LANDING_MAX_ROWS = 10_000
 export const GA4_SEARCH_LANDING_PAGE_SIZE = 10_000
 
 /** Change when the report's request or parsing semantics invalidate stored window reuse. */
-export const GA4_SEARCH_LANDING_REPORT_DEFINITION = 'search-landing-v1'
+export const GA4_SEARCH_LANDING_REPORT_DEFINITION = 'search-landing-v2'

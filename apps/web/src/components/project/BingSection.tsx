@@ -349,7 +349,7 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
             <p className="text-copy-14 text-neutral">Bing Webmaster Tools is not connected for this project.</p>
           ) : (
             <>
-              <p className="text-copy-14 text-neutral">Connect Bing Webmaster Tools to inspect URLs, monitor index coverage, and submit pages for indexing.</p>
+              <p className="text-copy-14 text-neutral">Connect Bing Webmaster Tools to inspect URLs, monitor index coverage, and submit pages for indexing. Disconnecting keeps a site's saved history. It returns when you select that site again.</p>
               <div className="mt-3">
                 <label className="text-label-12 text-muted" htmlFor="bing-api-key">
                   API Key
@@ -1397,6 +1397,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
   const tabsId = useId()
   const [submitting, setSubmitting] = useState(false)
   const [inspectionUrl, setInspectionUrl] = useState('')
+  // Bing can make a page check wait up to a minute for the next one to start.
+  const [inspecting, setInspecting] = useState(false)
   const [inspectionResult, setInspectionResult] = useState<ApiBingInspection | null>(null)
   const [error, setError] = useState<string | null>(null)
   const quota = quotaPayload(snapshotOf(snapshots, 'url-submission-quota'))
@@ -1437,7 +1439,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
   }
 
   async function inspect() {
-    if (!inspectionUrl.trim()) return
+    if (inspecting || !inspectionUrl.trim()) return
+    setInspecting(true)
     setError(null)
     try {
       const result = await inspectBingUrl(projectName, inspectionUrl.trim())
@@ -1445,6 +1448,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
       await invalidateProjectQueryDomain(queryClient, 'bing')
     } catch (e) {
       setError(extractErrorMessage(e))
+    } finally {
+      setInspecting(false)
     }
   }
 
@@ -1599,8 +1604,8 @@ function BingIndexCard({ projectName, siteUrl, snapshots }: { projectName: strin
                     if (e.key === 'Enter') void inspect()
                   }}
                 />
-                <WriteButton size="sm" disabled={!inspectionUrl.trim()} onClick={asyncHandler(inspect)}>
-                  Inspect
+                <WriteButton size="sm" disabled={inspecting || !inspectionUrl.trim()} onClick={asyncHandler(inspect)}>
+                  {inspecting ? 'Inspecting…' : 'Inspect'}
                 </WriteButton>
               </div>
             )}

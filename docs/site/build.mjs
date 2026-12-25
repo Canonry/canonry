@@ -59,7 +59,7 @@ for (const [path, title, file] of navigation) {
   const source = file || 'docs' + path + '.md'
   const body = readFileSync('../../' + source, 'utf8').replace(/^---\r?\n[\s\S]*?\n---\r?\n/, '')
     .trim().replace(/^<!-- Generated from [^\n]+ -->\s*/, '').replace(/^# [^\n]+\n/, '').replaceAll('{{engines}}', engines).replaceAll('{{catalogs}}', catalogs).trim()
-  add(path, path === '/' ? 'Canonry Open Source' : title, source, body)
+  add(path, path === '/' ? 'Open-source AEO and AI SEO Platform' : title, source, body)
 }
 const listing = directory(pages, origin, repository, version, revision)
 pages.get('/directory').body = listing.body
@@ -80,6 +80,20 @@ md.renderer.rules.fence = (tokens, i, options, env, self) => {
 }
 md.renderer.rules.table_open = () => '<div class="table"><table>'
 md.renderer.rules.table_close = () => '</table></div>'
+
+// Keep published feature-page fragments working after reorganizing the feature map.
+const featureHeadingAliases = new Map([
+  ['ai-visibility-research-and-competitors', 'measure-ai-visibility'],
+  ['organic-search-indexing-and-site-audits', 'check-search-and-traffic'],
+  ['content-cms-and-local-operations', 'improve-pages-and-campaigns'],
+  ['agent-automation-and-operator-controls', 'automate-work'],
+  ['complete-machine-readable-catalogs', 'explore-the-reference'],
+])
+md.renderer.rules.heading_open = (tokens, i, options, env, self) => {
+  const alias = env.pagePath === '/features' && featureHeadingAliases.get(tokens[i].attrGet('id'))
+  return self.renderToken(tokens, i, options) + (alias ? `<span id="${escape(alias)}"></span>` : '')
+}
+
 
 function normalizeLinks(page) {
   // Preserve shell, YAML, JSON and other literal blocks byte for byte.
@@ -125,7 +139,7 @@ for (const page of pages.values()) {
   }
   page.description = search.find(r => r.url === browserPath(page.path))?.text.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replace(/[*`]/g, '').slice(0, 155) || page.title
   page.dateModified = guideDate(page.source)
-  const article = md.renderer.render(tokens, md.options, {})
+  const article = md.renderer.render(tokens, md.options, { pagePath: page.path })
   asset(stem + '.md', page.markdown)
   asset(browserPath(page.path).slice(1) + 'index.html', layout({ page, article, headings, origin, repository, version, escape }))
 }

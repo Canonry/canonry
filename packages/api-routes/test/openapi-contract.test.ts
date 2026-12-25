@@ -1,24 +1,19 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient } from '@canonry/canonry-db'
 import { projectConfigExportSchema } from '@canonry/canonry-contracts'
 import { apiRoutes } from '../src/index.js'
-import type { ApiRoutesOptions } from '../src/index.js'
 import { buildOpenApiDocument, canonryLocalRouteCatalog } from '../src/openapi.js'
 
 interface RouteObserverContext {
   app: ReturnType<typeof Fastify>
   observedRoutes: Array<{ method: string; url: string }>
-  tmpDir: string
+  db: ReturnType<typeof createClient>
 }
 
-function buildObservedApp(opts: Partial<Omit<ApiRoutesOptions, 'db'>> = {}): RouteObserverContext {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'api-routes-openapi-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+function buildObservedApp(): RouteObserverContext {
+  const db = createTestDatabase()
 
   const observedRoutes: Array<{ method: string; url: string }> = []
   const app = Fastify()
@@ -41,10 +36,9 @@ function buildObservedApp(opts: Partial<Omit<ApiRoutesOptions, 'db'>> = {}): Rou
     skipAuth: true,
     googleStateSecret: 'test-only-google-state-secret-32b',
     openApiInfo: { includeCanonryLocal: true },
-    ...opts,
   })
 
-  return { app, observedRoutes, tmpDir }
+  return { app, observedRoutes, db }
 }
 
 function normalizeObservedRoutes(observedRoutes: Array<{ method: string; url: string }>): string[] {
@@ -81,19 +75,44 @@ function canonryLocalRouteIds(): Set<string> {
   )
 }
 
-describe('openapi contract', () => {
-  const contexts: RouteObserverContext[] = []
+// Keep the default builder and the HTTP response with local routes distinct.
+// Each schema check reads one of these two documents without modifying it.
+const doc = buildOpenApiDocument()
 
-  afterEach(async () => {
-    while (contexts.length > 0) {
-      const ctx = contexts.pop()!
-      await ctx.app.close()
-      fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-    }
+describe('openapi contract', () => {
+  let ctx: RouteObserverContext
+  let published: unknown
+  beforeAll(async () => {
+    ctx = buildObservedApp()
+    await ctx.app.ready()
+    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['content-type']).toMatch(/application\/json/)
+    published = res.json()
+    // OpenAPI 3.0 uses nullable, so the generated SDK preserves nulls.
+    expect(published).toMatchObject({ openapi: '3.0.0' })
+  })
+  afterAll(async () => {
+    await ctx.app.close()
+    ctx.db.$client.close()
+  })
+
+  it('accepts queries, providers and provider mode in the published snapshot request', () => {
+    const body = published as { paths: Record<string, unknown>; components: { schemas: { SnapshotRequest: { properties: Record<string, unknown> } } } }
+    expect(body.paths['/api/v1/snapshot']).toMatchObject({
+      post: { requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/SnapshotRequest' } } } } },
+    })
+    const properties = body.components.schemas.SnapshotRequest.properties
+    expect(properties).not.toHaveProperty('phrases')
+    expect(properties).toMatchObject({
+      queries: expect.any(Object),
+      providers: { type: 'array', items: { type: 'string' }, minItems: 1 },
+      providerMode: { enum: ['all', 'api', 'browser'] },
+    })
   })
 
   it('documents Google Marketing OAuth capacity responses', () => {
-    const paths = buildOpenApiDocument().paths ?? {}
+    const paths = doc.paths
     const callback = paths['/api/v1/google-marketing/callback'] as Record<string, {
       responses: Record<string, unknown>
     }>
@@ -109,40 +128,39 @@ describe('openapi contract', () => {
     expect(gtmConnect.post.responses).toHaveProperty('429')
   })
 
-  it('documents every public route method registered under /api/v1', async () => {
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
-
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
-
-    const body = res.json() as { paths: Record<string, Record<string, unknown>> }
+  it('documents every public route method registered under /api/v1', () => {
+    const body = published as { paths: Record<string, Record<string, unknown>> }
     const localIds = canonryLocalRouteIds()
     const specMinusLocal = normalizeSpecRoutes(body.paths).filter((entry) => !localIds.has(entry))
     expect(specMinusLocal).toEqual(normalizeObservedRoutes(ctx.observedRoutes))
   })
 
-  it('marks public unauthenticated routes with empty security requirements', async () => {
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
-
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
-
-    const body = res.json() as {
+  it('marks public unauthenticated routes with empty security requirements', () => {
+    const body = published as {
       paths: Record<string, Record<string, { security?: unknown[] }>>
     }
 
     expect(body.paths['/api/v1/openapi.json']?.get?.security).toEqual([])
     expect(body.paths['/api/v1/google/callback']?.get?.security).toEqual([])
+    expect(body.paths['/api/v1/bing/callback']?.get?.security).toEqual([])
     expect(body.paths['/api/v1/projects/{name}/google/callback']?.get?.security).toEqual([])
+  })
+
+  it.each([
+    ['/api/v1/settings/providers/{name}', 'put', 'ProviderSummaryEntryDto'],
+    ['/api/v1/settings/google', 'put', 'IntegrationSettingsSummaryDto'],
+    ['/api/v1/settings/bing', 'put', 'BingSettingsSummaryDto'],
+    ['/api/v1/telemetry', 'get', 'TelemetryStatusDto'],
+    ['/api/v1/telemetry', 'put', 'TelemetryStatusDto'],
+    ['/api/v1/operations/logs', 'get', 'OperationalLogListDto'],
+  ])('%s %s has a concrete response schema', (path, method, schema) => {
+    const operation = doc.paths[path]![method] as { responses: Record<string, { content: { 'application/json': { schema: unknown } } }> }
+    expect(operation.responses['200']!.content['application/json'].schema).toEqual({ $ref: `#/components/schemas/${schema}` })
+    expect(doc.components.schemas).toHaveProperty(schema)
   })
 
   it('documents the bodies the pages, query-generation and default-location routes send', () => {
     // Each handler's own test pins the body and parses it with the schema named here.
-    const doc = buildOpenApiDocument()
     const paths = doc.paths as Record<string, Record<string, {
       responses: Record<string, { content?: Record<string, { schema?: { $ref?: string } }> }>
     }>>
@@ -153,6 +171,7 @@ describe('openapi contract', () => {
     expect(okRef('/api/v1/projects/{name}/queries/generate', 'post')).toBe('#/components/schemas/QueryGenerateResponse')
     expect(okRef('/api/v1/projects/{name}/locations/default', 'put')).toBe('#/components/schemas/ProjectDefaultLocationResponse')
     expect(okRef('/api/v1/projects/{name}/google/connect', 'post')).toBe('#/components/schemas/GoogleOAuthStartResponse')
+    expect(okRef('/api/v1/projects/{name}/bing/oauth/connect', 'post')).toBe('#/components/schemas/BingOAuthStartResponse')
     expect(okRef('/api/v1/projects/{name}/google/connections/{type}/property', 'put')).toBe('#/components/schemas/GoogleConnectionDto')
     expect(okRef('/api/v1/projects/{name}/google/connections/{type}/sitemap', 'put')).toBe('#/components/schemas/GoogleConnectionDto')
     // The legacy alias sends the same suggestions under `keywords`.
@@ -165,7 +184,6 @@ describe('openapi contract', () => {
   })
 
   it('documents the OpenRouter connection separately from executable model routes', () => {
-    const doc = buildOpenApiDocument()
     type Operation = {
       parameters?: Array<{ name: string; description?: string; schema?: { type?: string; minLength?: number; enum?: string[] } }>
       requestBody?: { content: Record<string, { schema?: { properties?: Record<string, { type?: string; minLength?: number; enum?: string[]; description?: string }> } }> }
@@ -191,7 +209,6 @@ describe('openapi contract', () => {
   it('documents the POST /apply config document in its input form', () => {
     // Apply fills a defaulted field when the document leaves it out, so none
     // of them may be documented as required on the request body.
-    const doc = buildOpenApiDocument()
     const apply = (doc.paths as Record<string, Record<string, {
       requestBody?: { content: Record<string, { schema?: { $ref?: string } }> }
     }>>)['/api/v1/apply']?.post
@@ -208,7 +225,6 @@ describe('openapi contract', () => {
   })
 
   it('documents GET /export with every field it always writes required', async () => {
-    const doc = buildOpenApiDocument()
     const exportOperation = (doc.paths as Record<string, Record<string, {
       responses: Record<string, { content?: Record<string, { schema?: { $ref?: string } }> }>
     }>>)['/api/v1/projects/{name}/export']?.get
@@ -228,9 +244,6 @@ describe('openapi contract', () => {
     // Export leaves these two out at their defaults (an empty map, false).
     expect(Object.keys(spec.properties)).toEqual(expect.arrayContaining(['providerModels', 'autoExtractBacklinks']))
 
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
     const project = await ctx.app.inject({
       method: 'PUT',
       url: '/api/v1/projects/exportable',
@@ -260,7 +273,6 @@ describe('openapi contract', () => {
   })
 
   it('lists null in every nullable enum, so generated clients keep the null', () => {
-    const doc = buildOpenApiDocument()
     // OpenAPI 3.0.3 admits null into an enum only when null is listed;
     // `nullable: true` beside the enum does not widen it.
     const offenders: string[] = []
@@ -282,15 +294,30 @@ describe('openapi contract', () => {
     expect(gaStatus?.properties.authMethod).toMatchObject({ enum: ['service-account', 'oauth', null], nullable: true })
   })
 
-  it('documents all schedulable kinds (incl. backlinks-sync) via a single SchedulableRunKind component', async () => {
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
+  it('the all-projects trigger is documented as returning a list', () => {
+    const spec = doc as {
+      paths: Record<string, Record<string, { responses: Record<string, { content?: Record<string, { schema?: { type?: string; $ref?: string } }> }> }>>
+      components: { schemas: Record<string, { type?: string }> }
+    }
+    // The route answers one row per project; documenting an object made every
+    // generated client type the batch result as a single run.
+    const schema = spec.paths['/api/v1/runs']!.post!.responses['207']!.content!['application/json']!.schema!
+    const shape = schema.$ref ? spec.components.schemas[schema.$ref.split('/').at(-1)!] : schema
+    expect(shape?.type).toBe('array')
+  })
 
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
+  it('the spec says the run trigger can answer 400', () => {
+    const spec = doc as {
+      paths: Record<string, Record<string, { responses: Record<string, { description?: string }> }>>
+    }
+    const responses = spec.paths['/api/v1/projects/{name}/runs']!.post!.responses
+    expect(Object.keys(responses)).toContain('400')
+    expect(responses['400']!.description).toMatch(/measurement (scope|plan)|plan/i)
+    expect(Object.keys(spec.paths['/api/v1/runs']!.post!.responses)).toContain('400')
+  })
 
-    const body = res.json() as {
+  it('documents all schedulable kinds (incl. backlinks-sync) via a single SchedulableRunKind component', () => {
+    const body = published as {
       components?: { schemas?: Record<string, { enum?: string[] }> }
       paths: Record<string, Record<string, {
         parameters?: Array<{ name: string; schema?: { $ref?: string } }>
@@ -304,7 +331,8 @@ describe('openapi contract', () => {
     // union isn't repeated across every schedule param, body, and the DTO.
     const KIND_REF = '#/components/schemas/SchedulableRunKind'
     expect(body.components?.schemas?.SchedulableRunKind?.enum).toEqual(
-      ['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync'],
+      ['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync',
+        'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync'],
     )
 
     const schedulePath = body.paths['/api/v1/projects/{name}/schedule']!
@@ -319,15 +347,8 @@ describe('openapi contract', () => {
     expect(requestKindRef).toBe(KIND_REF)
   })
 
-  it('documents schedule collection reads as a typed array with no absence error', async () => {
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
-
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
-
-    const body = res.json() as {
+  it('documents schedule collection reads as a typed array with no absence error', () => {
+    const body = published as {
       paths: Record<string, Record<string, {
         responses?: Record<string, {
           content?: Record<string, {
@@ -347,21 +368,15 @@ describe('openapi contract', () => {
     expect(operation?.responses?.['404']).toBeUndefined()
   })
 
-  it('every 2xx response declares a body schema (or carries a non-JSON content type)', async () => {
+  it('every 2xx response declares a body schema (or carries a non-JSON content type)', () => {
     // Codegen tools rely on response schemas to derive typed return values.
     // 2xx responses must either reference a `components.schemas` entry via
     // `$ref` (the normal path) or declare a non-JSON content type with its
     // own schema (binary downloads, HTML, SSE streams). 204 No Content is
     // exempt — it has no body.
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
-
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
 
     type ResponseDef = { description: string; content?: Record<string, { schema?: unknown }> }
-    const body = res.json() as {
+    const body = published as {
       paths: Record<string, Record<string, { responses: Record<string, ResponseDef> }>>
     }
 
@@ -389,14 +404,8 @@ describe('openapi contract', () => {
     expect(missingBodies, `Routes missing a 2xx response body schema:\n  ${missingBodies.join('\n  ')}`).toEqual([])
   })
 
-  it('documents independent native measurement results on the GA sync response', async () => {
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
-
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
-    const body = res.json() as {
+  it('documents independent native measurement results on the GA sync response', () => {
+    const body = published as {
       components?: {
         schemas?: Record<string, {
           required?: string[]
@@ -412,15 +421,8 @@ describe('openapi contract', () => {
     expect(JSON.stringify(schema?.properties?.measurement)).toContain('days')
   })
 
-  it('publishes the typed search response, including cited URL matches', async () => {
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
-
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
-
-    const body = res.json() as {
+  it('publishes the typed search response, including cited URL matches', () => {
+    const body = published as {
       components?: { schemas?: Record<string, unknown> }
       paths: Record<string, Record<string, {
         responses?: Record<string, {
@@ -435,14 +437,7 @@ describe('openapi contract', () => {
     expect(JSON.stringify(body.components?.schemas?.ProjectSearchResponseDto)).toContain('citedUrls')
   })
 
-  it('publishes typed measurement discovery and revision-pinned report operations', async () => {
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
-
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
-
+  it('publishes typed measurement discovery and revision-pinned report operations', () => {
     type SchemaRef = { $ref?: string }
     type Operation = {
       parameters?: Array<{
@@ -454,7 +449,7 @@ describe('openapi contract', () => {
       requestBody?: { content?: Record<string, { schema?: SchemaRef }> }
       responses?: Record<string, { content?: Record<string, { schema?: SchemaRef }> }>
     }
-    const body = res.json() as {
+    const body = published as {
       paths: Record<string, { get?: Operation; post?: Operation }>
     }
 
@@ -472,18 +467,12 @@ describe('openapi contract', () => {
       .toBe('#/components/schemas/MeasurementReportResponse')
   })
 
-  it('every registered component schema is referenced by at least one route', async () => {
+  it('every registered component schema is referenced by at least one route', () => {
     // Keeps the schema table honest: removing a schema from a route without
     // removing it from `openapi-schemas.ts` is a slow leak. This test
     // catches that as soon as the last reference disappears.
-    const ctx = buildObservedApp()
-    contexts.push(ctx)
-    await ctx.app.ready()
 
-    const res = await ctx.app.inject({ method: 'GET', url: '/api/v1/openapi.json' })
-    expect(res.statusCode).toBe(200)
-
-    const body = res.json() as {
+    const body = published as {
       components?: { schemas?: Record<string, unknown> }
       paths: Record<string, Record<string, unknown>>
     }
@@ -502,7 +491,7 @@ describe('openapi contract', () => {
 })
 
 it('requires a baseline snapshot in the Webflow changes SDK contract but allows the comparison to default', () => {
-  const paths = buildOpenApiDocument().paths ?? {}
+  const paths = doc.paths
   expect(paths['/api/v1/projects/{name}/webflow/changes']).toMatchObject({
     get: { parameters: expect.arrayContaining([
       expect.objectContaining({ in: 'query', name: 'since', required: true }),

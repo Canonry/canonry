@@ -2,10 +2,10 @@ import crypto from 'node:crypto'
 import { eq, and, desc, ne } from 'drizzle-orm'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { bingQueryStats, bingUrlInspections, bingCoverageSnapshots, projects, runs } from '@canonry/canonry-db'
-import { validationError, integrationNotConnected, notConnectedRefusal, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
-import { bingConnectRequestSchema, bingProjectSiteUrl, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, batchItemSent, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
-import { isInstanceAdministrator, requireInstanceAdministrator } from './auth.js'
-import { resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
+import { validationError, integrationNotConnected, notConnectedRefusal, runCancelled, shellQuote, notFound, RunKinds, RunStatuses, RunTriggers, describeError, parseDecimalInteger, percentOf, classifyOutcomeError, FeatureNames, OutcomeReasonCodes, OutcomeStatuses, OutcomeOperationKinds, OutcomePhases, buildOutcomeDiagnostics, type OutcomePhase } from '@canonry/canonry-contracts'
+import { AppError, bingAuthMethod, bingConnectRequestSchema, bingProjectSiteUrl, bingSignInOutcome, bingSiteUrlSchema, forbidden, operationInProgress, batchItemErrorCode, batchItemRefusal, batchItemSent, BatchItemErrorCodes, type BatchItemErrorCode } from '@canonry/canonry-contracts'
+import { requireInstanceAdministrator } from './auth.js'
+import { madeByAnotherProject, ownsConnectionAlone, resolveProject, syncRunTrigger, writeAuditLog } from './helpers.js'
 import type { ScheduledSyncClaim } from './helpers.js'
 import { connectionRoute } from './connection-telemetry.js'
 import { createVerifyCache, isInteractiveCaller, verifyCacheKey } from './connection-verify-cache.js'
@@ -22,9 +22,12 @@ import {
   parseBingDate,
   BING_SUBMIT_URL_BATCH_LIMIT,
   BING_SUBMIT_URL_DAILY_LIMIT,
+  type BingCredential,
+  type BingGrant,
 } from '@canonry/canonry-integration-bing'
 import { bingDataRoutes } from './bing-data.js'
-import { changeSearchSite } from './search-site-change.js'
+import { bingSignInRoutes, createPendingBingSignIns, type BingSignInHost } from './bing-sign-in.js'
+import { changeSearchSite, claimSearchSite } from './search-site-change.js'
 
 function bingLog(level: 'info' | 'warn' | 'error', action: string, ctx?: Record<string, unknown>): void {
   const entry = { ts: new Date().toISOString(), level, module: 'BingRoutes', action, ...ctx }
@@ -44,16 +47,22 @@ function bingItemErrorCode(err: unknown): BatchItemErrorCode {
   return batchItemErrorCode(err)
 }
 
+/** Whether Bing may have acted on a call that failed: it got the call and did not turn it away first. */
+function bingMayHaveActed(gotCall: boolean, isThrottle: boolean, sentByStatus: boolean): boolean {
+  return gotCall && !isThrottle && sentByStatus
+}
+
 /**
  * Whether a URL Bing did not take may still have been taken (`sent`). A
  * throttle, Bing's 400 ThrottleHost or ThrottleUser or the client's own
  * cooldown, is turned away before Bing acts, so asking again cannot submit
  * the URL twice. `BingApiError` reads the throttle from Bing's ErrorCode even
- * when the message does not name it.
+ * when the message does not name it. An `AppError` is Canonry's own refusal of
+ * the sign-in or the connection: Bing never got the URL.
  */
 function bingItemSent(err: unknown): boolean {
-  if (err instanceof BingApiError && err.isThrottle) return false
-  return batchItemSent(err)
+  const bingError = err instanceof BingApiError ? err : null
+  return bingMayHaveActed(bingError?.wasSent ?? !(err instanceof AppError), bingError?.isThrottle ?? false, batchItemSent(err))
 }
 
 // GetCrawlIssues cross-check — cache the list of URLs Bing has flagged with a
@@ -67,7 +76,7 @@ export function __resetBingCrawlIssuesCacheForTest(): void {
 }
 
 async function loadBlockingCrawlIssues(
-  apiKey: string,
+  credential: BingCredential,
   siteUrl: string,
   domain: string,
 ): Promise<Set<string>> {
@@ -76,7 +85,7 @@ async function loadBlockingCrawlIssues(
   if (cached && now - cached.fetchedAt < CRAWL_ISSUES_CACHE_TTL_MS) {
     return cached.blockedUrls
   }
-  const issues = await getCrawlIssues(apiKey, siteUrl)
+  const issues = await getCrawlIssues(credential, siteUrl)
   const blockedUrls = new Set<string>()
   for (const issue of issues) {
     if (issue.Url && isBlockingCrawlIssue(issue.IssueType ?? null)) {
@@ -89,22 +98,33 @@ async function loadBlockingCrawlIssues(
 
 export interface BingConnectionRecord {
   domain: string
-  apiKey: string
+  /** A connection has this or `oauth`, never both: connecting one way drops the other. */
+  apiKey?: string
+  oauth?: BingGrant
   siteUrl?: string | null
   /**
-   * Project ID that first established this connection. `null`/`undefined` on
-   * legacy rows written before the column existed. The connect route refuses
-   * to overwrite a row whose owner doesn't match the requesting project, and
-   * the DELETE route refuses to remove one for the same reason.
+   * The project that connected last. `null`/`undefined` on legacy rows written
+   * before the column existed. While that project exists on this domain, the
+   * connect routes refuse to overwrite the row for another project, and the
+   * DELETE route refuses to remove it (`madeByAnotherProject`).
    */
   createdByProjectId?: string | null
   createdAt: string
   updatedAt: string
 }
 
+/** The project that a Bing call is made for. Projects with one domain share a connection. */
+export interface BingProject {
+  id: string
+  name: string
+  canonicalDomain: string
+}
+
 export interface BingConnectionStore {
   getSavedApiKey?: () => string | undefined
   getConnection: (domain: string) => BingConnectionRecord | undefined
+  /** What the project's Bing calls are made with. A sign-in renews and saves itself. Absent: the connection's API key. */
+  getCredential?: (project: BingProject) => BingCredential | undefined
   upsertConnection: (connection: BingConnectionRecord) => BingConnectionRecord
   updateConnection: (
     domain: string,
@@ -123,18 +143,24 @@ export interface BingRoutesOptions {
   ) => void
   /** Runs the full Bing data sync (`bing-sync`) for a queued run. */
   onSyncRequested?: (runId: string, projectId: string) => void
+  /** Lets people sign in to Bing. Absent: only an API key connects. */
+  bingSignIn?: BingSignInHost
+  /** Signs the state of a sign-in. Google's sign-ins use the same secret; the state names the provider. */
+  oauthStateSecret?: string
+  /** Where the API is mounted. Defaults to `/api/v1`. */
+  routePrefix?: string
 }
 
 export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) {
   // Sites a key listed recently. An API client re-sending the same connect
   // gets them without another call to Bing; the CLI and dashboard always ask.
   const keyChecks = createVerifyCache<Awaited<ReturnType<typeof getSites>>>()
+  const pendingSignIns = createPendingBingSignIns()
 
-  function requireSharedConnectionAuthority(request: FastifyRequest, project: { id: string; canonicalDomain: string }) {
-    if (isInstanceAdministrator(request)) return
-    const sibling = app.db.select({ id: projects.id }).from(projects)
-      .where(and(eq(projects.canonicalDomain, project.canonicalDomain), ne(projects.id, project.id))).get()
-    if (sibling) requireInstanceAdministrator(request)
+  function requireSharedConnectionAuthority(
+    request: FastifyRequest, project: { id: string; canonicalDomain: string }, connection?: BingConnectionRecord,
+  ) {
+    if (!ownsConnectionAlone(app.db, project, connection)) requireInstanceAdministrator(request)
   }
 
   function requireConnectionStore(): BingConnectionStore {
@@ -157,18 +183,35 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     return validationError(`No Bing site configured. ${remediation}`, { reason: 'bing-site-not-set', remediation })
   }
 
-  /** The project's Bing key and selected site; every route that calls Bing for a site goes through here. */
-  function requireSite(domain: string): { apiKey: string; siteUrl: string } {
-    const conn = requireConnection(requireConnectionStore(), domain)
+  /** What the project's Bing calls are made with. The Bing client refuses an empty one. */
+  function requireCredential(project: BingProject): BingCredential {
+    const store = requireConnectionStore()
+    const { apiKey } = requireConnection(store, project.canonicalDomain)
+    return store.getCredential?.(project) ?? apiKey ?? ''
+  }
+
+  /** The project's Bing credential and selected site; every route that calls Bing for a site goes through here. */
+  function requireSite(project: BingProject): { credential: BingCredential; siteUrl: string } {
+    const conn = requireConnection(requireConnectionStore(), project.canonicalDomain)
     if (!conn.siteUrl) throw bingSiteNotSet()
-    return { apiKey: conn.apiKey, siteUrl: conn.siteUrl }
+    return { credential: requireCredential(project), siteUrl: conn.siteUrl }
   }
 
   await bingDataRoutes(app, {
     claimScheduledSync: opts.claimScheduledSync,
     onSyncRequested: opts.onSyncRequested,
-    requireApiKey: (domain) => requireConnection(requireConnectionStore(), domain).apiKey,
+    requireCredential,
     requireSite,
+  })
+
+  await bingSignInRoutes(app, {
+    host: opts.bingSignIn,
+    stateSecret: opts.oauthStateSecret,
+    routePrefix: opts.routePrefix,
+    pending: pendingSignIns,
+    requireConnectionStore,
+    requireSharedConnectionAuthority,
+    onConnected: (domain) => { crawlIssuesCache.delete(domain) },
   })
 
   // POST /projects/:name/bing/connect
@@ -186,7 +229,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     const project = resolveProject(app.db, request.params.name)
 
     // Verify the API key by listing sites
-    requireSharedConnectionAuthority(request, project)
+    requireSharedConnectionAuthority(request, project, store.getConnection(project.canonicalDomain))
     const keyCheck = verifyCacheKey('bing-key', apiKey)
     let sites = isInteractiveCaller() ? undefined : keyChecks.get(keyCheck)
     if (!sites) {
@@ -211,23 +254,27 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     if (current.id !== project.id || current.canonicalDomain !== project.canonicalDomain) {
       throw operationInProgress('The project changed during Bing verification. Retry the connection.')
     }
-    requireSharedConnectionAuthority(request, current)
     const now = new Date().toISOString()
     const existing = store.getConnection(project.canonicalDomain)
+    requireSharedConnectionAuthority(request, current, existing)
     if (existing) attempt.update({ action: 'reauth' })
 
     // Cross-project takeover defense: refuse to overwrite a connection owned
-    // by a different project. Legacy rows without an owner are claimable; the
-    // first connect to land on them sets the owner and locks future writes.
-    if (existing && existing.createdByProjectId && existing.createdByProjectId !== project.id) {
+    // by a different project. Rows without an owner are claimable, such as a
+    // legacy row or one whose project is gone; the first connect to land on
+    // them sets the owner and locks future writes.
+    if (madeByAnotherProject(app.db, project, existing)) {
       attempt.failed(undefined, 'ALREADY_CONNECTED')
       throw validationError(
         `This domain already has a Bing connection owned by another project. Disconnect it from that project first before re-connecting from "${project.name}".`,
       )
     }
 
+    // The key is the newer choice, also when it is the stored one: a sign-in that started before it must not replace it.
+    pendingSignIns.revoke(project.canonicalDomain, 'bing')
+
     // A repeat of the stored key changes nothing: no rewrite, no audit entry.
-    if (existing?.apiKey === apiKey && existing.createdByProjectId) {
+    if (existing?.apiKey === apiKey && existing.createdByProjectId === project.id) {
       return { connected: true, domain: project.canonicalDomain, siteUrl: existing.siteUrl ?? null, availableSites }
     }
 
@@ -235,7 +282,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       domain: project.canonicalDomain,
       apiKey,
       siteUrl: existing?.siteUrl ?? null,
-      createdByProjectId: existing?.createdByProjectId ?? project.id,
+      createdByProjectId: project.id,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     })
@@ -262,19 +309,19 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
 
     const project = resolveProject(app.db, request.params.name)
 
-    // Cross-project takeover defense: only the owning project (or no-owner
-    // legacy rows) may disconnect.
+    // Cross-project takeover defense: only the owning project may disconnect,
+    // or any project when the row has no owner or its owner is gone.
     const existing = store.getConnection(project.canonicalDomain)
     if (!existing) {
       attempt.failed(undefined, 'NOT_CONNECTED')
       throw notFound('Bing connection', project.canonicalDomain)
     }
-    if (existing.createdByProjectId && existing.createdByProjectId !== project.id) {
+    if (madeByAnotherProject(app.db, project, existing)) {
       throw validationError(
         `This Bing connection is owned by a different project. Disconnect from the owning project instead.`,
       )
     }
-    requireSharedConnectionAuthority(request, project)
+    requireSharedConnectionAuthority(request, project, existing)
     changeSearchSite(app.db, 'bing', project.canonicalDomain, existing.siteUrl, null, (tx) => {
       if (!store.deleteConnection(project.canonicalDomain)) {
         attempt.failed(undefined, 'NOT_CONNECTED')
@@ -289,6 +336,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       })
     })
     crawlIssuesCache.delete(project.canonicalDomain)
+    pendingSignIns.revoke(project.canonicalDomain, 'bing')
 
     return reply.status(204).send()
   }))
@@ -304,6 +352,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       connected: !!conn,
       domain: project.canonicalDomain,
       siteUrl: conn?.siteUrl ?? null,
+      authMethod: bingAuthMethod(Boolean(conn?.apiKey), Boolean(conn?.oauth)),
       createdAt: conn?.createdAt ?? null,
       updatedAt: conn?.updatedAt ?? null,
     }
@@ -311,16 +360,13 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
 
   // GET /projects/:name/bing/sites
   app.get<{ Params: { name: string } }>('/projects/:name/bing/sites', { config: { paidRead: true } }, async (request) => {
-    // The Bing Webmaster key is ACCOUNT-scoped, so this lists every verified
-    // site in the operator's account, not just this project's.
+    // A key or a sign-in reaches the whole ACCOUNT, so this lists every
+    // verified site in it, not just this project's.
     requireInstanceAdministrator(request)
 
-    const store = requireConnectionStore()
-
+    requireConnectionStore()
     const project = resolveProject(app.db, request.params.name)
-    const conn = requireConnection(store, project.canonicalDomain)
-
-    const sites = await getSites(conn.apiKey)
+    const sites = await getSites(requireCredential(project))
     return { sites: sites.map((s) => ({ url: s.Url, verified: s.IsVerified ?? false })) }
   })
 
@@ -340,7 +386,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       attempt.failed(err, 'NOT_CONNECTED')
       throw err
     }
-    if (connection.createdByProjectId && connection.createdByProjectId !== project.id) {
+    if (madeByAnotherProject(app.db, project, connection)) {
       throw validationError('This Bing connection is owned by another project. Select the site from the owning project.')
     }
 
@@ -359,9 +405,9 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       }
     }
 
-    if (connection.siteUrl === siteUrl) return { siteUrl }
     changeSearchSite(app.db, 'bing', project.canonicalDomain, connection.siteUrl, siteUrl, () => {
-      store.updateConnection(project.canonicalDomain, {
+      // `updatedAt` is the connection's revision: a new one drops the refreshes waiting for it.
+      if (connection.siteUrl !== siteUrl) store.updateConnection(project.canonicalDomain, {
         siteUrl,
         updatedAt: new Date().toISOString(),
       })
@@ -405,7 +451,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       if (latest.inIndex == null) {
         const definitive = definitiveByUrl.get(url)
         if (definitive) {
-          latestByUrl.set(url, definitive)
+          // The site's own block is read afresh each time, so the latest reading stands.
+          latestByUrl.set(url, { ...definitive, localBlocked: latest.localBlocked, localBlockReason: latest.localBlockReason })
         }
       }
     }
@@ -446,6 +493,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       documentSize: r.documentSize ?? null,
       anchorCount: r.anchorCount ?? null,
       discoveryDate: r.discoveryDate ?? null,
+      localBlocked: r.localBlocked,
+      localBlockReason: r.localBlockReason,
     })
 
     // Save a daily coverage snapshot (idempotent per day via upsert)
@@ -490,8 +539,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     requireConnectionStore()
 
     const project = resolveProject(app.db, request.params.name)
-    const parsed = parseInt(request.query.limit ?? '90', 10)
-    const limit = Number.isNaN(parsed) || parsed <= 0 ? 90 : parsed
+    const parsed = parseDecimalInteger(request.query.limit)
+    const limit = parsed === null || parsed <= 0 ? 90 : parsed
 
     const rows = app.db
       .select()
@@ -528,7 +577,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       .from(bingUrlInspections)
       .where(whereClause)
       .orderBy(desc(bingUrlInspections.inspectedAt))
-      .limit(Math.max(1, Math.min(parseInt(limit ?? '100', 10) || 100, 1000)))
+      .limit(Math.max(1, Math.min(parseDecimalInteger(limit) || 100, 1000)))
       .all()
 
     return filtered.map((r) => ({
@@ -542,6 +591,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       documentSize: r.documentSize ?? null,
       anchorCount: r.anchorCount ?? null,
       discoveryDate: r.discoveryDate ?? null,
+      localBlocked: r.localBlocked,
+      localBlockReason: r.localBlockReason,
     }))
   })
 
@@ -564,6 +615,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     if (!url) {
       throw validationError('url is required')
     }
+    const credential = requireCredential(project)
+    claimSearchSite(app.db, 'bing', project, conn.siteUrl)
 
     const startedAt = new Date().toISOString()
     const runId = crypto.randomUUID()
@@ -576,10 +629,11 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       startedAt,
       createdAt: startedAt,
     }).run()
+    const running = and(eq(runs.id, runId), eq(runs.status, RunStatuses.running))
 
     let phase: OutcomePhase = OutcomePhases['provider-request']
     try {
-      const result = await getUrlInfo(conn.apiKey, conn.siteUrl, url)
+      const result = await getUrlInfo(credential, conn.siteUrl, url)
       bingLog('info', 'inspect-url.result', {
         domain: project.canonicalDomain,
         url,
@@ -620,7 +674,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       // inspection result.
       if (derivedInIndex === true) {
         try {
-          const blockedUrls = await loadBlockingCrawlIssues(conn.apiKey, conn.siteUrl, project.canonicalDomain)
+          const blockedUrls = await loadBlockingCrawlIssues(credential, conn.siteUrl, project.canonicalDomain)
           if (blockedUrls.has(url)) {
             derivedInIndex = false
           }
@@ -633,26 +687,26 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       }
 
       phase = OutcomePhases.persistence
-      app.db.insert(bingUrlInspections).values({
-        id,
-        projectId: project.id,
-        url,
-        httpCode,
-        inIndex: derivedInIndex,
-        lastCrawledDate,
-        inIndexDate,
-        inspectedAt: now,
-        syncRunId: runId,
-        createdAt: now,
-        documentSize: result.DocumentSize ?? null,
-        anchorCount: result.AnchorCount ?? null,
-        discoveryDate,
-      }).run()
-
-      app.db.update(runs)
-        .set({ status: RunStatuses.completed, finishedAt: now })
-        .where(eq(runs.id, runId))
-        .run()
+      app.db.transaction((tx) => {
+        // A running check holds its site. After a cancel, another site can be selected before Bing answers.
+        const finished = tx.update(runs).set({ status: RunStatuses.completed, finishedAt: now }).where(running).run()
+        if (!finished.changes) throw runCancelled(runId, 'The Bing URL check was cancelled, so it stored nothing.', { reason: 'cancelled' })
+        tx.insert(bingUrlInspections).values({
+          id,
+          projectId: project.id,
+          url,
+          httpCode,
+          inIndex: derivedInIndex,
+          lastCrawledDate,
+          inIndexDate,
+          inspectedAt: now,
+          syncRunId: runId,
+          createdAt: now,
+          documentSize: result.DocumentSize ?? null,
+          anchorCount: result.AnchorCount ?? null,
+          discoveryDate,
+        }).run()
+      })
       outcome.report({ status: OutcomeStatuses.succeeded, counts: { urls: 1 }, diagnostics: { phase, remainingWork: 0 } })
 
       return {
@@ -672,15 +726,17 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       bingLog('error', 'inspect-url.failed', { domain: project.canonicalDomain, url, error: msg })
       app.db.update(runs)
         .set({ status: RunStatuses.failed, error: msg, finishedAt: new Date().toISOString() })
-        .where(eq(runs.id, runId))
+        .where(running)
         .run()
       // Bing reports throttling as a 400 with its own error code.
       const failure = classifyOutcomeError(e)
+      const signInOutcome = bingSignInOutcome(e)
       outcome.report({
-        status: OutcomeStatuses.failed,
+        status: failure.reasonCode === OutcomeReasonCodes.CANCELLED_BY_USER ? OutcomeStatuses.cancelled : OutcomeStatuses.failed,
         ...failure,
         diagnostics: buildOutcomeDiagnostics(e, { phase, remainingWork: 1 }),
         ...(e instanceof BingApiError && e.isThrottle ? { reasonCode: OutcomeReasonCodes.RATE_LIMITED } : {}),
+        ...(signInOutcome ? { reasonCode: signInOutcome } : {}),
       })
       // A Bing failure a retry may fix is refused as PROVIDER_ERROR (502),
       // the code the same failure gets on one URL of request-indexing, so
@@ -699,7 +755,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     Body: { sitemapUrl?: string }
   }>('/projects/:name/bing/inspect-sitemap', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    requireSite(project.canonicalDomain)
+    requireSite(project)
 
     const now = new Date().toISOString()
     const runId = crypto.randomUUID()
@@ -729,7 +785,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     Body: { urls?: string[]; allUnindexed?: boolean }
   }>('/projects/:name/bing/request-indexing', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const conn = requireSite(project.canonicalDomain)
+    const conn = requireSite(project)
 
     let urlsToSubmit: string[] = request.body?.urls ?? []
 
@@ -777,7 +833,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       submittedAt: string
       error?: string
       code?: BatchItemErrorCode
-      /** False when Bing never took the URL: held back here, or throttled. */
+      /** False when Bing never took the URL: held back here, throttled, or without a sign-in to send it with. */
       sent: boolean
     }> = []
 
@@ -785,14 +841,16 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     // API documents (100 a day is common). Ask first and submit only what
     // Bing will take, so an over-quota request fails per URL with the reason
     // instead of the whole batch failing on Bing's side. A failed quota read
-    // does not block the submission.
+    // does not block the submission, but Canonry's own refusal does, such as a
+    // sign-in that ended: every URL would fail for that one reason.
     let quota: { dailyQuota: number; monthlyQuota: number } | null = null
     try {
-      const read = await getUrlSubmissionQuota(conn.apiKey, conn.siteUrl)
+      const read = await getUrlSubmissionQuota(conn.credential, conn.siteUrl)
       if (read && typeof read.DailyQuota === 'number' && typeof read.MonthlyQuota === 'number') {
         quota = { dailyQuota: Math.max(0, read.DailyQuota), monthlyQuota: Math.max(0, read.MonthlyQuota) }
       }
     } catch (e) {
+      if (e instanceof AppError) throw e
       bingLog('warn', 'index-submit.quota-read-failed', { domain: project.canonicalDomain, error: describeError(e) })
     }
     if (quota) {
@@ -819,7 +877,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       for (let i = 0; i < urlsToSubmit.length; i += BING_SUBMIT_URL_BATCH_LIMIT) {
         const batch = urlsToSubmit.slice(i, i + BING_SUBMIT_URL_BATCH_LIMIT)
         try {
-          await submitUrlBatch(conn.apiKey, conn.siteUrl, batch)
+          await submitUrlBatch(conn.credential, conn.siteUrl, batch)
           const now = new Date().toISOString()
           for (const url of batch) {
             results.push({ url, status: 'success', submittedAt: now, sent: true })
@@ -840,7 +898,7 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
       // Single URL submission
       const url = urlsToSubmit[0]!
       try {
-        await submitUrl(conn.apiKey, conn.siteUrl, url)
+        await submitUrl(conn.credential, conn.siteUrl, url)
         results.push({ url, status: 'success', submittedAt: new Date().toISOString(), sent: true })
         bingLog('info', 'index-submit.ok', { domain: project.canonicalDomain, url })
       } catch (e) {
@@ -873,8 +931,8 @@ export async function bingRoutes(app: FastifyInstance, opts: BingRoutesOptions) 
     Querystring: { limit?: string }
   }>('/projects/:name/bing/performance', async (request) => {
     const project = resolveProject(app.db, request.params.name)
-    const parsed = Number.parseInt(request.query.limit ?? '', 10)
-    const limit = Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, 5000) : 5000
+    const parsed = parseDecimalInteger(request.query.limit)
+    const limit = parsed !== null && parsed > 0 ? Math.min(parsed, 5000) : 5000
     const rows = app.db
       .select()
       .from(bingQueryStats)

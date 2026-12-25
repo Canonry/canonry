@@ -24,6 +24,22 @@
     "eslint-plugin-regexp"
   ],
   "overrides": [
+    // Product tests and their helpers run on every verification. Tooling
+    // probes live separately under test/ and run only on request.
+    {
+      "files": ["packages/*/test/**/*.{js,mjs,cjs,ts,tsx}", "apps/*/test/**/*.{js,mjs,cjs,ts,tsx}"],
+      "rules": {
+        "canonry-guards/no-duplicate-test": "error",
+        "canonry-guards/no-product-test-tools": "error",
+        "canonry-guards/no-fresh-test-migrations": "error"
+      }
+    },
+    // DB owns migration behavior. The standalone gateway fixture also runs
+    // outside Vitest, where the migrated database image is unavailable.
+    {
+      "files": ["packages/db/test/**", "packages/canonry/test/mcp-gateway-fixture.ts"],
+      "rules": { "canonry-guards/no-fresh-test-migrations": "off" }
+    },
     // CLI commands must be fully non-interactive. readline is only allowed in
     // init.ts as a human convenience — all init values are also passable via flags.
     {

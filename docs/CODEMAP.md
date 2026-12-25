@@ -78,7 +78,8 @@ bundled into this one.
 | `src/provider-registry.ts` | Collects `ProviderAdapter` impls |
 | `src/provider-batch-config.ts` | Batch dispatch config (`docs/batch-mode.md`): validates `providers.<name>.batch` / `.pricing`, builds each registered `ProviderConfig`, `batchEligibleProviderNames` (adapter capability AND `batch.enabled`) |
 | `src/provider-batch-poller.ts` | In-process loop that owns submitted provider batches: per-batch poll backoff (30s doubling to 10 min), deadline cancel + 1 h grace, hands ended batches to `JobRunner.ingestProviderBatch` and runs to `JobRunner.finalizeBatchRun`; started/stopped by `server.ts` |
-| `src/scheduler.ts` | Scheduled runs. `packages/contracts/src/schedule.ts` defines supported kinds in `schedulableRunKindSchema`. |
+| `src/scheduler.ts` | Scheduled runs and matching never-started calendar GBP syncs during post-bind recovery. `packages/contracts/src/schedule.ts` defines supported kinds in `schedulableRunKindSchema`. |
+| `src/refresh-queue.ts` | Records scheduled integration slots, checks whether the combined or dedicated schedule owns each slot, and dispatches through the saved integration connection. |
 | `src/agent/*` | Aero agent: `session.ts` (pi-agent-core), `session-registry.ts` (hybrid mem+DB), `runtime.ts` (progressive tools / limits), `view-context.ts` (selected evidence), `tools.ts` (MCP adapter catalog), `memory-store.ts`, `compaction.ts` |
 | `src/mcp/*` | Shared MCP tools and stdio adapter. Read `tool-registry.ts`, `toolkits.ts`, and `dynamic-catalog.ts`. The HTTP transport lives in `src/mcp-http.ts`. |
 | `src/gsc-sitemap-submission.ts` | GSC sitemap helpers (`dedupeGscSitemapUrls`, `resolveDiscoveredGscSitemapUrls`, `submitGscSitemapBatches`) — dedupe + index expansion (4× parallel) + 50-url batched submit |
@@ -93,6 +94,7 @@ bundled into this one.
 | Path | Role |
 |------|------|
 | `src/index.ts` | Plugin entry, `ApiRoutesOptions`, global error handler |
+| `src/visibility-report.ts`, `src/visibility-report-queue.ts`, `src/visibility-report-worker.ts` | Stored report selection, bounded queue and read-only SQLite snapshot for large reports |
 | `src/webflow-read-service.ts`, `src/webflow-seo-page.ts` | Project inventory, CMS and page content, public HTML and saved crawl evidence |
 | `src/webflow-snapshot-routes.ts`, `src/webflow-sync.ts`, `src/webflow-snapshot-reads.ts` | Collect public evidence, replay saved observations and compare snapshots |
 | `src/helpers.ts` | `resolveProject()`, `writeAuditLog()`, and `notProbeRun()`. Apply `notProbeRun()` to aggregate reads. Operator run lists and explicit run detail include probes. |
@@ -111,7 +113,8 @@ bundled into this one.
 | `src/overview-what-changed.ts` | `/overview.whatChanged`: lost and gained mentions and citations in the latest check, one per query and direction, and runs in progress (Simple and Advanced rules) |
 | `src/advanced-signal-changes.ts` | Per-Property mention and citation changes between two comparable Advanced sweeps; shared by What changed and the change webhooks |
 | `src/analytics.ts` / `visibility-stats.ts` / `visibility-compare.ts` | Aggregated metrics, per-query rates, month compare |
-| `src/google.ts` / `src/bing.ts` / `src/bing-data.ts` / `src/ga.ts` / `src/traffic.ts` / `src/backlinks.ts` / `src/ads.ts` | Integration routes (`bing-data.ts`: Bing sync trigger, stored Bing reads, live Bing drill-downs) |
+| `src/google.ts` / `src/bing.ts` / `src/bing-sign-in.ts` / `src/bing-data.ts` / `src/ga.ts` / `src/traffic.ts` / `src/backlinks.ts` / `src/ads.ts` | Integration routes (`bing-sign-in.ts`: signing in to Bing and its callback; `bing-data.ts`: Bing sync trigger, stored Bing reads, live Bing drill-downs) |
+| `src/oauth-flow.ts` | Pending browser sign-ins, shared by the Google and Bing routes |
 | `src/indexnow.ts` | IndexNow key routes and `POST /indexnow/submit` (named URLs or a sitemap, `since`, `dryRun`): checks each host's key file, sends up to 10,000 URLs per request, records each request in `indexnow_submissions`. The key comes from an injected `indexNowKeyStore` (config.yaml) and is masked in every answer, record and log |
 | `src/web-analytics.ts` | Provider-neutral web analytics routes: providers, connect, disconnect, status, sync (`web-analytics-sync` runs) and the stored AI-referral read |
 | `src/doctor/*` | Health checks — `registry.ts`, `runner.ts`, `checks/*`. Cloudflare direct push skips pull lag. Both direct and Queue sources use `traffic.source.worker-version` to compare the generated version with the most recently ingested batch's Worker version. |

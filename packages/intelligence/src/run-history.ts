@@ -1,4 +1,5 @@
-import { CitationStates, isCitationStateMeasured, percentOf, type CitationState, type RunHistoryPointDto } from '@canonry/canonry-contracts'
+import { percentOf, type CitationState, type RunHistoryPointDto } from '@canonry/canonry-contracts'
+import { recordCitation, recordCoverage } from './query-coverage.js'
 
 export interface RunHistoryRun {
   id: string
@@ -51,12 +52,8 @@ export function buildRunHistory(
     const queryCited = new Map<string, boolean>()
     const queryMentioned = new Map<string, boolean>()
     for (const snap of snapshots) {
-      if (isCitationStateMeasured(snap.citationState)) {
-        if (!queryCited.has(snap.queryId)) queryCited.set(snap.queryId, false)
-        if (snap.citationState === CitationStates.cited) queryCited.set(snap.queryId, true)
-      }
-      if (!queryMentioned.has(snap.queryId)) queryMentioned.set(snap.queryId, false)
-      if (snap.answerMentioned === true) queryMentioned.set(snap.queryId, true)
+      recordCitation(queryCited, snap.queryId, snap.citationState)
+      recordCoverage(queryMentioned, snap.queryId, snap.answerMentioned === true)
     }
     const totalCount = queryMentioned.size
     const citationNotMeasuredCount = totalCount - queryCited.size

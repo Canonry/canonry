@@ -150,7 +150,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
         events = [...error.events]
         ended = 'aborted'
         requestId = error.requestId
-        bytes = events.reduce((total, event) => total + event.data.length, 0)
+        bytes = error.bytes
       }
       parsed = enforceStreamCompletion(definition.parseEvents(events, { profile, headerRequestId: requestId, ended }), ended)
       raw = { events: events.map(event => ({ event: event.event, data: event.data })), ended }

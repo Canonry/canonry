@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDto, RunDetailDto } from '@canonry/canonry-contracts'
 
@@ -8,15 +9,13 @@ const mockGetProject = vi.fn()
 const mockPutProject = vi.fn()
 const mockPatchProject = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    triggerRun: mockTriggerRun,
-    listProjects: mockListProjects,
-    getRun: mockGetRun,
-    getProject: mockGetProject,
-    putProject: mockPutProject,
-    patchProject: mockPatchProject,
-  }),
+mockApiClient(() => ({
+  triggerRun: mockTriggerRun,
+  listProjects: mockListProjects,
+  getRun: mockGetRun,
+  getProject: mockGetProject,
+  putProject: mockPutProject,
+  patchProject: mockPatchProject,
 }))
 
 const { RUN_CLI_COMMANDS } = await import('../src/cli-commands/run.js')

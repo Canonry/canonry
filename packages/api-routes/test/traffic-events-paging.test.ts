@@ -1,11 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
 import Fastify from 'fastify'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   aiReferralEventsHourly,
   aiUserFetchEventsHourly,
   crawlerEventsHourly,
   createClient,
-  migrate,
   projects,
   trafficSources,
 } from '@canonry/canonry-db'
@@ -50,9 +51,8 @@ describe('traffic events paging, filters and groups', () => {
     return { rows, pages }
   }
 
-  beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+  beforeAll(async () => {
+    db = createTestDatabase()
     for (const [id, name] of [['project', 'example'], ['other', 'other']] as const) {
       db.insert(projects).values({ id, name, displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
     }
@@ -62,7 +62,7 @@ describe('traffic events paging, filters and groups', () => {
     await app.register(apiRoutes, { db, skipAuth: true })
     await app.ready()
   })
-  afterEach(async () => { await app.close(); db.$client.close() })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('pages through every row exactly once, newest hour first, across all three kinds', async () => {
     // Several kinds share each hour, so the order inside an hour decides
@@ -88,8 +88,11 @@ describe('traffic events paging, filters and groups', () => {
     expect(rows.slice(0, 5).map((row) => row.kind)).toEqual(['crawler', 'crawler', 'crawler', 'ai-user-fetch', 'ai-referral'])
   })
 
-  it('returns no cursor when one page holds every row', async () => {
+  it('requires a whole page size and returns no cursor when one page holds every row', async () => {
     crawler(1, 'gptbot', '/a')
+    const invalid = await read(`${window}&limit=5.5`)
+    expect(invalid.statusCode).toBe(400)
+    expect(invalid.json().error.code).toBe('VALIDATION_ERROR')
     const body = (await read(`${window}&limit=5`)).json()
     expect(body.eventRows).toEqual({ total: 1, returned: 1, truncated: false, nextCursor: null })
   })
@@ -159,18 +162,18 @@ describe('traffic events paging, filters and groups', () => {
   })
 
   it('matches a page and the pages under it, literally and with case', async () => {
-    crawler(1, 'gptbot', '/blog%_/one', 1)
+    crawler(1, 'gptbot', '/blog%_\0v1/one', 1)
     crawler(1, 'gptbot', '/blogXY/one', 1)
     crawler(1, 'gptbot', '/About', 1)
     crawler(1, 'gptbot', '/about/team', 1)
-    crawler(1, 'gptbot', '/products', 1)
-    crawler(1, 'gptbot', '/products/a', 1)
-    crawler(1, 'gptbot', '/productsale', 1)
+    crawler(1, 'gptbot', '/🚲products', 1)
+    crawler(1, 'gptbot', '/🚲products/a', 1)
+    crawler(1, 'gptbot', '/🚲productsale', 1)
     const paths = async (path: string) =>
       ((await read(`${window}&path=${encodeURIComponent(path)}`)).json().events as EventRow[]).map((row) => row.pathNormalized).sort()
-    expect(await paths('/blog%_')).toEqual(['/blog%_/one'])
+    expect(await paths('/blog%_\0v1')).toEqual(['/blog%_\0v1/one'])
     expect(await paths('/about')).toEqual(['/about/team'])
-    expect(await paths('/products/')).toEqual(['/products', '/products/a'])
+    expect(await paths('/🚲products/')).toEqual(['/🚲products', '/🚲products/a'])
     expect((await paths('/')).length).toBe(7)
   })
 

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { providerNameSchema } from './provider.js'
+import { hasOneScheduleTiming, oneScheduleTimingMessage } from './schedule-timing.js'
 
 /**
  * Run kinds that can be scheduled by the project schedule system. Subset of
@@ -8,7 +9,7 @@ import { providerNameSchema } from './provider.js'
  * - `answer-visibility` — citation/mention sweep across configured providers (the original schedulable kind).
  * - `traffic-sync` — server-side traffic-source pull (Cloud Run today; future adapters slot in here too).
  * - `gbp-sync` — Google Business Profile performance + local-signal pull over the project's selected locations.
- * - `data-refresh` — refresh every connected data integration for the project (GSC, Bing, GA, GBP) in one trigger.
+ * - `data-refresh` — refresh connected integrations without an exclusive timer.
  * - `backlinks-sync` — re-probe Common Crawl for the latest hyperlink-graph release and, when a newer rolling
  *   window is published, run the workspace-level release sync (which auto-extracts per-project backlinks for
  *   projects with `autoExtractBacklinks`). Workspace-global: no `sourceId`, no `providers`.
@@ -28,9 +29,46 @@ import { providerNameSchema } from './provider.js'
  * reports `run.completed`. Without a scheduled health kind the checks that
  * detect those conditions only run when a human types `canonry doctor`.
  */
-export const schedulableRunKindSchema = z.enum(['answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync'])
+export const schedulableRunKindSchema = z.enum([
+  'answer-visibility', 'traffic-sync', 'gbp-sync', 'data-refresh', 'backlinks-sync', 'site-audit', 'ads-sync', 'doctor', 'seo-sync',
+  'gsc-sync', 'bing-inspect-sitemap', 'bing-sync', 'ga-sync', 'google-ads-sync', 'gtm-sync', 'web-analytics-sync',
+])
 export type SchedulableRunKind = z.infer<typeof schedulableRunKindSchema>
 export const SchedulableRunKinds = schedulableRunKindSchema.enum
+
+/** The adapter accepts independent schedules and preserves omitted enablement. */
+export const INTEGRATION_SCHEDULES_HEADER = 'x-canonry-integration-schedules'
+
+/** Refresh timers supported by servers that default omitted enabled to true. */
+export function isLegacyRefreshSchedule(kind: string | undefined): boolean {
+  return kind === SchedulableRunKinds['gbp-sync'] || kind === SchedulableRunKinds['ads-sync'] || kind === SchedulableRunKinds['data-refresh']
+}
+
+/** Integration jobs dispatched by data-refresh, in dispatch order. */
+export const refreshKinds = [
+  SchedulableRunKinds['gsc-sync'], SchedulableRunKinds['bing-sync'], SchedulableRunKinds['bing-inspect-sitemap'],
+  SchedulableRunKinds['ga-sync'], SchedulableRunKinds['gbp-sync'], SchedulableRunKinds['ads-sync'],
+  SchedulableRunKinds['google-ads-sync'], SchedulableRunKinds['gtm-sync'], SchedulableRunKinds['web-analytics-sync'],
+] as const
+export type RefreshKind = typeof refreshKinds[number]
+
+export function isRefreshKind(kind: string): kind is RefreshKind {
+  return refreshKinds.some(candidate => candidate === kind)
+}
+
+/** A refresh kind that legacy schedulers never knew, so its timer lives in integration_schedules. */
+export type IndependentRefreshKind = Exclude<RefreshKind, typeof SchedulableRunKinds['gbp-sync'] | typeof SchedulableRunKinds['ads-sync']>
+
+/** These seven kinds were unknown to legacy schedulers. GBP and OpenAI Ads already had dedicated timers.
+ * It takes any string, like isRefreshKind, because it classifies stored rows and config values. */
+export function isIndependentRefreshKind(kind: string): kind is IndependentRefreshKind {
+  return isRefreshKind(kind) && !isLegacyRefreshSchedule(kind)
+}
+
+/** Keep unknown kinds disabled for older schedulers, which otherwise treat them as answer sweeps. */
+export function isScheduleEnabled(row: { kind: string; enabled: boolean; integrationEnabled?: boolean | null }): boolean {
+  return isIndependentRefreshKind(row.kind) ? row.integrationEnabled === true : row.enabled
+}
 
 /** Calendar-day recurrence in the schedule's IANA timezone, anchored to startDate. */
 export const calendarRecurrenceSchema = z.object({
@@ -102,15 +140,18 @@ export const scheduleExpectedUpdatedAtSchema = z.string().datetime()
  */
 export function scheduleEnabledAt(previous: { enabled: boolean; enabledAt: string | null } | undefined, enabled: boolean, now: string): string | null {
   if (!enabled) return null
-  return previous?.enabled ? previous.enabledAt : now
+  if (!previous || !previous.enabled) return now
+  return previous.enabledAt
 }
 
 /** Advance the schedule's compare-and-swap version even when wall time stalls or moves backwards. */
 export function nextScheduleUpdatedAt(previous: string | undefined, nowMs = Date.now()): string {
   const previousMs = previous === undefined ? Number.NaN : Date.parse(previous)
-  return new Date(Number.isFinite(previousMs)
-    ? Math.max(nowMs, previousMs + 1)
-    : nowMs).toISOString()
+  return new Date(Number.isFinite(previousMs) ? advanceScheduleTime(previousMs, nowMs) : nowMs).toISOString()
+}
+
+function advanceScheduleTime(previousMs: number, nowMs: number): number {
+  return Math.max(nowMs, previousMs + 1)
 }
 
 /** Timing-only preview. It does not validate credentials, enable recurrence, or start work. */
@@ -119,10 +160,7 @@ export const schedulePreviewRequestSchema = z.object({
   cron: z.string().min(1).optional(),
   recurrence: calendarRecurrenceSchema.optional(),
   timezone: z.string().optional().default('UTC'),
-}).refine(
-  data => [data.preset, data.cron, data.recurrence].filter(value => value !== undefined).length === 1,
-  { message: 'Exactly one of "preset", "cron", or "recurrence" must be provided' },
-)
+}).refine(hasOneScheduleTiming, oneScheduleTimingMessage)
 export type SchedulePreviewRequest = z.infer<typeof schedulePreviewRequestSchema>
 export const schedulePreviewDtoSchema = z.object({
   cronExpr: z.string(),
@@ -139,7 +177,8 @@ export const scheduleUpsertRequestSchema = z.object({
   cron: z.string().min(1).optional(),
   recurrence: calendarRecurrenceSchema.optional(),
   timezone: z.string().optional().default('UTC'),
-  enabled: z.boolean().optional().default(true),
+  // Omission preserves paused refreshes. The server supplies the creation default.
+  enabled: z.boolean().optional(),
   providers: z.array(providerNameSchema).optional().default([]),
   /** Required when kind === 'traffic-sync'. Forbidden for other kinds. Validated server-side. */
   sourceId: z.string().optional(),
@@ -154,9 +193,6 @@ export const scheduleUpsertRequestSchema = z.object({
    * null creates only while the schedule is absent. Omit for legacy behavior.
    */
   expectedUpdatedAt: scheduleExpectedUpdatedAtSchema.nullable().optional(),
-}).refine(
-  (data) => [data.preset, data.cron, data.recurrence].filter(value => value !== undefined).length === 1,
-  { message: 'Exactly one of "preset", "cron", or "recurrence" must be provided' },
-)
+}).refine(hasOneScheduleTiming, oneScheduleTimingMessage)
 
 export type ScheduleUpsertRequest = z.infer<typeof scheduleUpsertRequestSchema>

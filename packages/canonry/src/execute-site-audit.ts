@@ -353,13 +353,14 @@ function observedErrorCount(pages: Iterable<CrawlPageObservation>): number {
 }
 
 /**
- * A page the crawler never got an answer from. The crawl engine files both an
+ * A page the crawler could check. The crawl engine files both an
  * HTTP 4xx/5xx response AND a failed transport under `state: 'fetch-error'`;
  * only the second carries no status code, and only the second is silent about
  * whether the URL is actually broken.
  */
-function isUnverifiablePage(page: CrawlPageObservation): boolean {
-  return page.state === 'fetch-error' && page.statusCode === null
+function isDeadLinkCheck(page: { state: string; statusCode: number | null }): boolean {
+  if (page.state === 'discovered' || page.state === 'robots-blocked') return false
+  return page.state !== 'fetch-error' || page.statusCode !== null
 }
 
 function deadLinkCheckedCount(edges: Iterable<CrawlEdgeObservation>, pages: Iterable<CrawlPageObservation>): number {
@@ -370,8 +371,7 @@ function deadLinkCheckedCount(edges: Iterable<CrawlEdgeObservation>, pages: Iter
   // was attempted, but nothing came back, so it was not checked either.
   const attemptedUrls = new Set<string>()
   for (const page of pages) {
-    if (page.state === 'discovered' || page.state === 'robots-blocked') continue
-    if (isUnverifiablePage(page)) continue
+    if (!isDeadLinkCheck(page)) continue
     attemptedUrls.add(page.requestedUrl)
     if (page.finalUrl) attemptedUrls.add(page.finalUrl)
   }

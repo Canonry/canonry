@@ -67,13 +67,6 @@ export function surfaceClassFromCompetitorType(type: DiscoveryCompetitorType): S
   }
 }
 
-/**
- * True when `candidate` (already normalized) equals or is a subdomain of any
- * domain in `domains`. Same exact-or-subdomain rule as
- * `citedDomainBelongsToProject` (packages/intelligence) and `domainMatches`
- * (packages/canonry citation-utils) — kept here as the pure, dependency-free
- * form so the classifier can live in contracts.
- */
 export interface SurfaceClassContext {
   /** The project's own domains — `effectiveDomains(project)`. */
   projectDomains: readonly string[]

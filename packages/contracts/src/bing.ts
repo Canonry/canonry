@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { BATCH_ITEM_SENT_DESCRIPTION, batchItemErrorCodeSchema } from './batch-item-errors.js'
+import { localBlockReasonSchema } from './discoverability.js'
 import { gscPeriodComparisonSchema } from './google.js'
 import { fraction, percent } from './ratio-unit.js'
 import { linearTrendSchema } from './statistics.js'
@@ -25,6 +26,13 @@ export const bingUrlInspectionDtoSchema = z.object({
   documentSize: z.number().nullable().optional(),
   anchorCount: z.number().nullable().optional(),
   discoveryDate: z.string().nullable().optional(),
+  /**
+   * Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+   * blocks this page for the engine's crawler. Null when it was not checked or
+   * could not be read, never "not blocked". Not the engine's verdict.
+   */
+  localBlocked: z.boolean().nullable().optional(),
+  localBlockReason: localBlockReasonSchema.nullable().optional(),
 })
 export type BingUrlInspectionDto = z.infer<typeof bingUrlInspectionDtoSchema>
 
@@ -125,6 +133,24 @@ export const bingConnectRequestSchema = z.union([
 ])
 export type BingConnectRequest = z.infer<typeof bingConnectRequestSchema>
 
+/** Browser hand-off for a sign-in to Bing Webmaster Tools. No token is returned. */
+export const bingOAuthStartResponseSchema = z.object({
+  authUrl: z.string().url(),
+  redirectUri: z.string().url(),
+}).strict()
+export type BingOAuthStartResponse = z.infer<typeof bingOAuthStartResponseSchema>
+
+/** How a connection reaches Bing: a person's API key, or their sign-in. */
+export const bingAuthMethodSchema = z.enum(['api-key', 'oauth'])
+export const BingAuthMethods = bingAuthMethodSchema.enum
+export type BingAuthMethod = z.infer<typeof bingAuthMethodSchema>
+
+/** What a connection calls Bing with. An API key goes first, though connecting one way drops the other. */
+export function bingAuthMethod(hasApiKey: boolean, hasSignIn: boolean): BingAuthMethod | null {
+  if (hasApiKey) return BingAuthMethods['api-key']
+  return hasSignIn ? BingAuthMethods.oauth : null
+}
+
 export { searchSiteUrlSchema as bingSiteUrlSchema, searchSiteUrl as bingProjectSiteUrl } from './url-normalize.js'
 
 /**
@@ -139,6 +165,8 @@ export const bingStatusDtoSchema = z.object({
   connected: z.boolean(),
   domain: z.string(),
   siteUrl: z.string().nullable(),
+  authMethod: bingAuthMethodSchema.nullable().optional()
+    .describe('How the connection reaches Bing. Null without a connection; older servers omit it.'),
   createdAt: z.string().nullable(),
   updatedAt: z.string().nullable(),
 })

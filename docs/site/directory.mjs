@@ -11,7 +11,8 @@ export function directory(pages, origin, repository, version, revision) {
   const paths = new Set()
   const entries = []
   const guide = ['Browse the guides and reference for Canonry Open Source. Agents can read the [JSON directory](/directory.json) or the [Markdown index](/llms.txt).']
-  const index = ['# Canonry Open Source', '> Self-hosted AI visibility, SEO and agent workflows. Source version ' + version +
+  const overview = pages.get('/').body.split('\n\n', 2).join(' ')
+  const index = ['# Canonry Open Source', '> ' + overview + '\n\nSource version ' + version +
     '. Use explicit .md links for Markdown with curl or any HTTP client.',
     '[Directory JSON](' + origin + '/directory.json) · [All pages in one file](' + origin + '/llms-full.txt)']
   for (const [section, items] of groups) {

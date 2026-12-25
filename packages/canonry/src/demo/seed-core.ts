@@ -9,6 +9,8 @@ import {
   canonicalSimpleMeasurementDefinitionJson,
   measurementPlanV2ChecksumJson,
   measurementPlanV2Schema,
+  normalizeQueryText,
+  queryTopicNameKey,
   type LocationContext,
   type MeasurementDraftAuthoring,
   type MeasurementPlanV2,
@@ -22,6 +24,8 @@ import {
   projects,
   queries,
   querySnapshots,
+  queryTopicMembers,
+  queryTopics,
   runs,
   simpleMeasurementDefinitions,
   type DatabaseClient,
@@ -36,6 +40,15 @@ const PROVIDERS = [
   { provider: 'gemini', requestedModel: 'gemini-2.5-pro-demo', servedModel: 'gemini-2.5-pro' },
   { provider: 'claude', requestedModel: 'claude-sonnet-demo', servedModel: 'claude-sonnet-4-demo' },
 ] as const
+
+/** Written on the project and on every stored sweep alike; a sweep under other names counts as an earlier setup. */
+const SUMMIT_ALIASES = ['Summit', 'Summit Roofing']
+/** Each query belongs to the first topic its text matches. */
+const SUMMIT_TOPICS = [
+  { name: 'New roofs and gutters', matches: /replacement|metal roof|gutter/ },
+  { name: 'Repairs and leaks', matches: /repair|leak/ },
+  { name: 'Before you hire', matches: /./ },
+]
 
 function isoAtWeek(now: Date, weeksAgo: number): string {
   return new Date(now.getTime() - weeksAgo * 7 * 24 * 60 * 60 * 1000).toISOString()
@@ -193,7 +206,7 @@ export function seedDemoCore(db: DatabaseClient, context: DemoSeedContext): void
     tx.insert(projects).values([
       {
         id: context.simple.id, name: context.simple.name, displayName: context.simple.displayName,
-        canonicalDomain: context.simple.domain, ownedDomains: [context.simple.domain], country: 'US', language: 'en',
+        canonicalDomain: context.simple.domain, ownedDomains: [context.simple.domain], aliases: SUMMIT_ALIASES, country: 'US', language: 'en',
         providers: PROVIDERS.map(identity => identity.provider), providerModels: Object.fromEntries(PROVIDERS.map(identity => [identity.provider, identity.requestedModel])),
         createdAt: now, updatedAt: now,
       },
@@ -208,6 +221,13 @@ export function seedDemoCore(db: DatabaseClient, context: DemoSeedContext): void
       ...simpleQueries.map(item => ({ id: item.id, projectId: context.simple.id, query: item.query, provenance: 'demo-core', createdAt: now })),
       ...portfolioPlan.querySnapshots.map(snapshot => ({ id: snapshot.queryId, projectId: context.portfolio.id, query: snapshot.queryText, provenance: 'demo-core', createdAt: now })),
     ]).run()
+    tx.insert(queryTopics).values(SUMMIT_TOPICS.map((topic, sortOrder) => ({
+      id: `demo-summit-topic-${sortOrder + 1}`, projectId: context.simple.id, name: topic.name, nameKey: queryTopicNameKey(topic.name), sortOrder, createdAt: now, updatedAt: now,
+    }))).run()
+    tx.insert(queryTopicMembers).values(simpleQueries.map(item => ({
+      projectId: context.simple.id, queryKey: normalizeQueryText(item.query), createdAt: now,
+      topicId: `demo-summit-topic-${SUMMIT_TOPICS.findIndex(topic => topic.matches.test(item.query)) + 1}`,
+    }))).run()
     tx.insert(competitors).values([
       { id: 'demo-summit-competitor-1', projectId: context.simple.id, domain: 'roofcraft.example', provenance: 'demo-core', createdAt: now },
       { id: 'demo-summit-competitor-2', projectId: context.simple.id, domain: 'everlast-roofing.example', provenance: 'demo-core', createdAt: now },
@@ -237,7 +257,7 @@ export function seedDemoCore(db: DatabaseClient, context: DemoSeedContext): void
       const simpleRunId = `demo-summit-week-${sweep + 1}`
       const simpleDefinition = buildSimpleMeasurementDefinition({
         capturedAt: createdAt,
-        identity: { displayName: context.simple.displayName, aliases: ['Summit', 'Summit Roofing'], canonicalDomain: context.simple.domain, ownedDomains: [context.simple.domain] },
+        identity: { displayName: context.simple.displayName, aliases: SUMMIT_ALIASES, canonicalDomain: context.simple.domain, ownedDomains: [context.simple.domain] },
         country: 'US', language: 'en', location: null,
         engines: PROVIDERS.map(identity => ({ provider: identity.provider, requestedModel: identity.requestedModel })),
         competitors: [

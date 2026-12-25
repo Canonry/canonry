@@ -3,7 +3,8 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { apiKeys, bingQueryStats, bingTrafficDaily, createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, bingQueryStats, bingTrafficDaily, projects } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 
 /** Run a command and return what it printed with console.log. */
@@ -31,8 +32,7 @@ describe('bing stored-read CLI commands', () => {
     process.env.CANONRY_CONFIG_DIR = tmpDir
     const dbPath = path.join(tmpDir, 'data.db')
     const configPath = path.join(tmpDir, 'config.yaml')
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: crypto.randomUUID(), name: 'test', keyHash: crypto.createHash('sha256').update(apiKeyPlain).digest('hex'),
@@ -63,7 +63,10 @@ describe('bing stored-read CLI commands', () => {
     const addr = app.server.address()
     config.apiUrl = `http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : 0}`
     fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-    close = () => app.close()
+    close = async () => {
+      await app.close()
+      db.$client.close()
+    }
   })
 
   afterEach(async () => {

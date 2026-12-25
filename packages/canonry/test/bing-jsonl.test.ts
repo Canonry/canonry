@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockBingCoverageHistory = vi.fn()
@@ -5,13 +6,11 @@ const mockBingInspections = vi.fn()
 const mockBingPerformance = vi.fn()
 const mockBingSites = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    bingCoverageHistory: mockBingCoverageHistory,
-    bingInspections: mockBingInspections,
-    bingPerformance: mockBingPerformance,
-    bingSites: mockBingSites,
-  }),
+mockApiClient(() => ({
+  bingCoverageHistory: mockBingCoverageHistory,
+  bingInspections: mockBingInspections,
+  bingPerformance: mockBingPerformance,
+  bingSites: mockBingSites,
 }))
 
 /** Capture `process.stdout.write` (the jsonl path) rather than console.log. */

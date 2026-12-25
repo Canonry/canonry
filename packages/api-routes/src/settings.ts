@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import type {
   AnswerServiceProfileSummary,
+  BingSettingsSummaryDto,
+  BingSettingsUpdateRequest,
   ConnectionAction,
   ProviderCapabilities,
   ProviderCatalogEntryDto,
@@ -21,6 +23,7 @@ import type {
 } from '@canonry/canonry-contracts'
 import {
   AppError,
+  bingSettingsUpdateRequestSchema,
   classifyProviderErrorMessage,
   ConnectionActions,
   describeError,
@@ -88,10 +91,6 @@ export interface ProviderSummaryEntry {
 }
 
 export interface GoogleSettingsSummary {
-  configured: boolean
-}
-
-export interface BingSettingsSummary {
   configured: boolean
 }
 
@@ -163,8 +162,9 @@ export interface SettingsRoutesOptions {
   providerTestTimeoutMs?: number
   google?: GoogleSettingsSummary
   onGoogleUpdate?: (clientId: string, clientSecret: string) => GoogleSettingsSummary | null
-  bing?: BingSettingsSummary
-  onBingUpdate?: (apiKey: string) => BingSettingsSummary | null
+  bing?: BingSettingsSummaryDto
+  /** Saves what the update names and keeps the rest. */
+  onBingUpdate?: (update: BingSettingsUpdateRequest) => BingSettingsSummaryDto | null
 }
 
 /** One connection test a host started. */
@@ -592,20 +592,17 @@ export async function settingsRoutes(app: FastifyInstance, opts: SettingsRoutesO
   })
 
   app.put<{
-    Body: { apiKey?: string }
+    Body: unknown
   }>('/settings/bing', async (request) => {
     requireScope(request, SETTINGS_WRITE_SCOPE)
-    const { apiKey } = request.body ?? {}
-
-    if (!apiKey || typeof apiKey !== 'string') {
-      throw validationError('apiKey is required')
-    }
+    const update = bingSettingsUpdateRequestSchema.safeParse(request.body)
+    if (!update.success) throw validationError('Supply apiKey, or clientId and clientSecret together.')
 
     if (!opts.onBingUpdate) {
       throw notImplemented('Bing configuration updates are not supported in this deployment')
     }
 
-    const result = opts.onBingUpdate(apiKey)
+    const result = opts.onBingUpdate(update.data)
     if (!result) {
       throw internalError('Failed to update Bing configuration')
     }

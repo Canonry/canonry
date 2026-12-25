@@ -38,6 +38,15 @@ export interface GatewayAuditEvent extends Partial<ErrorDiagnostic> {
   event: string; status: number; durationMs: number; method: string
 }
 
+function permitsGatewayScopes(requested: readonly string[]): boolean {
+  return !requested.some(scope => scope !== 'read' && scope !== 'offline_access')
+}
+
+// Undefined workspace denotes disconnect, null denotes the shared address.
+function acceptsGatewayAudience(audience: string | null | undefined, workspace: string | null | undefined): boolean {
+  return audience !== undefined && (workspace === undefined || audience === workspace)
+}
+
 function json(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' })
   res.end(JSON.stringify(body))
@@ -236,7 +245,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
       useGrantedResource: () => true,
       getResourceServerInfo: (ctx, identifier) => {
         const requested = typeof ctx.oidc.params?.scope === 'string' ? ctx.oidc.params.scope.split(/\s+/) : []
-        if (requested.some(scope => scope !== 'read' && scope !== 'offline_access')) throw new errors.InvalidScope('Unsupported scope', 'read offline_access')
+        if (!permitsGatewayScopes(requested)) throw new errors.InvalidScope('Unsupported scope', 'read offline_access')
         if (addressedWorkspace(identifier) === undefined) throw new errors.InvalidTarget()
         return { scope: 'read offline_access', audience: identifier, accessTokenFormat: 'opaque', accessTokenTTL: 600 }
       },
@@ -326,7 +335,7 @@ export function createGateway(config: GatewayConfig, secrets: { vaultKey: Buffer
     const token = await provider.AccessToken.find(match[1])
     if (!token || typeof token.aud !== 'string' || !token.scopes.has('read') || !token.grantId) throw new UpstreamError(401)
     const audience = addressedWorkspace(token.aud)
-    if (audience === undefined || (workspace !== undefined && audience !== workspace)) throw new UpstreamError(401)
+    if (!acceptsGatewayAudience(audience, workspace)) throw new UpstreamError(401)
     const connection = store.get<Connection>('connection', token.grantId)
     if (!connection || connection.revoked || !await provider.Grant.find(token.grantId)) throw new UpstreamError(401)
     if (connection.accountId !== token.accountId || connection.clientId !== token.clientId) throw new UpstreamError(401)

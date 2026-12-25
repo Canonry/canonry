@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { and, eq, notInArray, sql } from 'drizzle-orm'
+import { claimSearchSite, type BingProject } from '@canonry/canonry-api-routes'
 import type { DatabaseClient } from '@canonry/canonry-db'
 import {
   bingCrawlStats,
@@ -22,7 +23,9 @@ import {
   OutcomeOperationKinds,
   OutcomePhases,
   buildOutcomeDiagnostics,
+  RunKinds,
   RunStatuses,
+  bingSignInFailure,
   describeError,
   type BingSiteSnapshotKind,
   type BingSiteSnapshotStatus,
@@ -30,6 +33,7 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   BingApiError,
+  bingAccountKey,
   bingDateToDay,
   bingPositionOrNull,
   bingKeywordMarket,
@@ -54,20 +58,23 @@ import {
   getUrlSubmissionQuota,
   parseBingDate,
   BingErrorCodes,
+  type BingCredential,
   type BingFeed,
   type BingKeywordMarket,
   type BingQueryStats,
 } from '@canonry/canonry-integration-bing'
+import { getBingConnection } from './bing-config.js'
 import type { CanonryConfig } from './config.js'
 import { credentialGateKey, sharedRateGate, type SleepFn } from './inspect-rate-gate.js'
 import { createLogger } from './logger.js'
-import { runFailure, startRunOutcome, withOutcomeReason } from './sync-outcome.js'
+import { claimSyncRun, requireRunningSync, SyncRunStopped, syncRunInState } from './sync-claim.js'
+import { bingRunFailure, runFailure, startRunOutcome, syncFinalStatus, syncStopped, withOutcomeReason } from './sync-outcome.js'
 
 const log = createLogger('BingSync')
 
 /**
  * Spacing between Bing request STARTS, shared with the URL inspection sweep
- * through the same per-account gate (`bing:<key digest>`), so a sync and a
+ * through the same gate (`bing:<digest of bingAccountKey>`), so a sync and a
  * sweep on one key never add up to more than one request every two seconds.
  */
 export const BING_SYNC_SPACING_MS = 2_000
@@ -86,6 +93,8 @@ export const BING_SITEMAP_INDEX_MAX_PER_SYNC = 20
 
 export interface BingSyncOptions {
   config: CanonryConfig
+  /** The project's credential from the server's connection store, which saves a sign-in that renews. Without it only an API key works. */
+  getCredential?: (project: BingProject) => BingCredential | undefined
   /** Test seam: replaces the real two-second spacing. */
   sleep?: SleepFn
   /** Test seam: the clock used for staleness and `synced_at`. */
@@ -98,6 +107,10 @@ interface SectionResult {
   section: SectionName
   ok: boolean
   rows: number
+  /** It finished with at least one answer from Bing, if only an empty list. A refused setting is no answer. */
+  read?: boolean
+  /** It had nothing to ask Bing, such as keyword demand with no query due. */
+  idle?: boolean
   error?: string
   deferred?: boolean
   cause?: unknown
@@ -122,6 +135,15 @@ class BingSectionReadFailure extends Error {
 
 function isThrottle(err: unknown): boolean {
   return err instanceof BingApiError && (err.isThrottle || err.status === 429)
+}
+
+/** A failed call costs one section. It ends the run when a caller stopped the run, or when the run's sign-in cannot be used any more. */
+function syncIsOver(stopped: boolean, signInUnusable: boolean): boolean {
+  return stopped || signInUnusable
+}
+
+function endsRun(err: unknown): boolean {
+  return syncIsOver(err instanceof SyncRunStopped, bingSignInFailure(err) !== null)
 }
 
 function count(value: number | null | undefined): number {
@@ -197,27 +219,36 @@ function mergeWeekly(rows: readonly BingQueryStats[]): Array<{ date: string; key
  * Sections are independent: one failing marks the run `partial` and the rest
  * still land. A throttle that survives the client's own retries ends the run
  * there, because Bing's limit is on the account and further calls are what
- * keep it asserted (see `integration-bing/AGENTS.md`).
+ * keep it asserted (see `integration-bing/AGENTS.md`). A sign-in that ended, or
+ * that somebody replaced meanwhile, fails the run at once with its cause; what
+ * the run already stored stays.
+ *
+ * With a failure, the run is `partial` only when another section finished with
+ * an answer from Bing. Without one it is `failed`: a section that had nothing
+ * to ask, or only settings that Bing refused, is no success.
  */
 export async function executeBingSync(
   db: DatabaseClient,
   runId: string,
   projectId: string,
   opts: BingSyncOptions,
-): Promise<void> {
+): Promise<boolean> {
+  const now = opts.now ?? (() => new Date())
+  const kind = RunKinds['bing-sync']
+  if (!claimSyncRun(db, runId, projectId, kind, now().toISOString())) return false
+  const running = syncRunInState(runId, projectId, kind, RunStatuses.running)
   const reportOutcome = startRunOutcome(db, runId, FeatureNames.bing, 'sync')
   let phase: OutcomePhase = OutcomePhases.setup
-  const now = opts.now ?? (() => new Date())
   const sleep: SleepFn = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-  db.update(runs).set({ status: RunStatuses.running, startedAt: now().toISOString() }).where(eq(runs.id, runId)).run()
 
   try {
     const project = db.select().from(projects).where(eq(projects.id, projectId)).get()
     if (!project) {
       throw withOutcomeReason(new Error(`Project not found: ${projectId}`), OutcomeReasonCodes.NOT_FOUND)
     }
-    const conn = opts.config.bing?.connections?.find((c) => c.domain === project.canonicalDomain)
-    if (!conn) {
+    const conn = getBingConnection(opts.config, project.canonicalDomain)
+    const credential = opts.getCredential?.(project) ?? conn?.apiKey
+    if (!conn || !credential) {
       throw withOutcomeReason(
         new Error('No Bing connection found for this project. Run "canonry bing connect <project> --api-key <key>" first.'),
         OutcomeReasonCodes.NOT_CONNECTED,
@@ -229,43 +260,54 @@ export async function executeBingSync(
         OutcomeReasonCodes.PROPERTY_NOT_FOUND,
       )
     }
-    const apiKey = conn.apiKey
     const siteUrl = conn.siteUrl
-    const gate = sharedRateGate(credentialGateKey('bing', apiKey))
+    claimSearchSite(db, 'bing', project, siteUrl)
+    const gate = sharedRateGate(credentialGateKey('bing', bingAccountKey(credential)))
     let throttled = false
+    let calls = 0
+    let answers = 0
 
-    /** Every Bing call in the run goes through here: paced, and short-circuited after a throttle. */
+    /** Every Bing call is paced and only runs while this run owns the work. */
     async function call<T>(read: () => Promise<T>): Promise<T> {
+      requireRunningSync(db, running)
       if (throttled) throw new BingSyncThrottled(new Error('Bing throttled this account earlier in the run'))
+      calls += 1
       phase = OutcomePhases['provider-request']
       await gate.take(BING_SYNC_SPACING_MS, sleep)
-      try {
-        const result = await read()
-        phase = OutcomePhases.persistence
-        return result
-      } catch (err) {
+      requireRunningSync(db, running)
+      const result = await read().catch((err: unknown) => {
+        requireRunningSync(db, running)
         if (isThrottle(err)) {
           throttled = true
           throw new BingSyncThrottled(err)
         }
         throw err
-      }
+      })
+      requireRunningSync(db, running)
+      answers += 1
+      phase = OutcomePhases.persistence
+      return result
     }
 
     const results: SectionResult[] = []
     async function section(name: SectionName, work: (saved: (rows: number) => void) => Promise<number>): Promise<void> {
+      requireRunningSync(db, running)
       if (throttled) {
         results.push({ section: name, ok: false, rows: 0, deferred: true, error: 'Deferred until the account throttle clears' })
         log.info('section.deferred', { runId, projectId, section: name, reason: 'account-throttled' })
         return
       }
       let savedRows = 0
+      const callsBefore = calls
+      const answersBefore = answers
       phase = OutcomePhases.persistence
       try {
         const rows = await work((rows) => { savedRows = rows })
-        results.push({ section: name, ok: true, rows })
-        log.info('section.completed', { runId, projectId, section: name, rows })
+        const idle = calls === callsBefore
+        results.push({ section: name, ok: true, rows, read: answers > answersBefore, idle })
+        log.info('section.completed', { runId, projectId, section: name, rows, idle })
       } catch (err) {
+        if (endsRun(err)) throw err
         const error = describeError(err)
         const providerFailure = err instanceof BingSectionReadFailure || err instanceof BingSyncThrottled
         results.push({
@@ -281,10 +323,11 @@ export async function executeBingSync(
     }
 
     await section('traffic', async () => {
-      const rows = await call(() => getRankAndTrafficStats(apiKey, siteUrl))
+      const rows = await call(() => getRankAndTrafficStats(credential, siteUrl))
       const syncedAt = now().toISOString()
       let written = 0
       db.transaction((tx) => {
+        requireRunningSync(tx, running)
         for (const row of rows) {
           const date = bingDateToDay(row.Date)
           if (!date) continue
@@ -294,43 +337,46 @@ export async function executeBingSync(
             .run()
           written += 1
         }
-      })
+      }, { behavior: 'immediate' })
       return written
     })
 
     await section('queries', async () => {
-      const merged = mergeWeekly(await call(() => getQueryStats(apiKey, siteUrl)))
+      const merged = mergeWeekly(await call(() => getQueryStats(credential, siteUrl)))
       const syncedAt = now().toISOString()
       db.transaction((tx) => {
+        requireRunningSync(tx, running)
         for (const row of merged) {
           const values = { clicks: row.clicks, impressions: row.impressions, avgClickPosition: row.avgClickPosition, avgImpressionPosition: row.avgImpressionPosition, syncRunId: runId, syncedAt }
           tx.insert(bingQueryStats).values({ id: crypto.randomUUID(), projectId, date: row.date, query: row.key, ...values })
             .onConflictDoUpdate({ target: [bingQueryStats.projectId, bingQueryStats.date, bingQueryStats.query], set: values })
             .run()
         }
-      })
+      }, { behavior: 'immediate' })
       return merged.length
     })
 
     await section('pages', async () => {
-      const merged = mergeWeekly(await call(() => getPageStats(apiKey, siteUrl)))
+      const merged = mergeWeekly(await call(() => getPageStats(credential, siteUrl)))
       const syncedAt = now().toISOString()
       db.transaction((tx) => {
+        requireRunningSync(tx, running)
         for (const row of merged) {
           const values = { clicks: row.clicks, impressions: row.impressions, avgClickPosition: row.avgClickPosition, avgImpressionPosition: row.avgImpressionPosition, syncRunId: runId, syncedAt }
           tx.insert(bingPageStats).values({ id: crypto.randomUUID(), projectId, date: row.date, page: row.key, ...values })
             .onConflictDoUpdate({ target: [bingPageStats.projectId, bingPageStats.date, bingPageStats.page], set: values })
             .run()
         }
-      })
+      }, { behavior: 'immediate' })
       return merged.length
     })
 
     await section('crawl-stats', async () => {
-      const rows = await call(() => getCrawlStats(apiKey, siteUrl))
+      const rows = await call(() => getCrawlStats(credential, siteUrl))
       const syncedAt = now().toISOString()
       let written = 0
       db.transaction((tx) => {
+        requireRunningSync(tx, running)
         for (const row of rows) {
           const date = bingDateToDay(row.Date)
           if (!date) continue
@@ -357,12 +403,12 @@ export async function executeBingSync(
             .run()
           written += 1
         }
-      })
+      }, { behavior: 'immediate' })
       return written
     })
 
     await section('sitemaps', async () => {
-      const top = await call(() => getFeeds(apiKey, siteUrl))
+      const top = await call(() => getFeeds(credential, siteUrl))
       const collected = new Map<string, { feed: BingFeed; parentUrl: string | null }>()
       for (const feed of top) {
         if (feed.Url) collected.set(feed.Url, { feed, parentUrl: null })
@@ -371,7 +417,7 @@ export async function executeBingSync(
       // returns the index itself plus one row per child sitemap.
       const indexes = top.filter((feed) => /index/i.test(feed.Type ?? '')).slice(0, BING_SITEMAP_INDEX_MAX_PER_SYNC)
       for (const index of indexes) {
-        const details = await call(() => getFeedDetails(apiKey, siteUrl, index.Url))
+        const details = await call(() => getFeedDetails(credential, siteUrl, index.Url))
         for (const child of details) {
           if (!child.Url || child.Url === index.Url || collected.has(child.Url)) continue
           collected.set(child.Url, { feed: child, parentUrl: index.Url })
@@ -380,6 +426,7 @@ export async function executeBingSync(
       const syncedAt = now().toISOString()
       const urls = [...collected.keys()]
       db.transaction((tx) => {
+        requireRunningSync(tx, running)
         for (const { feed, parentUrl } of collected.values()) {
           const values = {
             parentUrl,
@@ -407,7 +454,7 @@ export async function executeBingSync(
         tx.insert(sitemapListSyncs).values({ projectId, engine: 'bing', syncedAt, syncRunId: runId })
           .onConflictDoUpdate({ target: [sitemapListSyncs.projectId, sitemapListSyncs.engine], set: { syncedAt, syncRunId: runId } })
           .run()
-      })
+      }, { behavior: 'immediate' })
       return collected.size
     })
 
@@ -416,21 +463,21 @@ export async function executeBingSync(
         {
           kind: BingSiteSnapshotKinds['url-submission-quota'],
           read: async () => {
-            const quota = await getUrlSubmissionQuota(apiKey, siteUrl)
+            const quota = await getUrlSubmissionQuota(credential, siteUrl)
             return { dailyQuota: count(quota?.DailyQuota), monthlyQuota: count(quota?.MonthlyQuota) }
           },
         },
         {
           kind: BingSiteSnapshotKinds['content-submission-quota'],
           read: async () => {
-            const quota = await getContentSubmissionQuota(apiKey, siteUrl)
+            const quota = await getContentSubmissionQuota(credential, siteUrl)
             return { dailyQuota: count(quota?.DailyQuota), monthlyQuota: count(quota?.MonthlyQuota) }
           },
         },
         {
           kind: BingSiteSnapshotKinds['crawl-settings'],
           read: async () => {
-            const settings = await getCrawlSettings(apiKey, siteUrl)
+            const settings = await getCrawlSettings(credential, siteUrl)
             return {
               crawlBoostAvailable: settings?.CrawlBoostAvailable === true,
               crawlBoostEnabled: settings?.CrawlBoostEnabled === true,
@@ -440,7 +487,7 @@ export async function executeBingSync(
         },
         {
           kind: BingSiteSnapshotKinds['crawl-issues'],
-          read: async () => (await getCrawlIssues(apiKey, siteUrl)).map((issue) => ({
+          read: async () => (await getCrawlIssues(credential, siteUrl)).map((issue) => ({
             url: issue.Url,
             httpCode: typeof issue.HttpCode === 'number' ? issue.HttpCode : null,
             inLinks: typeof issue.InLinks === 'number' ? issue.InLinks : null,
@@ -449,7 +496,7 @@ export async function executeBingSync(
         },
         {
           kind: BingSiteSnapshotKinds['blocked-urls'],
-          read: async () => (await getBlockedUrls(apiKey, siteUrl)).map((row) => ({
+          read: async () => (await getBlockedUrls(credential, siteUrl)).map((row) => ({
             url: row.Url,
             date: parseBingDate(row.Date ?? null),
             daysToExpire: typeof row.DaysToExpire === 'number' ? row.DaysToExpire : null,
@@ -459,15 +506,15 @@ export async function executeBingSync(
         },
         {
           kind: BingSiteSnapshotKinds['page-preview-blocks'],
-          read: async () => (await getActivePagePreviewBlocks(apiKey, siteUrl)).map(convertDates),
+          read: async () => (await getActivePagePreviewBlocks(credential, siteUrl)).map(convertDates),
         },
         {
           kind: BingSiteSnapshotKinds['deep-link-blocks'],
-          read: async () => (await getDeepLinkBlocks(apiKey, siteUrl)).map(convertDates),
+          read: async () => (await getDeepLinkBlocks(credential, siteUrl)).map(convertDates),
         },
         {
           kind: BingSiteSnapshotKinds['query-parameters'],
-          read: async () => (await getQueryParameters(apiKey, siteUrl)).map((row) => ({
+          read: async () => (await getQueryParameters(credential, siteUrl)).map((row) => ({
             parameter: row.Parameter,
             isEnabled: typeof row.IsEnabled === 'boolean' ? row.IsEnabled : null,
             date: parseBingDate(row.Date ?? null),
@@ -476,7 +523,7 @@ export async function executeBingSync(
         },
         {
           kind: BingSiteSnapshotKinds['country-region-settings'],
-          read: async () => (await getCountryRegionSettings(apiKey, siteUrl)).map((row) => ({
+          read: async () => (await getCountryRegionSettings(credential, siteUrl)).map((row) => ({
             url: row.Url,
             countryCode: row.TwoLetterIsoCountryCode,
             type: enumWord(COUNTRY_REGION_TYPES, row.Type),
@@ -485,7 +532,7 @@ export async function executeBingSync(
         },
         {
           kind: BingSiteSnapshotKinds['fetched-urls'],
-          read: async () => (await getFetchedUrls(apiKey, siteUrl)).map((row) => ({
+          read: async () => (await getFetchedUrls(credential, siteUrl)).map((row) => ({
             url: row.Url,
             date: parseBingDate(row.Date ?? null),
             expired: typeof row.Expired === 'boolean' ? row.Expired : null,
@@ -494,11 +541,11 @@ export async function executeBingSync(
         },
         {
           kind: BingSiteSnapshotKinds['connected-pages'],
-          read: async () => (await getConnectedPages(apiKey, siteUrl)).map(convertDates),
+          read: async () => (await getConnectedPages(credential, siteUrl)).map(convertDates),
         },
         {
           kind: BingSiteSnapshotKinds['site-roles'],
-          read: async () => (await getSiteRoles(apiKey, siteUrl)).map((row) => ({
+          read: async () => (await getSiteRoles(credential, siteUrl)).map((row) => ({
             site: row.Site ?? null,
             email: row.Email ?? null,
             role: enumWord(SITE_ROLES, row.Role),
@@ -518,10 +565,12 @@ export async function executeBingSync(
         try {
           payload = await call(read)
         } catch (err) {
-          if (err instanceof BingSyncThrottled) throw err
+          if (err instanceof BingSyncThrottled || endsRun(err)) throw err
           const unauthorized = err instanceof BingApiError && err.bingErrorCode === BingErrorCodes.NotAuthorized
           status = unauthorized ? 'unauthorized' : 'failed'
-          error = unauthorized ? 'This Bing key is not allowed to read this setting (owner-only).' : describeError(err)
+          error = unauthorized
+            ? `This Bing ${typeof credential === 'string' ? 'key' : 'account'} is not allowed to read this setting (owner-only).`
+            : describeError(err)
           if (!unauthorized) {
             failed += 1
             lastError = err
@@ -531,14 +580,17 @@ export async function executeBingSync(
         const syncedAt = now().toISOString()
         // A failed read keeps the last good payload: the operator still sees
         // what Bing said, and `status` / `error` say it could not be re-read.
-        const previous = status === 'failed'
-          ? db.select({ payload: bingSiteSnapshots.payload }).from(bingSiteSnapshots)
-            .where(and(eq(bingSiteSnapshots.projectId, projectId), eq(bingSiteSnapshots.kind, kind))).get()
-          : undefined
-        const values = { status, payload: status === 'failed' ? previous?.payload ?? null : payload, error, syncRunId: runId, syncedAt }
-        db.insert(bingSiteSnapshots).values({ id: crypto.randomUUID(), projectId, kind, ...values })
-          .onConflictDoUpdate({ target: [bingSiteSnapshots.projectId, bingSiteSnapshots.kind], set: values })
-          .run()
+        db.transaction((tx) => {
+          requireRunningSync(tx, running)
+          const previous = status === 'failed'
+            ? tx.select({ payload: bingSiteSnapshots.payload }).from(bingSiteSnapshots)
+              .where(and(eq(bingSiteSnapshots.projectId, projectId), eq(bingSiteSnapshots.kind, kind))).get()
+            : undefined
+          const values = { status, payload: status === 'failed' ? previous?.payload ?? null : payload, error, syncRunId: runId, syncedAt }
+          tx.insert(bingSiteSnapshots).values({ id: crypto.randomUUID(), projectId, kind, ...values })
+            .onConflictDoUpdate({ target: [bingSiteSnapshots.projectId, bingSiteSnapshots.kind], set: values })
+            .run()
+        }, { behavior: 'immediate' })
         stored += 1
         saved(stored)
       }
@@ -576,15 +628,16 @@ export async function executeBingSync(
       for (const { query } of due) {
         let history
         try {
-          history = await call(() => getKeywordHistory(apiKey, query, market))
+          history = await call(() => getKeywordHistory(credential, query, market))
         } catch (err) {
-          if (err instanceof BingSyncThrottled) throw err
+          if (err instanceof BingSyncThrottled || endsRun(err)) throw err
           failures += 1
           lastError = err
           continue
         }
         const syncedAt = now().toISOString()
         db.transaction((tx) => {
+          requireRunningSync(tx, running)
           for (const week of history) {
             const date = bingDateToDay(week.Date)
             if (!date) continue
@@ -607,7 +660,7 @@ export async function executeBingSync(
               .onConflictDoNothing()
               .run()
           }
-        })
+        }, { behavior: 'immediate' })
         saved(written)
       }
       if (failures > 0) {
@@ -618,21 +671,20 @@ export async function executeBingSync(
 
     const failed = results.filter((r) => !r.ok)
     const lastFailure = [...failed].reverse().find((r) => !r.deferred)
-    const status = failed.length === 0
-      ? RunStatuses.completed
-      : failed.length === results.length
-        ? RunStatuses.failed
-        : RunStatuses.partial
+    const status = syncFinalStatus(results.filter((r) => r.read).length, failed.length)
     const error = failed.length === 0
       ? null
       : `${throttled ? 'Bing throttled this account; stopped early. ' : ''}${failed.map((r) => `${r.section}: ${r.error}`).join('; ')}`.slice(0, 2000)
     phase = OutcomePhases.persistence
-    db.update(runs).set({ status, error, finishedAt: now().toISOString() }).where(eq(runs.id, runId)).run()
+    const finished = db.update(runs).set({ status, error, finishedAt: now().toISOString() }).where(running).run()
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
 
     const rows = results.reduce((sum, r) => sum + r.rows, 0)
     const deferred = failed.filter((r) => r.deferred).length
-    const counts = { rows, items: results.length, attempts: results.length - deferred, failures: failed.length - deferred, skipped: deferred }
-    log.info('sync.completed', { runId, projectId, status, rows, attemptedSections: counts.attempts, remainingSections: failed.length, deferredSections: deferred, failedSections: failed.filter((r) => !r.deferred).map((r) => r.section) })
+    const idle = results.filter((r) => r.idle).length
+    const skipped = deferred + idle
+    const counts = { rows, items: results.length, attempts: results.length - skipped, failures: failed.length - deferred, skipped }
+    log.info('sync.completed', { runId, projectId, status, rows, attemptedSections: counts.attempts, remainingSections: failed.length, deferredSections: deferred, idleSections: idle, failedSections: failed.filter((r) => !r.deferred).map((r) => r.section) })
     if (status === RunStatuses.completed) {
       reportOutcome({ status: OutcomeStatuses.succeeded, operationKind: OutcomeOperationKinds['data-refresh'], counts, diagnostics: { phase, remainingWork: 0 } })
     } else {
@@ -644,11 +696,14 @@ export async function executeBingSync(
         diagnostics: buildOutcomeDiagnostics(lastFailure?.cause, { phase: lastFailure?.phase ?? OutcomePhases.unknown, remainingWork: failed.length }),
       })
     }
+    return true
   } catch (err) {
+    if (err instanceof SyncRunStopped) return syncStopped(reportOutcome)
     const message = describeError(err)
-    db.update(runs).set({ status: RunStatuses.failed, error: message, finishedAt: now().toISOString() }).where(eq(runs.id, runId)).run()
+    const finished = db.update(runs).set({ status: RunStatuses.failed, error: message, finishedAt: now().toISOString() }).where(running).run()
+    if (finished.changes !== 1) return syncStopped(reportOutcome)
     log.error('sync.failed', { runId, projectId, error: message })
-    reportOutcome({ status: OutcomeStatuses.failed, operationKind: OutcomeOperationKinds['data-refresh'], ...runFailure(err), diagnostics: buildOutcomeDiagnostics(err, { phase }) })
+    reportOutcome({ status: OutcomeStatuses.failed, operationKind: OutcomeOperationKinds['data-refresh'], ...bingRunFailure(err), diagnostics: buildOutcomeDiagnostics(err, { phase }) })
     throw err
   }
 }

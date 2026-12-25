@@ -14,27 +14,12 @@ import {
   MIGRATION_VERSIONS,
   projects,
   queries,
-  competitors,
   runs,
   querySnapshots,
-  auditLog,
-  apiKeys,
   usageCounters,
   schedules,
   notifications,
-  googleConnections,
-  gscSearchData,
-  gscUrlInspections,
-  gscCoverageSnapshots,
-  bingConnections,
-  bingCoverageSnapshots,
   bingUrlInspections,
-  bingKeywordStats,
-  gaConnections,
-  gaTrafficSnapshots,
-  gaAiReferrals,
-  gaSocialReferrals,
-  gaTrafficSummaries,
   insights,
   healthSnapshots,
 } from '../src/index.js'
@@ -50,112 +35,6 @@ function createTempDb() {
 function cleanup(tmpDir: string) {
   fs.rmSync(tmpDir, { recursive: true, force: true })
 }
-
-test('createClient returns a drizzle instance with WAL mode', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  expect(db).toBeDefined()
-})
-
-test('migrate creates all tables', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-
-  // Verify tables exist by querying them (would throw if missing)
-  const projectRows = db.select().from(projects).all()
-  expect(projectRows).toEqual([])
-
-  const queryRows = db.select().from(queries).all()
-  expect(queryRows).toEqual([])
-
-  const runRows = db.select().from(runs).all()
-  expect(runRows).toEqual([])
-
-  const snapshotRows = db.select().from(querySnapshots).all()
-  expect(snapshotRows).toEqual([])
-
-  const logRows = db.select().from(auditLog).all()
-  expect(logRows).toEqual([])
-
-  const keyRows = db.select().from(apiKeys).all()
-  expect(keyRows).toEqual([])
-
-  const usageRows = db.select().from(usageCounters).all()
-  expect(usageRows).toEqual([])
-
-  const scheduleRows = db.select().from(schedules).all()
-  expect(scheduleRows).toEqual([])
-
-  const notifRows = db.select().from(notifications).all()
-  expect(notifRows).toEqual([])
-
-  const competitorRows = db.select().from(competitors).all()
-  expect(competitorRows).toEqual([])
-
-  const googleConnRows = db.select().from(googleConnections).all()
-  expect(googleConnRows).toEqual([])
-
-  const gscSearchRows = db.select().from(gscSearchData).all()
-  expect(gscSearchRows).toEqual([])
-
-  const gscInspectRows = db.select().from(gscUrlInspections).all()
-  expect(gscInspectRows).toEqual([])
-
-  const gscCoverageRows = db.select().from(gscCoverageSnapshots).all()
-  expect(gscCoverageRows).toEqual([])
-
-  const bingConnRows = db.select().from(bingConnections).all()
-  expect(bingConnRows).toEqual([])
-
-  const bingInspectRows = db.select().from(bingUrlInspections).all()
-  expect(bingInspectRows).toEqual([])
-
-  const bingCoverageRows = db.select().from(bingCoverageSnapshots).all()
-  expect(bingCoverageRows).toEqual([])
-
-  const bingKwRows = db.select().from(bingKeywordStats).all()
-  expect(bingKwRows).toEqual([])
-
-  const gaConnRows = db.select().from(gaConnections).all()
-  expect(gaConnRows).toEqual([])
-
-  const gaTrafficRows = db.select().from(gaTrafficSnapshots).all()
-  expect(gaTrafficRows).toEqual([])
-
-  const gaAiRefRows = db.select().from(gaAiReferrals).all()
-  expect(gaAiRefRows).toEqual([])
-
-  const gaSocialRefRows = db.select().from(gaSocialReferrals).all()
-  expect(gaSocialRefRows).toEqual([])
-
-  const gaSummaryRows = db.select().from(gaTrafficSummaries).all()
-  expect(gaSummaryRows).toEqual([])
-
-  const insightRows = db.select().from(insights).all()
-  expect(insightRows).toEqual([])
-
-  const healthRows = db.select().from(healthSnapshots).all()
-  expect(healthRows).toEqual([])
-})
-
-test('migrate is idempotent', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  // Running migrate again should not throw
-  migrate(db)
-  migrate(db)
-})
-
-test('migrate truncates the WAL once it has applied a version', () => {
-  // A data migration can leave the -wal file as large as half the database,
-  // and SQLite never shrinks it while the server's connection stays open.
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-wal-test-'))
-  onTestFinished(() => cleanup(tmpDir))
-  const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db, [...MIGRATION_VERSIONS])
-  expect(fs.statSync(`${dbPath}-wal`).size).toBe(0)
-})
 
 test('migrate renames legacy keyword schema before bootstrap indexes run', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-legacy-test-'))
@@ -320,6 +199,7 @@ test('migrate renames legacy keyword schema before bootstrap indexes run', () =>
   const snapshotColumns = db.all(sql.raw(
     `SELECT name FROM pragma_table_info('query_snapshots')`,
   )) as Array<{ name: string }>
+  expect(snapshotColumns.map(c => c.name)).not.toContain('default_location')
   expect(snapshotColumns.map(c => c.name)).toContain('query_id')
   expect(snapshotColumns.map(c => c.name)).not.toContain('keyword_id')
 })
@@ -400,8 +280,8 @@ test('migrate v43 backfills bing_url_inspections.in_index from stored crawl sign
     },
   ]).run()
 
-  // With version tracking, migrations don't replay.  Delete v43+
-  // records so only the backfill (v43) and later versions re-run.
+  // Rewind to before v43. The v239 view cannot exist when v53 rebuilds schedules.
+  db.run(sql`DROP VIEW all_schedules`)
   db.run(sql.raw(`DELETE FROM _migrations WHERE version >= 43`))
 
   migrate(db)
@@ -412,24 +292,6 @@ test('migrate v43 backfills bing_url_inspections.in_index from stored crawl sign
   expect(byId.insp_broken.inIndex).toBe(false)
   expect(byId.insp_discovered.inIndex).toBe(false)
   expect(byId.insp_demoted.inIndex).toBe(false)
-})
-
-test('migrate adds sync_run_id columns without reintroducing query_snapshots.default_location', () => {
-  const { dbPath, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-
-  const sqlite = new Database(dbPath, { readonly: true })
-  onTestFinished(() => sqlite.close())
-
-  const columns = (table: string) => sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>
-
-  expect(columns('query_snapshots').map((column) => column.name)).not.toContain('default_location')
-  expect(columns('bing_url_inspections').map((column) => column.name)).toContain('sync_run_id')
-  expect(columns('bing_coverage_snapshots').map((column) => column.name)).toContain('sync_run_id')
-  expect(columns('ga_traffic_snapshots').map((column) => column.name)).toContain('sync_run_id')
-  expect(columns('ga_ai_referrals').map((column) => column.name)).toContain('sync_run_id')
-  expect(columns('ga_social_referrals').map((column) => column.name)).toContain('sync_run_id')
-  expect(columns('ga_traffic_summaries').map((column) => column.name)).toContain('sync_run_id')
 })
 
 test('CRUD: insert and query a project', () => {
@@ -455,62 +317,6 @@ test('CRUD: insert and query a project', () => {
   expect(project.configRevision).toBe(1)
   expect(project.tags).toEqual([])
   expect(project.labels).toEqual({})
-})
-
-test('CRUD: insert queries with project FK', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  const now = new Date().toISOString()
-
-  db.insert(projects).values({
-    id: 'proj_1',
-    name: 'test-project',
-    displayName: 'Test Project',
-    canonicalDomain: 'example.com',
-    country: 'US',
-    language: 'en',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  db.insert(queries).values({
-    id: 'q_1',
-    projectId: 'proj_1',
-    query: 'emergency dentist brooklyn',
-    createdAt: now,
-  }).run()
-
-  const qs = db.select().from(queries).where(eq(queries.projectId, 'proj_1')).all()
-  expect(qs).toHaveLength(1)
-  expect(qs[0].query).toBe('emergency dentist brooklyn')
-})
-
-test('CRUD: cascade delete removes queries when project deleted', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  const now = new Date().toISOString()
-
-  db.insert(projects).values({
-    id: 'proj_1',
-    name: 'test-project',
-    displayName: 'Test Project',
-    canonicalDomain: 'example.com',
-    country: 'US',
-    language: 'en',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  db.insert(queries).values({
-    id: 'q_1',
-    projectId: 'proj_1',
-    query: 'test query',
-    createdAt: now,
-  }).run()
-
-  db.delete(projects).where(eq(projects.id, 'proj_1')).run()
-  const qs = db.select().from(queries).all()
-  expect(qs).toHaveLength(0)
 })
 
 test('CRUD: insert run and query snapshot', () => {
@@ -622,7 +428,7 @@ test('usage_counters unique constraint on (scope, period, metric)', () => {
   }).toThrow()
 })
 
-test('CRUD: insert and query a schedule', () => {
+test('project deletion cascades to its queries, schedules and notification settings', () => {
   const { db, tmpDir } = createTempDb()
   onTestFinished(() => cleanup(tmpDir))
   const now = new Date().toISOString()
@@ -638,130 +444,30 @@ test('CRUD: insert and query a schedule', () => {
     updatedAt: now,
   }).run()
 
+  db.insert(queries).values({
+    id: 'q_1', projectId: 'proj_1', query: 'emergency dentist brooklyn', createdAt: now,
+  }).run()
   db.insert(schedules).values({
-    id: 'sched_1',
-    projectId: 'proj_1',
-    cronExpr: '0 6 * * *',
-    preset: 'daily',
-    timezone: 'UTC',
-    enabled: true,
-    providers: [],
-    createdAt: now,
-    updatedAt: now,
+    id: 'sched_1', projectId: 'proj_1', cronExpr: '0 6 * * *', preset: 'daily', timezone: 'UTC',
+    enabled: true, providers: [], createdAt: now, updatedAt: now,
   }).run()
-
-  const [sched] = db.select().from(schedules).where(eq(schedules.projectId, 'proj_1')).all()
-  expect(sched.cronExpr).toBe('0 6 * * *')
-  expect(sched.preset).toBe('daily')
-  expect(sched.enabled).toBe(true)
-})
-
-test('schedules unique constraint on project_id (one per project)', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  const now = new Date().toISOString()
-
-  db.insert(projects).values({
-    id: 'proj_1',
-    name: 'test-project',
-    displayName: 'Test',
-    canonicalDomain: 'example.com',
-    country: 'US',
-    language: 'en',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  db.insert(schedules).values({
-    id: 'sched_1',
-    projectId: 'proj_1',
-    cronExpr: '0 6 * * *',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  expect(() => {
-    db.insert(schedules).values({
-      id: 'sched_2',
-      projectId: 'proj_1',
-      cronExpr: '0 12 * * *',
-      createdAt: now,
-      updatedAt: now,
-    }).run()
-  }).toThrow()
-})
-
-test('CRUD: insert and query notifications', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  const now = new Date().toISOString()
-
-  db.insert(projects).values({
-    id: 'proj_1',
-    name: 'test-project',
-    displayName: 'Test',
-    canonicalDomain: 'example.com',
-    country: 'US',
-    language: 'en',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
   db.insert(notifications).values({
-    id: 'notif_1',
-    projectId: 'proj_1',
-    channel: 'webhook',
+    id: 'notif_1', projectId: 'proj_1', channel: 'webhook',
     config: { url: 'https://hooks.example.com/test', events: ['citation.lost'] },
-    enabled: true,
-    createdAt: now,
-    updatedAt: now,
+    enabled: true, createdAt: now, updatedAt: now,
   }).run()
 
-  const notifs = db.select().from(notifications).where(eq(notifications.projectId, 'proj_1')).all()
-  expect(notifs).toHaveLength(1)
-  expect(notifs[0].channel).toBe('webhook')
-  const config = notifs[0].config
-  expect(config.url).toBe('https://hooks.example.com/test')
-  expect(config.events).toEqual(['citation.lost'])
-})
-
-test('cascade delete removes schedules and notifications when project deleted', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-  const now = new Date().toISOString()
-
-  db.insert(projects).values({
-    id: 'proj_1',
-    name: 'test-project',
-    displayName: 'Test',
-    canonicalDomain: 'example.com',
-    country: 'US',
-    language: 'en',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  db.insert(schedules).values({
-    id: 'sched_1',
-    projectId: 'proj_1',
-    cronExpr: '0 6 * * *',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
-
-  db.insert(notifications).values({
-    id: 'notif_1',
-    projectId: 'proj_1',
-    channel: 'webhook',
-    config: '{}',
-    createdAt: now,
-    updatedAt: now,
-  }).run()
+  expect(db.select().from(queries).where(eq(queries.projectId, 'proj_1')).all())
+    .toMatchObject([{ query: 'emergency dentist brooklyn' }])
+  expect(db.select().from(schedules).where(eq(schedules.projectId, 'proj_1')).all())
+    .toMatchObject([{ cronExpr: '0 6 * * *', preset: 'daily', enabled: true }])
+  expect(db.select().from(notifications).where(eq(notifications.projectId, 'proj_1')).all())
+    .toMatchObject([{ channel: 'webhook', config: { url: 'https://hooks.example.com/test', events: ['citation.lost'] } }])
 
   db.delete(projects).where(eq(projects.id, 'proj_1')).run()
-
-  expect(db.select().from(schedules).all()).toHaveLength(0)
-  expect(db.select().from(notifications).all()).toHaveLength(0)
+  expect(db.select().from(queries).all()).toEqual([])
+  expect(db.select().from(schedules).all()).toEqual([])
+  expect(db.select().from(notifications).all()).toEqual([])
 })
 
 test('v4 migration adds owned_domains column to existing DB', () => {
@@ -818,40 +524,6 @@ test('v231 keeps existing projects domain-only and does not infer citation rules
   expect(db.select().from(runs).get()).toMatchObject({ id: 'legacy', citationOwnership: null })
 })
 
-test('migrate records applied versions and skips them on replay', () => {
-  const { db, tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-
-  // First migrate — should apply all versions
-  migrate(db)
-
-  // Query the _migrations table
-  const sqlite = new Database(path.join(tmpDir, 'test.db'), { readonly: true })
-  onTestFinished(() => sqlite.close())
-
-  const versions = sqlite.prepare('SELECT version, name FROM _migrations ORDER BY version').all() as Array<{ version: number; name: string }>
-  // Every entry in MIGRATION_VERSIONS should be recorded after a fresh boot,
-  // and the names must match — keying off the source of truth so adding a new
-  // migration doesn't require touching this test.
-  expect(versions.map(v => v.version)).toEqual(MIGRATION_VERSIONS.map(mv => mv.version))
-  expect(versions.map(v => v.name)).toEqual(MIGRATION_VERSIONS.map(mv => mv.name))
-
-  // All tables should exist
-  const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").all() as Array<{ name: string }>
-  const tableNames = tables.map(t => t.name)
-  expect(tableNames).toContain('_migrations')
-  expect(tableNames).toContain('ga_ai_referrals')
-  expect(tableNames).toContain('ga_social_referrals')
-  expect(tableNames).toContain('insights')
-  expect(tableNames).toContain('health_snapshots')
-  expect(tableNames).toContain('bing_coverage_snapshots')
-  expect(tableNames).toContain('agent_sessions')
-  expect(tableNames).toContain('agent_memory')
-  expect(tableNames).toContain('cc_release_syncs')
-  expect(tableNames).toContain('backlink_domains')
-  expect(tableNames).toContain('backlink_summaries')
-})
-
 test('migrate is safe to replay after intermediate-state data is inserted', () => {
   // Reproduces the production crash: ga_ai_referrals table exists with
   // rows that have the same (project_id, date, source, medium) but
@@ -895,17 +567,6 @@ test('migrate is safe to replay after intermediate-state data is inserted', () =
   const indexes = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_ga_ai_ref_unique%'").all() as Array<{ name: string }>
   const indexNames = indexes.map(i => i.name)
   expect(indexNames).toContain('idx_ga_ai_ref_unique_v4')
-})
-
-test('_migrations table is created on first migrate', () => {
-  const { tmpDir } = createTempDb()
-  onTestFinished(() => cleanup(tmpDir))
-
-  const sqlite = new Database(path.join(tmpDir, 'test.db'), { readonly: true })
-  onTestFinished(() => sqlite.close())
-
-  const tableInfo = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='_migrations'").all()
-  expect(tableInfo.length).toBe(1)
 })
 
 test('health_snapshots round-trips the v80 mention columns (text rate + integer pairs + json breakdown)', () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { isIsoInstant } from '@canonry/canonry-contracts'
 import { normalizeWordpressTrafficEvent } from './normalize.js'
 import type {
   ListWordpressTrafficEventsOptions,
@@ -63,6 +64,8 @@ async function readErrorBody(response: Response): Promise<string | undefined> {
 }
 
 interface RequestedWindowBoundary {
+  floorMs: number
+  tail: string
   value: string
   timestampMs: number
 }
@@ -83,22 +86,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+// Match Rest::parseWindowBound's optional time, seconds and zone. The
+// canonical timestamp still goes through the shared calendar validator.
+const WORDPRESS_WINDOW_BOUND = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|([+-]\d{2})(?::?(\d{2}))?)?)?$/i
+
 function parseRequestedBoundary(
   name: 'since' | 'until',
   value: string | undefined,
 ): RequestedWindowBoundary | undefined {
   if (value === undefined || value === '') return undefined
-  const timestampMs = Date.parse(value)
-  if (!Number.isFinite(timestampMs)) {
-    throw new WordpressTrafficApiError(`${name} must be a valid ISO 8601 timestamp`, 400)
-  }
-  return { value, timestampMs }
+  const invalid = () => new WordpressTrafficApiError(`${name} must be a valid ISO 8601 timestamp`, 400)
+  const match = WORDPRESS_WINDOW_BOUND.exec(value)
+  if (!match) throw invalid()
+  const [, date, time = '00:00', seconds = '00', fraction = '', offsetHours, offsetMinutes = '00'] = match
+  const zone = offsetHours ? `${offsetHours}:${offsetMinutes}` : 'Z'
+  // Limit Date.parse to three digits. Longer fractions can lose leading zeros in V8.
+  const whole = `${date}T${time}:${seconds}.${fraction.slice(0, 3).padEnd(3, '0')}${zone}`
+  const floorMs = Date.parse(whole)
+  if (!isIsoInstant(whole) || !Number.isFinite(floorMs)) throw invalid()
+
+  // Keep all significant sub-millisecond digits for exact ordering, even
+  // when both endpoints round up to the same millisecond on the feed.
+  let end = fraction.length
+  while (end > 3 && fraction[end - 1] === '0') end -= 1
+  const tail = fraction.slice(3, end)
+  const timestampMs = tail === '' ? floorMs : floorMs + 1
+  const utc = new Date(timestampMs).toISOString()
+  if (utc.length !== 24) throw new WordpressTrafficApiError(`${name} is outside the supported UTC date range`, 400)
+  return { floorMs, tail, value: utc, timestampMs }
+}
+
+function wordpressWindowIsOrdered(sinceMs: number, sinceTail: string, untilMs: number, untilTail: string): boolean {
+  return sinceMs < untilMs || (sinceMs === untilMs && sinceTail < untilTail)
 }
 
 function parseRequestedWindow(options: ListWordpressTrafficEventsOptions): RequestedWindow {
   const since = parseRequestedBoundary('since', options.since)
   const until = parseRequestedBoundary('until', options.until)
-  if (since && until && since.timestampMs >= until.timestampMs) {
+  if (since && until && !wordpressWindowIsOrdered(since.floorMs, since.tail, until.floorMs, until.tail)) {
     throw new WordpressTrafficApiError('since must be earlier than until', 400)
   }
   return { since, until }
@@ -157,6 +182,10 @@ async function readResponseJson(response: Response): Promise<unknown> {
   }
 }
 
+function inWordpressWindow(at: number, since: number | undefined, until: number | undefined): boolean {
+  return (since === undefined || at >= since) && (until === undefined || at < until)
+}
+
 function assertEntryIsWithinRequestedWindow(entry: unknown, window: RequestedWindow): void {
   if (!window.since && !window.until) return
 
@@ -164,10 +193,7 @@ function assertEntryIsWithinRequestedWindow(entry: unknown, window: RequestedWin
     ? entry.observed_at
     : undefined
   const observedAtMs = observedAt === undefined ? Number.NaN : Date.parse(observedAt)
-  const outsideWindow = !Number.isFinite(observedAtMs)
-    || (window.since !== undefined && observedAtMs < window.since.timestampMs)
-    || (window.until !== undefined && observedAtMs >= window.until.timestampMs)
-  if (!outsideWindow) return
+  if (Number.isFinite(observedAtMs) && inWordpressWindow(observedAtMs, window.since?.timestampMs, window.until?.timestampMs)) return
 
   const lower = window.since?.value ?? '-infinity'
   const upper = window.until?.value ?? '+infinity'
@@ -210,14 +236,8 @@ export async function listWordpressTrafficEvents(
     if (cursor !== undefined && cursor !== '') {
       url.searchParams.set('cursor', cursor)
     }
-    if (options.since !== undefined && options.since !== '') {
-      // INCLUSIVE lower bound — the plugin filters `observed_at >= since`.
-      url.searchParams.set('since', options.since)
-    }
-    if (options.until !== undefined && options.until !== '') {
-      // EXCLUSIVE upper bound — the plugin filters `observed_at < until`.
-      url.searchParams.set('until', options.until)
-    }
+    if (requestedWindow.since) url.searchParams.set('since', requestedWindow.since.value)
+    if (requestedWindow.until) url.searchParams.set('until', requestedWindow.until.value)
     // Cache-buster. Some WordPress hosts front the site with a page cache
     // (LiteSpeed and similar) that caches this REST response keyed on the URL
     // despite its no-cache headers. Without a unique param the sync's request
