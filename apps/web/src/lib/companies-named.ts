@@ -8,24 +8,32 @@ export function companyKey(name: string): string {
 /** Names a tracked competitor: `given` is the name it was stored with, where it has one. */
 export type CompetitorNamer = (domain: string, given?: string) => string
 
+const hasCapitals = (name: string) => name !== name.toLowerCase()
+
 /**
  * One name for a tracked competitor on every page: the name it was given, else the way answers spell it
- * ("RoofCraft"), else its site without the ending ("roofcraft"). `spellings` come most used first.
+ * ("RoofCraft", "Hotels.com"), else its site without the ending ("roofcraft"). `spellings` come most used first.
  */
 export function competitorNamer(spellings: Iterable<string>): CompetitorNamer {
-  const spelled = new Map<string, string>()
+  const spelled = new Map<string, { name: string; place: number }>()
   for (const raw of spellings) {
     const name = raw.trim()
+    if (!name) continue
     const seen = spelled.get(companyKey(name))
+    if (!seen) spelled.set(companyKey(name), { name, place: spelled.size })
     // "Shipwell" beats "shipwell", whichever came first.
-    if (name && (seen === undefined || (seen === seen.toLowerCase() && name !== name.toLowerCase()))) spelled.set(companyKey(name), name)
+    else if (!hasCapitals(seen.name) && hasCapitals(name)) seen.name = name
   }
   return (domain, given) => {
     const site = domain.replace(/^www\./, '')
     const label = competitorLabelFromDomain(site)
     const own = given?.trim()
-    if (own && own !== label && own.toLowerCase() !== site.toLowerCase()) return own
-    return spelled.get(companyKey(label)) ?? label
+    if (own && own !== label && own !== site.toLowerCase()) return own
+    const word = spelled.get(companyKey(label))
+    const address = spelled.get(companyKey(site))
+    // "Hotels.com" is a name, while "hotels.com" is only an address.
+    if (address && hasCapitals(address.name) && (!word || address.place < word.place)) return address.name
+    return word?.name ?? label
   }
 }
 
@@ -55,7 +63,7 @@ export function companiesNamed(answer: {
 }, nameOf: CompetitorNamer = competitorNamer(answer.recommendedCompetitors ?? [])): string[] {
   const tracked = [...new Set((answer.mentionedCompetitorDomains ?? []).map(domain => domain.replace(/^www\./, '')))]
   const matched = compileBrandAliases(answer.mentionedCompetitorTerms ?? [])
-  const labels = new Set(tracked.map(domain => companyKey(competitorLabelFromDomain(domain))))
+  const labels = new Set(tracked.flatMap(domain => [competitorLabelFromDomain(domain), domain]).map(companyKey))
   const others = new Map<string, string>()
   for (const raw of answer.recommendedCompetitors ?? []) {
     const name = raw.trim()

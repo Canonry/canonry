@@ -25,6 +25,17 @@ test('the usual spelling wins, but never a lowercase one over a written name', (
   expect(competitorNamer(['shingleco', 'ShingleCo'])('shingleco.example')).toBe('ShingleCo')
 })
 
+test('a company named after its whole address keeps the ending', () => {
+  // Most used first. An address in an answer, in small letters, is not a name.
+  const nameOf = competitorNamer(['Hotels.com', 'Booking.com', 'Booking', 'RoofCraft', 'RoofCraft.com', 'peaks.com'])
+  expect(['hotels.com', 'www.booking.com', 'roofcraft.com', 'peaks.com'].map(domain => nameOf(domain)))
+    .toEqual(['Hotels.com', 'Booking.com', 'RoofCraft', 'peaks'])
+  expect(competitorNamer([])('hotels.com', 'Hotels.com')).toBe('Hotels.com')
+  expect(competitorNamer([])('Hotels.com', 'hotels.com')).toBe('hotels')
+  // Both spellings are the one tracked company.
+  expect(companiesNamed({ mentionedCompetitorDomains: ['booking.com'], recommendedCompetitors: ['Booking', 'Booking.com', 'Kayak'] })).toEqual(['Booking', 'Kayak'])
+})
+
 test('the queries list, the brands and the answer give a competitor the same name', () => {
   const answers = [
     { mentionedCompetitorDomains: ['roofcraft.example'], mentionedCompetitorTerms: ['roofcraft'], recommendedCompetitors: ['RoofCraft', 'Peak Roofs'] },
