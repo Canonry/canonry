@@ -290,3 +290,27 @@ test('shows retained deleted-project attribution and formatted field diff withou
   cleanup()
   queryClient.clear()
 })
+
+test('a change stored as two whole states shows the settings that changed, never ids or version stamps', async () => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = input instanceof Request ? input.url : String(input)
+    if (!url.includes('/api/v1/history')) return jsonResponse([])
+    return jsonResponse([{
+      id: 'audit-1', projectId: null, actor: 'api', action: 'schedule.updated', entityType: 'schedule', entityId: 'schedule-1',
+      diff: {
+        before: { cronExpr: '0 6 * * *', timezone: 'UTC', sourceId: 'source-before', etag: 'stamp-before' },
+        after: { cronExpr: '0 9 * * *', timezone: 'UTC', sourceId: 'source-after', etag: 'stamp-after' },
+      },
+      userAgent: null, actorSession: null, createdAt: '2026-07-14T18:16:33.000Z',
+    }])
+  })
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(<QueryClientProvider client={queryClient}><AuditHistoryPanel /></QueryClientProvider>)
+
+  fireEvent.click(await screen.findByRole('button', { name: /^Show details for .*schedule/i }))
+  const settings = screen.getAllByRole('listitem').map(item => item.textContent)
+  expect(settings).toHaveLength(1)
+  expect(settings[0]).toContain('0 6 * * * → 0 9 * * *')
+  cleanup()
+  queryClient.clear()
+})

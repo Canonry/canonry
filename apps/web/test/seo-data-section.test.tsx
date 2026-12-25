@@ -606,6 +606,53 @@ test.each([
   expect(writes).toEqual([])
 })
 
+const DEMO = { demo: { enabled: true, readOnly: true, sampleData: true } }
+
+// The start saves settings and leads to a paid update, so it takes both rights. An update of saved settings takes one.
+test.each([
+  { who: 'an administrator', start: true, update: true },
+  { who: 'an account that is no administrator', accountRole: 'viewer' as const, start: false, update: false },
+  { who: 'access without paid checks', access: { canRun: false, canWrite: true }, start: false, update: false },
+  { who: 'access without writing', access: { canRun: true, canWrite: false }, start: false, update: true },
+  { who: 'an embed', config: { embed: { enabled: true } }, start: false, update: false },
+  { who: 'the public demo', config: DEMO, start: false, update: false },
+])('$who gets the first start of Rankings: $start, an update: $update', async ({ accountRole, access = context.access, config, start, update }) => {
+  pinClockIn2026()
+  window.__CANONRY_CONFIG__ = config
+  let profiles: SeoProfile[] = []
+  vi.stubGlobal('fetch', async (request: Request) => {
+    expect(request.method).toBe('GET')
+    const url = new URL(request.url)
+    if (url.pathname.endsWith('/context')) return json({ ...context, access })
+    if (url.pathname.endsWith('/profiles')) return json({ profiles })
+    if (url.pathname.endsWith('/overview')) return json(overview(simple))
+    if (url.pathname.endsWith('/trends')) return trendEvidence(url)
+    if (url.pathname.endsWith('/ranked-keywords')) return json({ runId: saved.id, total: 1, limit: 10, offset: 0, items: [ranked] })
+    throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
+  })
+
+  await mount(null, undefined, {}, { accountRole })
+  await screen.findByRole('heading', { name: 'No search data yet' })
+  expect(screen.queryByRole('button', { name: 'Get search data' }) !== null).toBe(start)
+  cleanup()
+
+  profiles = [simple]
+  await mount(simple.id, undefined, {}, { accountRole })
+  await screen.findByText('saved keyword')
+  expect(screen.queryByRole('button', { name: 'Update' }) !== null).toBe(update)
+})
+
+test('an install that hides its links to Canonry gives no guide either', async () => {
+  window.__CANONRY_CONFIG__ = { dashboard: { showResourceLinks: false } }
+  vi.stubGlobal('fetch', async (request: Request) => request.url.endsWith('/context')
+    ? json({ ...context, available: false, connections: [] })
+    : json({ profiles: [] }))
+  await mount(null)
+  await screen.findByRole('heading', { name: 'No search data yet' })
+  expect(screen.getByText(/this install has none that covers a whole site/)).toBeTruthy()
+  expect(screen.queryByRole('link')).toBeNull()
+})
+
 test('an ambiguous update retry reuses its idempotencyKey and a failed overview read keeps saved evidence visible', async () => {
   pinClockIn2026()
   const requests: Array<{ url: URL; body: unknown }> = []
