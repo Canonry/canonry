@@ -968,8 +968,10 @@ export function ServerTrafficReport({
     () => (pagesQuery.data?.pages.flatMap((page) => page.pages) ?? []).sort(comparePages(pagesSort)),
     [pagesQuery.data?.pages, pagesSort],
   )
-  // The server hands out a long list by the number picked above. Any other order covers the pages read so far.
-  const pagesSortNote = pagesQuery.hasNextPage && (pagesSort.key !== metricColumn || pagesSort.dir === 'asc')
+  // Of a long list, the server ranks only "Opened for an answer" by the number in the table. Its other two orders leave
+  // out search engines' crawlers and paid arrivals, which the table counts, so they cover the pages read so far.
+  const rankedByServer = metricColumn === 'fetches' && pagesSort.key === 'fetches' && pagesSort.dir === 'desc'
+  const pagesSortNote = pagesQuery.hasNextPage && !rankedByServer
     ? `Sorted within the ${allLoadedPages.length.toLocaleString('en-US')} pages read so far`
     : undefined
 

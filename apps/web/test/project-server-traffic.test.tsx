@@ -164,9 +164,9 @@ test('the pages list ranks the strongest page first and sorts by any column', as
   // Two pages tie on crawls, so the one AI companies and their readers used more comes first.
   await waitFor(() => expect(paths()).toEqual(['/visit', '/care', '/about', '/zen']))
   expect(sorted()).toEqual([['Read by crawlers', 'descending']])
-  expect(note()).toBeNull()
+  // The server ranked these pages by AI companies' crawlers alone, and the column counts search engines' too.
+  expect(note()).toBeTruthy()
 
-  // The server ranked the first pages by crawls, so another order covers only the pages read so far, and says so.
   fireEvent.click(within(table).getByRole('button', { name: 'Arrivals' }))
   expect(paths()).toEqual(['/about', '/visit', '/care', '/zen'])
   expect(note()).toBeTruthy()
@@ -175,11 +175,14 @@ test('the pages list ranks the strongest page first and sorts by any column', as
   fireEvent.click(within(table).getByRole('button', { name: 'Page' }))
   expect(paths()).toEqual(['/about', '/care', '/visit', '/zen'])
 
-  // Picking another number above asks the server for that order, so the list follows it again.
+  // The server ranks pages opened for an answer by the number in the table, so that order covers every page.
   fireEvent.click(screen.getByRole('tab', { name: /^Pages opened for an answer/ }))
   await waitFor(() => expect(paths()).toEqual(['/care', '/visit', '/about', '/zen']))
   expect(sorted()).toEqual([['Opened for an answer', 'descending']])
   expect(note()).toBeNull()
+  fireEvent.click(within(table).getByRole('button', { name: 'Opened for an answer' }))
+  expect(sorted()).toEqual([['Opened for an answer', 'ascending']])
+  expect(note()).toBeTruthy()
 })
 
 test('a project without sources says so, and opens setup only when the operator asks', async () => {
