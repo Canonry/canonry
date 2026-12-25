@@ -4,7 +4,7 @@ import type { SchedulePreviewRequest, SchedulePreviewDto } from '@canonry/canonr
 import type { GscReportDto, GscReportParams, GscSiteDto } from '@canonry/canonry-contracts'
 import type { AgentConversation, AgentConversationList, AgentConversationDelete, ProviderCatalogEntryDto, ProviderConnectionSettingsDto, ProviderConnectionTestResultDto, ProviderConnectionsUnavailableDto, ProviderSettingsUpdateRequest, ProviderReloadResponseDto } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameAgentConversations, getApiV1ProjectsByNameAgentConversationsById, postApiV1ProjectsByNameAgentConversations, postApiV1ProjectsByNameAgentConversationsByIdResume, deleteApiV1ProjectsByNameAgentConversationsById } from '@canonry/canonry-api-client'
-import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, RunKinds } from '@canonry/canonry-contracts'
+import { mcpHealthSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, INTEGRATION_SCHEDULES_HEADER, RunKinds, isRetryableHttpError } from '@canonry/canonry-contracts'
 import { extractApiErrorInfo } from './lib/extract-error-message.js'
 import type { InstalledBuild } from './lib/installed-update.js'
 import type { ProjectOverviewSummaryDto } from '@canonry/canonry-contracts'
@@ -200,6 +200,18 @@ export function apiErrorDetails(error: unknown): Record<string, unknown> | undef
 function responseError(response: Response, body: unknown): ApiError {
   const info = extractApiErrorInfo(body, `API ${response.status}: ${response.statusText}`)
   return new ApiError(info.message, response.status, info.code as ErrorCode | undefined, info.details, response.headers.get('retry-after') ?? undefined)
+}
+
+/**
+ * The error for a web page where JSON was due, else null: a network sign-in, a proxy's error page, or
+ * this app itself under a wrong base path. Taken for an answer it would break the dashboard, and its
+ * source is no message. Only a page for a server that is busy or down keeps its status.
+ */
+function webPageError(response: Response): Error | null {
+  if (!response.headers.get('content-type')?.toLowerCase().startsWith('text/html')) return null
+  return !response.ok && isRetryableHttpError({ status: response.status })
+    ? responseError(response, undefined)
+    : new SyntaxError('Another page answered in place of Canonry.')
 }
 
 declare global {
@@ -615,6 +627,8 @@ heyClient.interceptors.response.use((res, req) => {
   if (res.status === 401 && !req.url.includes('/api/v1/session')) {
     handleAuthExpired()
   }
+  const page = webPageError(res)
+  if (page) throw page
   return res
 })
 
@@ -696,8 +710,10 @@ async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
     if (res.status === 401 && !path.startsWith('/session') && !path.startsWith('/auth/')) {
       handleAuthExpired()
     }
-    throw responseError(res, body)
+    throw webPageError(res) ?? responseError(res, body)
   }
+  const page = webPageError(res)
+  if (page) throw page
   if (res.status === 204) {
     return undefined as T
   }

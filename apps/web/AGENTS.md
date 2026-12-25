@@ -759,6 +759,8 @@ function useProject(name: string) {
 
 - Cache keys are derived from path + query params automatically.
 - Auth-expiry (401/403) flows through the `heyClient` response interceptor.
+- A web page where JSON was due (`webPageError` in `src/api.ts`: a network sign-in, a
+  proxy's error page, a wrong base path) is an error in both request paths, never data.
 - Generated types come from the spec; consumer types stay in sync.
 
 `createQueryClient` installs successful-write refresh handling on `heyClient`.

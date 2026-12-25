@@ -1671,6 +1671,21 @@ test('a start without an answer stays the same start after Cancel, on another pa
   expect(panel.getByText('3 searches')).toBeTruthy()
 })
 
+test('a page that answers in place of a start leaves it open, and the next press sends the same one', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  const panel = await openUpdate()
+  await panel.findByText('3 searches')
+  api.once['POST /sync'] = () => new Response('<!doctype html><title>Sign in to the network</title>', { headers: { 'content-type': 'text/html' } })
+  panel.press('Update')
+  expect(await panel.alert()).toBe('Another page answered in place of Canonry. Try again reuses the same request.')
+  panel.press('Try again')
+  await waitFor(() => expect(api.paidCountries()).toEqual([2840]))
+  const [first, second] = api.bodies('POST /sync')
+  expect(second).toEqual(first)
+})
+
 test('a start on its way is still that start when the panel opens again', async () => {
   pinClockIn2026()
   const api = savedSettings()

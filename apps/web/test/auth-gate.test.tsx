@@ -741,10 +741,13 @@ describe('AuthGate', () => {
     })
 
     // A proxy or a network sign-in answers 200 with a page of its own.
-    test('a page that answers in place of the server is named, and never opens a form', async () => {
+    test.each([
+      ['the server', ['account', 'session', 'key']],
+      ['the access check', ['key']],
+    ])('a page that answers in place of %s is named, and never opens a form', async (_place, taken) => {
       useSteppedTime()
       let inTheWay = true
-      serve(() => inTheWay ? new Response('<!doctype html><title>Sign in to the network</title>', { headers: { 'content-type': 'text/html' } }) : null)
+      serve(read => inTheWay && taken.includes(read) ? new Response('<!doctype html><title>Sign in to the network</title>', { headers: { 'content-type': 'text/html' } }) : null)
       render(<AuthGate />)
       await waitThrough(0)
       await waitThrough(1_000)
