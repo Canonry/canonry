@@ -155,6 +155,7 @@ const SPARK_WIDTH = 324
 function OverviewSparkline({
   points,
   height,
+  color,
   isPending,
   isError,
   retryLabel,
@@ -162,6 +163,7 @@ function OverviewSparkline({
 }: {
   points: readonly SparkPoint[]
   height: number
+  color: string
   isPending?: boolean
   isError?: boolean
   retryLabel?: string
@@ -214,7 +216,7 @@ function OverviewSparkline({
           strokeDasharray="2 6"
           strokeLinecap="round"
         />
-        <circle cx={24} cy={yLine} r={4} fill="var(--you)" />
+        <circle cx={24} cy={yLine} r={4} fill={color} />
       </svg>
     )
   }
@@ -252,15 +254,15 @@ function OverviewSparkline({
     >
       <defs>
         <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--you)" stopOpacity={0.24} />
-          <stop offset="100%" stopColor="var(--you)" stopOpacity={0} />
+          <stop offset="0%" stopColor={color} stopOpacity={0.24} />
+          <stop offset="100%" stopColor={color} stopOpacity={0} />
         </linearGradient>
       </defs>
       <path d={areaPath} fill={`url(#${gradId})`} />
       <path
         d={linePath}
         fill="none"
-        stroke="var(--you)"
+        stroke={color}
         strokeWidth={2}
         strokeLinejoin="round"
         strokeLinecap="round"
@@ -1371,6 +1373,8 @@ function OverviewProjectCard({
         <OverviewSparkline
           points={sparkPoints}
           height={sparkHeight}
+          // Teal counts citations, here as in the project's own reports.
+          color={!isVisits && metric === 'cited' ? 'var(--cited)' : 'var(--you)'}
           isPending={waiting || (!unavailable && (isVisits ? row.visits.isPending : row.reportPending))}
           isError={!isVisits && row.reportError}
           retryLabel={`Retry trend for ${row.displayName}`}

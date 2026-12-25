@@ -289,9 +289,12 @@ test('Overview Charts and Table views switch signals and query classes independe
   fireEvent.click(retryTrend)
   await waitFor(() => expect(card().querySelector('svg path')).toBeTruthy())
   expect(within(card()).getByText('1 pt')).toBeTruthy()
+  const lineColor = () => card().querySelector('svg path[stroke]')?.getAttribute('stroke')
+  expect(lineColor()).toBe('var(--you)')
 
-  // Cited keeps excluded-answers details on hover title without mixing Mentioned counts.
+  // Cited keeps excluded-answers details on hover title without mixing Mentioned counts, and its line is teal.
   fireEvent.click(screen.getByRole('radio', { name: 'Cited' }))
+  expect(lineColor()).toBe('var(--cited)')
   expect(card().textContent).toContain('50.0%')
   expect(card().textContent).toContain('cited')
   expect(card().querySelector('[title*="2 of 4 answers had sources that could not be checked"]')).toBeTruthy()
