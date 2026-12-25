@@ -106,12 +106,6 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
     ...(options.sleep ? { sleep: options.sleep } : {}),
   })
 
-  // A refused query is not a failure of the service (`isPromptRefusal`).
-  const classified = (error: unknown): unknown =>
-    error instanceof AnswerServiceHttpError && definition.isPromptRefusal?.(error.status)
-      ? new PromptRefusedError(error.message, { cause: error })
-      : error
-
   async function execute(input: TrackedQueryInput, config: ProviderConfig): Promise<RawQueryResult> {
     const profile = profileOf(descriptor, config.provider)
     assertRouteModel(profile, config)
@@ -146,7 +140,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
         requestId = streamed.requestId
         bytes = streamed.bytes
       } catch (error) {
-        if (!(error instanceof AnswerServiceStreamError)) throw classified(error)
+        if (!(error instanceof AnswerServiceStreamError)) throw error
         events = [...error.events]
         ended = 'aborted'
         requestId = error.requestId
@@ -156,12 +150,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       raw = { events: events.map(event => ({ event: event.event, data: event.data })), ended }
     } else {
       if (!definition.parseResponse) throw new Error(`${descriptor.displayName} has no response parser`)
-      let response
-      try {
-        response = await requestJson(descriptor, request, transport(config, profile), definition.errorMessage)
-      } catch (error) {
-        throw classified(error)
-      }
+      const response = await requestJson(descriptor, request, transport(config, profile), definition.errorMessage)
       parsed = definition.parseResponse(response.body, { profile, headerRequestId: response.requestId })
       raw = response.body
       bytes = response.bytes
@@ -174,6 +163,18 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       throw new IncompleteAnswerError(incompleteMessage(descriptor, parsed), evidence, parsed.answerText, stored.raw, { resumable: false })
     }
     return rawQueryResult({ evidence, answerText: parsed.answerText ?? '', raw: stored.raw })
+  }
+
+  // A refused query is not a failure of the service (`isPromptRefusal`).
+  async function executeTrackedQuery(input: TrackedQueryInput, config: ProviderConfig): Promise<RawQueryResult> {
+    try {
+      return await execute(input, config)
+    } catch (error) {
+      if (error instanceof AnswerServiceHttpError && definition.isPromptRefusal?.(error.status)) {
+        throw new PromptRefusedError(error.message, { cause: error })
+      }
+      throw error
+    }
   }
 
   function normalize(raw: RawQueryResult): NormalizedQueryResult {
@@ -248,7 +249,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       return { ok: true, provider: config.provider, message: 'Configuration valid' }
     },
     healthcheck,
-    executeTrackedQuery: execute,
+    executeTrackedQuery,
     normalizeResult: normalize,
   }
   return connection
