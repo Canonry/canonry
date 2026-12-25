@@ -82,9 +82,10 @@ const withheld = (reason: VisibilityReportRate['reason']): VisibilityReportRate 
 function checkReport(
   classes: Partial<Record<'non-brand' | 'branded' | 'unknown', { answers: number; mentioned: VisibilityReportRate; cited: VisibilityReportRate }>>,
   mode: 'simple' | 'advanced' = 'simple',
+  runId = 'run-ai',
 ) {
   return {
-    selection: { mode },
+    selection: { mode, run: { id: runId, explicit: false } },
     populations: (['branded', 'non-brand', 'unknown'] as const).map(queryClass => {
       const { answers, mentioned, cited } = classes[queryClass] ?? { answers: 0, mentioned: withheld('no-population'), cited: withheld('no-population') }
       return {
@@ -330,7 +331,7 @@ test('with both results, setup reads complete, the exit is primary, and the firs
     ['Branded', '2 of 2 answers', '1 of 2 answers'],
   ])
   const read = new URLSearchParams(requests.find(request => request.path.includes('/visibility-report?'))!.path.split('?')[1])
-  expect(Object.fromEntries(read)).toEqual({ queryClass: 'all', limit: '1', to: '2026-11-10T04:04:00.000Z' })
+  expect(Object.fromEntries(read)).toEqual({ queryClass: 'all', limit: '1', runId: 'run-ai' })
   expect(within(ai).getByText('Example answer')).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
   // What a screen reader hears when each track finishes: the score, and the answers and engines.
@@ -380,6 +381,20 @@ test('an Advanced project counts the answers that name its Properties, with what
   expect(within(ai).getByText('1 query has no single query class and is not counted above.')).toBeTruthy()
   // The run marks an answer by the brand alone, so its example could contradict the row above it.
   expect(within(ai).queryByText('Example answer')).toBeNull()
+})
+
+test('a check over several locations is read by its time, and never shows the numbers of another check', async () => {
+  const check = finishedCheck('completed')
+  check.tracks.aiVisibility.runIds = ['run-ai', 'run-ai-paris']
+  const { requests } = renderTracker({
+    setup: check,
+    // A check of a few queries never stands for the whole project, so the report by time goes past it.
+    report: checkReport({ 'non-brand': { answers: 9, mentioned: rateOf(4, 9), cited: rateOf(4, 9) } }, 'simple', 'run-of-last-week'),
+  })
+  const ai = await findRow('AI Visibility')
+  expect(resultRows(await within(ai).findByRole('table'))).toEqual([['All queries', '3 of 3 queries', '0 of 3 queries']])
+  const read = new URLSearchParams(requests.find(request => request.path.includes('/visibility-report?'))!.path.split('?')[1])
+  expect(Object.fromEntries(read)).toEqual({ queryClass: 'all', limit: '1', to: '2026-11-12T04:04:00.000Z' })
 })
 
 test('a check that stopped partway has no rate, so its saved answers are counted by query', async () => {

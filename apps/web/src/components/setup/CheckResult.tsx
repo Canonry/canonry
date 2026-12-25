@@ -42,20 +42,22 @@ function answeredClasses({ populations }: VisibilityReportResponse) {
  * What a finished check found, in the numbers AI Visibility shows for it: they
  * come from the same report. It counts answers, and in an Advanced project the
  * ones that name a Property. The run's own counts are by query and only know
- * the brand, so they stand in where the report has no rate.
+ * the brand, so they stand in where the report has no rate for this check.
  */
 export function CheckResult({ projectName, track, result, isBaseline }: {
   projectName: string
-  track: Pick<AiVisibilitySetupTrack, 'runId' | 'finishedAt'>
+  track: Pick<AiVisibilitySetupTrack, 'runId' | 'runIds' | 'finishedAt'>
   result: NonNullable<AiVisibilitySetupTrack['result']>
   isBaseline: boolean
 }) {
+  // A check of one run is read by its id. One over several locations has a run for each, and its time names them all.
+  const check = track.runIds.length === 1 ? { runId: track.runIds[0] } : track.finishedAt ? { to: track.finishedAt } : {}
   const report = useQuery({
     ...getApiV1ProjectsByNameVisibilityReportOptions({
       client: heyClient,
       path: { name: projectName },
-      // `to` names this check, with every location it ran in. Only its totals are read.
-      query: { queryClass: 'all', limit: 1, ...(track.finishedAt ? { to: track.finishedAt } : {}) },
+      // Only the totals are read.
+      query: { queryClass: 'all', limit: 1, ...check },
     }),
     retry: false,
     staleTime: DEFAULT_QUERY_STALE_MS,
@@ -71,8 +73,10 @@ export function CheckResult({ projectName, track, result, isBaseline }: {
   }
 
   const caption = isBaseline ? 'First AI Visibility check by query class' : 'Latest AI Visibility check by query class'
-  const isAdvanced = report.data.selection.mode === 'advanced'
-  const rows = answeredClasses(report.data)
+  const { mode, run } = report.data.selection
+  const isAdvanced = mode === 'advanced'
+  // By time the report goes past a check of a few queries, so it can answer with an earlier one.
+  const rows = run.id !== null && track.runIds.includes(run.id) ? answeredClasses(report.data) : []
   // A check that stopped partway has no rate, but what its saved answers found is worth showing.
   const answersMissing = rows.some(row => row.summary.mentionCoverage.reason === 'evidence-incomplete')
   const unclassified = rows.some(row => row.queryClass === 'unknown') ? undefined : report.data.populations.find(population => population.queryClass === 'unknown')
