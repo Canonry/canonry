@@ -297,8 +297,8 @@ export function TopicVisibilitySection({ projectName, revision, queryClass: requ
               <thead>
                 <tr className="border-b border-(--line-row)">
                   <th scope="col" className="h-11 text-left text-copy-14 font-normal text-secondary">Topic</th>
-                  <th scope="col" className="h-11 text-right text-copy-14 font-normal text-secondary">Mentioned</th>
-                  <th scope="col" className="h-11 text-right text-copy-14 font-normal text-secondary">Cited</th>
+                  <th scope="col" className="h-11 text-right max-sm:text-left text-copy-14 font-normal text-secondary">Mentioned</th>
+                  <th scope="col" className="h-11 text-right max-sm:text-left text-copy-14 font-normal text-secondary">Cited</th>
                 </tr>
               </thead>
               {rows.map(row => (
