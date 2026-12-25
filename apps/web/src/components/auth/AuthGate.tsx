@@ -21,6 +21,7 @@ import {
   signInWithAccount,
   chatGptStartUrl,
   type ApiAccountSession,
+  type ApiSessionState,
 } from '../../api.js'
 import { AccountProvider, type ApiKeyAccess, type SignedInAccount } from '../../contexts/account-context.js'
 import { embedThemeMode, embedThemeStyle } from '../../embed.js'
@@ -34,6 +35,7 @@ import { ChatGptButton } from '../shared/ChatGptPlan.js'
 import { Button } from '../ui/button.js'
 import { Card, CardContent, CardDescription, CardHeader } from '../ui/card.js'
 import { ServerWaitCard, isWithoutAnswer, nextServerWait, type ServerWait } from './ServerWait.js'
+import { gateStep, type AccountAnswer, type SessionAnswer } from './gate-step.js'
 
 const SESSION_RECHECK_MS = 60_000
 
@@ -93,6 +95,18 @@ function EmbedReload() {
 type AuthState = 'checking' | 'ready' | 'setup' | 'login' | 'account-login' | 'api-key-error'
 type SharedLoginMethod = 'password' | 'api-key'
 
+function accountAnswer(read: PromiseSettledResult<ApiAccountSession>): AccountAnswer {
+  if (read.status === 'rejected') return isWithoutAnswer(read.reason) ? 'none' : 'unused'
+  if (!read.value.authRequired) return 'unused'
+  return read.value.user ? 'signed-in' : 'signed-out'
+}
+
+function sessionAnswer(read: PromiseSettledResult<ApiSessionState>): SessionAnswer {
+  if (read.status === 'rejected') return isWithoutAnswer(read.reason) ? 'none' : 'refused'
+  if (read.value.authenticated) return 'signed-in'
+  return read.value.setupRequired ? 'first-run' : 'signed-out'
+}
+
 /** The access an embedded dashboard has: the Embed proxy's read-only project key. */
 const EMBED_SESSION_KEY: ApiKeyAccess = { id: 'embed', scopes: ['read', 'embed'], projectId: 'embed', readOnly: true }
 
@@ -114,10 +128,8 @@ export function AuthGate() {
   // The root key then rides that setup request only; it is never stored.
   const [setupNeedsRootKey, setSetupNeedsRootKey] = useState(false)
   // The one-time token from the setup URL `canonry serve` prints (#1176),
-  // read once: it is spent by the first mint attempt, so a second render
-  // must not retry it.
+  // read once. The first answer to it settles the gate, so it is not spent twice.
   const [setupToken] = useState(() => new URLSearchParams(window.location.search).get('token'))
-  const setupTokenAttemptedRef = useRef(false)
   const [setupRootKey, setSetupRootKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -171,15 +183,13 @@ export function AuthGate() {
     if (activeRouter) return attachUiTelemetryRouter(activeRouter)
   }, [activeRouter])
 
-  const applyAccountSession = (session: ApiAccountSession): boolean => {
-    if (!session.authRequired) return false
+  const applyAccountSession = (session: ApiAccountSession) => {
     setAccountsInUse(true)
     setChatgptSignIn(session.signInMethods?.chatgpt === true)
     setAccount(session.user)
     setApiKey(null)
     setApiKeyPending(false)
     setAuthState(session.user ? 'ready' : 'account-login')
-    return true
   }
 
   const askAgainLater = (reason: unknown) => {
@@ -216,11 +226,7 @@ export function AuthGate() {
   // round trip in front of every page load, on an install where the answer to
   // the first is almost always "no accounts". The account answer WINS when it
   // says accounts are in use; otherwise the older shared-password answer
-  // decides, exactly as it always did.
-  //
-  // No answer is not a "no". A read the server could not answer (it is busy,
-  // failing or out of reach) is asked again and never opens a form: a visitor
-  // of the public demo, which has no password, would be asked for one.
+  // decides, exactly as it always did. `gateStep` holds that decision.
   useEffect(() => {
     let cancelled = false
     // What a FAILED hydration means depends on who asked, so the caller says.
@@ -274,61 +280,50 @@ export function AuthGate() {
     }
 
     void Promise.allSettled([fetchAccountSession(), fetchSession()])
-      .then(([accountResult, legacyResult]) => {
+      .then(([account, session]) => {
         if (cancelled) return
-
-        if (accountResult.status === 'fulfilled' && applyAccountSession(accountResult.value)) {
-          return
-        }
-
-        if (legacyResult.status === 'rejected') {
-          const err: unknown = legacyResult.reason
-          if (isWithoutAnswer(err)) {
-            askAgainLater(err)
+        const step = gateStep(accountAnswer(account), sessionAnswer(session), isEmbed(), Boolean(setupToken))
+        switch (step) {
+          case 'open-account':
+          case 'account-form':
+            if (account.status === 'fulfilled') applyAccountSession(account.value)
             return
-          }
-          setError(err instanceof Error ? err.message : 'Failed to reach the Canonry API')
-          setAuthState('login')
-          return
-        }
-
-        const session = legacyResult.value
-        // An install with accounts answers "signed out" here to everyone, so
-        // only the account answer can say which form is the right one.
-        if (!session.authenticated && !session.setupRequired
-          && accountResult.status === 'rejected' && isWithoutAnswer(accountResult.reason)) {
-          askAgainLater(accountResult.reason)
-          return
-        }
-        if (session.authenticated && isEmbed()) {
-          // An embedded dashboard reaches the engine only through the Embed proxy,
-          // which injects a project-scoped read-only key the browser never sees
-          // and does not forward `/keys`. Asking `/keys/self` would always fail
-          // here, so the session is that read-only key: never full access.
-          setApiKey(EMBED_SESSION_KEY)
-          setApiKeyPending(false)
-          setAuthState('ready')
-          return
-        }
-        if (session.authenticated) {
-          // A shared-password session may have been created with an API key,
-          // including a read-only or project-scoped one. Keep the dashboard
-          // locked until the exact key metadata resolves: falling through with
-          // no key and no account grants the install's full-access default.
-          setApiKeyPending(true)
-          void hydrateApiKey('api-key-error', true)
-        } else if (session.setupRequired && setupToken && !setupTokenAttemptedRef.current) {
-          // A setup link with a one-time token signs in without the password
-          // form (#1176). The gate stays on "Connecting…" until the mint
-          // answers, then shows the dashboard or the form.
-          setupTokenAttemptedRef.current = true
-          setApiKey(null)
-          setApiKeyPending(false)
-          void trySetupToken(setupToken)
-        } else {
-          setApiKey(null)
-          setApiKeyPending(false)
-          setAuthState(session.setupRequired ? 'setup' : 'login')
+          case 'ask-again':
+            askAgainLater([session, account].find(read => read.status === 'rejected')?.reason)
+            return
+          case 'open-embed':
+            // An embedded dashboard reaches the engine only through the Embed proxy,
+            // which injects a project-scoped read-only key the browser never sees
+            // and does not forward `/keys`. Asking `/keys/self` would always fail
+            // here, so the session is that read-only key: never full access.
+            setApiKey(EMBED_SESSION_KEY)
+            setApiKeyPending(false)
+            setAuthState('ready')
+            return
+          case 'check-access':
+            // A shared-password session may have been created with an API key,
+            // including a read-only or project-scoped one. Keep the dashboard
+            // locked until the exact key metadata resolves: falling through with
+            // no key and no account grants the install's full-access default.
+            setApiKeyPending(true)
+            void hydrateApiKey('api-key-error', true)
+            return
+          case 'use-setup-link':
+            // A setup link with a one-time token signs in without the password
+            // form (#1176). The gate stays on "Connecting…" until the mint
+            // answers, then shows the dashboard or the form.
+            setApiKey(null)
+            setApiKeyPending(false)
+            if (setupToken) void trySetupToken(setupToken)
+            return
+          case 'setup-form':
+          case 'password-form':
+            if (session.status === 'rejected') {
+              setError(session.reason instanceof Error ? session.reason.message : 'Failed to reach the Canonry API')
+            }
+            setApiKey(null)
+            setApiKeyPending(false)
+            setAuthState(step === 'setup-form' ? 'setup' : 'login')
         }
       })
 
@@ -393,52 +388,60 @@ export function AuthGate() {
     }
   }, [authState, accountsInUse, explicitBrowserApiKey])
 
+  /**
+   * A session was just created. Its form is done with, and the dashboard stays
+   * locked until the session's access is known. Without an answer the gate asks
+   * again: that reads the session and never repeats what created it.
+   */
+  const openNewSession = async () => {
+    setSessionExpired(false)
+    setApiKey(null)
+    setApiKeyPending(true)
+    setAuthState('checking')
+    try {
+      const currentApiKey = await fetchCurrentApiKey()
+      setApiKey(currentApiKey)
+      setApiKeyPending(false)
+      setAuthState('ready')
+    } catch (err) {
+      if (isWithoutAnswer(err)) {
+        askAgainLater(err)
+        return
+      }
+      setError(err instanceof Error ? err.message : 'Could not verify API key access')
+      setAuthState('api-key-error')
+    }
+  }
+
   // Mint the session with the first-run setup token from the URL, if one was
   // printed there (#1176). Success signs in like a completed password setup;
-  // failure falls back to the password form, which stays the way in.
+  // a refusal falls back to the password form, which stays the way in.
   const trySetupToken = async (token: string) => {
-     const stripTokenFromUrl = () => {
-       const url = new URL(window.location.href)
-       url.searchParams.delete('token')
-       window.history.replaceState(null, '', url)
-     }
-     try {
-       const session = await setupWithToken(token)
-       if (!session.authenticated) {
-         throw new Error('Setup failed')
-       }
-       stripTokenFromUrl()
-       setSessionExpired(false)
-       setApiKey(null)
-       setApiKeyPending(true)
-       setAuthState('checking')
-       try {
-         const currentApiKey = await fetchCurrentApiKey()
-         setApiKey(currentApiKey)
-         setApiKeyPending(false)
-         setAuthState('ready')
-       } catch (err) {
-         // Stay fail-closed. Asking again reads the authenticated session and
-         // verifies access without creating another password.
-         if (isWithoutAnswer(err)) {
-           askAgainLater(err)
-           return
-         }
-         setError(err instanceof Error ? err.message : 'Could not verify API key access')
-         setAuthState('api-key-error')
-       }
-     } catch (err) {
-       // The link is spent, expired, or not usable from here. The password
-       // form is still the way in; say so instead of failing the page.
-       stripTokenFromUrl()
-       setError(err instanceof ApiError && err.statusCode === 401
-         ? 'This setup link has already been used or is no longer valid. Create a dashboard password to continue.'
-         : err instanceof Error ? err.message : 'Setup failed')
-       setApiKey(null)
-       setApiKeyPending(false)
-       setAuthState('setup')
-     }
-   }
+    let refusal = 'Setup failed'
+    try {
+      const session = await setupWithToken(token)
+      if (session.authenticated) {
+        await openNewSession()
+        return
+      }
+    } catch (err) {
+      // The server spends the token only with the session it answers with, so
+      // without an answer the next check tries the same link again.
+      if (isWithoutAnswer(err)) {
+        askAgainLater(err)
+        return
+      }
+      // The link is spent, expired, or not usable from here. The password
+      // form is still the way in; say so instead of failing the page.
+      refusal = err instanceof ApiError && err.statusCode === 401
+        ? 'This setup link has already been used or is no longer valid. Create a dashboard password to continue.'
+        : err instanceof Error ? err.message : refusal
+    }
+    setError(refusal)
+    setApiKey(null)
+    setApiKeyPending(false)
+    setAuthState('setup')
+  }
 
   const handleSetup = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -471,25 +474,7 @@ export function AuthGate() {
       setSetupRootKey('')
       setSetupNeedsRootKey(false)
       setShowPassword(false)
-      setSessionExpired(false)
-      setApiKey(null)
-      setApiKeyPending(true)
-      setAuthState('checking')
-      try {
-        const currentApiKey = await fetchCurrentApiKey()
-        setApiKey(currentApiKey)
-        setApiKeyPending(false)
-        setAuthState('ready')
-      } catch (err) {
-        // Stay fail-closed. Asking again reads the authenticated session and
-        // verifies access without creating another password.
-        if (isWithoutAnswer(err)) {
-          askAgainLater(err)
-          return
-        }
-        setError(err instanceof Error ? err.message : 'Could not verify API key access')
-        setAuthState('api-key-error')
-      }
+      await openNewSession()
     } catch (err) {
       if (err instanceof ApiError && err.statusCode === 401 && err.code === 'AUTH_REQUIRED') {
         // The server will not take a keyless setup from this address. Ask for
@@ -533,13 +518,21 @@ export function AuthGate() {
         setError(sharedLoginMethod === 'api-key' ? 'Invalid API key' : 'Incorrect password')
         return
       }
-      const currentApiKey = await fetchCurrentApiKey()
-      setApiKey(currentApiKey)
-      setApiKeyPending(false)
+      try {
+        const currentApiKey = await fetchCurrentApiKey()
+        setApiKey(currentApiKey)
+        setApiKeyPending(false)
+        setAuthState('ready')
+      } catch (err) {
+        if (!isWithoutAnswer(err)) throw err
+        // The sign-in worked, and only its access is not known yet. Asking for
+        // the password again would not help, so the gate asks the server again.
+        setAuthState('checking')
+        askAgainLater(err)
+      }
       setPassword('')
       setShowPassword(false)
       setSessionExpired(false)
-      setAuthState('ready')
     } catch (err) {
       setError(err instanceof ApiError ? err.message : err instanceof Error ? err.message : 'Authentication failed')
     } finally {

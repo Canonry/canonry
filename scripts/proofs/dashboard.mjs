@@ -27,11 +27,25 @@ const classification = { strings: ["ReportEvidence['classification']"] }
 const membership = { strings: ['GroupMembershipMatchStatus'] }
 const legacy = '(status.activePlanSchemaVersion !== null && status.activePlanSchemaVersion < 2)'
 const advanced = '(status.activePlanSchemaVersion !== null && status.activePlanSchemaVersion >= 2)'
+const accountDecides = '(account === "signed-in" || account === "signed-out")'
 const noAssessment = '(input.answerMentioned === undefined || input.answerMentioned === null)'
 const hasMentionState = '(input.mentionState === "mentioned" || input.mentionState === "not-mentioned" || input.mentionState === "pending")'
 const legacyMention = `(${noAssessment} && !${hasMentionState})`
 
 export const dashboardRules = [
+  // The account answer wins. Otherwise a shared session opens only after its access check,
+  // or with an embed's own read-only key, and no answer never leads to a form. "Signed out"
+  // is no answer while the account read is missing: an install with accounts says it to everyone.
+  rule('components/auth/gate-step.ts', 'gateStep(account, session, embed, setupLink)', [
+    '(outcome === "open-account") === (account === "signed-in")',
+    '(outcome === "account-form") === (account === "signed-out")',
+    `(outcome === "open-embed") === (!${accountDecides} && session === "signed-in" && embed)`,
+    `(outcome === "check-access") === (!${accountDecides} && session === "signed-in" && !embed)`,
+    `(outcome === "use-setup-link") === (!${accountDecides} && session === "first-run" && setupLink)`,
+    `(outcome === "setup-form") === (!${accountDecides} && session === "first-run" && !setupLink)`,
+    `(outcome === "ask-again") === (!${accountDecides} && (session === "none" || (session === "signed-out" && account === "none")))`,
+    `(outcome === "password-form") === (!${accountDecides} && !(session in ["none", "signed-in", "first-run"]) && !(session === "signed-out" && account === "none"))`,
+  ], { strings: ['AccountAnswer', 'SessionAnswer'] }),
   rule('lib/evidence-slot.ts', 'consensusModel(prior, next)', [
     'prior === undefined ==> outcome === next',
     '(outcome !== null) === (next !== null && (prior === undefined || prior === next))',
