@@ -2999,7 +2999,8 @@
 
   /* The same table as the queries under the next tab: a plain header, and names on the page's left edge. */
   .report-breakdown .evidence-table { --table-heading-bg: transparent; }
-  .report-breakdown .evidence-table th { @apply h-11 p-0 pr-4 font-normal text-secondary text-copy-14; }
+  .report-breakdown .evidence-table th { @apply p-0 pr-4 font-normal text-secondary text-copy-14; }
+  .report-breakdown .evidence-table thead th { @apply h-11; }
   .report-breakdown .evidence-table td { @apply p-0 py-2 pr-4; }
   .report-breakdown .evidence-table tbody tr { @apply border-b border-default; }
 
