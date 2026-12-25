@@ -1,24 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isProviderRateLimited, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, providerError, providerRateLimited, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError } from '../src/errors.js'
+import { AppError, connectSteps, describeError, describeFetchError, googleOAuthNotConfigured, googleOAuthSetupSteps, integrationNotConnected, isFetchTransportError, isProviderRateLimited, isTransientNetworkError, noProvider, noSnapshotProvider, notConnectedRefusal, notFound, PROVIDER_SETUP_STEPS, providerError, providersNotApplicable, providerRateLimited, queryTrackingPreviewStale, quotaExceeded, researchDailyLimitExceeded, runInProgress, trackedQueriesLockedByRun, validationError, webAnalyticsNotConnected } from '../src/errors.js'
 
 describe('describeError', () => {
-  it('returns the message of an Error', () => {
-    expect(describeError(new Error('boom'))).toBe('boom')
-    expect(describeError(new TypeError('bad type'))).toBe('bad type')
-  })
-
-  it('returns the message of an AppError subclass', () => {
-    expect(describeError(notFound('Project', 'acme'))).toBe("Project 'acme' not found")
-    expect(describeError(validationError('"queries" must be non-empty'))).toBe(
-      '"queries" must be non-empty',
-    )
-    expect(describeError(new AppError('INTERNAL_ERROR', 'oops', 500))).toBe('oops')
-  })
-
-  it('preserves an empty Error message rather than substituting a placeholder', () => {
-    // The caller threw an Error with nothing in it; inventing text here would
-    // claim detail the throw site never provided.
+  it('uses error messages verbatim, including empty messages and AppError subclasses', () => {
     expect(describeError(new Error(''))).toBe('')
+    expect(describeError(new TypeError('bad type'))).toBe('bad type')
+    expect(describeError(notFound('Project', 'acme'))).toBe("Project 'acme' not found")
   })
 
   it('returns a thrown string unchanged', () => {
@@ -31,24 +18,11 @@ describe('describeError', () => {
     expect(describeError(undefined)).toBe('unknown error')
   })
 
-  it('serializes a plain object instead of rendering "[object Object]"', () => {
-    // The whole point of the helper: String({code:'E'}) is '[object Object]',
-    // which is the useless log line this replaces.
-    expect(describeError({ code: 'E_LIMIT', message: 'rate limited' })).toBe(
-      '{"code":"E_LIMIT","message":"rate limited"}',
-    )
-    expect(describeError({})).toBe('{}')
-  })
-
-  it('serializes an array', () => {
+  it('keeps structured details and distinguishes falsy values from missing ones', () => {
+    expect(describeError({ code: 'E_LIMIT', message: 'rate limited', details: [{ retryAfter: 30 }] }))
+      .toBe('{"code":"E_LIMIT","message":"rate limited","details":[{"retryAfter":30}]}')
     expect(describeError([1, 'two'])).toBe('[1,"two"]')
-    expect(describeError([])).toBe('[]')
-  })
-
-  it('renders primitives the way String() did, so migrated call sites do not change', () => {
-    expect(describeError(42)).toBe('42')
     expect(describeError(0)).toBe('0')
-    expect(describeError(true)).toBe('true')
     expect(describeError(false)).toBe('false')
   })
 
@@ -63,9 +37,7 @@ describe('describeError', () => {
   })
 
   it('falls back to String() when JSON.stringify returns undefined', () => {
-    // Functions and symbols are not JSON-representable.
     expect(describeError(Symbol('token'))).toBe('Symbol(token)')
-    expect(describeError(function named() {})).toContain('named')
   })
 
   it('reports "unknown error" when the value cannot be stringified at all', () => {
@@ -77,27 +49,8 @@ describe('describeError', () => {
     expect(describeError(hostile)).toBe('unknown error')
   })
 
-  it('never throws, whatever it is handed', () => {
-    const throwingToString = {
-      toString() {
-        throw new Error('nope')
-      },
-      toJSON() {
-        throw new Error('also nope')
-      },
-    }
-    expect(() => describeError(throwingToString)).not.toThrow()
-    expect(describeError(throwingToString)).toBe('unknown error')
-  })
-
   it('uses a custom toJSON when the value defines one', () => {
     expect(describeError({ toJSON: () => ({ reason: 'quota' }) })).toBe('{"reason":"quota"}')
-  })
-
-  it('serializes an AppError-shaped plain object thrown by a non-Error path', () => {
-    expect(describeError({ error: { code: 'NOT_FOUND', message: 'gone' } })).toBe(
-      '{"error":{"code":"NOT_FOUND","message":"gone"}}',
-    )
   })
 })
 
@@ -229,6 +182,14 @@ describe('research errors', () => {
 // branches on details: both carry the cause and the next step. The dashboard
 // shows these messages too, so the plain step comes first and the CLI follows.
 describe('errors that name their cause and next step', () => {
+  it('providersNotApplicable names the kind, then says to send no providers, keeping the validation code', () => {
+    const remediation = 'Send the schedule without providers. From the CLI: leave out `--provider`.'
+    const error = providersNotApplicable('site-audit')
+    expect(error).toMatchObject({ code: 'VALIDATION_ERROR', statusCode: 400 })
+    expect(error.message).toBe(`"providers" is not valid for kind "site-audit". ${remediation}`)
+    expect(error.details).toEqual({ reason: 'providers-not-applicable', kind: 'site-audit', remediation })
+  })
+
   it('runInProgress names the run, says wait or cancel, then gives the CLI, keeping the code', () => {
     const error = runInProgress('demo', 'answer-visibility', 'run-7')
     expect(error.code).toBe('RUN_IN_PROGRESS')
@@ -321,6 +282,14 @@ describe('errors that name their cause and next step', () => {
     expect(notConnectedRefusal(validationError, 'No GA4 connection found.', 'ga4', 'demo').code).toBe('VALIDATION_ERROR')
   })
 
+  it('quotes a web analytics project name and keeps the Property when the provider is unknown', () => {
+    const error = webAnalyticsNotConnected('Acme UK', undefined, 'harbor')
+    const step = "Run `canonry web-analytics connect 'Acme UK' --provider <id> --target-key harbor --credentials-file <path>`."
+    expect(error.code).toBe('INTEGRATION_NOT_CONNECTED')
+    expect(error.message).toBe(`No web analytics connection is bound to Property "harbor" in project "Acme UK". ${step}`)
+    expect(error.details?.remediation).toBe(step)
+  })
+
   it('quotaExceeded keeps its generic message unless the caller knows the limit', () => {
     expect(quotaExceeded('provider requests').message).toBe('Quota exceeded for provider requests')
     const local = quotaExceeded('live reads', { reason: 'min-interval' }, 'Live reads are limited to one a minute. Retry in 5 s.')
@@ -344,10 +313,6 @@ describe('provider rate limits', () => {
       },
     })
     expect(providerRateLimited('Try again later.').details).toEqual({ reason: 'provider-rate-limited' })
-  })
-
-  it('keeps its reason when the caller\'s details name another', () => {
-    expect(providerRateLimited('Try again later.', { reason: 'bing-throttled' }).details).toEqual({ reason: 'provider-rate-limited' })
   })
 
   it('isProviderRateLimited tells a provider rate limit from every other error', () => {

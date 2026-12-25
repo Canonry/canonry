@@ -1,16 +1,13 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { and, eq, sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   auditLog,
   createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -29,14 +26,12 @@ afterEach(async () => {
 })
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-query-topics-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, allowLoopbackWebhooks: true })
   cleanups.push(async () => {
     await app.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
   return { app, db }
 }

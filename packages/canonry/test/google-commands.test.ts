@@ -1,23 +1,24 @@
-import { describe, it, beforeEach, afterEach, expect } from 'vitest'
+import { describe, it, beforeEach, afterEach, expect, onTestFinished, vi } from 'vitest'
 import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate, apiKeys } from '@canonry/canonry-db'
+import { enablePage, googleApiOff, SEARCH_CONSOLE_API } from '../../contracts/test/fixtures/google-refusals.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
+import { RunKinds, RunStatuses } from '@canonry/canonry-contracts'
 
-/**
- * The two googleRefresh cases trigger a real gsc-sync run and poll
- * `waitForRunStatus` every 2s until it reaches a terminal status. Vitest's 5s
- * default only covers ~2 poll cycles, so under the full-coverage Node 26 CI
- * lane (ci.yml / scripts/check-node.mjs), CPU oversubscription can keep the
- * run from finishing in time and the test times out with no assertion diff.
- * Same load effect is already handled for
- * `mcp-stdio.test.ts`. 30s gives the poll loop ample headroom; a genuine hang
- * still fails via `waitForRunStatus`'s own 10-minute cap inside `googleRefresh`.
- */
-const REFRESH_POLL_TIMEOUT_MS = 30_000
+/** Drive the polling sleep while the loopback HTTP requests and the real sync worker continue on the event loop. */
+function skipPollingWaits(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const clock = setInterval(() => { vi.advanceTimersByTime(2_000) }, 25)
+  onTestFinished(() => {
+    clearInterval(clock)
+    vi.useRealTimers()
+  })
+}
 
 describe('google CLI commands', () => {
   let tmpDir: string
@@ -34,8 +35,7 @@ describe('google CLI commands', () => {
     const dbPath = path.join(tmpDir, 'data.db')
     const configPath = path.join(tmpDir, 'config.yaml')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
@@ -88,7 +88,10 @@ describe('google CLI commands', () => {
     config.apiUrl = serverUrl
     fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
 
-    close = () => app.close()
+    close = async () => {
+      await app.close()
+      db.$client.close()
+    }
     client = new ApiClient(serverUrl, apiKeyPlain)
   })
 
@@ -100,50 +103,6 @@ describe('google CLI commands', () => {
       process.env.CANONRY_CONFIG_DIR = origConfigDir
     }
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
-
-  it('googleCoverage prints "No URL inspections found" when project has no inspections', async () => {
-    await client.putProject('test-proj', {
-      displayName: 'Test',
-      canonicalDomain: 'example.com',
-      country: 'US',
-      language: 'en',
-    })
-
-    const { googleCoverage } = await import('../src/commands/google.js')
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await googleCoverage('test-proj')
-    } finally {
-      console.log = origLog
-    }
-
-    expect(logs.join('\n')).toMatch(/No URL inspections found/)
-  })
-
-  it('googleCoverage outputs valid JSON with summary when format is json', async () => {
-    await client.putProject('test-proj', {
-      displayName: 'Test',
-      canonicalDomain: 'example.com',
-      country: 'US',
-      language: 'en',
-    })
-
-    const { googleCoverage } = await import('../src/commands/google.js')
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await googleCoverage('test-proj', 'json')
-    } finally {
-      console.log = origLog
-    }
-
-    const parsed = JSON.parse(logs.join('\n')) as { summary: { total: number } }
-    expect('summary' in parsed, 'JSON output should contain a summary field').toBeTruthy()
-    expect(parsed.summary.total).toBe(0)
   })
 
   it('googleInspectSitemap prints run ID after queuing', async () => {
@@ -242,7 +201,7 @@ describe('google CLI commands', () => {
     }
   })
 
-  it('googleRequestIndexing prints success output for a single URL', async () => {
+  it('googleRequestIndexing prints the scope notice and success output for one request', async () => {
     await client.putProject('test-proj', {
       displayName: 'Test',
       canonicalDomain: 'example.com',
@@ -271,11 +230,14 @@ describe('google CLI commands', () => {
 
     const { googleRequestIndexing } = await import('../src/commands/google.js')
     const logs: string[] = []
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const origLog = console.log
     console.log = (...args: unknown[]) => logs.push(args.join(' '))
     try {
       await googleRequestIndexing('test-proj', { url: 'https://example.com/page' })
+      expect(errors.mock.calls.flat().join(' ')).toMatch(/JobPosting or BroadcastEvent/)
     } finally {
+      errors.mockRestore()
       console.log = origLog
       globalThis.fetch = originalFetch
     }
@@ -329,7 +291,7 @@ describe('google CLI commands', () => {
     expect(parsed.results[0]!.status).toBe('success')
   })
 
-  it('googleRefresh triggers GSC sync, waits, and prints coverage output', async () => {
+  it.each(['text', 'json'])('googleRefresh completes one GSC sync and reports empty coverage in %s', async format => {
     await client.putProject('test-proj', {
       displayName: 'Test',
       canonicalDomain: 'example.com',
@@ -337,32 +299,63 @@ describe('google CLI commands', () => {
       language: 'en',
     })
 
-    // Mock external Google API calls to return empty data (sync succeeds)
+    const { googleRefresh } = await import('../src/commands/google.js')
     const originalFetch = globalThis.fetch
-    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    const provider = Promise.withResolvers<void>()
+    const statuses: string[] = []
+    let statusAtCoverage: string | undefined
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
       if (url.includes('googleapis.com')) {
-        return new Response(JSON.stringify({ rows: [] }), { status: 200 })
+        await provider.promise
+        return Response.json({ rows: [] })
       }
-      return originalFetch(input, init)
-    }
+      const pathname = new URL(url).pathname
+      if (pathname.endsWith('/google/gsc/coverage')) statusAtCoverage = statuses.at(-1)
+      const response = await originalFetch(input, init)
+      if (/\/api\/v1\/runs\/[^/]+$/.test(pathname)) {
+        const run = await response.clone().json() as { status: string }
+        statuses.push(run.status)
+        provider.resolve()
+      }
+      return response
+    })
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    onTestFinished(() => {
+      provider.resolve()
+      output.mockRestore()
+      transport.mockRestore()
+    })
+    skipPollingWaits()
+    await googleRefresh('test-proj', format === 'json' ? format : undefined)
+    expect([RunStatuses.queued, RunStatuses.running]).toContain(statuses[0])
+    expect([RunStatuses.completed, RunStatuses.partial]).toContain(statusAtCoverage)
+    const printed = output.mock.calls.flat().join('\n')
+    if (format === 'json') expect(JSON.parse(printed)).toMatchObject({ summary: { total: 0 } })
+    else expect(printed).toMatch(/No URL inspections found/)
+    expect(await client.listRuns('test-proj', 2, RunKinds['gsc-sync'])).toHaveLength(1)
+  }, 30_000)
 
-    const { googleRefresh } = await import('../src/commands/google.js')
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await googleRefresh('test-proj')
-    } finally {
-      console.log = origLog
-      globalThis.fetch = originalFetch
-    }
+  it.each(['google', 'bing'])('%s inspections shows which signal blocks a page, and a question mark for one it could not read', async (engine) => {
+    const row = { id: 'i', url: 'https://example.com/a', inspectedAt: '2026-12-01T00:00:00.000Z' }
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => (input instanceof Request ? input.url : String(input)).includes('/inspections')
+      ? Response.json([
+        { ...row, localBlocked: true, localBlockReason: 'robots-disallow' }, { ...row, localBlocked: false, localBlockReason: null },
+        { ...row, localBlocked: null, localBlockReason: null }, row,
+      ])
+      : Response.json({}))
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    onTestFinished(() => {
+      output.mockRestore()
+      transport.mockRestore()
+    })
+    if (engine === 'google') await (await import('../src/commands/google.js')).googleInspections('test-proj', {})
+    else await (await import('../src/commands/bing.js')).bingInspections('test-proj', {})
+    const lines = output.mock.calls.flat().join('\n').split('\n')
+    expect(lines.filter((line) => line.includes(row.url)).map((line) => line.trim().split(/\s+/).at(-2))).toEqual(['robots', 'No', '?', '?'])
+  })
 
-    // With no inspections, it should print the "No URL inspections found" message from coverage
-    expect(logs.join('\n')).toMatch(/No URL inspections found/)
-  }, REFRESH_POLL_TIMEOUT_MS)
-
-  it('googleRefresh outputs valid JSON when format is json', async () => {
+  it('googleSync --wait ends with the reason the run recorded, or with what the finished run saved', async () => {
     await client.putProject('test-proj', {
       displayName: 'Test',
       canonicalDomain: 'example.com',
@@ -370,31 +363,87 @@ describe('google CLI commands', () => {
       language: 'en',
     })
 
-    // Mock external Google API calls to return empty data (sync succeeds)
+    const { googleSync } = await import('../src/commands/google.js')
     const originalFetch = globalThis.fetch
-    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
+    let google = () => Response.json(googleApiOff(SEARCH_CONSOLE_API), { status: 403 })
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      if (url.includes('googleapis.com')) {
-        return new Response(JSON.stringify({ rows: [] }), { status: 200 })
-      }
-      return originalFetch(input, init)
-    }
+      return url.includes('googleapis.com') ? google() : originalFetch(input, init)
+    })
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    onTestFinished(() => {
+      output.mockRestore()
+      transport.mockRestore()
+    })
+    skipPollingWaits()
 
-    const { googleRefresh } = await import('../src/commands/google.js')
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await googleRefresh('test-proj', 'json')
-    } finally {
-      console.log = origLog
-      globalThis.fetch = originalFetch
-    }
+    await expect(googleSync('test-proj', { wait: true, format: 'json' })).rejects.toMatchObject({
+      code: 'GOOGLE_SYNC_FAILED',
+      exitCode: 1,
+      message: 'GSC sync failed: The Google Search Console API is not enabled for your Google Cloud project (project 123456789). '
+        + `Enable it on this page, wait a few minutes, then try again: ${enablePage(SEARCH_CONSOLE_API.service)}`,
+      details: { project: 'test-proj', runId: expect.any(String), status: 'failed' },
+    })
+    expect(output).not.toHaveBeenCalled()
 
-    const parsed = JSON.parse(logs.join('\n')) as { summary: { total: number } }
-    expect(parsed.summary).toBeDefined()
-    expect(parsed.summary.total).toBe(0)
-  }, REFRESH_POLL_TIMEOUT_MS)
+    google = () => Response.json({ rows: [] })
+    await googleSync('test-proj', { wait: true, format: 'json' })
+    expect(JSON.parse(output.mock.calls.flat().join('\n'))).toMatchObject({
+      kind: 'gsc-sync',
+      status: 'completed',
+      startedAt: expect.any(String),
+      finishedAt: expect.any(String),
+      syncSummary: { type: 'gsc', searchRows: 0 },
+    })
+  }, 30_000)
+
+  it.each([
+    { command: 'googleSync', post: { id: 'run_1', kind: 'gsc-sync', status: 'queued' }, subject: 'GSC sync', code: 'GOOGLE_SYNC_FAILED' },
+    { command: 'googleInspectSitemap', post: { id: 'run_1', kind: 'inspect-sitemap', status: 'queued' }, subject: 'Sitemap inspection', code: 'GOOGLE_INSPECT_SITEMAP_FAILED' },
+    {
+      command: 'googleDiscoverSitemaps', subject: 'Sitemap inspection', code: 'GOOGLE_DISCOVER_SITEMAPS_FAILED',
+      post: { sitemaps: [], primarySitemapUrl: 'https://example.com/sitemap.xml', run: { id: 'run_1', kind: 'inspect-sitemap', status: 'queued' } },
+    },
+  ] as const)('$command --wait says how the run ended, and why', async ({ command, post, subject, code }) => {
+    const google = await import('../src/commands/google.js')
+    const run = { id: 'run_1', startedAt: '2026-10-01T00:00:00.000Z', finishedAt: '2026-10-01T00:01:00.000Z' }
+    let ended: Record<string, unknown> = {}
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const method = input instanceof Request ? input.method : init?.method
+      return Response.json(method === 'POST' ? post : { ...run, ...ended })
+    })
+    const output = vi.spyOn(console, 'log').mockImplementation(() => {})
+    onTestFinished(() => {
+      output.mockRestore()
+      transport.mockRestore()
+    })
+    skipPollingWaits()
+
+    // A cancel ends the wait too: a run stays cancelled.
+    for (const [status, error, message] of [
+      ['cancelled', { message: 'Cancelled by user' }, `${subject} cancelled: Cancelled by user`],
+      ['failed', null, `${subject} failed.`],
+    ] as const) {
+      ended = { status, error }
+      await expect(google[command]('test-proj', { wait: true, format: 'json' })).rejects.toMatchObject({
+        code, exitCode: 1, message, details: { project: 'test-proj', runId: 'run_1', status },
+      })
+    }
+    expect(output).not.toHaveBeenCalled()
+
+    // The finished run replaces what was still empty in the answer that queued it.
+    const syncSummary = { type: 'gsc', searchRows: 3 }
+    ended = { status: 'completed', error: null, syncSummary }
+    await google[command]('test-proj', { wait: true, format: 'json' })
+    const printed = JSON.parse(output.mock.calls.flat().join('\n'))
+    expect('run' in post ? printed.run : printed).toEqual({ ...('run' in post ? post.run : post), ...run, ...ended })
+
+    if (command === 'googleSync') return
+    output.mockClear()
+    ended = { status: 'partial', error: { message: 'GSC API error (400): invalid url' } }
+    await google[command]('test-proj', { wait: true })
+    expect(output.mock.calls.flat().at(-1)).toBe('Sitemap inspection completed with some errors: GSC API error (400): invalid url')
+  })
 
   it('googleRequestIndexing throws a usage error when neither URL nor --all-unindexed is provided', async () => {
     await client.putProject('test-proj', {
@@ -406,46 +455,6 @@ describe('google CLI commands', () => {
 
     const { googleRequestIndexing } = await import('../src/commands/google.js')
     await expect(() => googleRequestIndexing('test-proj', {})).rejects.toThrow('provide a URL or use --all-unindexed')
-  })
-
-  it('googleRequestIndexing prints the Indexing-API scope notice to stderr', async () => {
-    await client.putProject('test-proj', {
-      displayName: 'Test',
-      canonicalDomain: 'example.com',
-      country: 'US',
-      language: 'en',
-    })
-
-    const originalFetch = globalThis.fetch
-    globalThis.fetch = async (input: string | URL | Request, init?: RequestInit) => {
-      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
-      if (url.includes('indexing.googleapis.com')) {
-        return new Response(JSON.stringify({
-          urlNotificationMetadata: {
-            url: 'https://example.com/page',
-            latestUpdate: {
-              url: 'https://example.com/page',
-              type: 'URL_UPDATED',
-              notifyTime: '2026-03-17T12:00:00Z',
-            },
-          },
-        }), { status: 200 })
-      }
-      return originalFetch(input, init)
-    }
-
-    const { googleRequestIndexing } = await import('../src/commands/google.js')
-    const errors: string[] = []
-    const origErr = console.error
-    console.error = (...args: unknown[]) => errors.push(args.join(' '))
-    try {
-      await googleRequestIndexing('test-proj', { url: 'https://example.com/page' })
-    } finally {
-      console.error = origErr
-      globalThis.fetch = originalFetch
-    }
-
-    expect(errors.join('\n')).toMatch(/JobPosting or BroadcastEvent/)
   })
 
   it('googleRequestIndexing --wait confirms indexing when URL Inspection returns verdict=PASS', async () => {

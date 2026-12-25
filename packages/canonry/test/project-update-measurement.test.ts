@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ProjectDto } from '@canonry/canonry-contracts'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
@@ -7,12 +8,10 @@ const mockGetProject = vi.fn()
 const mockPatchProject = vi.fn()
 const mockPutProject = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getProject: mockGetProject,
-    patchProject: mockPatchProject,
-    putProject: mockPutProject,
-  }),
+mockApiClient(() => ({
+  getProject: mockGetProject,
+  patchProject: mockPatchProject,
+  putProject: mockPutProject,
 }))
 
 const { PROJECT_CLI_COMMANDS } = await import('../src/cli-commands/project.js')
@@ -23,6 +22,7 @@ const project: ProjectDto = {
   displayName: 'Measurement Project',
   canonicalDomain: 'measurement.example',
   ownedDomains: ['www.measurement.example'],
+  ownedUrlPrefixes: [],
   aliases: ['Measurement Project'],
   qualifiedAliases: [],
   country: 'US',
@@ -42,6 +42,7 @@ const project: ProjectDto = {
   autoExtractBacklinks: false,
   negativeReviewMaxStars: 3,
   siteAuditMaxPages: null,
+  siteAuditDomains: [],
   competitorAutoAliases: 'preview',
   configSource: 'api',
   configRevision: 4,
@@ -67,7 +68,7 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 function run(...args: string[]) {
-  return dispatchRegisteredCommand(args, 'human', PROJECT_CLI_COMMANDS)
+  return dispatchRegisteredCommand(args, 'text', PROJECT_CLI_COMMANDS)
 }
 
 function body(): Record<string, unknown> {
@@ -144,6 +145,9 @@ describe('project measurement update flags', () => {
   })
 
   it('passes an explicit revision guard through the PATCH request', async () => {
+    await expect(run('project', 'update', 'measurement-project', '--display-name', 'Renamed', '--expect-revision', '4.0000000000000001'))
+      .rejects.toMatchObject({ code: 'CLI_USAGE_ERROR' })
+    expect(mockGetProject).not.toHaveBeenCalled()
     await run('project', 'update', 'measurement-project', '--display-name', 'Renamed', '--expect-revision', '4', '--format', 'json')
     expect(body().expectedConfigRevision).toBe(4)
   })

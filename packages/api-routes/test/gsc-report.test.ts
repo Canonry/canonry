@@ -1,6 +1,7 @@
 import Fastify from 'fastify'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { apiKeys, createClient, migrate, projects, users } from '@canonry/canonry-db'
+import { apiKeys, projects, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { formatPercent, googleConnectionDtoSchema, gscReportDtoSchema } from '@canonry/canonry-contracts'
 import { apiRoutes, createUserSession, USER_SESSION_COOKIE_NAME } from '../src/index.js'
 import { hashApiKey } from '../src/auth.js'
@@ -14,7 +15,7 @@ let connection: GoogleConnectionRecord = {
   domain: 'example.com', connectionType: 'gsc', createdByProjectId: 'owner', propertyId: website, accessToken: 'access', refreshToken: 'refresh',
   tokenExpiresAt: '2099-01-01T00:00:00Z', createdAt: now, updatedAt: now,
 }
-const db = createClient(':memory:')
+let db: DatabaseClient
 const app = Fastify()
 const root = { authorization: 'Bearer cnry_report_root' }
 const sessions: Record<string, string> = {}
@@ -23,7 +24,7 @@ function report(options: Record<string, string>, headers: Record<string, string>
 }
 
 beforeAll(async () => {
-  migrate(db)
+  db = createTestDatabase()
   db.insert(projects).values({ id: 'owner', name: 'owner', displayName: 'Owner', canonicalDomain: connection.domain,
     country: 'US', language: 'en', createdAt: now, updatedAt: now }).run()
   for (const [id, scopes, projectId] of [['root', ['*'], null], ['project', ['*'], 'owner'], ['reader', ['read'], null]] as const) {
@@ -46,7 +47,13 @@ beforeAll(async () => {
   })
 })
 afterEach(() => { vi.restoreAllMocks() })
-afterAll(async () => { await app.close(); db.$client.close() })
+afterAll(async () => {
+  try {
+    await app.close()
+  } finally {
+    db?.$client.close()
+  }
+})
 
 describe('live Google Search Console reports', () => {
   it('admits only full-instance administrators before calling Google for a platform profile', async () => {

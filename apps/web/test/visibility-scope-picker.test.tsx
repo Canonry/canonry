@@ -40,6 +40,13 @@ describe('group-first scope navigation', () => {
     expect(screen.getByRole('button', { name: 'Select Harbor House' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Select Lake House' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Select Garden House' })).toBeNull()
+    fireEvent.click(screen.getByText('Subgroups (2)'))
+    expect(screen.getByRole('button', { name: 'Select City Center' }).closest('details')!.open).toBe(false)
+    const properties = screen.getByRole('button', { name: 'Select Harbor House' }).closest('details')!
+    expect(properties.open).toBe(true)
+    fireEvent.click(screen.getByText('All properties (2)'))
+    expect(properties.open).toBe(false)
+    expect(onSelect).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Select North Region' }))
     expect(onSelect).toHaveBeenCalledWith(scopes[1])
   })
@@ -92,19 +99,6 @@ describe('group-first scope navigation', () => {
     expect(screen.getAllByRole('button', { name: /^Select .* House$/ }).map(button => button.getAttribute('aria-label'))).toEqual(['Select Harbor House', 'Select Lake House'])
   })
 
-  it('lets both hierarchy sections collapse independently without changing the selected scope', () => {
-    const { onSelect } = openPicker()
-    fireEvent.click(screen.getByRole('button', { name: 'Browse North Region' }))
-    fireEvent.click(screen.getByText('Subgroups (2)'))
-    expect(screen.getByRole('button', { name: 'Select City Center' }).closest('details')!.open).toBe(false)
-    fireEvent.click(screen.getByText('All properties (2)'))
-    expect(screen.getByRole('button', { name: 'Select Harbor House' })).toBeTruthy()
-    fireEvent.click(screen.getByText('All properties (2)'))
-    expect(screen.getByRole('button', { name: 'Select Harbor House' }).closest('details')!.open).toBe(false)
-    expect(screen.getByRole('button', { name: 'Select North Region' })).toBeTruthy()
-    expect(onSelect).not.toHaveBeenCalled()
-  })
-
   it('shows leaf properties in a collapsible list and exposes search matches even after collapse', () => {
     openPicker()
     fireEvent.click(screen.getByRole('button', { name: 'Browse North Region' }))
@@ -148,15 +142,6 @@ describe('group-first scope navigation', () => {
     fireEvent.click(view.container.querySelector('summary')!)
     expect(screen.getByText('All properties', { selector: 'p' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Select Harbor House' })).toBeTruthy()
-  })
-
-  it('closes on Escape and restores focus to the scope trigger', () => {
-    const view = openPicker()
-    const search = screen.getByRole('searchbox', { name: 'Search scopes' })
-    search.focus()
-    fireEvent.keyDown(search, { key: 'Escape' })
-    expect(view.container.querySelector('details')!.open).toBe(false)
-    expect(document.activeElement).toBe(view.container.querySelector('summary'))
   })
 })
 
@@ -275,13 +260,14 @@ describe('trigger label and naming', () => {
     expect(screen.getByText(text, { selector: 'summary' })).toBeTruthy()
   })
 
-  it.each(['visible', 'sr-only'] as const)('keeps a %s label naming the trigger and returns focus when search closes', labelVisibility => {
+  it.each([undefined, 'sr-only'] as const)('keeps the label accessible and returns focus on Escape (label visibility %s)', labelVisibility => {
     const view = render(<VisibilityScopePicker options={scopes} selected={scopes[0]!} onSelect={vi.fn()} labelVisibility={labelVisibility} />)
     const label = screen.getByText('Measurement scope')
     const trigger = screen.getByText('Whole site', { selector: 'summary' })
     expect(label.id).not.toBe('')
     expect(trigger.getAttribute('aria-labelledby')).toBe(`${label.id} ${trigger.id}`)
-    expect(label.className).toBe(labelVisibility === 'sr-only' ? 'sr-only' : 'mb-1 block text-label-14-strong text-heading')
+    expect(label.classList.contains('sr-only')).toBe(labelVisibility === 'sr-only')
+    expect(trigger.classList.contains('visibility-scope-trigger')).toBe(true)
     const picker = trigger.closest('details')!
     picker.open = true
     const search = screen.getByRole('searchbox', { name: 'Search scopes' })
@@ -290,16 +276,6 @@ describe('trigger label and naming', () => {
     expect(picker.open).toBe(false)
     expect(document.activeElement).toBe(trigger)
     view.unmount()
-  })
-
-  it('defaults to a visible label and never changes the trigger classes', () => {
-    const visible = render(<VisibilityScopePicker options={scopes} selected={scopes[0]!} onSelect={vi.fn()} />)
-    expect(screen.getByText('Measurement scope').className).toBe('mb-1 block text-label-14-strong text-heading')
-    const visibleTriggerClass = visible.container.querySelector('summary')!.className
-    visible.unmount()
-    const hidden = render(<VisibilityScopePicker options={scopes} selected={scopes[0]!} onSelect={vi.fn()} labelVisibility="sr-only" />)
-    expect(hidden.container.querySelector('summary')!.className).toBe(visibleTriggerClass)
-    expect(visibleTriggerClass.split(' ')).toContain('visibility-scope-trigger')
   })
 
   it('distinguishes a property group from a market query context with the same label', () => {

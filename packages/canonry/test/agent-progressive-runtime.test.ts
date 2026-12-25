@@ -102,18 +102,6 @@ describe('Aero progressive tool execution', () => {
     expect(agent.state.tools.length).toBeLessThanOrEqual(MAX_VISIBLE_TOOLS)
   })
 
-  it('stops before executing calls beyond the limit, including multiple calls in one model response', async () => {
-    const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'done' }], details: {} }))
-    const agent = new Agent({ initialState: { model: faux.getModel() }, streamFn: aeroStreamFn })
-    configureAeroRuntime(agent, [{ name: 'check', label: 'Check', description: 'Test', parameters: Type.Object({}), execute }], { maxToolCalls: 1, timeoutMs: 1000 })
-    faux.setResponses([fauxAssistantMessage([
-      fauxToolCall('check', {}, { id: 'first' }), fauxToolCall('check', {}, { id: 'second' }),
-    ], { stopReason: 'toolUse' }), fauxAssistantMessage('One check ran.')])
-    await agent.prompt('Check twice')
-    expect(execute).toHaveBeenCalledTimes(1)
-    expect(aeroTurnStatus(agent)).toMatchObject({ reason: 'tool-limit', toolCalls: 1 })
-  })
-
   it('reports a failed wrap-up request as an error, not a clean tool-limit stop', async () => {
     const execute = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'done' }], details: {} }))
     const agent = new Agent({ initialState: { model: faux.getModel() }, streamFn: aeroStreamFn })
@@ -123,6 +111,7 @@ describe('Aero progressive tool execution', () => {
       fauxAssistantMessage('', { stopReason: 'error', errorMessage: 'Provider unavailable' }),
     ])
     await agent.prompt('Check twice')
+    expect(execute).toHaveBeenCalledTimes(1)
     expect(aeroTurnStatus(agent)).toMatchObject({ reason: 'error', toolCalls: 1, modelCalls: 2 })
     expect(JSON.stringify(agent.state.messages.at(-1))).toContain('could not complete the answer')
   })

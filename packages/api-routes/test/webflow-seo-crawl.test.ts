@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { createClient, migrate, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots } from '@canonry/canonry-db'
 import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import { webflowCrawlEvidence } from '../src/webflow-seo-crawl.js'
 import { captureWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 
 describe('Webflow stored page evidence', () => {
   it('joins the exact published attempt, host and project, ignoring probes and failed scans without reusing superseded scans', () => {
-    const db = createClient(':memory:')
-    migrate(db)
+    const db = createTestDatabase()
     const url = 'https://www.example.test/fr/news'
     const at = '2026-01-01T00:00:00.000Z'
     for (const id of ['one', 'other']) db.insert(projects).values({
@@ -47,8 +47,7 @@ describe('Webflow stored page evidence', () => {
   })
 
   it('prefers complete crawls within a UTC day, then the partial crawl with the largest sample', () => {
-    const db = createClient(':memory:')
-    migrate(db)
+    const db = createTestDatabase()
     try {
       const projectId = 'one'
       const url = 'https://www.example.test/guide'

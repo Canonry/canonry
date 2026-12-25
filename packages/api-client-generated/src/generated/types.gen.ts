@@ -2583,6 +2583,29 @@ export type VisibilityReportResponse = {
             }>;
         };
     }>;
+    allQueryProviders?: Array<{
+        provider: string;
+        queryCount: number;
+        answerCount: number;
+        mentionCoverage: {
+            numerator: number | null;
+            denominator: number | null;
+            rate: number | null;
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            unattributed?: number;
+            unchecked?: number;
+            citationNotMeasured?: number;
+        };
+        citationCoverage: {
+            numerator: number | null;
+            denominator: number | null;
+            rate: number | null;
+            reason?: 'no-population' | 'incomplete' | 'evidence-incomplete' | 'identity-ambiguous' | 'not-applicable' | 'citation-not-measured';
+            unattributed?: number;
+            unchecked?: number;
+            citationNotMeasured?: number;
+        };
+    }>;
 };
 
 export type QueryTrackingWorkspaceResponse = {
@@ -4521,6 +4544,11 @@ export type BingLinksResponseDto = {
     }>;
 };
 
+export type BingOAuthStartResponse = {
+    authUrl: string;
+    redirectUri: string;
+};
+
 export type BingPageQueriesResponseDto = {
     page: string;
     rows: Array<{
@@ -4893,6 +4921,8 @@ export type BingCoverageSummaryDto = {
         documentSize?: number | null;
         anchorCount?: number | null;
         discoveryDate?: string | null;
+        localBlocked?: boolean | null;
+        localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
     }>;
     notIndexed: Array<{
         id: string;
@@ -4905,6 +4935,8 @@ export type BingCoverageSummaryDto = {
         documentSize?: number | null;
         anchorCount?: number | null;
         discoveryDate?: string | null;
+        localBlocked?: boolean | null;
+        localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
     }>;
     unknown?: Array<{
         id: string;
@@ -4917,6 +4949,8 @@ export type BingCoverageSummaryDto = {
         documentSize?: number | null;
         anchorCount?: number | null;
         discoveryDate?: string | null;
+        localBlocked?: boolean | null;
+        localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
     }>;
 };
 
@@ -4959,6 +4993,26 @@ export type BingSetSiteResponseDto = {
     siteUrl: string;
 };
 
+export type BingSettingsSummaryDto = {
+    configured: boolean;
+    oauth?: {
+        /**
+         * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
+         */
+        configured: boolean;
+        /**
+         * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
+         */
+        redirectUri: string | null;
+    };
+};
+
+export type BingSettingsUpdateRequest = {
+    apiKey?: string;
+    clientId?: string;
+    clientSecret?: string;
+};
+
 export type BingSitesResponseDto = {
     sites: Array<{
         url: string;
@@ -4970,6 +5024,10 @@ export type BingStatusDto = {
     connected: boolean;
     domain: string;
     siteUrl: string | null;
+    /**
+     * How the connection reaches Bing. Null without a connection; older servers omit it.
+     */
+    authMethod?: 'api-key' | 'oauth' | null;
     createdAt: string | null;
     updatedAt: string | null;
 };
@@ -4985,6 +5043,8 @@ export type BingUrlInspectionDto = {
     documentSize?: number | null;
     anchorCount?: number | null;
     discoveryDate?: string | null;
+    localBlocked?: boolean | null;
+    localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
 };
 
 export type AnalyticsReport = {
@@ -5598,6 +5658,7 @@ export type GapAnalysisDto = {
 };
 
 export type ProjectOverviews = Array<{
+    nextVisibilityCheckAt?: string | null;
     sentiment?: {
         configured: boolean;
         branded: {
@@ -7788,6 +7849,17 @@ export type CompetitorSuggestionsResponse = {
         sampleUrls: Array<string>;
     }>;
     candidatesTotal: number;
+    mostMentioned?: Array<{
+        name: string;
+        answerCount: number;
+        domain: string | null;
+        citingAnswers: number | null;
+    }>;
+    mentionTotals?: {
+        projectMentions: number;
+        totalMentions: number;
+        competitorCount: number;
+    };
     excludedCounts: {
         [key: string]: number;
     };
@@ -9655,6 +9727,11 @@ export type Ga4SyncResponseDto = {
         window: '7d' | '30d' | '90d' | '180d';
         error: string;
     }>;
+    missedDays?: {
+        startDate: string;
+        endDate: string;
+        error: string;
+    };
 };
 
 export type GaAttributionTrendResponse = {
@@ -10110,6 +10187,7 @@ export type GbpLiveReviews = {
     profileUrl: string | null;
     checkedAt: string;
     complete: true;
+    supportsReviewerMatch?: true;
     reviews: Array<{
         reviewName: string;
         starRating: number | null;
@@ -10129,6 +10207,7 @@ export type GbpReviewReplyRequest = {
     expectedUpdateTime: string;
     expectedStarRating: number;
     expectedComment: string | null;
+    expectedReviewerName?: string | null;
     comment: string;
     attemptId: string;
 };
@@ -10850,6 +10929,8 @@ export type GscCoverageSummaryDto = {
         isMobileFriendly?: boolean | null;
         richResults: Array<string>;
         referringUrls: Array<string>;
+        localBlocked?: boolean | null;
+        localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
         inspectedAt: string;
     }>;
     notIndexed: Array<{
@@ -10865,6 +10946,8 @@ export type GscCoverageSummaryDto = {
         isMobileFriendly?: boolean | null;
         richResults: Array<string>;
         referringUrls: Array<string>;
+        localBlocked?: boolean | null;
+        localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
         inspectedAt: string;
     }>;
     deindexed: Array<{
@@ -10889,6 +10972,8 @@ export type GscCoverageSummaryDto = {
             isMobileFriendly?: boolean | null;
             richResults: Array<string>;
             referringUrls: Array<string>;
+            localBlocked?: boolean | null;
+            localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
             inspectedAt: string;
         }>;
     }>;
@@ -11214,6 +11299,8 @@ export type GscUrlInspectionDto = {
     isMobileFriendly?: boolean | null;
     richResults: Array<string>;
     referringUrls: Array<string>;
+    localBlocked?: boolean | null;
+    localBlockReason?: 'robots-disallow' | 'meta-noindex' | 'x-robots-tag-noindex' | null;
     inspectedAt: string;
 };
 
@@ -17389,6 +17476,7 @@ export type ProjectConfigExport = {
 };
 
 export type ProjectOverviewDto = {
+    nextVisibilityCheckAt?: string | null;
     sentiment?: {
         configured: boolean;
         branded: {
@@ -20490,7 +20578,7 @@ export type RunsAttentionDto = {
     }>;
 };
 
-export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync';
+export type SchedulableRunKind = 'answer-visibility' | 'traffic-sync' | 'gbp-sync' | 'data-refresh' | 'backlinks-sync' | 'site-audit' | 'ads-sync' | 'doctor' | 'seo-sync' | 'gsc-sync' | 'bing-inspect-sitemap' | 'bing-sync' | 'ga-sync' | 'google-ads-sync' | 'gtm-sync' | 'web-analytics-sync';
 
 export type CalendarRecurrence = {
     everyDays: number;
@@ -20746,6 +20834,16 @@ export type SettingsDto = {
     };
     bing: {
         configured: boolean;
+        oauth?: {
+            /**
+             * Whether an OAuth client ID and secret are saved, so people can sign in to Bing.
+             */
+            configured: boolean;
+            /**
+             * The exact Redirect URI to register for the OAuth client in Bing Webmaster Tools. Null when the instance does not know its public address.
+             */
+            redirectUri: string | null;
+        };
     };
 };
 
@@ -30538,7 +30636,7 @@ export type GetApiV1ProjectsByNameMeasurementOverviewData = {
     };
     query: {
         /**
-         * Byte-bounded whole-row page; omits optional heavy detail with explicit metadata. Default false for compatibility.
+         * Return whole rows within 18,000 UTF-16 code units of formatted JSON. Metadata identifies omitted details. Default false for compatibility.
          */
         compact?: boolean;
         /**
@@ -31240,7 +31338,7 @@ export type GetApiV1ProjectsByNameVisibilityReportData = {
          */
         scopeKey?: string;
         /**
-         * All returns independent populations, never pooled coverage.
+         * All returns separate populations and, for a selected Simple sweep, engine totals across all queries.
          */
         queryClass?: 'non-brand' | 'branded' | 'unknown' | 'all';
         /**
@@ -31308,6 +31406,10 @@ export type GetApiV1ProjectsByNameVisibilityReportErrors = {
      * The evidence changed while paging.
      */
     409: ErrorEnvelope;
+    /**
+     * The large visibility report queue is full. Retry shortly.
+     */
+    429: ErrorEnvelope;
 };
 
 export type GetApiV1ProjectsByNameVisibilityReportError = GetApiV1ProjectsByNameVisibilityReportErrors[keyof GetApiV1ProjectsByNameVisibilityReportErrors];
@@ -31402,7 +31504,7 @@ export type GetApiV1ProjectsByNameMeasurementPortfolioSummaryData = {
     };
     query?: {
         /**
-         * Byte-bounded whole-row page of pageList, default weakest-properties. Other initial lists are bounded summaries. Default false for compatibility.
+         * Return whole rows of pageList (default weakest-properties) within 18,000 UTF-16 code units of formatted JSON. Other initial lists are bounded summaries. Default false for compatibility.
          */
         compact?: boolean;
         /**
@@ -31438,7 +31540,7 @@ export type GetApiV1ProjectsByNameMeasurementPortfolioSummaryData = {
          */
         runId?: string;
         /**
-         * Compact selected-list page size: auto-sized up to 50 by default; the byte budget may return fewer whole rows. Raw reads default to 4 Property rows and never cap markets.
+         * Compact selected-list page size: auto-sized up to 50 by default; the formatted JSON limit may reduce the number of whole rows. Raw reads default to 4 Property rows and never cap markets.
          */
         limit?: number;
         /**
@@ -35747,9 +35849,7 @@ export type PostApiV1SnapshotResponses = {
 export type PostApiV1SnapshotResponse = PostApiV1SnapshotResponses[keyof PostApiV1SnapshotResponses];
 
 export type PutApiV1SettingsBingData = {
-    body: {
-        apiKey: string;
-    };
+    body: BingSettingsUpdateRequest;
     path?: never;
     query?: never;
     url: '/api/v1/settings/bing';
@@ -35772,9 +35872,7 @@ export type PutApiV1SettingsBingResponses = {
     /**
      * Bing settings updated.
      */
-    200: {
-        [key: string]: unknown;
-    };
+    200: BingSettingsSummaryDto;
 };
 
 export type PutApiV1SettingsBingResponse = PutApiV1SettingsBingResponses[keyof PutApiV1SettingsBingResponses];
@@ -35948,6 +36046,12 @@ export type PutApiV1ProjectsByNameScheduleData = {
          */
         expectedUpdatedAt?: string | null;
     };
+    headers?: {
+        /**
+         * MCP adapters that preserve explicit schedule enablement send "true" to support resuming a paused refresh.
+         */
+        'x-canonry-integration-schedules'?: string;
+    };
     path: {
         /**
          * Project name.
@@ -35969,7 +36073,7 @@ export type PutApiV1ProjectsByNameScheduleErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * The schedule changed since the caller loaded it.
+     * The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.
      */
     409: ErrorEnvelope;
 };
@@ -35991,6 +36095,12 @@ export type PutApiV1ProjectsByNameScheduleResponse = PutApiV1ProjectsByNameSched
 
 export type GetApiV1ProjectsByNameSchedulesData = {
     body?: never;
+    headers?: {
+        /**
+         * Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.
+         */
+        'x-canonry-integration-schedules'?: string;
+    };
     path: {
         /**
          * Project name.
@@ -36651,6 +36761,60 @@ export type GetApiV1ProjectsByNameGoogleCallbackResponses = {
 };
 
 export type GetApiV1ProjectsByNameGoogleCallbackResponse = GetApiV1ProjectsByNameGoogleCallbackResponses[keyof GetApiV1ProjectsByNameGoogleCallbackResponses];
+
+export type GetApiV1BingCallbackData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * OAuth authorization code.
+         */
+        code?: string;
+        /**
+         * Signed OAuth state payload.
+         */
+        state?: string;
+        /**
+         * OAuth error code.
+         */
+        error?: string;
+    };
+    url: '/api/v1/bing/callback';
+};
+
+export type GetApiV1BingCallbackErrors = {
+    /**
+     * The sign-in is invalid, expired, replaced or refused, its account does not have the selected site, or no Bing OAuth client is saved.
+     */
+    400: string;
+    /**
+     * The sign-in may not change this connection.
+     */
+    403: string;
+    /**
+     * A Bing sync or page inspection of the domain is in progress.
+     */
+    409: string;
+    /**
+     * Canonry could not save the sign-in.
+     */
+    500: string;
+    /**
+     * Bing could not be reached or was too busy.
+     */
+    502: string;
+};
+
+export type GetApiV1BingCallbackError = GetApiV1BingCallbackErrors[keyof GetApiV1BingCallbackErrors];
+
+export type GetApiV1BingCallbackResponses = {
+    /**
+     * The sign-in was saved, or the person cancelled it.
+     */
+    200: string;
+};
+
+export type GetApiV1BingCallbackResponse = GetApiV1BingCallbackResponses[keyof GetApiV1BingCallbackResponses];
 
 export type GetApiV1GoogleMarketingCallbackData = {
     body?: never;
@@ -37803,13 +37967,17 @@ export type PostApiV1ProjectsByNameGoogleConnectData = {
 
 export type PostApiV1ProjectsByNameGoogleConnectErrors = {
     /**
-     * Invalid Google connection request.
+     * Invalid Google connection request, or another project with the same domain made the connection.
      */
     400: ErrorEnvelope;
     /**
-     * Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.
+     * Selecting a Search Console or GA4 property, or authorizing a connection that another project uses or a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
+    /**
+     * Too many pending OAuth starts.
+     */
+    429: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGoogleConnectError = PostApiV1ProjectsByNameGoogleConnectErrors[keyof PostApiV1ProjectsByNameGoogleConnectErrors];
@@ -37850,7 +38018,7 @@ export type DeleteApiV1ProjectsByNameGoogleConnectionsByTypeErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Removing a shared connection requires an instance administrator.
+     * Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
     /**
@@ -38066,6 +38234,10 @@ export type PutApiV1ProjectsByNameGoogleConnectionsByTypeSitemapErrors = {
      * Invalid sitemap request.
      */
     400: ErrorEnvelope;
+    /**
+     * Changing a connection that another project made or uses requires an instance administrator.
+     */
+    403: ErrorEnvelope;
     /**
      * Project or connection not found.
      */
@@ -38563,6 +38735,10 @@ export type PostApiV1ProjectsByNameGoogleGscDiscoverSitemapsErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * Changing a connection that another project made or uses requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
@@ -38635,6 +38811,10 @@ export type PostApiV1ProjectsByNameGoogleIndexingRequestErrors = {
      * Invalid indexing request.
      */
     400: ErrorEnvelope;
+    /**
+     * The Google sign-in ended, or Google refuses the Google app: details.reason is gsc-reconnect and details.remediation says how to repair it.
+     */
+    403: ErrorEnvelope;
     /**
      * Project or connection not found.
      */
@@ -38836,6 +39016,12 @@ export type GetApiV1ProjectsByNameGbpLocalPostResponse = GetApiV1ProjectsByNameG
 
 export type GetApiV1ProjectsByNameGbpReviewsLiveData = {
     body?: never;
+    headers?: {
+        /**
+         * Send true to request confirmation that replies support expectedReviewerName.
+         */
+        'x-canonry-reviewer-match'?: string;
+    };
     path: {
         /**
          * Project name.
@@ -39157,7 +39343,7 @@ export type DeleteApiV1ProjectsByNameGbpConnectionErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Removing a shared connection requires an instance administrator.
+     * Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.
      */
     403: ErrorEnvelope;
     /**
@@ -39232,11 +39418,19 @@ export type GetApiV1ProjectsByNameGbpMetricsData = {
          * Filter to one DailyMetric
          */
         metric?: string;
+        /**
+         * Span in days ending at the newest stored day. Default 30, maximum 3660.
+         */
+        days?: number;
     };
     url: '/api/v1/projects/{name}/gbp/metrics';
 };
 
 export type GetApiV1ProjectsByNameGbpMetricsErrors = {
+    /**
+     * Invalid days.
+     */
+    400: ErrorEnvelope;
     /**
      * Project not found.
      */
@@ -41153,6 +41347,48 @@ export type PostApiV1ProjectsByNameBingConnectResponses = {
 
 export type PostApiV1ProjectsByNameBingConnectResponse = PostApiV1ProjectsByNameBingConnectResponses[keyof PostApiV1ProjectsByNameBingConnectResponses];
 
+export type PostApiV1ProjectsByNameBingOauthConnectData = {
+    body?: never;
+    path: {
+        /**
+         * Project name.
+         */
+        name: string;
+    };
+    query?: never;
+    url: '/api/v1/projects/{name}/bing/oauth/connect';
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectErrors = {
+    /**
+     * Signing in to Bing is not set up, or another project owns this connection.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Authorizing a shared Bing connection requires an install administrator.
+     */
+    403: ErrorEnvelope;
+    /**
+     * Project not found.
+     */
+    404: ErrorEnvelope;
+    /**
+     * Too many pending OAuth starts.
+     */
+    429: ErrorEnvelope;
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectError = PostApiV1ProjectsByNameBingOauthConnectErrors[keyof PostApiV1ProjectsByNameBingOauthConnectErrors];
+
+export type PostApiV1ProjectsByNameBingOauthConnectResponses = {
+    /**
+     * Bing sign-in address returned.
+     */
+    200: BingOAuthStartResponse;
+};
+
+export type PostApiV1ProjectsByNameBingOauthConnectResponse = PostApiV1ProjectsByNameBingOauthConnectResponses[keyof PostApiV1ProjectsByNameBingOauthConnectResponses];
+
 export type DeleteApiV1ProjectsByNameBingDisconnectData = {
     body?: never;
     path: {
@@ -41442,6 +41678,10 @@ export type PostApiV1ProjectsByNameBingInspectUrlErrors = {
      * Project or connection not found.
      */
     404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: the inspection was cancelled before Bing answered (details.reason cancelled, details.runId). Nothing was stored.
+     */
+    409: ErrorEnvelope;
     /**
      * Bing throttled the inspection or failed on its own side; it may pass on a retry.
      */
@@ -41838,7 +42078,7 @@ export type PostApiV1ProjectsByNameBingSitemapsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused the sitemap, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42229,7 +42469,7 @@ export type GetApiV1ProjectsByNameBingQueryPagesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42272,7 +42512,7 @@ export type GetApiV1ProjectsByNameBingPageQueriesErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42319,7 +42559,7 @@ export type GetApiV1ProjectsByNameBingQueryHistoryErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42370,7 +42610,7 @@ export type GetApiV1ProjectsByNameBingUrlTrafficErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42417,7 +42657,7 @@ export type GetApiV1ProjectsByNameBingUrlChildrenErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42464,7 +42704,7 @@ export type GetApiV1ProjectsByNameBingLinksErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42507,7 +42747,7 @@ export type GetApiV1ProjectsByNameBingFetchedUrlsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -42566,7 +42806,7 @@ export type GetApiV1ProjectsByNameBingKeywordsErrors = {
      */
     404: ErrorEnvelope;
     /**
-     * Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).
+     * Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).
      */
     502: ErrorEnvelope;
 };
@@ -45026,11 +45266,11 @@ export type PostApiV1ProjectsByNameGaConnectData = {
 
 export type PostApiV1ProjectsByNameGaConnectErrors = {
     /**
-     * Invalid GA4 connection request.
+     * Invalid GA4 connection request. details.reason is ga4-reconnect when the Google sign-in ended or Google refuses the Google app.
      */
     400: ErrorEnvelope;
     /**
-     * Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.
+     * Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time. If the Google Analytics Data API is off, it is ga4-api-disabled and details.enableUrl opens the page that enables it.
      */
     403: ErrorEnvelope;
     /**
@@ -45066,6 +45306,14 @@ export type DeleteApiV1ProjectsByNameGaDisconnectData = {
 
 export type DeleteApiV1ProjectsByNameGaDisconnectErrors = {
     /**
+     * The project has no connection of its own. Another project with the same domain made the Google sign-in.
+     */
+    400: ErrorEnvelope;
+    /**
+     * Only a Google sign-in is left, and another project uses it or a deleted or moved project left it. Removing it requires an instance administrator.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project or connection not found.
      */
     404: ErrorEnvelope;
@@ -45075,7 +45323,7 @@ export type DeleteApiV1ProjectsByNameGaDisconnectError = DeleteApiV1ProjectsByNa
 
 export type DeleteApiV1ProjectsByNameGaDisconnectResponses = {
     /**
-     * GA4 connection deleted.
+     * Everything that the caller may remove is gone. A shared Google sign-in can stay.
      */
     204: void;
 };
@@ -45130,7 +45378,7 @@ export type GetApiV1ProjectsByNameGaPropertiesErrors = {
      */
     400: ErrorEnvelope;
     /**
-     * Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.
+     * Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery: details.reason is ga4-api-disabled when the Google Analytics Admin API is off (details.enableUrl opens the page that enables it) and ga4-reconnect when the Google sign-in ended or Google refuses the Google app.
      */
     403: ErrorEnvelope;
     /**
@@ -45358,9 +45606,17 @@ export type PostApiV1ProjectsByNameGaSyncErrors = {
      */
     400: ErrorEnvelope;
     /**
+     * Google refused the sync. details.reason is ga4-api-disabled when the Google Analytics Data API is off (details.enableUrl opens the page that enables it), ga4-reconnect when the Google sign-in ended or Google refuses the Google app, and ga4-upstream-auth when Google rejected the credential. With a reason, details.runId is the failed run.
+     */
+    403: ErrorEnvelope;
+    /**
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.
+     */
+    409: ErrorEnvelope;
 };
 
 export type PostApiV1ProjectsByNameGaSyncError = PostApiV1ProjectsByNameGaSyncErrors[keyof PostApiV1ProjectsByNameGaSyncErrors];
@@ -45938,6 +46194,10 @@ export type PostApiV1ProjectsByNameWebAnalyticsSyncErrors = {
      * Project not found.
      */
     404: ErrorEnvelope;
+    /**
+     * RUN_CANCELLED: a run was cancelled during the sync (details.reason cancelled), or a newer sync of its connection started (details.reason superseded, details.supersededBy). That run, details.runId, stored nothing. CONFLICT: a stored connection no longer matches its source (details.reason web-analytics-connection-changed); reconnect it. The server's own scheduled refresh also gets CONFLICT, with no details.reason, when it is no longer current before its next connection starts. details.completed lists the connections that synced.
+     */
+    409: ErrorEnvelope;
     /**
      * The provider rate limit held through every retry.
      */
@@ -47638,6 +47898,10 @@ export type GetApiV1ProjectsByNameBacklinksSummaryData = {
     };
     query?: {
         /**
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
+         */
+        excludeCrawlers?: string;
+        /**
          * Release id filter.
          */
         release?: string;
@@ -47676,6 +47940,10 @@ export type GetApiV1ProjectsByNameBacklinksDomainsData = {
         name: string;
     };
     query?: {
+        /**
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
+         */
+        excludeCrawlers?: string;
         /**
          * Release id filter.
          */
@@ -47759,7 +48027,7 @@ export type GetApiV1ProjectsByNameBacklinksSourcesData = {
     };
     query?: {
         /**
-         * When "1"/"true", count linking domains excluding crawler/proxy hosts (matches the dashboard). Default off.
+         * Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.
          */
         excludeCrawlers?: string;
     };

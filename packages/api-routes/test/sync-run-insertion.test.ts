@@ -14,13 +14,13 @@ import {
   TrafficSourceTypes,
   type RunKind,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   adsConnections,
   createClient,
   gbpLocations,
   googleAdsConnections,
   gtmConnections,
-  migrate,
   projects,
   runs,
   trafficSources,
@@ -138,8 +138,7 @@ function syncRequests(app: ReturnType<typeof Fastify>): Array<{ kind: RunKind; s
 
 async function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'b3-sync-insertion-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId, name: 'status-project', displayName: 'Status Project', canonicalDomain: 'example.com',

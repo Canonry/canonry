@@ -3,10 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   agentMemory,
-  createClient,
-  migrate,
   projects,
   type DatabaseClient,
 } from '@canonry/canonry-db'
@@ -53,8 +52,7 @@ describe('SessionRegistry.buildHydratedSystemPrompt', () => {
 
   beforeEach(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-memory-hydrate-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(tmpDir, 'test.db'))
     projectId = insertProject(db, 'demo')
     registry = new SessionRegistry({ db, client: stubClient(), config: stubConfig() })
   })

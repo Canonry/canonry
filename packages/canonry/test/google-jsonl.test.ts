@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 const mockGscPerformance = vi.fn()
@@ -11,19 +12,17 @@ const mockGoogleProperties = vi.fn()
 const mockGscSitemaps = vi.fn()
 const mockGscSubmitSitemaps = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    gscPerformance: mockGscPerformance,
-    gscReport: mockGscReport,
-    gscPerformanceDaily: mockGscPerformanceDaily,
-    gscInspections: mockGscInspections,
-    gscCoverageHistory: mockGscCoverageHistory,
-    gscDeindexed: mockGscDeindexed,
-    googleConnections: mockGoogleConnections,
-    googleProperties: mockGoogleProperties,
-    gscSitemaps: mockGscSitemaps,
-    gscSubmitSitemaps: mockGscSubmitSitemaps,
-  }),
+mockApiClient(() => ({
+  gscPerformance: mockGscPerformance,
+  gscReport: mockGscReport,
+  gscPerformanceDaily: mockGscPerformanceDaily,
+  gscInspections: mockGscInspections,
+  gscCoverageHistory: mockGscCoverageHistory,
+  gscDeindexed: mockGscDeindexed,
+  googleConnections: mockGoogleConnections,
+  googleProperties: mockGoogleProperties,
+  gscSitemaps: mockGscSitemaps,
+  gscSubmitSitemaps: mockGscSubmitSitemaps,
 }))
 
 /** Capture `process.stdout.write` (the jsonl path) rather than console.log. */

@@ -16,6 +16,11 @@ import { runStatusSchema } from './run.js'
 /** How long after a run starts its missing slots may still be filled. */
 export const RUN_FILL_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
+interface RunFillAgeAnchor {
+  anchor: string
+  basis: 'started' | 'finished'
+}
+
 /**
  * The instant `RUN_FILL_MAX_AGE_MS` is measured from.
  *
@@ -29,7 +34,7 @@ export const RUN_FILL_MAX_AGE_MS = 24 * 60 * 60 * 1000
 export function runFillAgeAnchor(
   run: { createdAt: string; startedAt: string | null; finishedAt: string | null },
   opts: { hadProviderBatch: boolean },
-): { anchor: string; basis: 'started' | 'finished' } {
+): RunFillAgeAnchor {
   if (opts.hadProviderBatch && run.finishedAt) return { anchor: run.finishedAt, basis: 'finished' }
   return { anchor: run.startedAt ?? run.createdAt, basis: 'started' }
 }

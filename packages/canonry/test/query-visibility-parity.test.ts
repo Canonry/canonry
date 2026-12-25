@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -5,7 +6,7 @@ import { join } from 'node:path'
 const client = vi.hoisted(() => ({
   getVisibilityReport: vi.fn(), getQueryTrackingWorkspace: vi.fn(), previewQueryTracking: vi.fn(), commitQueryTracking: vi.fn(),
 }))
-vi.mock('../src/client.js', () => ({ createApiClient: () => client }))
+mockApiClient(() => client)
 import { runAdvancedMeasurementOperation } from '../src/commands/measurement-plan.js'
 import { canonryMcpTools } from '../src/mcp/tool-registry.js'
 import type { ApiClient } from '../src/client.js'

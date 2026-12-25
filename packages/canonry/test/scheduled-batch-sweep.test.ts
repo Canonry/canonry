@@ -1,3 +1,4 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { eq } from 'drizzle-orm'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { projects, runs, schedules, type DatabaseClient } from '@canonry/canonry-db'
@@ -29,18 +30,13 @@ import {
 // sweep submits, and the answers the poller ingests into that run. Everything
 // is wired as server.ts wires it; only the provider behind the adapter is fake.
 
-const telemetry = vi.hoisted(() => ({ trackEvent: vi.fn() }))
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent: telemetry.trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 beforeEach(() => {
-  telemetry.trackEvent.mockReset()
   resetSharedProviderExecutionGates()
 })
 
-const statuses = () => telemetry.trackEvent.mock.calls
+const statuses = () => trackEvent.mock.calls
   .filter(([event]) => event === 'run.completed')
   .map(([, props]) => (props as { status: string }).status)
 

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -5,9 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockDownloadResultsExport = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ downloadResultsExport: mockDownloadResultsExport }),
-}))
+mockApiClient(() => ({ downloadResultsExport: mockDownloadResultsExport }))
 
 const { exportResults } = await import('../src/commands/results-export.js')
 

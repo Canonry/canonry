@@ -1,18 +1,15 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   crawlerEventsHourly,
+  gbpDailyMetrics,
   gbpLocations,
   gbpReviews,
   gscDailyTotals,
   gscDataWatermarks,
   measurementPlanVersions,
   measurementPlans,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -25,7 +22,7 @@ import {
   trafficSources,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-import { answerabilityDtoSchema, answerabilitySignalSchema, canonicalMeasurementPlanV2Json, type AnswerabilityDto, type AnswerabilitySignalDto } from '@canonry/canonry-contracts'
+import { answerabilityDtoSchema, answerabilitySignalSchema, calendarDateRange, canonicalMeasurementPlanV2Json, type AnswerabilityDto, type AnswerabilitySignalDto } from '@canonry/canonry-contracts'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
 import type { GoogleConnectionStore } from '../src/google.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
@@ -35,15 +32,12 @@ const DAY = 86_400_000
 const PROJECT_ID = 'project-1'
 const ago = (days: number) => new Date(NOW.getTime() - days * DAY).toISOString()
 
-let dir: string
 let db: DatabaseClient
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-answerability-'))
-  db = createClient(path.join(dir, 'answerability.db'))
-  migrate(db)
+  db = createTestDatabase()
   db.insert(projects).values({
     id: PROJECT_ID, name: 'demo', displayName: 'Demo', canonicalDomain: 'example.com', country: 'US', language: 'en',
     ownedDomains: '[]', tags: '[]', providers: '[]', createdAt: ago(90), updatedAt: ago(90),
@@ -53,7 +47,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   db.$client.close()
-  fs.rmSync(dir, { recursive: true, force: true })
 })
 
 async function read(query = '', options: Partial<ApiRoutesOptions> = {}): Promise<{ status: number; body: AnswerabilityDto & { error?: { message: string } } }> {
@@ -172,10 +165,38 @@ describe('GET /projects/:name/answerability', () => {
     expect(unscheduled).toMatchObject({ state: 'stale', reason: `No check is scheduled, and the latest is 40 days old (${ago(40).slice(0, 10)}).` })
     expect(unscheduled.nextStep).toContain('canonry_run_trigger')
 
-    db.insert(schedules).values({ id: 's1', projectId: PROJECT_ID, kind: 'answer-visibility', cronExpr: '0 6 * * *', timezone: 'UTC', enabled: true, createdAt: ago(60), updatedAt: ago(60) }).run()
+    // Turned on, but an older version saved a cron the scheduler cannot read, so
+    // nothing is coming and the age still counts. A run alone would not repair it.
+    addRun({ kind: 'site-audit', createdAt: ago(40) })
+    for (const kind of ['answer-visibility', 'site-audit']) {
+      db.insert(schedules).values({ id: kind, projectId: PROJECT_ID, kind, cronExpr: '5/15 * * * *', timezone: 'UTC', enabled: true, createdAt: ago(60), updatedAt: ago(60) }).run()
+    }
+    const broken = (await read()).body
+    for (const [id, noun] of [['ai-answers', 'check'], ['agent-readiness', 'scan']] as const) {
+      expect(signal(broken, id)).toMatchObject({
+        state: 'stale',
+        reason: `The enabled schedule cannot run, and the latest ${noun} is 40 days old (${ago(40).slice(0, 10)}).`,
+        nextStep: expect.stringMatching(/^Repair the schedule: canonry_doctor with check schedules\.cron\.runnable /),
+      })
+    }
+
+    // The same check grades a calendar, so one that never runs gets the same step: in an unknown zone, or with a field another version saved.
+    const calendar = { everyDays: 1, startDate: '2026-10-01', time: '06:00' }
+    for (const stored of [{ recurrence: calendar, timezone: 'Mars/Olympus_Mons' }, { recurrence: { ...calendar, weekday: 1 }, timezone: 'UTC' }]) {
+      db.update(schedules).set({ cronExpr: '', ...stored }).run()
+      expect(signal((await read()).body, 'ai-answers')).toMatchObject({ reason: expect.stringMatching(/^The enabled schedule cannot run/), nextStep: signal(broken, 'ai-answers').nextStep })
+    }
+
+    db.update(schedules).set({ cronExpr: '0 6 * * *', recurrence: null, timezone: 'UTC' }).run()
     const scheduled = signal((await read()).body, 'ai-answers')
     expect(scheduled.state).toBe('stale')
     expect(scheduled.reason).toMatch(/^A scheduled check was due \d{4}-\d{2}-\d{2}, and none has finished since/)
+    expect(scheduled.nextStep).toBe(unscheduled.nextStep)
+
+    // Turned on just now, it runs tomorrow, so an old check is not behind yet.
+    db.update(schedules).set({ enabledAt: NOW.toISOString() }).run()
+    expect(signal((await read()).body, 'ai-answers')).toMatchObject({ state: 'ready', reason: null })
+    db.update(schedules).set({ enabledAt: ago(60) }).run()
 
     addRun({ createdAt: ago(0.25) })
     expect(signal((await read()).body, 'ai-answers')).toMatchObject({ state: 'ready', reason: null })
@@ -268,6 +289,33 @@ describe('GET /projects/:name/answerability', () => {
     db.insert(runs).values({ id: 'gbp-ok', projectId: PROJECT_ID, kind: 'gbp-sync', status: 'completed', trigger: 'scheduled', createdAt: ago(1), finishedAt: ago(1) }).run()
     const profile = signal((await read('?signals=business-profile', { googleConnectionStore: connectedGoogle(['gbp']) })).body, 'business-profile')
     expect(profile).toMatchObject({ state: 'ready', scope: '1 location selected; 1 review stored.', stored: { from: null, to: null } })
+  })
+
+  it('counts Business Profile days per selected location, so a gap or a location added later is not full coverage', async () => {
+    const store = (locationName: string, from: string, to: string) => db.insert(gbpDailyMetrics).values(calendarDateRange(from, to).flatMap(date =>
+      ['WEBSITE_CLICKS', 'CALL_CLICKS'].map(metric => ({ id: `${locationName}-${date}-${metric}`, projectId: PROJECT_ID, locationName, date, metric, value: 0 })))).run()
+    const select = (n: number) => db.insert(gbpLocations).values({ id: `loc-${n}`, projectId: PROJECT_ID, accountName: 'accounts/1', locationName: `locations/${n}`, displayName: `Shop ${n}`, selected: true, createdAt: ago(30), updatedAt: ago(30) }).run()
+    const covers = async (from: string, to: string) => signal((await read(`?from=${from}&to=${to}&signals=business-profile`, { googleConnectionStore: connectedGoogle(['gbp']) })).body, 'business-profile').period
+
+    // Synced until 10 June, then again from 10 August: nothing in between.
+    select(1)
+    store('locations/1', '2026-05-12', '2026-06-10')
+    store('locations/1', '2026-08-10', '2026-11-28')
+    expect(await covers('2026-10-01', '2026-10-31')).toEqual({ coverage: 'full', checks: null, note: 'Stored data covers the whole period (stored: 2026-05-12 to 2026-11-28).' })
+    expect(await covers('2026-07-01', '2026-07-31')).toEqual({ coverage: 'none', checks: null, note: 'No day in this period is stored (stored: 2026-05-12 to 2026-11-28, with gaps).' })
+    expect(await covers('2026-06-01', '2026-06-30')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 1 selected location (stored: 2026-05-12 to 2026-11-28).' })
+
+    // A location selected later starts on 30 October.
+    select(2)
+    store('locations/2', '2026-10-30', '2026-11-28')
+    expect(await covers('2026-10-01', '2026-10-31')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 2 selected locations (stored: 2026-05-12 to 2026-11-28).' })
+    // No September at all for it; another project's rows and an unselected location change nothing.
+    db.insert(projects).values({ id: 'other', name: 'other', displayName: 'Other', canonicalDomain: 'other.example', country: 'US', language: 'en', createdAt: ago(30), updatedAt: ago(30) }).run()
+    db.insert(gbpDailyMetrics).values(calendarDateRange('2026-09-01', '2026-09-30').map(date => ({ id: `other-${date}`, projectId: 'other', locationName: 'locations/2', date, metric: 'CALL_CLICKS', value: 1 }))).run()
+    db.insert(gbpLocations).values({ id: 'loc-3', projectId: PROJECT_ID, accountName: 'accounts/1', locationName: 'locations/3', displayName: 'Shop 3', selected: false, createdAt: ago(30), updatedAt: ago(30) }).run()
+    expect(await covers('2026-09-01', '2026-09-30')).toEqual({ coverage: 'partial', checks: null, note: 'Some days in this period are missing for 1 of 2 selected locations (stored: 2026-05-12 to 2026-11-28).' })
+    expect(await covers('2026-11-01', '2026-11-28')).toMatchObject({ coverage: 'full' })
+    expect(await covers('2026-11-01', '2026-11-29')).toMatchObject({ coverage: 'partial', note: 'Stored data covers 2026-05-12 to 2026-11-28, so 2026-11-29 is missing.' })
   })
 
   it('reads sentiment as off, rated, or behind while ratings are still open', async () => {

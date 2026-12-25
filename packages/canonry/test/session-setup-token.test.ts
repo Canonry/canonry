@@ -5,7 +5,8 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
-import { apiKeys, createClient, dashboardSessions, migrate, users, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, dashboardSessions, users, type DatabaseClient } from '@canonry/canonry-db'
 import { type CanonryConfig } from '../src/config.js'
 import { createServer, getFirstRunSetupToken } from '../src/server.js'
 
@@ -69,8 +70,7 @@ describe('first-run POST /session/setup-token', () => {
     configPath = path.join(tmpDir, 'config.yaml'),
   ) {
     const database = path.join(tmpDir, 'test.db')
-    db = createClient(database)
-    migrate(db)
+    db = createTestDatabase(database)
     const rootKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: DEFAULT_KEY_ID, name: 'default',

@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 
 /**
@@ -22,27 +23,19 @@ const mockCreateSnapshot = vi.fn()
 const mockGetExport = vi.fn()
 const mockGetRun = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getProject: mockGetProject,
-    getStatus: async () => ({ projects: [] }),
-    listRuns: mockListRuns,
-    // Overview --all's human Activity section reads GET /runs/attention.
-    getRunsAttention: async () => ({ since: '2026-08-10T00:00:00.000Z', items: [] }),
-    getLatestRun: mockGetLatestRun,
-    searchProject: mockSearchProject,
-    getProjectOverview: mockGetProjectOverview,
-    getProjectOverviews: mockGetProjectOverviews,
-    createSnapshot: mockCreateSnapshot,
-    getExport: mockGetExport,
-    getRun: mockGetRun,
-  }),
-}))
-
-// PDF writer is a heavy dependency the snapshot command imports — stub it so
-// the test never touches the filesystem / a headless browser.
-vi.mock('../src/snapshot-pdf.js', () => ({
-  writeSnapshotPdf: vi.fn(),
+mockApiClient(() => ({
+  getProject: mockGetProject,
+  getStatus: vi.fn().mockResolvedValue({ projects: [] }),
+  listRuns: mockListRuns,
+  // Overview --all's human Activity section reads GET /runs/attention.
+  getRunsAttention: vi.fn().mockResolvedValue({ since: '2026-08-10T00:00:00.000Z', items: [] }),
+  getLatestRun: mockGetLatestRun,
+  searchProject: mockSearchProject,
+  getProjectOverview: mockGetProjectOverview,
+  getProjectOverviews: mockGetProjectOverviews,
+  createSnapshot: mockCreateSnapshot,
+  getExport: mockGetExport,
+  getRun: mockGetRun,
 }))
 
 const { showStatus } = await import('../src/commands/status.js')

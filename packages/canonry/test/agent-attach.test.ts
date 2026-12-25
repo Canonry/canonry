@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -8,12 +9,10 @@ const mockListNotifications = vi.fn()
 const mockCreateNotification = vi.fn()
 const mockDeleteNotification = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    listNotifications: mockListNotifications,
-    createNotification: mockCreateNotification,
-    deleteNotification: mockDeleteNotification,
-  }),
+mockApiClient(() => ({
+  listNotifications: mockListNotifications,
+  createNotification: mockCreateNotification,
+  deleteNotification: mockDeleteNotification,
 }))
 
 const { agentAttach, agentDetach } = await import('../src/commands/agent.js')

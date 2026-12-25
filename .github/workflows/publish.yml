@@ -22,6 +22,7 @@ on:
       - '.claude-plugin/**'
       - 'scripts/sync-canonry-plugin.mjs'
       - 'scripts/artifact-cache.ts'
+      - 'scripts/typecheck.mjs'
       - 'scripts/web-assets.ts'
   workflow_dispatch:
     inputs:
@@ -33,7 +34,7 @@ on:
 env:
   DOCKER_INPUTS: >-
     .dockerignore Dockerfile docker apps/api apps/web packages skills
-    scripts/artifact-cache.ts scripts/web-assets.ts
+    scripts/artifact-cache.ts scripts/typecheck.mjs scripts/web-assets.ts
     package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json
 
 jobs:
@@ -187,13 +188,47 @@ jobs:
             }
             throw new Error(`Timed out waiting for successful CI on ${context.sha}`);
 
+  # Build and exercise owner packages without granting npm credentials or OIDC.
+  owner-package:
+    needs: [policy, version]
+    if: >-
+      github.ref_name == github.event.repository.default_branch && github.event_name == 'push' &&
+      needs.policy.outputs.owner_only == 'true' && needs.version.outputs.version_changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: pnpm run typecheck:source
+      - name: Build and pack owner release
+        run: |
+          pnpm build
+          cp README.md packages/canonry/README.md
+          cd packages/canonry
+          pnpm pack --pack-destination "$RUNNER_TEMP/canonry-package"
+      # Freeze the artifact before any installed dependency or CLI runs.
+      # Publication requires this entire job, including the smoke check, to pass.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: canonry-package
+          path: ${{ runner.temp }}/canonry-package/*.tgz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
+      - uses: ./.github/actions/smoke-package
+
   publish-npm:
-    needs: [policy, version, plugin-drift, ci]
+    needs: [policy, version, plugin-drift, ci, owner-package]
     if: >-
       !cancelled() && needs.policy.result == 'success' && needs.version.result == 'success' &&
       github.ref_name == github.event.repository.default_branch && github.event_name == 'push' &&
       needs.version.outputs.version_changed == 'true' &&
-      (needs.policy.outputs.owner_only == 'true' ||
+      ((needs.policy.outputs.owner_only == 'true' && needs['owner-package'].result == 'success') ||
        (needs.policy.outputs.owner_only == 'false' && needs['plugin-drift'].result == 'success' &&
         needs.ci.result == 'success' && needs.ci.outputs.run_id != ''))
     runs-on: ubuntu-latest
@@ -209,17 +244,6 @@ jobs:
           node-version: 26.12.1
           registry-url: https://registry.npmjs.org
 
-      - uses: ./.github/actions/setup
-        if: needs.policy.outputs.owner_only == 'true'
-
-      - name: Build and pack owner release
-        if: needs.policy.outputs.owner_only == 'true'
-        run: |
-          pnpm build
-          cp README.md packages/canonry/README.md
-          cd packages/canonry
-          pnpm pack --pack-destination "$RUNNER_TEMP/canonry-package"
-
       # Outside contributions reuse the smoke-tested exact-SHA CI artifact.
       - uses: actions/download-artifact@v4
         if: needs.policy.outputs.owner_only == 'false'
@@ -228,6 +252,12 @@ jobs:
           path: ${{ runner.temp }}/canonry-package
           run-id: ${{ needs.ci.outputs.run_id }}
           github-token: ${{ github.token }}
+
+      - uses: actions/download-artifact@v4
+        if: needs.policy.outputs.owner_only == 'true'
+        with:
+          name: canonry-package
+          path: ${{ runner.temp }}/canonry-package
 
       - name: Publish built npm package
         shell: bash

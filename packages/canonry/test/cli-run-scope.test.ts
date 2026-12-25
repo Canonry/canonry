@@ -1,11 +1,10 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockTriggerRun = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    triggerRun: mockTriggerRun,
-  }),
+mockApiClient(() => ({
+  triggerRun: mockTriggerRun,
 }))
 
 const { RUN_CLI_COMMANDS } = await import('../src/cli-commands/run.js')

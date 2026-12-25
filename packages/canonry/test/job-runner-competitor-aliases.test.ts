@@ -3,10 +3,9 @@ import { eq } from 'drizzle-orm'
 import { beforeEach, expect, test } from 'vitest'
 import { buildSimpleMeasurementDefinition, RunKinds, RunStatuses, RunTriggers, type ProviderAdapter } from '@canonry/canonry-contracts'
 import { captureSimpleMeasurementDefinition } from '@canonry/canonry-api-routes'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   competitors,
-  createClient,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -32,8 +31,7 @@ const ANSWER = [
 ].join('\n')
 
 function buildDb(): DatabaseClient {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   return db
 }
 

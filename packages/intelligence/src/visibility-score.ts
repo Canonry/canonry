@@ -1,4 +1,5 @@
-import { CitationStates, formatPercent, isCitationStateMeasured, percentOf, type CitationState, type ScoreSummaryDto } from '@canonry/canonry-contracts'
+import { formatPercent, percentOf, type CitationState, type ScoreSummaryDto } from '@canonry/canonry-contracts'
+import { partialProviderRun, recordCitation } from './query-coverage.js'
 import { scoreTone } from './score-tones.js'
 
 export interface VisibilityScoreSnapshot {
@@ -60,9 +61,7 @@ export function buildVisibilityScore(
   const answeredQueries = new Set<string>()
   for (const snap of snapshots) {
     answeredQueries.add(snap.queryId)
-    if (!isCitationStateMeasured(snap.citationState)) continue
-    if (!queryCited.has(snap.queryId)) queryCited.set(snap.queryId, false)
-    if (snap.citationState === CitationStates.cited) queryCited.set(snap.queryId, true)
+    recordCitation(queryCited, snap.queryId, snap.citationState)
   }
   const totalCount = queryCited.size
   const notMeasuredCount = answeredQueries.size - totalCount
@@ -84,9 +83,7 @@ export function buildVisibilityScore(
 
   const runProviders = new Set(snapshots.map(s => s.provider))
   const runApiProviderCount = options.configuredApiProviders.filter(p => runProviders.has(p)).length
-  const isPartialProviderRun =
-    options.configuredApiProviders.length > 1
-    && runApiProviderCount < options.configuredApiProviders.length
+  const isPartialProviderRun = partialProviderRun(options.configuredApiProviders.length, runApiProviderCount)
   const notMeasuredNote = notMeasuredCount > 0
     ? ` ${notMeasuredCount} more ${notMeasuredCount === 1 ? 'query has' : 'queries have'} only answers without sources, so ${notMeasuredCount === 1 ? 'its' : 'their'} citation is not measured.`
     : ''

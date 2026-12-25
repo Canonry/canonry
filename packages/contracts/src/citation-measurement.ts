@@ -12,17 +12,6 @@ export interface StoredCitationObservation {
 }
 
 /**
- * Engines that have returned no source links in any release, so none of
- * their stored rows observed a citation. The Local adapter (a model with no
- * web access) is the only one. Until #871 (2026-07-28) it filled
- * `citedDomains` with domains written in the answer text, so its rows from
- * then could even store `cited`; a domain written in prose is a mention,
- * never a source link. Its rows before migration 112 (2026-07-30) carry no
- * retrieval status at all.
- */
-const ENGINES_WITHOUT_SOURCES: ReadonlySet<string> = new Set([ProviderNames.local])
-
-/**
  * The citation state a stored answer reads as. Every citation figure reads
  * stored rows through this, never `citationState` directly. The row itself is
  * never rewritten.
@@ -52,12 +41,15 @@ export function readCitationState(row: StoredCitationObservation): CitationState
 }
 
 /**
- * Whether an engine can return source links at all. No answer from one that
- * cannot (Local) is measured for citation, on any surface: sweep rows read
- * through `readCitationState`, research answers through their route.
+ * Whether an engine can return source links, for sweep and research reads.
+ * The Local adapter has never had web access. Until #871 (2026-07-28) it filled
+ * `citedDomains` with domains written in the answer text, so its rows from
+ * then could even store `cited`; a domain written in prose is a mention,
+ * never a source link. Its rows before migration 112 (2026-07-30) carry no
+ * retrieval status at all.
  */
 export function engineReturnsSources(provider: string): boolean {
-  return !ENGINES_WITHOUT_SOURCES.has(provider)
+  return provider !== ProviderNames.local
 }
 
 /** Whether a citation state was observed (cited or not cited), so it belongs in a cited denominator. */

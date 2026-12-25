@@ -200,12 +200,10 @@ describe('onboardingTelemetryEventSchema', () => {
 
 describe('bucketOnboardingCount', () => {
   it('coarsens counts without exposing exact large baskets', () => {
-    expect(bucketOnboardingCount(0)).toBe('0')
-    expect(bucketOnboardingCount(1)).toBe('1')
-    expect(bucketOnboardingCount(3)).toBe('2-3')
-    expect(bucketOnboardingCount(5)).toBe('4-5')
-    expect(bucketOnboardingCount(10)).toBe('6-10')
-    expect(bucketOnboardingCount(11)).toBe('11+')
+    const readings = [-1, NaN, Infinity, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, Number.MAX_SAFE_INTEGER]
+    expect(readings.map(bucketOnboardingCount)).toEqual([
+      '0', '0', '0', '0', '1', '2-3', '2-3', '4-5', '4-5', '6-10', '6-10', '6-10', '6-10', '6-10', '11+', '11+',
+    ])
   })
 })
 

@@ -3,7 +3,8 @@ import os from 'node:os'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import { createClient, migrate, apiKeys } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys } from '@canonry/canonry-db'
 import { createServer } from '../src/server.js'
 import { ApiClient } from '../src/client.js'
 import { invokeCli } from './cli-test-utils.js'
@@ -24,8 +25,7 @@ describe('bing CLI commands', () => {
     const dbPath = path.join(tmpDir, 'data.db')
     const configPath = path.join(tmpDir, 'config.yaml')
 
-    const db = createClient(dbPath)
-    migrate(db)
+    const db = createTestDatabase(dbPath)
 
     const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
     const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
@@ -39,6 +39,7 @@ describe('bing CLI commands', () => {
 
     const config = {
       apiUrl: 'http://localhost:0',
+      publicUrl: 'https://canonry.example/app',
       database: dbPath,
       apiKey: apiKeyPlain,
       providers: {},
@@ -61,11 +62,15 @@ describe('bing CLI commands', () => {
     config.apiUrl = serverUrl
     fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
 
-    close = () => app.close()
+    close = async () => {
+      await app.close()
+      db.$client.close()
+    }
     client = new ApiClient(serverUrl, apiKeyPlain)
   })
 
   afterEach(async () => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     await close()
     if (origConfigDir === undefined) {
@@ -95,8 +100,51 @@ describe('bing CLI commands', () => {
     })
     expect(sites).toHaveBeenCalledWith('saved-bing-key')
     await client.bingSetSite(project, url)
-    expect(await client.bingStatus(project)).toMatchObject({ connected: true, siteUrl: url })
+    expect(await client.bingStatus(project)).toMatchObject({ connected: true, siteUrl: url, authMethod: 'api-key' })
     expect(await client.bingSites(project)).toEqual({ sites: [{ url, verified: true }] })
+  })
+
+  it('saves the Bing app people sign in with, and starts a sign-in with it', async () => {
+    const project = 'test-proj'
+    const redirectUri = 'https://canonry.example/app/api/v1/bing/callback'
+    await client.putProject(project, { displayName: 'Test', canonicalDomain: 'example.com', country: 'US', language: 'en' })
+    expect((await invokeCli(['bing', 'status', project])).stdout)
+      .toContain('Run "canonry bing connect test-proj --api-key <key>" or "canonry bing connect test-proj --sign-in" to connect.')
+    const signIn = ['bing', 'connect', project, '--sign-in']
+    const early = await invokeCli([...signIn, '--format', 'json'])
+    expect(early.exitCode).toBe(1)
+    expect(JSON.parse(early.stderr)).toMatchObject({ error: { code: 'VALIDATION_ERROR', details: { reason: 'bing-oauth-not-configured' } } })
+
+    // Half an app is refused before anything is sent.
+    const app = ['settings', 'bing', '--client-id', 'bing-client-id', '--client-secret', 'bing-client-secret']
+    const half = await invokeCli(app.slice(0, 4))
+    expect(half.exitCode).toBe(1)
+    expect(half.stderr).toContain('Pass --api-key, or --client-id and --client-secret together')
+    const saved = await invokeCli(app)
+    const shown = await invokeCli(['settings'])
+    for (const { stdout } of [saved, shown]) {
+      expect(stdout).toContain('Access:       configured\n  Sign-in:      configured\n')
+      expect(stdout).toContain(`Redirect URI: ${redirectUri}`)
+      expect(stdout).not.toContain('bing-client-secret')
+    }
+
+    const started = JSON.parse((await invokeCli([...signIn, '--format', 'json'])).stdout) as { authUrl: string }
+    expect(started).toEqual({ project, redirectUri, authUrl: expect.stringMatching(/^https:\/\/www\.bing\.com\/webmasters\/oauth\/authorize\?/) })
+    expect(new URL(started.authUrl).searchParams.get('client_id')).toBe('bing-client-id')
+    expect((await invokeCli(signIn)).stdout).toContain('https://www.bing.com/webmasters/oauth/authorize?')
+    expect((await invokeCli([...signIn, '--use-saved-key'])).stderr).toContain('Pass only one of --api-key, --use-saved-key and --sign-in.')
+
+    // The sign-in can end while somebody waits for a sync, so the wait ends with the run's own reason.
+    const queued = vi.spyOn(ApiClient.prototype, 'bingSync').mockResolvedValue({ id: 'run' } as never)
+    const reason = 'The Bing sign-in ended. Sign in again.'
+    vi.spyOn(ApiClient.prototype, 'getRun').mockResolvedValue({ status: 'failed', error: { message: reason } } as never)
+    vi.useFakeTimers({ toFake: ['setTimeout'] })
+    const waiting = invokeCli(['bing', 'sync', project, '--wait', '--format', 'json'])
+    await vi.waitUntil(() => queued.mock.calls.length > 0)
+    await vi.advanceTimersByTimeAsync(3_000)
+    const failed = await waiting
+    expect(failed.exitCode).toBe(1)
+    expect(failed.stderr).toContain(`The Bing data sync failed. ${reason}`)
   })
 
   it('lets a project writer select its own Bing site while protecting other sites and shared connections', async () => {

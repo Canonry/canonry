@@ -1,8 +1,10 @@
 import { sql } from 'drizzle-orm'
-import { blob, check, foreignKey, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource } from '@canonry/canonry-contracts'
+import { blob, check, customType, foreignKey, index, integer, primaryKey, real, sqliteTable, sqliteView, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { asRecord, competitorAutoAliasSchema, isIndependentRefreshKind } from '@canonry/canonry-contracts'
+import { parseJsonColumn } from './json.js'
+import type { AgentProviderBackgroundPause, AiReferralEngine, WebAnalyticsSignal, IndexNowSubmissionOutcome, IndexNowSubmissionSource, LocalBlockReason } from '@canonry/canonry-contracts'
 import type { AgentJourneyCorrelationBasis, AgentTrustReason, StoredAgentTrust, CompetitorAutoAlias as StoredCompetitorAutoAlias, CompetitorAutoAliasMode, ConfigSource, ProviderAccountStreak, ProviderBatchRequestOutcome, ProviderBatchStatus, ProviderDispatchMode, ProviderDispatchModesMap, RunProviderFailure, RunSyncSummary, SiteCrawlIssueEvidence, SiteCrawlSiteDto, SnapshotUsage, SocialMonitorPlatform, SocialPlatform, VerificationStatus } from '@canonry/canonry-contracts'
-import type { CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
+import type { RefreshKind, SchedulableRunKind, CalendarRecurrence, AdsActivationEntityType, AdsActivationGrantState, AdsActivationManifest, AdsOperationStepState, AdsReconcileFields, BacklinkSource, ContentBriefDto, ConversionTrackingContract, DiscoveryCompetitorMapEntry, DiscoveryCompetitorType, AiReferralTrafficClass, LocationContext, ProviderModels, ProviderName, SiteAuditCrossCuttingIssueDto, SiteAuditEffectiveRequest, SiteAuditFactorSummaryDto, SiteAuditPageFactorDto, SiteAuditScheduleChecks, MeasurementConfig, GaLeadAttributionScope, GaMeasurementComponentStatus, GaSearchLandingStatus, GaSearchLandingWindow, GoogleAdsCustomerStatus, GoogleAdsSnapshotKind, GoogleAdsSnapshotPayload, GtmSnapshotKind, GtmSnapshotPayload, GbpReviewAlertState, GbpReviewOrigin, GbpReviewsAccess, SimpleMeasurementDefinition, TrafficVerificationManifest } from '@canonry/canonry-contracts'
 
 export const projects = sqliteTable('projects', {
   id: text('id').primaryKey(),
@@ -128,6 +130,19 @@ export const queryTopicMembers = sqliteTable('query_topic_members', {
   }).onDelete('cascade'),
 ])
 
+// Every persisted name must carry evidence, including dates and counts used
+// by empty scans. Decode valid siblings with their original fields intact.
+// Name-only projections belong to identity matchers.
+const autoAliasEvidence = customType<{ data: StoredCompetitorAutoAlias[]; driverData: string }>({
+  dataType: () => 'text',
+  toDriver: value => JSON.stringify(value),
+  fromDriver(value) {
+    const records = parseJsonColumn<unknown>(value, null)
+    if (!Array.isArray(records)) return []
+    return records.filter((entry: unknown): entry is StoredCompetitorAutoAlias => competitorAutoAliasSchema.safeParse(entry).success)
+  },
+})
+
 export const competitors = sqliteTable('competitors', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -148,7 +163,7 @@ export const competitors = sqliteTable('competitors', {
    * `competitor_auto_aliases` mode is `apply`, or an explicit apply-now), and
    * pruned by the shared competitor writer and the block route.
    */
-  autoAliases: text('auto_aliases', { mode: 'json' }).$type<StoredCompetitorAutoAlias[]>().notNull().default([]),
+  autoAliases: autoAliasEvidence('auto_aliases').notNull().default([]),
   /**
    * Names the operator blocked from auto-detection, never auto-applied again
    * until unblocked. They outlive the row: removing the competitor keeps them
@@ -185,7 +200,7 @@ export const marketCompetitorNames = sqliteTable('market_competitor_names', {
   /** `normalizeCompetitorDomain` (registrable) form. */
   domain: text('domain').notNull(),
   /** Detected names with their evidence (`CompetitorAutoAlias` in contracts), as on `competitors.auto_aliases`. */
-  autoAliases: text('auto_aliases', { mode: 'json' }).$type<StoredCompetitorAutoAlias[]>().notNull().default([]),
+  autoAliases: autoAliasEvidence('auto_aliases').notNull().default([]),
   /** Names the operator blocked from auto-detection for this competitor. */
   blockedAliases: text('blocked_aliases', { mode: 'json' }).$type<string[]>().notNull().default([]),
   createdAt: text('created_at').notNull(),
@@ -286,6 +301,7 @@ export const measurementQuerySetItems = sqliteTable('measurement_query_set_items
 }, (table) => [
   uniqueIndex('idx_measurement_query_set_items_set_query').on(table.querySetId, table.queryId),
   index('idx_measurement_query_set_items_order').on(table.querySetId, table.position),
+  index('idx_measurement_query_set_items_query').on(table.queryId),
 ])
 
 /** Authoring asset. Applying one expands concrete project queries; a published plan holds only snapshots. */
@@ -377,6 +393,14 @@ export const measurementPlans = sqliteTable('measurement_plans', {
 
 type CitationOwnership = { domains: string[]; ownedUrlPrefixes: string[] }
 
+// Drizzle passes SQL NULL through for planless runs. A damaged manifest must
+// fail slot validation without aborting reads of other runs in the same batch.
+const measurementManifest = customType<{ data: Record<string, unknown>; driverData: string }>({
+  dataType: () => 'text',
+  toDriver: value => JSON.stringify(value),
+  fromDriver: value => asRecord(parseJsonColumn<unknown>(value, null)) ?? { unreadable: true },
+})
+
 export const runs = sqliteTable('runs', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -398,7 +422,7 @@ export const runs = sqliteTable('runs', {
   // A plan-aware answer-visibility run pins the immutable plan revision used
   // to materialize its execution graph. Planless runs keep both fields null.
   measurementPlanVersionId: text('measurement_plan_version_id'),
-  measurementManifest: text('measurement_manifest', { mode: 'json' }).$type<Record<string, unknown>>(),
+  measurementManifest: measurementManifest('measurement_manifest'),
   // Set only on a spot check: which groups/targets the operator named and the
   // targets they resolved to. Null means the run measured the whole plan, so
   // `IS NOT NULL` is the test for "this run measured a slice".
@@ -697,6 +721,7 @@ export const providerBatches = sqliteTable('provider_batches', {
     columns: [table.projectId, table.runId],
     foreignColumns: [runs.projectId, runs.id],
   }).onDelete('cascade'),
+  index('idx_provider_batches_project_run').on(table.projectId, table.runId),
 ])
 
 /**
@@ -1095,13 +1120,10 @@ export const oauthTokens = sqliteTable('oauth_tokens', {
   index('idx_oauth_tokens_expires').on(table.expiresAt),
 ])
 
-export const schedules = sqliteTable('schedules', {
+const scheduleColumns = () => ({
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  // Run kind dispatched by this schedule. Must be a value of `RunKinds` —
-  // currently 'answer-visibility' and 'traffic-sync' are user-facing schedulable kinds.
-  // Defaults to 'answer-visibility' for backward compatibility with rows
-  // created before migration 53.
+  // Default for callers predating migration 53.
   kind: text('kind').notNull().default('answer-visibility'),
   cronExpr: text('cron_expr').notNull(),
   recurrence: text('recurrence', { mode: 'json' }).$type<CalendarRecurrence>(),
@@ -1118,6 +1140,13 @@ export const schedules = sqliteTable('schedules', {
   siteAuditChecks: text('site_audit_checks', { mode: 'json' }).$type<SiteAuditScheduleChecks>(),
   lastRunAt: text('last_run_at'),
   nextRunAt: text('next_run_at'),
+  // A calendar GBP admission stores its recovery digest. Cron stores the
+  // firing timestamp to distinguish older writers and never grants recovery.
+  calendarDispatch: text('calendar_dispatch'),
+  // Legacy schedulers update lastRunAt without reserving integration work.
+  lastRefreshReservedAt: text('last_refresh_reserved_at'),
+  // Independent timers use this flag. A null marker on a legacy timer preserves additive scheduling.
+  integrationEnabled: integer('integration_enabled', { mode: 'boolean' }),
   /**
    * When the schedule last turned on (created enabled, or changed from disabled to enabled);
    * null while it is disabled. Rows written before migration 196 hold null while enabled:
@@ -1126,8 +1155,44 @@ export const schedules = sqliteTable('schedules', {
   enabledAt: text('enabled_at'),
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
-}, (table) => [
+})
+
+export const schedules = sqliteTable('schedules', scheduleColumns(), (table) => [
   uniqueIndex('idx_schedules_project_kind').on(table.projectId, table.kind),
+])
+
+// Older servers list every schedules row, including disabled ones, for strict MCP clients.
+export const integrationSchedules = sqliteTable('integration_schedules', scheduleColumns(), (table) => [
+  uniqueIndex('idx_integration_schedules_project_kind').on(table.projectId, table.kind),
+])
+
+export const allSchedules = sqliteView('all_schedules', scheduleColumns()).existing()
+
+/** Write to the physical table so SQLite reports the number of rows a version check matched. */
+export function scheduleTableForKind(kind: SchedulableRunKind) {
+  return isIndependentRefreshKind(kind) ? integrationSchedules : schedules
+}
+
+/** The physical table of a stored row. Only the seven independent refresh kinds
+ * live in integration_schedules, so a kind this build does not know is a legacy row. */
+export function scheduleTableForRow(row: { kind: string }) {
+  return isIndependentRefreshKind(row.kind) ? integrationSchedules : schedules
+}
+
+// Keep the last slot even across schedule deletion/recreation or a change of owner.
+export const scheduledRefreshes = sqliteTable('scheduled_refreshes', {
+  id: text('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  kind: text('kind').$type<RefreshKind>().notNull(),
+  dueAt: text('due_at').notNull(),
+  scheduleId: text('schedule_id').notNull(),
+  scheduleVersion: text('schedule_version').notNull(),
+  revision: text('revision').notNull(),
+  startedAt: text('started_at'),
+  finishedAt: text('finished_at'),
+}, (table) => [
+  uniqueIndex('idx_scheduled_refresh_owner').on(table.projectId, table.kind),
+  index('idx_scheduled_refresh_pending').on(table.dueAt).where(sql`${table.startedAt} IS NULL AND ${table.finishedAt} IS NULL`),
 ])
 
 /**
@@ -1158,7 +1223,7 @@ export const schedules = sqliteTable('schedules', {
 export const insightNotifyState = sqliteTable('insight_notify_state', {
   /** `${projectId}:${type}:${subject}:${window}` - stable across runs. */
   key: text('key').primaryKey(),
-  projectId: text('project_id').notNull(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
   /** Insight type, e.g. `gbp-keyword-drop`. */
   type: text('type').notNull(),
   /** What the finding is about: the keyword, query, or url. */
@@ -1176,7 +1241,7 @@ export const insightNotifyState = sqliteTable('insight_notify_state', {
 })
 
 export const doctorHealthState = sqliteTable('doctor_health_state', {
-  projectId: text('project_id').primaryKey(),
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
   /** Worst check status observed on the last pass: ok | warn | fail. */
   status: text('status').notNull(),
   /** Stable code of the worst check, so a changed cause re-notifies. */
@@ -1258,7 +1323,7 @@ export const siteHealthNotifyState = sqliteTable('site_health_notify_state', {
  * outage the slow pass recorded, and send a false health.recovered.
  */
 export const siteLivenessState = sqliteTable('site_liveness_state', {
-  projectId: text('project_id').primaryKey(),
+  projectId: text('project_id').primaryKey().references(() => projects.id, { onDelete: 'cascade' }),
   /** Last graded probe: ok | fail. Skipped probes are not recorded. */
   status: text('status').notNull(),
   code: text('code').notNull(),
@@ -1314,6 +1379,7 @@ export const reviewWebhookDeliveries = sqliteTable('review_webhook_deliveries', 
 }, (table) => [
   uniqueIndex('uniq_review_webhook_delivery').on(table.projectId, table.notificationId, table.eventId),
   index('idx_review_webhook_deliveries_due').on(table.state, table.retryAt),
+  index('idx_review_webhook_deliveries_notification').on(table.notificationId),
 ])
 
 export const googleConnections = sqliteTable('google_connections', {
@@ -1462,6 +1528,10 @@ export const gscUrlInspections = sqliteTable('gsc_url_inspections', {
   referringUrls: text('referring_urls', { mode: 'json' }).$type<string[]>().notNull().default([]),
   inspectedAt: text('inspected_at').notNull(),
   createdAt: text('created_at').notNull(),
+  // Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+  // blocks the page (migration 244). NULL means unchecked or unreadable.
+  localBlocked: integer('local_blocked', { mode: 'boolean' }),
+  localBlockReason: text('local_block_reason').$type<LocalBlockReason>(),
 }, (table) => [
   index('idx_gsc_inspect_project_url').on(table.projectId, table.url),
   index('idx_gsc_inspect_run').on(table.syncRunId),
@@ -2063,6 +2133,10 @@ export const bingUrlInspections = sqliteTable('bing_url_inspections', {
   documentSize: integer('document_size'),
   anchorCount: integer('anchor_count'),
   discoveryDate: text('discovery_date'),
+  // Whether the site's own robots.txt, meta robots tag or X-Robots-Tag header
+  // blocks the page (migration 244). NULL means unchecked or unreadable.
+  localBlocked: integer('local_blocked', { mode: 'boolean' }),
+  localBlockReason: text('local_block_reason').$type<LocalBlockReason>(),
 }, (table) => [
   index('idx_bing_inspect_project_url').on(table.projectId, table.url),
   index('idx_bing_inspect_url_time').on(table.url, table.inspectedAt),
@@ -2121,6 +2195,7 @@ export const bingTrafficDaily = sqliteTable('bing_traffic_daily', {
   syncedAt: text('synced_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_bing_traffic_daily_project_date').on(table.projectId, table.date),
+  index('idx_bing_traffic_daily_run').on(table.syncRunId),
 ])
 
 /**
@@ -2143,6 +2218,7 @@ export const bingQueryStats = sqliteTable('bing_query_stats', {
 }, (table) => [
   uniqueIndex('idx_bing_query_stats_project_date_query').on(table.projectId, table.date, table.query),
   index('idx_bing_query_stats_project_query').on(table.projectId, table.query),
+  index('idx_bing_query_stats_run').on(table.syncRunId),
 ])
 
 export const bingPageStats = sqliteTable('bing_page_stats', {
@@ -2159,6 +2235,7 @@ export const bingPageStats = sqliteTable('bing_page_stats', {
 }, (table) => [
   uniqueIndex('idx_bing_page_stats_project_date_page').on(table.projectId, table.date, table.page),
   index('idx_bing_page_stats_project_page').on(table.projectId, table.page),
+  index('idx_bing_page_stats_run').on(table.syncRunId),
 ])
 
 /** Daily Bingbot crawl counts (`GetCrawlStats`), every field Bing returns. */
@@ -2184,6 +2261,7 @@ export const bingCrawlStats = sqliteTable('bing_crawl_stats', {
   syncedAt: text('synced_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_bing_crawl_stats_project_date').on(table.projectId, table.date),
+  index('idx_bing_crawl_stats_run').on(table.syncRunId),
 ])
 
 /**
@@ -2207,6 +2285,7 @@ export const bingSitemaps = sqliteTable('bing_sitemaps', {
   syncedAt: text('synced_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_bing_sitemaps_project_url').on(table.projectId, table.url),
+  index('idx_bing_sitemaps_run').on(table.syncRunId),
 ])
 
 /**
@@ -2232,6 +2311,7 @@ export const gscSitemaps = sqliteTable('gsc_sitemaps', {
   syncedAt: text('synced_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_gsc_sitemaps_project_url').on(table.projectId, table.url),
+  index('idx_gsc_sitemaps_run').on(table.syncRunId),
 ])
 
 /**
@@ -2246,6 +2326,42 @@ export const sitemapListSyncs = sqliteTable('sitemap_list_syncs', {
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'set null' }),
 }, (table) => [
   uniqueIndex('idx_sitemap_list_syncs_project_engine').on(table.projectId, table.engine),
+  index('idx_sitemap_list_syncs_run').on(table.syncRunId),
+])
+
+/**
+ * History of a site or property the project no longer has selected, moved out of
+ * the live tables so nothing can read it as the current one's. Each row holds up
+ * to 500 rows of one table as a JSON array of value arrays, in `columns` order.
+ * Selecting the property again moves them back. A migration that renames a column
+ * of those tables, or adds a required one, must update the archived rows too.
+ */
+export const archivedConnectionHistory = sqliteTable('archived_connection_history', {
+  id: integer('id').primaryKey(),
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  /** `gsc`, `bing` or `ga4`. */
+  connection: text('connection').notNull(),
+  /** The Search Console property, Bing site or GA4 property the rows came from. Empty when unknown, or when newer rows replaced these: nothing brings them back. */
+  propertyId: text('property_id').notNull(),
+  tableName: text('table_name').notNull(),
+  columns: text('columns', { mode: 'json' }).$type<string[]>().notNull(),
+  rows: text('rows').notNull(),
+  archivedAt: text('archived_at').notNull(),
+}, (table) => [
+  index('idx_archived_connection_history_property').on(table.projectId, table.connection, table.propertyId),
+])
+
+/**
+ * The site a project's live Search Console (`google`) or Bing (`bing`) rows came from.
+ * The config names the selected site, but that file can change outside the product
+ * while the rows stay.
+ */
+export const storedSearchSites = sqliteTable('stored_search_sites', {
+  projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  engine: text('engine').notNull(),
+  site: text('site').notNull(),
+}, (table) => [
+  uniqueIndex('idx_stored_search_sites_project_engine').on(table.projectId, table.engine),
 ])
 
 /**
@@ -2267,6 +2383,7 @@ export const bingSiteSnapshots = sqliteTable('bing_site_snapshots', {
   syncedAt: text('synced_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_bing_site_snapshots_project_kind').on(table.projectId, table.kind),
+  index('idx_bing_site_snapshots_run').on(table.syncRunId),
 ])
 
 /**
@@ -2289,6 +2406,7 @@ export const bingKeywordDemand = sqliteTable('bing_keyword_demand', {
 }, (table) => [
   uniqueIndex('idx_bing_keyword_demand_unique').on(table.projectId, table.query, table.country, table.language, table.date),
   index('idx_bing_keyword_demand_project_synced').on(table.projectId, table.syncedAt),
+  index('idx_bing_keyword_demand_run').on(table.syncRunId),
 ])
 
 export const gaConnections = sqliteTable('ga_connections', {
@@ -2439,6 +2557,7 @@ export const gaAcquisitionDaily = sqliteTable('ga_acquisition_daily', {
   index('idx_ga_acquisition_daily_project_channel').on(table.projectId, table.date, table.channelGroup),
   index('idx_ga_acquisition_daily_project_page').on(table.projectId, table.date, table.landingPageNormalized),
   check('chk_ga_acquisition_daily_sessions', sql`${table.sessions} >= 0`),
+  index('idx_ga_acquisition_daily_run').on(table.syncRunId),
 ])
 
 export const gaLeadEventsDaily = sqliteTable('ga_lead_events_daily', {
@@ -2478,6 +2597,7 @@ export const gaLeadEventsDaily = sqliteTable('ga_lead_events_daily', {
     'chk_ga_lead_events_daily_scope',
     sql`${table.attributionScope} IN ('landing-page', 'channel')`,
   ),
+  index('idx_ga_lead_events_daily_run').on(table.syncRunId),
 ])
 
 export const gaMeasurementSyncStates = sqliteTable('ga_measurement_sync_state', {
@@ -3135,6 +3255,7 @@ export const crawlerEventsHourly = sqliteTable('crawler_events_hourly', {
   }),
   index('idx_crawler_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_crawler_hourly_path').on(table.projectId, table.pathNormalized),
+  index('idx_crawler_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 // Provenance for the classifier manifests represented within one crawler
@@ -3222,6 +3343,7 @@ export const aiUserFetchEventsHourly = sqliteTable('ai_user_fetch_events_hourly'
   }),
   index('idx_ai_user_fetch_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_ai_user_fetch_hourly_path').on(table.projectId, table.pathNormalized),
+  index('idx_ai_user_fetch_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 // Requests that claimed a user-triggered AI agent but were judged likely fake
@@ -3317,6 +3439,7 @@ export const unrecognizedAgentEventsHourly = sqliteTable('unrecognized_agent_eve
   primaryKey({ columns: [table.projectId, table.sourceId, table.tsHour, table.agentName] }),
   index('idx_unrecognized_agent_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_unrecognized_agent_hourly_project_name').on(table.projectId, table.agentName),
+  index('idx_unrecognized_agent_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 // One row per unrecognized agent name a project has decided on for the
@@ -3398,6 +3521,7 @@ export const aiReferralEventsHourly = sqliteTable('ai_referral_events_hourly', {
   }),
   index('idx_ai_referral_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_ai_referral_hourly_landing').on(table.projectId, table.landingPathNormalized),
+  index('idx_ai_referral_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 export const socialReferralEventsHourly = sqliteTable('social_referral_events_hourly', {
@@ -3437,6 +3561,7 @@ export const socialReferralEventsHourly = sqliteTable('social_referral_events_ho
   }),
   index('idx_social_referral_hourly_project_ts').on(table.projectId, table.tsHour),
   index('idx_social_referral_hourly_landing').on(table.projectId, table.landingPathNormalized),
+  index('idx_social_referral_events_hourly_source_ts').on(table.sourceId, table.tsHour),
 ])
 
 // Short-retention raw evidence for classifier debugging and replay.
@@ -3533,6 +3658,7 @@ export const journeyVisits = sqliteTable('journey_visits', {
   index('idx_journey_visits_visitor').on(table.projectId, table.visitorKey, table.startedAt),
   index('idx_journey_visits_project_started').on(table.projectId, table.startedAt),
   index('idx_journey_visits_ended').on(table.endedAt),
+  index('idx_journey_visits_source_started').on(table.sourceId, table.startedAt),
 ])
 
 export const journeyEvents = sqliteTable('journey_events', {
@@ -3553,6 +3679,7 @@ export const journeyEvents = sqliteTable('journey_events', {
   uniqueIndex('idx_journey_events_source_event').on(table.projectId, table.sourceId, table.sourceEventId),
   index('idx_journey_events_visit_ts').on(table.visitId, table.ts),
   index('idx_journey_events_ts').on(table.ts),
+  index('idx_journey_events_source').on(table.sourceId),
 ])
 
 // Observed user-triggered agent requests. Correlation is a private, source-bound
@@ -3583,6 +3710,7 @@ export const agentJourneyEvents = sqliteTable('agent_journey_events', {
   index('idx_agent_journey_events_project_ts').on(table.projectId, table.ts),
   index('idx_agent_journey_events_correlation').on(table.projectId, table.sourceId, table.correlationKey, table.ts),
   index('idx_agent_journey_events_ts').on(table.ts),
+  index('idx_agent_journey_events_source').on(table.sourceId),
 ])
 
 export const agentJourneyCaptureDays = sqliteTable('agent_journey_capture_days', {
@@ -3594,6 +3722,7 @@ export const agentJourneyCaptureDays = sqliteTable('agent_journey_capture_days',
 }, (table) => [
   primaryKey({ columns: [table.projectId, table.sourceId, table.day] }),
   index('idx_agent_journey_capture_days_day').on(table.day),
+  index('idx_agent_journey_capture_days_source').on(table.sourceId),
 ])
 
 // The latest run of scanner probes from each client (a keyed hash of one IP)
@@ -3935,8 +4064,8 @@ export const gbpLocations = sqliteTable('gbp_locations', {
 
 // GBP daily performance metrics — one row per (location, date, metric).
 // `value` is the integer count (Google returns string-encoded; the worker
-// parses it, and omitted zero-days are persisted as 0). The sync range-replaces
-// the window so re-runs don't accumulate duplicates.
+// parses it, and omitted zero-days are persisted as 0). Each sync upserts the
+// days Google sent and deletes none, so history builds up.
 export const gbpDailyMetrics = sqliteTable('gbp_daily_metrics', {
   id: text('id').primaryKey(),
   projectId: text('project_id').notNull().references(() => projects.id, { onDelete: 'cascade' }),
@@ -3948,6 +4077,7 @@ export const gbpDailyMetrics = sqliteTable('gbp_daily_metrics', {
 }, (table) => [
   index('idx_gbp_daily_metrics_loc').on(table.projectId, table.locationName, table.date),
   uniqueIndex('uniq_gbp_daily_metrics').on(table.projectId, table.locationName, table.date, table.metric),
+  index('idx_gbp_daily_metrics_run').on(table.syncRunId),
 ])
 
 // GBP search-keyword impressions — one row per (location, window, keyword).
@@ -3970,6 +4100,7 @@ export const gbpKeywordImpressions = sqliteTable('gbp_keyword_impressions', {
 }, (table) => [
   index('idx_gbp_keyword_impr_loc').on(table.projectId, table.locationName, table.periodEnd),
   uniqueIndex('uniq_gbp_keyword_impr').on(table.projectId, table.locationName, table.periodEnd, table.keyword),
+  index('idx_gbp_keyword_impressions_run').on(table.syncRunId),
 ])
 
 // GBP keyword monthly series — one row per (location, calendar month, keyword).
@@ -3994,6 +4125,7 @@ export const gbpKeywordMonthly = sqliteTable('gbp_keyword_monthly', {
 }, (table) => [
   index('idx_gbp_keyword_monthly_loc').on(table.projectId, table.locationName, table.month),
   uniqueIndex('uniq_gbp_keyword_monthly').on(table.projectId, table.locationName, table.month, table.keyword),
+  index('idx_gbp_keyword_monthly_run').on(table.syncRunId),
 ])
 
 // GBP place action links — booking / reservation / order CTAs surfaced by AI
@@ -4012,6 +4144,7 @@ export const gbpPlaceActions = sqliteTable('gbp_place_actions', {
 }, (table) => [
   index('idx_gbp_place_actions_loc').on(table.projectId, table.locationName),
   uniqueIndex('uniq_gbp_place_actions').on(table.projectId, table.placeActionLinkName),
+  index('idx_gbp_place_actions_run').on(table.syncRunId),
 ])
 
 // GBP lodging snapshots — hotel structured attributes, snapshotted on change.
@@ -4032,6 +4165,7 @@ export const gbpLodgingSnapshots = sqliteTable('gbp_lodging_snapshots', {
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'set null' }),
 }, (table) => [
   index('idx_gbp_lodging_loc').on(table.projectId, table.locationName, table.syncedAt),
+  index('idx_gbp_lodging_snapshots_run').on(table.syncRunId),
 ])
 
 // GBP Places (New) Place Details snapshots — the *rendered-listing* data Google
@@ -4053,6 +4187,7 @@ export const gbpPlaceDetails = sqliteTable('gbp_place_details', {
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'set null' }),
 }, (table) => [
   index('idx_gbp_place_details_loc').on(table.projectId, table.locationName, table.syncedAt),
+  index('idx_gbp_place_details_run').on(table.syncRunId),
 ])
 
 // GBP owner-set attributes (Business Information API) — the generic,
@@ -4075,6 +4210,7 @@ export const gbpAttributesSnapshots = sqliteTable('gbp_attributes_snapshots', {
   syncRunId: text('sync_run_id').references(() => runs.id, { onDelete: 'set null' }),
 }, (table) => [
   index('idx_gbp_attributes_loc').on(table.projectId, table.locationName, table.syncedAt),
+  index('idx_gbp_attributes_snapshots_run').on(table.syncRunId),
 ])
 
 // GBP reviews, one row per review per origin. `origin` 'gbp' is the Business
@@ -4107,6 +4243,7 @@ export const gbpReviews = sqliteTable('gbp_reviews', {
   uniqueIndex('uniq_gbp_reviews_name').on(table.projectId, table.origin, table.reviewName),
   index('idx_gbp_reviews_loc').on(table.projectId, table.locationName, table.updateTime),
   index('idx_gbp_reviews_alert').on(table.projectId, table.alertState),
+  index('idx_gbp_reviews_run').on(table.syncRunId),
 ])
 
 // Per-project settings for Google Business Profile review alerts. A row exists
@@ -4142,6 +4279,7 @@ export const gbpReviewRatings = sqliteTable('gbp_review_ratings', {
 }, (table) => [
   index('idx_gbp_review_ratings_loc').on(table.projectId, table.locationName, table.origin, table.observedAt),
   index('idx_gbp_review_ratings_alert').on(table.projectId, table.alertState),
+  index('idx_gbp_review_ratings_run').on(table.syncRunId),
 ])
 
 // --- OpenAI Advertiser API (ChatGPT ads) ---
@@ -4232,6 +4370,8 @@ export const adsActivationGrants = sqliteTable('ads_activation_grants', {
   index('idx_ads_activation_grants_project_state_expiry').on(table.projectId, table.state, table.expiresAt),
   index('idx_ads_activation_grants_project_manifest').on(table.projectId, table.manifestHash),
   uniqueIndex('idx_ads_activation_grants_operation').on(table.operationId),
+  index('idx_ads_activation_grants_approver_key').on(table.approverApiKeyId),
+  index('idx_ads_activation_grants_executor_key').on(table.executorApiKeyId),
 ])
 
 // Durable, ordered checkpoints for one campaign-tree activation. Every state
@@ -4286,6 +4426,7 @@ export const adsCampaigns = sqliteTable('ads_campaigns', {
   syncedAt: text('synced_at').notNull(),
 }, (table) => [
   index('idx_ads_campaigns_project').on(table.projectId),
+  index('idx_ads_campaigns_run').on(table.syncRunId),
 ])
 
 // `contextHints` is the targeting primitive: an array whose entries are
@@ -4309,6 +4450,7 @@ export const adsAdGroups = sqliteTable('ads_ad_groups', {
 }, (table) => [
   index('idx_ads_ad_groups_project').on(table.projectId),
   index('idx_ads_ad_groups_campaign').on(table.campaignId),
+  index('idx_ads_ad_groups_run').on(table.syncRunId),
 ])
 
 export const adsAds = sqliteTable('ads_ads', {
@@ -4327,6 +4469,7 @@ export const adsAds = sqliteTable('ads_ads', {
 }, (table) => [
   index('idx_ads_ads_project').on(table.projectId),
   index('idx_ads_ads_group').on(table.adGroupId),
+  index('idx_ads_ads_run').on(table.syncRunId),
 ])
 
 // Daily paid-performance rollups, one row per (level, entity, date). Spend is
@@ -4348,6 +4491,7 @@ export const adsInsightsDaily = sqliteTable('ads_insights_daily', {
 }, (table) => [
   uniqueIndex('uniq_ads_insights_daily').on(table.projectId, table.level, table.entityId, table.date),
   index('idx_ads_insights_project_date').on(table.projectId, table.date),
+  index('idx_ads_insights_daily_run').on(table.syncRunId),
 ])
 
 // --- Google Ads + Google Tag Manager (read-only marketing evidence) ---
@@ -4753,6 +4897,7 @@ export const socialConnections = sqliteTable('social_connections', {
   updatedAt: text('updated_at').notNull(),
 }, (table) => [
   uniqueIndex('idx_social_connections_platform_project').on(table.platform, table.projectId),
+  index('idx_social_connections_project').on(table.projectId),
 ])
 
 // Runs keep their public provider/Property source ID across reconnects.

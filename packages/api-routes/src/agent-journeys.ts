@@ -4,7 +4,7 @@ import { agentJourneyCaptureDays, agentJourneyEvents, aiUserFetchLikelyFakeHourl
 import {
   AGENT_JOURNEY_DAILY_EVENT_LIMIT, AGENT_JOURNEY_IDLE_MINUTES, AGENT_JOURNEY_READ_EVENT_LIMIT, AGENT_JOURNEY_RETENTION_DAYS,
   AgentJourneyAttributions, AgentJourneyCorrelationBases, AgentTrustLevels, TrafficSourceTypes, TrafficSourceStatuses,
-  agentJourneysQuerySchema, compareText, formatValidationIssues, notFound, resolveMeasurementTarget, trafficSourceTypeSchema, validationError,
+  agentJourneysQuerySchema, compareText, formatValidationIssues, integerInput, notFound, resolveMeasurementTarget, trafficSourceTypeSchema, validationError,
   type AgentJourney, type AgentJourneyContext, type AgentJourneyDetailResponse, type AgentJourneyEvent,
   type AgentJourneysQuery, type AgentJourneysResponse, type MeasurementTargetUrlMatcher, type StoredAgentTrust, type TrafficSourceType,
 } from '@canonry/canonry-contracts'
@@ -41,7 +41,7 @@ function hourStart(iso: string): string {
 
 function parseSelection(raw: Record<string, unknown>): AgentJourneysQuery {
   const input = { ...raw }
-  for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = Number(input[key])
+  for (const key of ['limit', 'offset']) if (input[key] !== undefined) input[key] = integerInput(input[key])
   const parsed = agentJourneysQuerySchema.safeParse(input)
   if (!parsed.success) throw validationError(formatValidationIssues(parsed.error.issues), { issues: parsed.error.issues.map(({ path, message }) => ({ path, message })) })
   return parsed.data

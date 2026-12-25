@@ -7,7 +7,8 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { canonicalMeasurementPlanV2Json, QUERY_TOPIC_SORT_ORDER_MAX } from '@canonry/canonry-contracts'
 import { apiRoutes } from '@canonry/canonry-api-routes'
-import { apiKeys, createClient, measurementPlans, measurementPlanVersions, migrate, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, measurementPlans, measurementPlanVersions, projects, queries, querySnapshots, runs } from '@canonry/canonry-db'
 import { measurementPlanV2Fixture } from '../../api-routes/test/measurement-plan-v2-fixture.js'
 import { ApiClient } from '../src/client.js'
 import { createCanonryMcpServer } from '../src/mcp/server.js'
@@ -28,8 +29,7 @@ beforeEach(async () => {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-mcp-topics-'))
   vi.stubEnv('CANONRY_CONFIG_DIR', directory)
   vi.stubEnv('CANONRY_TELEMETRY_DISABLED', '1')
-  const db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(directory, 'test.db'))
   for (const name of ['simple', 'advanced']) {
     db.insert(projects).values({ id: name, name, displayName: 'Harbor Dental', canonicalDomain: 'harbor-dental.example',
       country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()

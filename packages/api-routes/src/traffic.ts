@@ -11,7 +11,7 @@ import { and, desc, eq, gt, gte, inArray, lt, lte, sql, type SQL } from 'drizzle
 import type { SQLiteColumn } from 'drizzle-orm/sqlite-core'
 import type { FastifyBaseLogger, FastifyInstance, FastifyRequest } from 'fastify'
 import { cloudflareWorkerVersionFor } from './cloudflare-worker-version.js'
-import { trafficRecordedThrough } from './traffic-recording.js'
+import { isCloudflareDirectPush, trafficRecordedThrough } from './traffic-recording.js'
 import {
   CLOUDFLARE_QUEUE_BATCH_SIZE,
   DEFAULT_CLOUDFLARE_QUEUE_EMPTY_PULL_BACKOFF_MS,
@@ -53,6 +53,7 @@ import {
   TrafficSourceTypes,
   TrafficSourceAuthModes,
   TrafficEventKinds,
+  parseDecimalInteger,
   parseTrafficEventKindFilter,
   TRAFFIC_EVENT_KIND_FILTER_HINT,
   parseTrafficEventGroupBy,
@@ -190,6 +191,7 @@ import { connectionRoute, routeOutcomeFailure, webhookTargetRefusalReason, type 
 import { createGuardedFetch, EgressFailedError, EgressRefusedError } from './guarded-fetch.js'
 import { resolveWebhookTarget } from './webhooks.js'
 import { failedOutcome, reportFeatureOutcome, withFeatureOutcome, type FeatureOutcome } from './feature-outcome.js'
+import { TRAFFIC_SYNC_CRON } from './schedule-utils.js'
 import { currentOutcomeAttribution } from './request-context.js'
 import {
   DIRECT_PUSH_RECEIPT_TTL_MS,
@@ -626,11 +628,6 @@ const MAX_TRACKED_EVENT_IDS = 1_000
 // one-shot operation; a busy site with ~30K events/30d still completes in well
 // under a minute.
 const DEFAULT_BACKFILL_DAYS = 30
-// Cadence for the traffic-sync schedule auto-created on connect. Every 30
-// minutes keeps each sync's window tight (well inside upstream log retention)
-// so the watermark never drifts far enough to wedge a pull. Operators can
-// retune via `canonry schedule set <project> --kind traffic-sync --cron ...`.
-const DEFAULT_TRAFFIC_SYNC_CRON = '*/30 * * * *'
 const MAX_BACKFILL_DAYS = 90
 const BACKFILL_MAX_PAGES = 1_000
 const BACKFILL_SAMPLE_LIMIT = 500
@@ -1409,7 +1406,7 @@ function bindTrafficSyncSchedule(
     id: crypto.randomUUID(),
     projectId,
     kind: SchedulableRunKinds['traffic-sync'],
-    cronExpr: DEFAULT_TRAFFIC_SYNC_CRON,
+    cronExpr: TRAFFIC_SYNC_CRON,
     preset: null,
     timezone: 'UTC',
     enabled: true,
@@ -2710,7 +2707,7 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
           entityType: 'schedule',
           diff: {
             kind: SchedulableRunKinds['traffic-sync'],
-            cronExpr: DEFAULT_TRAFFIC_SYNC_CRON,
+            cronExpr: TRAFFIC_SYNC_CRON,
             sourceId: row.id,
           },
         })
@@ -5358,6 +5355,13 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
         )
       }
       validateTrafficSourceCredential(sourceRow, project.name)
+      // Nothing pulls a Worker that pushes: its time is its newest request, not a cursor.
+      if (isCloudflareDirectPush(sourceRow)) {
+        throw validationError(
+          `Traffic source "${sourceRow.id}" gets its requests from a Cloudflare Worker that pushes them, so there is nothing to reset.`,
+          { reason: 'traffic-source-pushed', sourceType: sourceRow.sourceType },
+        )
+      }
       tx.update(trafficSources)
         .set({
           lastSyncedAt: now,
@@ -5575,8 +5579,8 @@ export async function trafficRoutes(app: FastifyInstance, opts: TrafficRoutesOpt
     }
 
     const limitParam = request.query?.limit
-    const requestedLimit = limitParam ? parseInt(limitParam, 10) : 500
-    if (!Number.isFinite(requestedLimit) || requestedLimit <= 0) {
+    const requestedLimit = limitParam ? parseDecimalInteger(limitParam) : 500
+    if (requestedLimit === null || requestedLimit <= 0) {
       throw validationError('"limit" must be a positive integer')
     }
     const limit = Math.min(requestedLimit, 5000)

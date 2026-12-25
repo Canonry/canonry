@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { eq } from 'drizzle-orm'
-import { competitors, createClient, migrate, queries } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { competitors, createClient, queries } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 
 /**
@@ -24,8 +25,7 @@ interface Ctx {
 async function buildCtx(): Promise<Ctx> {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-prov-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
   const app = Fastify()
   await app.register(apiRoutes, { db, skipAuth: true })
   await app.ready()

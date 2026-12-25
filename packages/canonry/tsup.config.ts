@@ -1,4 +1,4 @@
-import { defineConfig } from 'tsup'
+import { build, defineConfig } from 'tsup'
 import { readGitCommit } from './scripts/build-commit.js'
 
 // Stamp the build's git commit into the bundle; GET /health reports it as
@@ -13,24 +13,33 @@ export default defineConfig({
     index: 'src/index.ts',
     mcp: 'src/mcp/cli.ts',
   },
+  // Build after the main clean. A worker starts a fresh JS isolate, so sharing
+  // server chunks makes it load unrelated schemas and Drizzle's entire barrel.
+  // Its private Drizzle handle never crosses the message port.
+  async onSuccess() {
+    await build({
+      config: false,
+      entry: { 'visibility-report-worker': '../api-routes/src/visibility-report-worker.ts' },
+      format: ['esm'],
+      target: 'node22',
+      platform: 'node',
+      splitting: false,
+      minify: true,
+      keepNames: true,
+      noExternal: [/^@canonry\//, /^drizzle-orm(?:\/|$)/],
+      external: ['better-sqlite3', 'zod'],
+    })
+  },
   format: ['esm'],
   target: 'node22',
   platform: 'node',
   splitting: true,
   clean: true,
-  dts: {
-    entry: { index: 'src/index.ts' },
-    // tsup's DTS step invokes tsc internally; `incremental` inherited from
-    // tsconfig.base.json triggers TS5074 here because there's no emit target
-    // and no tsBuildInfoFile in this path. Force it off — typecheck still
-    // benefits from incremental via the standalone `typecheck` script.
-    compilerOptions: {
-      incremental: false,
-      // Resolve private workspace types as source so declarations are bundled,
-      // rather than requiring unpublished packages in consumer installations.
-      rootDir: '../..',
-      paths: { '@canonry/canonry-*': ['../*/src/index.ts'] },
-    },
+  // Keep function and class names for diagnostics while shortening local bindings.
+  minify: true,
+  keepNames: true,
+  esbuildOptions(options) {
+    options.lineLimit = 512
   },
   // Real npm deps — keep as external (installed by end user)
   external: [
@@ -66,8 +75,9 @@ export default defineConfig({
     // Opt-in plugin resolved at runtime via createRequire against ~/.canonry/plugins/
     '@duckdb/node-api',
   ],
-  // Workspace packages — bundle into dist/
   noExternal: [
+    // Keep the renderer and fonts in the lazy snapshot PDF chunk.
+    'pdf-lib',
     '@canonry/canonry-api-client',
     '@canonry/canonry-contracts',
     '@canonry/canonry-config',

@@ -56,7 +56,7 @@ function listBody(groupBy: string, key: 'query' | 'page', rows: unknown[]) {
 
 const snapshot = (kind: string, payload: unknown, status = 'ok', error: string | null = null) => ({ kind, status, payload, error, syncedAt: SYNCED_AT })
 
-function mountBing({ scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, runs = [] }: { scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; runs?: Array<Record<string, unknown>> } = {}) {
+function mountBing({ scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [] }: { scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>> } = {}) {
   // The project's bing-sync runs, newest first. Starting a sync adds a queued one.
   let syncRuns = runs
   let connected = scopedSetup !== 'new'
@@ -105,6 +105,7 @@ function mountBing({ scopedSetup, synced = true, liveFails = false, embed = fals
     if (path.endsWith('/trends')) return jsonResponse({ project: 'sample', surface: 'index-coverage', window: '30d', startDate: null, endDate: null, groups: [] })
     if (path.endsWith('/bing/keyword-demand')) return jsonResponse({ market: { country: 'us', language: 'en-US' }, rows: [{ query: 'garage heater', country: 'us', language: 'en-US', latestWeek: '2026-10-25', latestImpressions: 510, latestBroadImpressions: 900, avgWeeklyImpressions: 480.4, weeks: 26, syncedAt: SYNCED_AT }], history: [] })
     if (path.endsWith('/bing/coverage')) return jsonResponse({ summary: { total: 3, indexed: 2, notIndexed: 1, unknown: 0, percentage: 66.7 }, lastInspectedAt: SYNCED_AT, indexed: [], notIndexed: [{ id: 'n1', url: `${SITE}old/`, httpCode: 404, inIndex: false, lastCrawledDate: null, inIndexDate: null, inspectedAt: SYNCED_AT }], unknown: [] })
+    if (path.endsWith('/bing/inspect-url')) return inspectAnswer.then(() => jsonResponse({ id: 'i2', url: `${SITE}new/`, httpCode: 200, inIndex: true, lastCrawledDate: SYNCED_AT, inIndexDate: null, inspectedAt: SYNCED_AT }))
     if (path.endsWith('/bing/inspections')) return jsonResponse([{ id: 'i1', url: `${SITE}pricing/`, httpCode: 200, inIndex: true, lastCrawledDate: SYNCED_AT, inIndexDate: SYNCED_AT, inspectedAt: SYNCED_AT }])
     if (path.endsWith('/bing/crawl-stats')) {
       return jsonResponse(crawlErrors > 0
@@ -181,8 +182,14 @@ test('the search figures show the API totals and its comparison, position from t
   expect(await screen.findByRole('button', { name: 'Avg position 7.4, down 0.6 vs prior 30 days, an improvement' })).not.toBeNull()
   expect(requests.find((r) => r.path.endsWith('/bing/traffic'))!.search.get('window')).toBe('30d')
   expect(requests.some((r) => r.path.endsWith('/bing/queries') && r.search.get('groupBy') === 'week')).toBe(true)
+  expect(screen.getAllByText('vs prior 30 days')).toHaveLength(1)
   // Nothing on mount asks Bing live.
   expect(requests.some((r) => r.path.endsWith('/bing/query-pages') || r.path.endsWith('/bing/page-queries'))).toBe(false)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Show details for garage heater' }))
+  fireEvent.click(await screen.findByRole('button', { name: /Load pages from Bing/ }))
+  expect(await screen.findByText('from Bing, by week')).not.toBeNull()
+  expect(screen.getAllByTitle(`${SITE}pricing/`).length).toBeGreaterThan(0)
 })
 
 test('each figure keeps its own basis when position was compared over a different period', async () => {
@@ -191,12 +198,6 @@ test('each figure keeps its own basis when position was compared over a differen
   // No shared label: clicks, impressions and CTR name their 15 days, position its 30.
   expect(screen.getAllByText('vs prior 15 days')).toHaveLength(3)
   expect(screen.getByText('vs prior 30 days')).not.toBeNull()
-})
-
-test('a shared basis is printed once when every figure used the same period', async () => {
-  mountBing()
-  await screen.findByRole('button', { name: 'Avg position 7.4, down 0.6 vs prior 30 days, an improvement' })
-  expect(screen.getAllByText('vs prior 30 days')).toHaveLength(1)
 })
 
 test('a failed load says so instead of claiming there is no data yet', async () => {
@@ -221,14 +222,6 @@ test('a row opens on its own stored weeks and asks Bing only on request', async 
   expect(screen.getByText('Bing refused this read')).not.toBeNull()
   expect(requests.filter((r) => r.path.endsWith('/bing/query-pages'))).toHaveLength(1)
   expect(screen.getByRole('button', { name: /Retry/ })).not.toBeNull()
-})
-
-test('a loaded drill-down lists Bing rows as sent', async () => {
-  mountBing()
-  fireEvent.click(await screen.findByRole('button', { name: 'Show details for garage heater' }))
-  fireEvent.click(await screen.findByRole('button', { name: /Load pages from Bing/ }))
-  expect(await screen.findByText('from Bing, by week')).not.toBeNull()
-  expect(screen.getAllByTitle(`${SITE}pricing/`).length).toBeGreaterThan(0)
 })
 
 test('before the first sync the tab offers a sync and keeps index coverage', async () => {
@@ -371,7 +364,8 @@ test('the position change follows the API difference, and says when there is non
 })
 
 test('each Bing tab group takes one tab stop and switches its list from the keyboard', async () => {
-  mountBing()
+  const answer = Promise.withResolvers<void>()
+  const { requests } = mountBing({ inspectAnswer: answer.promise })
 
   const queries = await screen.findByRole('tab', { name: 'Queries' })
   const pages = screen.getByRole('tab', { name: 'Pages' })
@@ -397,6 +391,17 @@ test('each Bing tab group takes one tab stop and switches its list from the keyb
   fireEvent.keyDown(crawl, { key: 'ArrowLeft' })
   expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Inspections (1)' }))
   expect(await within(screen.getByRole('tabpanel', { name: 'Inspections (1)' })).findByTitle(`${SITE}pricing/`)).not.toBeNull()
+  // Bing can hold a check for up to a minute, so the button says so and takes no second click.
+  const url = screen.getByRole('textbox', { name: 'URL to inspect' })
+  fireEvent.change(url, { target: { value: `${SITE}new/` } })
+  fireEvent.click(screen.getByRole('button', { name: 'Inspect' }))
+  expect(((await screen.findByRole('button', { name: 'Inspecting…' })) as HTMLButtonElement).disabled).toBe(true)
+  fireEvent.keyDown(url, { key: 'Enter' })
+  answer.resolve()
+  expect(await screen.findByText(`${SITE}new/`)).not.toBeNull()
+  expect(requests.filter(request => request.path.endsWith('/bing/inspect-url'))).toHaveLength(1)
+  crawl.focus()
+  fireEvent.keyDown(crawl, { key: 'ArrowLeft' })
   fireEvent.keyDown(document.activeElement!, { key: 'Home' })
   expect(document.activeElement).toBe(notIndexed)
 })

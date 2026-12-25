@@ -1,3 +1,4 @@
+import fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 import {
   seoBudgetExhausted,
@@ -15,16 +16,19 @@ import {
 // (docs/seo-data.md).
 
 describe('seoBudgetResetsAt', () => {
-  it.each([
-    ['2026-11-02', '2026-11-03T00:00:00.000Z'],
-    ['2026-11-30', '2026-12-01T00:00:00.000Z'],
-    ['2026-12-31', '2027-01-01T00:00:00.000Z'],
-    ['2026-02-28', '2026-03-01T00:00:00.000Z'],
-    ['2028-02-28', '2028-02-29T00:00:00.000Z'],
-    ['2026-11', '2026-12-01T00:00:00.000Z'],
-    ['2026-12', '2027-01-01T00:00:00.000Z'],
-  ])('a period of %s resets at %s (UTC)', (period, resetsAt) => {
-    expect(seoBudgetResetsAt(period)).toBe(resetsAt)
+  it('resets at the first UTC midnight outside a daily or monthly period', () => {
+    const day = fc.integer({ min: 11_000, max: 40_000 }).map(n => new Date(n * 86_400_000).toISOString().slice(0, 10))
+    fc.assert(fc.property(day, date => {
+      const month = date.slice(0, 7)
+      const midnight = Date.parse(`${date}T00:00:00.000Z`)
+      expect(seoBudgetResetsAt(date)).toBe(new Date(midnight + 86_400_000).toISOString())
+      const nextMonth = seoBudgetResetsAt(month)!
+      expect(nextMonth).toMatch(/-01T00:00:00\.000Z$/)
+      expect(new Date(Date.parse(nextMonth) - 1).toISOString().slice(0, 7)).toBe(month)
+    }), {
+      seed: 2028, numRuns: 20,
+      examples: [['2026-11-02'], ['2026-11-30'], ['2026-12-31'], ['2026-02-28'], ['2028-02-28']],
+    })
   })
 
   it.each(['', '2026', '2026-1', 'yesterday'])('has no reset for %j', period => {

@@ -1,10 +1,14 @@
 import Fastify, { type FastifyInstance } from 'fastify'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as wordpress from '@canonry/canonry-integration-wordpress'
+import * as analytics from '@canonry/canonry-integration-google-analytics'
+import * as bing from '@canonry/canonry-integration-bing'
 import { forbidden, internalError, notImplemented, ProviderKinds, validationError, type ProviderConnectionConfigDto } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 import { BingApiError, getSites } from '@canonry/canonry-integration-bing'
 import { GA4ApiError, verifyConnection } from '@canonry/canonry-integration-google-analytics'
-import { getSiteStatus, runAudit, verifyWordpressConnection, WordpressApiError } from '@canonry/canonry-integration-wordpress'
+import { verifyWordpressConnection, WordpressApiError } from '@canonry/canonry-integration-wordpress'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
 import type { AuthPrincipal } from '../src/auth.js'
 import {
@@ -21,21 +25,6 @@ import type { OutcomeTelemetryEvent } from '../src/outcome-telemetry.js'
 import { connectionOutcomes } from './outcome-capture.js'
 import { startRecordingSite, type RecordingSite } from './recording-site-fixture.js'
 
-vi.mock('@canonry/canonry-integration-bing', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@canonry/canonry-integration-bing')>(),
-  getSites: vi.fn(),
-}))
-vi.mock('@canonry/canonry-integration-google-analytics', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@canonry/canonry-integration-google-analytics')>(),
-  verifyConnection: vi.fn(),
-}))
-vi.mock('@canonry/canonry-integration-wordpress', async (importOriginal) => ({
-  ...await importOriginal<typeof import('@canonry/canonry-integration-wordpress')>(),
-  verifyWordpressConnection: vi.fn(),
-  getSiteStatus: vi.fn(),
-  runAudit: vi.fn(),
-}))
-
 const NOW = '2026-10-09T00:00:00.000Z'
 const DONE = { durationBucket: 'under_1s' } as const
 
@@ -45,8 +34,7 @@ afterEach(async () => {
 })
 
 async function harness(options: Partial<Omit<ApiRoutesOptions, 'db'>> = {}, principal?: AuthPrincipal & { operator?: boolean }) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
   db.insert(projects).values({
     id: 'proj-1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW,
   }).run()
@@ -347,12 +335,13 @@ describe('telemetry opt-out attribution', () => {
 })
 
 describe('Bing, OpenAI Ads, WordPress and GA4 connections', () => {
+  afterEach(() => { vi.restoreAllMocks() })
   beforeEach(() => {
-    vi.mocked(getSites).mockReset().mockResolvedValue([])
-    vi.mocked(verifyConnection).mockReset().mockResolvedValue(undefined as never)
-    vi.mocked(verifyWordpressConnection).mockReset().mockResolvedValue(undefined as never)
-    vi.mocked(getSiteStatus).mockReset().mockResolvedValue({ reachable: true } as never)
-    vi.mocked(runAudit).mockReset().mockRejectedValue(new Error('audit not under test'))
+    vi.spyOn(bing, 'getSites').mockResolvedValue([])
+    vi.spyOn(analytics, 'verifyConnection').mockResolvedValue(undefined as never)
+    vi.spyOn(wordpress, 'verifyWordpressConnection').mockResolvedValue(undefined as never)
+    vi.spyOn(wordpress, 'getSiteStatus').mockResolvedValue({ reachable: true } as never)
+    vi.spyOn(wordpress, 'runAudit').mockRejectedValue(new Error('audit not under test'))
   })
 
   it('reports Bing connect, reconnect, site selection and disconnect', async () => {

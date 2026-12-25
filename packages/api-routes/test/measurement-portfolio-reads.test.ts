@@ -1,10 +1,8 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { and, eq } from 'drizzle-orm'
+import fc from 'fast-check'
 import Fastify, { type FastifyInstance } from 'fastify'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
   buildMeasurementExecutionIdentity,
   canonicalMeasurementPlanV2Json,
@@ -17,37 +15,17 @@ import {
   type MetricValue,
   type VisibilityReportResponse,
 } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   querySnapshots,
   runFills,
   runs,
   type DatabaseClient,
 } from '@canonry/canonry-db'
-const portfolioReadWork = vi.hoisted(() => ({
-  evaluatorBuilds: 0,
-  targetMentionChecks: 0,
-}))
-
-vi.mock('../src/measurement-report.js', async importOriginal => {
-  const actual = await importOriginal<typeof import('../src/measurement-report.js')>()
-  return {
-    ...actual,
-    createMeasurementOverviewEvaluator: (...args: Parameters<typeof actual.createMeasurementOverviewEvaluator>) => {
-      portfolioReadWork.evaluatorBuilds++
-      return actual.createMeasurementOverviewEvaluator(...args)
-    },
-    targetMentionedInAnswer: (...args: Parameters<typeof actual.targetMentionedInAnswer>) => {
-      portfolioReadWork.targetMentionChecks++
-      return actual.targetMentionedInAnswer(...args)
-    },
-  }
-})
-
+import * as report from '../src/measurement-report.js'
 import { apiRoutes } from '../src/index.js'
 import { classifyPropertyMove, compareChangeMagnitude, compareWeakestMarket } from '../src/measurement-portfolio-reads.js'
 import { buildMeasurementPlanV2Manifest } from '../src/measurement-report-adapter.js'
@@ -63,7 +41,6 @@ const IDENTITY_B = buildMeasurementExecutionIdentity({
   models: { openai: 'gpt-measurement-next', gemini: 'gemini-measurement' },
 }, 'b'.repeat(64))
 
-let directory: string
 let db: DatabaseClient
 let app: FastifyInstance
 let projectId: string
@@ -196,39 +173,38 @@ async function quality(query = ''): Promise<{ status: number; body: MeasurementD
   return { status: response.statusCode, body: response.json() as MeasurementDataQualityResponse }
 }
 
-beforeEach(async () => {
-  directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-measurement-portfolio-reads-'))
-  db = createClient(path.join(directory, 'test.db'))
-  migrate(db)
-  projectId = crypto.randomUUID()
-  db.insert(projects).values({
-    id: projectId,
-    name: 'northstar',
-    displayName: 'Northstar',
-    canonicalDomain: 'northstar.example',
-    ownedDomains: ['northstar.example'],
-    country: 'US',
-    language: 'en',
-    locations: [],
-    providers: [],
-    createdAt: NOW,
-    updatedAt: NOW,
-  }).run()
-  plan = measurementPlanV2Fixture()
-  portfolioReadWork.evaluatorBuilds = 0
-  portfolioReadWork.targetMentionChecks = 0
-
-  app = Fastify()
-  app.register(apiRoutes, { db, skipAuth: true })
-  await app.ready()
-})
-
-afterEach(async () => {
-  await app.close()
-  fs.rmSync(directory, { recursive: true, force: true })
-})
-
 describe('measurement portfolio reads', () => {
+  beforeAll(async () => {
+    db = createTestDatabase()
+    projectId = crypto.randomUUID()
+    db.insert(projects).values({
+      id: projectId,
+      name: 'northstar',
+      displayName: 'Northstar',
+      canonicalDomain: 'northstar.example',
+      ownedDomains: ['northstar.example'],
+      country: 'US',
+      language: 'en',
+      locations: [],
+      providers: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    }).run()
+    app = Fastify()
+    app.register(apiRoutes, { db, skipAuth: true })
+    await app.ready()
+  })
+
+  beforeEach(() => {
+    db.$client.exec('SAVEPOINT measurement_fixture')
+    plan = measurementPlanV2Fixture()
+  })
+  afterEach(() => { db.$client.exec('ROLLBACK TO measurement_fixture; RELEASE measurement_fixture') })
+  afterAll(async () => {
+    await app.close()
+    db.$client.close()
+  })
+
   it.each([{ aliases: [] }, { aliases: ['!!!'] }])('withholds never-mentioned totals and treats unusable stored aliases as unknown: $aliases', async ({ aliases }) => {
     plan.targets[1]!.aliases = aliases
     const versionId = seedVersion(1)
@@ -669,14 +645,17 @@ describe('measurement portfolio reads', () => {
     activate(versionId)
     seedFullRun(versionId)
 
+    const evaluator = vi.spyOn(report, 'createMeasurementOverviewEvaluator')
+    const mentioned = vi.spyOn(report, 'targetMentionedInAnswer')
+    onTestFinished(() => { vi.restoreAllMocks() })
     const { status, body } = await portfolio('limit=1')
 
     expect(status).toBe(200)
     expect(body.weakestProperties).toHaveLength(1)
-    expect(portfolioReadWork.evaluatorBuilds).toBe(1)
+    expect(evaluator).toHaveBeenCalledTimes(1)
     // Recommendation rows reuse the already prepared per-target tri-state,
     // including identity uncertainty, without repeating lexical attribution.
-    expect(portfolioReadWork.targetMentionChecks).toBe(0)
+    expect(mentioned).not.toHaveBeenCalled()
   })
 
   it('scopes each market to its own members, worst-first, and agrees with a group-scoped read', async () => {
@@ -1455,7 +1434,7 @@ describe('measurement portfolio reads', () => {
     expect(status).toBe(200)
     expect(bayside.namedInsteadInAnswerText).toHaveLength(5)
     expect(bayside.namedInsteadInAnswerTextTotal).toBe(7)
-    expect(bayside.recommendedInstead).toEqual(bayside.namedInsteadInAnswerText.map(({ name, answers }) => ({ name, occurrences: answers })))
+    expect(bayside.recommendedInstead).toEqual(bayside.namedInsteadInAnswerText?.map(({ name, answers }) => ({ name, occurrences: answers })))
     expect(bayside).toMatchObject({ recommendedInsteadTotal: 7, recommendedInsteadTruncated: true })
   })
 
@@ -2020,66 +1999,44 @@ describe('classifyPropertyMove', () => {
   const move = (mention: [MetricValue, MetricValue], citation: [MetricValue, MetricValue]) =>
     classifyPropertyMove({ previous: mention[0], current: mention[1] }, { previous: citation[0], current: citation[1] })
 
-  it('flags each signal within noise on its own, so one signal beyond noise does not carry the other', () => {
-    // Mention moved four answers, citation two: the Property is beyond noise,
-    // but its citation move alone is noise and is not a loss.
-    expect(move([answers(8), answers(4)], [answers(3), answers(1)])).toMatchObject({
-      withinNoise: false, bucket: 'declined', mentionWithinNoise: false, citationWithinNoise: true,
+  it('classifies each signal on a common answer population while reporting the original count deltas', () => {
+    // Nonintegral scaling crosses the noise threshold even though rounding
+    // down to two answers would hide the gain. Citation has its own base.
+    expect(move([answers(1, 3), answers(4, 5)], [answers(1, 2), answers(1, 2)])).toMatchObject({
+      mentionSize: 7 / 3, mentionAnswersDelta: 3, citationSize: 0, citationAnswersDelta: 0,
+      bucket: 'improved', withinNoise: false, mentionWithinNoise: false, citationWithinNoise: true,
     })
-    // A signal measured in only one run cannot be sized, so it has no flag.
-    expect(move([answers(4), answers(4)], [gone, answers(2)])).toMatchObject({ mentionWithinNoise: true, citationWithinNoise: null })
-  })
-
-  it('sizes moves in answers and holds two answers each way within noise', () => {
-    expect(move([answers(4), answers(6)], [answers(3), answers(1)])).toMatchObject({
-      mentionAnswersDelta: 2, citationAnswersDelta: -2, withinNoise: true, bucket: 'withinNoise', mentionSize: 2, citationSize: 2,
-    })
-    expect(move([answers(4), answers(7)], [answers(3), answers(3)])).toMatchObject({ withinNoise: false, bucket: 'improved', mentionSize: 3 })
-  })
-
-  it('sizes a move on the larger denominator, so a falling rate never reads as a gain', () => {
-    // 1 of 1 to 4 of 8: three more answers, but the rate halved. At the old
-    // rate the 8 answers would all have named it, so it is four down.
-    expect(move([answers(1, 1), answers(4, 8)], [answers(0, 1), answers(0, 8)])).toEqual({
-      mentionAnswersDelta: 3, citationAnswersDelta: 0, denominatorChanged: true,
-      withinNoise: false, bucket: 'declined', mentionSize: 4, citationSize: 0, mentionWithinNoise: false, citationWithinNoise: true,
-    })
-    // 2 of 10 to 5 of 40: three more answers on a rate down from 20% to 12.5%.
-    expect(move([answers(2), answers(5, 40)], [answers(1), answers(4, 40)])).toMatchObject({
-      mentionAnswersDelta: 3, denominatorChanged: true, bucket: 'declined', mentionSize: 3,
-    })
-    // 8 of 20 to 5 of 5: three fewer answers on a rate up from 40% to 100%,
-    // 60 points of the previous run's 20 answers.
-    expect(move([answers(8, 20), answers(5, 5)], [answers(0, 20), answers(0, 5)])).toMatchObject({
-      mentionAnswersDelta: -3, denominatorChanged: true, bucket: 'improved', mentionSize: 12,
-    })
-  })
-
-  it('never shrinks a collapse into noise when the current denominator shrank', () => {
-    // 10 of 12 to 0 of 2: ten answers stopped naming it while most went
-    // unresolved. Sized on the 2 current answers this would read as noise.
-    expect(move([answers(10, 12), answers(0, 2)], [answers(0, 12), answers(0, 2)])).toEqual({
-      mentionAnswersDelta: -10, citationAnswersDelta: 0, denominatorChanged: true,
-      withinNoise: false, bucket: 'declined', mentionSize: 10, citationSize: 0, mentionWithinNoise: false, citationWithinNoise: true,
-    })
-    // The same pair the other way round is the same size, rising.
-    expect(move([answers(0, 2), answers(10, 12)], [answers(0, 2), answers(0, 12)])).toMatchObject({
-      bucket: 'improved', mentionSize: 10,
-    })
-  })
-
-  it('keeps the answer delta as the move when the denominator held', () => {
-    expect(move([answers(4), answers(7)], [answers(3), answers(1)])).toEqual({
-      mentionAnswersDelta: 3, citationAnswersDelta: -2, denominatorChanged: false,
-      withinNoise: false, bucket: 'improved', mentionSize: 3, citationSize: 2, mentionWithinNoise: false, citationWithinNoise: true,
-    })
-  })
-
-  it('holds a small rate-adjusted move within noise whichever way the raw count went', () => {
-    // 2 of 10 to 3 of 20: one more answer, but 20% to 15% is one answer down.
-    expect(move([answers(2), answers(3, 20)], [answers(1), answers(2, 20)])).toEqual({
-      mentionAnswersDelta: 1, citationAnswersDelta: 1, denominatorChanged: true,
-      withinNoise: true, bucket: 'withinNoise', mentionSize: 1, citationSize: 0, mentionWithinNoise: true, citationWithinNoise: true,
+    // Independent oracle: repeat each answer from the smaller cohort until
+    // both populations have equal size. Only changes beyond two votes count.
+    const cohorts = fc.tuple(fc.integer({ min: 1, max: 30 }), fc.integer({ min: 1, max: 8 }), fc.boolean())
+      .chain(([base, factor, grows]) => {
+        const sample = (n: number) => fc.tuple(fc.constant(n), fc.nat(n), fc.nat(n))
+        return fc.tuple(sample(grows ? base : base * factor), sample(grows ? base * factor : base))
+      })
+    fc.assert(fc.property(cohorts, ([[before, m0, c0], [after, m1, c1]]) => {
+      const repeatBefore = Math.max(1, after / before)
+      const repeatAfter = Math.max(1, before / after)
+      const mentions = m1 * repeatAfter - m0 * repeatBefore
+      const citations = c1 * repeatAfter - c0 * repeatBefore
+      const changed = mentions !== 0 || citations !== 0
+      const gain = Math.max(mentions, citations) > 2
+      const loss = Math.min(mentions, citations) < -2
+      const bucket = gain && loss ? 'mixed' : gain ? 'improved' : loss ? 'declined' : changed ? 'withinNoise' : 'unchanged'
+      expect(move([answers(m0, before), answers(m1, after)], [answers(c0, before), answers(c1, after)])).toEqual({
+        mentionAnswersDelta: m1 - m0, citationAnswersDelta: c1 - c0, denominatorChanged: before !== after,
+        mentionSize: Math.abs(mentions), citationSize: Math.abs(citations), bucket,
+        mentionWithinNoise: Math.abs(mentions) <= 2, citationWithinNoise: Math.abs(citations) <= 2,
+        withinNoise: changed && !gain && !loss,
+      })
+    }), {
+      seed: 6249, numRuns: 64,
+      examples: [
+        [[[10, 4, 3], [10, 6, 1]]], [[[10, 4, 3], [10, 7, 1]]], [[[10, 7, 1], [10, 4, 3]]],
+        [[[10, 1, 5], [10, 4, 2]]], [[[10, 5, 0], [10, 5, 5]]], [[[10, 8, 3], [10, 4, 1]]],
+        [[[1, 1, 0], [8, 4, 0]]], [[[20, 8, 0], [5, 5, 0]]], [[[10, 2, 1], [20, 3, 2]]],
+        [[[12, 10, 0], [2, 0, 0]]], [[[2, 0, 0], [12, 10, 0]]], [[[10, 2, 1], [40, 5, 4]]],
+        [[[10, 4, 3], [20, 8, 6]]],
+      ],
     })
   })
 
@@ -2106,18 +2063,8 @@ describe('classifyPropertyMove', () => {
       .sort(compareChangeMagnitude).map(row => row.row.targetKey)).toEqual(['b-diluted', 'a-grown'])
   })
 
-  it('calls a move beyond noise improved, declined or mixed by the signals that moved beyond noise', () => {
-    expect(move([answers(7), answers(4)], [answers(3), answers(2)]).bucket).toBe('declined')
-    // Three more named, one fewer cited: the citation wobble is noise, so a gain.
-    expect(move([answers(1), answers(4)], [answers(3), answers(2)])).toMatchObject({ withinNoise: false, bucket: 'improved' })
-    // Three fewer named, two more cited: two answers is still noise, so a loss.
-    expect(move([answers(7), answers(4)], [answers(1), answers(3)]).bucket).toBe('declined')
-    // Three more named, three fewer cited: both beyond noise, neither a gain nor a loss.
-    expect(move([answers(1), answers(4)], [answers(5), answers(2)]).bucket).toBe('mixed')
-    expect(move([answers(5), answers(5)], [answers(0), answers(5)]).bucket).toBe('improved')
-  })
-
   it('never sizes a signal measured in one run only', () => {
+    expect(move([answers(4), answers(4)], [gone, answers(2)])).toMatchObject({ mentionWithinNoise: true, citationWithinNoise: null })
     expect(move([answers(2), gone], [answers(3), answers(3)])).toMatchObject({
       mentionAnswersDelta: null, citationAnswersDelta: 0, withinNoise: false, bucket: 'notComparable', mentionSize: -1,
     })
@@ -2137,7 +2084,7 @@ describe('compareChangeMagnitude', () => {
   const order = (...rows: ReturnType<typeof row>[]) =>
     [...rows].sort(compareChangeMagnitude).map(entry => entry.row.targetKey)
 
-  it('leads with every move beyond noise, sized by its larger signal whichever it is', () => {
+  it('sorts beyond-noise rows first, then both signal sizes, then identity, even when one size is unknown', () => {
     expect(order(
       row('a-wobble', 2, 2, true),
       row('b-wobble', 0, 2, true),
@@ -2146,15 +2093,8 @@ describe('compareChangeMagnitude', () => {
       row('n-both', 3, 3, false),
       row('p-cited', 0, 3, false),
       row('z-cited', 0, 25, false),
-    )).toEqual(['z-cited', 'n-both', 'm-named', 'p-cited', 'a-wobble', 'b-wobble', 'c-wobble'])
-  })
-
-  it('ranks a signal measured in one run only by the other signal, ahead of every row within noise', () => {
-    expect(order(
-      row('a-wobble', 2, 1, true),
       row('b-unsized', -1, 0, false),
       row('c-unsized', 4, -1, false),
-      row('d-named', 3, 0, false),
-    )).toEqual(['c-unsized', 'd-named', 'b-unsized', 'a-wobble'])
+    )).toEqual(['z-cited', 'c-unsized', 'n-both', 'm-named', 'p-cited', 'b-unsized', 'a-wobble', 'b-wobble', 'c-wobble'])
   })
 })

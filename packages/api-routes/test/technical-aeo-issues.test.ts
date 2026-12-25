@@ -1,12 +1,11 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient, migrate, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots,
+  createClient, projects, runs, siteCrawlAttempts, siteCrawlPages, siteCrawlSnapshots,
 } from '@canonry/canonry-db'
 import {
   siteAuditIssuesResponseSchema, siteAuditIssuePagesResponseSchema,
@@ -24,7 +23,6 @@ const evidence = (findings: unknown[], recommendations: string[] = []) => ({
 describe('stored audit issue feed', () => {
   let app: ReturnType<typeof Fastify>
   let db: ReturnType<typeof createClient>
-  let tmp: string
 
   const seed = (name = 'issues', options: { complete?: boolean; cross?: SiteCrawlIssueEvidence | null; createdAt?: string; projectId?: string; trigger?: string } = {}) => {
     const projectId = options.projectId ?? crypto.randomUUID()
@@ -54,14 +52,12 @@ describe('stored audit issue feed', () => {
     return siteAuditIssuesResponseSchema.parse(res.json())
   }
 
-  beforeEach(() => {
-    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-audit-issues-'))
-    db = createClient(path.join(tmp, 'test.db'))
-    migrate(db)
+  beforeAll(() => {
+    db = createTestDatabase()
     app = Fastify()
     app.register(apiRoutes, { db, skipAuth: true })
   })
-  afterEach(async () => { await app.close(); db.$client.close(); fs.rmSync(tmp, { recursive: true, force: true }) })
+  useSharedRouteFixture(() => ({ app, db }))
 
   it('surfaces passing-score findings, ranks actionable before advice, and keeps duplicate membership once', async () => {
     const urls = ['https://issues.example/a', 'https://issues.example/b', 'https://issues.example/c', 'https://issues.example/d']

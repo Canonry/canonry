@@ -196,7 +196,7 @@ export function resetRunTracker() {
 
 export const runTrackerStorageKey = STORAGE_KEY
 
-export function isTerminalRunStatus(status: string) {
+export function isTerminalRunStatus(status: string): boolean {
   return status === 'completed' || status === 'partial' || status === 'failed' || status === 'cancelled'
 }
 
@@ -210,6 +210,10 @@ export function isTerminalRunStatus(status: string) {
  * the window), so this is purely a backstop; a page reload clears it sooner.
  */
 export const STALE_TRACKED_RUN_MS = 10 * 60_000
+
+function trackedRunExpired(present: boolean, trackedAt: number | undefined, now: number, staleMs: number): boolean {
+  return !present && now - (trackedAt ?? 0) >= staleMs
+}
 
 /**
  * Pure give-up rule: return the tracked runs that have aged out of the /runs
@@ -226,7 +230,7 @@ export function selectStaleTrackedRuns(
   staleMs: number,
 ): TrackedRun[] {
   return trackedRuns.filter(
-    (run) => !presentRunIds.has(run.runId) && now - (run.trackedAt ?? 0) >= staleMs,
+    (run) => trackedRunExpired(presentRunIds.has(run.runId), run.trackedAt, now, staleMs),
   )
 }
 

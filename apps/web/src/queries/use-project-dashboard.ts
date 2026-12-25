@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   fetchQueries,
@@ -6,12 +6,13 @@ import {
   fetchRunDetail,
   fetchProjectOverview,
   heyClient,
+  isEmbed,
 } from '../api.js'
 import {
   getApiV1ProjectsByNameOptions,
   getApiV1ProjectsByNameRunsOptions,
 } from '@canonry/canonry-api-client/react-query'
-import { buildProjectCommandCenter } from '../build-dashboard.js'
+import { buildProjectCommandCenter } from '../lib/project-evidence.js'
 import type { ProjectData } from '../build-dashboard.js'
 import type { ProjectCommandCenterVm } from '../view-models.js'
 import { useInitialDashboard } from '../contexts/dashboard-context.js'
@@ -23,6 +24,8 @@ const DASHBOARD_TIMELINE_RUN_LIMIT = 20
 interface ProjectDashboardOptions {
   /** Summary metrics are only consumed by AI Visibility. */
   overview?: boolean
+  /** Show the scheduled check on the embedded overview without loading schedule settings. */
+  watchVisibilitySchedule?: boolean
   /** Full answer history is needed by Simple evidence and the answer drawer. */
   evidence?: boolean
 }
@@ -97,7 +100,7 @@ export function useProjectDashboard(
   // Mirror the multi-location run-grouping logic from `useDashboard`:
   // pick all sibling runs with the same `createdAt` as the latest, so
   // every location's snapshot lands in `latestRunDetails`.
-  const { latestRunIds, latestRunIdsKey, latestVisibilityRevision } = useMemo(() => {
+  const { latestRunIds, latestRunIdsKey, latestVisibilityRevision, selectedQueriesRunId } = useMemo(() => {
     const completed = projectRuns
       .filter(r =>
         (r.status === 'completed' || r.status === 'partial')
@@ -109,6 +112,14 @@ export function useProjectDashboard(
       ? completed.filter(r => r.createdAt === latestCreatedAt).map(r => r.id)
       : []
     return {
+      // Setup asks only the confirmed queries. Until a whole-project check
+      // exists, its frozen report can be read by ID, never as a trend point.
+      // An explicit ID cannot represent several locations or a plan scope.
+      selectedQueriesRunId: latestIds.length === 1
+        && completed.every(run => run.queries?.length && !run.measurementScope && !run.measurementPlanVersionId)
+        && !projectRuns.some(run => run.kind === 'answer-visibility' && run.trigger !== 'probe'
+          && run.createdAt === latestCreatedAt && run.id !== latestIds[0])
+        ? latestIds[0] : undefined,
       latestRunIds: latestIds,
       latestRunIdsKey: [...latestIds].sort().join(','),
       // The trend response depends on the same completed logical sweep as the
@@ -128,9 +139,41 @@ export function useProjectDashboard(
     queryKey: ['project-dashboard-full', project?.id ?? null, latestRunIdsKey || 'none', 'overview'] as const,
     queryFn: async () => ({ project: project!, overview: await fetchProjectOverview(projectName!) }),
     enabled: ready && options.overview === true,
-    staleTime: STATIC_VISIBILITY_STALE_MS,
+    // The schedule may have changed while this tab was closed, without
+    // changing the latest completed run that keys the cached evidence.
+    staleTime: options.watchVisibilitySchedule ? 0 : STATIC_VISIBILITY_STALE_MS,
+    // The due-time read may hit the proxy cache before the scheduler advances.
+    // Reconcile on the visible embed only, even when no new run completes.
+    refetchInterval: options.watchVisibilitySchedule ? 5 * 60_000 : false,
     refetchOnWindowFocus: 'always',
   })
+  const overview = overviewQuery.data?.overview
+  const nextCheck = ready && options.watchVisibilitySchedule && options.overview && overviewQuery.isSuccess
+    && overview?.project.id === project.id
+    ? overview.nextVisibilityCheckAt : undefined
+  const { refetch: refreshOverview } = overviewQuery
+  const [elapsedCheck, setElapsedCheck] = useState<string>()
+  // A dashboard may stay open through the scheduled instant. Immediately retire
+  // the old date and ask once for its replacement, even if no new run finishes.
+  useEffect(() => {
+    if (!nextCheck) return
+    const due = Date.parse(nextCheck)
+    if (!Number.isFinite(due)) return
+    let timer: number
+    const checkClock = () => {
+      const delay = due - Date.now()
+      if (delay > 0) {
+        // Monthly schedules may be farther away than a browser timer permits.
+        timer = window.setTimeout(checkClock, Math.min(delay, 2_147_483_647))
+      } else {
+        setElapsedCheck(nextCheck)
+        void refreshOverview({ cancelRefetch: false })
+      }
+    }
+    checkClock()
+    return () => window.clearTimeout(timer)
+  }, [nextCheck, refreshOverview])
+
   const evidenceQuery = useQuery({
     queryKey: ['project-dashboard-full', project?.id ?? null, latestRunIdsKey || 'none', 'evidence'] as const,
     queryFn: async () => {
@@ -159,7 +202,7 @@ export function useProjectDashboard(
       competitors: [],
       overview: options.overview ? overviewQuery.data?.overview ?? null : null,
     }
-    const built = buildProjectCommandCenter(data)
+    const built = buildProjectCommandCenter(data, isEmbed() ? 'latest' : 'history')
     // Keep injected first-paint metrics while only project metadata refreshes.
     // A settings save must not turn a known baseline into an empty shell.
     if (initialCommandCenter && !(options.overview && overviewQuery.data)) {
@@ -194,10 +237,13 @@ export function useProjectDashboard(
     isLoading,
     isError,
     overviewLoading,
+    nextVisibilityCheckAt: !overviewQuery.isFetching && nextCheck && nextCheck !== elapsedCheck && Date.parse(nextCheck) > Date.now()
+      ? nextCheck : null,
     overviewError: options.overview === true && overviewQuery.isError && !overviewQuery.data,
     evidenceLoading,
     evidenceError: options.evidence === true && evidenceQuery.isError && !evidenceQuery.data,
     latestVisibilityRevision,
+    selectedQueriesRunId,
     competitorHistoryRevision: competitorEvidenceRevision(projectRuns),
     refetch,
   }

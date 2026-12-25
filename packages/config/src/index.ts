@@ -1,4 +1,4 @@
-import { agentProviderIdSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, providerQuotaPolicySchema, resolveProviderModel, schedulableRunKindSchema, type ProviderQuotaPolicy } from '@canonry/canonry-contracts'
+import { agentProviderIdSchema, DEFAULT_VIEWER_RESEARCH_DAILY_RUN_LIMIT, isIndependentRefreshKind, providerQuotaPolicySchema, resolveProviderModel, schedulableRunKindSchema, type ProviderQuotaPolicy } from '@canonry/canonry-contracts'
 import { z } from 'zod'
 
 /** Presentation only. A missing or blank YAML value leaves the opt-in unset. */
@@ -12,6 +12,7 @@ export type AgentReasoningLevel = (typeof AGENT_REASONING_LEVELS)[number]
 export const agentReasoningSchema = z.enum(AGENT_REASONING_LEVELS).nullish()
 export const researchViewerDailyRunLimitSchema = z.number().int().positive().nullish()
 export const dashboardManagedRunKindsSchema = z.array(schedulableRunKindSchema).nullish()
+export const dashboardManagedIntegrationKindsSchema = z.array(schedulableRunKindSchema.refine(isIndependentRefreshKind)).nullish()
 
 /**
  * Which LLM provider Aero reasons with, and the model id for it. Blank leaves

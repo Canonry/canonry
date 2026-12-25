@@ -3,7 +3,7 @@ import {
   measurementV2ExecutionContextSchema,
   measurementV2StableKeySchema,
   measurementV2UsageEdgeSchema,
-} from './measurement-plan-v2.js'
+} from './measurement-run.js'
 import { providerNameSchema } from './provider.js'
 import { queryClassSchema } from './query-class.js'
 import { visibilityReportScopeOptionSchema } from './visibility-report.js'

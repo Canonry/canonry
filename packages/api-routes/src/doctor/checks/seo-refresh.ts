@@ -18,9 +18,10 @@ import {
 } from '@canonry/canonry-contracts'
 import { currentSeoTasks, runs, schedules, seoJobs, seoTasks } from '@canonry/canonry-db'
 import { firstSentence } from '../../notifications/health-copy.js'
-import { nextRunFromSchedule, type ScheduleTiming } from '../../schedule-utils.js'
+import { nextRunFromSchedule, schedulerRunsCron, type ScheduleTiming } from '../../schedule-utils.js'
 import { skippedRefreshProfile } from '../../seo.js'
 import type { CheckDefinition, CheckOutput, DoctorContext, ProjectInfo } from '../types.js'
+import { scheduleOffDetails } from './stored-schedules.js'
 
 /**
  * Are scheduled SEO refreshes still working?
@@ -75,9 +76,18 @@ function seoSyncRuns(projectId: string) {
   return and(eq(runs.projectId, projectId), eq(runs.kind, RunKinds['seo-sync']))
 }
 
-/** The schedule's timing as the scheduler reads it; null when a stored recurrence is corrupt. */
+/**
+ * The schedule's timing as the scheduler reads it; null when a stored
+ * recurrence is corrupt, or when the scheduler cannot run a stored cron (it
+ * never fires, even when the next-run parser reads it: `5/15 * * * *`,
+ * `0 0 1-7 * 1#5`).
+ */
 function scheduleTiming(schedule: ScheduleRow): ScheduleTiming | null {
-  if (!schedule.recurrence) return { cronExpr: schedule.cronExpr, timezone: schedule.timezone, recurrence: null }
+  if (!schedule.recurrence) {
+    return schedulerRunsCron(schedule.cronExpr, schedule.timezone)
+      ? { cronExpr: schedule.cronExpr, timezone: schedule.timezone, recurrence: null }
+      : null
+  }
   const recurrence = calendarRecurrenceSchema.safeParse(schedule.recurrence).data
   return recurrence ? { cronExpr: schedule.cronExpr, timezone: schedule.timezone, recurrence } : null
 }
@@ -216,7 +226,7 @@ function gradeSeoRefresh(ctx: DoctorContext, project: ProjectInfo): CheckOutput 
     .where(and(eq(schedules.projectId, project.id), eq(schedules.kind, SchedulableRunKinds['seo-sync'])))
     .get()
   if (!schedule) return skipped('seo.data.not-scheduled', 'No SEO refresh schedule is set for this project.')
-  if (!schedule.enabled) return skipped('seo.data.not-scheduled', 'The SEO refresh schedule is disabled.')
+  if (!schedule.enabled) return { ...skipped('seo.data.not-scheduled', 'The SEO refresh schedule is disabled.'), details: scheduleOffDetails(SchedulableRunKinds['seo-sync']) }
 
   const name = shellQuote(project.name)
   // Dates read in the schedule's own timezone, the one its firing times were set in.

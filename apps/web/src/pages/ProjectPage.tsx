@@ -15,7 +15,7 @@ import {
   type QueryWorkspace,
 } from '../lib/project-scope.js'
 import { useQueryClient } from '@tanstack/react-query'
-import { COMPETITOR_BULK_ADD_REFUSAL_REASON, COMPETITOR_BULK_ADD_WINDOW_HOURS, compileQueryClassifier, effectiveBrandNames, normalizeQueryText, parseVisibilityReportScopeErrorDetails, RunKinds, RunStatuses, UserRoles } from '@canonry/canonry-contracts'
+import { COMPETITOR_BULK_ADD_REFUSAL_REASON, COMPETITOR_BULK_ADD_WINDOW_HOURS, compileQueryClassifier, effectiveBrandNames, formatZonedTimestamp, normalizeQueryText, parseVisibilityReportScopeErrorDetails, RunKinds, RunStatuses, UserRoles } from '@canonry/canonry-contracts'
 import type { CloudRunTrafficSetup, MeasurementOverviewSort, RunPreviewDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
@@ -59,7 +59,8 @@ import {
   adaptV2MeasurementOverview,
   areV2OverviewPagesCompatible,
 } from '../components/project/advanced-measurement/v2-overview-adapter.js'
-import { formatTimestamp, siteCitationLabel, splitPercentSign } from '../lib/format-helpers.js'
+import { formatTimestamp, splitPercentSign } from '../lib/format-helpers.js'
+import { siteCitationLabel } from '../lib/project-evidence.js'
 import { METRIC_TONE_TEXT_CLASS } from '../lib/tone-helpers.js'
 import { CITATION_NOT_MEASURED } from '../lib/citation-not-measured-copy.js'
 import type { QueryClassLookup } from '../lib/answer-movement.js'
@@ -69,7 +70,6 @@ import { ManagedSweepStatus, managedSweepDate } from '../components/project/Mana
 import { RunAdmissionNoticeView, RunPreviewSummary, useRunAdmission, useRunPreview } from '../components/project/RunAdmissionNotice.js'
 import { providerDisplayName } from '../lib/visibility-trend-helpers.js'
 import {
-  fetchTimeline,
   deleteProject as apiDeleteProject,
   appendQueries as apiAppendQueries,
   removeQueries as apiRemoveQueries,
@@ -122,9 +122,13 @@ import {
   normalizeProviderName,
   resolveAiVisibilityProviderReadiness,
 } from '../lib/ai-visibility-provider-readiness.js'
-import type { ProjectCommandCenterVm, RunHistoryPoint } from '../view-models.js'
+import type { ProjectCommandCenterVm } from '../view-models.js'
 
 export type ProjectPageTab = 'overview' | 'portfolio' | 'search-console' | 'seo-data' | 'journeys' | 'conversions' | 'local' | 'queries' | 'client-queries' | 'discovery' | 'activity' | 'traffic' | 'backlinks' | 'agent-readiness' | 'history' | 'settings'
+
+function sweepPreviewAllowsStart(canStart: boolean | undefined, pending: boolean, failed: boolean): boolean {
+  return !pending && !failed && canStart === true
+}
 
 export function ProjectSweepConfirmation({ open, projectLabel, onOpenChange, onConfirm, onClosed, disabled, leftOut = [], preview, previewPending = false, previewFailed = false, onRetryPreview = () => {} }: {
   open: boolean
@@ -157,7 +161,7 @@ export function ProjectSweepConfirmation({ open, projectLabel, onOpenChange, onC
       <p className="mt-4 text-copy-13 text-secondary">Runs once. Your schedule stays unchanged.</p>
       <div className="mt-6 flex flex-wrap gap-3">
         <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>
-        <WriteButton disabled={disabled || previewPending || previewFailed || preview?.canStart !== true} onClick={onConfirm}>Run project-wide check</WriteButton>
+        <WriteButton disabled={disabled || !sweepPreviewAllowsStart(preview?.canStart, previewPending, previewFailed)} onClick={onConfirm}>Run project-wide check</WriteButton>
       </div>
     </Dialog.Content>
   </Dialog.Portal></Dialog.Root>
@@ -514,7 +518,7 @@ function SearchConsoleSection({
  * The queries Citation gaps counts out of: those with an answer whose sources
  * were checked. The API's gap score uses the same population.
  */
-function citationGapBase(queryCounts: ProjectCommandCenterVm['queryCounts']): number {
+function citationGapBase(queryCounts: { total: number; citationNotMeasured: number }): number {
   return queryCounts.total - queryCounts.citationNotMeasured
 }
 
@@ -739,12 +743,16 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
     commandCenter: model,
     isLoading: dashboardLoading,
     overviewLoading,
+    nextVisibilityCheckAt,
     overviewError,
     isError: dashboardError,
     latestVisibilityRevision,
     competitorHistoryRevision,
     refetch,
-  } = useProjectDashboard(lookupProjectName, { overview: resolvedTab === 'overview' && overviewRequested })
+  } = useProjectDashboard(lookupProjectName, {
+    overview: resolvedTab === 'overview' && overviewRequested,
+    watchVisibilitySchedule: Boolean(embed),
+  })
   const isLoading = (!nameFromContext && projectsListQuery.isLoading) || dashboardLoading
 
   // Not-found state: both context and the projects-list query resolved
@@ -810,6 +818,7 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
     latestVisibilityRevision={latestVisibilityRevision}
     competitorHistoryRevision={competitorHistoryRevision}
     overviewLoading={overviewLoading}
+    nextVisibilityCheckAt={nextVisibilityCheckAt}
     overviewError={overviewError}
     overviewRequested={overviewRequested}
     onRequestOverview={requestOverview}
@@ -1104,6 +1113,41 @@ const MAP_SITE_SCAN_HISTORY_LIMIT = 20
 /** The newest saved sweeps the sentiment backfill offers. */
 const SENTIMENT_BACKFILL_SWEEP_OPTIONS = 5
 
+function awaitingMeasurementMode(hasSetup: boolean, hasPlan: boolean, loadingSetup: boolean, loadingPlan: boolean): boolean {
+  return !hasSetup && !hasPlan && (loadingPlan || loadingSetup)
+}
+
+/** Failed reads offer retry. Pending reads must not send a writer to setup. */
+function sweepReadiness(input: {
+  canWrite: boolean
+  hasInputs: boolean
+  loadingInputs: boolean
+  refreshing: boolean
+  readError: boolean
+  providerReady: boolean | undefined
+  draftRequiresPublication: boolean
+}): 'failed' | 'pending' | 'ready' | 'setup' {
+  if (input.canWrite && input.readError && !input.refreshing) return 'failed'
+  if (input.canWrite && (input.refreshing || input.providerReady === undefined || (!input.hasInputs && input.loadingInputs))) return 'pending'
+  if (input.hasInputs && !input.draftRequiresPublication && input.providerReady === true) return 'ready'
+  return 'setup'
+}
+
+function canConfirmProjectSweep(input: {
+  confirmationProject: string | null
+  projectName: string
+  canWrite: boolean
+  showVisibilityChecks: boolean
+  managed: boolean
+  pending: boolean
+  active: boolean
+  onHold: boolean
+  ready: boolean
+}): boolean {
+  if (input.confirmationProject !== input.projectName || !input.canWrite || !input.showVisibilityChecks || input.managed) return false
+  return input.ready && !input.pending && !input.active && !input.onHold
+}
+
 function ProjectPageContent({
   tab: requestedTab,
   model,
@@ -1111,6 +1155,7 @@ function ProjectPageContent({
   latestVisibilityRevision,
   competitorHistoryRevision,
   overviewLoading,
+  nextVisibilityCheckAt,
   overviewError,
   overviewRequested,
   onRequestOverview,
@@ -1121,6 +1166,7 @@ function ProjectPageContent({
   latestVisibilityRevision: string
   competitorHistoryRevision: string
   overviewLoading: boolean
+  nextVisibilityCheckAt: string | null
   overviewError: boolean
   overviewRequested: boolean
   onRequestOverview: () => void
@@ -1141,7 +1187,8 @@ function ProjectPageContent({
     scope?: string
     class?: string
   }
-  const visibilitySelection = parseVisibilitySelection(projectSearchParams)
+  // Old links can carry operator filters. An embed always covers the whole site.
+  const visibilitySelection = parseVisibilitySelection(isEmbed() ? { queryClass: 'all' } : projectSearchParams)
   const measurementScoped = isMeasurementScoped(visibilitySelection)
   const embedProjectTabs = useMemo(() => effectiveEmbedProjectTabs(getEmbedConfig()), [])
   const queryLimit = useMemo(() => embedQueryLimit(getEmbedConfig()), [])
@@ -1247,13 +1294,11 @@ function ProjectPageContent({
   const [locationFilter, setLocationFilter] = useState<string | undefined>(undefined)
   const [evidenceProvider, setEvidenceProvider] = useState('')
   const [compareLocations, setCompareLocations] = useState(false)
-  const [locationTimeline, setLocationTimeline] = useState<import('../api.js').ApiTimelineEntry[] | null>(null)
-  const [_locationTimelineLoading, setLocationTimelineLoading] = useState(false)
   // Scope and query class come from the URL so a market is a place you can
   // link, bookmark and reload — at hundreds of markets, re-picking one after
   // every navigation IS the interaction. `search` stays local: it changes on
   // every keystroke and belongs in neither the URL nor the history stack.
-  const urlMeasurementView = parseMeasurementViewSearch(projectSearchParams)
+  const urlMeasurementView = parseMeasurementViewSearch(isEmbed() ? {} : projectSearchParams)
   const [advancedMeasurementSearch, setAdvancedMeasurementSearch] = useState<string | undefined>(undefined)
   // Sort is a within-view refinement, not what the page is ABOUT, so it stays
   // in component state rather than the URL alongside scope and class.
@@ -1298,7 +1343,9 @@ function ProjectPageContent({
     staleTime: 0,
     refetchOnMount: 'always',
   })
-  const activeMeasurementPlan = activeMeasurementPlanQuery.data?.active ?? null
+  // Disabled plan reads can still return cached operator data. The embedded
+  // view must use the same project-wide scope on warm and cold loads.
+  const activeMeasurementPlan = isEmbed() ? null : activeMeasurementPlanQuery.data?.active ?? null
 
   // A bookmark outlives the group it names. Once the plan has actually loaded
   // and we can see which groups exist, a URL naming one that does not is
@@ -1402,9 +1449,10 @@ function ProjectPageContent({
   const isPortfolioQueriesLoading = portfolioQueriesQuery.isPending && !hasCachedPortfolioQueries
   const isPortfolioQueriesError = portfolioQueriesQuery.isError && !hasCachedPortfolioQueries
   const hasCachedAdvancedMeasurementReport = advancedMeasurementReportQuery.data !== undefined
+  const measurementSetup = isEmbed() ? undefined : measurementSetupQuery.data
   const advancedMeasurementMode = resolveAdvancedMeasurementMode({
-    activePlanSchemaVersion: measurementSetupQuery.data?.activeSchemaVersion ?? activeMeasurementPlanSchemaVersion,
-    hasDraft: measurementSetupQuery.data?.draft !== null && measurementSetupQuery.data?.draft !== undefined,
+    activePlanSchemaVersion: measurementSetup?.activeSchemaVersion ?? activeMeasurementPlanSchemaVersion,
+    hasDraft: measurementSetup?.draft !== null && measurementSetup?.draft !== undefined,
   })
   const isSimpleOverview = advancedMeasurementMode.surface === 'simple-overview'
   // Demo only: it tells a visitor switching projects why this one looks different.
@@ -1429,10 +1477,12 @@ function ProjectPageContent({
    * cold load and never again. Once both have settled — data or error — `null`
    * means what it says, and the legacy overview is the right answer.
    */
-  const isMeasurementModeUnresolved =
-    measurementSetupQuery.data === undefined
-    && activeMeasurementPlanQuery.data === undefined
-    && (activeMeasurementPlanQuery.isLoading || measurementSetupQuery.isLoading)
+  const isMeasurementModeUnresolved = awaitingMeasurementMode(
+    measurementSetupQuery.data !== undefined,
+    hasCachedMeasurementPlan,
+    measurementSetupQuery.isLoading,
+    activeMeasurementPlanQuery.isLoading,
+  )
   useEffect(() => {
     if (tab === 'overview' && isSimpleOverview && !isMeasurementModeUnresolved) onRequestOverview()
   }, [isMeasurementModeUnresolved, isSimpleOverview, onRequestOverview, tab])
@@ -1473,7 +1523,7 @@ function ProjectPageContent({
   // The trend splits by query class only when there is something on each side
   // and a brand name the metrics route can classify with.
   const trendQueryClassSplit = useMemo(() => {
-    if (!compileQueryClassifier(effectiveBrandNames(model.project))) return false
+    if (isEmbed() || !compileQueryClassifier(effectiveBrandNames(model.project))) return false
     const classes = new Set(visibilityEvidence.map(row => classifyQuery(row.query)))
     return classes.has('branded') && classes.has('non-brand')
   }, [model.project, visibilityEvidence, classifyQuery])
@@ -1494,15 +1544,15 @@ function ProjectPageContent({
     if (activeMeasurementPlan?.plan.schemaVersion !== 2 || !competitorLandscapeGroupKey) return undefined
     return activeMeasurementPlan.plan.groups.find(group => group.stableKey === competitorLandscapeGroupKey)
   }, [activeMeasurementPlan, competitorLandscapeGroupKey])
+  const inlineCompetitors = isEmbed() && isSimpleOverview
   const competitorLandscapeQueryInput = {
     client: heyClient,
     path: { name: projectName },
     query: {
       window: competitorLandscapeWindow,
-      // Simple projects have no class control, so the card asks for the one
-      // class a competitive reading can be built on. Pooling branded queries in
-      // would hand the project its own name back as market share.
-      queryClass: activeMeasurementPlanSchemaVersion === 2 && visibilitySelection.queryClass !== 'unknown' ? visibilitySelection.queryClass : 'non-brand' as const,
+      queryClass: isEmbed() ? 'all' : activeMeasurementPlanSchemaVersion === 2 && visibilitySelection.queryClass !== 'unknown'
+        ? visibilitySelection.queryClass
+        : 'non-brand',
       ...(competitorLandscapeGroupKey ? { groupKey: competitorLandscapeGroupKey } : {}),
       ...(isAdvancedAllMarkets ? { scope: 'all-markets' as const } : {}),
     },
@@ -1537,8 +1587,7 @@ function ProjectPageContent({
   }, [competitorHistoryFocusPending, competitorHistoryOpen])
   const competitiveTitleId = useId()
   const competitiveMetaId = useId()
-  // Historical evidence is read when its disclosure opens.
-  const competitorLandscapeReadEnabled = competitorLandscapeAvailable && competitorHistoryOpen
+  const competitorLandscapeReadEnabled = competitorLandscapeAvailable && (inlineCompetitors || competitorHistoryOpen)
   const competitorLandscapeQuery = useQuery({
     ...getApiV1ProjectsByNameAnalyticsCompetitorsOptions(competitorLandscapeQueryInput),
     enabled: competitorLandscapeReadEnabled,
@@ -1693,6 +1742,7 @@ function ProjectPageContent({
   // presentation slice and can contain five newer failures while a valid
   // baseline still exists.
   const hasVisibilityBaseline = model.queryCounts.total > 0
+  const selectedRunId = isEmbed() && !hasVisibilityBaseline ? evidenceDashboard.selectedQueriesRunId : undefined
 
   // Show every configured location as a filter chip, regardless of whether the
   // current evidence aggregate has rows for it. Multi-location sweeps can land
@@ -1716,22 +1766,29 @@ function ProjectPageContent({
   const draftRequiresPublication = measurementSetupQuery.data?.requiresPublication === true
   const hasMeasurementPlanQueries = activeMeasurementPlan !== null
   const hasVisibilityInputs = hasTrackedQueries || hasMeasurementPlanQueries
-  const visibilityInputsPending = canWrite
-    && !hasVisibilityInputs
-    && ((activeMeasurementPlanQuery.data === undefined && activeMeasurementPlanQuery.isPending)
-      || (needsSimpleEvidence && evidenceDashboard.evidenceLoading))
-  const providerReadinessFailed = canWrite && measurementSetupQuery.isError && !measurementSetupQuery.isFetching
-  const sweepReadinessPending = canWrite
-    && !providerReadinessFailed
-    && (visibilityInputsPending
-      || providerReady === undefined
-      || measurementSetupQuery.isFetching)
-  const sweepPrerequisitesReady = !sweepReadinessPending
-    && !providerReadinessFailed
-    && hasVisibilityInputs
-    && !draftRequiresPublication
-    && providerReady === true
-  const sweepSetupRequired = canWrite && !sweepReadinessPending && !sweepPrerequisitesReady
+  const readiness = sweepReadiness({
+    canWrite,
+    hasInputs: hasVisibilityInputs,
+    loadingInputs: isActiveMeasurementPlanLoading || (needsSimpleEvidence && evidenceDashboard.evidenceLoading),
+    refreshing: measurementSetupQuery.isFetching,
+    readError: measurementSetupQuery.isError,
+    providerReady,
+    draftRequiresPublication,
+  })
+  const providerReadinessFailed = readiness === 'failed'
+  const sweepReadinessPending = readiness === 'pending'
+  const sweepSetupRequired = canWrite && (readiness === 'setup' || providerReadinessFailed)
+  const confirmationAllowed = canConfirmProjectSweep({
+    confirmationProject: sweepConfirmationProject,
+    projectName,
+    canWrite,
+    showVisibilityChecks,
+    managed: managedSweeps,
+    pending: triggerRunMutation.isPending,
+    active: hasActiveVisibilitySweep,
+    onHold: sweepsOnHold,
+    ready: readiness === 'ready',
+  })
   // "Check Agent Readiness" invites the operator to do something not done yet,
   // so it needs the one fact the sweep-readiness flags never carry: whether
   // this project already has an Agent Readiness audit scan.
@@ -1792,63 +1849,12 @@ function ProjectPageContent({
     return configuredLocationLabels
   }, [locationLabelsInEvidence, configuredLocationLabels])
 
-  useEffect(() => {
-    if (!needsSimpleEvidence || locationFilter === undefined || locationFilter === '' || !projectName) {
-      setLocationTimeline(null)
-      setLocationTimelineLoading(false)
-      return
-    }
-    setLocationTimelineLoading(true)
-    fetchTimeline(projectName, locationFilter, 20)
-      .then(tl => { setLocationTimeline(tl); setLocationTimelineLoading(false) })
-      .catch(() => { setLocationTimeline(null); setLocationTimelineLoading(false) })
-  }, [locationFilter, projectName, needsSimpleEvidence])
-
-  // Build a runHistory override map keyed by query::provider from the location-scoped timeline
-  const locationRunHistoryMap = useMemo<Map<string, RunHistoryPoint[]> | null>(() => {
-    if (!locationTimeline) return null
-    const map = new Map<string, RunHistoryPoint[]>()
-    for (const entry of locationTimeline) {
-      for (const [provider, runs] of Object.entries(entry.providerRuns ?? {})) {
-        map.set(`${entry.query}::${provider}`, runs.map(r => ({
-          runId: r.runId,
-          citationState: r.citationState,
-          createdAt: r.createdAt,
-          answerMentioned: r.answerMentioned,
-          visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
-          visibilityTransition: r.visibilityTransition,
-          mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
-          mentionTransition: r.mentionTransition,
-        })))
-      }
-      // Fallback: query-level history when no per-provider data
-      if (!entry.providerRuns || Object.keys(entry.providerRuns).length === 0) {
-        map.set(`${entry.query}::`, entry.runs.map(r => ({
-          runId: r.runId,
-          citationState: r.citationState,
-          createdAt: r.createdAt,
-          answerMentioned: r.answerMentioned,
-          visibilityState: r.visibilityState as RunHistoryPoint['visibilityState'] | undefined,
-          visibilityTransition: r.visibilityTransition,
-          mentionState: r.mentionState as RunHistoryPoint['mentionState'] | undefined,
-          mentionTransition: r.mentionTransition,
-        })))
-      }
-    }
-    return map
-  }, [locationTimeline])
-
-  const filteredEvidence = useMemo(() => {
-    const filtered = locationFilter !== undefined
-      ? visibilityEvidence.filter(e => locationFilter === '' ? !e.location : e.location === locationFilter)
-      : visibilityEvidence
-    if (!locationRunHistoryMap) return filtered
-    return filtered.map(item => {
-      const history = locationRunHistoryMap.get(`${item.query}::${item.provider}`)
-        ?? locationRunHistoryMap.get(`${item.query}::`)
-      return history ? { ...item, runHistory: history } : item
-    })
-  }, [visibilityEvidence, locationFilter, locationRunHistoryMap])
+  // The dashboard already scopes each history to its engine and location.
+  // Filtering those rows keeps the answer and timeline on the same refresh.
+  const filteredEvidence = useMemo(() => locationFilter === undefined
+    ? visibilityEvidence
+    : visibilityEvidence.filter(row => (row.location ?? '') === locationFilter),
+  [visibilityEvidence, locationFilter])
 
   // `if (!model)` branch removed — the wrapper guarantees `model` is set
   // by the time we render `ProjectPageContent`. The wrapper also owns the
@@ -1856,7 +1862,7 @@ function ProjectPageContent({
   // resolved but neither matched the URL's identifier).
 
   async function handleTriggerRun() {
-    if (runPreview.isError || runPreview.isFetching || runPreview.data?.canStart !== true || sweepConfirmationProject !== projectName || !canWrite || !showVisibilityChecks || managedSweeps || triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady) return
+    if (!confirmationAllowed || !sweepPreviewAllowsStart(runPreview.data?.canStart, runPreview.isFetching, runPreview.isError)) return
     try {
       await triggerRunMutation.mutateAsync({
         projectName,
@@ -2166,19 +2172,12 @@ function ProjectPageContent({
     }
   }
 
-  // Overview's date range: only an Advanced portfolio's explicit historical
-  // range, shown in the embed header. Simple shows no range label: its cards
-  // read different windows (latest sweep, the chart's own window), so no one
-  // label is true of the page. An Advanced range is a filter token in the
-  // operator's results toolbar.
-  const overviewRangeLabel = tab === 'overview' && !isSimpleOverview && (visibilitySelection.from || visibilitySelection.to)
-    ? `${visibilitySelection.from?.slice(0, 10) ?? 'First measurement'} to ${visibilitySelection.to?.slice(0, 10) ?? 'Latest measurement'}`
-    : null
   const scopeSlotContent = renderScopeSlot()
   const competitorLandscapeCard = competitorLandscapeAvailable ? (
     <CompetitorLandscape
       window={competitorLandscapeWindow}
       landscape={competitorLandscapeQuery.data}
+      embedProjectName={inlineCompetitors ? projectName : undefined}
       pinnedFallback={competitorLandscapePinnedFallback}
       competitorAliases={competitorAliases}
       competitorAutoAliases={competitorAutoAliases}
@@ -2271,9 +2270,6 @@ function ProjectPageContent({
             <p className="page-subtitle">
               {model.project.canonicalDomain} · {model.contextLabel}
             </p>
-          </div>
-          <div className={managedSweeps ? 'page-header-right min-w-0 flex-wrap sm:shrink sm:justify-end' : 'page-header-right'}>
-            {overviewRangeLabel !== null ? <p className="text-copy-14 text-muted">{overviewRangeLabel}</p> : null}
           </div>
         </div>
       ) : (
@@ -2390,7 +2386,7 @@ function ProjectPageContent({
                   onOpenChange={open => setSweepConfirmationProject(open ? projectName : null)}
                   onConfirm={asyncHandler(handleTriggerRun)}
                   onClosed={() => sweepOpener.current?.focus()}
-                  disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepsOnHold || !sweepPrerequisitesReady}
+                  disabled={!confirmationAllowed}
                   leftOut={sweepLeavesOut}
                   preview={runPreview.data}
                   previewPending={runPreview.isFetching}
@@ -2432,8 +2428,18 @@ function ProjectPageContent({
             canEdit={canWrite && !isEmbed() && !isActiveMeasurementPlanLoading && !isActiveMeasurementPlanError}
             simpleOverview={(
               <>
+          {isEmbed() && nextVisibilityCheckAt && (
+            <p className="mb-3 text-copy-14 text-secondary">
+              Next scheduled check{' '}
+              <time className="text-heading" dateTime={nextVisibilityCheckAt}>
+                {formatZonedTimestamp(nextVisibilityCheckAt, Intl.DateTimeFormat().resolvedOptions().timeZone)}
+              </time>
+            </p>
+          )}
           <section className="mb-6">
-            <VisibilityTrendSection
+            {selectedRunId ? (
+              <CitationVisibilitySection key={selectedRunId} projectName={model.project.name} revision={latestVisibilityRevision} selectedRunId={selectedRunId} />
+            ) : <VisibilityTrendSection
               projectName={model.project.name}
               competitorDomains={competitorDomains}
               competitorAliases={competitorIdentityNames}
@@ -2442,10 +2448,12 @@ function ProjectPageContent({
               classifyQuery={classifyQuery}
               sweepTimes={recentSweepTimes}
               queryClassSplit={trendQueryClassSplit}
-            />
+            />}
           </section>
 
-          {hasVisibilityBaseline && <><section className="mb-6"><details className="av-history" open={competitorDomains.length > 0}>
+          {inlineCompetitors && competitorLandscapeCard && <div className="mb-6">{competitorLandscapeCard}</div>}
+          {hasVisibilityBaseline && <>
+          {!isEmbed() && <section className="mb-6"><details className="av-history" open={competitorDomains.length > 0}>
             {/* The summary is the toggle, so it takes its name from the heading
                 alone; the check it reads is its description. */}
             <summary className="av-card-head" aria-labelledby={competitiveTitleId} aria-describedby={competitiveMetaId}>
@@ -2503,7 +2511,7 @@ function ProjectPageContent({
                   </div>
                 )}
               </div>
-          </details></section>
+          </details></section>}
 
           <div className="mb-6">
             <CitationVisibilitySection projectName={model.project.name} revision={latestVisibilityRevision} />
@@ -2522,10 +2530,10 @@ function ProjectPageContent({
           <OverviewDisclosure
             id="evidence-section"
             title="Query evidence"
-            meta={`${model.queryCounts.total} measured ${model.queryCounts.total === 1 ? 'query' : 'queries'}`}
+            meta={inlineCompetitors && !hasVisibilityBaseline ? undefined : `${model.queryCounts.total} measured ${model.queryCounts.total === 1 ? 'query' : 'queries'}`}
             defaultOpen
           >
-            {model.project.locations.length > 0 && (
+            {!isEmbed() && model.project.locations.length > 0 && (
               <div className="filter-row mb-3" role="toolbar" aria-label="Location filters">
                 <button
                   className={`filter-chip ${locationFilter === undefined ? 'filter-chip-active' : ''}`}
@@ -2651,7 +2659,7 @@ function ProjectPageContent({
               />
             )}
           </details> : null}
-          {competitorLandscapeCard !== null ? (
+          {!inlineCompetitors && competitorLandscapeCard !== null ? (
             <details ref={competitorHistoryRef} className={`visibility-disclosure${isSimpleOverview ? ' page-section-divider' : ''}`} open={competitorHistoryOpen} onToggle={event => setCompetitorHistoryOpenForProject(event.currentTarget.open ? projectName : null)}>
               <summary className="visibility-disclosure-summary"><span className="visibility-disclosure-label">Competitor history</span></summary>
               <div className="visibility-disclosure-panel">{competitorLandscapeCard}</div>

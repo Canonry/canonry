@@ -1,8 +1,10 @@
+import * as google from '@canonry/canonry-integration-google'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client'
-import { apiKeys, createClient, gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscSitemaps, migrate, projects, runs } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, gscDailyTotals, gscQueryDailyTotals, gscSearchData, gscSitemaps, projects, runs } from '@canonry/canonry-db'
 import { apiRoutes, hashApiKey, type ApiRoutesOptions } from '@canonry/canonry-api-routes'
 import type { GscSearchAnalyticsRow, GscSitemap } from '@canonry/canonry-integration-google'
 import type { ApiClient } from '../src/client.js'
@@ -11,13 +13,13 @@ import type { CanonryMcpTool } from '../src/mcp/tool-registry.js'
 
 // Only Google's HTTP calls are replaced. The MCP transport, ApiClient, API
 // route, background sync and database are the real ones.
-const fetchSearchAnalyticsMock = vi.fn<(token: string, property: string, opts: { dimensions?: string[] }) => Promise<GscSearchAnalyticsRow[]>>()
+const fetchSearchAnalyticsMock = vi.fn<(token: string, property: string, opts: { startDate: string; endDate: string; dimensions?: string[] }) => Promise<GscSearchAnalyticsRow[]>>()
 const listSitemapsMock = vi.fn<(token: string, property: string, index?: string) => Promise<GscSitemap[]>>()
-vi.mock('@canonry/canonry-integration-google', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@canonry/canonry-integration-google')>()),
-  fetchSearchAnalytics: (token: string, property: string, opts: { dimensions?: string[] }) => fetchSearchAnalyticsMock(token, property, opts),
-  listSitemaps: (token: string, property: string, index?: string) => listSitemapsMock(token, property, index),
-}))
+beforeEach(() => {
+  vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
+  vi.spyOn(google, 'listSitemaps').mockImplementation(listSitemapsMock)
+  return () => { vi.restoreAllMocks() }
+})
 const { ApiClient: RealApiClient } = await import('../src/client.js')
 const { executeGscSync } = await import('../src/gsc-sync.js')
 const { getGoogleConnection } = await import('../src/google-config.js')
@@ -62,10 +64,10 @@ const sitemap = (pathname: string): GscSitemap => ({
   lastDownloaded: '2026-11-29T00:00:00.000Z', warnings: '0', errors: '0', contents: [{ type: 'web', submitted: '12', indexed: '0' }],
 })
 
-/** Search Console as Google answers each of the sync's three reports. */
+/** Search Console as Google answers each of the sync's three reports, for the days it is asked about. */
 function googleAnswers(): void {
-  fetchSearchAnalyticsMock.mockImplementation(async (_token, _property, opts) => {
-    switch (opts.dimensions?.join(',')) {
+  const report = (dimensions: string | undefined) => {
+    switch (dimensions) {
       case 'date':
         return [row(['2026-11-26']), row(['2026-11-27'])]
       case 'date,query':
@@ -78,7 +80,9 @@ function googleAnswers(): void {
           row(['harborline rooms', `https://${DOMAIN}/rooms`, 'usa', 'DESKTOP', '2026-11-27']),
         ]
     }
-  })
+  }
+  fetchSearchAnalyticsMock.mockImplementation(async (_token, _property, opts) =>
+    report(opts.dimensions?.join(',')).filter(({ keys }) => keys.some(key => key >= opts.startDate && key <= opts.endDate)))
   listSitemapsMock.mockResolvedValue([sitemap('/sitemap.xml'), sitemap('/news.xml')])
 }
 
@@ -91,8 +95,7 @@ let syncs: Promise<unknown>[]
 
 async function start(connected: boolean): Promise<void> {
   const config = testConfig(connected)
-  db = createClient(':memory:')
-  migrate(db)
+  db = createTestDatabase()
   db.insert(projects).values({ id: 'proj-harborline', name: 'harborline', displayName: 'Harborline', canonicalDomain: DOMAIN, country: 'US', language: 'en', createdAt: NOW, updatedAt: NOW }).run()
   db.insert(apiKeys).values({ id: 'writer', name: 'Writer', keyHash: hashApiKey(TOKEN), keyPrefix: TOKEN.slice(0, 9), scopes: ['*'], createdAt: NOW }).run()
   syncs = []
@@ -173,11 +176,13 @@ describe('canonry_gsc_sync through the real API route', () => {
       id: expect.any(String), projectId: 'proj-harborline', kind: 'gsc-sync', status: 'completed', trigger: 'manual',
       createdAt: NOW, startedAt: NOW, finishedAt: NOW, syncSummary: summary,
     })
-    // The route's sync asked Google for the requested window, once per report.
+    // The route's sync asked Google for the requested window, once per report,
+    // and checked its run before each page.
+    const runCheck = expect.any(Function)
     expect(fetchSearchAnalyticsMock.mock.calls.map(([, property, opts]) => [property, opts])).toEqual([
-      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30' }],
-      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', dimensions: ['date'] }],
-      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', dimensions: ['date', 'query'] }],
+      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', beforeRequest: runCheck }],
+      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', dimensions: ['date'], beforeRequest: runCheck }],
+      [PROPERTY, { startDate: '2026-11-20', endDate: '2026-11-30', dimensions: ['date', 'query'], beforeRequest: runCheck }],
     ])
     // The summary counts what is now stored, not what Google sent.
     const runId = String(body.id)

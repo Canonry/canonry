@@ -6,15 +6,15 @@ import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { expect, test } from 'vitest'
 import { ADS_ACTIVATE_SCOPE, ADS_APPROVE_SCOPE, ADS_WRITE_SCOPE } from '@canonry/canonry-contracts'
-import { createClient, migrate, apiKeys, notifications, projects, queries, runs, measurementPlanDrafts } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, apiKeys, notifications, projects, queries, runs, measurementPlanDrafts } from '@canonry/canonry-db'
 import { apiRoutes } from '../src/index.js'
 import type { ApiRoutesOptions } from '../src/index.js'
 
 function buildApp(opts: Partial<Omit<ApiRoutesOptions, 'db'>> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-security-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   const app = Fastify()
   // Google routes register only when a state secret is configured; the

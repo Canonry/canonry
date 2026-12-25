@@ -1,10 +1,12 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import ts from 'typescript'
+import * as ts from 'typescript/ast'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { notFound, validationError } from '@canonry/canonry-contracts'
+import { useSourceParser } from '../../../test-setup/typescript.js'
 import { CliError } from '../src/cli-error.js'
+
+const parseSourceFile = useSourceParser()
 
 const mocks = vi.hoisted(() => ({
   dispatch: vi.fn(),
@@ -79,7 +81,7 @@ const BATCH_COMMAND_FUNCTIONS: ReadonlyArray<readonly [file: string, functions: 
  * `batchIncompleteError({ code: '...' })` that hands its code to one.
  */
 function cliErrorCodesThrownBy(file: string, entryPoints: readonly string[]): string[] {
-  const source = ts.createSourceFile(file, fs.readFileSync(path.join(srcRoot, file), 'utf8'), ts.ScriptTarget.Latest, true)
+  const source = parseSourceFile(path.join(srcRoot, file))
   const functions = new Map<string, ts.FunctionDeclaration>()
   source.forEachChild((node) => {
     if (ts.isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node)
@@ -92,7 +94,7 @@ function cliErrorCodesThrownBy(file: string, entryPoints: readonly string[]): st
       if (options && ts.isObjectLiteralExpression(options)) {
         for (const property of options.properties) {
           if (ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === 'code'
-            && ts.isStringLiteralLike(property.initializer)) {
+            && ts.isStringLiteralLikeNode(property.initializer)) {
             codes.add(property.initializer.text)
           }
         }
@@ -414,6 +416,23 @@ describe('CLI command lifecycle telemetry', () => {
     expect(JSON.parse(notices[0]!)).toMatchObject({ notice: { code: 'NO_PROVIDER' } })
     expect(stdout).not.toHaveBeenCalled()
     expect(mocks.trackFinished).not.toHaveBeenCalled()
+  })
+
+  it('uses the same post-command state for telemetry and the Agent Readiness notice, fresh on each invocation', async () => {
+    const unconfigured = { ...beforeState, project_count: 1 }
+    mocks.dispatch.mockResolvedValue(true)
+    mocks.buildSetupState.mockResolvedValueOnce(afterState).mockResolvedValueOnce(unconfigured).mockResolvedValue(afterState)
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true)
+    const args = ['agent-readiness', 'score', 'demo', '--format', 'json']
+
+    await expect(runCli(args)).resolves.toBe(0)
+    expect(mocks.trackFinished).toHaveBeenLastCalledWith(expect.objectContaining({ setupState: unconfigured }))
+    expect(stderr).toHaveBeenCalledWith(expect.stringContaining('"code":"NO_PROVIDER"'))
+
+    stderr.mockClear()
+    await expect(runCli(args)).resolves.toBe(0)
+    expect(mocks.trackFinished).toHaveBeenLastCalledWith(expect.objectContaining({ setupState: afterState }))
+    expect(stderr).not.toHaveBeenCalled()
   })
 
   it('reads no setup state for a non-handoff command in a machine format with telemetry off', async () => {

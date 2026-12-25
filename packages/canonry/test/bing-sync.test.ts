@@ -1,11 +1,12 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { eq, sql } from 'drizzle-orm'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { BING_RECONNECT_ELSEWHERE, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   bingCrawlStats,
   bingKeywordDemand,
@@ -16,20 +17,16 @@ import {
   sitemapListSyncs,
   bingTrafficDaily,
   createClient,
-  migrate,
   projects,
   queries,
   runs,
 } from '@canonry/canonry-db'
 import { BingApiError, __resetBingThrottleCooldownForTest } from '@canonry/canonry-integration-bing'
+import { bingCredentialFor } from '../src/bing-config.js'
 import { BING_KEYWORD_DEMAND_MAX_PER_SYNC, executeBingSync } from '../src/bing-sync.js'
 import type { CanonryConfig } from '../src/config.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../src/telemetry.js')>()),
-  trackEvent,
-}))
+const trackEvent = captureTelemetryEvents()
 
 // The integration package's fixtures are captured live Bing responses
 // (anonymised), so the sync is exercised against Bing's real field names.
@@ -50,16 +47,16 @@ function buildConfig(siteUrl: string | null = `https://${DOMAIN}/`): CanonryConf
   }
 }
 
-type Responder = (method: string, url: URL) => { status: number; body: string } | undefined
+type Responder = (method: string, url: URL, init: RequestInit) => { status: number; body: string } | undefined
 
 /** Serves each Bing method from its fixture; `override` replaces individual methods. */
 function mockBing(override: Responder = () => undefined): string[] {
   const calls: string[] = []
-  globalThis.fetch = (async (input: string | URL | Request) => {
+  globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input))
     const method = url.pathname.split('/').pop()!
     calls.push(method)
-    const custom = override(method, url)
+    const custom = override(method, url, init)
     if (custom) return new Response(custom.body, { status: custom.status })
     if (method === 'GetConnectedPages' || method === 'GetSiteRoles') {
       return new Response(fixture(`${method}.error.json`), { status: 400 })
@@ -70,15 +67,12 @@ function mockBing(override: Responder = () => undefined): string[] {
 }
 
 describe('executeBingSync', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
   let projectId: string
   let originalFetch: typeof globalThis.fetch
 
   beforeAll(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bing-sync-test-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     projectId = crypto.randomUUID()
     const now = new Date().toISOString()
     db.insert(projects).values({
@@ -106,11 +100,10 @@ describe('executeBingSync', () => {
   })
 
   afterAll(() => {
-    fs.rmSync(tmpDir, { recursive: true, force: true })
+    db.$client.close()
   })
 
   beforeEach(() => {
-    trackEvent.mockReset()
     originalFetch = globalThis.fetch
     __resetBingThrottleCooldownForTest()
     for (const table of [bingTrafficDaily, bingQueryStats, bingPageStats, bingCrawlStats, bingSitemaps, sitemapListSyncs, bingSiteSnapshots, bingKeywordDemand, runs]) {
@@ -183,6 +176,59 @@ describe('executeBingSync', () => {
     expect(demand.filter((row) => row.query === 'garage floor coating')).toHaveLength(3)
   })
 
+  it('keeps the replacement Bing data when a cancelled traffic request returns late', async () => {
+    const replacementCalls = mockBing()
+    const replacementFetch = globalThis.fetch
+    const pending = Promise.withResolvers<Response>()
+    const requested = Promise.withResolvers<string>()
+    globalThis.fetch = (input) => {
+      requested.resolve(new URL(String(input)).pathname.split('/').pop()!)
+      return pending.promise
+    }
+
+    const first = queueRun()
+    const opts = { config: buildConfig(), sleep: instantSleep }
+    const work = executeBingSync(db, first, projectId, opts)
+    expect(await Promise.race([requested.promise, work])).toBe('GetRankAndTrafficStats')
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, first)).run()
+    globalThis.fetch = replacementFetch
+
+    const replacement = queueRun()
+    await expect(executeBingSync(db, replacement, projectId, opts)).resolves.toBe(true)
+    const calls = replacementCalls.length
+    pending.resolve(new Response(fixture('GetRankAndTrafficStats.json'), { status: 200 }))
+    await expect(work).resolves.toBe(false)
+
+    expect(replacementCalls).toHaveLength(calls)
+    expect(run(first)).toMatchObject({ status: RunStatuses.cancelled, finishedAt })
+    // Each sync reports one outcome: the replacement's, then the cancelled one.
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+      expect.objectContaining({ status: 'cancelled', reasonCode: 'CANCELLED_BY_USER' }),
+    ])
+    const traffic = db.select().from(bingTrafficDaily).all()
+    expect(traffic).toHaveLength(4)
+    expect(new Set(traffic.map(row => row.syncRunId))).toEqual(new Set([replacement]))
+  })
+
+  it('reports nothing for a sync cancelled before it started, and one outcome for the next sync', async () => {
+    const calls = mockBing()
+    const cancelled = queueRun()
+    const finishedAt = new Date().toISOString()
+    db.update(runs).set({ status: RunStatuses.cancelled, finishedAt }).where(eq(runs.id, cancelled)).run()
+    await expect(executeBingSync(db, cancelled, projectId, { config: buildConfig(), sleep: instantSleep })).resolves.toBe(false)
+    expect(calls).toEqual([])
+    expect(run(cancelled)).toMatchObject({ status: RunStatuses.cancelled, startedAt: null, finishedAt })
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed')).toEqual([])
+
+    // The same sync, queued and not cancelled, reports its one outcome.
+    await expect(executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep })).resolves.toBe(true)
+    expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').map(([, props]) => props)).toEqual([
+      expect.objectContaining({ status: 'succeeded' }),
+    ])
+  })
+
   it('upserts on a re-sync and drops a sitemap Bing stopped listing', async () => {
     mockBing()
     await executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep })
@@ -240,7 +286,7 @@ describe('executeBingSync', () => {
     // telemetry must count them alongside the other eighteen refreshed rows.
     expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)).toEqual([
       'feature.completed',
-      expect.objectContaining({ status: 'partial', reasonCode: 'HTTP_5XX', operationKind: 'data-refresh', counts: { rows: 30, items: 7, attempts: 7, failures: 1, skipped: 0 }, diagnostics: { phase: 'provider-request', httpStatus: 503, retryCount: 4, remainingWork: 1 } }),
+      expect.objectContaining({ status: 'partial', reasonCode: 'HTTP_5XX', operationKind: 'data-refresh', counts: { rows: 30, items: 7, attempts: 6, failures: 1, skipped: 1 }, diagnostics: { phase: 'provider-request', httpStatus: 503, retryCount: 4, remainingWork: 1 } }),
       { errorCode: 'HTTP_5XX' },
     ])
   })
@@ -311,20 +357,154 @@ describe('executeBingSync', () => {
     ])
   })
 
-  it('refreshes keyword demand only for queries not read in the last week', async () => {
+  it('renews a sign-in once per run, fails at once with the cause when it ends, and works after the next sign-in', async () => {
+    const config = buildConfig()
+    Object.assign(config.bing!, { clientId: 'client-id', clientSecret: 'client-secret' })
+    delete config.bing!.connections![0]!.apiKey
+    db.insert(projects).values({
+      id: 'twin', name: 'twin', displayName: 'Twin', canonicalDomain: DOMAIN, country: 'US', language: 'en', createdAt: '2026-01-01T00:00:00Z', updatedAt: '2026-01-01T00:00:00Z',
+    }).run()
+    onTestFinished(() => { db.delete(projects).where(eq(projects.id, 'twin')).run() })
+    // Bing accepts only the last token it gave out, until the person takes the access back. `then` happens during a call to `at`.
+    const bing = { at: undefined as string | undefined, then: () => {}, ended: false, token: '' }
+    const takeBack = () => { bing.ended = true }
+    const calls = mockBing((method, url, init) => {
+      if (method === bing.at) bing.then()
+      if (method === 'token') {
+        if (bing.ended) return { status: 400, body: '{"error":"invalid_grant"}' }
+        bing.token = `${new URLSearchParams(String(init.body)).get('refresh_token')}-access`
+        return { status: 200, body: JSON.stringify({ access_token: bing.token, token_type: 'bearer', expires_in: 3599 }) }
+      }
+      const accepted = !bing.ended && !url.searchParams.has('apikey') && new Headers(init.headers).get('authorization') === `Bearer ${bing.token}`
+      return accepted ? undefined : { status: 400, body: '{"ErrorCode":18,"Message":"ERROR!!! InvalidToken"}' }
+    })
+    const save = vi.fn((change: (draft: CanonryConfig) => unknown) => change(config))
+    const lastOutcome = () => trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)
+    const failedFor = (reasonCode: string) => ['feature.completed', expect.objectContaining({ status: 'failed', reasonCode }), { errorCode: reasonCode }]
+    /** Signs in, and queues a run for when the access token has run out. */
+    const signIn = (grantId: string, at?: string, then = takeBack) => {
+      Object.assign(bing, { at, then, ended: false })
+      calls.length = 0
+      config.bing!.connections![0]!.oauth = {
+        grantId, accountKey: 'account', accessToken: 'old', refreshToken: `${grantId}-refresh`, tokenExpiresAt: '2026-01-01T01:00:00Z',
+      }
+      return { runId: queueRun(), before: structuredClone(config.bing!.connections![0]!) }
+    }
+    const sync = (runId: string) => executeBingSync(db, runId, projectId, {
+      config, getCredential: project => bingCredentialFor(db, config, project, save), sleep: instantSleep,
+    })
+
+    // One end in each part of a run that carries on after other failures, for each project that can have
+    // made the connection. Only that one may connect again, unless it is gone.
+    const again = 'Sign in again. From the CLI: `canonry bing connect harborline-coatings --sign-in`.'
+    for (const [index, { method, madeBy, repair }] of [
+      { method: 'GetPageStats', madeBy: projectId, repair: again },
+      { method: 'GetCrawlSettings', madeBy: 'deleted-project', repair: again },
+      { method: 'GetKeywordStats', madeBy: 'twin', repair: BING_RECONNECT_ELSEWHERE },
+    ].entries()) {
+      config.bing!.connections![0]!.createdByProjectId = madeBy
+      const { runId, before } = signIn(`grant-${index}`, method)
+      await expect(sync(runId)).rejects.toThrow('The Bing sign-in ended.')
+
+      expect(calls.filter(call => call === 'token')).toHaveLength(2)
+      expect(calls.slice(-2)).toEqual([method, 'token'])
+      expect(run(runId)).toMatchObject({ status: RunStatuses.failed, error: `The Bing sign-in ended. ${repair}` })
+      expect(lastOutcome()).toEqual(failedFor('INVALID_CREDENTIALS'))
+      // What the run read before that stays, and so do the site and the connection.
+      expect(new Set(db.select().from(bingTrafficDaily).all().map(row => row.syncRunId))).toEqual(new Set([runId]))
+      expect(config.bing!.connections).toEqual([
+        { ...before, oauth: { ...before.oauth, accessToken: `grant-${index}-refresh-access`, tokenExpiresAt: expect.any(String) } },
+      ])
+      expect(save).toHaveBeenCalledTimes(index + 1)
+    }
+
+    // Somebody connects an API key or disconnects meanwhile. Every later call would fail for that, so none goes out.
+    const connection = { ...config.bing!.connections![0]!, oauth: undefined }
+    for (const changed of [[{ ...connection, apiKey: 'newer-key' }], []]) {
+      config.bing!.connections = [{ ...connection }]
+      const { runId } = signIn('grant-3', 'GetPageStats', () => { config.bing!.connections = changed })
+      await expect(sync(runId)).rejects.toThrow('The Bing connection changed while Canonry was using it.')
+      expect(calls.at(-1)).toBe('GetPageStats')
+      expect(run(runId)).toMatchObject({ status: RunStatuses.failed, error: 'The Bing connection changed while Canonry was using it. Try again.' })
+      expect(lastOutcome()).toEqual(failedFor('OPERATION_IN_PROGRESS'))
+      expect(config.bing!.connections).toBe(changed)
+    }
+    config.bing!.connections = [{ ...connection }]
+
+    // Tokens that cannot be saved are not used: the next start would not have them.
+    const unsaved = signIn('grant-4')
+    save.mockImplementation(() => { throw new Error('EROFS: read-only file system') })
+    await expect(sync(unsaved.runId)).rejects.toThrow('Canonry could not save the renewed Bing sign-in.')
+    expect(run(unsaved.runId)).toMatchObject({ status: RunStatuses.failed, error: expect.stringContaining('Make sure that the server can write its config.yaml') })
+    expect(lastOutcome()).toEqual(failedFor('INTERNAL'))
+    expect(calls).toEqual(['token'])
+    expect(config.bing!.connections).toEqual([unsaved.before])
+    save.mockReset()
+
+    // A record that lost a part of its sign-in, by hand say, is no connection.
+    for (const part of ['grantId', 'accountKey', 'refreshToken'] as const) {
+      const { runId } = signIn('grant-5')
+      config.bing!.connections![0]!.oauth![part] = ''
+      await expect(sync(runId)).rejects.toThrow('No Bing connection found for this project.')
+      expect(calls).toEqual([])
+    }
+
+    const { runId } = signIn('grant-6')
+    await expect(sync(runId)).resolves.toBe(true)
+    expect(run(runId)).toMatchObject({ status: RunStatuses.completed, error: null })
+    expect(calls.filter(call => call === 'token')).toHaveLength(1)
+    expect(save).toHaveBeenCalledOnce()
+  })
+
+  it('refreshes keyword demand only for queries not read in the last week, and is no success of a sync with none due', async () => {
     const now = new Date('2026-11-04T12:00:00Z')
     db.insert(bingKeywordDemand).values({
       id: crypto.randomUUID(), projectId, query: 'garage floor coating', country: 'us', language: 'en-US',
       date: '2026-10-25', impressions: 10, broadImpressions: 20, syncRunId: null, syncedAt: '2026-11-01T00:00:00Z',
     }).run()
     const asked: string[] = []
+    let answer: (method: string) => ReturnType<Responder> = () => undefined
     mockBing((method, url) => {
       if (method === 'GetKeywordStats') asked.push(url.searchParams.get('q') ?? '')
-      return undefined
+      return answer(method)
     })
-    await executeBingSync(db, queueRun(), projectId, { config: buildConfig(), sleep: instantSleep, now: () => now })
+    const sync = async () => {
+      const runId = queueRun()
+      await executeBingSync(db, runId, projectId, { config: buildConfig(), sleep: instantSleep, now: () => now })
+      return run(runId)
+    }
+    await sync()
     expect(asked).toEqual(['epoxy contractor near me'])
     expect(BING_KEYWORD_DEMAND_MAX_PER_SYNC).toBeGreaterThan(0)
+
+    // Both queries are read now, so each later sync asks Bing for the other six sections only.
+    // A partial run passes for a success, so it takes a section that finished with an answer.
+    const invalid = { status: 400, body: '{"ErrorCode":8,"Message":"ERROR!!! InvalidParameter"}' }
+    const notAuthorized = { status: 400, body: fixture('GetSiteRoles.error.json') }
+    for (const { bing, answers, status, outcome, rows, failures } of [
+      { bing: 'fails every read', answers: () => invalid, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6 },
+      // It refuses the owner's settings to other accounts, which is no failure. Here it refuses the whole site.
+      { bing: 'refuses the account', answers: () => notAuthorized, status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 5 },
+      // One setting of 12 is stored, but their section failed like the others.
+      {
+        bing: 'answers one setting', answers: (method: string) => (method === 'GetCrawlSettings' ? undefined : invalid),
+        status: RunStatuses.failed, outcome: 'failed', rows: 12, failures: 6,
+      },
+      // An empty list is an answer: a new site has no traffic yet.
+      {
+        bing: 'answers one section', answers: (method: string) => (method === 'GetRankAndTrafficStats' ? { status: 200, body: '{"d":[]}' } : invalid),
+        status: RunStatuses.partial, outcome: 'partial', rows: 12, failures: 5,
+      },
+      { bing: 'is back', answers: () => undefined, status: RunStatuses.completed, outcome: 'succeeded', rows: 30, failures: 0 },
+    ]) {
+      answer = answers
+      expect(await sync(), bing).toMatchObject({ status, error: failures === 0 ? null : expect.stringContaining('sitemaps: ') })
+      expect(trackEvent.mock.calls.filter(([event]) => event === 'feature.completed').at(-1)?.[1], bing).toMatchObject({
+        status: outcome, counts: { rows, items: 7, attempts: 6, failures, skipped: 1 },
+        diagnostics: { remainingWork: failures, ...(failures > 0 ? { phase: 'provider-request', httpStatus: 400 } : {}) },
+      })
+    }
+    expect(asked).toEqual(['epoxy contractor near me'])
   })
 
   it('fails the run with the setup step when no site is selected', async () => {

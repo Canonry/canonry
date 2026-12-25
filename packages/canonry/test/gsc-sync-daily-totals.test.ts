@@ -1,40 +1,32 @@
+import * as google from '@canonry/canonry-integration-google'
 import { describe, test, expect, beforeEach, vi } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { asc, eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   runs,
   gscSearchData,
   gscDailyTotals,
+  gscQueryDailyTotals,
   gscDataWatermarks,
 } from '@canonry/canonry-db'
+import { calendarDateRange, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import type { CanonryConfig } from '../src/config.js'
+import { executeGscSync } from '../src/gsc-sync.js'
 
 // --- mock the integration HTTP clients (no network in unit tests) ---
 const fetchSearchAnalyticsMock = vi.fn()
 const inspectUrlMock = vi.fn()
 const refreshAccessTokenMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>(
-    '@canonry/canonry-integration-google',
-  )
-  return {
-    ...actual,
-    fetchSearchAnalytics: (...a: unknown[]) => fetchSearchAnalyticsMock(...a),
-    // The sync also stores the sitemap list; these tests are about search data.
-    listSitemaps: async () => [],
-    inspectUrl: (...a: unknown[]) => inspectUrlMock(...a),
-    refreshAccessToken: (...a: unknown[]) => refreshAccessTokenMock(...a),
-  }
+beforeEach(() => {
+  vi.spyOn(google, 'fetchSearchAnalytics').mockImplementation(fetchSearchAnalyticsMock)
+  vi.spyOn(google, 'inspectUrl').mockImplementation(inspectUrlMock)
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation(refreshAccessTokenMock)
+  vi.spyOn(google, 'listSitemaps').mockResolvedValue([])
+  return () => { vi.restoreAllMocks() }
 })
-
-// Imported AFTER the mock is registered so the module picks up the mocked deps.
-const { executeGscSync } = await import('../src/gsc-sync.js')
 
 const DOMAIN = 'harborline.example.com'
 const PROPERTY = 'sc-domain:harborline.example.com'
@@ -55,13 +47,6 @@ function pacificToday(): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit',
   }).format(new Date())
-}
-
-function createTempDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-gsc-sync-test-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  return { db, tmpDir }
 }
 
 function seedProject(db: ReturnType<typeof createClient>) {
@@ -127,7 +112,7 @@ describe('executeGscSync — fetch window', () => {
     // data stayed a day behind the Search Console UI on every run. Google's
     // delay varies, so the only correct ceiling is today: the API returns the
     // days that exist and omits the rest.
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_window')
@@ -149,8 +134,169 @@ describe('executeGscSync — fetch window', () => {
         .toISOString().slice(0, 10)
       expect((firstCall[2] as { startDate: string }).startDate).toBe(start)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
+  })
+})
+
+describe('executeGscSync — days since the last sync', () => {
+  // The 30th in UTC, still the 29th on Google's Pacific calendar.
+  const today = '2026-11-29'
+  const dayBefore = (days: number) => shiftIsoCalendarDate(today, -days)
+  const tables = [gscSearchData, gscDailyTotals, gscQueryDailyTotals]
+  let db: ReturnType<typeof createClient>
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-30T05:00:00Z') })
+    return () => {
+      db.$client.close()
+      vi.useRealTimers()
+    }
+  })
+
+  /** A project whose stored data ends `days` before today. Its last sync ran `asked` days before today, or yesterday without saying how far it asked. */
+  function away(days: number, asked?: number) {
+    db = createTestDatabase()
+    seedProject(db)
+    db.insert(gscDataWatermarks).values({
+      projectId: 'proj_gsc', dataThroughDate: dayBefore(days), syncedThroughDate: asked === undefined ? null : dayBefore(asked),
+      updatedAt: new Date(Date.now() - (asked ?? 1) * 86_400_000).toISOString(),
+    }).run()
+  }
+
+  /**
+   * One row a day in every report, or in the daily totals alone when Google withholds every query.
+   * A report longer than `maxDays` is over the row limit, so it fails whole.
+   */
+  function googleAnswers(maxDays: number, fails: (report: { dimensions?: string[]; startDate: string; endDate: string }) => boolean = () => false, withheld = false) {
+    fetchSearchAnalyticsMock.mockReset().mockImplementation(async (_token: string, _property: string, report: { startDate: string; endDate: string; dimensions?: string[] }) => {
+      vi.setSystemTime(Date.now() + 1000)
+      const dates = calendarDateRange(report.startDate, report.endDate)
+      const endless = fetchSearchAnalyticsMock.mock.calls.length > 100
+      if (dates.length > maxDays || fails(report) || endless) throw new Error('Search Console refused the report')
+      const row: Record<string, string> = { query: 'harborline', page: `https://${DOMAIN}/`, country: 'usa', device: 'DESKTOP' }
+      const keys = report.dimensions ?? ['query', 'page', 'country', 'device', 'date']
+      if (withheld && keys.includes('query')) return []
+      return dates.map(date => ({ keys: keys.map(key => row[key] ?? date), clicks: 1, impressions: 10, ctr: 0.1, position: 5 }))
+    })
+  }
+
+  async function sync(id: string, days?: number) {
+    seedRun(db, id)
+    await executeGscSync(db, id, 'proj_gsc', { config: testConfig(), days })
+  }
+
+  /** The day of every stored row, per report. */
+  const storedDays = () => tables.map(table => db.select({ date: table.date }).from(table).orderBy(table.date).all().map(row => row.date))
+
+  test('collects every day since the last stored one, in reports no longer than a usual sync', async () => {
+    // Days since the last stored one, days asked for, days to collect, the longest report that fits the row limit, and
+    // days since the last sync. A quiet site has no rows for days it was asked about, and does not start over for them.
+    for (const [since, days, collected, longest, asked] of [
+      [3, undefined, 30, 34], [3, -5, 30, 34], [80, undefined, 81, 34], [80, 7, 81, 11], [600, undefined, 480, 34],
+      [400, undefined, 30, 34, 1], [120, undefined, 84, 34, 80],
+    ] as const) {
+      away(since, asked)
+      googleAnswers(longest)
+      await sync('run_away', days)
+
+      const every = calendarDateRange(dayBefore(collected + 3), today)
+      expect(storedDays(), `${since} days away`).toEqual(tables.map(() => every))
+      // The month check reads which days one sync covered from this shared timestamp.
+      const { updatedAt } = db.select().from(gscDataWatermarks).get()!
+      expect(db.selectDistinct({ createdAt: gscDailyTotals.createdAt }).from(gscDailyTotals).all()).toEqual([{ createdAt: updatedAt }])
+    }
+  })
+
+  test('leaves no hole in the stored days wherever a long sync stops', async () => {
+    // A usual sync, and this many days later one that is longer because of the time away, the days asked for, or both.
+    for (const [later, days] of [[1, 90], [80, undefined], [80, 200]] as const) {
+      for (let answered = 0, complete = false; !complete; answered++) {
+        db = createTestDatabase()
+        seedProject(db)
+        const now = Date.now()
+        vi.setSystemTime(now - later * 86_400_000)
+        googleAnswers(500)
+        await sync('run_usual')
+        const usual = db.select().from(gscDataWatermarks).get()!
+        vi.setSystemTime(now)
+        googleAnswers(500, () => fetchSearchAnalyticsMock.mock.calls.length > answered)
+        complete = await sync('run_long', days).then(() => true, () => false)
+
+        const label = `${later} days later, stopped after ${answered} reports`
+        const watermark = db.select().from(gscDataWatermarks).get()!
+        expect(watermark.dataThroughDate >= usual.dataThroughDate, label).toBe(true)
+        for (const stored of storedDays()) {
+          expect(stored, label).toEqual(calendarDateRange(stored[0]!, stored.at(-1)!))
+          expect(stored.at(-1)! >= watermark.dataThroughDate, label).toBe(true)
+        }
+        if (complete) expect(watermark).toMatchObject({ dataThroughDate: today, syncedThroughDate: today })
+        db.$client.close()
+        vi.setSystemTime(now)
+      }
+    }
+    // A first sync that stops before its third report records no day to go on from.
+    for (const [answered, withheld] of [[1, false], [2, false], [2, true]] as const) {
+      db = createTestDatabase()
+      seedProject(db)
+      const now = Date.now()
+      vi.setSystemTime(now - 45 * 86_400_000)
+      googleAnswers(500, report => (report.dimensions?.length ?? 0) >= answered, withheld)
+      await expect(sync('run_first')).rejects.toThrow('refused')
+      vi.setSystemTime(now)
+      googleAnswers(500, undefined, withheld)
+      await sync('run_next')
+      const every = calendarDateRange(dayBefore(82), today)
+      expect(storedDays(), `first sync stopped after ${answered} reports${withheld ? ', queries withheld' : ''}`).toEqual(withheld ? [[], every, []] : [every, every, every])
+      vi.setSystemTime(now)
+      if (!withheld) db.$client.close()
+    }
+  })
+
+  test('keeps daily syncs going when a first long sync meets an old month it cannot read', async () => {
+    db = createTestDatabase()
+    seedProject(db)
+    const unreadable = dayBefore(50)
+    googleAnswers(500, report => report.startDate <= unreadable && report.endDate >= unreadable)
+    await expect(sync('run_first', 90)).rejects.toThrow('refused')
+    await sync('run_daily')
+    expect(storedDays()).toEqual(tables.map(() => calendarDateRange(dayBefore(33), today)))
+  })
+
+  test('goes on from the last day every report has after one of them fails', async () => {
+    away(80)
+    const start = dayBefore(84)
+    const firstReportEnds = dayBefore(2 * 34)
+    googleAnswers(500, report => report.dimensions?.length === 2 && report.endDate > firstReportEnds)
+    await expect(sync('run_failed')).rejects.toThrow('refused')
+    expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: firstReportEnds, syncedThroughDate: firstReportEnds })
+
+    vi.setSystemTime(new Date('2026-12-01T05:00:00Z'))
+    googleAnswers(500)
+    await sync('run_next')
+    const every = calendarDateRange(start, '2026-11-30')
+    expect(storedDays()).toEqual(tables.map(() => every))
+    expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: '2026-11-30', syncedThroughDate: '2026-11-30' })
+  })
+
+  test('starts a quiet site no earlier after a sync that stopped halfway', async () => {
+    // No rows for two weeks, and asked about through nine days ago. The first of two reports is answered.
+    away(14, 9)
+    const firstReportEnds = dayBefore(11)
+    const starts = []
+    for (const [id, answeredThrough] of [['run_stopped', firstReportEnds], ['run_next', today]] as const) {
+      const asked: string[] = []
+      fetchSearchAnalyticsMock.mockReset().mockImplementation(async (_token: string, _property: string, report: { startDate: string; endDate: string }) => {
+        asked.push(report.startDate)
+        if (report.endDate > answeredThrough) throw new Error('Search Console refused the report')
+        return []
+      })
+      await sync(id, 7).catch(() => undefined)
+      starts.push(asked.sort()[0])
+      // The doctor check takes the days up to this one for proven quiet, so it is never later than this sync asked.
+      expect(db.select().from(gscDataWatermarks).get()).toMatchObject({ dataThroughDate: dayBefore(14), syncedThroughDate: answeredThrough })
+    }
+    expect(starts).toEqual([dayBefore(16), dayBefore(15)])
   })
 })
 
@@ -175,7 +321,7 @@ describe('executeGscSync — data watermark', () => {
   }
 
   test('records the furthest date the sync observed, and how far it asked', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_wm1')
@@ -189,7 +335,7 @@ describe('executeGscSync — data watermark', () => {
       // what makes "zero traffic" distinguishable from "never requested".
       expect(row?.syncedThroughDate).toBe(pacificToday())
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
@@ -198,7 +344,7 @@ describe('executeGscSync — data watermark', () => {
     // quiet stretch makes the observed max walk backward. If the watermark
     // followed it, every anchored window would slide into the past and its
     // totals would move for a reason unrelated to the site.
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
 
@@ -215,13 +361,13 @@ describe('executeGscSync — data watermark', () => {
 
       expect(watermark(db)?.dataThroughDate).toBe(daysAgo(4))
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('advances when real data moves past the stored frontier', async () => {
     // Monotonic means "never backward", not "frozen".
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
 
@@ -235,14 +381,14 @@ describe('executeGscSync — data watermark', () => {
       await executeGscSync(db, 'run_wm5', 'proj_gsc', { config: testConfig() })
       expect(watermark(db)?.dataThroughDate).toBe(daysAgo(3))
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })
 
 describe('executeGscSync — gsc_daily_totals (property total)', () => {
   test('stores property-level daily totals from the dimensions:[date] call', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
       seedRun(db, 'run_1')
@@ -305,12 +451,12 @@ describe('executeGscSync — gsc_daily_totals (property total)', () => {
       const run = db.select().from(runs).where(eq(runs.id, 'run_1')).get()
       expect(run!.status).toBe('completed')
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 
   test('re-sync replaces daily totals for the window (no duplicates)', async () => {
-    const { db, tmpDir } = createTempDb()
+    const db = createTestDatabase()
     try {
       seedProject(db)
 
@@ -339,7 +485,7 @@ describe('executeGscSync — gsc_daily_totals (property total)', () => {
       expect(totals[0]!.clicks).toBe(10)
       expect(totals[0]!.impressions).toBe(100)
     } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true })
+      db.$client.close()
     }
   })
 })

@@ -25,12 +25,11 @@ import {
   type TrackedQueryInput,
 } from '@canonry/canonry-contracts'
 import { queueRunIfProjectIdle } from '@canonry/canonry-api-routes'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   competitors,
-  createClient,
   measurementPlans,
   measurementPlanVersions,
-  migrate,
   projects,
   providerBatches,
   providerBatchRequests,
@@ -77,8 +76,8 @@ export const GEMINI_STANDARD_COST = 1_800
 export function tempDb(prefix = 'canonry-batch-'): DatabaseClient {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   onTestFinished(() => fs.rmSync(dir, { recursive: true, force: true }))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(dir, 'test.db'))
+  onTestFinished(() => { db.$client.close() })
   return db
 }
 
@@ -242,7 +241,7 @@ function parseFakeBody(name: string, body: Record<string, unknown>, model: strin
     provider: name,
     rawResponse: body,
     model,
-    servedModel: `${model}-served`,
+    servedModel: `${model}-2026-07-01`,
     groundingSources: SOURCES,
     searchQueries: [String(body.query)],
     retrievalStatus: 'used',
@@ -263,6 +262,8 @@ export interface FakeAdapterOptions {
   onSyncCall?: (input: TrackedQueryInput, config: ProviderConfig) => void
   /** Make a sync call fail with this message. */
   syncFailure?: (input: TrackedQueryInput) => string | null
+  /** Additional public catalog model ids the adapter recognizes for telemetry. */
+  knownModels?: readonly string[]
 }
 
 /**
@@ -279,7 +280,7 @@ export function fakeAdapter(name: string, options: FakeAdapterOptions = {}): Pro
     displayName: name,
     mode: 'api',
     supportsLocationContext: true,
-    modelRegistry: { defaultModel: `${name}-default`, validationPattern: /./, validationHint: 'any', knownModels: [] },
+    modelRegistry: { defaultModel: `${name}-default`, validationPattern: /./, validationHint: 'any', knownModels: (options.knownModels ?? []).map(id => ({ id, displayName: id, tier: 'standard' as const })) },
     validateConfig(): ProviderHealthcheckResult { return { ok: true, provider: name, message: 'ok' } },
     async healthcheck(): Promise<ProviderHealthcheckResult> { return { ok: true, provider: name, message: 'ok' } },
     buildTrackedQueryRequest: build,

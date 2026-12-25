@@ -5,7 +5,8 @@ import os from 'node:os'
 import crypto from 'node:crypto'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, queries } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, projects, queries } from '@canonry/canonry-db'
 import { apiRoutes, type ApiRoutesOptions } from '../src/index.js'
 
 /**
@@ -28,8 +29,7 @@ afterEach(() => {
 function buildApp(callbacks: Pick<ApiRoutesOptions, 'onProjectCreated'> = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'apply-absent-queries-'))
   cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true, allowLoopbackWebhooks: true, ...callbacks })
   return { app, db }

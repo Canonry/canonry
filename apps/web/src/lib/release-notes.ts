@@ -36,11 +36,106 @@ export interface ReleaseNotes {
 // Stable, user-facing releases, newest first. The badge only features minor and major releases.
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
-    version: '7.166.0',
+    version: '7.206.0',
     // Adding an SEO connection needs write authority and a self-hosted config.
     highlights: ({ whatsNewOnly, canWrite }) => whatsNewOnly || !canWrite ? [] : [{
       title: 'Check market rankings with cloro',
       text: 'Add a cloro connection to get market rankings from cloro, by country or city, on desktop or mobile. When some results were not checked, the row says so, and a rival counts as ahead only when the checked results prove it.',
+    }],
+  },
+  {
+    version: '7.205.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'See when your own site blocks a page from search',
+      text: 'Google and Bing sitemap inspections now also read each page’s robots.txt rules, robots meta tag and X-Robots-Tag header. The inspection list shows which one blocks the page, or “?” when it could not be read.',
+      command: 'canonry google inspections <project>',
+    }] : [],
+  },
+  {
+    version: '7.204.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Doctor checks every connected source and schedule',
+      text: 'Doctor now also warns when Business Profile, ChatGPT Ads, Google Ads, Tag Manager or web analytics is connected with nothing scheduled to refresh it, and when a calendar schedule can never run.',
+      command: 'canonry doctor --project <project>',
+    }] : [],
+  },
+  {
+    version: '7.202.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Doctor flags data that nothing keeps syncing',
+      text: 'Doctor now fails a traffic source with no sync schedule, warns when Search Console, GA4 or Bing has no refresh schedule, and names the command that adds one.',
+      command: 'canonry doctor --project <project>',
+    }] : [],
+  },
+  {
+    version: '7.201.0',
+    highlights: ({ whatsNewOnly }) => [
+      {
+        title: 'Portfolio figures from finished checks only',
+        text: 'Advanced portfolio overview, health and history figures now leave out a check that is still running or stopped early, so a partial check no longer lowers them.',
+      },
+      ...(whatsNewOnly ? [] : [{
+        title: 'Whole numbers for limits and counts',
+        text: 'The CLI and API now refuse a value such as 2.5, 2.0 or 10abc for a limit, page size or count instead of rounding or cutting it. Pass a whole number.',
+      }]),
+    ],
+  },
+  {
+    version: '7.200.0',
+    highlights: ({ canWrite }) => [
+      ...(canWrite ? [{
+        title: 'Separate refresh schedules',
+        text: 'In project settings, give GA4, web analytics or another integration its own schedule to run it separately from the combined refresh.',
+      }] : []),
+      {
+        title: 'AI Visibility reports for large portfolios',
+        text: 'Results by Group, Property, and competitor load faster when you track many queries.',
+      },
+    ],
+  },
+  {
+    version: '7.172.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'One view for all tracked queries',
+      text: 'Embedded dashboards now show all queries together in trends, competitor rankings and engine results. Open a query to see each saved answer.',
+    }],
+  },
+  {
+    version: '7.171.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Clearer answers in embedded dashboards',
+      text: 'See which engines answered the latest check and compare competitors by their share of mentions. When adding a local query, include the city or service area.',
+    }],
+  },
+  {
+    version: '7.170.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Next check in embedded dashboards',
+      text: 'Open AI Visibility in a Simple embedded dashboard to see the next scheduled check in your local time.',
+    }],
+  },
+  {
+    version: '7.169.0',
+    highlights: ({ whatsNewOnly }) => whatsNewOnly ? [] : [{
+      title: 'Mention share in embedded dashboards',
+      text: 'Simple embedded dashboards now show your brand alongside the most mentioned competitors, with counts and percentages for the selected period.',
+    }],
+  },
+  {
+    version: '7.167.0',
+    highlights: ({ canWrite, whatsNewOnly }) => canWrite && !whatsNewOnly ? [{
+      title: 'Check the name before replying to a Google review',
+      text: 'Include the reviewer’s display name in the request. Canonry stops if the name differs at the final check.',
+      command: 'canonry gbp reviews reply --help',
+    }] : [],
+  },
+  {
+    version: '7.166.0',
+    highlights: ({ whatsNewOnly }) => [{
+      title: 'Faster startup',
+      text: whatsNewOnly
+        ? 'The dashboard loads less code when you open your project list.'
+        : 'The dashboard loads less code when you open your project list, and CLI commands start faster.',
     }],
   },
   {

@@ -101,6 +101,25 @@ const CATALOG_TTL_MS = 5_000
 const POOL_IDLE_MS = 60_000
 const POOL_MAX_AGE_MS = 5 * 60_000
 
+interface GatewayCapacity {
+  grantFull: boolean
+  userFull: boolean
+  globalFull: boolean
+}
+
+function gatewayCapacity(grant: number, user: number, total: number): GatewayCapacity {
+  return { grantFull: grant >= MAX_GRANT_SESSIONS, userFull: user >= MAX_USER_SESSIONS, globalFull: total >= MAX_SESSIONS }
+}
+
+function catalogReadOnly(readOnly: boolean | undefined, destructive: boolean | undefined): boolean {
+  return readOnly === true && destructive === false
+}
+
+// An eviction must free a slot in every saturated pool simultaneously.
+function canEvictLease(active: boolean, grantFull: boolean, sameGrant: boolean, userFull: boolean, sameUser: boolean): boolean {
+  return !active && (!grantFull || sameGrant) && (!userFull || sameUser)
+}
+
 /**
  * Terminates both MCP transports. Routing and authority are supplied only by
  * the authenticated grant; neither headers nor tool arguments choose a host.
@@ -229,12 +248,16 @@ export class GatewayProxy {
       if (idle) { idle.active = true; return idle }
     }
     const sameUser = (lease: Lease) => lease.binding.tenantId === binding.tenantId && lease.binding.userId === binding.userId
-    const grantFull = [...this.leases].filter(lease => lease.binding.grantId === binding.grantId).length >= MAX_GRANT_SESSIONS
-    const userFull = [...this.leases].filter(sameUser).length >= MAX_USER_SESSIONS
-    const globalFull = this.leases.size >= MAX_SESSIONS
+    let grantCount = 0
+    let userCount = 0
+    for (const lease of this.leases) {
+      if (lease.binding.grantId === binding.grantId) grantCount++
+      if (sameUser(lease)) userCount++
+    }
+    const { grantFull, userFull, globalFull } = gatewayCapacity(grantCount, userCount, this.leases.size)
     if (grantFull || userFull || globalFull) {
-      const idle = [...this.leases].filter(lease => !lease.active
-        && (!grantFull || lease.binding.grantId === binding.grantId) && (!userFull || sameUser(lease)))
+      const idle = [...this.leases].filter(lease =>
+        canEvictLease(lease.active, grantFull, lease.binding.grantId === binding.grantId, userFull, sameUser(lease)))
         .sort((left, right) => left.lastUsedAt - right.lastUsedAt).at(0)
       if (!idle) return undefined
       await this.retire(idle)
@@ -498,7 +521,7 @@ export class GatewayProxy {
         for (let page = 0; page < MAX_CATALOG_PAGES; page++) {
           const result = await upstream.client.request({ method: 'tools/list', params: cursor !== undefined ? { cursor } : {} }, ListToolsResultSchema, { signal, timeout: this.timeoutMs })
           for (const tool of result.tools) {
-            if (tool.annotations?.readOnlyHint !== true || tool.annotations.destructiveHint !== false || tools.has(tool.name)) {
+            if (!catalogReadOnly(tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint) || tools.has(tool.name)) {
               throw ProtocolError.fromError(-32603, 'Upstream catalog violates the read-only contract.')
             }
             tools.set(tool.name, tool)
@@ -517,7 +540,7 @@ export class GatewayProxy {
       } finally { if (upstream.catalogLoading === loading) upstream.catalogLoading = undefined }
     }
     const tool = upstream.catalog.tools.get(name)
-    if (!tool || tool.annotations?.readOnlyHint !== true || tool.annotations.destructiveHint !== false) {
+    if (!tool || !catalogReadOnly(tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint)) {
       throw ProtocolError.fromError(-32602, 'Tool is not available in the approved read-only catalog.')
     }
     return tool
@@ -626,7 +649,7 @@ export class GatewayProxy {
       }
       if (request.method === 'tools/list') {
         const catalog = ListToolsResultSchema.parse(result)
-        if (catalog.tools.some(tool => tool.annotations?.readOnlyHint !== true || tool.annotations.destructiveHint !== false)) {
+        if (catalog.tools.some(tool => !catalogReadOnly(tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint))) {
           throw ProtocolError.fromError(-32603, 'Upstream catalog violates the read-only contract.')
         }
         // Validate with the SDK, but retain extension fields on the original

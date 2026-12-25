@@ -3,7 +3,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createClient, gaAiReferrals, gaTrafficSnapshots, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { createClient, gaAiReferrals, gaTrafficSnapshots, projects } from '@canonry/canonry-db'
 import { backfillAiReferralPaths, backfillNormalizedPaths } from '../src/commands/backfill.js'
 
 const NOW = '2026-10-03T12:00:00.000Z'
@@ -21,8 +22,7 @@ describe('stored path repair query plans', () => {
 
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-path-repair-plan-'))
-    db = createClient(path.join(directory, 'canonry.db'))
-    migrate(db)
+    db = createTestDatabase(path.join(directory, 'canonry.db'))
     for (const id of ['one', 'two']) {
       db.insert(projects).values({
         id, name: `project-${id}`, displayName: id, canonicalDomain: `${id}.example`,

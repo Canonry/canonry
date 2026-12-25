@@ -2,7 +2,9 @@
 // JS plugin (`.oxlintrc.json` → `jsPlugins`). The rules use the ESLint rule
 // format, which oxlint runs. Their scopes and exemptions live in
 // `.oxlintrc.json`; every guard has its own rule id (see docs/GUARDS.md).
+import noDuplicateTest from './no-duplicate-test.js'
 import { noInlinePercentRule } from './no-inline-percent.js'
+import { noFreshTestMigrations, noProductTestTools } from './product-test-cost.js'
 import { noSecondQueryClassifierRule } from './no-second-query-classifier.js'
 import { createRestrictedSyntaxRule } from './restricted-syntax.js'
 
@@ -60,6 +62,9 @@ const rawHttpCliRule = createRestrictedSyntaxRule({
 export default {
   meta: { name: 'canonry-guards' },
   rules: {
+    'no-duplicate-test': noDuplicateTest,
+    'no-product-test-tools': noProductTestTools,
+    'no-fresh-test-migrations': noFreshTestMigrations,
     'no-inline-ga4-dimension': inlineGa4DimensionRule,
     'no-inline-ai-hostname': inlineAiHostnameRule,
     'no-raw-http-web': rawHttpWebRule,

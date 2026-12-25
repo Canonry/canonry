@@ -104,6 +104,11 @@ export function brandKeyFromText(value: string): string {
   return brandWords(value).join('')
 }
 
+/** Letter and digit floors count Unicode code points in the normalized key. */
+export function brandKeyLength(key: string): number {
+  return [...key].length
+}
+
 /** Approved aliases compiled once, so one list can be reused across many texts. */
 export interface BrandAliasMatcher {
   readonly keys: ReadonlySet<string>

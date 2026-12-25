@@ -1,3 +1,4 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
 import type {
   GA4AiReferralHistoryEntry,
@@ -11,13 +12,11 @@ const mockGaSocialReferralHistory = vi.fn()
 const mockGaSessionHistory = vi.fn()
 const mockGaCoverage = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    gaAiReferralHistory: mockGaAiReferralHistory,
-    gaSocialReferralHistory: mockGaSocialReferralHistory,
-    gaSessionHistory: mockGaSessionHistory,
-    gaCoverage: mockGaCoverage,
-  }),
+mockApiClient(() => ({
+  gaAiReferralHistory: mockGaAiReferralHistory,
+  gaSocialReferralHistory: mockGaSocialReferralHistory,
+  gaSessionHistory: mockGaSessionHistory,
+  gaCoverage: mockGaCoverage,
 }))
 
 /** Capture `process.stdout.write` (the jsonl path) rather than console.log. */

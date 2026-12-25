@@ -1,5 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { projects } from '@canonry/canonry-db'
+import * as google from '@canonry/canonry-integration-google'
+import * as analytics from '@canonry/canonry-integration-google-analytics'
 import { AGENT_PROVIDER_IDS } from '@canonry/canonry-contracts'
+import { enablePage, GA4_DATA_API } from '../../contracts/test/fixtures/google-refusals.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { GA_AUTH_CHECKS } from '../src/doctor/checks/ga-auth.js'
 import { PROVIDERS_CHECKS } from '../src/doctor/checks/providers.js'
 import type { DoctorContext, ProjectInfo } from '../src/doctor/types.js'
@@ -10,28 +15,29 @@ const verifyConnectionMock = vi.fn()
 const verifyConnectionWithTokenMock = vi.fn()
 const refreshAccessTokenMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-google-analytics', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google-analytics')>('@canonry/canonry-integration-google-analytics')
-  return {
-    ...actual,
-    verifyConnection: (...args: unknown[]) => verifyConnectionMock(...args),
-    verifyConnectionWithToken: (...args: unknown[]) => verifyConnectionWithTokenMock(...args),
-  }
+beforeAll(() => {
+  vi.spyOn(analytics, 'verifyConnection').mockImplementation((...args) => verifyConnectionMock(...args))
+  vi.spyOn(analytics, 'verifyConnectionWithToken').mockImplementation((...args) => verifyConnectionWithTokenMock(...args))
+  vi.spyOn(google, 'refreshAccessToken').mockImplementation((...args) => refreshAccessTokenMock(...args))
 })
-
-vi.mock('@canonry/canonry-integration-google', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-google')>('@canonry/canonry-integration-google')
-  return {
-    ...actual,
-    refreshAccessToken: (...args: unknown[]) => refreshAccessTokenMock(...args),
-  }
-})
+afterAll(() => { vi.restoreAllMocks() })
 
 const project: ProjectInfo = {
   id: 'p1',
   name: 'demo',
   canonicalDomain: 'example.com',
   displayName: 'Demo',
+}
+
+/** A database in which project `p2` shares the domain, and with it the connection. */
+function dbWithSibling() {
+  const db = createTestDatabase()
+  onTestFinished(() => { db.$client.close() })
+  db.insert(projects).values({
+    id: 'p2', name: 'sibling', displayName: 'Sibling', canonicalDomain: project.canonicalDomain, country: 'US', language: 'en',
+    createdAt: '2026-04-01T00:00:00.000Z', updatedAt: '2026-04-01T00:00:00.000Z',
+  }).run()
+  return db
 }
 
 function gaStore(record?: Ga4CredentialRecord | null): Ga4CredentialStore {
@@ -166,17 +172,29 @@ describe('ga.auth.connection', () => {
     expect(result.details).toMatchObject({ propertyId: '987654321', authMethod: 'oauth' })
   })
 
-  it('reports refresh-failed when OAuth refresh throws', async () => {
-    refreshAccessTokenMock.mockRejectedValue(new Error('invalid_grant'))
-    const result = await gaCheck.run({
-      db: {} as DoctorContext['db'],
+  it.each([
+    {
+      cause: 'a sign-in that ended', madeBy: 'p1', status: 400, code: 'invalid_grant',
+      summary: 'The Google sign-in ended.',
+      remediation: 'Reconnect Google Analytics 4 from the project. From the CLI: `canonry google connect demo --type ga4`. The saved data and property stay.',
+    },
+    {
+      cause: 'a sign-in that ended and another project made', madeBy: 'p2', status: 400, code: 'invalid_grant',
+      summary: 'The Google sign-in ended.',
+      remediation: 'Reconnect Google Analytics 4 from the project that made the connection, which is another project with this domain. '
+        + 'From the CLI: `canonry google connect <project> --type ga4`. The saved data and property stay.',
+    },
+  ])('reports refresh-failed with the repair for $cause', async ({ madeBy, status, code, summary, remediation }) => {
+    const error = `Token refresh failed (${status}): ${code}`
+    refreshAccessTokenMock.mockRejectedValue(new google.GoogleAuthError(error, undefined, code))
+    expect(await gaCheck.run({
+      db: dbWithSibling(),
       project,
-      googleConnectionStore: googleStoreWithGa4({}),
+      googleConnectionStore: googleStoreWithGa4({ createdByProjectId: madeBy }),
       getGoogleAuthConfig: () => ({ clientId: 'client', clientSecret: 'secret' }),
+    })).toEqual({
+      status: 'fail', code: 'ga.auth.refresh-failed', summary, remediation, details: { propertyId: '987654321', authMethod: 'oauth', error },
     })
-    expect(result.status).toBe('fail')
-    expect(result.code).toBe('ga.auth.refresh-failed')
-    expect(result.details).toMatchObject({ authMethod: 'oauth', error: 'invalid_grant' })
   })
 
   it('reports refresh-unreachable when the OAuth token host cannot be reached', async () => {
@@ -193,6 +211,22 @@ describe('ga.auth.connection', () => {
     expect(result.code).toBe('ga.auth.refresh-unreachable')
     expect(result.summary).toBe('Could not reach Google to refresh the GA4 token: fetch failed (ECONNREFUSED connecting to oauth2.googleapis.com at 0.0.0.0:443)')
     expect(result.details).toMatchObject({ authMethod: 'oauth' })
+  })
+
+  it('reports refresh-unreachable, with no step to reconnect, when Google has an outage', async () => {
+    refreshAccessTokenMock.mockRejectedValue(new google.GoogleAuthError('Token refresh failed (503): backend error'))
+    expect(await gaCheck.run({
+      db: {} as DoctorContext['db'],
+      project,
+      googleConnectionStore: googleStoreWithGa4({}),
+      getGoogleAuthConfig: () => ({ clientId: 'client', clientSecret: 'secret' }),
+    })).toMatchObject({
+      status: 'fail',
+      code: 'ga.auth.refresh-unreachable',
+      summary: 'Google could not refresh the GA4 token just now: Token refresh failed (503): backend error',
+      remediation: 'Try again later. The sign-in was not tested.',
+      details: { propertyId: '987654321', authMethod: 'oauth' },
+    })
   })
 
   it('reports verify-unreachable when the GA4 Data API cannot be reached', async () => {
@@ -221,6 +255,40 @@ describe('ga.auth.connection', () => {
     expect(result.status).toBe('fail')
     expect(result.code).toBe('ga.auth.verify-failed')
     expect(result.details).toMatchObject({ authMethod: 'oauth' })
+  })
+
+  it.each([
+    { authMethod: 'service-account', propertyId: '123456' },
+    { authMethod: 'oauth', propertyId: '987654321' },
+  ])('reports api-disabled, not a rejected account, when the Analytics Data API is off: $authMethod', async ({ authMethod, propertyId }) => {
+    const api = { ...GA4_DATA_API, projectNumber: '123456789', enableUrl: enablePage(GA4_DATA_API.service) }
+    const off = new analytics.GA4ApiError('The Google Analytics Data API is not enabled.', 403, undefined, api)
+    refreshAccessTokenMock.mockResolvedValue({ access_token: 'tok', expires_in: 3600 })
+    verifyConnectionMock.mockRejectedValue(off)
+    verifyConnectionWithTokenMock.mockRejectedValue(off)
+    const key: Ga4CredentialRecord = {
+      projectName: 'demo', propertyId: '123456', clientEmail: 'svc@project.iam', privateKey: 'key',
+      createdAt: '2026-04-01T00:00:00.000Z', updatedAt: '2026-04-01T00:00:00.000Z',
+    }
+    const result = await gaCheck.run({
+      db: {} as DoctorContext['db'],
+      project,
+      ga4CredentialStore: gaStore(authMethod === 'service-account' ? key : null),
+      googleConnectionStore: googleStoreWithGa4({}),
+      getGoogleAuthConfig: () => ({ clientId: 'client', clientSecret: 'secret' }),
+    })
+    expect(result).toEqual({
+      status: 'fail',
+      code: 'ga.auth.api-disabled',
+      summary: 'The Google Analytics Data API is not enabled for your Google Cloud project (project 123456789).',
+      remediation: `Enable it on this page, wait a few minutes, then try again: ${api.enableUrl}`,
+      details: { propertyId, authMethod, ...api },
+      alert: {
+        label: 'Google API is off',
+        line: "The Google Analytics Data API is off, so GA4 data didn't refresh.",
+        next: `Enable it on this page: ${api.enableUrl}`,
+      },
+    })
   })
 
   it('reports no-property-selected for OAuth connection without propertyId', async () => {

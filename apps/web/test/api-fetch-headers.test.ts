@@ -1,6 +1,7 @@
-import { test, expect, onTestFinished, describe } from 'vitest'
+import { test, expect, onTestFinished, describe, vi } from 'vitest'
+import { postApiV1ProjectsByNameQueryTrackingPreview } from '@canonry/canonry-api-client'
 
-import { appendEmbedRenderToken, connectServerTrafficWordpress, fetchProjects, installBacklinks, loginWithPassword, recordOnboardingEvent, triggerGscSync } from '../src/api.js'
+import { appendEmbedRenderToken, connectServerTrafficWordpress, fetchProjects, fetchSchedules, heyClient, installBacklinks, loginWithPassword, recordOnboardingEvent, triggerGscSync } from '../src/api.js'
 
 /**
  * After the hey-api migration the SDK calls `fetch(new Request(...))` —
@@ -57,6 +58,22 @@ function withEmbedRenderToken(token: string): () => void {
     window.__CANONRY_CONFIG__ = previous
   }
 }
+
+test('the dashboard requests independent timers only for schedule lists', async () => {
+  const capability = 'x-canonry-integration-schedules'
+  const observed: Observed[] = []
+  onTestFinished(mockFetch(request => {
+    observed.push(request)
+    return jsonResponse([])
+  }))
+  onTestFinished(withEmbedRenderToken('render-token'))
+  await fetchSchedules('demo site')
+  await fetchProjects()
+  expect(observed.map(request => [request.path, request.headers.get(capability)])).toEqual([
+    ['/api/v1/projects/demo%20site/schedules?token=render-token', 'true'],
+    ['/api/v1/projects?token=render-token', null],
+  ])
+})
 
 describe('apiFetch Content-Type header', () => {
   test('omits Content-Type on POST without body (Fastify rejects empty JSON bodies)', async () => {
@@ -161,7 +178,30 @@ describe('apiFetch Content-Type header', () => {
 
     expect(observed?.path).toBe('/api/v1/projects/demo/google/gsc/sync?token=render-token-body')
     expect(observed?.method).toBe('POST')
-    expect(observed?.body).toBeTruthy()
+    expect(observed?.headers.get('content-type')).toBe('application/json')
+    expect(observed?.body).toBe('{"days":7}')
+  })
+
+  test('cancelling a save cancels the request that got the embed render token', async () => {
+    const caller = new AbortController()
+    let sentUrl = ''
+    vi.stubGlobal('fetch', async (request: Request) => {
+      sentUrl = request.url
+      caller.abort()
+      request.signal.throwIfAborted()
+      return jsonResponse({})
+    })
+    const restoreConfig = withEmbedRenderToken('render-token-cancel')
+    onTestFinished(() => {
+      vi.unstubAllGlobals()
+      restoreConfig()
+    })
+
+    const body = { additions: [], removals: [{ queryId: 'q-1' }], expectedWorkspaceVersion: `qtw_${'a'.repeat(64)}` }
+    const result = await postApiV1ProjectsByNameQueryTrackingPreview({ client: heyClient, path: { name: 'demo' }, body, signal: caller.signal })
+
+    expect(sentUrl).toContain('/query-tracking/preview?token=render-token-cancel')
+    expect(result.error).toHaveProperty('name', 'AbortError')
   })
 
   test('only appends the embed render token to same-origin canonical API paths', () => {

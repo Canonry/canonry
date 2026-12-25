@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { eq, sql } from 'drizzle-orm'
-import { aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly, createClient, gaAcquisitionDaily, gaLeadEventsDaily, gaSearchLandingWindows, gaSyncCoverage, gscDailyTotals, gscSearchData, gscUrlInspections, migrate, projects, querySnapshots, runs, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { aiReferralEventsHourly, backlinkDomains, backlinkSummaries, crawlerEventsHourly, gaAcquisitionDaily, gaLeadEventsDaily, gaSearchLandingWindows, gaSyncCoverage, gscDailyTotals, gscSearchData, gscUrlInspections, projects, querySnapshots, runs, siteCrawlAttempts, siteCrawlEdges, siteCrawlPages, siteCrawlSnapshots, trafficSources, type DatabaseClient } from '@canonry/canonry-db'
 import { CitationStates, MentionIdentities, RunKinds, RunStatuses, RunTriggers, VerificationStatuses, type RunKind, type RunTrigger } from '@canonry/canonry-contracts'
 import { captureWebflowSeoProjectSignals, captureWebflowSeoSignals, filterWebflowSeoProjectSignals, filterWebflowSeoSignals } from '../src/webflow-seo-signals.js'
 import { measurementPlanV2Fixture, publishPlanV2, seedPlanV2Sweep } from './measurement-plan-v2-fixture.js'
@@ -17,8 +18,7 @@ const future = '2026-11-11T12:00:00.000Z'
 let db: DatabaseClient
 
 beforeEach(() => {
-  db = createClient(':memory:')
-  migrate(db)
+  db = createTestDatabase()
   for (const id of ['project-one', 'project-two']) {
     db.insert(projects).values({
       id, name: id, displayName: 'Example Brand', canonicalDomain: 'example.com',

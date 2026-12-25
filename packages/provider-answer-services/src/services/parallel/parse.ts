@@ -6,6 +6,7 @@ import {
   type AnswerSource,
   type AnswerSourceSpan,
   type Completion,
+  type CompletionStatus,
   type UsageObservation,
 } from '@canonry/canonry-contracts'
 import type { AnswerServiceParseContext, ParsedAnswer } from '../../core/types.js'
@@ -150,26 +151,38 @@ function failureMessage(error: unknown): string {
  * synchronous and documents no way to fetch it later, so it is recorded and
  * never read as an answer.
  */
+function parallelCompletion(status: string | null, answer: string | null, id: string | null): CompletionStatus {
+  if (status === 'queued' || status === 'in_progress') {
+    return id === null ? CompletionStatuses.failed : CompletionStatuses.pending
+  }
+  if (status === 'incomplete') return CompletionStatuses.partial
+  if (status === 'completed' || status === null) {
+    if (answer === 'completed') return CompletionStatuses.complete
+    if (answer === 'incomplete' || (status === 'completed' && answer !== null)) return CompletionStatuses.partial
+  }
+  return CompletionStatuses.failed
+}
+
 function completionOf(body: Record<string, unknown>, messages: readonly Record<string, unknown>[], context: AnswerServiceParseContext): Completion {
   const status = nonEmptyString(body.status)
   const id = nonEmptyString(body.id)
+  const answerStatus = messageStatus(messages)
   const base: Completion = {
-    status: CompletionStatuses.failed,
+    status: parallelCompletion(status, answerStatus, id),
     finishReason: null,
     upstreamStatus: status,
     upstreamRequestId: id ?? context.headerRequestId,
     upstreamJobId: null,
     error: null,
   }
-  const answerStatus = messageStatus(messages)
+  if (base.status === CompletionStatuses.complete) return base
   switch (status) {
     case 'completed':
       if (answerStatus === null) return { ...base, error: 'Parallel returned no answer message.' }
-      if (answerStatus !== 'completed') return { ...base, status: CompletionStatuses.partial, error: `The answer message is ${answerStatus}, although the response is completed.` }
-      return { ...base, status: CompletionStatuses.complete }
+      return { ...base, error: `The answer message is ${answerStatus}, although the response is completed.` }
     case 'incomplete': {
       const reason = nonEmptyString(asRecord(body.incomplete_details)?.reason)
-      return { ...base, status: CompletionStatuses.partial, finishReason: reason, error: `Parallel stopped before the answer was finished (${reason ?? 'no reason given'}).` }
+      return { ...base, finishReason: reason, error: `Parallel stopped before the answer was finished (${reason ?? 'no reason given'}).` }
     }
     case 'failed':
       return { ...base, error: failureMessage(body.error) }
@@ -178,10 +191,9 @@ function completionOf(body: Record<string, unknown>, messages: readonly Record<s
     case 'queued':
     case 'in_progress':
       if (!id) return { ...base, error: `Parallel returned an unfinished response (${status}) without an id.` }
-      return { ...base, status: CompletionStatuses.pending, upstreamJobId: id, error: `Parallel had not finished (${status}). The Responses API offers no way to fetch the answer later.` }
+      return { ...base, upstreamJobId: id, error: `Parallel had not finished (${status}). The Responses API offers no way to fetch the answer later.` }
     case null:
-      if (answerStatus === 'completed') return { ...base, status: CompletionStatuses.complete }
-      if (answerStatus === 'incomplete') return { ...base, status: CompletionStatuses.partial, error: 'The answer message is incomplete.' }
+      if (base.status === CompletionStatuses.partial) return { ...base, error: 'The answer message is incomplete.' }
       return { ...base, error: 'The response carried no status and no completed answer message.' }
     default:
       return { ...base, error: `Parallel returned an unrecognized status "${status}".` }
@@ -194,6 +206,10 @@ function completionOf(body: Record<string, unknown>, messages: readonly Record<s
  * counted from the trail; a complete response shows every one, so zero is
  * known there and unknown otherwise.
  */
+function trailCountKnown(complete: boolean, count: number): boolean {
+  return complete || count > 0
+}
+
 function usageOf(body: Record<string, unknown>, trail: SearchTrail, complete: boolean): UsageObservation {
   const usage = unknownUsageObservation()
   const reported = asRecord(body.usage)
@@ -203,8 +219,8 @@ function usageOf(body: Record<string, unknown>, trail: SearchTrail, complete: bo
     const reasoning = count(asRecord(reported.output_tokens_details)?.reasoning_tokens)
     if (input !== null || output !== null || reasoning !== null) usage.tokens = { input, output, reasoning, basis: 'approximate' }
   }
-  if (complete || trail.searchCount > 0) usage.searches = { count: trail.searchCount, basis: 'derived-from-evidence' }
-  if (complete || trail.pageReadCount > 0) usage.pageReads = { count: trail.pageReadCount, basis: 'derived-from-evidence' }
+  if (trailCountKnown(complete, trail.searchCount)) usage.searches = { count: trail.searchCount, basis: 'derived-from-evidence' }
+  if (trailCountKnown(complete, trail.pageReadCount)) usage.pageReads = { count: trail.pageReadCount, basis: 'derived-from-evidence' }
   return usage
 }
 

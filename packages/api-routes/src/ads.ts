@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import type { FastifyInstance, FastifyRequest } from 'fastify'
 import { eq, and, asc, desc, gt, gte, lt, lte, ne, inArray, or, isNull, isNotNull, sql } from 'drizzle-orm'
 import {
+  integerInput,
   ADS_WRITE_SCOPE,
   AdsActivationEntityTypes,
   AdsAdGroupBillingEventTypes,
@@ -2435,6 +2436,8 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
     const row = app.db.select().from(adsConnections)
       .where(eq(adsConnections.projectId, project.id)).get()
 
+    // The key first: if config.yaml cannot be saved, the connection stays whole and a retry works.
+    const removedFromConfig = opts.adsCredentialStore?.removeConnection(project.name) ?? false
     if (row) {
       app.db.transaction((tx) => {
         tx.delete(adsConnections).where(eq(adsConnections.id, row.id)).run()
@@ -2447,7 +2450,6 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
         }))
       })
     }
-    const removedFromConfig = opts.adsCredentialStore?.removeConnection(project.name) ?? false
     verificationCache.delete(project.id)
 
     const response: AdsDisconnectResponse = { disconnected: Boolean(row) || removedFromConfig }
@@ -2488,7 +2490,7 @@ export async function adsRoutes(app: FastifyInstance, opts: AdsRoutesOptions): P
     const project = resolveProject(app.db, request.params.name)
     const parsed = adsGeoSearchQuerySchema.safeParse({
       q: request.query.q,
-      limit: request.query.limit === undefined ? undefined : Number(request.query.limit),
+      limit: integerInput(request.query.limit),
     })
     if (!parsed.success) {
       throw validationError('Invalid ads geo search query', { issues: parsed.error.issues })

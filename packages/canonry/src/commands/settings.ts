@@ -3,7 +3,7 @@ import { createApiClient } from '../client.js'
 import { CliError, EXIT_SYSTEM_ERROR, isMachineFormat } from '../cli-error.js'
 import { setGoogleAuthConfig } from '../google-config.js'
 import { formatDurationSeconds, ProviderConnectionTestStatuses } from '@canonry/canonry-contracts'
-import type { ProviderConnectionLastTestDto, ProviderConnectionSettingsDto, ProviderConnectionTestStatus, ProviderSettingsUpdateRequest } from '@canonry/canonry-contracts'
+import type { BingSettingsSummaryDto, BingSettingsUpdateRequest, ProviderConnectionLastTestDto, ProviderConnectionSettingsDto, ProviderConnectionTestStatus, ProviderSettingsUpdateRequest } from '@canonry/canonry-contracts'
 import { printJson } from '../cli-output.js'
 
 function getClient() {
@@ -125,6 +125,26 @@ export async function showSettings(format?: string): Promise<void> {
 
   console.log('\nGoogle OAuth:\n')
   console.log(`  ${settings.google.configured ? 'configured' : 'not configured'}`)
+
+  console.log('\nBing Webmaster Tools:\n')
+  printBingSettings(settings.bing)
+}
+
+function printBingSettings(bing: BingSettingsSummaryDto): void {
+  console.log(`  Access:       ${bing.configured ? 'configured' : 'no saved API key and no connected project'}`)
+  if (!bing.oauth) return // A server older than the sign-in.
+  console.log(`  Sign-in:      ${bing.oauth.configured ? 'configured' : 'not configured'}`)
+  console.log(`  Redirect URI: ${bing.oauth.redirectUri ?? 'unknown; set publicUrl in config.yaml, then restart Canonry'}`)
+}
+
+export async function setBing(update: BingSettingsUpdateRequest, format?: string): Promise<void> {
+  const result = await getClient().updateBingSettings(update)
+  if (isMachineFormat(format)) {
+    printJson(result)
+    return
+  }
+  console.log('Bing settings saved.\n')
+  printBingSettings(result)
 }
 
 export async function reloadProviders(format?: string): Promise<void> {

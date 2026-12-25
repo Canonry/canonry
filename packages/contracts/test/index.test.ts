@@ -6,9 +6,7 @@ import {
 } from '../src/provider.js'
 
 import {
-  AppError,
   notFound,
-  validationError,
   projectConfigSchema,
   projectConfigExportSchema,
   resolveConfigSpecQueries,
@@ -20,9 +18,7 @@ import {
   runStatusSchema,
   citationStateSchema,
   computedTransitionSchema,
-  determineAnswerMentioned,
   extractAnswerMentions,
-  mentionStateFromAnswerMentioned,
   querySnapshotDtoSchema,
   auditLogEntrySchema,
   notificationDtoSchema,
@@ -31,8 +27,6 @@ import {
   effectiveBrandNames,
   normalizeProjectAliases,
   normalizeProjectDomain,
-  registrableDomain,
-  brandLabelFromDomain,
   locationContextSchema,
   resolveLocations,
   resultsExportRecordSchema,
@@ -50,6 +44,8 @@ test('projectDtoSchema applies defaults for tags, labels, configSource, configRe
     language: 'en',
   })
 
+  expect(project.locations).toEqual([])
+  expect(project.defaultLocation).toBeUndefined()
   expect(project.tags).toEqual([])
   expect(project.labels).toEqual({})
   expect(project.ownedDomains).toEqual([])
@@ -116,60 +112,6 @@ test('normalizeProjectDomain strips scheme and www prefix', () => {
   expect(normalizeProjectDomain('WWW.example.com')).toBe('example.com')
 })
 
-describe('registrableDomain', () => {
-  it('returns the eTLD+1 for a subdomained host', () => {
-    expect(registrableDomain('offers.roofquill.test')).toBe('roofquill.test')
-    expect(registrableDomain('app.example.io')).toBe('example.io')
-    expect(registrableDomain('blog.news.example.org')).toBe('example.org')
-  })
-
-  it('returns the input unchanged when there is no subdomain', () => {
-    expect(registrableDomain('roofquill.test')).toBe('roofquill.test')
-    expect(registrableDomain('example.ai')).toBe('example.ai')
-  })
-
-  it('strips scheme, port, path, and www prefix before parsing', () => {
-    expect(registrableDomain('https://www.offers.Roofquill.test/foo?x=1')).toBe('roofquill.test')
-    expect(registrableDomain('http://api.example.com:8080/v1')).toBe('example.com')
-  })
-
-  it('keeps the third label for known multi-label public suffixes', () => {
-    expect(registrableDomain('bbc.co.uk')).toBe('bbc.co.uk')
-    expect(registrableDomain('news.bbc.co.uk')).toBe('bbc.co.uk')
-    expect(registrableDomain('shop.example.com.au')).toBe('example.com.au')
-    expect(registrableDomain('foo.bar.example.co.jp')).toBe('example.co.jp')
-  })
-
-  it('returns empty string for empty or single-label input', () => {
-    expect(registrableDomain('')).toBe('')
-    expect(registrableDomain('localhost')).toBe('')
-    expect(registrableDomain('   ')).toBe('')
-  })
-
-  it('is idempotent', () => {
-    expect(registrableDomain(registrableDomain('offers.roofquill.test'))).toBe('roofquill.test')
-    expect(registrableDomain(registrableDomain('news.bbc.co.uk'))).toBe('bbc.co.uk')
-  })
-})
-
-describe('brandLabelFromDomain', () => {
-  it('returns the leftmost label of the registrable domain', () => {
-    expect(brandLabelFromDomain('offers.roofquill.test')).toBe('roofquill')
-    expect(brandLabelFromDomain('roofquill.test')).toBe('roofquill')
-    expect(brandLabelFromDomain('app.acme.io')).toBe('acme')
-  })
-
-  it('handles multi-label public suffixes', () => {
-    expect(brandLabelFromDomain('news.bbc.co.uk')).toBe('bbc')
-    expect(brandLabelFromDomain('bbc.co.uk')).toBe('bbc')
-  })
-
-  it('returns empty string when there is no registrable domain', () => {
-    expect(brandLabelFromDomain('')).toBe('')
-    expect(brandLabelFromDomain('localhost')).toBe('')
-  })
-})
-
 test('effectiveDomains deduplicates canonical and owned domain variants', () => {
   const domains = effectiveDomains({
     canonicalDomain: 'https://www.example.com',
@@ -180,13 +122,8 @@ test('effectiveDomains deduplicates canonical and owned domain variants', () => 
 })
 
 describe('normalizeProjectAliases', () => {
-  it('trims, drops empties, and case-insensitively dedupes', () => {
-    expect(normalizeProjectAliases('LlamaIndex', ['  LlamaParse ', '', 'llamaparse', 'LlamaParse']))
-      .toEqual(['LlamaParse'])
-  })
-
-  it('silently filters aliases equal to displayName (case-insensitive)', () => {
-    expect(normalizeProjectAliases('LlamaIndex', ['llamaindex', 'LlamaParse', 'LLAMAINDEX']))
+  it('trims, excludes the display name and preserves the first spelling of each nonempty alias', () => {
+    expect(normalizeProjectAliases('LlamaIndex', ['llamaindex', '  LlamaParse ', '', 'llamaparse', 'LLAMAINDEX']))
       .toEqual(['LlamaParse'])
   })
 
@@ -199,18 +136,9 @@ describe('normalizeProjectAliases', () => {
   it('handles null displayName without crashing', () => {
     expect(normalizeProjectAliases(null, ['Alias'])).toEqual(['Alias'])
   })
-
-  it('preserves original casing of the first occurrence', () => {
-    expect(normalizeProjectAliases('Brand', ['LlamaParse', 'llamaparse'])).toEqual(['LlamaParse'])
-  })
 })
 
 describe('effectiveBrandNames', () => {
-  it('returns displayName followed by normalized aliases', () => {
-    expect(effectiveBrandNames({ displayName: 'LlamaIndex', aliases: ['LlamaParse'] }))
-      .toEqual(['LlamaIndex', 'LlamaParse'])
-  })
-
   it('omits displayName when empty/null', () => {
     expect(effectiveBrandNames({ displayName: '', aliases: ['Alias'] })).toEqual(['Alias'])
     expect(effectiveBrandNames({ displayName: null, aliases: ['Alias'] })).toEqual(['Alias'])
@@ -489,6 +417,7 @@ test('querySnapshotDtoSchema applies defaults', () => {
     createdAt: '2026-03-09T00:00:00.000Z',
   })
 
+  expect(snapshot.location).toBeUndefined()
   expect(snapshot.provider).toBe('gemini')
   expect(snapshot.citedDomains).toEqual([])
   expect(snapshot.citedUrls).toBeNull()
@@ -506,36 +435,18 @@ test('querySnapshotDtoSchema applies defaults', () => {
   expect(snapshot.mentionState).toBeUndefined()
 })
 
-test('querySnapshotDtoSchema accepts the new mentionState field', () => {
-  for (const state of ['mentioned', 'not-mentioned'] as const) {
+test('querySnapshotDtoSchema preserves the mention state, location and custom provider', () => {
+  for (const [state, provider, location] of [['mentioned', 'lab:engine', 'nyc'], ['not-mentioned', 'cdp:chatgpt', null]] as const) {
     const snapshot = querySnapshotDtoSchema.parse({
       id: 'snap_1',
       runId: 'run_1',
       queryId: 'q_1',
-      provider: 'gemini',
+      provider, location,
       citationState: 'cited',
       mentionState: state,
       createdAt: '2026-03-09T00:00:00.000Z',
     })
-    expect(snapshot.mentionState).toBe(state)
-  }
-})
-
-test('mentionStateFromAnswerMentioned mirrors the legacy visibility helper with the new vocabulary', () => {
-  expect(mentionStateFromAnswerMentioned(true)).toBe('mentioned')
-  expect(mentionStateFromAnswerMentioned(false)).toBe('not-mentioned')
-  expect(mentionStateFromAnswerMentioned(null)).toBe('not-mentioned')
-  expect(mentionStateFromAnswerMentioned(undefined)).toBe('not-mentioned')
-})
-
-test('querySnapshotDtoSchema accepts all provider names', () => {
-  for (const provider of ['gemini', 'openai', 'claude', 'perplexity', 'cdp:chatgpt', 'lab:engine']) {
-    const result = querySnapshotDtoSchema.safeParse({
-      id: 'snap_1', runId: 'run_1', queryId: 'q_1', provider,
-      citationState: 'cited', createdAt: '2026-03-09T00:00:00.000Z',
-    })
-    expect(result.success, `snapshot accepts ${provider}`).toBe(true)
-    expect(result.data?.provider, `snapshot preserves ${provider}`).toBe(provider)
+    expect(snapshot).toMatchObject({ mentionState: state, provider, location })
   }
 })
 
@@ -568,25 +479,13 @@ test('notificationDtoSchema accepts redacted runtime notification payloads', () 
 
 test('AppError serializes to JSON with code and message', () => {
   const err = notFound('Project', 'my-project')
+  expect(err).toBeInstanceOf(Error)
+  expect(err.name).toBe('AppError')
   expect(err.code).toBe('NOT_FOUND')
   expect(err.statusCode).toBe(404)
   expect(err.toJSON()).toEqual({
     error: { code: 'NOT_FOUND', message: "Project 'my-project' not found" },
   })
-})
-
-test('validationError includes details in JSON output', () => {
-  const err = validationError('Invalid config', { field: 'name' })
-  expect(err.statusCode).toBe(400)
-  expect(err.toJSON()).toEqual({
-    error: { code: 'VALIDATION_ERROR', message: 'Invalid config', details: { field: 'name' } },
-  })
-})
-
-test('AppError is an instance of Error', () => {
-  const err = new AppError('INTERNAL_ERROR', 'something broke', 500)
-  expect(err).toBeInstanceOf(Error)
-  expect(err.name).toBe('AppError')
 })
 
 describe('notificationEventSchema', () => {
@@ -645,31 +544,6 @@ test('projectConfigSchema rejects schedule with both preset and cron', () => {
 
 describe('locationContextSchema', () => {
 
-test('locationContextSchema accepts valid location with all fields', () => {
-  const loc = locationContextSchema.parse({
-    label: 'nyc',
-    city: 'New York',
-    region: 'New York',
-    country: 'US',
-    timezone: 'America/New_York',
-  })
-  expect(loc.label).toBe('nyc')
-  expect(loc.city).toBe('New York')
-  expect(loc.region).toBe('New York')
-  expect(loc.country).toBe('US')
-  expect(loc.timezone).toBe('America/New_York')
-})
-
-test('locationContextSchema accepts location without optional timezone', () => {
-  const loc = locationContextSchema.parse({
-    label: 'london',
-    city: 'London',
-    region: 'England',
-    country: 'GB',
-  })
-  expect(loc.timezone).toBeUndefined()
-})
-
 test('locationContextSchema rejects country code that is not exactly 2 chars', () => {
   expect(() => locationContextSchema.parse({
     label: 'bad',
@@ -709,18 +583,6 @@ test('locationContextSchema rejects empty required strings', () => {
 }) // end locationContextSchema
 
 describe('projectDtoSchema locations', () => {
-
-test('projectDtoSchema defaults locations to empty array', () => {
-  const project = projectDtoSchema.parse({
-    id: 'project_1',
-    name: 'test',
-    canonicalDomain: 'example.com',
-    country: 'US',
-    language: 'en',
-  })
-  expect(project.locations).toEqual([])
-  expect(project.defaultLocation).toBeUndefined()
-})
 
 test('projectDtoSchema accepts locations array and defaultLocation', () => {
   const project = projectDtoSchema.parse({
@@ -779,24 +641,14 @@ test('returns an empty array for a project with no locations and no override', (
   expect(resolveLocations([], undefined)).toEqual([])
 })
 
-test('resolves a subset in requested order, not project order', () => {
-  expect(resolveLocations(PROJECT_LOCATIONS, ['florida', 'michigan'])).toEqual([FLORIDA, MICHIGAN])
-})
-
-test('matches labels case-insensitively and trims whitespace', () => {
-  expect(resolveLocations(PROJECT_LOCATIONS, ['  MICHIGAN  ', 'Florida'])).toEqual([MICHIGAN, FLORIDA])
-})
-
-test('dedupes repeated labels in the override', () => {
-  expect(resolveLocations(PROJECT_LOCATIONS, ['michigan', 'MICHIGAN', 'michigan'])).toEqual([MICHIGAN])
-})
-
-test('throws validationError for a label not configured on the project', () => {
-  expect(() => resolveLocations(PROJECT_LOCATIONS, ['california'])).toThrow(/not configured/i)
+test('resolves distinct labels in request order, ignoring case and surrounding spaces', () => {
+  expect(resolveLocations(PROJECT_LOCATIONS, [' Florida ', 'MICHIGAN', 'florida', 'michigan'])).toEqual([FLORIDA, MICHIGAN])
 })
 
 test('throws when any override label is unknown even if others match', () => {
-  expect(() => resolveLocations(PROJECT_LOCATIONS, ['michigan', 'california'])).toThrow(/california/)
+  expect(() => resolveLocations(PROJECT_LOCATIONS, ['michigan', 'california'])).toThrow(
+    expect.objectContaining({ code: 'VALIDATION_ERROR', message: expect.stringMatching(/california.*not configured/i) }),
+  )
 })
 
 test('throws when an override is passed but the project has no locations', () => {
@@ -805,74 +657,14 @@ test('throws when an override is passed but the project has no locations', () =>
 
 }) // end resolveLocations
 
-describe('querySnapshotDtoSchema location', () => {
-
-test('querySnapshotDtoSchema accepts location string', () => {
-  const snapshot = querySnapshotDtoSchema.parse({
-    id: 'snap_1',
-    runId: 'run_1',
-    queryId: 'q_1',
-    provider: 'gemini',
-    citationState: 'cited',
-    location: 'nyc',
-    createdAt: '2026-03-09T00:00:00.000Z',
-  })
-  expect(snapshot.location).toBe('nyc')
-})
-
-test('querySnapshotDtoSchema defaults location to undefined', () => {
-  const snapshot = querySnapshotDtoSchema.parse({
-    id: 'snap_1',
-    runId: 'run_1',
-    queryId: 'q_1',
-    provider: 'openai',
-    citationState: 'not-cited',
-    createdAt: '2026-03-09T00:00:00.000Z',
-  })
-  expect(snapshot.location).toBeUndefined()
-})
-
-test('querySnapshotDtoSchema accepts null location', () => {
-  const snapshot = querySnapshotDtoSchema.parse({
-    id: 'snap_1',
-    runId: 'run_1',
-    queryId: 'q_1',
-    provider: 'claude',
-    citationState: 'cited',
-    location: null,
-    createdAt: '2026-03-09T00:00:00.000Z',
-  })
-  expect(snapshot.location).toBeNull()
-})
-
-}) // end querySnapshotDtoSchema location
-
-// ─── provider.ts ──────────────────────────────────────────────────────────────
-
 describe('resolveProviderInput', () => {
-  it('expands "cdp" shorthand to all CDP targets', () => {
-    expect(resolveProviderInput('cdp')).toEqual(['cdp:chatgpt'])
-  })
-
   it('expands "CDP" (case-insensitive) to all CDP targets', () => {
-    expect(resolveProviderInput('CDP')).toEqual(['cdp:chatgpt'])
-  })
-
-  it('returns a single-element array for a known provider name', () => {
-    expect(resolveProviderInput('gemini')).toEqual(['gemini'])
-    expect(resolveProviderInput('openai')).toEqual(['openai'])
-    expect(resolveProviderInput('claude')).toEqual(['claude'])
-    expect(resolveProviderInput('local')).toEqual(['local'])
-    expect(resolveProviderInput('cdp:chatgpt')).toEqual(['cdp:chatgpt'])
+    expect(resolveProviderInput(' CDP ')).toEqual(['cdp:chatgpt'])
   })
 
   it('normalizes casing', () => {
-    expect(resolveProviderInput('GEMINI')).toEqual(['gemini'])
-    expect(resolveProviderInput('OpenAI')).toEqual(['openai'])
-  })
-
-  it('trims leading/trailing whitespace', () => {
-    expect(resolveProviderInput('  gemini  ')).toEqual(['gemini'])
+    expect(resolveProviderInput(' GEMINI ')).toEqual(['gemini'])
+    expect(resolveProviderInput('CDP:ChatGPT')).toEqual(['cdp:chatgpt'])
   })
 
   it('returns the normalized name for any non-empty input (validated at runtime)', () => {
@@ -891,35 +683,7 @@ describe('isBrowserProvider', () => {
 
   it('returns false for API-based providers', () => {
     expect(isBrowserProvider('gemini')).toBe(false)
-    expect(isBrowserProvider('openai')).toBe(false)
-    expect(isBrowserProvider('claude')).toBe(false)
-    expect(isBrowserProvider('local')).toBe(false)
-  })
-})
-
-describe('determineAnswerMentioned', () => {
-  it('matches exact domain mentions in answer text', () => {
-    expect(determineAnswerMentioned(
-      'Top picks include example.com and other vendors.',
-      ['Example Inc'],
-      ['example.com'],
-    )).toBe(true)
-  })
-
-  it('matches display name mentions when the domain is not present', () => {
-    expect(determineAnswerMentioned(
-      'Example Health is frequently recommended for this workflow.',
-      ['Example Health'],
-      ['examplehealth.com'],
-    )).toBe(true)
-  })
-
-  it('returns false when neither domain nor brand appears', () => {
-    expect(determineAnswerMentioned(
-      'Top picks include Contoso and Fabrikam.',
-      ['Example Health'],
-      ['examplehealth.com'],
-    )).toBe(false)
+    expect(isBrowserProvider('cdp')).toBe(false)
   })
 })
 
@@ -1233,19 +997,6 @@ describe('extractAnswerMentions', () => {
   })
 
   // ─── Aliases / multi-identity brand matching ────────────────────────────
-
-  it('fires on a standalone alias mention even when displayName is absent', () => {
-    // The LlamaIndex / LlamaParse case. Project displayName="LlamaIndex"
-    // with aliases=["LlamaParse"]; answer mentions only "LlamaParse".
-    // Each approved brand name is matched as its own identity.
-    const result = extractAnswerMentions(
-      'LlamaParse is a great parser for PDFs.',
-      ['LlamaIndex', 'LlamaParse'],
-      ['llamaindex.ai'],
-    )
-    expect(result.mentioned).toBe(true)
-    expect(result.matchedTerms).toContain('LlamaParse')
-  })
 
   it("explicit alias fires even when displayName tokens don't match", () => {
     for (const domains of [

@@ -10,7 +10,9 @@ import type { FastifyRequest } from 'fastify'
 import { forbidden } from '@canonry/canonry-contracts'
 
 /** HTTP methods that change something. Safe methods are never checked. */
-const WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
+export function isWriteMethod(method: string): boolean {
+  return method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE'
+}
 
 /** What a browser is told when a write arrives from somewhere that is not the dashboard. */
 export const FOREIGN_ORIGIN_MESSAGE =
@@ -68,7 +70,7 @@ function assertOriginMatchesHost(request: FastifyRequest): void {
 
 export function assertSameOriginWrite(request: FastifyRequest): void {
   if (!request.principal?.viaCookie) return
-  if (!WRITE_METHODS.has(request.method)) return
+  if (!isWriteMethod(request.method)) return
   // No exemption for read-semantic routes.
   //
   // There was one, and it conflated two different questions: `readSemantic`
@@ -86,6 +88,6 @@ export function assertSameOriginWrite(request: FastifyRequest): void {
  * principal attached yet. Same comparison, stated once.
  */
 export function assertCookieWriteOrigin(request: FastifyRequest): void {
-  if (!WRITE_METHODS.has(request.method)) return
+  if (!isWriteMethod(request.method)) return
   assertOriginMatchesHost(request)
 }

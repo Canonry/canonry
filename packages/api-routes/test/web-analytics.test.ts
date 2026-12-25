@@ -1,3 +1,5 @@
+/// <reference lib="es2024.promise" />
+
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -6,9 +8,11 @@ import Fastify from 'fastify'
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { and, eq, getTableName, type Table } from 'drizzle-orm'
 import { AppError, RunKinds, RunStatuses, type WebAnalyticsAiReferralsResponse, type WebAnalyticsConnectResponse, type WebAnalyticsStatusResponse, type WebAnalyticsSyncResponse } from '@canonry/canonry-contracts'
-import { auditLog, createClient, measurementPlans, measurementPlanVersions, migrate, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { auditLog, measurementPlans, measurementPlanVersions, projects, runs, webAnalyticsAiReferrals, webAnalyticsDailyTotals } from '@canonry/canonry-db'
 import { amplitudeProvider, type WebAnalyticsProviderDefinition } from '@canonry/canonry-integration-web-analytics'
 import { createFakeWebAnalyticsProvider, fakeAmplitude, FAKE_WEB_ANALYTICS_PROVIDER_ID } from '@canonry/canonry-integration-web-analytics/testing'
+import { openApiRoutes } from '../src/openapi.js'
 import { webAnalyticsRoutes, type WebAnalyticsCredentialStore, type WebAnalyticsStoredConnection } from '../src/web-analytics.js'
 import { measurementPlanV2Fixture, publishPlanV2 } from './measurement-plan-v2-fixture.js'
 
@@ -33,6 +37,7 @@ function memoryStore(): WebAnalyticsCredentialStore & { entries: WebAnalyticsSto
       return found ? structuredClone(found) : undefined
     },
     list: projectId => entries.filter(entry => entry.projectId === projectId).map(entry => structuredClone(entry)),
+    hasConnection: projectId => entries.some(entry => entry.projectId === projectId),
     upsert: (connection) => {
       const at = index(connection.projectId, connection.provider, connection.targetKey)
       if (at === -1) entries.push(structuredClone(connection))
@@ -47,11 +52,10 @@ function memoryStore(): WebAnalyticsCredentialStore & { entries: WebAnalyticsSto
   }
 }
 
-async function buildApp(options: { providers?: WebAnalyticsProviderDefinition[]; fetchImpl?: typeof fetch; claimScheduledSync?: (projectName: string, kind: string) => boolean } = {}) {
+async function buildApp(options: { withoutStore?: boolean; providers?: WebAnalyticsProviderDefinition[]; fetchImpl?: typeof fetch; claimScheduledSync?: (projectName: string, kind: string) => boolean } = {}) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'web-analytics-routes-'))
   tmpDirs.push(tmpDir)
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase(path.join(tmpDir, 'test.db'))
   const projectId = crypto.randomUUID()
   db.insert(projects).values({
     id: projectId,
@@ -73,12 +77,14 @@ async function buildApp(options: { providers?: WebAnalyticsProviderDefinition[];
     throw error
   })
   await app.register(webAnalyticsRoutes, {
-    webAnalyticsCredentialStore: store,
+    webAnalyticsCredentialStore: options.withoutStore ? undefined : store,
     webAnalyticsProviders: options.providers ?? [amplitudeProvider],
     webAnalyticsTransport: { fetchImpl: options.fetchImpl ?? amplitude.fetchImpl, sleep: async () => undefined },
     ...(options.claimScheduledSync ? { claimScheduledSync: options.claimScheduledSync } : {}),
     now: () => NOW,
   })
+  // The spec at the path the host serves it, so a test can check an answer is declared.
+  await app.register(openApiRoutes, { prefix: '/api/v1' })
   await app.ready()
   return { app, db, store, projectId, amplitude }
 }
@@ -149,8 +155,9 @@ describe('web analytics connect', () => {
     const { app, store } = await buildApp({ fetchImpl: refusing })
     const response = await connectAmplitude(app)
     expect(response.statusCode).toBe(400)
-    const error = response.json<{ error: { message: string; details: Record<string, unknown> } }>().error
-    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and the data region, then reconnect with "canonry web-analytics connect".')
+    const error = response.json<{ error: { code: string; message: string; details: Record<string, unknown> } }>().error
+    expect(error.code).toBe('VALIDATION_ERROR')
+    expect(error.message).toBe('Could not verify the Amplitude connection: Amplitude refused the credentials (HTTP 403). Check the key pair and data region before reconnecting. For connection options, run `canonry web-analytics connect --help`.')
     expect(error.details).toMatchObject({ reason: 'web-analytics-credentials-refused', upstreamStatus: 403 })
     expect(store.entries).toEqual([])
   })
@@ -278,7 +285,10 @@ describe('web analytics sync', () => {
     const { app } = await buildApp()
     const response = await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: {} })
     expect(response.statusCode).toBe(400)
-    expect(response.json<{ error: { code: string } }>().error.code).toBe('INTEGRATION_NOT_CONNECTED')
+    expect(response.json().error).toMatchObject({
+      code: 'INTEGRATION_NOT_CONNECTED',
+      details: { remediation: 'Run `canonry web-analytics connect site --provider <id> --credentials-file <path>`.' },
+    })
   })
 
   it('fails the run with the provider error and names it in the response after the retries run out', async () => {
@@ -352,6 +362,9 @@ describe('web analytics sync ownership', () => {
     expect(response.statusCode).toBe(409)
     const error = response.json<{ error: { code: string; details: { runId: string; reason: string } } }>().error
     expect(error).toMatchObject({ code: 'RUN_CANCELLED', details: { reason: 'cancelled' } })
+    // The generated SDK types its errors from the spec, so the answer is declared there.
+    const spec = (await app.inject({ method: 'GET', url: '/api/v1/openapi.json' })).json<{ paths: Record<string, { post?: { responses: Record<string, unknown> } }> }>()
+    expect(spec.paths['/api/v1/projects/{name}/web-analytics/sync']?.post?.responses).toHaveProperty(String(response.statusCode))
     expect(db.select().from(runs).where(eq(runs.id, error.details.runId)).get()).toMatchObject({ status: RunStatuses.cancelled, error: 'Cancelled by user' })
     expect(db.select().from(webAnalyticsDailyTotals).all()).toEqual([])
     expect(db.select().from(webAnalyticsAiReferrals).all()).toEqual([])
@@ -524,8 +537,9 @@ describe('web analytics ai-referrals read', () => {
     await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 1 } })
     const measured = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-11-30&endDate=2026-11-30' })).json<WebAnalyticsAiReferralsResponse>()
     expect(measured).toMatchObject({ countUnit: 'sessions', measuredDays: 1, totals: { aiReferrals: 0, siteTotal: 40, aiShare: 0 } })
-    const unsynced = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=2026-10-01&endDate=2026-10-02' })).json<WebAnalyticsAiReferralsResponse>()
+    const unsynced = (await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?startDate=9999-12-30&endDate=9999-12-31' })).json<WebAnalyticsAiReferralsResponse>()
     expect(unsynced).toMatchObject({ measuredDays: 0, totals: { aiReferrals: 0, siteTotal: null, aiShare: null } })
+    expect(unsynced.days.map(day => day.date)).toEqual(['9999-12-30', '9999-12-31'])
     expect(unsynced.days.every(day => !day.measured && day.aiReferrals === null)).toBe(true)
   })
 
@@ -600,13 +614,37 @@ describe('web analytics Properties of an Advanced portfolio', () => {
   const connectProperty = (app: Awaited<ReturnType<typeof buildApp>>['app'], targetKey: string, apiKey: string) =>
     app.inject({ method: 'POST', url: '/projects/site/web-analytics/connect', payload: { provider: 'amplitude', targetKey, credentials: { apiKey, secretKey: SECRET_KEY } } })
 
+  it('only recommends connecting when the host can store credentials', async () => {
+    const { app, db, projectId } = await buildApp({ withoutStore: true })
+    publishTwoSites(db, projectId)
+    const read = '/projects/site/web-analytics/ai-referrals?provider=amplitude&targetKey=harbor'
+    const sync = { method: 'POST', url: '/projects/site/web-analytics/sync', payload: { days: 3 } } as const
+    for (const response of [await app.inject(sync), await app.inject(read)]) {
+      expect(response.statusCode).toBe(400)
+      expect(response.json().error).toMatchObject({
+        code: 'INTEGRATION_NOT_CONNECTED',
+        details: { reason: 'credential-storage-unavailable', remediation: 'Ask the operator to enable web analytics credential storage.' },
+      })
+    }
+    const enabled = await buildApp()
+    publishTwoSites(enabled.db, enabled.projectId)
+    expect((await connectProperty(enabled.app, 'harbor', 'harbor-key')).statusCode).toBe(200)
+    expect((await enabled.app.inject(sync)).statusCode).toBe(200)
+    expect((await enabled.app.inject(read)).statusCode).toBe(200)
+  })
+
   it('keeps each Property\'s own connection and history when another Property connects its account', async () => {
     const { app, db, store, projectId } = await buildApp()
     publishTwoSites(db, projectId)
     const rowsOf = (targetKey: string) => db.select().from(webAnalyticsAiReferrals)
       .where(and(eq(webAnalyticsAiReferrals.projectId, projectId), eq(webAnalyticsAiReferrals.targetKey, targetKey))).all()
+    const syncHarbor = () => app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { provider: 'amplitude', targetKey: 'harbor', days: 3 } })
+    expect((await syncHarbor()).json().error).toMatchObject({
+      code: 'INTEGRATION_NOT_CONNECTED',
+      details: { remediation: 'Run `canonry web-analytics connect site --provider amplitude --target-key harbor --credentials-file <path>`.' },
+    })
     expect((await connectProperty(app, 'harbor', 'harbor-key')).statusCode).toBe(200)
-    await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { targetKey: 'harbor', days: 3 } })
+    expect((await syncHarbor()).statusCode).toBe(200)
     expect(rowsOf('harbor')).toHaveLength(12)
 
     const bayside = await connectProperty(app, 'bayside', 'bayside-key')
@@ -705,6 +743,15 @@ describe('web analytics Properties of an Advanced portfolio', () => {
 
   it('refuses a Property outside the measurement plan, and one data source connected under two keys', async () => {
     const { app, db, store, projectId } = await buildApp()
+    for (const response of [
+      await app.inject({ method: 'GET', url: '/projects/site/web-analytics/ai-referrals?targetKey=harbor' }),
+      await app.inject({ method: 'POST', url: '/projects/site/web-analytics/sync', payload: { provider: 'amplitude', targetKey: 'harbor' } }),
+    ]) {
+      expect(response.json().error).toMatchObject({
+        code: 'INTEGRATION_NOT_CONNECTED',
+        details: { reason: 'unknown-target', targetKey: 'harbor', remediation: 'Select a Property from the current measurement plan.' },
+      })
+    }
     const noPlan = await connectProperty(app, 'harbor', API_KEY)
     expect(noPlan.statusCode).toBe(400)
     expect(noPlan.json<{ error: { details: Record<string, unknown> } }>().error.details).toMatchObject({ reason: 'unknown-target', targetKey: 'harbor' })

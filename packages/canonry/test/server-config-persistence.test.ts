@@ -1,12 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parse, stringify } from 'yaml'
-import { apiKeys, createClient, migrate, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, type DatabaseClient } from '@canonry/canonry-db'
 import { getConfigPath, loadConfig, saveConfig, saveConfigPatch, type CanonryConfig } from '../src/config.js'
+import * as rateGate from '../src/inspect-rate-gate.js'
 import { createServer, waitForServerRuntimeStartup } from '../src/server.js'
+import * as sitemaps from '../src/sitemap-parser.js'
 
 // A server given a config built in memory (a test or development dashboard)
 // must leave the operator's config.yaml alone. Its config writes used to patch
@@ -69,10 +72,9 @@ describe('createServer config persistence', () => {
    * config is built in memory unless it is handed a `configPath` or read back
    * from a file with `loadConfig` (`loadFrom`).
    */
-  async function startDashboard(source: { configPath?: string, loadFrom?: string, wordpress?: CanonryConfig['wordpress'] } = {}) {
+  async function startDashboard(source: { configPath?: string, loadFrom?: string, readOnly?: boolean, dashboard?: CanonryConfig['dashboard'], wordpress?: CanonryConfig['wordpress'] } = {}) {
     const database = path.join(root, 'scratch.db')
-    db = createClient(database)
-    migrate(db)
+    db = createTestDatabase(database)
     const apiKey = `cnry_${crypto.randomBytes(16).toString('hex')}`
     db.insert(apiKeys).values({
       id: ROOT_KEY_ID, name: 'default',
@@ -86,12 +88,13 @@ describe('createServer config persistence', () => {
       apiUrl: 'http://127.0.0.1:47700',
       database,
       apiKey,
-      dashboard: { showResourceLinks: true },
+      dashboard: source.dashboard ?? { showResourceLinks: true },
       wordpress: source.wordpress,
     }
     if (source.loadFrom) {
       fs.mkdirSync(path.dirname(source.loadFrom), { recursive: true })
       fs.writeFileSync(source.loadFrom, stringify(config))
+      if (source.readOnly) fs.chmodSync(source.loadFrom, 0o444)
       config = loadConfig(source.loadFrom)
     }
     app = await createServer({
@@ -122,6 +125,21 @@ describe('createServer config persistence', () => {
     })
     expect(google.statusCode).toBe(200)
   }
+
+  it.each(['existing', 'new', 'read-only'])('keeps managed integrations across %s server config startup', async mode => {
+    const file = path.join(root, 'managed', 'config.yaml')
+    const dashboard: CanonryConfig['dashboard'] = { managedSweeps: true, managedRunKinds: ['ga-sync'] }
+    const { authorization } = await startDashboard(mode === 'new'
+      ? { configPath: file, dashboard }
+      : { loadFrom: file, readOnly: mode === 'read-only', dashboard })
+    if (mode === 'read-only') {
+      expect(fs.statSync(file).mode & 0o777).toBe(0o444)
+      expect(loadConfig(file).dashboard).toEqual(dashboard)
+      return
+    }
+    if (mode === 'new') await useDashboard(authorization)
+    expect(loadConfig(file).dashboard).toEqual({ managedSweeps: true, managedRunKinds: [], managedIntegrationKinds: ['ga-sync'] })
+  })
 
   it('preserves current IndexNow keys across a delayed dashboard save', async () => {
     const file = path.join(root, 'indexnow', 'config.yaml')
@@ -589,6 +607,188 @@ describe('createServer config persistence', () => {
       expect(loadConfig(configPath).bing?.connections?.[0]?.siteUrl).toBe(newSite)
     } finally {
       discovery.mockRestore()
+    }
+  })
+
+  it('saves provider credentials before they go live, and the last disconnect leaves none in the file', async () => {
+    const [ga, ads, vercel, wordpress] = await Promise.all([
+      import('../../integration-google-analytics/src/index.js'), import('@canonry/canonry-integration-openai-ads'),
+      import('../../integration-vercel/src/index.js'), import('../../integration-wordpress-traffic/src/index.js'),
+    ])
+    const emptyPage = { events: [], rawEntryCount: 0, skippedEntryCount: 0, hasMore: false, endpoint: 'https://logs.example' }
+    const checks = [
+      vi.spyOn(ga, 'verifyConnection').mockResolvedValue(true),
+      vi.spyOn(ads, 'getAdAccount').mockResolvedValue({
+        id: 'act', status: 'active', name: 'Fixture', currency_code: 'USD', timezone: 'UTC', url: null,
+      }),
+      vi.spyOn(vercel, 'listVercelTrafficEvents').mockResolvedValue(emptyPage),
+      vi.spyOn(wordpress, 'listWordpressTrafficEvents').mockResolvedValue(emptyPage),
+    ]
+    onTestFinished(() => { for (const check of checks) check.mockRestore() })
+
+    const file = path.join(root, 'credentials', 'config.yaml')
+    const headers = await startDashboard({ loadFrom: file })
+    const send = async (method: 'DELETE' | 'POST' | 'PUT', url: string, payload?: object) =>
+      (await app!.inject({ method, url: '/api/v1/' + url, headers, payload })).statusCode
+    const saved = () => parse(fs.readFileSync(file, 'utf8')) as Record<string, { connections: unknown[] } | undefined>
+    for (const name of ['one', 'two']) {
+      expect(await send('PUT', `projects/${name}`, {
+        displayName: name, canonicalDomain: `${name}.example`, country: 'US', language: 'en',
+      })).toBe(201)
+    }
+    const queue = (apiToken: string) => ({
+      deliveryMode: 'queue-pull', accountId: 'account', queueId: 'queue', queueName: 'canonry', retentionSeconds: 86_400, apiToken,
+    })
+
+    // The database refuses the first Cloudflare source, so its token leaves the file again.
+    db!.$client.exec(`CREATE TRIGGER reject_source BEFORE INSERT ON traffic_sources
+      BEGIN SELECT RAISE(ABORT, 'test source failure'); END;`)
+    expect(await send('POST', 'projects/one/traffic/connect/cloudflare', queue('canary-refused'))).toBe(500)
+    expect(saved()).not.toHaveProperty('cloudflareTraffic')
+    db!.$client.exec('DROP TRIGGER reject_source')
+
+    // Traffic sources have no disconnect route.
+    const kinds: { section: string; connect: string; body: (secret: string) => object; disconnect?: string; status?: string }[] = [
+      {
+        section: 'ga4', connect: 'ga/connect', disconnect: 'ga/disconnect', status: 'ga/status',
+        body: secret => ({ propertyId: '123', keyJson: JSON.stringify({ client_email: 'reader@example.test', private_key: secret }) }),
+      },
+      { section: 'openaiAds', connect: 'ads/connect', disconnect: 'ads/connection', status: 'ads/status', body: apiKey => ({ apiKey }) },
+      { section: 'vercelTraffic', connect: 'traffic/connect/vercel', body: token => ({ projectId: 'prj', teamId: 'team', token }) },
+      {
+        section: 'wordpressTraffic', connect: 'traffic/connect/wordpress',
+        body: applicationPassword => ({ baseUrl: 'https://8.8.8.8', username: 'reader', applicationPassword }),
+      },
+      { section: 'cloudflareTraffic', connect: 'traffic/connect/cloudflare', body: queue },
+    ]
+    for (const { section, connect, body, disconnect, status } of kinds) {
+      expect(await send('POST', `projects/one/${connect}`, body('canary-one')), section).toBe(200)
+      expect(await send('POST', `projects/two/${connect}`, body('canary-two')), section).toBe(200)
+      const before = saved()[section]!
+      expect(before.connections, section).toMatchObject([{ projectName: 'one' }, { projectName: 'two' }])
+
+      // The atomic rename cannot replace a directory, including when CI runs as root.
+      fs.renameSync(file, file + '.saved')
+      fs.mkdirSync(file)
+      expect(await send('POST', `projects/one/${connect}`, body('canary-unsaved')), section).toBe(500)
+      if (disconnect) expect(await send('DELETE', `projects/one/${disconnect}`), section).toBe(500)
+      fs.rmdirSync(file)
+      fs.renameSync(file + '.saved', file)
+      // This setting writes the whole running config, so the file shows which credentials are live.
+      expect(await send('PUT', 'settings/google', { clientId: 'id', clientSecret: 'secret' })).toBe(200)
+      expect(saved()[section]).toEqual(before)
+
+      if (!disconnect) continue
+      expect((await app!.inject({ url: `/api/v1/projects/one/${status}`, headers })).json(), section).toMatchObject({ connected: true })
+      expect(await send('DELETE', `projects/one/${disconnect}`), section).toBeLessThan(300)
+      expect(saved()[section]).toEqual({ connections: [before.connections[1]] })
+      expect(await send('DELETE', `projects/two/${disconnect}`), section).toBeLessThan(300)
+      expect(saved()).not.toHaveProperty(section)
+
+      // A later save of the whole config leaves alone what somebody wrote into the file by hand.
+      fs.appendFileSync(file, stringify({ [section]: before }))
+      expect(await send('PUT', 'settings/google', { clientId: 'id', clientSecret: 'secret' })).toBe(200)
+      expect(saved()[section]).toEqual(before)
+    }
+  })
+
+  it('keeps the Bing app, a sign-in and the tokens its jobs renew in the file its config came from', async () => {
+    const configPath = path.join(root, 'server', 'config.yaml')
+    const headers = await startDashboard({ loadFrom: configPath })
+    const url = '/api/v1/projects/search'
+    // The domain's connection serves both projects, and `search` makes it.
+    const siblingUrl = '/api/v1/projects/sibling'
+    for (const project of [url, siblingUrl]) {
+      await app!.inject({ method: 'PUT', url: project, headers, payload: { displayName: 'Search', canonicalDomain: 'example.test', country: 'US', language: 'en' } })
+    }
+    const settings = async () => (await app!.inject({ method: 'GET', url: '/api/v1/settings', headers })).json().bing
+    const saved = () => loadConfig(configPath).bing!.connections![0]!
+
+    // A client that could not be saved is not used, and the secret is never sent back.
+    const redirectUri = 'http://canonry.localhost:47700/api/v1/bing/callback'
+    const client = { clientId: 'bing-client-id', clientSecret: 'bing-client-secret' }
+    const save = (payload: object) => app!.inject({ method: 'PUT', url: '/api/v1/settings/bing', headers, payload })
+    fs.renameSync(configPath, configPath + '.saved')
+    fs.mkdirSync(configPath)
+    expect((await save(client)).statusCode).toBe(500)
+    expect(await settings()).toEqual({ configured: false, oauth: { configured: false, redirectUri } })
+    fs.rmdirSync(configPath)
+    fs.renameSync(configPath + '.saved', configPath)
+    expect((await save(client)).json()).toEqual({ configured: false, oauth: { configured: true, redirectUri } })
+    expect((await save({ apiKey: 'fixture' })).json()).toEqual({ configured: true, oauth: { configured: true, redirectUri } })
+    expect(await settings()).toEqual({ configured: true, oauth: { configured: true, redirectUri } })
+    expect(loadConfig(configPath).bing).toEqual({ ...client, apiKey: 'fixture' })
+
+    // Every token is due for renewal at once. The person takes the access back when a job reads the first data.
+    let issued = 0
+    let ended = false
+    vi.stubGlobal('fetch', async (input: string | URL, init?: RequestInit) => {
+      const method = new URL(String(input)).pathname.split('/').pop()
+      if (method === 'token') {
+        const signsIn = new URLSearchParams(String(init?.body)).get('grant_type') === 'authorization_code'
+        if (ended && !signsIn) return Response.json({ error: 'invalid_grant' }, { status: 400 })
+        ended = false
+        issued += 1
+        return Response.json({ access_token: `access-${issued}`, token_type: 'bearer', expires_in: 1, refresh_token: `refresh-${issued}` })
+      }
+      if (method === 'GetUserSites') {
+        return Response.json({ d: [{ Url: 'https://example.test/', IsVerified: true, AuthenticationCode: 'account' }] })
+      }
+      ended = true
+      return Response.json({ ErrorCode: 18, Message: 'ERROR!!! InvalidToken' }, { status: 400 })
+    })
+    // Bing jobs wait two seconds before each call, and an inspection reads the site's sitemap first.
+    const pacing = vi.spyOn(rateGate, 'sharedRateGate').mockReturnValue({ take: async () => {} })
+    const sitemap = vi.spyOn(sitemaps, 'fetchAndParseSitemap').mockResolvedValue(['https://example.test/page'])
+    const signIn = async () => {
+      const started = await app!.inject({ method: 'POST', url: url + '/bing/oauth/connect', headers })
+      const state = new URL(started.json().authUrl).searchParams.get('state')!
+      const back = await app!.inject({ method: 'GET', url: '/api/v1/bing/callback', query: { code: 'code', state }, headers: { host: 'canonry.localhost:47700' } })
+      expect(back.statusCode).toBe(200)
+    }
+    const cause = 'The Bing sign-in ended.'
+    const again = 'Sign in again. From the CLI: `canonry bing connect search --sign-in`.'
+    const elsewhere = 'Reconnect Bing Webmaster Tools from the project that made the connection, which is another project with this domain.'
+    /** A job renews the sign-in, loses it, and fails with the reason and what its own project can do. */
+    const job = async (route: string, repair: string) => {
+      const before = saved()
+      const queued = await app!.inject({ method: 'POST', url: route, headers, payload: {} })
+      const run = () => app!.inject({ method: 'GET', url: `/api/v1/runs/${queued.json().id}`, headers })
+      await vi.waitFor(async () => expect((await run()).json()).toMatchObject({ status: 'failed', error: expect.anything() }))
+      expect(JSON.stringify((await run()).json())).toContain(`${cause} ${repair}`)
+      // A renewal is not a new connection, so nothing else in the record moves.
+      expect(saved()).toEqual({ ...before, oauth: {
+        ...before.oauth, accessToken: `access-${issued}`, refreshToken: `refresh-${issued}`, tokenExpiresAt: expect.any(String),
+      } })
+      expect(saved().oauth!.accessToken).not.toBe(before.oauth!.accessToken)
+    }
+    try {
+      await signIn()
+      expect(saved()).toMatchObject({ domain: 'example.test', siteUrl: 'https://example.test/', oauth: { accessToken: 'access-1', refreshToken: 'refresh-1' } })
+      expect((await app!.inject({ method: 'GET', url: url + '/bing/status', headers })).json()).toMatchObject({ connected: true, authMethod: 'oauth' })
+      expect((await app!.inject({ method: 'GET', url: url + '/bing/sites', headers })).json()).toEqual({ sites: [{ url: 'https://example.test/', verified: true }] })
+      expect(saved().oauth).toMatchObject({ accessToken: 'access-2', refreshToken: 'refresh-2' })
+      await job(url + '/bing/sync', again)
+      // A route and doctor say the same as the job, each project with its own way back.
+      for (const [project, repair] of [[url, again], [siblingUrl, elsewhere]] as const) {
+        const sites = await app!.inject({ method: 'GET', url: project + '/bing/sites', headers })
+        expect(sites.statusCode).toBe(400)
+        expect(sites.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: `${cause} ${repair}`, details: { reason: 'bing-sign-in-ended' } } })
+        const doctor = await app!.inject({ method: 'GET', url: project + '/doctor?check=bing.auth.connection', headers })
+        expect(doctor.json().checks).toMatchObject([{ status: 'fail', code: 'bing.auth.sign-in-ended', summary: cause, remediation: repair }])
+      }
+
+      await signIn()
+      await job(siblingUrl + '/bing/inspect-sitemap', elsewhere)
+
+      // A key takes the place of the sign-in, and no token stays behind.
+      expect((await app!.inject({ method: 'POST', url: url + '/bing/connect', headers, payload: { useSavedKey: true } })).statusCode).toBe(200)
+      expect(saved()).toMatchObject({ apiKey: 'fixture', siteUrl: 'https://example.test/' })
+      expect(saved().oauth).toBeUndefined()
+      expect(fs.readFileSync(operatorConfigPath, 'utf8')).toBe(OPERATOR_CONFIG)
+    } finally {
+      pacing.mockRestore()
+      sitemap.mockRestore()
     }
   })
 

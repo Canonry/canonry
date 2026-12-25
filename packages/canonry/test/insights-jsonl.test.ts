@@ -1,35 +1,24 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { describe, expect, it, beforeEach, vi } from 'vitest'
+import { captureJsonl, captureLog } from './helpers/command-output.js'
 import type { InsightDto } from '@canonry/canonry-contracts'
 
 const mockGetInsights = vi.fn()
 const mockDismissInsight = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({
-    getInsights: mockGetInsights,
-    dismissInsight: mockDismissInsight,
-  }),
+mockApiClient(() => ({
+  getInsights: mockGetInsights,
+  dismissInsight: mockDismissInsight,
 }))
 
-/** Capture `process.stdout.write` (the jsonl path) rather than console.log. */
-function captureStdout(fn: () => Promise<void>): { run: Promise<void>; lines: () => string[] } {
-  let buf = ''
-  const spy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
-    buf += String(chunk)
-    return true
-  })
-  const run = fn().finally(() => spy.mockRestore())
-  return { run, lines: () => buf.split('\n').filter(Boolean) }
-}
-
-const { listInsights } = await import('../src/commands/insights.js')
+const { listInsights, dismissInsight } = await import('../src/commands/insights.js')
 
 const insights: InsightDto[] = [
   {
     id: 'insight-1',
     projectId: 'proj-1',
     runId: 'run-1',
-    type: 'citation-loss',
+    type: 'regression',
     severity: 'critical',
     title: 'Lost citation for "best crm"',
     query: 'best crm',
@@ -46,7 +35,7 @@ const insights: InsightDto[] = [
     id: 'insight-2',
     projectId: 'proj-1',
     runId: null,
-    type: 'competitor-gain',
+    type: 'competitor-gained',
     severity: 'high',
     title: 'Competitor surged on "crm pricing"',
     query: 'crm pricing',
@@ -67,77 +56,73 @@ describe('listInsights — jsonl', () => {
 
   it('format=jsonl emits one self-contained record per line', async () => {
     mockGetInsights.mockResolvedValue(insights)
-    const cap = captureStdout(() => listInsights('demo', { format: 'jsonl' }))
-    await cap.run
-    const lines = cap.lines()
+    const lines = await captureJsonl(() => listInsights('demo', { format: 'jsonl' }))
     expect(lines).toHaveLength(2)
     // Each line parses on its own — no envelope to unwrap.
     const records = lines.map(l => JSON.parse(l))
     expect(records[0]).toMatchObject({
+      project: 'demo',
+      recommendation: {
+        action: 'publish-comparison',
+        target: 'example.com/crm',
+        reason: 'Competitor now ranks where you did',
+      },
       id: 'insight-1',
-      type: 'citation-loss',
+      type: 'regression',
       severity: 'critical',
       title: 'Lost citation for "best crm"',
       runId: 'run-1',
     })
     expect(records[1]).toMatchObject({
+      project: 'demo',
       id: 'insight-2',
-      type: 'competitor-gain',
+      type: 'competitor-gained',
       severity: 'high',
       runId: null,
     })
   })
 
-  it('format=jsonl tags every line with the project arg', async () => {
-    mockGetInsights.mockResolvedValue(insights)
-    const cap = captureStdout(() => listInsights('demo', { format: 'jsonl' }))
-    await cap.run
-    const records = cap.lines().map(l => JSON.parse(l))
-    expect(records.every(r => r.project === 'demo')).toBe(true)
-  })
-
-  it('format=jsonl spreads the record last so its own fields win over context', async () => {
-    mockGetInsights.mockResolvedValue(insights)
-    const cap = captureStdout(() => listInsights('demo', { format: 'jsonl' }))
-    await cap.run
-    const record = JSON.parse(cap.lines()[0]!)
-    // project is prepended; the insight's own id/runId/recommendation survive intact.
-    expect(record.id).toBe('insight-1')
-    expect(record.runId).toBe('run-1')
-    expect(record.recommendation).toEqual({
-      action: 'publish-comparison',
-      target: 'example.com/crm',
-      reason: 'Competitor now ranks where you did',
-    })
-  })
-
   it('empty collection → emitJsonl writes nothing', async () => {
     mockGetInsights.mockResolvedValue([])
-    const cap = captureStdout(() => listInsights('demo', { format: 'jsonl' }))
-    await cap.run
-    expect(cap.lines()).toHaveLength(0)
+    const lines = await captureJsonl(() => listInsights('demo', { format: 'jsonl' }))
+    expect(lines).toHaveLength(0)
   })
 
   it('forwards dismissed + runId filters to the client', async () => {
     mockGetInsights.mockResolvedValue([])
-    const cap = captureStdout(() =>
+    await captureJsonl(() =>
       listInsights('demo', { format: 'jsonl', dismissed: true, runId: 'run-9' }),
     )
-    await cap.run
     expect(mockGetInsights).toHaveBeenCalledWith('demo', { dismissed: true, runId: 'run-9' })
   })
 
   it('format=json is unchanged — prints the full envelope exactly as before', async () => {
     mockGetInsights.mockResolvedValue(insights)
-    const logs: string[] = []
-    const origLog = console.log
-    console.log = (...args: unknown[]) => logs.push(args.join(' '))
-    try {
-      await listInsights('demo', { format: 'json' })
-    } finally {
-      console.log = origLog
-    }
+    const output = await captureLog(() => listInsights('demo', { format: 'json' }))
     // The json branch prints the bare InsightDto[] envelope, no project tag.
-    expect(JSON.parse(logs.join(''))).toEqual(insights)
+    expect(JSON.parse(output)).toEqual(insights)
+  })
+})
+
+const result = { ok: true }
+
+describe('dismissInsight — jsonl degrades to the json document', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockDismissInsight.mockResolvedValue(result)
+  })
+
+  it('emits the same document for JSON and JSONL', async () => {
+    const jsonOut = await captureLog(() => dismissInsight('demo', 'insight-1', { format: 'json' }))
+    const jsonlOut = await captureLog(() => dismissInsight('demo', 'insight-1', { format: 'jsonl' }))
+
+    expect(jsonlOut).toBe(jsonOut)
+    expect(JSON.parse(jsonlOut)).toEqual(result)
+    expect(jsonlOut).not.toMatch(/dismissed\./)
+  })
+
+  it('no format → human confirmation line is unchanged', async () => {
+    const out = await captureLog(() => dismissInsight('demo', 'insight-1', {}))
+    expect(out).toBe('Insight insight-1 dismissed.')
   })
 })

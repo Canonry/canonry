@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { projects, type DatabaseClient } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { AppError, googleConnectionDtoSchema } from '@canonry/canonry-contracts'
 import { googleRoutes, type GoogleConnectionRecord } from '../src/google.js'
 
@@ -8,11 +9,11 @@ const NOW = '2026-10-14T00:00:00.000Z'
 
 describe('Google property and sitemap updates', () => {
   const connections: GoogleConnectionRecord[] = []
-  const db = createClient(':memory:')
+  let db: DatabaseClient
   const app = Fastify()
 
   beforeAll(async () => {
-    migrate(db)
+    db = createTestDatabase()
     db.insert(projects).values({
       id: 'proj-1',
       name: 'acme',
@@ -60,8 +61,11 @@ describe('Google property and sitemap updates', () => {
   })
 
   afterAll(async () => {
-    await app.close()
-    db.$client.close()
+    try {
+      await app.close()
+    } finally {
+      db?.$client.close()
+    }
   })
 
   it('returns the stored connection after a property or sitemap change, without tokens', async () => {

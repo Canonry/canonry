@@ -1,12 +1,11 @@
+import { mockApiClient } from './helpers/mock-api-client.js'
 import { dispatchRegisteredCommand } from '../src/cli-dispatch.js'
 import { ORGANIC_EVIDENCE_CLI_COMMANDS } from '../src/cli-commands/organic-evidence.js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mockGetOrganicEvidence = vi.fn()
 
-vi.mock('../src/client.js', () => ({
-  createApiClient: () => ({ getOrganicEvidence: mockGetOrganicEvidence }),
-}))
+mockApiClient(() => ({ getOrganicEvidence: mockGetOrganicEvidence }))
 
 function captureLog(fn: () => Promise<void>): Promise<string> {
   const logs: string[] = []

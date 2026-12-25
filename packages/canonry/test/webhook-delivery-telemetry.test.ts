@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { deliverWebhook, resolveWebhookTarget } from '@canonry/canonry-api-routes'
 import type { WebhookPayload } from '@canonry/canonry-contracts'
-import { createClient, migrate, projects } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects } from '@canonry/canonry-db'
 
 const trackEvent = vi.hoisted(() => vi.fn())
 vi.mock('../src/telemetry.js', () => ({ trackEvent }))
@@ -23,8 +24,8 @@ const PAYLOAD: WebhookPayload = {
 
 async function notifierHarness() {
   const { Notifier } = await import('../src/notifier.js')
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
+  onTestFinished(() => { db.$client.close() })
   db.insert(projects).values({
     id: 'proj-1', name: 'acme', displayName: 'Acme', canonicalDomain: 'acme.example', country: 'US', language: 'en',
     createdAt: '2026-10-09T00:00:00.000Z', updatedAt: '2026-10-09T00:00:00.000Z',

@@ -1,11 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import { eq } from 'drizzle-orm'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   createClient,
-  migrate,
   projects,
   rawEventSamples,
   trafficSources,
@@ -65,13 +62,10 @@ function event(eventId: string, observedAt: string): NormalizedTrafficRequest {
 }
 
 describe('raw event sample retention', () => {
-  let tmpDir: string
   let db: ReturnType<typeof createClient>
 
   beforeEach(() => {
-    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'raw-sample-retention-'))
-    db = createClient(path.join(tmpDir, 'test.db'))
-    migrate(db)
+    db = createTestDatabase()
     db.insert(projects).values({
       id: 'project-retention',
       name: 'retention',
@@ -97,7 +91,6 @@ describe('raw event sample retention', () => {
 
   afterEach(() => {
     db.$client.close()
-    fs.rmSync(tmpDir, { recursive: true, force: true })
   })
 
   it('deletes only source-local samples before the cutoff and retains the exact boundary', () => {

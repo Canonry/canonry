@@ -1,12 +1,15 @@
-import { describe, expect, it, vi } from 'vitest'
-import { createClient, migrate } from '@canonry/canonry-db'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import * as publicHtml from '../src/webflow-seo-html.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import { webflowSeoPageDtoSchema, webflowSeoPageQuerySchema, type WebflowPublicHtmlDto } from '@canonry/canonry-contracts'
 import { createWebflowClient } from '@canonry/canonry-integration-webflow'
 import { createWebflowReadService } from '../src/webflow-read-service.js'
 import { readWebflowSeoPage } from '../src/webflow-seo-page.js'
 
-const publicRead = vi.hoisted(() => vi.fn<() => Promise<WebflowPublicHtmlDto>>())
-vi.mock('../src/webflow-seo-html.js', () => ({ readWebflowPublicHtml: publicRead }))
+const publicRead = vi.fn<() => Promise<WebflowPublicHtmlDto>>()
+beforeEach(() => { vi.spyOn(publicHtml, 'readWebflowPublicHtml').mockImplementation(publicRead) })
+afterEach(() => { vi.restoreAllMocks() })
+
 const url = 'https://www.example.test/news/live'
 const at = '2026-01-01T00:00:00.000Z'
 const project = { id: 'project-one', name: 'test' }
@@ -18,8 +21,8 @@ const site = { id: 'site', customDomains: [{ id: 'd', url: 'www.example.test' }]
 const collection = { id: 'blog', displayName: 'Posts', singularName: 'Post', slug: 'news', fields: [] }
 
 async function fixture(unpublished = false) {
-  const db = createClient(':memory:')
-  migrate(db)
+  const db = createTestDatabase()
+  onTestFinished(() => { db.$client.close() })
   const page = (key: string, rows: unknown[]) => Response.json({ [key]: rows, pagination: { total: rows.length, offset: 0, limit: 100 } })
   const client = createWebflowClient({ siteId: 'site', token: 'test-token', fetchImpl: async (input, init) => {
     expect(init.method).toBe('GET')

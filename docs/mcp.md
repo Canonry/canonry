@@ -564,7 +564,7 @@ set `list` to `strongest-mentions`, `weakest-mentions`, `excluded-mentions`,
 `markets`, `observed-names` or `cited-domains`. Selected-list mode omits sibling
 row lists while retaining complete totals and `detailsOmitted`. Keep list and
 filters unchanged across cursors; page size may change. Without `limit`, pages
-auto-size up to 50 rows; the byte budget may return fewer. A null cursor completes
+auto-size up to 50 rows; the formatted JSON limit may return fewer. A null cursor completes
 only `pageList`. `weakestMarkets` supplies the bounded full-rate weakest metro
 headline; compact rows omit per-Property answer evidence and tie-cohort details,
 available on drill-down tools or a raw `compact: false` read.
@@ -641,6 +641,7 @@ Use the returned run ID with `canonry_run_get` to check progress.
 
 For one calendar month of saved GBP search terms, pass `month` as `YYYY-MM` to `canonry_gbp_keywords`.
 Omit it for the saved trailing totals.
+`canonry_gbp_metrics` returns the 30 days up to the newest stored day. Pass `days` to read further back.
 
 Some write tools compose existing API calls rather than using a native atomic endpoint. The agent webhook attach/detach tools are best-effort under concurrent calls until the public API grows narrower attach/detach operations for that domain.
 
@@ -720,7 +721,8 @@ Core tier (always loaded):
 For project connections, call `canonry_help({intent:"connect"})`. On a
 write-capable connection, Search Console and GA4 can start Google consent in
 the operator's browser and select a property afterward. Bing uses the key
-saved in Canonry Settings. Cloud Run uses the service account saved for the
+saved in Canonry Settings, or starts a sign-in in the operator's browser when
+the instance has a Bing OAuth client. Cloud Run uses the service account saved for the
 same project and log target, or returns a private setup link in `dashboardUrl`.
 New sources connected this way collect logs from connection time. An approved
 historical import can set `startFromNow: false`. Recheck the saved connection
@@ -736,7 +738,7 @@ Toolkits (loaded on demand):
 | `wordpress` | Connection status, pages, blog drafts, media, metadata, audits, schema and staging comparison | Check the environment before a live read. Get explicit approval for each write. |
 | `setup` | project export/upsert, first-run setup status (`canonry_project_setup`), sitemap Target discovery, measurement setup/overview, draft get + paginated Targets/assignments/groups, guarded draft actions, query sets/templates, measurement-plan get/history/compile/diff/publish/deactivate, revision-pinned measurement report, queries list/add/remove/replace/generate, query topics (`canonry_topics_list`, `_create`, `_update`, `_delete`, `_assign`), legacy keyword aliases, competitors list/add/remove plus `canonry_competitors_aliases_set` (curated answer-text names) and the answer-derived auto-alias tools (`canonry_competitors_auto_aliases_detect`, `_apply`, `canonry_competitors_aliases_block`, `_unblock`), schedule get/list/set/delete plus `canonry_schedule_preview` (the next occurrence of proposed timing), answer-engine provider connections (`canonry_provider_settings_get`, `canonry_provider_settings_update`, `canonry_provider_disconnect`, `canonry_provider_test`, `canonry_providers_reload`), notification event names, notification webhooks (`canonry_notifications_list`, and `canonry_notification_update` to change an existing webhook's events or turn it on or off), telemetry status, insight dismiss, backlinks domains | Onboarding a project, discovering and publishing its Target measurement plan, reviewing stored Target evidence, editing queries/competitors/schedules, reviewing, testing or disconnecting a provider connection, reviewing notification capability or which events a webhook receives, and checking safe setup state |
 | `gsc` | `canonry_gsc_connect`, `canonry_gsc_properties`, `canonry_gsc_set_property`, `canonry_gsc_sync`, `canonry_gsc_report`, Google connection status, stored performance, inspections, coverage and sitemaps | Connecting Search Console, reading live AI and platform reports, refreshing stored data, and reviewing indexing evidence |
-| `bing` | `canonry_bing_connect`, `canonry_bing_status`, `canonry_bing_sites`, `canonry_bing_set_site`, coverage and search data; IndexNow: `canonry_indexnow_status`, `canonry_indexnow_set_key`, `canonry_indexnow_submit`, `canonry_indexnow_submissions` | Connecting Bing Webmaster Tools and reviewing evidence for the selected site, or telling Bing and the other IndexNow engines about new and changed pages |
+| `bing` | `canonry_bing_connect`, `canonry_bing_sign_in`, `canonry_bing_status`, `canonry_bing_sites`, `canonry_bing_set_site`, coverage and search data; IndexNow: `canonry_indexnow_status`, `canonry_indexnow_set_key`, `canonry_indexnow_submit`, `canonry_indexnow_submissions` | Connecting Bing Webmaster Tools and reviewing evidence for the selected site, or telling Bing and the other IndexNow engines about new and changed pages |
 | `ga` | GA status, native-channel/lead/search-demand measurement analysis (leads also split by AI engine with lead rates), GA4's Search Console landing-page report (Google organic clicks, impressions, CTR, position and active users per landing page), traffic (social and creator platforms ranked by conversions per 1,000 sessions), coverage, AI/social referral history, social/attribution trends, session history | Traffic, referral, attribution data from Google Analytics 4 |
 | `web-analytics` | `canonry_web_analytics_providers` (what each provider takes on connect), `canonry_web_analytics_status`, `canonry_web_analytics_sync`, `canonry_web_analytics_ai_referrals` (stored AI-referral counts by engine, day, source and landing page, with the AI share of all counted traffic). Connect and disconnect carry secrets and stay on the CLI and API. | Reading or refreshing AI-referral visits from a site's own analytics tool (Amplitude first) when the site does not run GA4 |
 | `gbp` | Google Business Profile location discovery, selection, and local AEO evidence | Reviewing connected Business Profile locations and local search visibility |
@@ -1243,6 +1245,16 @@ promote are outside this guard. Aero cannot supply this acknowledgement.
 
 Agent Readiness audit scans (`canonry_agent_readiness_run`) accept `includeGeo` and `includeAgentSkills`. Agent integration checks default on; set `includeAgentSkills: false` to disable them. Geographic checks default off. Both participate in scan identity; differing selections cannot reuse an active scan. Geographic checks suit businesses serving specific places. These checks run inside the instance without a browser.
 
+
+### Integration refresh schedules
+
+Use `canonry_schedules_list` to inspect project schedules. Stdio adapters older than 7.200.0 see only the kinds 7.172.0 supports. Upgrade both server and adapter to manage the seven new kinds. Rolling the server back hides those timers until you upgrade again.
+
+For direct REST calls, send `x-canonry-integration-schedules: true` on `GET /api/v1/projects/{name}/schedules` to include the seven new kinds. Without the header, the list stays compatible with 7.172.0. The current CLI, MCP adapter and dashboard opt in automatically.
+
+Use `canonry_schedule_set` with `schedule.kind` to save a timer. Set `enabled: false` to pause it and `enabled: true` to resume it. The current adapter keeps an existing refresh paused when you omit `enabled`, including on a 7.172.0 server. To reject edits based on an outdated schedule, pass its `updatedAt` as `expectedUpdatedAt`.
+
+With the 7.172.0 stdio adapter, pass `enabled: false` to keep a timer paused. That adapter sends `true` even when you omit `enabled`. The current server returns `409 CONFLICT` (`legacy-mcp-resume`) if that adapter sends `true` for a paused refresh. Nothing changes. To resume, upgrade the adapter or run `canonry schedule enable <project> --kind <kind>` with the required grants. Use `canonry_schedule_delete` with the same `kind` to remove it. See [integration refresh schedules](../skills/canonry/references/canonry-cli.md#integration-refresh-schedules) for permissions and how existing schedules interact.
 
 ### Preview schedule timing
 

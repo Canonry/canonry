@@ -1,22 +1,21 @@
+import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   backlinkDomains,
   backlinkSummaries,
   ccReleaseSyncs,
-  createClient,
-  migrate,
   projects,
   type DatabaseClient,
 } from '@canonry/canonry-db'
 import { executeReleaseSync, syncLatestReleaseOnSchedule, type ReleaseSyncDeps } from '../src/commoncrawl-sync.js'
 
-const trackEvent = vi.hoisted(() => vi.fn())
-vi.mock('../src/telemetry.js', () => ({ trackEvent }))
+const trackEvent = captureTelemetryEvents()
 
 let tmpDir: string
 let db: DatabaseClient
@@ -60,13 +59,12 @@ function insertSyncRow(id: string, release: string): void {
 }
 
 beforeEach(async () => {
-  trackEvent.mockReset()
   tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-sync-'))
-  db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  db = createTestDatabase()
 })
 
 afterEach(async () => {
+  db.$client.close()
   await fs.rm(tmpDir, { recursive: true, force: true })
 })
 

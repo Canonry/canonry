@@ -1,15 +1,12 @@
 import crypto from 'node:crypto'
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { useSharedRouteFixture } from './route-fixture.js'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
-  createClient,
   gaTrafficSnapshots,
   gscDailyTotals,
   gscSearchData,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -19,20 +16,15 @@ import { organicEvidenceDtoSchema, type OrganicEvidenceDto } from '@canonry/cano
 import { apiRoutes } from '../src/index.js'
 
 function buildApp() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-organic-evidence-'))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const app = Fastify()
   app.register(apiRoutes, { db, skipAuth: true })
-  return { app, db, tmpDir }
+  return { app, db }
 }
 
 let ctx: ReturnType<typeof buildApp>
-beforeEach(() => { ctx = buildApp() })
-afterEach(async () => {
-  await ctx.app.close()
-  fs.rmSync(ctx.tmpDir, { recursive: true, force: true })
-})
+beforeAll(() => { ctx = buildApp() })
+useSharedRouteFixture(() => ctx)
 
 function seedEvidence() {
   const now = '2026-07-23T12:00:00.000Z'
@@ -105,9 +97,10 @@ describe('organic evidence composite', () => {
     const project = ctx.db.select({ id: projects.id }).from(projects).get()!
     const queryId = crypto.randomUUID()
     ctx.db.insert(queries).values({ id: queryId, projectId: project.id, query: 'solar estimate software', createdAt: '2026-07-01T00:00:00.000Z' }).run()
-    const sweep = (createdAt: string, trigger: 'manual' | 'probe') => {
+    const sweep = (createdAt: string, trigger: 'manual' | 'probe',
+      scope: Pick<typeof runs.$inferInsert, 'queries' | 'measurementScope' | 'measurementManifest'> = {}) => {
       const id = crypto.randomUUID()
-      ctx.db.insert(runs).values({ id, projectId: project.id, kind: 'answer-visibility', status: 'completed', trigger, createdAt, finishedAt: createdAt }).run()
+      ctx.db.insert(runs).values({ id, projectId: project.id, kind: 'answer-visibility', status: 'completed', trigger, createdAt, finishedAt: createdAt, ...scope }).run()
       return id
     }
     const answer = (runId: string, provider: string, citationState: 'cited' | 'not-cited' | 'not-measured', retrievalStatus: 'used' | 'not-applicable', answerMentioned: boolean) => ({
@@ -121,8 +114,20 @@ describe('organic evidence composite', () => {
       // Stored before `not-measured` existed; its retrieval status says it had no sources.
       answer(latest, 'local', 'not-cited', 'not-applicable', false),
     ]).run()
-    // Newer, but a spot check: never the latest visibility.
-    ctx.db.insert(querySnapshots).values(answer(sweep('2026-07-23T00:00:00.000Z', 'probe'), 'gemini', 'cited', 'used', true)).run()
+    // Neither kind of spot check, a probe nor an unfinished plan can replace the last sweep.
+    const excluded = [
+      sweep('2026-07-23T00:00:00.000Z', 'probe'),
+      sweep('2026-07-24T00:00:00.000Z', 'manual', { queries: ['solar estimate software'] }),
+      sweep('2026-07-25T00:00:00.000Z', 'manual', {
+        measurementScope: { groups: [], targets: ['solar'], queries: [], resolvedTargets: ['solar'] },
+      }),
+      sweep('2026-07-26T00:00:00.000Z', 'manual', {
+        measurementManifest: { schemaVersion: 1, expectedSlots: [
+          { executionId: 'estimate', provider: 'openai', queryText: 'solar estimate software', context: null },
+        ] },
+      }),
+    ]
+    ctx.db.insert(querySnapshots).values(excluded.map(id => answer(id, 'gemini', 'cited', 'used', true))).run()
 
     const body = await getEvidence(90)
 

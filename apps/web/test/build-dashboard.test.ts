@@ -1,6 +1,7 @@
 import { test, expect } from 'vitest'
 
-import { buildDashboard, buildPortfolioProject, buildProjectCommandCenter, toRunListItem, type ProjectData } from '../src/build-dashboard.js'
+import { buildDashboard, toRunListItem, type ProjectData } from '../src/build-dashboard.js'
+import { buildProjectCommandCenter } from '../src/lib/project-evidence.js'
 import type { ApiRun, ApiSettings } from '../src/api.js'
 import { connectionFixture } from './provider-settings-fixtures.js'
 
@@ -456,6 +457,15 @@ test('buildDashboard marks Google settings as needing config when OAuth is not c
 })
 
 test('buildProjectCommandCenter preserves provider continuity while marking mixed-model history', () => {
+  // One historical sweep used both a direct connection and a routed model.
+  // The unlocated answer has no model, while London used one named "unknown".
+  const unlocated = { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new', location: null }
+  const london = { ...unlocated, location: 'London', answerMentioned: true }
+  const paris = { ...unlocated, location: 'Paris', answerMentioned: true }
+  const recentParis = { ...paris, runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', transition: 'cited', mentionTransition: 'mentioned' as const }
+  // Two Advanced executions share a provider and location, with different models.
+  const mixed = { ...unlocated, location: 'Madrid' }
+  const literalUnknown = '%5B%22openrouter%22%2C%22unknown%22%5D'
   const data: ProjectData = {
     project: {
       id: 'proj_1',
@@ -510,6 +520,8 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
           { runId: 'run_1', createdAt: '2026-03-14T00:00:00Z', citationState: 'cited', transition: 'new' },
           { runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', citationState: 'cited', transition: 'cited' },
         ],
+        openrouter: [london, paris, unlocated, mixed, recentParis],
+        'openrouter:openai/gpt-4.1': [unlocated],
       },
       modelRuns: {
         'openai:gpt-4o': [
@@ -518,6 +530,15 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
         'openai:gpt-4.1': [
           { runId: 'run_2', createdAt: '2026-03-15T00:00:00Z', citationState: 'cited', transition: 'new' },
         ],
+        'openrouter:unknown': [unlocated],
+        [literalUnknown]: [london],
+        'openrouter:other': [paris, mixed, recentParis],
+        'openrouter:another': [mixed],
+        'openrouter:openai/gpt-4.1:openai/gpt-4.1': [unlocated],
+      },
+      modelRunIdentities: {
+        [literalUnknown]: { provider: 'openrouter', model: 'unknown' },
+        'openrouter:openai/gpt-4.1:openai/gpt-4.1': { provider: 'openrouter:openai/gpt-4.1', model: 'openai/gpt-4.1' },
       },
     }],
     latestRunDetails: [{
@@ -574,8 +595,20 @@ test('buildProjectCommandCenter preserves provider continuity while marking mixe
     }],
   }
 
-  const evidence = buildProjectCommandCenter(data).visibilityEvidence[0]!
-
+  const rows = buildProjectCommandCenter(data).visibilityEvidence
+  const evidence = rows.find(row => row.provider === 'openai')!
+  const routed = rows.find(row => row.provider === 'openrouter')!
+  expect(routed.runHistory).toMatchObject([
+    { location: 'London', model: 'unknown' },
+    { location: 'Paris', model: 'other' },
+    { location: null, model: null },
+    { location: 'Madrid', model: null },
+    { location: 'Paris', model: 'other' },
+  ])
+  expect(routed.changeLabel).toBe('Cited in the last 2 checks')
+  expect(routed.visibilityChangeLabel).toBe('Mentioned in the last 2 checks')
+  expect(routed.modelTransitions).toEqual([])
+  expect(rows.find(row => row.provider === 'openrouter:openai/gpt-4.1')?.modelsSeen).toEqual(['openai/gpt-4.1'])
   expect(evidence.changeLabel).toBe('Cited in the last 2 checks')
   expect(evidence.historyScope).toBe('provider')
   expect(evidence.modelsSeen).toEqual(['gpt-4o', 'gpt-4.1'])
@@ -624,7 +657,7 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
         id: 'run_2',
         projectId: 'proj_history',
         kind: 'answer-visibility',
-        status: 'completed',
+        status: 'partial',
         trigger: 'manual',
         startedAt: '2026-03-22T00:00:00Z',
         finishedAt: '2026-03-22T00:00:10Z',
@@ -655,7 +688,7 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
       id: 'run_2',
       projectId: 'proj_history',
       kind: 'answer-visibility',
-      status: 'completed',
+      status: 'partial',
       trigger: 'manual',
       startedAt: '2026-03-22T00:00:00Z',
       finishedAt: '2026-03-22T00:00:10Z',
@@ -669,7 +702,8 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
         provider: 'openai',
         model: 'gpt-5.4',
         citationState: 'not-cited',
-        answerText: null,
+        answerMentioned: false,
+        answerText: 'Local search agencies can help with regional SEO.',
         citedDomains: [],
         competitorOverlap: [],
         groundingSources: [],
@@ -689,6 +723,21 @@ test('buildProjectCommandCenter keeps historical-only provider badges on their o
   expect(geminiEvidence?.changeLabel).toBe('First observation')
   expect(geminiEvidence?.runHistory).toHaveLength(1)
   expect(openaiEvidence?.citationState).toBe('not-cited')
+
+  // A partial check omitted one engine and an entire query. Neither previous
+  // result may count toward the latest check or offer an empty answer.
+  data.queries.push({ id: 'kw_2', query: 'best local seo firm', createdAt: data.queries[0]!.createdAt })
+  data.timeline.push({
+    query: 'best local seo firm',
+    runs: [data.timeline[0]!.runs[0]!],
+    providerRuns: { gemini: data.timeline[0]!.providerRuns!.gemini! },
+    modelRuns: {},
+  })
+  const embedded = buildProjectCommandCenter(data, 'latest').visibilityEvidence
+  expect(embedded.map(row => [row.queryId, row.provider, row.sourceSnapshotId, row.citationState])).toEqual([
+    ['kw_1', 'openai', 'snap_2', 'not-cited'],
+    ['kw_2', '', null, 'pending'],
+  ])
 })
 
 test('buildProjectCommandCenter populates score gauges from the overview DTO when provided', () => {
@@ -1235,6 +1284,7 @@ test('buildProjectCommandCenter emits a single history-only row when no location
   // History-only provider must not multiply across configured locations.
   expect(openaiRows).toHaveLength(1)
   expect(openaiRows[0]?.location).toBeNull()
+  expect(openaiRows[0]?.runHistory.map(check => check.location)).toEqual(['florida'])
   // Gemini has a snap per location and should still emit two rows.
   const geminiRows = evidence.filter(e => e.provider === 'gemini')
   expect(geminiRows).toHaveLength(2)
@@ -1330,7 +1380,8 @@ test('buildPortfolioProject preserves separate server mention populations and ig
       { queryClass: 'branded', queryCount: 5, answerCount: 10, mentionCoverage: { numerator: 9, denominator: 10, rate: 0.9 }, citationCoverage: { numerator: 4, denominator: 10, rate: 0.4 } },
     ],
   }
-  const mapped = buildPortfolioProject(base)
+  const portfolioRow = (data: ProjectData) => buildDashboard([data]).portfolioOverview.projects[0]!
+  const mapped = portfolioRow(base)
   expect(mapped.mentionPopulations).toMatchObject([
     { queryClass: 'non-brand', queryCount: 4, answerCount: 8, mentionCoverage: { numerator: 1, denominator: 8, rate: 0.125 } },
     { queryClass: 'branded', queryCount: 5, answerCount: 10, mentionCoverage: { numerator: 9, denominator: 10, rate: 0.9 } },
@@ -1338,10 +1389,10 @@ test('buildPortfolioProject preserves separate server mention populations and ig
   expect(mapped.hasMeasurement).toBe(true)
 
   // An older server's pooled 60% cannot substitute for missing class populations.
-  const olderServer = buildPortfolioProject({ ...base, overview: { ...base.overview!, mentionCoverage: undefined } })
+  const olderServer = portfolioRow({ ...base, overview: { ...base.overview!, mentionCoverage: undefined } })
   expect(olderServer.mentionPopulations).toBeUndefined()
   expect(olderServer.hasMeasurement).toBeUndefined()
-  expect(buildPortfolioProject({ ...base, overview: null }).hasMeasurement).toBe(false)
+  expect(portfolioRow({ ...base, overview: null }).hasMeasurement).toBe(false)
 
   // Quiet-project fallback (#761 class): the capped, 30-day-windowed global runs
   // list yields NO runs for a project quiet for >30 days (`data.runs` empty), so
@@ -1354,7 +1405,7 @@ test('buildPortfolioProject preserves separate server mention populations and ig
     startedAt: '2026-04-01T00:00:00Z', finishedAt: '2026-04-01T00:00:10Z',
     error: null, createdAt: '2026-04-01T00:00:00Z',
   }
-  const quietWithOverviewRun = buildPortfolioProject({
+  const quietWithOverviewRun = portfolioRow({
     ...base,
     runs: [],
     overview: { ...base.overview!, latestRun: { totalRuns: 65, run: overviewRun } },
@@ -1364,7 +1415,7 @@ test('buildPortfolioProject preserves separate server mention populations and ig
 
   // Regression guard: with no runs anywhere (`data.runs` empty AND the overview
   // run null) it still degrades to the empty "No runs yet" item.
-  expect(buildPortfolioProject({ ...base, runs: [] }).lastRun.id).toBe('none')
+  expect(portfolioRow({ ...base, runs: [] }).lastRun.id).toBe('none')
 })
 
 test('buildProjectCommandCenter keeps the latest completed sweep when newer failed sweeps fill the timeline window', () => {
@@ -1469,19 +1520,36 @@ test('the latest completed sweep\'s answer keeps its own state when cancelled ru
   const okRun = run('run_ok', 'completed', '2026-09-01T00:00:00Z')
   const failed = Array.from({ length: 18 }, (_, index) => run(`run_fail_${index}`, 'failed', `2026-09-${String(index + 2).padStart(2, '0')}T00:00:00Z`))
   const cancelled = [run('run_cancel_1', 'cancelled', '2026-09-21T00:00:00Z'), run('run_cancel_2', 'cancelled', '2026-09-22T00:00:00Z')]
-  const cc = buildProjectCommandCenter({
+  // The second query only has a check from a different location in the window.
+  const offsite = { ...entry(1, [{ runId: 'run_cancel_2', cited: true, createdAt: cancelled[1]!.createdAt }]).runs[0]!, location: 'Florida' }
+  const data: ProjectData = {
     project,
     runs: [okRun, ...failed, ...cancelled],
     queries: queries.map((query, index) => ({ id: `q_${index}`, query, createdAt: '2026-08-01T00:00:00Z' })),
     competitors: [],
     timeline: [
       entry(0, [{ runId: 'run_cancel_1', cited: true, createdAt: '2026-09-21T00:00:00Z' }, { runId: 'run_cancel_2', cited: false, createdAt: '2026-09-22T00:00:00Z' }]),
-      entry(1, []),
+      { query: queries[1]!, runs: [offsite], providerRuns: { openai: [offsite] }, modelRuns: {} },
     ],
-    latestRunDetails: [{ ...okRun, snapshots: [snapshot('run_ok', 0, true, '2026-09-01T00:00:10Z'), snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z')] }],
+    latestRunDetails: [{ ...okRun, snapshots: [
+      { ...snapshot('run_ok', 0, true, '2026-09-01T00:00:10Z'), answerMentioned: undefined, visibilityState: 'not-visible' },
+      snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z'),
+      { ...snapshot('run_ok', 1, false, '2026-09-01T00:00:10Z'), id: 'alternative', model: 'another' },
+    ] }],
     previousRunDetails: [],
-  })
+  }
+  const cc = buildProjectCommandCenter(data)
+  const embedded = buildProjectCommandCenter(data, 'latest')
+  expect(embedded.visibilityEvidence.map(row => row.runHistory.map(point => point.runId))).toEqual([['run_ok'], ['run_ok']])
 
+  expect(embedded.visibilityEvidence.map(row => row.runHistory[0]?.model)).toEqual(['gpt-5', null])
+  expect(embedded.visibilityEvidence[0]).toMatchObject({
+    mentionState: 'mentioned', runHistory: [{ mentionState: 'mentioned' }],
+    visibilityChangeLabel: 'Mentioned in the latest check',
+  })
+  expect(cc.visibilityEvidence.map(row => row.runHistory.map(point => point.runId))).toEqual([
+    ['run_cancel_1', 'run_cancel_2'], [],
+  ])
   expect(cc.visibilityEvidence.map(row => [row.query, row.sourceRunId, row.citationState, row.changeLabel, row.visibilityChangeLabel])).toEqual([
     ['best polyurea roof coating', 'run_ok', 'cited', 'Cited in the latest check', 'Mentioned in the latest check'],
     ['polyurea vs silicone roof coating', 'run_ok', 'not-cited', 'Not cited in the latest check', 'Not mentioned in the latest check'],
@@ -1543,12 +1611,16 @@ test('evidence rows label a lost mention and a lost citation apart, from each ro
     point('run_1', '2026-09-01T00:00:00Z', { mentioned: false, cited: true, transition: 'new', mentionTransition: 'new' }),
     point('run_2', '2026-09-08T00:00:00Z', { mentioned: false, cited: false, transition: 'lost', mentionTransition: 'not-mentioned' }),
   ]
+  // The legacy transition is stale. The canonical transition still says the mention stayed absent.
+  lostCitation[1]!.visibilityTransition = 'lost'
   // q2 kept both in the latest completed check; only a cancelled run after it lost them.
   const keptInLatest = [
     point('run_1', '2026-09-01T00:00:00Z', { mentioned: true, cited: true, transition: 'new', mentionTransition: 'new' }),
     point('run_2', '2026-09-08T00:00:00Z', { mentioned: true, cited: true, transition: 'cited', mentionTransition: 'mentioned' }),
     point('run_3', '2026-09-09T00:00:00Z', { mentioned: false, cited: false, transition: 'lost', mentionTransition: 'lost' }),
   ]
+  // The saved answer was rescored after the timeline was read.
+  Object.assign(keptInLatest[1]!, { answerMentioned: false, mentionTransition: 'lost', visibilityState: 'not-visible' })
   const answer = (index: number, provider: string, mentioned: boolean, cited: boolean) => ({
     ...snapshot('run_2', index, cited, '2026-09-08T00:00:10Z'),
     id: `snap_${provider}_${index}`, query: queries[index]!, provider,
@@ -1564,12 +1636,22 @@ test('evidence rows label a lost mention and a lost citation apart, from each ro
       { query: queries[1]!, runs: lostCitation, providerRuns: { openai: lostCitation }, modelRuns: {} },
       { query: queries[2]!, runs: keptInLatest, providerRuns: { openai: keptInLatest }, modelRuns: {} },
     ],
-    latestRunDetails: [{ ...latest, snapshots: [answer(0, 'openai', false, false), answer(0, 'gemini', false, false), answer(1, 'openai', false, false), answer(2, 'openai', true, true)] }],
+    latestRunDetails: [{ ...latest, snapshots: [
+      answer(0, 'openai', false, false), answer(0, 'gemini', false, false), answer(1, 'openai', false, false),
+      // Merged spellings can leave two answers in one slot. One mentions, the other cites.
+      { ...answer(2, 'openai', true, false), id: 'mention', answerText: 'Acme Roofing.' },
+      { ...answer(2, 'openai', false, true), id: 'citation', answerText: 'See these contractors.' },
+    ] }],
     previousRunDetails: [],
   }
 
   // Three rows lost one signal each, and only their own check counts.
   const rows = buildProjectCommandCenter(data).visibilityEvidence
+  expect(rows.at(-1)).toMatchObject({
+    sourceSnapshotId: 'mention', answerSnippet: 'Acme Roofing.', citationState: 'cited', citedDomains: [],
+    mergedSources: [{ snapshotId: 'citation', domains: ['example.com'] }],
+  })
+  expect(rows.at(-1)!.runHistory.map(point => point.answerMentioned)).toEqual([true, true, false])
   expect(rows.map(row => [row.query, row.provider, row.citationState, row.visibilityChangeLabel])).toEqual([
     ['best polyurea roof coating', 'gemini', 'not-cited', 'Lost since the previous check'],
     ['best polyurea roof coating', 'openai', 'not-cited', 'Lost since the previous check'],
@@ -1631,7 +1713,7 @@ test.each([
   }
 
   expect(buildProjectCommandCenter(data).project.siteAuditMaxPages).toBe(expected)
-  expect(buildPortfolioProject(data).project.siteAuditMaxPages).toBe(expected)
+  expect(buildDashboard([data]).portfolioOverview.projects[0]!.project.siteAuditMaxPages).toBe(expected)
 })
 
 

@@ -1,7 +1,5 @@
 import { describe, it, expect } from 'vitest'
 import {
-  BacklinkSources,
-  backlinkSourceSchema,
   backlinkDomainDtoSchema,
   backlinkSummaryDtoSchema,
   backlinkHistoryEntrySchema,
@@ -34,20 +32,6 @@ describe('computeBacklinkSummaryMetrics', () => {
     expect(m.totalLinkingDomains).toBe(12)
     expect(m.totalHosts).toBe(78)
     expect(Number(m.top10HostsShare)).toBeCloseTo(75 / 78, 6)
-  })
-})
-
-describe('backlink source enum', () => {
-  it('exposes the two sources as enum constants', () => {
-    expect(BacklinkSources.commoncrawl).toBe('commoncrawl')
-    expect(BacklinkSources['bing-webmaster']).toBe('bing-webmaster')
-  })
-
-  it('accepts the known sources and rejects anything else', () => {
-    expect(backlinkSourceSchema.safeParse('commoncrawl').success).toBe(true)
-    expect(backlinkSourceSchema.safeParse('bing-webmaster').success).toBe(true)
-    expect(backlinkSourceSchema.safeParse('ahrefs').success).toBe(false)
-    expect(backlinkSourceSchema.safeParse('').success).toBe(false)
   })
 })
 

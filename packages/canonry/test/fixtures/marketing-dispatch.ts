@@ -46,6 +46,8 @@ function request(
 }
 
 export const marketingDispatch: readonly NativeDispatchCase[] = [
+  request('canonry_bing_sign_in', { project }, 'POST', 'bing/oauth/connect', null,
+    { authUrl: 'https://www.bing.com/webmasters/oauth/authorize?state=signed', redirectUri: 'http://canonry.localhost:4100/api/v1/bing/callback' }),
   request('canonry_bing_url_children', { project, url, page: 0 }, 'GET', 'bing/url-children', null,
     { url, page: 0, rows: [] }, [['page', '0'], ['url', url]]),
   request('canonry_bing_links', { project, url, page: 3 }, 'GET', 'bing/links', null,
@@ -66,7 +68,18 @@ export const marketingDispatch: readonly NativeDispatchCase[] = [
   request('canonry_gsc_inspect_sitemap', { project, sitemapUrl }, 'POST', 'google/gsc/inspect-sitemap', { sitemapUrl }, run),
   request('canonry_gsc_request_indexing', { ...approved, urls: [url] }, 'POST', 'google/indexing/request', { urls: [url] },
     { summary, results: [{ url, type: 'URL_UPDATED', sent: true, status: 'success', notifiedAt: timestamp }] }),
-  request('canonry_ga_disconnect', approved, 'DELETE', 'ga/disconnect', null, null, [], { project, disconnected: true }),
+  // The route's 204 does not say whether a shared sign-in stayed, so this one reads the status after it.
+  ...[
+    { status: { connected: false, propertyId: null, authMethod: null }, result: { project, disconnected: true, remaining: null } },
+    {
+      status: { connected: true, propertyId: '123', authMethod: 'oauth' },
+      result: { project, disconnected: false, remaining: { authMethod: 'oauth', propertyId: '123' } },
+    },
+  ].map(({ status, result }): NativeDispatchCase => {
+    const removed = request('canonry_ga_disconnect', approved, 'DELETE', 'ga/disconnect', null, null, [], result)
+    const read = request('canonry_ga_disconnect', approved, 'GET', 'ga/status', null, { ...status, clientEmail: null, lastSyncedAt: null })
+    return { ...removed, caseId: `canonry_ga_disconnect, ${status.connected ? 'sign-in left' : 'nothing left'}`, requests: [...removed.requests, ...read.requests] }
+  }),
   request('canonry_ads_disconnect', approved, 'DELETE', 'ads/connection', null, { disconnected: false }),
   request('canonry_google_ads_select', { ...approved, selection: googleAds }, 'PUT', 'google-ads/selection', googleAds, selectedAds),
   request('canonry_gtm_select', { ...approved, selection: gtm }, 'PUT', 'gtm/selection', gtm, selectedGtm),

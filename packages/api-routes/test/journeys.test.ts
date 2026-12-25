@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import Fastify from 'fastify'
 import { eq, sql } from 'drizzle-orm'
-import { apiKeys, createClient, journeyEvents, journeyVisitorAliases, journeyVisitors, journeyVisits, migrate, projects, trafficSources } from '@canonry/canonry-db'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { apiKeys, createClient, journeyEvents, journeyVisitorAliases, journeyVisitors, journeyVisits, projects, trafficSources } from '@canonry/canonry-db'
 import { JOURNEY_MAX_REQUESTS_PER_VISITOR_DAY, JOURNEY_PAGE_VIEWS_PENDING_REASON, JOURNEY_PARTIAL_SOURCE_TYPES, type NormalizedTrafficRequest } from '@canonry/canonry-contracts'
 import { CURRENT_CLOUDFLARE_WORKER_VERSION } from '../src/cloudflare-worker-version.js'
 import { apiRoutes } from '../src/index.js'
@@ -55,8 +56,7 @@ describe('AI visitor journeys', () => {
     })
 
   beforeEach(async () => {
-    db = createClient(':memory:')
-    migrate(db)
+    db = createTestDatabase()
     for (const [id, name, sourceId] of [['project', 'example', 'source'], ['other', 'other', 'foreign']] as const) {
       db.insert(projects).values({ id, name, displayName: name, canonicalDomain: `${name}.com`, country: 'US', language: 'en', createdAt: created, updatedAt: created }).run()
       db.insert(trafficSources).values({ id: sourceId, projectId: id, sourceType: 'vercel', displayName: 'Logs', status: 'connected', createdAt: created, updatedAt: created }).run()

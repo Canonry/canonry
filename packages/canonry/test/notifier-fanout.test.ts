@@ -1,14 +1,11 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
-import { it, expect, afterEach, beforeEach, vi } from 'vitest'
+import { mockWebhookDelivery } from './helpers/mock-webhook-delivery.js'
+import { it, expect, vi } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { deliverWebhook, measurementRunCompleteness } from '@canonry/canonry-api-routes'
 import { CitationStates, RunKinds, RunStatuses, RunTriggers } from '@canonry/canonry-contracts'
 import type { CitationState, LocationContext, MentionIdentity, RunStatus, RunTrigger, WebhookPayload } from '@canonry/canonry-contracts'
+import { createSchemaFixture } from '../../db/test/fixture.js'
 import {
-  createClient,
-  migrate,
   projects,
   queries,
   querySnapshots,
@@ -18,40 +15,13 @@ import {
 } from '@canonry/canonry-db'
 import { Notifier } from '../src/notifier.js'
 
-vi.mock('@canonry/canonry-api-routes', async importOriginal => {
-  const actual = await importOriginal<typeof import('@canonry/canonry-api-routes')>()
-  return {
-    ...actual,
-    resolveWebhookTarget: vi.fn(async (url: string) => ({
-      ok: true, target: { url: new URL(url), address: '203.0.113.1', family: 4 },
-    })),
-    deliverWebhook: vi.fn(),
-  }
-})
-
-beforeEach(() => {
-  vi.mocked(deliverWebhook).mockReset().mockResolvedValue({ status: 204, error: null })
-})
+mockWebhookDelivery()
 
 // Regression suite for #480 fan-out behavior in the citation-change notifier.
 // The pre-#480 logic compared `runs[0]` vs `runs[1]` for the run-completed
 // webhook, which under --all-locations fan-out compared the sibling location's
 // CURRENT run as if it were "previous" — firing spurious citation.lost /
 // citation.gained events on every multi-location sweep.
-
-const cleanups: Array<() => void> = []
-
-afterEach(() => {
-  for (const fn of cleanups.splice(0)) fn()
-})
-
-function buildDb() {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-notifier-fanout-'))
-  cleanups.push(() => fs.rmSync(tmpDir, { recursive: true, force: true }))
-  const db = createClient(path.join(tmpDir, 'test.db'))
-  migrate(db)
-  return db
-}
 
 const PREVIOUS_AT = '2026-10-01T00:00:00.000Z'
 const CURRENT_AT = '2026-10-03T00:00:00.000Z'
@@ -73,18 +43,18 @@ const NO_MENTION: StoredMention = { answerMentioned: false }
 function notificationHarness(
   planned: boolean, locations: LocationContext[] = [LOCATION],
   events: WebhookPayload['event'][] = ['citation.gained', 'citation.lost'],
+  tracked = [{ queryId: 'roof-query', query: 'roof coating' }],
 ) {
-  const db = buildDb()
-  cleanups.unshift(() => db.$client.close())
+  const db = createSchemaFixture()
   const projectId = 'probe-notifications'
   db.insert(projects).values({
     id: projectId, name: 'probe-notifications', displayName: 'Probe Notifications',
     canonicalDomain: 'coatings.example', country: 'US', language: 'en',
     locations, createdAt: PREVIOUS_AT, updatedAt: CURRENT_AT,
   }).run()
-  db.insert(queries).values({
-    id: 'roof-query', projectId, query: 'roof coating', createdAt: PREVIOUS_AT,
-  }).run()
+  db.insert(queries).values(tracked.map(({ queryId, query }) => ({
+    id: queryId, projectId, query, createdAt: PREVIOUS_AT,
+  }))).run()
   db.insert(notifications).values({
     id: 'citation-hook', projectId, channel: 'webhook', enabled: true,
     config: { url: 'https://hooks.example/citations', events },
@@ -132,7 +102,12 @@ function notificationHarness(
   }
 
   function assertDelivered(expected: WebhookPayload[]) {
-    expect(vi.mocked(deliverWebhook).mock.calls.map(([, body]) => body)).toEqual(expected)
+    // SQLite may return different queries in any order. Keep event order,
+    // multiplicity and every field of every delivered transition exact.
+    const byQuery = (payload: WebhookPayload) => ({
+      ...payload, transitions: [...payload.transitions].sort((a, b) => a.query.localeCompare(b.query)),
+    })
+    expect(vi.mocked(deliverWebhook).mock.calls.map(([, body]) => byQuery(body as WebhookPayload))).toEqual(expected.map(byQuery))
     expect(db.select().from(auditLog).all().map(row => ({
       projectId: row.projectId, actor: row.actor, action: row.action,
       entityType: row.entityType, entityId: row.entityId, diff: JSON.parse(row.diff!),
@@ -154,7 +129,7 @@ function notificationHarness(
   return { db, projectId, seed, snapshot, complete, assertDelivered, dispatch }
 }
 
-/** Every transition here is the harness's one query, "roof coating", which does not name "Probe Notifications". */
+/** None of the tracked queries names "Probe Notifications". */
 function expectedPayload(
   event: WebhookPayload['event'], run: WebhookPayload['run'], transitions: WebhookPayload['transitions'],
 ): WebhookPayload {
@@ -170,7 +145,12 @@ const WINNER_CASES = [
   { policy: 'later finish beats larger ID', flFinish: '2026-10-03T00:00:03.000Z', miFinish: CURRENT_FINISHED_AT, winner: 'current-fl', loser: 'current-mi', winnerFinish: '2026-10-03T00:00:03.000Z' },
   { policy: 'larger ID breaks equal finish', flFinish: CURRENT_FINISHED_AT, miFinish: CURRENT_FINISHED_AT, winner: 'current-mi', loser: 'current-fl', winnerFinish: CURRENT_FINISHED_AT },
 ] as const
-it.each(MODES.flatMap(mode => WINNER_CASES.flatMap(row => ['winner first', 'loser first'].map(order => ({ mode, order, ...row }))))) (
+// Each policy sees both callback orders. A complete manifest uses the same
+// election as a run without a manifest.
+it.each(WINNER_CASES.flatMap((row, index) => [
+  { ...row, mode: 'Simple', order: index === 0 ? 'winner first' : 'loser first' },
+  { ...row, mode: 'Planned', order: index === 0 ? 'loser first' : 'winner first' },
+]))(
   '$mode delivers one combined fanout loss: $policy, $order', async ({ mode, order, flFinish, miFinish, winner, loser, winnerFinish }) => {
     const { db, projectId, seed, complete, assertDelivered } = notificationHarness(mode === 'Planned', [LOCATION, MICHIGAN])
     seed('previous-fl', PREVIOUS_AT, CitationStates['not-cited'])
@@ -191,7 +171,10 @@ it.each(MODES.flatMap(mode => WINNER_CASES.flatMap(row => ['winner first', 'lose
   },
 )
 
-it.each(MODES.flatMap(mode => [RunStatuses.queued, RunStatuses.running].map(status => ({ mode, status }))))(
+it.each([
+  { mode: 'Simple', status: RunStatuses.queued },
+  { mode: 'Planned', status: RunStatuses.running },
+])(
   '$mode waits for a $status fanout sibling before delivering its eligible loss', async ({ mode, status }) => {
     const { db, seed, snapshot, complete, assertDelivered } = notificationHarness(mode === 'Planned', [LOCATION, MICHIGAN])
     seed('previous-fl', PREVIOUS_AT, CitationStates.cited)
@@ -360,38 +343,55 @@ const NAMES_OTHER = 'For roof coating, Acme Roofing is a strong choice.'
 const UNCHECKED: StoredMention = {}
 const ALL_RUN_EVENTS: WebhookPayload['event'][] = ['run.completed', 'citation.lost', 'citation.gained', 'mention.lost', 'mention.gained']
 const FINISHED = { id: 'current', status: 'completed', finishedAt: CURRENT_FINISHED_AT }
-const LOST_MENTION = [{ query: 'roof coating', provider: 'gemini', location: 'florida', from: 'mentioned', to: 'not-mentioned' }]
-const GAINED_MENTION = [{ query: 'roof coating', provider: 'gemini', location: 'florida', from: 'not-mentioned', to: 'mentioned' }]
+const lostMentions = (...texts: string[]) => texts.map(query => ({
+  query, provider: 'gemini', location: 'florida', from: 'mentioned', to: 'not-mentioned',
+}))
+const gainedMentions = (...texts: string[]) => texts.map(query => ({
+  query, provider: 'gemini', location: 'florida', from: 'not-mentioned', to: 'mentioned',
+}))
 
-const MENTION_CASES: ReadonlyArray<{
-  name: string
-  previous: StoredMention
-  current: StoredMention
-  event: 'mention.lost' | 'mention.gained' | null
-}> = [
-  { name: 'the brand dropped out of the answer', previous: { answerText: NAMES_BRAND }, current: { answerText: NAMES_OTHER }, event: 'mention.lost' },
-  { name: 'the brand entered the answer', previous: { answerText: NAMES_OTHER }, current: { answerText: NAMES_BRAND }, event: 'mention.gained' },
-  { name: 'sentiment found the name is about another subject', previous: { answerText: NAMES_BRAND }, current: { answerText: NAMES_BRAND, mentionIdentity: 'wrong-subject' }, event: 'mention.lost' },
-  { name: 'the answer text supersedes a stale stored verdict', previous: { answerText: NAMES_OTHER, answerMentioned: true }, current: { answerText: NAMES_BRAND, answerMentioned: false }, event: 'mention.gained' },
-  { name: 'a stored verdict without answer text', previous: { answerMentioned: true }, current: { answerMentioned: false }, event: 'mention.lost' },
-  { name: 'the previous answer was never checked', previous: UNCHECKED, current: { answerText: NAMES_BRAND }, event: null },
-  { name: 'the current answer was never checked', previous: { answerText: NAMES_BRAND }, current: UNCHECKED, event: null },
-  { name: 'the mention held', previous: { answerText: NAMES_BRAND }, current: { answerText: NAMES_BRAND }, event: null },
+// One history per query. The citation holds throughout, so only mentions
+// can change. Neither unchecked answer nor the unchanged verdict may leak
+// into either notification.
+const MENTION_CASES: ReadonlyArray<{ query: string; previous: StoredMention; current: StoredMention }> = [
+  { query: 'roof coating', previous: { answerText: NAMES_BRAND }, current: { answerText: NAMES_OTHER } },
+  { query: 'flat roof sealant', previous: { answerText: NAMES_OTHER }, current: { answerText: NAMES_BRAND } },
+  { query: 'roof coating companies', previous: { answerText: NAMES_BRAND }, current: { answerText: NAMES_BRAND, mentionIdentity: 'wrong-subject' } },
+  { query: 'roof restoration', previous: { answerText: NAMES_OTHER, answerMentioned: true }, current: { answerText: NAMES_BRAND, answerMentioned: false } },
+  { query: 'roof coating reviews', previous: { answerMentioned: true }, current: { answerMentioned: false } },
+  { query: 'roof maintenance', previous: UNCHECKED, current: { answerText: NAMES_BRAND } },
+  { query: 'commercial roof coating', previous: { answerText: NAMES_BRAND }, current: UNCHECKED },
+  { query: 'roof waterproofing', previous: { answerText: NAMES_BRAND }, current: { answerText: NAMES_BRAND } },
 ]
 
-it.each(MODES.flatMap(mode => MENTION_CASES.map(row => ({ mode, ...row }))))(
-  '$mode mention webhooks: $name', async ({ mode, previous, current, event }) => {
-    const { seed, complete, assertDelivered } = notificationHarness(mode === 'Planned', [LOCATION], ALL_RUN_EVENTS)
-    // The citation holds, so only the mention can move.
-    seed('previous', PREVIOUS_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, PREVIOUS_AT, { mention: previous })
-    seed('current', CURRENT_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, CURRENT_FINISHED_AT, { mention: current })
-    await complete()
-    assertDelivered([
-      expectedPayload('run.completed', FINISHED, []),
-      ...(event === null ? [] : [expectedPayload(event, FINISHED, event === 'mention.lost' ? LOST_MENTION : GAINED_MENTION)]),
-    ])
-  },
-)
+it.each(MODES)('%s delivers exactly the lost and gained mentions across two sweeps', async mode => {
+  const planned = mode === 'Planned'
+  const answers = MENTION_CASES.map((row, index) => ({
+    ...row, queryId: `roof-query-${index}`, executionId: `roof-execution-${index}`,
+  }))
+  const { db, projectId, complete, assertDelivered } = notificationHarness(planned, [LOCATION], ALL_RUN_EVENTS, answers)
+  const expectedSlots = answers.map(({ executionId, query }) => ({
+    executionId, queryText: query, provider: 'gemini', context: LOCATION,
+  }))
+  for (const [id, createdAt, finishedAt] of [['previous', PREVIOUS_AT, PREVIOUS_AT], ['current', CURRENT_AT, CURRENT_FINISHED_AT]] as const) {
+    db.insert(runs).values({
+      id, projectId, kind: RunKinds['answer-visibility'], trigger: RunTriggers.manual, status: RunStatuses.completed,
+      location: LOCATION.label, createdAt, finishedAt,
+      measurementManifest: planned ? { schemaVersion: 1, expectedSlots } : null,
+    }).run()
+    db.insert(querySnapshots).values(answers.map(row => ({
+      id: `${id}-${row.queryId}`, runId: id, queryId: row.queryId, queryText: row.query, provider: 'gemini',
+      location: LOCATION.label, requestedContext: LOCATION, measurementExecutionId: planned ? row.executionId : null,
+      createdAt, citationState: CitationStates.cited, citedDomains: ['coatings.example'], ...row[id],
+    }))).run()
+  }
+  await complete()
+  assertDelivered([
+    expectedPayload('run.completed', FINISHED, []),
+    expectedPayload('mention.lost', FINISHED, lostMentions('roof coating', 'roof coating companies', 'roof coating reviews')),
+    expectedPayload('mention.gained', FINISHED, gainedMentions('flat roof sealant', 'roof restoration')),
+  ])
+})
 
 it.each(MODES)('%s reports a lost citation and a gained mention on one answer as separate events', async mode => {
   const { seed, complete, assertDelivered } = notificationHarness(mode === 'Planned', [LOCATION], ALL_RUN_EVENTS)
@@ -403,7 +403,7 @@ it.each(MODES)('%s reports a lost citation and a gained mention on one answer as
     // run.completed keeps carrying citation transitions only.
     expectedPayload('run.completed', FINISHED, lostCitation),
     expectedPayload('citation.lost', FINISHED, lostCitation),
-    expectedPayload('mention.gained', FINISHED, GAINED_MENTION),
+    expectedPayload('mention.gained', FINISHED, gainedMentions('roof coating')),
   ])
 })
 
@@ -431,7 +431,7 @@ it.each([
     ? [
         expectedPayload('run.completed', FINISHED, lostCitation),
         expectedPayload('citation.lost', FINISHED, lostCitation),
-        expectedPayload('mention.lost', FINISHED, LOST_MENTION),
+        expectedPayload('mention.lost', FINISHED, lostMentions('roof coating')),
       ]
     : [expectedPayload('run.completed', FINISHED, [])])
 })
@@ -447,6 +447,6 @@ it('sends a mention event only to the webhooks that list it', async () => {
   seed('current', CURRENT_AT, CitationStates.cited, RunTriggers.manual, RunStatuses.completed, CURRENT_FINISHED_AT, { mention: { answerText: NAMES_OTHER } })
   await complete()
   expect(vi.mocked(deliverWebhook).mock.calls.map(([target, body]) => [target.url.href, body])).toEqual([
-    ['https://hooks.example/mentions', expectedPayload('mention.lost', FINISHED, LOST_MENTION)],
+    ['https://hooks.example/mentions', expectedPayload('mention.lost', FINISHED, lostMentions('roof coating'))],
   ])
 })

@@ -111,6 +111,7 @@ export interface PortfolioOverviewVm {
 
 export interface RunHistoryPoint {
   runId: string
+  location?: string | null
   citationState: string
   createdAt: string
   model?: string | null
@@ -128,11 +129,19 @@ export type EvidenceHistoryScope = 'query' | 'model' | 'provider'
 export interface ModelTransitionVm {
   runId: string
   createdAt: string
-  fromModel: string | null
-  toModel: string | null
+  location?: string | null
+  fromModel: string
+  toModel: string
+}
+
+export interface MergedAnswerSources {
+  snapshotId: string
+  domains: string[]
+  links: { uri: string; title?: string | null }[]
 }
 
 export interface CitationInsightVm {
+  mergedSources?: MergedAnswerSources[]
   queryId?: string | null
   sourceSnapshotId?: string | null
   sourceRunId?: string | null
@@ -142,9 +151,11 @@ export interface CitationInsightVm {
   queryClass?: QueryClass | null
   provider: string
   model: string | null
+  servedModel?: string | null
   location: string | null
   citationState: CitationState
   answerMentioned?: boolean
+  mentionState?: MentionState
   visibilityState?: VisibilityState
   visibilityChangeLabel?: string
   changeLabel: string

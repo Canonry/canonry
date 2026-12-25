@@ -15,6 +15,7 @@ import {
   answerabilityDtoSchema,
   answerabilityQuerySchema,
   answerabilitySignalSchema,
+  inclusiveDayCount,
   isCalendarDate,
   shellQuote,
   truncateUtf16,
@@ -38,7 +39,6 @@ import {
   bingTrafficDaily,
   crawlerEventsHourly,
   gaDailyTotals,
-  gbpDailyMetrics,
   gbpLocations,
   gbpReviews,
   googleAdsRawSnapshots,
@@ -69,9 +69,10 @@ import {
 } from './doctor/checks/integration-sync.js'
 import { RECENT_DATA_WARN_DAYS } from './doctor/checks/traffic-source.js'
 import type { DoctorContext, ProjectInfo } from './doctor/types.js'
+import { countGbpDailyDays, readGbpDailySpan } from './gbp-daily-metrics.js'
 import { notProbeRun, notScopedRun, resolveProject } from './helpers.js'
 import { hasActiveMeasurementPlan } from './run-queue.js'
-import { nextRunFromSchedule } from './schedule-utils.js'
+import { nextRunFromSchedule, schedulerRefusal } from './schedule-utils.js'
 import { projectIntegrationRows, type StatusRoutesOptions } from './status.js'
 
 /**
@@ -162,7 +163,7 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
     unit: AnswerabilityUnits.day,
     answers: 'Business Profile views, calls, direction requests and website clicks by day, the searches that showed the listing, and reviews with their ratings.',
     readWith: ['canonry_gbp_summary', 'canonry_gbp_metrics', 'canonry_gbp_keywords', 'canonry_gbp_reviews'],
-    caveats: [],
+    caveats: ['Google reports Business Profile days late, and a day it has not reported yet is stored as 0. canonry_gbp_summary gives the last reported day (freshness.dataThroughDate).'],
   },
   'agent-readiness': {
     label: 'Agent Readiness audits',
@@ -212,12 +213,15 @@ export const ANSWERABILITY_SIGNAL_CATALOG: Readonly<Record<AnswerabilitySignal, 
 export const ANSWERABILITY_ADVANCED_AI_READS: readonly string[] = ['canonry_measurement_portfolio_summary', 'canonry_measurement_data_quality']
 
 const APPROVAL = 'needs approval'
+/** For an enabled schedule the scheduler cannot run. The schedule list shows it on, with nothing marked wrong; the doctor grades it. */
+const REPAIR_SCHEDULE = `Repair the schedule: canonry_doctor with check schedules.cron.runnable (${APPROVAL}) gives the cause and the command.`
 
 /** Every next step, by signal and need. Tests check each tool they name against the MCP catalog. */
 export const ANSWERABILITY_NEXT_STEPS = {
   'ai-answers': {
     setUp: () => 'Add tracked queries (canonry_queries_add), then run a check (canonry_run_trigger, ' + APPROVAL + ').',
     refresh: () => 'Run a check (canonry_run_trigger, ' + APPROVAL + '), or review the check schedule (canonry_schedules_list).',
+    repairSchedule: () => `${REPAIR_SCHEDULE} Then run a check (canonry_run_trigger, ${APPROVAL}).`,
   },
   sentiment: {
     setUp: () => 'An operator can turn sentiment on (canonry_sentiment_configure).',
@@ -248,6 +252,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
   'agent-readiness': {
     setUp: () => `Run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
     refresh: () => `Run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
+    repairSchedule: () => `${REPAIR_SCHEDULE} Then run a scan (canonry_agent_readiness_run, ${APPROVAL}).`,
   },
   'seo-estimates': {
     setUp: () => 'Save an SEO profile (canonry_seo_profile_set). A refresh is paid and needs approval.',
@@ -269,7 +274,7 @@ export const ANSWERABILITY_NEXT_STEPS = {
     setUp: (project: string) => `Connect Tag Manager on the project's Conversions page, then select a container (\`canonry gtm select ${shellQuote(project)} --account <account-id> --container <container-id>\`).`,
     refresh: () => `Sync Tag Manager (canonry_gtm_sync, ${APPROVAL}).`,
   },
-} as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string; refreshImported?: (project: string) => string }>
+} as const satisfies Record<AnswerabilitySignal, { setUp: (project: string) => string; refresh: (project: string) => string; refreshImported?: (project: string) => string; repairSchedule?: () => string }>
 
 // ---------------------------------------------------------------------------
 // Small helpers
@@ -352,28 +357,45 @@ function checkPeriod(all: Span, inPeriod: Span): AnswerabilityPeriod {
 // Freshness of checks
 
 /**
+ * Whether the latest check's age makes it behind. A schedule that runs is
+ * judged by its missed checks instead, and one the scheduler cannot run counts
+ * as none. Proved in `scripts/proofs/http.mjs`.
+ */
+function staleByAge(runs: boolean, enabled: boolean, ageDays: number, limitDays: number | null): 'current' | 'cannot-run' | 'unscheduled' {
+  if (runs || limitDays === null || ageDays <= limitDays) return 'current'
+  return enabled ? 'cannot-run' : 'unscheduled'
+}
+
+/**
  * Why a series of checks is behind, or null when it is current. With an
  * enabled schedule, a check is behind once a scheduled one is a day past due
  * with nothing newer saved. Without one, after `unscheduledStaleDays`, or
- * never when that is null.
+ * never when that is null. An enabled schedule the scheduler cannot run (a
+ * stored cron or calendar it cannot read, a cron no time matches, an unknown
+ * zone) has no next run. `broken` marks one: the doctor grades it, and
+ * repairing it comes first.
  */
-function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): string | null {
+function checkStaleness(db: DatabaseClient, projectId: string, kind: RunKind, lastAt: string, now: Date, unscheduledStaleDays: number | null, noun = 'check'): { reason: string; broken: boolean } | null {
   const enabled = db.select().from(schedules)
     .where(and(eq(schedules.projectId, projectId), eq(schedules.kind, kind), eq(schedules.enabled, true)))
     .all()
-  if (enabled.length > 0) {
-    for (const schedule of enabled) {
-      const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
-      const due = nextRunFromSchedule(schedule, new Date(since))
-      if (due && now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
-        return `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`
-      }
+  let runs = false
+  for (const schedule of enabled) {
+    const since = latestOf([lastAt, instantOf(schedule.enabledAt), instantOf(schedule.createdAt)]) ?? lastAt
+    const due = schedulerRefusal(schedule) ? null : nextRunFromSchedule(schedule, new Date(since))
+    if (!due) continue
+    runs = true
+    if (now.getTime() - Date.parse(due) > SCHEDULE_GRACE_MS) {
+      return { reason: `A scheduled ${noun} was due ${dayOf(due)}, and none has finished since ${dayOf(lastAt)}.`, broken: false }
     }
-    return null
   }
-  if (unscheduledStaleDays === null) return null
   const ageDays = Math.floor((now.getTime() - Date.parse(lastAt)) / DAY_MS)
-  return ageDays > unscheduledStaleDays ? `No ${noun} is scheduled, and the latest is ${plural(ageDays, 'day')} old (${dayOf(lastAt)}).` : null
+  const standing = staleByAge(runs, enabled.length > 0, ageDays, unscheduledStaleDays)
+  if (standing === 'current') return null
+  const age = `${plural(ageDays, 'day')} old (${dayOf(lastAt)})`
+  return standing === 'cannot-run'
+    ? { reason: `The enabled schedule cannot run, and the latest ${noun} is ${age}.`, broken: true }
+    : { reason: `No ${noun} is scheduled, and the latest is ${age}.`, broken: false }
 }
 
 // ---------------------------------------------------------------------------
@@ -480,7 +502,7 @@ function statusRow(ctx: ReadContext, integration: IntegrationStatusRow['integrat
   return ctx.rows.find(row => row.integration === integration)
 }
 
-function dailySpan(db: DatabaseClient, table: typeof gaDailyTotals | typeof gscDailyTotals | typeof bingTrafficDaily | typeof gbpDailyMetrics | typeof adsInsightsDaily, projectId: string): { from: string | null; to: string | null } {
+function dailySpan(db: DatabaseClient, table: typeof gaDailyTotals | typeof gscDailyTotals | typeof bingTrafficDaily | typeof adsInsightsDaily, projectId: string): { from: string | null; to: string | null } {
   const row = db.select({ from: min(table.date), to: max(table.date) }).from(table).where(eq(table.projectId, projectId)).get()
   return { from: dayOf(row?.from), to: dayOf(row?.to) }
 }
@@ -529,7 +551,7 @@ function readAiAnswers(ctx: ReadContext): SignalRead {
       : { state: AnswerabilityStates.empty, reason: 'No check has finished yet.', nextStep: steps.refresh(), lastUpdatedAt: null }
   } else {
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['answer-visibility'], lastAt, ctx.now, ANSWERABILITY_UNSCHEDULED_STALE_DAYS)
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.broken ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   return {
     ...checksRead(ctx, graded, read, checkTime, scope, all),
@@ -634,15 +656,37 @@ function readServerTraffic(ctx: ReadContext): SignalRead {
   return { ...dailyRead(ctx, graded, from, to, scope), caveats }
 }
 
+/**
+ * Google sends a Business Profile every day, zeros included, so a day with no
+ * row is missing. A long pause between syncs, or a location selected later,
+ * leaves days out that the first and last stored day hide.
+ */
+function profilePeriod(ctx: ReadContext, locationNames: readonly string[], span: { from: string | null; to: string | null }, period: Period): AnswerabilityPeriod {
+  const ends = dailyPeriod(span.from, span.to, period)
+  if (!span.from || !span.to || ends.coverage === AnswerabilityCoverages.none) return ends
+  const from = span.from > period.from ? span.from : period.from
+  const to = span.to < period.to ? span.to : period.to
+  const days = countGbpDailyDays(ctx.db, { projectId: ctx.project.id, locationNames }, from, to)
+  const complete = days.filter(stored => stored === inclusiveDayCount(from, to)).length
+  if (complete === locationNames.length) return ends
+  const stored = `stored: ${dayRange(span.from, span.to)}`
+  const gaps = `${locationNames.length - complete} of ${plural(locationNames.length, 'selected location')}`
+  return days.length === 0
+    ? { coverage: AnswerabilityCoverages.none, checks: null, note: `No day in this period is stored (${stored}, with gaps).` }
+    : { coverage: AnswerabilityCoverages.partial, checks: null, note: ends.coverage === AnswerabilityCoverages.partial ? `${ends.note} Inside that range, some days are missing for ${gaps}.` : `Some days in this period are missing for ${gaps} (${stored}).` }
+}
+
 function readBusinessProfile(ctx: ReadContext): SignalRead {
-  const span = dailySpan(ctx.db, gbpDailyMetrics, ctx.project.id)
-  const selected = ctx.db.select({ value: count() }).from(gbpLocations).where(and(eq(gbpLocations.projectId, ctx.project.id), eq(gbpLocations.selected, true))).get()?.value ?? 0
+  const locationNames = ctx.db.select({ name: gbpLocations.locationName }).from(gbpLocations)
+    .where(and(eq(gbpLocations.projectId, ctx.project.id), eq(gbpLocations.selected, true))).all().map(row => row.name)
+  const selected = locationNames.length
+  const span = readGbpDailySpan(ctx.db, { projectId: ctx.project.id, locationNames })
   const reviews = ctx.db.select({ value: count() }).from(gbpReviews).where(eq(gbpReviews.projectId, ctx.project.id)).get()?.value ?? 0
   const steps = ANSWERABILITY_NEXT_STEPS['business-profile']
   // Reviews alone answer review questions, so they count as stored data.
   const graded = gradeSynced({ label: 'Business Profile', connection: gbpConnection(ctx.doctor, ctx.info), row: statusRow(ctx, StatusIntegrations.gbp), storedThrough: span.to, hasData: span.to !== null || reviews > 0, setUp: steps.setUp(ctx.project.name), refresh: steps.refresh() })
   const scope = selected > 0 || reviews > 0 ? `${plural(selected, 'location')} selected; ${plural(reviews, 'review')} stored.` : null
-  return dailyRead(ctx, graded, span.from, span.to, scope)
+  return { graded, scope, ...span, checks: null, period: ctx.period ? profilePeriod(ctx, locationNames, span, ctx.period) : null }
 }
 
 function readAgentReadiness(ctx: ReadContext): SignalRead {
@@ -655,7 +699,7 @@ function readAgentReadiness(ctx: ReadContext): SignalRead {
     graded = { state: AnswerabilityStates.empty, reason: 'No scan has finished yet.', nextStep: steps.setUp(), lastUpdatedAt: null }
   } else {
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['site-audit'], lastAt, ctx.now, ANSWERABILITY_UNSCHEDULED_STALE_DAYS, 'scan')
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: stale.broken ? steps.repairSchedule() : steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   return checksRead(ctx, graded, read, checkTime, null, all)
 }
@@ -678,7 +722,7 @@ function readSeoEstimates(ctx: ReadContext): SignalRead {
   } else {
     // Refreshes are paid and explicit, so only a missed scheduled one makes them behind.
     const stale = checkStaleness(ctx.db, ctx.project.id, RunKinds['seo-sync'], lastAt, ctx.now, null, 'refresh')
-    graded = stale ? { state: AnswerabilityStates.stale, reason: stale, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
+    graded = stale ? { state: AnswerabilityStates.stale, reason: stale.reason, nextStep: steps.refresh(), lastUpdatedAt: lastAt } : READY(lastAt)
   }
   const scope = profiles > 0 ? `${plural(profiles, 'saved profile')}.` : null
   return checksRead(ctx, graded, read, finished, scope, all)

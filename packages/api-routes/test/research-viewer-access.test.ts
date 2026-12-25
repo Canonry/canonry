@@ -1,30 +1,25 @@
-import fs from 'node:fs'
-import os from 'node:os'
-import path from 'node:path'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createTestDatabase } from '../../db/test/fixture.js'
 import {
   apiKeys,
   createClient,
   measurementPlans,
   measurementPlanVersions,
   measurementQueryTemplates,
-  migrate,
   projects,
   researchRuns,
   runs,
   users,
 } from '@canonry/canonry-db'
 import { canonicalMeasurementPlanV2Json } from '@canonry/canonry-contracts'
-import { apiRoutes, hashApiKey, hashUserPassword, type ApiRoutesOptions } from '../src/index.js'
-import { USER_SESSION_COOKIE_NAME } from '../src/user-session.js'
+import { apiRoutes, hashApiKey, type ApiRoutesOptions } from '../src/index.js'
+import { createUserSession, USER_SESSION_COOKIE_NAME } from '../src/user-session.js'
 import { measurementPlanV2Fixture } from './measurement-plan-v2-fixture.js'
 
 const ORIGIN = 'http://localhost:4100'
 const HOST = 'localhost:4100'
-const ADMIN_PASSWORD = 'a-long-enough-admin-password'
-const VIEWER_PASSWORD = 'a-long-enough-viewer-password'
 const ROOT_KEY = 'cnry_research_root'
 const READ_KEY = 'cnry_research_read'
 const UNRELATED_KEY = 'cnry_research_unrelated'
@@ -63,24 +58,8 @@ function cookieHeaders(sessionId: string) {
   }
 }
 
-async function signIn(app: ReturnType<typeof Fastify>, name: string, password: string): Promise<string> {
-  const response = await app.inject({
-    method: 'POST',
-    url: '/api/v1/auth/login',
-    headers: { origin: ORIGIN, host: HOST },
-    payload: { name, password },
-  })
-  expect(response.statusCode).toBe(200)
-  const raw = Array.isArray(response.headers['set-cookie'])
-    ? response.headers['set-cookie'][0]!
-    : String(response.headers['set-cookie'])
-  return decodeURIComponent(raw.split(';')[0]!.split('=')[1]!)
-}
-
 async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'canonry-research-viewer-'))
-  const db = createClient(path.join(dir, 'test.db'))
-  migrate(db)
+  const db = createTestDatabase()
   const now = new Date().toISOString()
   for (const name of ['alpha', 'beta']) {
     db.insert(projects).values({
@@ -103,7 +82,7 @@ async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
       id: 'admin-user',
       name: 'admin',
       nameKey: 'admin',
-      passwordHash: await hashUserPassword(ADMIN_PASSWORD),
+      passwordHash: 'unused',
       role: 'admin',
       createdAt: now,
     },
@@ -111,7 +90,7 @@ async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
       id: 'viewer-user',
       name: 'viewer',
       nameKey: 'viewer',
-      passwordHash: await hashUserPassword(VIEWER_PASSWORD),
+      passwordHash: 'unused',
       role: 'viewer',
       createdAt: now,
     },
@@ -142,16 +121,20 @@ async function harness(allowViewers: boolean, viewerDailyRunLimit = 20) {
   }
   app.register(apiRoutes, routeOptions)
   await app.ready()
-  const admin = await signIn(app, 'admin', ADMIN_PASSWORD)
-  const viewer = await signIn(app, 'viewer', VIEWER_PASSWORD)
 
   cleanups.push(async () => {
     await app.close()
     db.$client.close()
-    fs.rmSync(dir, { recursive: true, force: true })
   })
 
-  return { app, db, requested, admin, viewer }
+  // Key-only scenarios never need a password or a browser session.
+  let admin: string | undefined
+  let viewer: string | undefined
+  return {
+    app, db, requested,
+    get admin() { return admin ??= createUserSession(db, 'admin-user') },
+    get viewer() { return viewer ??= createUserSession(db, 'viewer-user') },
+  }
 }
 
 function researchRequest(idempotencyKey: string) {

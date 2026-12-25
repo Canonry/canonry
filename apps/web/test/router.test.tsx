@@ -10,15 +10,14 @@ import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { heyClient } from '../src/api.js'
 import { getApiV1ProjectsQueryKey } from '@canonry/canonry-api-client/react-query'
-import { preloadAllLazyRoutes, routeTree } from '../src/router/routes.js'
+import { routeTree } from '../src/router/routes.js'
+import { preloadSetupShell } from './preload-setup-shell.js'
 import { createQueryClient } from '../src/queries/query-client.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
 afterEach(cleanup)
 
-beforeAll(async () => {
-  await preloadAllLazyRoutes()
-})
+beforeAll(preloadSetupShell)
 
 const projectsCacheKey = getApiV1ProjectsQueryKey({ client: heyClient })
 

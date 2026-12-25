@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as wordpress from '@canonry/canonry-integration-wordpress'
 import { WordpressApiError } from '@canonry/canonry-integration-wordpress'
 import type { WordpressConnectionRecord } from '@canonry/canonry-integration-wordpress'
 import { WORDPRESS_PUBLISH_CHECKS } from '../src/doctor/checks/wordpress-publish.js'
@@ -7,15 +8,10 @@ import type { WordpressConnectionStore } from '../src/wordpress.js'
 
 const verifyMock = vi.fn()
 
-vi.mock('@canonry/canonry-integration-wordpress', async () => {
-  const actual = await vi.importActual<typeof import('@canonry/canonry-integration-wordpress')>(
-    '@canonry/canonry-integration-wordpress',
-  )
-  return {
-    ...actual,
-    verifyWordpressConnection: (...args: unknown[]) => verifyMock(...args),
-  }
+beforeAll(() => {
+  vi.spyOn(wordpress, 'verifyWordpressConnection').mockImplementation((...args) => verifyMock(...args))
 })
+afterAll(() => { vi.restoreAllMocks() })
 
 const project: ProjectInfo = {
   id: 'p1',

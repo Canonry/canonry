@@ -117,7 +117,7 @@ const MOVED = [
   { heading: 'Sitemaps', phrase: /Submitting asks Google to read a sitemap/ },
 ] as const
 
-test('explanatory copy is a tooltip trigger, not body prose', async () => {
+test('connected Search Console places help beside the headings, including the expanded property picker', async () => {
   renderSection({ connected: true })
   await waitFor(() => expect(screen.queryByText('Index coverage')).not.toBeNull())
 
@@ -125,15 +125,6 @@ test('explanatory copy is a tooltip trigger, not body prose', async () => {
     expect(screen.queryByText(phrase), `${phrase} must not be body copy`).toBeNull()
     expect(screen.getByRole('button', { name: phrase })).not.toBeNull()
   }
-})
-
-test('each tooltip is a SIBLING of its heading, so it stays out of the heading name', async () => {
-  // apps/web/AGENTS.md: "an InfoTooltip is placed as a SIBLING of a heading,
-  // never a child, or its help text joins the heading's accessible name and
-  // any aria-labelledby landmark that points at it."
-  renderSection({ connected: true })
-  await waitFor(() => expect(screen.queryByText('Index coverage')).not.toBeNull())
-
   for (const heading of ['Search performance', ...MOVED.map((m) => m.heading)]) {
     const el = screen.getByRole('heading', { name: heading })
     // Exact match: a nested trigger folds its aria-label into the name, so the
@@ -141,12 +132,6 @@ test('each tooltip is a SIBLING of its heading, so it stays out of the heading n
     expect(el.textContent?.trim(), `${heading} accessible name`).toBe(heading)
     expect(el.querySelector('button'), `${heading} must not contain the trigger`).toBeNull()
   }
-})
-
-test('the property picker moved its explanation too, asserted with the card OPEN', async () => {
-  renderSection({ connected: true })
-  await waitFor(() => expect(screen.queryByText('Search performance')).not.toBeNull())
-
   // Prove the disclosure starts closed, so the expansion below is what puts
   // the card on the page and the assertions are not passing on absence.
   expect(screen.queryByText('Pick the Search Console property')).toBeNull()

@@ -68,6 +68,7 @@ describe('Bing coverage MCP transport', () => {
       .toEqual(new Set([
         'canonry_bing_status',
         'canonry_bing_connect',
+        'canonry_bing_sign_in',
         'canonry_bing_sites',
         'canonry_bing_set_site',
         'canonry_bing_coverage',

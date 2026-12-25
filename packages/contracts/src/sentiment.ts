@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { integerParameter } from './decimal-integer.js'
 import { wilsonInterval } from './statistics.js'
 import { formatPercent } from './formatting.js'
 import { fraction, RatioUnits, roundRatio } from './ratio-unit.js'
@@ -13,6 +14,7 @@ export const SENTIMENT_INTERVAL_LIMITATION = 'Wilson 95% intervals assume indepe
 const id = z.string().trim().min(1).max(256)
 const count = z.number().int().nonnegative()
 const runIds = z.preprocess(value => typeof value === 'string' ? [value] : value, z.array(id).min(1).max(100))
+const revision = integerParameter(z.number({ error: 'Expected a positive integer revision' }).int().positive())
 const rate = fraction(z.number().min(0).max(1)).nullable()
 export const sentimentOutcomeSchema = z.enum([
   'favorable', 'mixed', 'unfavorable', 'factual', 'subject-not-mentioned', 'wrong-subject', 'ambiguous-subject',
@@ -128,7 +130,7 @@ export const storedSentimentClassifierOutputSchema = z.preprocess(value => typeo
 export type SentimentClassifierOutput = z.infer<typeof sentimentClassifierOutputSchema>
 export interface SentimentClassifier { classify(input: SentimentClassifierInput, options?: { signal?: AbortSignal }): Promise<SentimentClassifierOutput> }
 const sentimentSelectionBaseSchema = z.object({
-  runId: id.optional(), runIds: runIds.optional(), revision: z.coerce.number().int().positive().optional(), mode: z.enum(['auto', 'simple', 'advanced']).default('auto'),
+  runId: id.optional(), runIds: runIds.optional(), revision: revision.optional(), mode: z.enum(['auto', 'simple', 'advanced']).default('auto'),
   queryClass: z.enum(['branded', 'non-brand']).default('branded'), scope: z.enum(['project', 'property', 'group', 'market']).default('project'),
   queryId: id.optional(), scopeKey: id.optional(), marketKey: id.optional(), provider: id.optional(), model: id.optional(), location: z.string().min(1).optional(), evaluationDefinitionId: id.optional(),
   /** Exact frozen Advanced execution node of the selected query. Identity: it narrows the assessed population. */
@@ -151,7 +153,7 @@ export const SENTIMENT_QUERY_PAGE_MAX = 500
  */
 export const sentimentSummaryRequestSchema = sentimentSelectionBaseSchema.extend({
   include: z.preprocess(value => typeof value === 'string' ? value.split(',').map(item => item.trim()).filter(Boolean) : value, z.array(sentimentSummaryIncludeSchema).max(2)).optional(),
-  queryLimit: z.coerce.number().int().min(1).max(SENTIMENT_QUERY_PAGE_MAX).default(SENTIMENT_QUERY_PAGE_DEFAULT),
+  queryLimit: integerParameter(z.number().int().min(1).max(SENTIMENT_QUERY_PAGE_MAX).default(SENTIMENT_QUERY_PAGE_DEFAULT)),
   queryCursor: z.string().min(1).max(16384).optional(),
 }).superRefine(exclusiveSentimentRuns)
 /** Evidence `outcome` narrows the page to assessments with these outcomes (comma-separated on the wire); it never changes how they were scored. */
@@ -160,7 +162,7 @@ export const sentimentEvidenceOutcomeFilterSchema = z.preprocess(value => {
   const items: readonly unknown[] | null = typeof value === 'string' ? [value] : Array.isArray(value) ? (value as unknown[]) : null
   return items ? [...new Set(items.flatMap((item): unknown[] => typeof item === 'string' ? item.split(',').map(part => part.trim()).filter(Boolean) : [item]))] : value
 }, z.array(sentimentOutcomeSchema).min(1).max(sentimentOutcomeSchema.options.length))
-export const sentimentEvidenceRequestSchema = sentimentSelectionBaseSchema.extend({ assessmentId: id.optional(), outcome: sentimentEvidenceOutcomeFilterSchema.optional(), cursor: z.string().min(1).max(16384).optional(), limit: z.coerce.number().int().min(1).max(100).default(50) }).superRefine(exclusiveSentimentRuns)
+export const sentimentEvidenceRequestSchema = sentimentSelectionBaseSchema.extend({ assessmentId: id.optional(), outcome: sentimentEvidenceOutcomeFilterSchema.optional(), cursor: z.string().min(1).max(16384).optional(), limit: integerParameter(z.number().int().min(1).max(100).default(50)) }).superRefine(exclusiveSentimentRuns)
 export const sentimentCompareRequestSchema = sentimentSelectionBaseSchema.extend({ fromRunId: id.describe('Run ID or previous-rated to select the preceding run with stored ratings in this scope.'), toRunId: id }).superRefine((value, ctx) => { exclusiveSentimentRuns(value, ctx); if (value.runIds) ctx.addIssue({ code: 'custom', path: ['runIds'], message: 'Comparison requires one explicit run per period.' }) })
 export const sentimentResolvedSelectionSchema = sentimentSelectionBaseSchema.extend({ runId: id.nullable(), revision: z.number().int().nullable(), evaluationDefinitionId: id.nullable(), mode: z.enum(['simple', 'advanced']) })
 export type SentimentResolvedSelection = z.infer<typeof sentimentResolvedSelectionSchema>
@@ -268,7 +270,7 @@ export const sentimentJobsSchema = z.object({ jobs: z.array(sentimentJobSummaryS
 export const SENTIMENT_ATTEMPT_PAGE_DEFAULT = 50
 /** Attempt paging on the job read; tuning only. */
 export const sentimentJobRequestSchema = z.object({
-  attemptLimit: z.coerce.number().int().min(1).max(200).default(SENTIMENT_ATTEMPT_PAGE_DEFAULT),
+  attemptLimit: integerParameter(z.number().int().min(1).max(200).default(SENTIMENT_ATTEMPT_PAGE_DEFAULT)),
   attemptCursor: z.string().min(1).max(4096).optional(),
 }).strict()
 export const sentimentEvidenceItemSchema = z.object({

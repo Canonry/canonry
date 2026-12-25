@@ -7,10 +7,13 @@ import {
   AdsCampaignBiddingTypes,
   AdsOperationStates,
   MIN_PCT_BASE,
+  GBP_REVIEWER_MATCH_HEADER,
+  INTEGRATION_SCHEDULES_HEADER,
   OPERATIONAL_LOG_FIELDS_HEADER,
   PROVIDER_ACCOUNT_FAILURE_STREAK,
   PROVIDER_ACCOUNT_RETRY_HOURS,
   SOURCE_BREAKDOWN_MAX_LAST_SWEEPS,
+  googleMarketingSnapshotPageQuerySchema,
   gscReportParamsSchema,
   gaSearchLandingWindowSchema,
   gaSyncOnlySchema,
@@ -402,12 +405,7 @@ const googleMarketingContainerIdParameter: OpenApiParameter = {
   schema: stringSchema,
 }
 
-const googleMarketingSnapshotCursorParameter: OpenApiParameter = {
-  name: 'cursor',
-  in: 'query',
-  description: 'Opaque cursor returned by the preceding Google Marketing snapshot page.',
-  schema: stringSchema,
-}
+const googleMarketingSnapshotParameters = schemaQueryParameters(googleMarketingSnapshotPageQuerySchema, 'Google Marketing')
 
 const googleAdsMetricsWindowParameter: OpenApiParameter = {
   name: 'window',
@@ -434,6 +432,13 @@ const locationQueryParameter: OpenApiParameter = {
   name: 'location',
   in: 'query',
   description: 'Filter by location label. Use an empty value to request locationless results.',
+  schema: stringSchema,
+}
+
+const excludeBacklinkCrawlersParameter: OpenApiParameter = {
+  name: 'excludeCrawlers',
+  in: 'query',
+  description: 'Set to "1", "true" or "yes" to exclude crawler and proxy hosts from linking domains and totals.',
   schema: stringSchema,
 }
 
@@ -1783,7 +1788,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
-      { name: 'compact', in: 'query', description: 'Byte-bounded whole-row page; omits optional heavy detail with explicit metadata. Default false for compatibility.', schema: { type: 'boolean' } },
+      { name: 'compact', in: 'query', description: 'Return whole rows within 18,000 UTF-16 code units of formatted JSON. Metadata identifies omitted details. Default false for compatibility.', schema: { type: 'boolean' } },
       { name: 'scope', in: 'query', required: true, description: 'Reporting scope. group is every query of the group\'s Properties; market is only the market\'s own queries.', schema: { type: 'string', enum: ['all', 'group', 'market', 'property'] } },
       { name: 'groupKey', in: 'query', description: 'Group stable key, required when scope is "group".', schema: stringSchema },
       { name: 'marketKey', in: 'query', description: 'Market stable key (a frozen reporting scope), required when scope is "market" and refused (400) with any other scope.', schema: stringSchema },
@@ -1862,14 +1867,14 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/visibility-report',
     summary: 'Read a consistently scoped AI visibility report',
-    description: 'Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. All classes returns separate populations, never a pooled rate. Market scopes select frozen execution edges; groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.',
+    description: 'Stored official evidence only. Summary, trend, queries and competitor metrics use one selection and server-owned denominators. With queryClass=all, a selected Simple sweep also returns engine coverage across all queries in allQueryProviders. Market scopes select frozen execution edges. Groups remain property collections. Research and probe answers are excluded. Material plan changes retain the prior measured definition until a new sweep.',
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
       { name: 'mode', in: 'query', description: 'Auto selects the current project measurement mode.', schema: { type: 'string', enum: ['auto', 'simple', 'advanced'], default: 'auto' } },
       { name: 'scope', in: 'query', description: 'A project, property collection, frozen market edge set, or property.', schema: { type: 'string', enum: ['project', 'group', 'market', 'property'], default: 'project' } },
       { name: 'scopeKey', in: 'query', description: 'Stable scope key. Required for non-project scopes.', schema: stringSchema },
-      { name: 'queryClass', in: 'query', description: 'All returns independent populations, never pooled coverage.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
+      { name: 'queryClass', in: 'query', description: 'All returns separate populations and, for a selected Simple sweep, engine totals across all queries.', schema: { type: 'string', enum: ['non-brand', 'branded', 'unknown', 'all'], default: 'non-brand' } },
       ...Object.entries({ provider: 'Exact answer engine.', model: 'Exact observed model.', location: 'Exact location label, or none for no location.', from: 'Inclusive ISO start time.', to: 'Inclusive ISO end time.', runId: 'Exact official measured run, independent of browser drawer state.', queryKey: 'Exact query-context key for answer detail.', queryId: 'Tracked query identity for answer detail; mutually exclusive with queryKey.', cursor: 'Opaque page cursor. Reuse with the identical selection.', search: 'Query list search only. Does not change summary or trend denominators.' }).map(([name, description]) => ({ name, in: 'query' as const, description, schema: stringSchema })),
       { name: 'revision', in: 'query', description: 'Exact frozen measurement revision.', schema: { type: 'integer', minimum: 1 } },
       { name: 'limit', in: 'query', description: 'Maximum query or answer rows per page.', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } },
@@ -1879,6 +1884,7 @@ const routeCatalog: OpenApiOperation[] = [
       400: errorResponse('Invalid selection. mode=simple without runId on a project with an active v2 plan is 400; use mode advanced or omit mode.'),
       404: errorResponse('Project, scope, revision, or run not found.'),
       409: errorResponse('The evidence changed while paging.'),
+      429: errorResponse('The large visibility report queue is full. Retry shortly.'),
     },
   },
   {
@@ -1913,7 +1919,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['measurement-plans'],
     parameters: [
       nameParameter,
-      { name: 'compact', in: 'query', description: 'Byte-bounded whole-row page of pageList, default weakest-properties. Other initial lists are bounded summaries. Default false for compatibility.', schema: { type: 'boolean' } },
+      { name: 'compact', in: 'query', description: 'Return whole rows of pageList (default weakest-properties) within 18,000 UTF-16 code units of formatted JSON. Other initial lists are bounded summaries. Default false for compatibility.', schema: { type: 'boolean' } },
       { name: 'cursor', in: 'query', description: 'nextCursor from the preceding compact page; keep every selection unchanged.', schema: stringSchema },
       { name: 'list', in: 'query', description: 'Compact page selection identity; enumerate this list only and omit sibling row lists. observed-names and cited-domains require answers=not-mentioned. Keep unchanged across cursors.', schema: { type: 'string', enum: ['weakest-properties', 'strongest-mentions', 'weakest-mentions', 'excluded-mentions', 'markets', 'observed-names', 'cited-domains'] } },
       { name: 'answers', in: 'query', description: 'Competitor evidence population. not-mentioned excludes every answer naming any targeted Property.', schema: { type: 'string', enum: ['all', 'not-mentioned'] } },
@@ -1922,7 +1928,7 @@ const routeCatalog: OpenApiOperation[] = [
       { name: 'provider', in: 'query', description: 'Restrict to one answer provider.', schema: stringSchema },
       { name: 'location', in: 'query', description: 'Restrict to one execution location label.', schema: stringSchema },
       { name: 'runId', in: 'query', description: 'Read this completed or partial active-revision run, including a named spot check.', schema: stringSchema },
-      { name: 'limit', in: 'query', description: 'Compact selected-list page size: auto-sized up to 50 by default; the byte budget may return fewer whole rows. Raw reads default to 4 Property rows and never cap markets.', schema: { type: 'integer', minimum: 1, maximum: 50 } },
+      { name: 'limit', in: 'query', description: 'Compact selected-list page size: auto-sized up to 50 by default; the formatted JSON limit may reduce the number of whole rows. Raw reads default to 4 Property rows and never cap markets.', schema: { type: 'integer', minimum: 1, maximum: 50 } },
       { name: 'includeNestedMarkets', in: 'query', description: 'Return every market in scope at every level. Defaults to false: one level (every top-level market, or every direct child of the selected group).', schema: { type: 'boolean' } },
     ],
     responses: {
@@ -2970,7 +2976,7 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'get',
     path: '/api/v1/projects/{name}/competitor-suggestions',
     summary: 'Suggest competitors from stored evidence',
-    description: 'Returns evidence-backed competitor candidates from stored answer text and same-answer cited domains. This is a stored-evidence read: it never calls a provider, discovery, live classification, or write path. A cited domain without answer naming is excluded as a source, and queryClass defaults to non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets; groupKey selects one market.',
+    description: 'Returns competitor candidates backed by saved answers and sources. Simple projects also return mostMentioned, ranked by distinct answers before the limit. A name can appear without a known site, in which case domain and citingAnswers are null. mentionTotals counts the project and all detected competitors once per brand per answer before limit and minAnswers. The tracked comparison stays separate. No provider calls or writes. The default query class is non-brand for Advanced frozen assignments or a usable Simple project brand alias, and pooled all otherwise. Advanced scope defaults to all markets. Use groupKey to select one market.',
     tags: ['competitors'],
     parameters: [
       nameParameter,
@@ -3990,24 +3996,18 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/settings/bing',
     summary: 'Update Bing settings',
+    description: 'Save an API key, the OAuth client that people sign in through, or both. What the request leaves out stays.',
     tags: ['settings'],
     requestBody: {
       required: true,
       content: {
         'application/json': {
-          schema: {
-            type: 'object',
-            required: ['apiKey'],
-            properties: {
-              apiKey: stringSchema,
-            },
-          },
+          schema: { $ref: '#/components/schemas/BingSettingsUpdateRequest' },
         },
       },
     },
     responses: {
-      // TODO: Add `BingSettingsDto` Zod schema in contracts.
-      200: rawJsonResponse('Bing settings updated.', looseObjectSchema),
+      200: jsonResponse('Bing settings updated.', 'BingSettingsSummaryDto'),
       400: errorResponse('Invalid Bing settings.'),
       501: errorResponse('Bing settings updates are not supported.'),
     },
@@ -4057,9 +4057,15 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'put',
     path: '/api/v1/projects/{name}/schedule',
     summary: 'Create or update a schedule',
-    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes.',
+    description: 'Provide exactly one of preset, cron, or recurrence. Calendar recurrence repeats every N local calendar days from startDate at time in the IANA timezone; it retains the anchor across daylight-saving changes. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times.',
     tags: ['schedules'],
-    parameters: [nameParameter, scheduleKindQueryParameter],
+    parameters: [
+      nameParameter, scheduleKindQueryParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: stringSchema,
+        description: 'MCP adapters that preserve explicit schedule enablement send "true" to support resuming a paused refresh.',
+      },
+    ],
     requestBody: {
       required: true,
       content: {
@@ -4101,7 +4107,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Schedule updated.', 'ScheduleDto'),
       201: jsonResponse('Schedule created.', 'ScheduleDto'),
       400: errorResponse('Invalid payload (e.g. sourceId missing for kind=traffic-sync, providers set for kind=traffic-sync, or siteAudit set for a kind other than site-audit).'),
-      409: errorResponse('The schedule changed since the caller loaded it.'),
+      409: errorResponse('The schedule changed since it was loaded or a legacy MCP adapter tried to resume a paused refresh.'),
     },
   },
   {
@@ -4109,7 +4115,13 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/schedules',
     summary: 'List schedules',
     tags: ['schedules'],
-    parameters: [nameParameter],
+    parameters: [
+      nameParameter,
+      {
+        name: INTEGRATION_SCHEDULES_HEADER, in: 'header', required: false, schema: { type: 'string' },
+        description: 'Set to true to include the seven independent integration kinds added in 7.200.0. By default the list contains only kinds supported by 7.172.0.',
+      },
+    ],
     responses: {
       200: jsonArrayResponse('Schedules returned.', 'ScheduleDto'),
     },
@@ -4436,6 +4448,27 @@ const routeCatalog: OpenApiOperation[] = [
       500: errorResponse('OAuth configuration is incomplete.'),
     },
   },
+  {
+    method: 'get',
+    path: '/api/v1/bing/callback',
+    summary: 'Handle the Bing OAuth callback',
+    description: 'Bing sends the browser here after a sign-in. The page says what happened.',
+    tags: ['bing'],
+    auth: false,
+    parameters: [
+      { name: 'code', in: 'query', description: 'OAuth authorization code.', schema: stringSchema },
+      { name: 'state', in: 'query', description: 'Signed OAuth state payload.', schema: stringSchema },
+      { name: 'error', in: 'query', description: 'OAuth error code.', schema: stringSchema },
+    ],
+    responses: {
+      200: { description: 'The sign-in was saved, or the person cancelled it.', content: { 'text/html': { schema: stringSchema } } },
+      400: { description: 'The sign-in is invalid, expired, replaced or refused, its account does not have the selected site, or no Bing OAuth client is saved.', content: { 'text/html': { schema: stringSchema } } },
+      403: { description: 'The sign-in may not change this connection.', content: { 'text/html': { schema: stringSchema } } },
+      409: { description: 'A Bing sync or page inspection of the domain is in progress.', content: { 'text/html': { schema: stringSchema } } },
+      500: { description: 'Canonry could not save the sign-in.', content: { 'text/html': { schema: stringSchema } } },
+      502: { description: 'Bing could not be reached or was too busy.', content: { 'text/html': { schema: stringSchema } } },
+    },
+  },
   // Google Ads + Tag Manager are a separate, read-only product surface from
   // OpenAI Ads. Every live discovery/sync call requires an administrator user
   // or explicitly scoped API key with `google-marketing.read-live`; mutations
@@ -4574,7 +4607,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/google-ads/snapshots',
     summary: 'List sanitized Google Ads snapshots',
     tags: ['google-ads'],
-    parameters: [nameParameter, limitQueryParameter, googleMarketingSnapshotCursorParameter],
+    parameters: [nameParameter, ...googleMarketingSnapshotParameters],
     responses: {
       200: jsonResponse('Google Ads snapshot page returned.', 'GoogleAdsStoredSnapshotPage'),
       400: errorResponse('Invalid snapshot cursor or limit.'),
@@ -4719,7 +4752,7 @@ const routeCatalog: OpenApiOperation[] = [
     path: '/api/v1/projects/{name}/gtm/snapshots',
     summary: 'List sanitized GTM snapshots',
     tags: ['gtm'],
-    parameters: [nameParameter, limitQueryParameter, googleMarketingSnapshotCursorParameter],
+    parameters: [nameParameter, ...googleMarketingSnapshotParameters],
     responses: {
       200: jsonResponse('GTM snapshot page returned.', 'GtmStoredSnapshotPage'),
       400: errorResponse('Invalid snapshot cursor or limit.'),
@@ -4884,8 +4917,9 @@ const routeCatalog: OpenApiOperation[] = [
     },
     responses: {
       200: jsonResponse('Google auth URL returned.', 'GoogleOAuthStartResponse'),
-      400: errorResponse('Invalid Google connection request.'),
-      403: errorResponse('Selecting a Search Console or GA4 property or authorizing a shared Google connection requires an instance administrator.'),
+      400: errorResponse('Invalid Google connection request, or another project with the same domain made the connection.'),
+      403: errorResponse('Selecting a Search Console or GA4 property, or authorizing a connection that another project uses or a deleted or moved project left, requires an instance administrator.'),
+      429: errorResponse('Too many pending OAuth starts.'),
     },
   },
   {
@@ -4897,7 +4931,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       204: { description: 'Google connection deleted.' },
       400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
-      403: errorResponse('Removing a shared connection requires an instance administrator.'),
+      403: errorResponse('Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
       409: errorResponse('A Search Console sync or inspection is in progress.'),
     },
@@ -4982,6 +5016,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Google sitemap updated.', 'GoogleConnectionDto'),
       400: errorResponse('Invalid sitemap request.'),
+      403: errorResponse('Changing a connection that another project made or uses requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5202,6 +5237,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Discovered sitemaps and queued run returned.', 'GscDiscoverSitemapsResponseDto'),
       400: errorResponse('Invalid sitemap discovery request.'),
+      403: errorResponse('Changing a connection that another project made or uses requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5253,6 +5289,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('Indexing request results returned.', 'IndexingRequestResponseDto'),
       400: errorResponse('Invalid indexing request.'),
+      403: errorResponse('The Google sign-in ended, or Google refuses the Google app: details.reason is gsc-reconnect and details.remediation says how to repair it.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -5288,7 +5325,7 @@ const routeCatalog: OpenApiOperation[] = [
   },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-posts', summary: 'Read one bounded page of Local Posts', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: 'pageToken', in: 'query', required: false, description: 'Opaque next-page token; omission starts the scan.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPostList'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   { method: 'get', path: '/api/v1/projects/{name}/gbp/local-post', summary: 'Read one exact Local Post', tags: ['gbp'], parameters: [nameParameter, { name: 'postName', in: 'query', required: true, description: 'Exact existing Google post resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLocalPost'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
-  { method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/live', summary: 'Read a complete bounded review baseline without changing it', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLiveReviews'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
+  { method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/live', summary: 'Read a complete bounded review baseline without changing it', tags: ['gbp'], parameters: [nameParameter, { name: 'accountName', in: 'query', required: true, description: 'Exact selected Google account resource.', schema: { type: 'string' } }, { name: 'locationName', in: 'query', required: true, description: 'Exact selected Google location resource.', schema: { type: 'string' } }, { name: GBP_REVIEWER_MATCH_HEADER, in: 'header', required: false, description: 'Send true to request confirmation that replies support expectedReviewerName.', schema: { type: 'string' } }], responses: { 200: jsonResponse('Live Google read returned.', 'GbpLiveReviews'), 400: errorResponse('Invalid scope.'), 403: errorResponse('Live GBP read not authorized.'), 502: errorResponse('Provider result unavailable or incomplete.') } },
   {
     method: 'get', path: '/api/v1/projects/{name}/gbp/reviews/attempt',
     summary: 'Read one saved Google review reply attempt without contacting Google',
@@ -5384,7 +5421,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       204: { description: 'Disconnected.' },
       400: errorResponse('The connection belongs to another project or shared Business Profile deletion needs confirmation.'),
-      403: errorResponse('Removing a shared connection requires an instance administrator.'),
+      403: errorResponse('Removing a connection that another project uses, or that a deleted or moved project left, requires an instance administrator.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -5423,9 +5460,11 @@ const routeCatalog: OpenApiOperation[] = [
       nameParameter,
       { in: 'query', name: 'locationName', required: false, description: 'Filter to one location resource name', schema: stringSchema },
       { in: 'query', name: 'metric', required: false, description: 'Filter to one DailyMetric', schema: stringSchema },
+      { in: 'query', name: 'days', required: false, description: 'Span in days ending at the newest stored day. Default 30, maximum 3660.', schema: integerSchema },
     ],
     responses: {
       200: jsonResponse('Daily metrics returned.', 'GbpDailyMetricListResponse'),
+      400: errorResponse('Invalid days.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -5521,7 +5560,7 @@ const routeCatalog: OpenApiOperation[] = [
   {
     method: 'get',
     path: '/api/v1/projects/{name}/gbp/summary',
-    summary: 'Composite Google Business Profile local-AEO summary (all derived metrics)',
+    summary: 'Composite Google Business Profile local-AEO summary (all derived metrics). Performance covers the 30 days up to the newest stored day',
     tags: ['gbp'],
     parameters: [
       nameParameter,
@@ -6310,6 +6349,21 @@ const routeCatalog: OpenApiOperation[] = [
     },
   },
   {
+    method: 'post',
+    path: '/api/v1/projects/{name}/bing/oauth/connect',
+    summary: 'Start a sign-in to Bing Webmaster Tools',
+    description: 'Returns the address where a person signs in to Bing. Bing then sends the browser to the callback, which saves the connection.',
+    tags: ['bing'],
+    parameters: [nameParameter],
+    responses: {
+      200: jsonResponse('Bing sign-in address returned.', 'BingOAuthStartResponse'),
+      400: errorResponse('Signing in to Bing is not set up, or another project owns this connection.'),
+      403: errorResponse('Authorizing a shared Bing connection requires an install administrator.'),
+      404: errorResponse('Project not found.'),
+      429: errorResponse('Too many pending OAuth starts.'),
+    },
+  },
+  {
     method: 'delete',
     path: '/api/v1/projects/{name}/bing/disconnect',
     summary: 'Disconnect Bing Webmaster Tools',
@@ -6440,6 +6494,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing inspection result returned.', 'BingUrlInspectionDto'),
       400: errorResponse('Invalid inspection request.'),
       404: errorResponse('Project or connection not found.'),
+      409: errorResponse('RUN_CANCELLED: the inspection was cancelled before Bing answered (details.reason cancelled, details.runId). Nothing was stored.'),
       502: errorResponse('Bing throttled the inspection or failed on its own side; it may pass on a retry.'),
     },
   },
@@ -6615,7 +6670,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Bing accepted the sitemap.', 'BingSubmitSitemapResponseDto'),
       400: errorResponse('Invalid sitemap URL, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused the sitemap, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused the sitemap, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6724,7 +6779,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Pages for the query returned.', 'BingQueryPagesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6737,7 +6792,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Queries for the page returned.', 'BingPageQueriesResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6750,7 +6805,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Query history returned.', 'BingQueryHistoryResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6763,7 +6818,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('URL traffic returned.', 'BingUrlTrafficResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6776,7 +6831,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Child URL details returned.', 'BingUrlChildrenResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6789,7 +6844,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Inbound links returned.', 'BingLinksResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6802,7 +6857,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Fetch as Bingbot results returned.', 'BingFetchedUrlsResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -6815,7 +6870,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Keyword research returned.', 'BingKeywordResearchResponseDto'),
       400: errorResponse('Invalid request, or Bing is not connected or has no site selected for this project.'),
       404: errorResponse('Project not found.'),
-      502: errorResponse('Bing refused or failed the read, or is throttling the account this key belongs to (error.details.reason is provider-rate-limited).'),
+      502: errorResponse('Bing refused or failed the read, or is throttling this account (error.details.reason is provider-rate-limited).'),
     },
   },
   {
@@ -7789,8 +7844,8 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       // TODO: Add `GaConnectResponse` Zod schema in contracts.
       200: rawJsonResponse('GA4 connection established.', looseObjectSchema),
-      400: errorResponse('Invalid GA4 connection request.'),
-      403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time.'),
+      400: errorResponse('Invalid GA4 connection request. details.reason is ga4-reconnect when the Google sign-in ended or Google refuses the Google app.'),
+      403: errorResponse('Selecting a property on the saved OAuth grant requires an instance administrator. If Google refused the property, details.reason is ga4-permission-missing and details.nextCheckAt gives the next check time. If the Google Analytics Data API is off, it is ga4-api-disabled and details.enableUrl opens the page that enables it.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7798,10 +7853,13 @@ const routeCatalog: OpenApiOperation[] = [
     method: 'delete',
     path: '/api/v1/projects/{name}/ga/disconnect',
     summary: 'Disconnect Google Analytics 4',
+    description: 'Removes the service account of the project and the Google sign-in of its domain. A sign-in that another project with the same domain made stays: disconnect it from that project. A sign-in that the caller may not remove stays too. GET /api/v1/projects/{name}/ga/status shows the property that the project still reads, if any.',
     tags: ['ga4'],
     parameters: [nameParameter],
     responses: {
-      204: { description: 'GA4 connection deleted.' },
+      204: { description: 'Everything that the caller may remove is gone. A shared Google sign-in can stay.' },
+      400: errorResponse('The project has no connection of its own. Another project with the same domain made the Google sign-in.'),
+      403: errorResponse('Only a Google sign-in is left, and another project uses it or a deleted or moved project left it. Removing it requires an instance administrator.'),
       404: errorResponse('Project or connection not found.'),
     },
   },
@@ -7827,7 +7885,7 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('GA4 properties returned.', 'GA4PropertiesDto'),
       400: errorResponse('No OAuth GA4 connection for this project.'),
-      403: errorResponse('Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery.'),
+      403: errorResponse('Listing all properties for the connected Google account requires an instance administrator. Google may also deny property discovery: details.reason is ga4-api-disabled when the Google Analytics Admin API is off (details.enableUrl opens the page that enables it) and ga4-reconnect when the Google sign-in ended or Google refuses the Google app.'),
       404: errorResponse('Project not found.'),
     },
   },
@@ -7952,7 +8010,9 @@ const routeCatalog: OpenApiOperation[] = [
     responses: {
       200: jsonResponse('GA4 sync completed.', 'GA4SyncResponseDto'),
       400: errorResponse('GA4 is not connected.'),
+      403: errorResponse('Google refused the sync. details.reason is ga4-api-disabled when the Google Analytics Data API is off (details.enableUrl opens the page that enables it), ga4-reconnect when the Google sign-in ended or Google refuses the Google app, and ga4-upstream-auth when Google rejected the credential. With a reason, details.runId is the failed run.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: the run was cancelled during the sync (details.reason cancelled, details.runId). Data it saved before then stays saved.'),
     },
   },
   {
@@ -8169,6 +8229,7 @@ const routeCatalog: OpenApiOperation[] = [
       200: jsonResponse('Sync completed for every provider asked.', 'WebAnalyticsSyncResponse'),
       400: errorResponse('Invalid request, unknown provider, no connection to sync, or refused credentials.'),
       404: errorResponse('Project not found.'),
+      409: errorResponse('RUN_CANCELLED: a run was cancelled during the sync (details.reason cancelled), or a newer sync of its connection started (details.reason superseded, details.supersededBy). That run, details.runId, stored nothing. CONFLICT: a stored connection no longer matches its source (details.reason web-analytics-connection-changed); reconnect it. The server\'s own scheduled refresh also gets CONFLICT, with no details.reason, when it is no longer current before its next connection starts. details.completed lists the connections that synced.'),
       429: errorResponse('The provider rate limit held through every retry.'),
       502: errorResponse('The provider could not be reached or answered with an error.'),
     },
@@ -9002,6 +9063,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
+      excludeBacklinkCrawlersParameter,
       { name: 'release', in: 'query', description: 'Release id filter.', schema: stringSchema },
       { name: 'source', in: 'query', description: 'Stored source. Common Crawl is active; bing-webmaster is historical-only.', schema: stringSchema },
     ],
@@ -9019,6 +9081,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
+      excludeBacklinkCrawlersParameter,
       { name: 'release', in: 'query', description: 'Release id filter.', schema: stringSchema },
       { name: 'limit', in: 'query', description: 'Max results (1-500).', schema: stringSchema },
       { name: 'offset', in: 'query', description: 'Pagination offset.', schema: stringSchema },
@@ -9052,7 +9115,7 @@ const routeCatalog: OpenApiOperation[] = [
     tags: ['backlinks'],
     parameters: [
       nameParameter,
-      { name: 'excludeCrawlers', in: 'query', description: 'When "1"/"true", count linking domains excluding crawler/proxy hosts (matches the dashboard). Default off.', schema: stringSchema },
+      excludeBacklinkCrawlersParameter,
     ],
     responses: {
       200: jsonResponse('Per-source availability returned.', 'BacklinkSourcesResponse'),

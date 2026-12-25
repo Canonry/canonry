@@ -10,6 +10,7 @@ import {
   bingUrlInspectionDtoSchema,
   conversionTrackingContractSchema,
   conversionTrackingContractWriteRequestSchema,
+  gaDisconnectResult,
   googleAdsCustomerSelectionRequestSchema,
   googleConnectionDtoSchema,
   googleConnectionTypeSchema,
@@ -107,7 +108,7 @@ export const marketingTools = [
   }),
   defineTool({
     name: 'canonry_google_disconnect', title: 'Remove a Google OAuth connection',
-    description: 'After approval, disconnect the specified integration for the project domain. Shared removal requires an instance administrator. GBP removal clears saved locations, reviews and metrics for every project sharing the connection. Review affectedProjects with the user before retrying with the returned confirmShared value. GSC and GA4 removal can clear property evidence.',
+    description: 'After approval, disconnect the specified integration for the project domain. Shared removal requires an instance administrator. GBP removal clears saved locations, reviews and metrics for every project sharing the connection. Review affectedProjects with the user before retrying with the returned confirmShared value. GSC and GA4 removal archive the property’s stored data until it is selected again.',
     tier: 'gsc', access: 'write', annotations: disconnect, inputSchema: approved.extend({ type: googleConnectionTypeSchema, confirmShared: z.string().min(1).optional() }),
     openApiOperations: ['DELETE /api/v1/projects/{name}/google/connections/{type}'],
     handler: async (client, { project, type, confirmShared }) => {
@@ -157,12 +158,12 @@ export const marketingTools = [
   }),
   defineTool({
     name: 'canonry_ga_disconnect', title: 'Disconnect Google Analytics',
-    description: 'After approval, remove the project’s saved Google Analytics connection.',
+    description: 'After approval, remove the project’s saved Google Analytics connection. Stored data of a property it no longer reads is archived, and returns when that property is connected again. If disconnected is false, remaining names the shared Google sign-in that the project still reads through.',
     tier: 'ga', access: 'write', annotations: disconnect, inputSchema: approved,
-    openApiOperations: ['DELETE /api/v1/projects/{name}/ga/disconnect'],
+    openApiOperations: ['DELETE /api/v1/projects/{name}/ga/disconnect', 'GET /api/v1/projects/{name}/ga/status'],
     handler: async (client, { project }) => {
       await client.gaDisconnect(project)
-      return { project, disconnected: true }
+      return gaDisconnectResult(project, await client.gaStatus(project))
     },
   }),
   defineTool({

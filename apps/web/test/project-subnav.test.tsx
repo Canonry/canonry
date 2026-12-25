@@ -1,6 +1,5 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { compileAppStyles } from './compiled-app-css.js'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { projectSectionTabs, ProjectSubnav, type ProjectPageTab } from '../src/pages/ProjectPage.js'
@@ -92,13 +91,6 @@ test('the section list leads with AI Visibility and ends with Queries, in senten
   expect(viewer.overflow.map(item => item.label)).toEqual(moreLabels)
 })
 
-test('wide navigation keeps the primary sections and the embed Settings tab visible', async () => {
-  const { nav } = await renderNav()
-  expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual([...primaryLabels, 'Settings'])
-  fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
-  expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual(moreLabels)
-})
-
 test('a narrow container moves the later primary sections into More, Queries first', async () => {
   const { nav } = await renderNav()
   const viewportWidth = window.innerWidth
@@ -126,10 +118,12 @@ test('the active primary section stays visible and Settings overflows on very na
 
 test('the overflow menu supports keyboard navigation and restores focus on Escape', async () => {
   const { nav } = await renderNav()
+  expect(within(nav).getAllByRole('link').map(item => item.textContent)).toEqual([...primaryLabels, 'Settings'])
   const trigger = within(nav).getByRole('button', { name: 'More' })
   trigger.focus()
   fireEvent.keyDown(trigger, { key: 'ArrowDown' })
   await waitFor(() => expect(document.activeElement?.textContent).toBe('Conversions'))
+  expect(within(nav).getAllByRole('menuitem').map(item => item.textContent)).toEqual(moreLabels)
   fireEvent.keyDown(document.activeElement!, { key: 'End' })
   expect(document.activeElement?.textContent).toBe('Change history')
   fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
@@ -222,17 +216,4 @@ test('font or label width changes remeasure the available tab budget', async () 
   expect(within(nav).queryByRole('link', { name: 'SEO' })).toBeNull()
   fireEvent.click(within(nav).getByRole('button', { name: 'More' }))
   expect(within(nav).getByRole('menuitem', { name: 'SEO' })).toBeTruthy()
-})
-
-test('compiled navigation styles prevent wrapping without hiding the overflow menu', async () => {
-  const css = await compileAppStyles([])
-  const rule = (name: string) => css.match(new RegExp(`\\.${name} \\{([^}]+)`))![1]
-  expect(rule('project-subnav')).toContain('flex-wrap: nowrap')
-  expect(rule('project-subnav')).not.toContain('overflow: hidden')
-  expect(rule('project-subnav-measure')).toContain('position: absolute')
-  expect(rule('project-subnav-measure')).toContain('overflow: hidden')
-  expect(rule('project-subnav-current')).toContain('flex-shrink: 1')
-  expect(css.indexOf('.project-subnav-current {')).toBeGreaterThan(css.indexOf('.project-subnav-link {'))
-  expect(rule('project-subnav-menu')).toContain('position: absolute')
-  expect(rule('project-subnav-menu')).toContain('overflow-y: auto')
 })

@@ -334,6 +334,8 @@ export const projectOverviewMentionCoverageSchema = z.object({
 export type ProjectOverviewMentionCoverageDto = z.output<typeof projectOverviewMentionCoverageSchema>
 
 export interface ProjectOverviewDto {
+  /** Next enabled, project-wide AI Visibility check. Older servers omit this field. */
+  nextVisibilityCheckAt?: string | null
   /** Frozen favorable scores retain separate branded and non-brand populations. */
   sentiment?: SentimentOverview
   /** Non-brand is the headline; branded and unknown retain separate denominators.
@@ -620,6 +622,7 @@ export type ProjectOverviewWhatChangedDto = z.output<typeof projectOverviewWhatC
 
 /** Runtime and OpenAPI schema for the agent-first composite overview. */
 export const projectOverviewDtoSchema = z.object({
+  nextVisibilityCheckAt: z.string().datetime().nullable().optional(),
   sentiment: sentimentOverviewSchema.optional(),
   mentionCoverage: projectOverviewMentionCoverageSchema.optional(),
   project: projectDtoSchema,

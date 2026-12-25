@@ -18,7 +18,7 @@ import { gaSyncOnlySchema } from '@canonry/canonry-contracts'
 import { WEB_ANALYTICS_WINDOWS, webAnalyticsAiReferralsResponseSchema, webAnalyticsProvidersResponseSchema, webAnalyticsStatusResponseSchema, webAnalyticsSyncResponseSchema } from '@canonry/canonry-contracts'
 import { aiReferralEngineSchema, parseTrafficPagesPathClasses, TRAFFIC_PAGES_MAX_LIMIT, TRAFFIC_PAGES_PATH_CLASS_HINT, trafficPagesSortSchema } from '@canonry/canonry-contracts'
 import { RunStatuses, type RunDetailDto, type RunDto, type RunStatus } from '@canonry/canonry-contracts'
-import { bingConnectResponseDtoSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
+import { bingConnectResponseDtoSchema, bingOAuthStartResponseSchema, bingSetSiteResponseDtoSchema, bingSitesResponseDtoSchema, bingSiteSnapshotKindSchema, bingSiteUrlSchema, bingStatusDtoSchema } from '@canonry/canonry-contracts'
 import { indexNowKeySetRequestSchema, indexNowStatusDtoSchema, indexNowSubmissionsResponseDtoSchema, indexNowSubmitRequestSchema, indexNowSubmitResponseDtoSchema } from '@canonry/canonry-contracts'
 import {
   gbpReviewReplyLookupSchema,
@@ -91,6 +91,8 @@ import {
   organicEvidencePeriodSchema,
   trafficAnalyticsPeriodSchema,
   schedulableRunKindSchema,
+  isLegacyRefreshSchedule,
+  scheduleVersionConflict,
   scheduleUpsertRequestSchema,
   scheduleDtoSchema,
   siteAuditPageBudgetSchema,
@@ -327,7 +329,7 @@ const measurementPortfolioSummaryInputSchema = measurementPortfolioSummaryQueryS
   groupKey: measurementPortfolioSummaryQuerySchema.shape.groupKey
     .describe('A market stable key (a row\'s metro.groupKey or a markets row\'s groupKey). Scopes rows to that market and lists its direct submarkets.'),
   list: measurementPortfolioSummaryQuerySchema.shape.list.describe('Select one complete compact list. Default cursor walks weakest-properties; other first-page lists are bounded summaries. observed-names and cited-domains require answers=not-mentioned. Keep list unchanged across cursors.'),
-  limit: measurementPortfolioSummaryQuerySchema.shape.limit.describe('Maximum selected-list rows; omitted auto-sizes up to 50 under the byte budget. nextCursor advances only pageList; use list to enumerate another ranking, market or evidence list.'),
+  limit: measurementPortfolioSummaryQuerySchema.shape.limit.describe('Maximum selected-list rows; omitted auto-sizes up to 50 within the formatted JSON limit. nextCursor advances only pageList; use list to enumerate another ranking, market or evidence list.'),
   compact: z.boolean().default(true).describe('Defaults to true. Omits detailed evidence with explicit detailsOmitted and returns bounded cursor pages.'),
   includeNestedMarkets: measurementPortfolioSummaryQuerySchema.shape.includeNestedMarkets.describe('Include every market level; compact pages preserve market totals and page the rows.'),
 }).strict()
@@ -647,7 +649,7 @@ const gscSyncInputSchema = z.object({
   wait: z.boolean().optional().describe('False returns the queued run immediately. Default true waits for its summary.'),
   project: projectNameSchema,
   days: z.number().int().positive().max(180).optional()
-    .describe('Days of history to refresh, 1 to 180. Defaults to 30. For more, use full.'),
+    .describe('Days of history to refresh, 1 to 180. Defaults to 30, and reaches back to the last stored day when that is older. For more, use full.'),
   full: z.boolean().optional()
     .describe('Re-read the 16 months Search Console keeps (480 days), the backfill after connecting a site. Do not combine with days.'),
 })
@@ -848,6 +850,7 @@ const gbpMetricsInputSchema = z.object({
   project: projectNameSchema,
   locationName: z.string().optional(),
   metric: z.string().optional(),
+  days: z.number().int().positive().max(3660).optional().describe('Span in days ending at the newest stored day. Default 30.'),
 })
 
 const gbpLocationScopedInputSchema = z.object({
@@ -3428,7 +3431,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gsc_set_property',
     title: 'Select Search Console property',
-    description: 'Save a website siteUrl selected from canonry_gsc_properties. Requires an instance administrator. Changing the property clears stored Search Console history for projects sharing this connection. Wait for active Search Console syncs or inspections to finish before changing properties.',
+    description: 'Save a website siteUrl selected from canonry_gsc_properties. Requires an instance administrator. Changing the property archives its stored Search Console history for projects sharing this connection and brings back any kept for the selected one. Wait for active Search Console syncs or inspections to finish before changing properties.',
     access: 'write',
     tier: 'gsc',
     inputSchema: projectInputSchema.extend({ siteUrl: z.string().min(1).describe('Exact domain or URL-prefix property returned by Google, including sc-domain: when present.') }).strict(),
@@ -3568,6 +3571,15 @@ const rawCanonryMcpTools = [
     handler: (client, input) => client.bingConnect(input.project, { useSavedKey: true }),
   }),
   defineTool({
+    name: 'canonry_bing_sign_in',
+    title: 'Sign in to Bing Webmaster Tools',
+    description: 'Start a sign-in to Bing for the project instead of using an API key. Give authUrl to the operator to open and approve in a browser. After that, read the selected site with canonry_bing_status. An administrator can select another one with canonry_bing_sites and canonry_bing_set_site. If this instance has no Bing OAuth client yet, the refusal says how the operator saves one.',
+    access: 'write', tier: 'bing', inputSchema: projectInputSchema.strict(), outputSchema: bingOAuthStartResponseSchema,
+    annotations: writeAnnotations({ idempotentHint: false }),
+    openApiOperations: ['POST /api/v1/projects/{name}/bing/oauth/connect'],
+    handler: (client, input) => client.bingSignIn(input.project),
+  }),
+  defineTool({
     requiredScope: WILDCARD_SCOPE, requiresInstance: true,
     name: 'canonry_bing_sites',
     title: 'List sites in the connected Bing account',
@@ -3580,7 +3592,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_bing_set_site',
     title: 'Select a Bing site for the project',
-    description: 'Save the exact verified site URL returned by canonry_bing_connect or canonry_bing_sites for the owning project. Changing the site clears its previous Bing history and requires active Bing syncs or inspections to finish. A project-scoped writer can select only the exact configured project site on an exclusive connection.',
+    description: 'Save the exact verified site URL returned by canonry_bing_connect or canonry_bing_sites for the owning project. Changing the site archives the Bing history of the previous one, brings back any kept for the selected one, and requires active Bing syncs or inspections to finish. A project-scoped writer can select only the exact configured project site on an exclusive connection.',
     access: 'write', tier: 'bing', inputSchema: projectInputSchema.extend({ siteUrl: bingSiteUrlSchema }),
     outputSchema: bingSetSiteResponseDtoSchema, annotations: writeAnnotations({ idempotentHint: true, destructiveHint: true, openWorldHint: false }),
     openApiOperations: ['POST /api/v1/projects/{name}/bing/set-site'],
@@ -3756,7 +3768,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_bing_site',
     title: 'Get Bing site settings',
-    description: 'Get the stored Bing site settings (no call to Bing): URL and content submission quotas LEFT today and this month, crawl settings, crawl issues, blocked URLs, page preview blocks, sitelink blocks, URL parameters, geo-targeting, Fetch as Bingbot history, connected pages and user roles. status is unauthorized for owner-only settings this key cannot read. A blocked URL or preview block keeps a page out of Bing and Copilot answers.',
+    description: 'Get the stored Bing site settings (no call to Bing): URL and content submission quotas LEFT today and this month, crawl settings, crawl issues, blocked URLs, page preview blocks, sitelink blocks, URL parameters, geo-targeting, Fetch as Bingbot history, connected pages and user roles. status is unauthorized for owner-only settings this account cannot read. A blocked URL or preview block keeps a page out of Bing and Copilot answers.',
     access: 'read',
     tier: 'bing',
     inputSchema: bingSiteInputSchema,
@@ -3865,7 +3877,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_web_analytics_providers',
     title: 'List web analytics providers',
-    description: 'List the web analytics providers this install serves (Amplitude first) with each one\'s count unit, credential keys and setting keys with defaults. Connecting carries secrets, so it stays on the CLI and API (canonry web-analytics connect); this tool only describes what a connection takes. No provider call.',
+    description: 'List available web analytics providers, count units, credential fields and default settings without calling a provider. Connect through the CLI or API to keep credentials out of MCP. For options, run `canonry web-analytics connect --help`.',
     access: 'read',
     tier: 'web-analytics',
     inputSchema: emptyInputSchema,
@@ -3928,7 +3940,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_sync',
     title: 'Sync GA4 data',
-    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates.',
+    description: 'Run a GA4 sync for a project now and wait for it to finish: traffic by landing page, daily totals, the overview windows, AI and social referrals, acquisition, lead events and the Search Console landing-page report, stored for every GA read. Calls GA4 for several reports; usually under a minute, a few minutes when GA4 is slow or the property was away for months. It also runs daily as part of the data refresh, so trigger it when stored data is missing or stale (canonry_ga_status lastSyncedAt, or canonry_doctor ga.data.recent-data). Returns rows written, the effective days, and each measurement component\'s status; keptWindows names overview windows GA4 did not answer, whose earlier totals stay stored with their own dates; missedDays names the range from time away that this sync did not finish, where the next one goes on.',
     access: 'write',
     tier: 'ga',
     inputSchema: gaSyncInputSchema,
@@ -3964,7 +3976,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_ga_connect',
     title: 'Connect a Google Analytics 4 property',
-    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties clears stored GA4 data for projects using the previous property on this shared connection. Check canonry_ga_status for the effective property.',
+    description: 'Verify live access to the selected GA4 property using the saved OAuth grant and save its ID. Requires an instance administrator. Changing properties archives stored GA4 data for projects using the previous property on this shared connection; it returns when that property is selected again. Check canonry_ga_status for the effective property.',
     access: 'write',
     tier: 'ga',
     inputSchema: projectInputSchema.extend({ propertyId: z.string().regex(/^\d+$/).describe('Numeric GA4 property ID from canonry_ga_properties.') }).strict(),
@@ -4248,13 +4260,13 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gbp_metrics',
     title: 'Get GBP daily metrics',
-    description: 'List stored Google Business Profile daily performance metrics (impressions, direction requests, website/call clicks) for a project.',
+    description: 'List stored Google Business Profile daily performance metrics (impressions, direction requests, website/call clicks) for a project: the 30 days up to the newest stored day, or `days` for more of the kept history.',
     access: 'read',
     tier: 'gbp',
     inputSchema: gbpMetricsInputSchema,
     annotations: readAnnotations(),
     openApiOperations: ['GET /api/v1/projects/{name}/gbp/metrics'],
-    handler: (client, input) => client.listGbpMetrics(input.project, compactStringParams(input, ['locationName', 'metric'])),
+    handler: (client, input) => client.listGbpMetrics(input.project, compactStringParams(input, ['locationName', 'metric', 'days'])),
   }),
   defineTool({
     name: 'canonry_gbp_keywords',
@@ -4325,7 +4337,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_gbp_summary',
     title: 'Get GBP local-AEO summary',
-    description: 'Composite Google Business Profile summary for a project: performance totals + 7d deltas, keyword thresholded %, place-action CTA presence, Lodging API readable-group counts, and owner-content profile completeness (how many selected locations populate secondary categories / description / service area / hours / phone, plus closed-status counts). All derived numbers computed server-side.',
+    description: 'Composite Google Business Profile summary for a project: performance totals for the 30 days up to the newest stored day + 7d deltas, keyword thresholded %, place-action CTA presence, Lodging API readable-group counts, and owner-content profile completeness (how many selected locations populate secondary categories / description / service area / hours / phone, plus closed-status counts). All derived numbers computed server-side.',
     access: 'read',
     tier: 'gbp',
     inputSchema: gbpLocationScopedInputSchema,
@@ -4772,7 +4784,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_overview',
     title: 'Get Advanced Measurement overview',
-    description: 'Compact pages are byte-bounded whole rows by default; use nextCursor with unchanged filters. For best/worst Property mention rankings, prefer canonry_measurement_portfolio_summary and its mentionRanking. An unavailable aggregate does not invalidate available Property metrics. Return stored, revision-pinned Advanced Measurement metrics and a bounded page of Property rows for all Properties, one group, one market, or one Property. Defaults to non-brand queries: read branded as a separate call, state the returned queryClass, and never report queryClass all (both classes pooled) as one class. A group is every query of its Properties; a market is only its own queries, the dashboard\'s market population. Use market scope for a market\'s figures, and quote the returned scope kind and label: a group figure is never a market\'s figure. Filter by query class, provider, location, date window, run, or Property search; search filters rows without changing metric denominators. On a schema-v2 plan each Property row carries its metro (and otherMetros when it is in several). It ranks one run snapshot only and never infers a trend or compares across revisions. Choose label-asc (default), label-desc, citationCoverage-asc/desc, or mentionCoverage-asc/desc. For a coverage sort, unavailable rows form the first bucket in either direction; available rows then follow the requested numeric direction. The cursor is sort-aware, pins pagination to the active revision, displayed run, evidence snapshot, and filters even if a newer run completes, and must be reused unchanged with the same sort and filters. Legacy label cursors work only when sort is omitted, while any explicit sort needs a new sort-bound cursor. It never starts provider work or incurs provider cost; page size is at most 100, and it refuses invalid scope keys, cursor combinations, appended evidence, or a run pinned to another revision.',
+    description: 'Compact pages return whole rows within 18,000 UTF-16 code units of formatted JSON by default; use nextCursor with unchanged filters. For best/worst Property mention rankings, prefer canonry_measurement_portfolio_summary and its mentionRanking. An unavailable aggregate does not invalidate available Property metrics. Return stored, revision-pinned Advanced Measurement metrics and a bounded page of Property rows for all Properties, one group, one market, or one Property. Defaults to non-brand queries: read branded as a separate call, state the returned queryClass, and never report queryClass all (both classes pooled) as one class. A group is every query of its Properties; a market is only its own queries, the dashboard\'s market population. Use market scope for a market\'s figures, and quote the returned scope kind and label: a group figure is never a market\'s figure. Filter by query class, provider, location, date window, run, or Property search; search filters rows without changing metric denominators. On a schema-v2 plan each Property row carries its metro (and otherMetros when it is in several). It ranks one run snapshot only and never infers a trend or compares across revisions. Choose label-asc (default), label-desc, citationCoverage-asc/desc, or mentionCoverage-asc/desc. For a coverage sort, unavailable rows form the first bucket in either direction; available rows then follow the requested numeric direction. The cursor is sort-aware, pins pagination to the active revision, displayed run, evidence snapshot, and filters even if a newer run completes, and must be reused unchanged with the same sort and filters. Legacy label cursors work only when sort is omitted, while any explicit sort needs a new sort-bound cursor. It never starts provider work or incurs provider cost; page size is at most 100, and it refuses invalid scope keys, cursor combinations, appended evidence, or a run pinned to another revision.',
     access: 'read',
     tier: 'setup',
     inputSchema: measurementOverviewInputSchema,
@@ -4804,7 +4816,7 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_measurement_portfolio_summary',
     title: 'Summarize measured Properties',
-    description: 'Read revision-pinned Property rankings and market rollups from stored answers. Start here for portfolio headlines: metrics.propertiesMentioned, propertiesNeverMentioned, mentionCoverage and citationCoverage. Defaults to non-brand; report branded separately. A never-mentioned Property may still be cited. Compact weakestMarkets ranks actual full top-level market rates; use it for weakest metros. tiedAtWeakest requires both zero mentions and zero citations; its byMetro rows describe only that Property cohort, not full metro rates, and its count is not the never-mentioned count. Compact pages are byte-bounded whole rows by default. nextCursor advances only pageList, default weakest-properties. Other lists are bounded first-page summaries, then omitted; totals remain complete. To enumerate another list, set list to strongest-mentions, weakest-mentions, excluded-mentions, markets, observed-names or cited-domains. Selected-list mode omits sibling row bodies; without limit, pages auto-size up to 50 rows. Follow nextCursor as cursor with unchanged list and filters; detailsOmitted names evidence available on drill-down tools. Mention and citation denominators are independent; preserve unattributed and unchecked counts. answers=not-mentioned returns answerEvidence names and registrable cited domains only from answers naming none of their targeted Properties, with populationSize, answerCount and unknownMentionAnswers. Counts for names and domains count distinct answers. Markets can overlap and must not be summed. Group rows by returned metro/submarkets rather than label. No provider calls.',
+    description: 'Read revision-pinned Property rankings and market rollups from stored answers. Start here for portfolio headlines: metrics.propertiesMentioned, propertiesNeverMentioned, mentionCoverage and citationCoverage. Defaults to non-brand; report branded separately. A never-mentioned Property may still be cited. Compact weakestMarkets ranks actual full top-level market rates; use it for weakest metros. tiedAtWeakest requires both zero mentions and zero citations; its byMetro rows describe only that Property cohort, not full metro rates, and its count is not the never-mentioned count. Compact pages return whole rows within 18,000 UTF-16 code units of formatted JSON by default. nextCursor advances only pageList, default weakest-properties. Other lists are bounded first-page summaries, then omitted; totals remain complete. To enumerate another list, set list to strongest-mentions, weakest-mentions, excluded-mentions, markets, observed-names or cited-domains. Selected-list mode omits sibling row bodies; without limit, pages auto-size up to 50 rows. Follow nextCursor as cursor with unchanged list and filters; detailsOmitted names evidence available on drill-down tools. Mention and citation denominators are independent; preserve unattributed and unchecked counts. answers=not-mentioned returns answerEvidence names and registrable cited domains only from answers naming none of their targeted Properties, with populationSize, answerCount and unknownMentionAnswers. Counts for names and domains count distinct answers. Markets can overlap and must not be summed. Group rows by returned metro/submarkets rather than label. No provider calls.',
     access: 'read',
     tier: 'monitoring',
     inputSchema: measurementPortfolioSummaryInputSchema,
@@ -5285,18 +5297,30 @@ const rawCanonryMcpTools = [
   defineTool({
     name: 'canonry_schedule_set',
     title: 'Set schedule',
-    description: 'Create or replace the scheduled run configuration for a Canonry project. For kind "site-audit", `siteAudit` sets what each scheduled scan checks ({ checkDeadLinks, includeGeo, includeAgentSkills }); omit it to keep the current checks, or pass null to reset them to the defaults.',
+    description: 'Create or replace a project schedule. Omit enabled to keep the state of an existing refresh. A new integration schedule takes over its job from data-refresh while enabled. Pre-upgrade GBP and ChatGPT Ads pairs keep both times. For kind "site-audit", `siteAudit` sets what each scheduled scan checks ({ checkDeadLinks, includeGeo, includeAgentSkills }); omit it to keep the current checks, or pass null to reset them to the defaults.',
     access: 'write',
     tier: 'setup',
     inputSchema: scheduleSetInputSchema,
     annotations: writeAnnotations({ idempotentHint: true }),
-    openApiOperations: ['PUT /api/v1/projects/{name}/schedule'],
-    handler: (client, input) => client.putSchedule(input.project, input.schedule),
+    openApiOperations: ['GET /api/v1/projects/{name}/schedules', 'PUT /api/v1/projects/{name}/schedule'],
+    handler: async (client, { project, schedule }) => {
+      const { kind, enabled, expectedUpdatedAt } = schedule
+      if (!isLegacyRefreshSchedule(kind) || enabled !== undefined || expectedUpdatedAt === null) return client.putSchedule(project, schedule)
+
+      // 7.172.0 defaults omitted enabled to true. Bind the state to the revision we read, including absence.
+      const current = (await client.listSchedules(project)).find(row => row.kind === kind)
+      const revision = current?.updatedAt ?? null
+      if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== revision) {
+        const err = scheduleVersionConflict(expectedUpdatedAt, revision)
+        throw new CliError({ code: err.code, message: err.message, details: { ...err.details, httpStatus: err.statusCode } })
+      }
+      return client.putSchedule(project, { ...schedule, enabled: current ? z.boolean().parse(current.enabled) : true, expectedUpdatedAt: revision })
+    },
   }),
   defineTool({
     name: 'canonry_schedule_delete',
     title: 'Delete schedule',
-    description: 'Delete the scheduled run configuration for a Canonry project. Pass `kind` to delete a non-default schedule (e.g. "traffic-sync"); defaults to "answer-visibility".',
+    description: 'Delete a project schedule. Pass `kind` to select the schedule. The default is "answer-visibility". Deleting a dedicated integration schedule returns its job to the next run of an enabled data-refresh schedule.',
     access: 'write',
     tier: 'setup',
     inputSchema: scheduleReadInputSchema.extend({ expectedUpdatedAt: z.string().min(1).optional().describe('Refuse deletion if the schedule has changed since this saved timestamp.') }),

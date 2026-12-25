@@ -5,15 +5,15 @@ import path from 'node:path'
 import os from 'node:os'
 import Fastify from 'fastify'
 import { eq } from 'drizzle-orm'
-import { createClient, migrate, projects, runs, gbpDailyMetrics, gbpKeywordImpressions } from '@canonry/canonry-db'
-import { AppError } from '@canonry/canonry-contracts'
+import { createTestDatabase } from '../../db/test/fixture.js'
+import { projects, runs, gbpDailyMetrics, gbpKeywordImpressions, gbpLocations } from '@canonry/canonry-db'
+import { AppError, shiftIsoCalendarDate } from '@canonry/canonry-contracts'
 import { googleRoutes } from '../src/google.js'
 
 function buildApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gbp-perf-test-'))
   const dbPath = path.join(tmpDir, 'test.db')
-  const db = createClient(dbPath)
-  migrate(db)
+  const db = createTestDatabase(dbPath)
 
   let lastSyncCall: { runId: string; projectId: string; opts: unknown } | null = null
 
@@ -85,8 +85,17 @@ describe('GBP performance routes (Phase 2)', () => {
   })
 
   describe('GET /gbp/metrics', () => {
-    it('returns stored daily metrics with totals shape', async () => {
+    function seedHotels(): string {
       const projectId = ctx.seedProject('hotels', 'hotels.example.com')
+      const now = new Date().toISOString()
+      ctx.db.insert(gbpLocations).values(['locations/1', 'locations/2'].map(locationName => ({
+        id: crypto.randomUUID(), projectId, accountName: 'accounts/1', locationName, displayName: locationName, selected: true, createdAt: now, updatedAt: now,
+      }))).run()
+      return projectId
+    }
+
+    it('returns stored daily metrics with totals shape', async () => {
+      const projectId = seedHotels()
       for (const [date, metric, value] of [
         ['2026-05-01', 'WEBSITE_CLICKS', 10],
         ['2026-05-02', 'WEBSITE_CLICKS', 5],
@@ -103,13 +112,35 @@ describe('GBP performance routes (Phase 2)', () => {
     })
 
     it('filters by metric', async () => {
-      const projectId = ctx.seedProject('hotels', 'hotels.example.com')
+      const projectId = seedHotels()
       ctx.db.insert(gbpDailyMetrics).values({ id: crypto.randomUUID(), projectId, locationName: 'locations/1', date: '2026-05-01', metric: 'WEBSITE_CLICKS', value: 10, syncRunId: null }).run()
       ctx.db.insert(gbpDailyMetrics).values({ id: crypto.randomUUID(), projectId, locationName: 'locations/1', date: '2026-05-01', metric: 'CALL_CLICKS', value: 2, syncRunId: null }).run()
       const res = await ctx.app.inject({ method: 'GET', url: '/projects/hotels/gbp/metrics?metric=WEBSITE_CLICKS' })
       const body = res.json() as { metrics: { metric: string }[]; total: number }
       expect(body.total).toBe(1)
       expect(body.metrics[0]!.metric).toBe('WEBSITE_CLICKS')
+    })
+
+    it('returns the newest 30 stored days, or further back with days', async () => {
+      const projectId = seedHotels()
+      // The second location's newest day is 40 days behind the first's.
+      ctx.db.insert(gbpDailyMetrics).values([['locations/1', '2026-05-31'], ['locations/2', '2026-04-21']].flatMap(([locationName, newest]) => Array.from({ length: 45 }, (_, i) => ({
+        id: crypto.randomUUID(), projectId, locationName: locationName!, date: shiftIsoCalendarDate(newest!, -i), metric: 'WEBSITE_CLICKS', value: 1, syncRunId: null,
+      })))).run()
+      const read = (query: string) => ctx.app.inject({ method: 'GET', url: `/projects/hotels/gbp/metrics${query}` })
+      const span = async (query: string) => {
+        const { metrics, total } = (await read(query)).json() as { metrics: { date: string }[]; total: number }
+        return { total, from: metrics.at(-1)?.date, to: metrics[0]?.date }
+      }
+
+      expect(await span('')).toEqual({ total: 30, from: '2026-05-02', to: '2026-05-31' })
+      expect(await span('?days=40')).toEqual({ total: 40, from: '2026-04-22', to: '2026-05-31' })
+      expect(await span('?locationName=locations/2')).toEqual({ total: 30, from: '2026-03-23', to: '2026-04-21' })
+      for (const days of ['0', '1.5', 'all', '3661']) {
+        const refused = await read(`?days=${days}`)
+        expect(refused.statusCode).toBe(400)
+        expect(refused.json()).toMatchObject({ error: { code: 'VALIDATION_ERROR', message: '"days" must be an integer from 1 to 3660' } })
+      }
     })
   })
 

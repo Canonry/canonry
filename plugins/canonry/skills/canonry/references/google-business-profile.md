@@ -31,6 +31,8 @@ Run `cnry gbp reviews live <project> --account accounts/{n} --location locations
 
 Save a private JSON file with `accountName`, `locationName` and `reviewName`. Copy the live review’s `updateTime`, `starRating` and `comment` into `expectedUpdateTime`, `expectedStarRating` and `expectedComment` exactly, including a null comment. Add the approved public reply as `comment` and a new UUID as `attemptId`. Never include medical details or confirm someone is a patient.
 
+If your reply uses a name, first check that `gbp reviews live` returned `supportsReviewerMatch: true`. Copy the full `reviewerName` into `expectedReviewerName` exactly, even if the reply uses only a first name. A null value requires the reviewer to remain unnamed. Omitting the field skips the name check. If the capability is absent, leave the name out of the reply or upgrade both the CLI and server.
+
 Use `cnry gbp reviews reply <project> --request <file> --format json` with `gbp.reviews.write`. Canonry checks the live review again and refuses a changed or answered review. If the outcome is unclear, run `cnry gbp reviews attempt <project> --attempt <uuid> --review <reviewName> --digest <sha256>` with `gbp.read`. Use the lowercase SHA-256 hex digest of the exact UTF-8 reply text. This reads the saved result without contacting Google. If the result is missing or uncertain, check the Business Profile. Do not resend or invent a new attempt ID. MCP can inspect existing replies and saved attempts only.
 
 ## Hard Prerequisite: API Access Approval
@@ -185,7 +187,7 @@ For a shared connection, an instance administrator must confirm the affected pro
 
 - **`scope`** — `{ locationName, locationCount }`. `locationName` is null when summarizing across all selected locations.
 - **`performance`** — daily-metric roll-up:
-  - `totals` — sum per `DailyMetric` over everything synced.
+  - `totals` — sum per `DailyMetric` over the 30 days up to the newest stored day, the days `timeseries` covers.
   - `recent7d` / `prior7d` — per-metric sums for the last 7 days vs the 7 days before, anchored to the **last complete (non-zero) day** (`freshness.dataThroughDate`), not wall-clock and not the max stored date. GBP data lags ~2–3 days and the trailing days can arrive as not-yet-reported zeros; anchoring to the last complete day keeps those lag zeros out of the recent window so a reporting-lag artifact is never shown as a real decline (#658). Both maps are backfilled with the union of metrics as explicit `0`s.
   - `deltaPct` — percent change recent-vs-prior per metric, **over complete days only**; **`null` when the prior window is `0`** (no divide-by-zero, and "appeared from nothing" is not a percentage).
 - **`freshness`** — `{ dataThroughDate, latestStoredDate, pendingDays }` (#658). `dataThroughDate` is the last day with reported activity; `latestStoredDate` is the max stored date (≥ dataThroughDate when the lag tail was stored as zeros); `pendingDays` is how many trailing days are still pending vs today. Renderers show "data through &lt;date&gt; · Nd pending" and never treat the tail as a drop.
@@ -193,6 +195,12 @@ For a shared connection, an instance administrator must confirm the affected pro
 - **`keywords`** — `{ total, thresholdedCount, thresholdedPct }`. `thresholdedPct` (0–100) is the share of keywords whose exact count Google redacted — your headline data-fidelity number (expect ~89% for a busy hotel, 100% for an SMB).
 - **`placeActions`** — `{ total, hasReservationCta, hasBookingCta, hasDirectMerchantCta }`. `hasDirectMerchantCta` is false when the only booking links are OTA/aggregator (Expedia/Booking) — a recommendation to add a direct CTA.
 - **`lodging`** — `{ lodgingLocationCount, populatedLodgingCount, emptyLodgingCount }`. `emptyLodgingCount` counts lodging-capable locations whose Lodging API response contains zero readable structured groups. That is common even for complete hotels (the owner-set "Hotel details" amenity panel can be populated while this API response is still only `{name}`), so it is a verify signal, not a confirmed gap.
+
+### Daily history
+
+Each sync updates the days Google sent and never deletes a stored day, so daily history builds up. After a pause, a sync starts a week before the newest stored day, at most 540 days back, so only a longer pause leaves a gap. To load more at once, run `canonry gbp sync <project> --days N` (at most 540). To read it, use `canonry gbp metrics <project> --days N` (API and MCP `days`). Without `--days`, that read covers the 30 days up to the newest stored day.
+
+Deselecting a location, switching accounts or disconnecting deletes the stored history.
 
 ## Scheduling
 
@@ -216,7 +224,7 @@ canonry doctor --project <name> --check 'gbp.*'
 - `gbp.auth.scopes` — granted scope includes `business.manage`.
 - `gbp.account.access` — the tracked account is still listable. A `gbp.account.quota-pending` **warn** means the API access form is still pending Google approval (0 QPM) — auth is fine, the API just isn't enabled yet.
 - `gbp.places.api-key` — Places API readiness for the listing cross-reference (#648). **Warns** when GBP is connected but no Places key is set, or when no selected location carries a Maps place id (re-run `gbp locations discover`). Skipped when Places is disabled (`places.tier: off`) or GBP isn't connected.
-- `gbp.data.recent-sync` — a selected location synced in the last 7d (warn) / 30d (fail); warns when never synced.
+- `gbp.data.recent-sync` — a selected location synced in the last 4d (warn) / 30d (fail); warns when never synced. **Skipped** (`gbp.data.schedule-off`) while you have the schedule that syncs it turned off.
 
 ## Insights (after a `gbp-sync` run)
 

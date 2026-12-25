@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import {
-  TRAFFIC_ANALYTICS_DEFAULT_PERIOD_DAYS,
   TRAFFIC_ANALYTICS_PERIOD_OPTIONS,
   parseTrafficAnalyticsPeriod,
   trafficAnalyticsPeriodSchema,
@@ -10,13 +9,13 @@ import {
 
 describe('traffic analytics period', () => {
   it('defaults omitted input to 30 days', () => {
-    expect(TRAFFIC_ANALYTICS_DEFAULT_PERIOD_DAYS).toBe(30)
     for (const input of [undefined, null, '']) {
       expect(parseTrafficAnalyticsPeriod(input)).toBe(30)
     }
   })
 
   it('accepts each supported period as a number or a query-string value', () => {
+    expect(parseTrafficAnalyticsPeriod('30d')).toBe(30)
     expect(TRAFFIC_ANALYTICS_PERIOD_OPTIONS).toEqual([7, 14, 30, 90, 180])
     for (const period of TRAFFIC_ANALYTICS_PERIOD_OPTIONS) {
       expect(parseTrafficAnalyticsPeriod(period)).toBe(period)

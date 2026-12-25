@@ -1,16 +1,17 @@
 import { z } from 'zod'
-import { conflict, wordpressConnectionDtoSchema } from '@canonry/canonry-contracts'
+import { conflict, isIndependentRefreshKind, wordpressConnectionDtoSchema } from '@canonry/canonry-contracts'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
 import crypto from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { parse, stringify } from 'yaml'
-import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agentProviderSchema, agentReasoningSchema, classificationConfigSchema, dashboardManagedRunKindsSchema, dashboardManagedSweepsSchema, mcpGatewayConfigSchema, researchAllowViewersSchema, researchViewerDailyRunLimitSchema } from '@canonry/canonry-config'
+import { AGENT_REASONING_LEVELS, agentAllowViewersSchema, agentModelSchema, agentProviderSchema, agentReasoningSchema, classificationConfigSchema, dashboardManagedIntegrationKindsSchema, dashboardManagedRunKindsSchema, dashboardManagedSweepsSchema, mcpGatewayConfigSchema, researchAllowViewersSchema, researchViewerDailyRunLimitSchema } from '@canonry/canonry-config'
 import type { AgentReasoningLevel, SentimentInstallConfigInput } from '@canonry/canonry-config'
 import { isChatGptTokenKey, AGENT_PROVIDER_IDS, ProviderNames, isRetiredAgentProviderId } from '@canonry/canonry-contracts'
 import { seoInstallConfigSchema, type SeoInstallConfig } from '@canonry/canonry-config'
 import type { AgentProviderId, EmbedConfigEntry, ProviderBatchConfig, ProviderPricing, ProviderQuotaPolicy, SchedulableRunKind, WebflowConnectionRecord } from '@canonry/canonry-contracts'
+import type { BingGrant } from '@canonry/canonry-integration-bing'
 import { isAgentModelAccepted } from './agent/providers.js'
 import { CliError } from './cli-error.js'
 import { normalizeProviderBatchSettings } from './provider-batch-config.js'
@@ -76,9 +77,11 @@ export interface GoogleConfigEntry {
   connections?: GoogleConnectionConfigEntry[]
 }
 
+/** Connected with an API key or with a sign-in, never both: each replaces the other. */
 export interface BingConnectionConfigEntry {
   domain: string
-  apiKey: string
+  apiKey?: string
+  oauth?: BingGrant
   siteUrl?: string | null
   /**
    * Project ID that first established this connection. Mirrors the
@@ -90,7 +93,11 @@ export interface BingConnectionConfigEntry {
 }
 
 export interface BingConfigEntry {
+  /** The key saved in Settings for `useSavedKey` connects. */
   apiKey?: string
+  /** The OAuth client registered in Bing Webmaster Tools, which people sign in through. */
+  clientId?: string
+  clientSecret?: string
   connections?: BingConnectionConfigEntry[]
 }
 
@@ -507,6 +514,8 @@ export interface DashboardConfigEntry {
   managedSweeps?: boolean | null
   /** Presentation only. Managed sweeps hide all launches; managed scans hide viewer launches. */
   managedRunKinds?: SchedulableRunKind[] | null
+  /** Stored separately because older clients reject new kinds in managedRunKinds. */
+  managedIntegrationKinds?: SchedulableRunKind[] | null
 }
 
 export interface ResearchConfigEntry {
@@ -739,7 +748,7 @@ export function editWordpressConnection<T>(
   }
   const result = edit(disk)
   if (result) {
-    writeConfigAtomically(configPath, stringify(disk))
+    writeConfigAtomically(configPath, serializeConfig(disk))
     normalizeWordpressConfig(disk)
     if (disk.wordpress) runtime.wordpress = disk.wordpress
     else delete runtime.wordpress
@@ -885,6 +894,9 @@ export function loadConfig(configPath = getConfigPath()): CanonryConfig {
       code: 'CONFIG_INVALID',
       message: `Invalid config at ${configPath}: dashboard.managedRunKinds must be a list of schedulable run kinds.`,
     })
+  }
+  if (!dashboardManagedIntegrationKindsSchema.safeParse(parsed.dashboard?.managedIntegrationKinds).success) {
+    throw new CliError({ code: 'CONFIG_INVALID', message: `Invalid config at ${configPath}: dashboard.managedIntegrationKinds must list independent integration kinds.` })
   }
   if (!researchViewerDailyRunLimitSchema.safeParse(parsed.research?.viewerDailyRunLimit).success) {
     throw new CliError({
@@ -1065,6 +1077,19 @@ export function loadConfigRaw(configPath = getConfigPath()): CanonryConfig | nul
   }
 }
 
+// Keep the original list readable by 7.172.0, including an explicit empty
+// list when it overrides managedSweeps. Never mutate a running server's config.
+function serializeConfig(config: Partial<CanonryConfig>): string {
+  const dashboard = config.dashboard
+  const kinds = dashboardManagedRunKindsSchema.safeParse(dashboard?.managedRunKinds).data
+  if (!kinds?.some(isIndependentRefreshKind) || !dashboardManagedIntegrationKindsSchema.safeParse(dashboard?.managedIntegrationKinds).success) return stringify(config)
+  return stringify({ ...config, dashboard: {
+    ...dashboard,
+    managedRunKinds: kinds.filter(kind => !isIndependentRefreshKind(kind)),
+    managedIntegrationKinds: [...new Set([...(dashboard?.managedIntegrationKinds ?? []), ...kinds.filter(isIndependentRefreshKind)])],
+  } })
+}
+
 /**
  * Replace the config as one same-directory rename. A failed write must leave
  * the previous config readable: OAuth/token lifecycle callers use that fact
@@ -1173,8 +1198,7 @@ export function saveConfig(config: CanonryConfig, configPath = getConfigPath()):
     }
   }
 
-  const yaml = stringify(merged)
-  writeConfigAtomically(configPath, yaml)
+  writeConfigAtomically(configPath, serializeConfig(merged))
 }
 
 /**
@@ -1211,9 +1235,10 @@ export function saveConfigPatch(
   // missing from it mean "no password": an absent, empty, or unreadable file
   // says nothing, and the patch stands.
   let baseRead = false
-  if (fs.existsSync(configPath)) {
+  const fileExists = fs.existsSync(configPath)
+  if (fileExists) {
+    const raw = fs.readFileSync(configPath, 'utf-8')
     try {
-      const raw = fs.readFileSync(configPath, 'utf-8')
       const parsed: unknown = parse(raw)
       base = (parsed as Partial<CanonryConfig> | null) ?? {}
       baseRead = typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
@@ -1223,6 +1248,11 @@ export function saveConfigPatch(
   }
 
   const merged = { ...base, ...patch }
+  // Unrelated server writes may include a stale dashboard from startup.
+  if (baseRead && options.configPath !== undefined && patch.apiKey && patch.database) {
+    if (base.dashboard) merged.dashboard = base.dashboard
+    else delete merged.dashboard
+  }
   if (!baseRead && (patch.indexnow || options.expectedIndexNow)) {
     throw conflict('Cannot read IndexNow settings. Check the server configuration before retrying.', {
       reason: 'indexnow-config-invalid',
@@ -1254,6 +1284,13 @@ export function saveConfigPatch(
     // An unrelated server patch can carry a stale startup snapshot.
     if (base.webAnalytics) merged.webAnalytics = base.webAnalytics
     else delete merged.webAnalytics
+  }
+
+  // A full startup snapshot can restore a damaged file. Only first-time
+  // setup without a server-bound path may create a file from a partial patch.
+  const incompleteServerConfig = options.configPath !== undefined && (!base.apiUrl || !base.database || !base.apiKey)
+  if (((fileExists && !baseRead) || incompleteServerConfig) && (!patch.apiUrl || !patch.database || !patch.apiKey)) {
+    throw conflict('Cannot read the server configuration. Repair the file and retry.', { reason: 'config-invalid' })
   }
 
   // Always preserve these critical production settings if they exist on disk.
@@ -1312,8 +1349,7 @@ export function saveConfigPatch(
     }
   }
 
-  const yaml = stringify(merged)
-  writeConfigAtomically(configPath, yaml)
+  writeConfigAtomically(configPath, serializeConfig(merged))
 }
 
 /**
@@ -1356,7 +1392,7 @@ export function clearDashboardPassword(): { cleared: boolean, configPath: string
   }
 
   delete config.dashboardPasswordHash
-  writeConfigAtomically(configPath, stringify(config))
+  writeConfigAtomically(configPath, serializeConfig(config))
   return { cleared: true, configPath }
 }
 

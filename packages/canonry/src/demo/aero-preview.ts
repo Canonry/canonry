@@ -10,9 +10,11 @@
  */
 import { and, asc, desc, eq } from 'drizzle-orm'
 import {
+  UNASSIGNED_TOPIC_NAME,
   aeroPreviewResponseSchema,
   compareText,
   formatPercent,
+  normalizeQueryText,
   parseStoredMeasurementPlanAnyVersion,
   wilsonInterval,
   type AeroPreviewResponse,
@@ -23,6 +25,8 @@ import {
   insights,
   measurementPlanVersions,
   querySnapshots,
+  queryTopicMembers,
+  queryTopics,
   runs,
   simpleMeasurementDefinitions,
   siteCrawlFindings,
@@ -75,6 +79,8 @@ interface ProjectFacts {
   previous: Sweep
   competitors: Competitor[]
   properties: Map<string, Property>
+  /** The topic each query is filed under on the Queries page, by normalized query text. */
+  topics: Map<string, string>
 }
 
 interface Tally { mentioned: number; cited: number; total: number }
@@ -82,19 +88,6 @@ interface Tally { mentioned: number; cited: number; total: number }
 const ENGINE_ORDER = ['openai', 'gemini', 'claude']
 // The dashboard's engine names (VisibilityTrendSection), so the preview matches the charts.
 const ENGINE_NAMES: Record<string, string> = { openai: 'OpenAI', gemini: 'Gemini', claude: 'Claude' }
-
-const SUMMIT_TOPICS: Record<string, string> = {
-  'reviews': 'Reviews',
-  'warranty': 'Warranty',
-  'near-me': 'Local repair',
-  'emergency-leak': 'Emergency repair',
-  'metal-installer': 'Metal roofing',
-  'replacement-cost': 'Replacement cost',
-  'storm-claims': 'Storm damage',
-  'asphalt-shingles': 'Shingle replacement',
-  'seamless-gutters': 'Gutters',
-  'pre-purchase-inspection': 'Inspections',
-}
 
 const DAY = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
 /** A UTC calendar day such as "Sep 23", so the text never depends on the host time zone. */
@@ -253,7 +246,10 @@ function loadFacts(db: DatabaseClient, project: DemoSeedProject): ProjectFacts {
     }
   })
   if (sweeps.length < 2) throw new Error(`Demo project ${project.name} needs two completed sweeps for the Aero preview`)
-  return { project, sweeps, latest: sweeps.at(-1)!, previous: sweeps.at(-2)!, competitors: [...competitors.values()], properties }
+  const topics = new Map(db.select({ queryKey: queryTopicMembers.queryKey, name: queryTopics.name }).from(queryTopicMembers)
+    .innerJoin(queryTopics, eq(queryTopics.id, queryTopicMembers.topicId))
+    .where(eq(queryTopicMembers.projectId, project.id)).all().map(row => [row.queryKey, row.name]))
+  return { project, sweeps, latest: sweeps.at(-1)!, previous: sweeps.at(-2)!, competitors: [...competitors.values()], properties, topics }
 }
 
 // ---------------------------------------------------------------------------
@@ -316,11 +312,6 @@ function link(label: string, path: string): string {
 // ---------------------------------------------------------------------------
 // Standard business (summit-roofing)
 // ---------------------------------------------------------------------------
-
-function summitTopic(query: string): string | null {
-  const key = SUMMIT_QUERIES.find(candidate => candidate.text === query)?.key
-  return key ? SUMMIT_TOPICS[key] ?? null : null
-}
 
 function summitStatus(facts: ProjectFacts): AeroPreviewStarter {
   const { project, latest, sweeps } = facts
@@ -532,7 +523,7 @@ function summitGaps(facts: ProjectFacts): AeroPreviewStarter {
   const engines = enginesOf(latest)
   const unnamed = groups.filter(answers => answers.every(answer => !answer.mentioned))
   const partial = groups.filter(answers => answers.some(answer => answer.mentioned) && answers.some(answer => !answer.mentioned))
-  const topicOf = (query: string) => summitTopic(query) ?? query
+  const topicOf = (query: string) => facts.topics.get(normalizeQueryText(query)) ?? UNASSIGNED_TOPIC_NAME
   const rivals = unique(unnamed.flatMap(answers => namedInstead(answers).map(entry => entry.label)))
 
   const rows = unnamed.map(answers => {

@@ -1,10 +1,7 @@
-import { describe, it, beforeEach, afterEach, expect, vi } from 'vitest'
-import os from 'node:os'
-import fs from 'node:fs'
-import path from 'node:path'
+import { describe, it, expect, vi } from 'vitest'
 import crypto from 'node:crypto'
-import { createClient, migrate, apiKeys, gbpLocations, gbpDailyMetrics, projects } from '@canonry/canonry-db'
-import { createServer } from '../src/server.js'
+import { type DatabaseClient, gbpLocations, gbpDailyMetrics } from '@canonry/canonry-db'
+import { startServer } from './helpers/cli-server.js'
 import { ApiClient } from '../src/client.js'
 import {
   gbpLocationsList,
@@ -15,6 +12,8 @@ import {
   gbpMetrics,
   gbpKeywords,
 } from '../src/commands/gbp.js'
+import { canonryMcpTools } from '../src/mcp/tool-registry.js'
+import { invokeCli } from './cli-test-utils.js'
 
 /** UTC today as YYYY-MM-DD — matches how the summary route anchors `asOfDate`. */
 function todayUtc(): string {
@@ -28,11 +27,8 @@ function shiftUtc(date: string, days: number): string {
 }
 
 describe('gbp CLI commands', () => {
-  let tmpDir: string
-  let origConfigDir: string | undefined
   let client: ApiClient
-  let db: ReturnType<typeof createClient>
-  let close: () => Promise<void>
+  let db: DatabaseClient
   let projectId: string
 
   async function seedLocation(opts: { locationName: string; displayName: string; selected: boolean; primaryCategory?: string }) {
@@ -65,147 +61,49 @@ describe('gbp CLI commands', () => {
     }).run()
   }
 
-  beforeEach(async () => {
-    tmpDir = path.join(os.tmpdir(), `canonry-gbp-cmd-test-${crypto.randomUUID()}`)
-    fs.mkdirSync(tmpDir, { recursive: true })
-    origConfigDir = process.env.CANONRY_CONFIG_DIR
-    process.env.CANONRY_CONFIG_DIR = tmpDir
-
-    const dbPath = path.join(tmpDir, 'data.db')
-    const configPath = path.join(tmpDir, 'config.yaml')
-
-    db = createClient(dbPath)
-    migrate(db)
-
-    const apiKeyPlain = `cnry_${crypto.randomBytes(16).toString('hex')}`
-    const hashed = crypto.createHash('sha256').update(apiKeyPlain).digest('hex')
-    db.insert(apiKeys).values({
-      id: crypto.randomUUID(),
-      name: 'test',
-      keyHash: hashed,
-      keyPrefix: apiKeyPlain.slice(0, 8),
-      createdAt: new Date().toISOString(),
-    }).run()
-
-    const config = {
-      apiUrl: 'http://localhost:0',
-      database: dbPath,
-      apiKey: apiKeyPlain,
-      providers: {},
-    }
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    const app = await createServer({
-      config: config as Parameters<typeof createServer>[0]['config'],
-      db,
-      logger: false,
-    })
-    await app.listen({ host: '127.0.0.1', port: 0 })
-
-    const addr = app.server.address()
-    const port = typeof addr === 'object' && addr ? addr.port : 0
-    const serverUrl = `http://127.0.0.1:${port}`
-
-    config.apiUrl = serverUrl
-    fs.writeFileSync(configPath, JSON.stringify(config), 'utf-8')
-
-    close = () => app.close()
-    client = new ApiClient(serverUrl, apiKeyPlain)
-
+  startServer(async context => {
+    client = context.client
+    db = context.db
     // Seed a project we can target across tests.
-    await client.putProject('hotels', {
+    const project = await client.putProject('hotels', {
       displayName: 'Hotels',
       canonicalDomain: 'hotels.example.com',
       country: 'US',
       language: 'en',
       keywords: [],
     })
-    projectId = (db.select().from(projects).all() as { id: string; name: string }[]).find(p => p.name === 'hotels')!.id
+    projectId = project.id
   })
 
-  afterEach(async () => {
-    await close()
-    if (origConfigDir === undefined) delete process.env.CANONRY_CONFIG_DIR
-    else process.env.CANONRY_CONFIG_DIR = origConfigDir
-    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true })
-  })
-
-  describe('gbp locations list', () => {
-    it('returns empty list shape when nothing discovered', async () => {
-      let captured = ''
-      const origLog = console.log
-      console.log = (msg: string) => { captured += msg }
-      try {
-        await gbpLocationsList('hotels', { format: 'json' })
-      } finally {
-        console.log = origLog
+  describe('gbp location selection', () => {
+    it('keeps the selected subset and discovered totals in sync across toggles', async () => {
+      const list = async (selectedOnly = false) => {
+        const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+        try {
+          await gbpLocationsList('hotels', { format: 'json', selectedOnly })
+          return JSON.parse(log.mock.calls.map(args => args.join(' ')).join('')) as {
+            locations: Array<{ locationName: string; selected: boolean }>
+            totalDiscovered: number
+            totalSelected: number
+          }
+        } finally {
+          log.mockRestore()
+        }
       }
-      const parsed = JSON.parse(captured)
-      expect(parsed).toEqual({
-        locations: [],
-        totalDiscovered: 0,
-        totalSelected: 0,
-      })
-    })
-
-    it('lists seeded locations with selection summary', async () => {
+      expect(await list()).toEqual({ locations: [], totalDiscovered: 0, totalSelected: 0 })
       await seedLocation({ locationName: 'locations/1', displayName: 'Hotel One', selected: true })
       await seedLocation({ locationName: 'locations/2', displayName: 'Hotel Two', selected: false })
+      const initial = await list()
+      expect(initial).toMatchObject({ totalDiscovered: 2, totalSelected: 1 })
+      expect(initial.locations.map(row => row.locationName).sort()).toEqual(['locations/1', 'locations/2'])
+      expect((await list(true)).locations.map(row => row.locationName)).toEqual(['locations/1'])
 
-      let captured = ''
-      const origLog = console.log
-      console.log = (msg: string) => { captured += msg }
-      try {
-        await gbpLocationsList('hotels', { format: 'json' })
-      } finally {
-        console.log = origLog
-      }
-      const parsed = JSON.parse(captured) as {
-        locations: { locationName: string; selected: boolean }[]
-        totalDiscovered: number
-        totalSelected: number
-      }
-      expect(parsed.totalDiscovered).toBe(2)
-      expect(parsed.totalSelected).toBe(1)
-      expect(parsed.locations.map(l => l.locationName).sort()).toEqual(['locations/1', 'locations/2'])
-    })
-
-    it('filters to selected-only when --selected-only is passed', async () => {
-      await seedLocation({ locationName: 'locations/1', displayName: 'Hotel One', selected: true })
-      await seedLocation({ locationName: 'locations/2', displayName: 'Hotel Two', selected: false })
-
-      let captured = ''
-      const origLog = console.log
-      console.log = (msg: string) => { captured += msg }
-      try {
-        await gbpLocationsList('hotels', { format: 'json', selectedOnly: true })
-      } finally {
-        console.log = origLog
-      }
-      const parsed = JSON.parse(captured) as { locations: { locationName: string }[] }
-      expect(parsed.locations.map(l => l.locationName)).toEqual(['locations/1'])
-    })
-  })
-
-  describe('gbp locations select / deselect', () => {
-    it('toggles selection from false to true', async () => {
-      await seedLocation({ locationName: 'locations/42', displayName: 'Hotel Alpha', selected: false })
-
-      await gbpLocationSelect('hotels', { location: 'locations/42', format: 'json' })
-
-      const refreshed = await client.listGbpLocations('hotels')
-      const row = refreshed.locations.find(l => l.locationName === 'locations/42')
-      expect(row?.selected).toBe(true)
-    })
-
-    it('toggles selection from true to false', async () => {
-      await seedLocation({ locationName: 'locations/42', displayName: 'Hotel Alpha', selected: true })
-
-      await gbpLocationDeselect('hotels', { location: 'locations/42', format: 'json' })
-
-      const refreshed = await client.listGbpLocations('hotels')
-      const row = refreshed.locations.find(l => l.locationName === 'locations/42')
-      expect(row?.selected).toBe(false)
+      await gbpLocationSelect('hotels', { location: 'locations/2', format: 'json' })
+      const selected = await client.listGbpLocations('hotels')
+      expect(selected.totalSelected).toBe(2)
+      expect(selected.locations.filter(row => row.selected).map(row => row.locationName).sort()).toEqual(['locations/1', 'locations/2'])
+      await gbpLocationDeselect('hotels', { location: 'locations/1', format: 'json' })
+      expect((await list(true)).locations.map(row => row.locationName)).toEqual(['locations/2'])
     })
 
     it('throws a user-facing error for an unknown location', async () => {
@@ -300,6 +198,21 @@ describe('gbp CLI commands', () => {
       }
       expect(captured).toContain('Website clicks')
       expect(captured).not.toContain('WEBSITE_CLICKS')
+    })
+
+    it('metrics reads further back with --days and the agent tool\'s days', async () => {
+      await seedLocation({ locationName: 'locations/sum', displayName: 'Sum', selected: true })
+      const recent = shiftUtc(todayUtc(), -3)
+      const older = shiftUtc(todayUtc(), -60)
+      seedMetric('locations/sum', recent, 'WEBSITE_CLICKS', 30)
+      seedMetric('locations/sum', older, 'WEBSITE_CLICKS', 12)
+
+      expect((await invokeCli(['gbp', 'metrics', 'hotels'])).stdout).toMatch(new RegExp(`^1 metric row\\(s\\), ${recent} to ${recent}\\..*\\n  Website clicks +30$`))
+      expect((await invokeCli(['gbp', 'metrics', 'hotels', '--days', '90'])).stdout).toMatch(new RegExp(`^2 metric row\\(s\\), ${older} to ${recent}\\..*\\n  Website clicks +42$`))
+
+      const tool = canonryMcpTools.find(item => item.name === 'canonry_gbp_metrics')!
+      expect(await tool.handler(client, tool.inputSchema.parse({ project: 'hotels' }))).toMatchObject({ total: 1 })
+      expect(await tool.handler(client, tool.inputSchema.parse({ project: 'hotels', days: 90 }))).toMatchObject({ total: 2 })
     })
 
     /**
