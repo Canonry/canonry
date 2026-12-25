@@ -25,16 +25,16 @@ target.
 
 Design the first screen around one decision. A person comparing results in a
 dim office should be able to scan the change, read its basis and find the
-first supporting row without opening a menu. Give the trend the strongest
-weight and reserve color for signals, state and selection.
+first supporting row without opening a menu. Give the figures and their trend
+the strongest weight and reserve color for signals, state and selection.
 
 | Task | Start here | Continue here |
 | --- | --- | --- |
-| Monitor or investigate | Title, one scope bar, primary trend and a related comparison | Searchable evidence, then supporting analysis |
+| Monitor or investigate | Title, one scope bar, the figures, their trend and a related comparison | Searchable evidence, then supporting analysis |
 | Triage a problem | Severity or impact and one way to narrow the list | Ordered findings, affected objects and evidence |
 | Manage records | Search and filters above a bounded list | Inspect or edit one item and return to the same row |
-| Set up | Checklist beside the current step | Review the effects before starting paid work |
-| Configure | Searchable index beside one editor | Save, verify, then show affected projects |
+| Set up | The steps with their state, beside or above the current one | Review the effects before starting paid work |
+| Configure | A few named views of rows, each with its current value | Open one row in place, save, verify, then show affected projects |
 
 On desktop, identify the project in the breadcrumb and use the selected
 section as the title. Give each choice one control. A report filter applies
@@ -42,24 +42,28 @@ to its entire measurement. Put table search beside the table. Label an
 independent history period locally. Preserve the originating selection when
 opening evidence and restore focus on return.
 
-Use `ReportFrame` for a primary figure with an optional comparison. Use the
-full width when the chart already makes the comparison. The frame owns its
-edge and padding. Group the headline, base, change and plot inside it. Align
-numbers and headings to a common left edge. Use whitespace between tasks,
-short dividers within a task and flat tables for the evidence. Leave the
-chart out of an empty report.
+A report has no frame. Under the scope bar, two to five figures stand in one
+strip across the page, each with its base and its change. Picking a figure
+draws it in the chart below (`TrendCard`, `variant="v8"`). In a wide window a
+ranked list (`RankedList`) stands beside the chart and explains the same
+selection. Use the full width when the chart already makes the comparison.
+Align numbers and headings to a common left edge. Use whitespace between
+tasks, short dividers within a task and flat tables for the evidence. Leave
+the chart out of an empty report. `ReportFrame`, the framed report, remains
+only in client embeds and behind older saved results.
 
 ### Comparing measurements
 
-Use a line for repeated checks, a ring for shares of one complete whole and
-bars for independent rates. Pair the line with totals for the same period.
-Keep the project first, names readable and units in the headings. A narrower
-layout stacks these views in reading order. The graph needs at least one
-comparable pair. A trend line never breaks: draw one line through every
-measured check, give a missing check no point, mark a setup change where it
-happened and say on hover why a check can't be compared. Retain a table of
-observations. Keep blue for mentions and teal for citations across Overview,
-AI Visibility and the check tables. Bar lengths always use the full scale.
+Use a line for repeated checks and a ranked list, whose rows are the bars, for
+brands, engines, channels and pages. Pair the line with totals for the same
+period. Keep names readable and units in the headings, and give one brand one
+name on every page. A narrower layout stacks these views in reading order. The
+graph needs at least one comparable pair. A trend line never breaks: draw one
+line through every measured check, give a missing check no point, mark a setup
+change where it happened and say on hover why a check can't be compared. Retain
+a table of observations. Blue counts mentions and is your own line. Teal counts
+citations. Competitors are gray, and each has its own line pattern, so color
+never carries a name alone. Bar lengths always use the full scale.
 
 When the data confirms an optional breakdown is unconfigured, let the
 neighboring report use the space. Put setup with the records it changes.
@@ -91,24 +95,28 @@ where available. Hide pagination when no smaller page would need it.
   `text-button-*` preset. Each owns size, line height, weight, and tracking.
   Do not rebuild a preset with separate font-size, weight, leading, and tracking
   utilities. Use a different preset when its role changes.
-- Headings introduce a page or section. The full Geist heading scale is
-  available, but dashboard sections normally use 16 or 20; compact headings
-  use 14. Page titles use `text-heading-page` at 24px with slightly more space
-  between letters than the display heading. Large metric values may use 32.
+- Headings introduce a page or section. A page title is 30px
+  (`text-heading-30`, also `.page-title`), a section 18px (`text-heading-18`)
+  and a step or dialog 20px. The figures that lead a report are 32px, and 40px
+  in a wide window (`text-heading-32 wide:text-heading-40`). Every heading
+  breaks into even lines (`text-wrap: balance`).
 - Labels name controls, navigation, table columns, and short metadata. Use 14
   normally, 13 for secondary labels, and 12 for tertiary metadata. No dashboard
   text is smaller than 12px, including chart ticks and tooltip copy.
-- Copy styles are for multiline content: `text-copy-14` normally,
-  `text-copy-13` for dense secondary detail, and `text-copy-16` for spacious
-  dialog explanations. Meaningful body and recovery text is at least 13px.
+- Copy styles are for multiline content: `text-copy-15` for what a page says
+  first, `text-copy-14` for facts and help, and `text-copy-13` for dense
+  secondary detail. Meaningful body and recovery text is at least 13px.
 - Strong label and copy variants carry their preset's emphasis. Use the
   `-mono` variants for compact code and identifiers, and `tabular-nums` for
   aligned numerical columns. Do not apply mono to ordinary prose.
-- On dense desktop tables, give the primary name `text-copy-14-strong` and
-  secondary context `text-copy-13`. Aim for 46px single-line query rows.
-  Let long names wrap. Use subtle header fills and light dividers. Show
-  shared context once above the rows and keep exceptions beside the data.
-- Button text uses `text-button-14`, or `text-button-16` in a large action.
+- In a report's table the row's name is `text-copy-15-strong` and its facts are
+  `text-copy-14`. A row is at least 60px high. The head row is 44px, with a
+  line under it and no fill. The index of tracked queries, which can hold
+  hundreds, keeps 46px rows and `text-copy-14-strong` names. Let long names
+  wrap. Show shared context once above the rows and keep exceptions beside the
+  data.
+- Button text uses `text-button-14`. A page's own actions and the controls of
+  its scope bar are 40px high with `text-copy-15-strong`.
   `text-button-12` is reserved for a tiny action inside an input field.
 - `text-secondary` is the minimum contrast for meaningful supporting copy.
 - `text-muted` and `text-faint` are only for nonessential metadata, timestamps,
@@ -134,12 +142,11 @@ where available. Hide pagination when no smaller page would need it.
   independently in each component.
 - Gray-alpha is for translucent effects. Resting surfaces and floating panels
   are opaque; underlying data must not show through a menu or tooltip.
-- The shared topbar offers a compact Sun/Moon/Monitor segmented toggle for
-  Light, Dark, and System on every standalone page,
-  including Simple and Advanced portfolios. Dark is the initial default.
-  Each icon retains its accessible name and tooltip; arrow keys move the choice.
-  Save the preference in this browser, across projects and reloads; System
-  follows live OS changes. A blocked storage write must not prevent switching.
+- The account menu, at the end of the sidebar and of the phone menu, offers
+  Light, Dark, and System on every standalone page, each with its icon and
+  name. Dark is the initial default. Save the preference in this browser,
+  across projects and reloads; System follows live OS changes. A blocked
+  storage write must not prevent switching.
 - Apply the resolved mode at the document root before the first paint, including
   native `color-scheme` and browser `theme-color`, so charts and body portals
   change together. Synchronize other open tabs. Embeds retain their configured
@@ -151,25 +158,47 @@ where available. Hide pagination when no smaller page would need it.
 ## Controls
 
 - Pills are reserved for non-interactive tags and semantic status badges.
-- Navigation uses underline tabs or standard links.
+- Use the shared controls below. One job has one control on every page, so a
+  reader who learned it once knows it everywhere.
+
+  | Job | Control |
+  | --- | --- |
+  | Switch between whole views of a page | `WorkspaceTabs`, or a menu on a phone when they do not fit one line (`menuOnPhone`) |
+  | Show one part of a list | `CountTabs`, each part with its count |
+  | Choose how one view is drawn, or a value from two to five | `SegmentedRadioGroup` |
+  | Filter a list | `ChoiceMenu` |
+  | Choose an action or an order | `ActionMenu` |
+  | Choose the period | `PeriodMenu` |
+  | Search a list | `DataTableSearch`, the whole row on a phone |
+  | Sort a table | `SortableHeader` in the column's head |
+  | See more of a loaded list | `ShowMoreRows` below the list |
+  | Page through a list that the server cuts | `DataTablePagination` |
+  | Tick many of a long list | `TickPicker` |
+  | See a row's details | the row opens in place, or a `RowSheet` when they need more room |
+  | Open an optional part of a form | `Fold` or `FoldRow` |
+  | Say that a page has no data yet | `EmptyState`: one sentence and one button |
+  | Say something about the whole page | `Notice` |
+  | Say that a read failed | `FailedReads`, with **Try again** |
+
+- Navigation uses the sidebar, or the phone menu, and standard links.
 - Project selection uses the sidebar. Measurement scope uses the shared
   group-first scope picker, a searchable disclosure, because a flat select
   cannot express Group drill-down.
-- A small mutually exclusive time range may use one rectangular segmented
-  control with `rounded-md`, never a rack of separate pills.
-- Chart series use a checkbox-style legend.
+- A chart whose lines can be hidden uses a checkbox-style legend.
 - Actions use the shared rectangular `Button` component and its standard desktop
   sizes: small 32px, default 36px, and large 40px. Small/default controls use a
-  6px radius; large controls use 8px. Preserve usable touch targets on mobile.
-  Do not add blanket 44px minimum heights to desktop actions or list rows.
+  6px radius; large controls use 8px. The main actions of a page are large, so
+  they are as high as the menus beside them. Preserve usable touch targets on
+  mobile. Do not add blanket 44px minimum heights to desktop actions or list
+  rows.
 - Keep Canonry's existing sentence-case product labels. Button styling does not
   require renaming actions or changing accessible names.
 - Active filters use compact rectangular tokens only when the filter value must
   remain visible; otherwise keep state in the originating control.
 - Every control needs default, hover, focus, active, disabled, and loading
   behavior where applicable.
-- Filters for one dataset belong in one compact bar. A multi-option status
-  filter uses a select, not a separate row of action-sized buttons.
+- Filters for one dataset belong in one compact bar. A native select belongs in
+  a form's field, not in a new report toolbar.
 - A disclosure always has a visible expansion indicator. A flex-styled native
   summary needs an explicit chevron because flex removes its browser marker.
 - Put help buttons beside headings, outside the heading element, so the
@@ -218,11 +247,11 @@ where available. Hide pagination when no smaller page would need it.
 - The sidebar label and destination page title must match.
 - Do not repeat a global collection link and collection heading with the same
   label in one navigation group.
-- Keep project identity in the topbar breadcrumb. With the desktop sidebar
-  open, show the selected section as the page heading. Keep the project
-  switcher above the section links. In the tab layout the project name is
-  the page heading, visible below md and in embeds. Project settings owns
-  domains, aliases, locations and engine choices.
+- Keep project identity in the topbar breadcrumb and show the selected section
+  as the page heading, on a phone too. Keep the project switcher above the
+  section links. Only in an embed, whose sections are tabs, is the project name
+  the page heading. Project settings owns domains, aliases, locations and
+  engine choices.
 
 ## Accessibility and responsive behavior
 
@@ -233,8 +262,13 @@ where available. Hide pagination when no smaller page would need it.
 - Agent Readiness graph states use the dedicated color-vision-safe
   `--chart-site-health-*` palette plus matching status glyphs in labels, search,
   and the legend. Node size remains reserved for internal-link importance.
-- Dense tables may scroll horizontally; controls and headings must reflow
-  without clipping at narrow widths.
+- On a phone a report's table turns into rows with labeled values
+  (`stack-table`, or `phone-rows.ts` where a row opens in place). Controls and
+  headings reflow without clipping at narrow widths.
+- Ask Aero can stand beside a report and takes 400 to 480px of the window. A
+  layout that needs the room of a 1400px window uses the `wide:` variant, which
+  a docked Aero switches off, or a container query, never `min-[1400px]:` or
+  `xl:`.
 - Respect reduced-motion preferences. Motion only explains state changes.
 
 ## Canonry-specific invariants

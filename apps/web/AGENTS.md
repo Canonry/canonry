@@ -35,9 +35,9 @@ subtle borders, no visual noise.
 | `src/components/shared/ToneBadge.tsx` | Status indicator component with tone colors |
 | `src/components/shared/TrendCard.tsx` | The trend card a dashboard tab leads with: figures across the top, the chosen one charted over time (see "Trend cards") |
 | `src/components/project/` | Project page section components (GscSection, TrafficSection, `SiteHealthSection`, etc.) |
-| `src/components/project/SiteGraphSigma.tsx` / `site-graph-sigma.ts` | Agent Readiness WebGL map and its Graphology adapter; consumes server-published coordinates only. The map defaults to content links and hides nav/header/footer links; the toggle changes only which edges are DRAWN, never the positions, which the server laid out without them. When `isTemplateDetectionApplied(templateDetection)` is false the toggle is disabled with plain-word copy and nothing is hidden, because the per-link flag proves nothing then. The header strip is ONE line of numbers (`site-map-link-counts`, built by `siteMapLinkCountsLabel`); why the split is worth having, which rule produced it, and any stale-layout warning live in an `InfoTooltip` beside it (`siteMapLinkRuleHelp`), always, in every state, because `applied` means the weaker ubiquity rule that cannot see an editorial link whose wording matches the menu. CUSTOMER-FACING COPY SAYS "links in your page text" and "menu and footer links", never "content link", "template link", "nav", or "chrome": those are our words, and the reader's distinction is WHERE the link was written. The wire vocabulary is unchanged and must stay (`linkKind=content|template|all`, `isTemplate`, `templateDetection`); this split is copy only. Short visible label, detail in a tooltip is the rule across this surface: an InfoTooltip is placed as a SIBLING of a heading, never a child, or its help text joins the heading's accessible name and any `aria-labelledby` landmark that points at it. Agent Readiness tests assert complete independent help literals through mounted controls and real SDK reads. Keep copy and count helpers private unless another production caller needs them; retain compiled style contracts through the shared test-only Tailwind producer. |
+| `src/components/project/site-graph-sigma.ts` / `SiteGraphSigma.tsx` | The states and state names of the site map's pages, and the earlier WebGL map. The page draws the map as SVG with `SiteAtlasMap` (`SiteHealthSection.tsx`), from the coordinates the server published. No page renders `SiteGraphSigma.tsx` any more. CUSTOMER-FACING COPY SAYS "links in your page text" and "menu and footer links", never "content link", "template link", "nav", or "chrome": those are our words, and the reader's distinction is WHERE the link was written. The wire vocabulary is unchanged and must stay (`linkKind=content\|template\|all`, `isTemplate`, `templateDetection`). An InfoTooltip is placed as a SIBLING of a heading, never a child, or its help text joins the heading's accessible name and any `aria-labelledby` landmark that points at it. Keep copy and count helpers private unless another production caller needs them. |
 | `src/components/project/PageAuditEvidence.tsx` | Agent Readiness "Findings and fixes": the per-factor technical checks. Every check starts COLLAPSED so the page opens scannable; the `<summary>` row carries factor name, score, and pass/partial/fail, which is everything needed to decide what to open. Native `<details>` is the disclosure primitive here, so the toggle is a real button with browser-managed expanded state and closed content stays out of the tab order. Critical defects render in their OWN always-visible section above the checks, so collapsing hides nothing that demands attention. |
-| `src/components/project/SiteHealthSection.tsx` | Agent Readiness audit scan controls and results (views Map, Pages, Score; see "Agent Readiness" below). Agent integration checks default on and can be disabled for a scan; geographic checks default off. `site-health-check-help.ts` owns the plain-language info-icon copy shared by settings, factor rows, and per-page findings. Help buttons stay outside row/disclosure triggers. Ordinary default selection uses the API scan history's `preferredRunId`, labelled "Latest scan" with the selection rule in an adjacent info icon; explicit historical and route-pinned (`siteHealthRunId`) selections remain pinned, and a scan started from the header is shown once it finishes (completed or partial) until the operator picks another. Technical factor badges use the API's worst-page `status`, separately from the displayed mean score. The default budget follows the project’s saved `siteAuditMaxPages`, else the full site. Review a full site, a higher limit or extra sites before launch. Pin the displayed `maxPages` and `sites` on every request, including `sites: []` for the main site alone. A concurrent Settings change must never expand the reviewed scope. Project Settings edits the saved budget in `SiteHealthScanSettingsSection` (`ProjectEngineSettingsSection.tsx`): admins only when `isDashboardManagedRunKind('site-audit')`, read-only in embeds and the public demo. `updateProject` sends `siteAuditMaxPages` only when the caller sets it, so every other save keeps the stored value. Budget wording comes from `formatSiteAuditPageBudget` / `formatPageCount` in contracts, shared with the CLI. The Pages list asks for `urlVersions=exclude`, so both filters hold pages only; the audit's skipped URL versions appear as one caveat beside the page count (`urlVersionsSkippedHelp`, counting `urlVersionsFound`: the API's `inventorySummary.urlVersions` plus `urlVersionsNotFetched`, the copies the crawl skipped without fetching), never as rows. A row shows its path, and any parameters on a second line, since two addresses can share a path. A URL version can still be opened from the map: the inspector's reasons name its page (`URL version of <path>, not scored`) and the findings panel says why it has no score. A scan that covered more than one site (the crawl summary's `sites` has two or more) adds the site controls, and only then: a Site select first in the Pages filter bar, sent to the server as `site`; another site's row shows its path with the site on a second line, except in a list filtered to one site; the inspector heading and link tables name a page's site only when it differs; Site sections become one closed row per site (`SiteBranch`) whose folders are read with `site`, and a site the scan could not reach says "Not reached"; the Score view adds a "By site" disclosure. Scan settings show a Sites group when the project has owned domains: the main domain checked and disabled, each owned domain a tick starting from the saved `siteAuditDomains`, sent as the run's `sites`. Settings' `SiteHealthScanSettingsSection` saves the ticks as `siteAuditDomains`, only when changed; `scanSiteChoices` in `lib/site-audit-sites.ts` names every site by bare host. |
+| `src/components/project/SiteHealthSection.tsx` | Agent Readiness: the scan panel and the results (four figures, the score trend or the site map, and the lists; see "Agent Readiness" below). Agent integration checks default on and can be disabled for a scan; geographic checks default off. The scan shown is the API scan history's `preferredRunId`. Explicit historical and route-pinned (`siteHealthRunId`) selections remain pinned, and a scan started here is shown once it finishes (completed or partial). The default budget follows the project’s saved `siteAuditMaxPages`, else the full site. The panel shows the pages, the sites and the checks before launch. Pin the displayed `maxPages` and `sites` on every request, including `sites: []` for the main site alone. A concurrent Settings change must never expand the reviewed scope. Project Settings edits the saved budget in `SiteHealthScanSettingsSection` (`ProjectEngineSettingsSection.tsx`): admins only when `isDashboardManagedRunKind('site-audit')`, read-only in embeds and the public demo. `updateProject` sends `siteAuditMaxPages` only when the caller sets it, so every other save keeps the stored value. Budget wording comes from `formatSiteAuditPageBudget` / `formatPageCount` in contracts, shared with the CLI. The lists ask for `urlVersions=exclude`, so they hold pages only; the audit's skipped URL versions appear as one count beside the Pages list (`urlVersionsFound`: the API's `inventorySummary.urlVersions` plus `urlVersionsNotFetched`, the copies the crawl skipped without fetching), never as rows. A page of another site in the scan shows its site before its path. The panel shows Sites when the project has owned domains: the main domain checked and disabled, each owned domain a tick starting from the saved `siteAuditDomains`, sent as the run's `sites`. Settings' `SiteHealthScanSettingsSection` saves the ticks as `siteAuditDomains`, only when changed; `scanSiteChoices` in `lib/site-audit-sites.ts` names every site by bare host. |
 | `src/components/project/RunAdmissionNotice.tsx` | The AI Visibility notice for a sweep that is refused, or leaves out providers that keep failing on their accounts, from `GET /projects/:name/run-admission` (`useRunAdmission` in `ProjectPage`). The AI Visibility checks row disables the run action when admission refuses it. The confirmation names any providers the sweep leaves out. Copy states when the hold lifts, never that a sweep will run (a project may have no schedule). The settings action appears only for a rejected key and deep-links to `/settings#provider-<name>`; credit is added in the provider's console. Saving a provider invalidates every project's admission (`invalidateProjectQueryDomain(…, 'runAdmission')`). |
 | `src/queries/` | TanStack Query hooks for data fetching |
 | `src/view-models.ts` | Data transformation from API DTOs to display format |
@@ -596,10 +596,11 @@ views. Never drop a figure while restyling this page.
 
 ### Trend cards
 
-Use a trend when the operator needs to see change over time. Use `TrendCard`
-for a selectable series and `ReportFrame` for shared chart and comparison
-layout. A single surface owns padding and borders. A table or set of findings
-can lead when that better serves the decision.
+Use a trend when the operator needs to see change over time. Use
+`TrendCard variant="v8"` for a selectable series, on the page itself without a
+frame, and `RankedList` for the list beside it. `ReportFrame` is left to embeds
+and older saved results. A table or set of findings can lead when that better
+serves the decision.
 
 - Every value and change is the API's. Stored levels come from
   `GET /projects/:name/trends` (`canonry trends`, `canonry_trends`):
@@ -614,9 +615,10 @@ can lead when that better serves the decision.
   previous period dashed); `mode="compare"` makes the figures toggles over the
   caller's `MultiAxisTrendChart`. The Search engines charts (Google, live
   Google, Bing) keep one figure on at a time: pressing another draws it in
-  place of the last, because two figures would need two scales. The open tab gets a filled box and a top bar; a
-  compare toggle that is on gets only its filled series dot (hollow when off), so
-  charted figures never read as a separate block from the rest. A figure with fewer than two readings has
+  place of the last, because two figures would need two scales. A v8
+  figure that is drawn has a line under it. In the classic look the open tab gets
+  a filled box and a top bar, and a compare toggle that is on gets only its filled
+  series dot (hollow when off). A figure with fewer than two readings has
   nothing to chart unless `interactive` says otherwise: beside tabs or toggles
   it renders as an unavailable one (`aria-disabled` tab, disabled toggle) at
   full colour, since a tab list holds tabs only; a group of only such figures
@@ -991,12 +993,11 @@ import { CHART_TOOLTIP_STYLE, CHART_AXIS_TICK, CHART_SERIES_COLORS } from '../sh
 - Custom SVG is allowed only for non-chart visualizations (gauges, sparklines,
   timelines) where Recharts is overkill.
 
-**Narrow Agent Readiness exception:** the `/agent-readiness` route (**Agent
-Readiness**) renders its site map with stable `sigma@4` through
-`@react-sigma/core@6` and `graphology`. This is a WebGL graph renderer, not a
-second charting system. Keep all Sigma/Graphology imports inside
-`SiteGraphSigma.tsx` and `site-graph-sigma.ts`; every other visual stays on the
-Recharts path above.
+**Narrow Agent Readiness exception:** the site map is a plain SVG
+(`SiteAtlasMap`), not a chart. The earlier WebGL renderer (`sigma@4` through
+`@react-sigma/core@6` and `graphology`) is still in the repository, though no page
+renders it. Keep all Sigma/Graphology imports inside `SiteGraphSigma.tsx` and
+`site-graph-sigma.ts`; every other visual stays on the Recharts path above.
 
 The browser must never run graph layout physics. It receives the immutable
 coordinates published with the crawl snapshot (Graphology ForceAtlas2 runs in a
@@ -1038,16 +1039,17 @@ map; preserve focus handling and accessible names when changing chrome. Review
 adjacent sections together: a card edge followed by a section rule duplicates the
 boundary. Use spacing there, and plain disclosures inside bounded cards.
 
-The shared topbar's `ThemeSelector` uses icon options in `SegmentedRadioGroup`
-for Light/Dark/System and saves the choice in `canonry:theme`. Preserve its
-accessible names, tooltips, roving focus, and arrow-key selection.
+The account menu (`AccountMenu.tsx`) offers Light, Dark and System as
+`menuitemradio` rows and saves the choice in `canonry:theme`. Preserve their
+accessible names, roving focus and arrow-key selection.
 There are two kinds of tabs and no third. `WorkspaceTabs` switches between whole
 views (the reports of a page, Research, a site's Pages and Map). `CountTabs` shows
 the parts of one list, each with its count (Needs a fix, Passing). Both have one
 tab stop, Left/Right and Home/End activation, and a named `tabpanel` connected to
 the selected tab. With `menuOnPhone` a group that does not fit one phone line
 becomes a menu. `SegmentedRadioGroup` picks how one view is drawn or which source it
-reads, and has no panel.
+reads, and has no panel. Activity, Conversions, Journeys, Runs, Settings and
+Project settings still choose their view with it. A new page uses `WorkspaceTabs`.
 
 A list grows below its rows with `ShowMoreRows`. One that the server cuts goes page
 by page with `DataTablePagination`. Use a `ChoiceMenu` for a new filter, an
@@ -1098,32 +1100,31 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
 
 ### Layout and navigation
 
-- **Sidebar navigation** (persistent left, `w-56`, hidden on mobile with full-screen overlay fallback).
+- **Sidebar** (248px, from the `lg` width; below it a full-screen menu).
 - The full-screen navigation uses the shared Radix dialog behavior: focus starts
   on Close, stays inside while open, and returns to Open navigation after Close,
   Escape, or route navigation. Closed navigation is unmounted; background content
   is unavailable to pointer and assistive-technology interaction while open.
-- **Compact topbar** with breadcrumb, health pills, and primary action button.
-- **Page container** (`max-w-6xl`, centered) for all page content.
-- **Ask Aero.** Keep a single project-keyed `AeroBarHost` in the project top bar. Dock the panel only with at least 720px of report space after gutters: 400px wide, up to 480px in a wide window (`aeroDockWidth`). Otherwise use a full-screen dialog. A docked panel narrows the report but not the window, so style a report's wide layout with the `wide:` variant (a 1400px window, less a docked Aero) or a container query, never with `min-[1400px]:` or `xl:`. Retain the draft, transcript and active turn through layout changes. Do not reserve space at the bottom. Dashboard prompts are read-only. For an eligible operator, `/run-sweep` leads to the existing review surface. See [Aero interaction guidance](../../docs/aero-chat-design.md).
-- Pages use a `page-header` (title + subtitle + optional actions) followed by `page-section` sections. Use `page-section-divider` only when a rule adds separation that an adjacent card or table edge does not already provide. Project identity lives in the topbar breadcrumb and the project context row, with one `h1` visible below md. Simple and Advanced AI Visibility show the project-wide check and schedule in a shared row below the tab navigation and above measurement results. Embeds keep `page-header`.
+- **Top bar** (72px): the breadcrumb, whose last part switches the project, the running job (`JobLine`), Search and Ask Aero. A page’s own actions stand beside its title.
+- **Page container**: `.page-shell` fills the room beside the sidebar. Its side padding shrinks with the window.
+- **Ask Aero.** Keep a single project-keyed `AeroBarHost` in the project top bar. Dock the panel only with at least 720px of report space after gutters: 400px wide, up to 480px in a wide window (`aeroDockWidth`). Otherwise it opens over the report, at most 480px wide and as wide as a phone. A docked panel narrows the report but not the window, so style a report's wide layout with the `wide:` variant (a 1400px window, less a docked Aero) or a container query, never with `min-[1400px]:` or `xl:`. Retain the draft, transcript and active turn through layout changes. Do not reserve space at the bottom. Dashboard prompts are read-only. For an eligible operator, `/run-sweep` leads to the existing review surface. See [Aero interaction guidance](../../docs/aero-chat-design.md).
+- A page opens with one `h1`, one line of facts under it (the site, the scope, the day of the data) and its actions at the right; project pages use `PageHead`. The project’s name stands in the breadcrumb, never again under the title. Use `page-section-divider` only when a rule adds separation that an adjacent card or table edge does not already provide. Embeds keep `page-header`.
 - **After a deploy.** Pages are lazy routes whose code files are named by content hash, and a deploy removes the old ones, so a tab opened before it fails when it opens a page it has not loaded. `ErrorBoundary` recognizes that error (`lib/stale-build.ts`), shows "Canonry was updated" with a Reload button instead of the raw message, and reloads by itself at most once per 30 s. TanStack Router's own once-per-message reload is not enough on its own: it never forgets, and Safari's message names no file. The server answers a missing file under `assets/` with a 404, never the app shell.
 - "/" is named Overview in the sidebar, mobile menu, breadcrumb root and page title. Its mobile context label is Portfolio. "Projects" is the project list at `/projects`. The version shows once, in the lockup.
-- Follow Home A. Outside embeds put one full-width Project trends chart above a flat Projects table. Load up to three non-brand visibility reports, keep selections stable across table filters and preserve the 100-run ceiling and exclusions. Run each line through every measured check; a check that can't be compared with the one before stays on the line and says why on hover. Default to individual columns only when no pair is comparable. Keep dense columns scrollable within the plot. Keep the two non-brand rates side by side. Competitors cited covers all queries. Keep branded sentiment and changes in the row details.
+- Overview shows one card per project, or a table of them. A card reads its own project’s report for the last 90 days and never pools projects. See [Overview](../../docs/dashboard-design.md#overview).
 - Portfolio reads use `/projects/:name/overview-summary`; project-detail analytics keep `/overview`. The compact cache retains its `project-overview-slim` identity and supplies the sidebar's recorded citation status.
-- Overview's "What changed" (lost and gained mentions and citations; AI Visibility's setup box is "Setup changes") is contracts `portfolioWhatChangedItems`, the roll-up `canonry overview --all` prints too:
+- "What changed" across projects (lost and gained mentions and citations) is contracts `portfolioWhatChangedItems`, which `canonry overview --all` prints. The dashboard model still carries it (`attentionItems`), though no page shows it:
   - each project's rows come from its overview summary's `whatChanged` counts, one row per signal (mentions apart from citations, each query counted once per direction): losses alone keep their red row, gains alone get a positive row, and both share one row toned by the larger count;
   - runs in progress are counted from the polled run list (`isWhatChangedActiveRun`);
   - then one row names the projects that were compared and changed on neither signal, then one names any project whose overview failed (never the all-clear);
   - with no rows at all, there is one all-clear or awaiting row.
 
   The page loads no answer evidence, so it never derives the counts.
-- Runs → Needs attention (`/runs?runView=attention`) uses the server’s `GET /runs/attention` (contracts `overviewActivityRuns` over every run of its window): each job's latest run that failed, finished partly, was cancelled, or is queued or running, where a job is one project, kind, location and source with spot checks apart, so a row names its location. `canonry activity` and `canonry overview --all` print the same list; the empty state names the window (`activitySince`), and embeds, which read only sweeps, apply the same helper to their sweep list and show no Runs link. Infrastructure is `systemHealthNeedingAttention` (`lib/health-helpers.ts`): a service not `ok` (never while checking), MCP unavailable, or no sweep-ready provider once settings have loaded (`SettingsVm.providersKnown`); it is left out when nothing qualifies, and Settings shows every service. Page the queue independently from history and restore history filters on return. Overview loads neither the queue nor service health. Queuing, starting or failing a run never refetches an overview, whether the run list's poll sees it or the dashboard started it: run triggers refresh run state only, and `isRunStateRead` (`queries/query-invalidation.ts`) leaves `project-overview-slim` out. The key changes only when a sweep completes, and its `placeholderData` (the project's last loaded overview from the cache) keeps the page on screen until the new one lands (`useQueries` gives a changed key a new observer, so `keepPreviousData` would show nothing).
-- Overview's project rows label "Competitors cited" visibly (the score counts cited competitor sites only, never mentions) and say "No competitors set" for a project that tracks none.
-- Runs uses one compact filter bar and a table. "Run all projects" opens a review first (project count, what each runs, that provider charges apply); there is no all-projects preview API, so it shows no request totals. Status, project, type, date and search remain URL-backed. Send status, type and date to the server before the 1,000-run cap. A specific project uses its own run list, reversed for newest first with probes removed. Page the loaded results in groups of 25 and label the cap because free-text search only covers those results. Run links preserve the opener through loading and saved-detail drawers and restore it on dismissal. Unknown routes use the root router's `notFoundComponent`, with a working project recovery link.
-- On desktop the open sidebar keeps Overview, Projects and Runs above the project switcher. Put History, Traffic sources, Backlink data and Agent setup under Workspace tools. Keep Add project and Settings at the bottom for authorized users. Reserve Setup for a confirmed empty list. The mobile header shows the current context next to the menu button. Its menu exposes the same global destinations.
-- `components/layout/ProjectSidebarLinks.tsx` owns the shared project routes and permissions. Workspace pages use the most recently visited project still in the current list, falling back to the first project. The project page supplies its own links through `ProjectNavigationSlot` to preserve the active section and measurement scope. Keep AI Visibility, Search engines, Queries, Activity and authorized Project settings visible. More reports reveals secondary sections and opens on the active destination. Only one project navigation landmark renders.
-- On narrow screens route the same project sections into the mobile menu. Keep its slot mounted while the menu is closed. Embedded views and desktop views with the sidebar hidden use the measured tab row in `projectSectionTabs()` order. Keep the active report visible with `aria-current="page"` and use exact matches. Project settings stays last in the row's More menu even when selected. Embeds keep a separate allowlisted Settings tab. Keep the menu above sticky report controls. On Agent Readiness the project row hides Run AI Visibility check because the tab has its own scan.
+- Runs lists each project once per view (AI checks, Agent Readiness, Data updates), and puts a project first when its latest run failed or stopped early, or its updates stopped. `GET /runs/attention` (contracts `overviewActivityRuns`: each job’s latest run that failed, finished partly, was cancelled, or is queued or running) serves `canonry activity`, `canonry overview --all` and MCP. A service badge shows only when the API or the worker is not `ok`, never while checking.
+- **Run a check** on Runs opens a sheet to pick the projects first. A row opens in place with its latest runs, read from the project’s own run list with probes left out. Run links preserve the opener through loading and saved-detail drawers and restore it on dismissal. Unknown routes use the root router's `notFoundComponent`, with a working project recovery link.
+- The sidebar holds Overview and Runs, the project switcher, the project’s pages, and Settings (for admins) with the account at its foot. **Edit menu** in the account menu changes the order of the pages (`lib/menu-order.ts`). The mobile header shows the current context next to the menu button. Its menu exposes the same destinations.
+- `components/layout/ProjectSidebarLinks.tsx` owns the shared project routes and permissions. Workspace pages use the most recently visited project still in the current list, falling back to the first project. The project page supplies its own links through `ProjectNavigationSlot` to preserve the active section and measurement scope. By default AI Visibility, Agent Readiness, Search engines, Activity, Server traffic, Competitors and Queries are visible, with Project settings last for those who may open it. More reports holds the others and opens on the active one. Only one project navigation landmark renders.
+- On narrow screens route the same project sections into the mobile menu. Keep its slot mounted while the menu is closed. Embedded views use the measured tab row in `projectSectionTabs()` order. Keep the active report visible with `aria-current="page"` and use exact matches. Project settings stays last in the row's More menu even when selected. Embeds keep a separate allowlisted Settings tab. Keep the menu above sticky report controls.
 - Tracked projects (`components/layout/TrackedProjects.tsx`) filters by display name, project name and domain. The topbar search and project breadcrumb focus the sidebar picker. The project name on mobile opens the menu directly to project search. Escape restores its opener. Remember the mobile disclosure separately from sidebar privacy. Only results scroll unless height is limited. Mark the selected project with a check and describe the cached citation status dot. A failed load offers Retry.
 - The documentation (`lib/docs-links.ts`) is linked in the account menu, in Search, and in Settings, System, Help and community, which also links to GitHub, Discord, X and YouTube. `shouldShowDashboardResourceLinks()` hides them all; a managed engine and the public demo leave out the community links.
 - Search (⌘K or Ctrl K, shown on its button) lists every page of the current project in the sidebar's order when nothing is typed. The arrow keys move through the results and Enter opens the first.
@@ -1161,11 +1162,9 @@ The schedule editor defaults a new schedule to the browser timezone, displays th
   bounded scale. Use linear progress only for a real bounded target; raw hits,
   sessions, totals, and other unbounded counts use flat KPI rows.
 - Pills are status/tag indicators only. Use tabs, selects, segmented controls,
-  checkboxes, or shared rectangular buttons for interactive choices. Topbar
-  health pills use `rounded-full` with tone-colored borders.
-- **AI Visibility reports.** Use one primary trend and a complementary comparison inside a shared frame. Keep evidence, Competitors and the latest check expanded. Use horizontal bars for compatible rates, Counts for exact bases and Details for secondary evidence. Keep tables flat, paged and readable. Use one shared definition of `.metric-grid` and `.metric-card` on the pages that use metric cards.
-- **Insight cards** use soft background tints based on tone (`insight-card-positive`, `insight-card-caution`, `insight-card-negative`).
-- **Sparklines** show inline trends in overview project rows.
+  checkboxes, or shared rectangular buttons for interactive choices.
+- **AI Visibility** leads with its figures, one trend and the ranked list beside it, then the queries or the breakdown. Keep tables flat, paged and readable, and the exact count beside each rate.
+- **Sparklines** show the last checks on Overview’s cards, blue for mentions and teal for citations.
 - **Query class on grouped figures** (root `AGENTS.md` → "Branded vs non-brand" rule 3): figures directly under a class heading or an active query type selector can share that visible class label when it matches the data, but each figure still carries the class in its own accessible text via an `sr-only` suffix beside the value.
 - Use `text-label-12` for nonessential section context; never use 10–11px text. Meaningful supporting copy is at least 13px and uses `text-secondary` or stronger.
 
@@ -1230,8 +1229,7 @@ read, not two. Only a part moving between two known values refreshes.
 
 The site crawl and audit is **Agent Readiness** in every visible string: the
 tab, headings, aria-labels, toasts, the run label ("Agent Readiness audit scan") and
-the score ("Agent Readiness score"). Open Score when scored checks exist, otherwise Map. Keep Pages available. The
-view ids (`map`, `inventory`, `technical`) are unchanged. Readiness means only Agent
+the score ("Agent Readiness score"). Readiness means only Agent
 Readiness in the UI: provider and engine setup says "Checking AI engines…" or
 "provider connections", never "readiness". `canonry-vocabulary/no-retired-feature-name`
 rejects the retired names (Site Health, Technical AEO, technical audit, Page
@@ -1255,22 +1253,19 @@ family. Internal identifiers stay as they are (`SiteHealthSection`,
 `technical-aeo` page and tab in `UI_PAGES` / `UI_PROJECT_TABS` beside the
 canonical ones, for events from dashboards built before the rename.
 
-Inside the tab, the section heading is "Audit scan" (never the tab's own name)
-and leads with state: the status badge, then the shown scan's "Score N/100"
-("Score so far" for a partial scan) read from the same score query the Score
-view uses, then the date. The four scan counts (Pages found, Pages checked,
-Indexable, Internal links) show on every view, so each view's own count reads
-against them; one word means one number ("70 pages scored", "Showing 72 of 72
-pages", the map's "75 pages on the map · 284 links shown" counting the links it
-draws). Scan history appears only once there is a scan to pick. The Score
-table's band column is "Worst page" (the worst audited page's band, beside the
-mean score), and checks list worst first: Fail, Partial, Pass, then more pages
-affected, then the lower score; ties keep the API order. A failed latest scan
-mentions earlier results only when there are some. Scan settings is a
-`<details>` popover that closes on an outside pointerdown, on Escape (focus
-returns to its summary), and when a scan starts.
+The page leads with four figures: Score, Pages scanned, Things to fix and Broken
+links. Score draws the score at each scan, with the weakest checks beside it. Pages
+scanned draws the site map, once the scan has a layout. One word means one number:
+the pages scanned stand beside the pages found, and the broken links beside the links
+checked. Under them the lists To fix, Worth a look, Fixed, Checks, Pages, Left out of
+search and Broken links share one tab row, and their rows open in place. The open
+figure and list are in the address (`readinessShow`, `readinessList`). Checks list
+the weakest first. A failed latest scan mentions earlier results only when there are
+some.
 
-Keep the inventory scoped to the selected scan. Search and sort only loaded pages and label that limit. On Score, expose affected-page evidence only for matching scan IDs and exact page URLs. Keep the sample size separate from the affected total. See [report patterns and Mobbin references](../../docs/dashboard-design.md#seo-and-agent-readiness).
+Keep every list scoped to the selected scan. Expose affected pages only for matching
+scan ids and exact page URLs. Keep the sample size separate from the affected total.
+See [report patterns and Mobbin references](../../docs/dashboard-design.md#rankings-and-agent-readiness).
 
 ### Retired Report tab
 
