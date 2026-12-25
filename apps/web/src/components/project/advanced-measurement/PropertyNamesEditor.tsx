@@ -36,7 +36,7 @@ export const PROPERTY_NAMES_COPY = {
   cancel: 'Cancel',
   namesHint: 'One name per line.',
   qualifiedHint: 'One per line. Include a name above plus words that identify this specific Property.',
-  qualifiedNote: 'With qualified names set, an answer that uses only a plain name counts as a mention only when it also cites this Property’s own page. Otherwise it is left out as not tied to one property.',
+  qualifiedNote: 'With qualified names set, an answer that uses only a plain name counts as a mention only when it also cites this Property’s own page. Otherwise it is left out as not tied to one property by name.',
   draftOnly: 'Saving changes the draft only. Nothing is measured differently until the setup is published.',
   saved: 'Saved to the draft. Publish the setup to start using these names.',
   pending: 'Name changes are saved in the draft and not published yet.',

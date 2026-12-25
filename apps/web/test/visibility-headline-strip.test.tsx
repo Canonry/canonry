@@ -200,7 +200,7 @@ describe('headline strip', () => {
     // Mention reads the answer text and Cited reads the source links, in both modes.
     expect(REPORT_HEADLINE_HELP.simpleMention).toBe('Mentioned counts answers naming your brand in the answer text, not in the source links.')
     expect(REPORT_HEADLINE_HELP.simpleCitation).toBe('Cited counts answers linking to your site in the sources behind the answer, not in the answer text.')
-    expect(REPORT_HEADLINE_HELP.advancedMention).toBe('An answer counts when it mentions any assigned property. This does not mean every property was mentioned. An answer that could not be tied to one property is left out of the rate, never counted as not mentioned.')
+    expect(REPORT_HEADLINE_HELP.advancedMention).toBe('An answer counts when it mentions any assigned property. This does not mean every property was mentioned. An answer that could not be tied to one property by name is left out of the rate, never counted as not mentioned.')
     expect(REPORT_HEADLINE_HELP.advancedCitation).toBe('An answer counts when it cites a matching URL for any assigned property. This does not mean every property was cited. An answer whose sources could not be checked is left out of the rate, as neither cited nor not cited, and counted on its own line. So is an answer from an engine that returns no sources.')
     // Server truth: eligible = the property has a name to match (`mentionEligible`),
     // reach counts a property once across its answers, and one unknown property
@@ -311,7 +311,7 @@ describe('headline strip', () => {
       ['1055 of 1140 answers', DETAIL_CLASS],
       ['12 unattributed', FLAG_CLASS],
     ])
-    expect(within(tile(MENTION_LABEL, 'branded')).getByRole('button', { name: '12 unattributed. 12 of 1152 answers could not be tied to one property, so this rate leaves them out.' })).toBeTruthy()
+    expect(within(tile(MENTION_LABEL, 'branded')).getByRole('button', { name: '12 unattributed. 12 of 1152 answers could not be tied to one property by name, so this rate leaves them out.' })).toBeTruthy()
     expect(visibleText(tile(MENTION_LABEL, 'branded'))).not.toContain(VISIBILITY_DISPLAY_COPY.ambiguous)
     // Cited is a separate signal with its own denominator and no such line.
     expect(cell(CITATION_LABEL, 'branded')).toEqual(figure(CITATION_LABEL, 'branded'))
@@ -550,7 +550,7 @@ describe('headline strip', () => {
     fireEvent.click(within(breakdown).getByRole('radio', { name: 'Properties' }))
     const [, , mentioned, cited] = [...within(breakdown).getByRole('button', { name: 'Harbor House' }).closest('tr')!.querySelectorAll('td')]
     expect(mentioned!.textContent).toBe('75.0% 3 of 41 unattributed')
-    expect(within(mentioned!).getByRole('button', { name: '1 unattributed. 1 of 5 answers could not be tied to one property, so this rate leaves it out.' })).toBeTruthy()
+    expect(within(mentioned!).getByRole('button', { name: '1 unattributed. 1 of 5 answers could not be tied to one property by name, so this rate leaves it out.' })).toBeTruthy()
     expect(cited!.textContent).toBe('50.0% 2 of 4')
   })
 

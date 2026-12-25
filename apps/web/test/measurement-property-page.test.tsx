@@ -845,7 +845,7 @@ describe('Property page', () => {
       }),
     })
 
-    const flag = '9 unattributed. 9 of 10 answers could not be tied to one property, so this rate leaves them out.'
+    const flag = '9 unattributed. 9 of 10 answers could not be tied to one property by name, so this rate leaves them out.'
     const contrast = await screen.findByRole('table', { name: 'Mention and citation coverage for this Property, split by query class' })
     const nonBrand = within(contrast).getByText('Non-brand queries').closest('tr')!
     const [, mentioned, cited] = [...nonBrand.querySelectorAll('td')]
@@ -854,13 +854,13 @@ describe('Property page', () => {
     expect(cited!.textContent).not.toContain('unattributed')
     // Every answer ambiguous: the reason is named instead of a bare "Not measured".
     const branded = within(contrast).getByText('Branded queries').closest('tr')!
-    expect(within(branded).getByText('No answer could be tied to one property')).toBeTruthy()
+    expect(within(branded).getByText('No answer could be tied to one property by name')).toBeTruthy()
 
     const providers = screen.getByRole('table', { name: 'Per-engine mention and citation coverage' })
     const gemini = within(providers).getByText('Gemini').closest('tr')!
-    expect(within(gemini).getByRole('button', { name: '4 unattributed. 4 of 5 answers could not be tied to one property, so this rate leaves them out.' })).toBeTruthy()
+    expect(within(gemini).getByRole('button', { name: '4 unattributed. 4 of 5 answers could not be tied to one property by name, so this rate leaves them out.' })).toBeTruthy()
     const openai = within(providers).getByText('OpenAI').closest('tr')!
-    expect(within(openai).getByText('No answer could be tied to one property')).toBeTruthy()
+    expect(within(openai).getByText('No answer could be tied to one property by name')).toBeTruthy()
   })
 
   it('discloses the answers a citation rate could not check wherever that rate is shown, and never under Mentioned', async () => {
