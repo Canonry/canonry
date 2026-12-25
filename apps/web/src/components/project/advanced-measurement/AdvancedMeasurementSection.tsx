@@ -3,7 +3,7 @@ import { useUnsavedChanges } from '../../../hooks/use-unsaved-changes.js'
 import { extractErrorMessage } from '../../../lib/extract-error-message.js'
 import { addToast } from '../../../lib/toast-store.js'
 import type { MeasurementDraftContextOverride, MeasurementDraftResponse, MeasurementSetupResponse } from '@canonry/canonry-contracts'
-import { hostOf } from '@canonry/canonry-contracts'
+import { hostOf, renamedMeasurementTarget } from '@canonry/canonry-contracts'
 import type { QueryDto } from '@canonry/canonry-api-client'
 import type { MeasurementPlanResponse } from '@canonry/canonry-api-client'
 
@@ -615,7 +615,10 @@ export function AdvancedMeasurementSection({
       const target = draft?.authoring.targets.find(candidate => candidate.stableKey === id)
       if (!target) return []
       const { identityAliases: _oldQualifiedNames, ...preserved } = target
-      return [{ ...preserved, label: name, aliases: [...aliases], ...(identityAliases.length > 0 ? { identityAliases: [...identityAliases] } : {}) }]
+      const named = aliases.length > 0 || target.aliases.length > 0
+        ? { ...preserved, label: name, aliases: [...aliases] }
+        : renamedMeasurementTarget(preserved, name, brandNames)
+      return [{ ...named, ...(identityAliases.length > 0 ? { identityAliases: [...identityAliases] } : {}) }]
     })
     if (renamed.length < changes.length) return 'This Property is no longer in the setup.'
     return save('property-names', async currentEtag => {

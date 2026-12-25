@@ -42,7 +42,7 @@ export interface MeasurementTargetInput {
   id: string
   label: string
   aliases: readonly string[]
-  /** Aliasless only until someone confirms its name, so its answers leave a mention rate instead of withholding it. */
+  /** The revision marks its Properties without names, so their answers leave a mention rate instead of withholding it. */
   nameUnconfirmed?: true
   /** Explicit, revision-frozen qualified names. Absent preserves legacy aliases. */
   identityAliases?: readonly string[]
@@ -197,7 +197,7 @@ export interface MeasurementAnswerEvidence {
 /**
  * `unattributed` appears only on a mention rate that left answers out because
  * their identity could not be tied to one Property, or because they were asked
- * only for Properties whose name is unconfirmed. `unchecked` appears only on
+ * only for Properties without a name that counts. `unchecked` appears only on
  * a citation rate that left saved answers out because their source capture was
  * incomplete, and `citationNotMeasured` only on a citation rate that left out
  * answers whose engine returns no sources. Those answers are in neither the
@@ -1562,7 +1562,7 @@ function scopeMentionRate(
     const ids = [...(idsByExecution.get(slot.executionId) ?? [])]
     if (ids.length === 0) {
       if (namelessExecutions.has(slot.executionId)) return unavailable('aliasless')
-      // Asked only for Properties whose name waits for a yes: neither a mention nor a measured absence.
+      // Asked only for Properties without a name that counts: neither a mention nor a measured absence.
       unattributed++
       unconfirmed++
       continue

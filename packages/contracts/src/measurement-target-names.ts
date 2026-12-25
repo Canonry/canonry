@@ -108,15 +108,31 @@ export function unconfirmedTargetNameMessage(label: string): string {
 
 /**
  * The names that make a query one about this Property. Its own name is one of
- * them, unless the sitemap import read it from the page address and it does not
- * count as a mention yet: until then a query about "botox" is about any clinic.
+ * them, unless the Property comes from a page: a query about "botox" is about
+ * any clinic, so that name is one only where it counts as a mention.
  */
 export function measurementTargetQueryNames(target: {
   label: string
   aliases: readonly string[]
   discoveryIdentity?: string | null
 }): string[] {
-  return target.discoveryIdentity && target.aliases.length === 0 ? [] : [target.label, ...target.aliases]
+  return target.discoveryIdentity ? [...target.aliases] : [target.label, ...target.aliases]
+}
+
+/**
+ * A Property under a new name of its own. When it has no mention names yet and
+ * the new name includes the brand, that name counts from now on, as the sitemap
+ * import counts one. A Property with mention names keeps exactly those.
+ */
+export function renamedMeasurementTarget<Target extends { label: string; aliases: string[] }>(
+  target: Target,
+  label: string,
+  brandNames: readonly string[],
+): Target {
+  const counts = target.aliases.length === 0
+    && measurementNameKey(label) !== measurementNameKey(target.label)
+    && measurementTargetNameIssues({ aliases: [label], brandNames }).length === 0
+  return { ...target, label, aliases: counts ? [label] : target.aliases }
 }
 
 /** One plain sentence per issue, shared by the draft API's warnings and the dashboard editor. */

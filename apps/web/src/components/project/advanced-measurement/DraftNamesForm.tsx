@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { measurementTargetNameIssues } from '@canonry/canonry-contracts'
+import { measurementTargetNameIssues, renamedMeasurementTarget } from '@canonry/canonry-contracts'
 
 import { cn } from '../../../lib/utils.js'
 import { Button } from '../../ui/button.js'
@@ -99,7 +99,11 @@ function PropertyNames({ property, brandNames, value, disabled, onChange }: {
   onChange: (value: TypedNames) => void
 }) {
   const fieldId = useId()
-  const issues = measurementTargetNameIssues({ aliases: lines(value.aliases), identityAliases: lines(value.qualified), brandNames })
+  const typedAliases = lines(value.aliases)
+  // Without names of its own yet, a Property counts under a new name that includes the brand.
+  const [countedName] = typedAliases.length > 0 || property.aliases.length > 0 ? []
+    : renamedMeasurementTarget({ label: property.name, aliases: [] }, value.name.trim(), brandNames).aliases
+  const issues = measurementTargetNameIssues({ aliases: typedAliases, identityAliases: lines(value.qualified), brandNames })
   const nameIssues = issues.filter(issue => issue.field === 'aliases')
   const qualifiedIssues = issues.filter(issue => issue.field === 'identityAliases')
 
@@ -130,6 +134,7 @@ function PropertyNames({ property, brandNames, value, disabled, onChange }: {
             aria-describedby={`${fieldId}-names-help${nameIssues.length > 0 ? ` ${fieldId}-names-issues` : ''}`}
           />
           <NameIssues id={`${fieldId}-names-issues`} issues={nameIssues} />
+          <p role="status" className="mt-2 text-copy-14 text-secondary empty:hidden">{countedName ? `“${countedName}” will count as a mention.` : null}</p>
         </Field>
         <Fold strong open={property.identityAliases.length > 0} summary="Qualified names (optional)">
           <Field size="wide" label="Longer names that distinguish this Property when a plain name is shared." htmlFor={`${fieldId}-qualified`}>

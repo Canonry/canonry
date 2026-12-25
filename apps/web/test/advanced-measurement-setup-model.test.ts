@@ -88,7 +88,7 @@ test('says once what many items need, and names the first three', () => {
   ], { authoring, queries: QUERIES })
   expect(issues.map(({ step, blocking, detail }) => [step, blocking, detail])).toEqual([
     ['queries', true, 'Connect an engine to the project, or choose one when you assign. 194 query assignments need an engine. Affected: Property 001 · event venues nearby, Property 002 · event venues nearby, Property 003 · event venues nearby and 191 more.'],
-    ['properties', false, 'Without a name a Property can be cited, but never mentioned. 194 Properties need a name. Affected: Property 001, Property 002, Property 003 and 191 more.'],
+    ['properties', false, 'Without a name a Property can be cited, but never mentioned. Until then, Mentioned leaves these 194 Properties out. Affected: Property 001, Property 002, Property 003 and 191 more.'],
   ])
 })
 

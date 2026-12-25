@@ -1636,15 +1636,15 @@ describe('shared production visibility view', () => {
       return within((await screen.findByRole('link', { name: 'Check the names' })).closest<HTMLElement>('[role="status"]')!)
     }
 
-    expect((await open()).getByText('Mentioned leaves out 225 Properties. Their names do not include your brand, so they do not count as mentions yet.')).toBeTruthy()
+    expect((await open()).getByText('Mentioned leaves out 225 Properties. They have no name that counts as a mention yet: a name without your brand counts only after someone confirms it.')).toBeTruthy()
     // Mentioned and Properties named give the same reason.
     expect(screen.getAllByText('No name counts yet')).toHaveLength(2)
     expect(screen.getByText('These engines return no sources')).toBeTruthy()
-    expect((await open({ measurementScope: 'property', measurementScopeKey: 'p1' })).getByText('The name of this Property does not include your brand, so it does not count as a mention yet.')).toBeTruthy()
+    expect((await open({ measurementScope: 'property', measurementScopeKey: 'p1' })).getByText('This Property has no name that counts as a mention yet: a name without your brand counts only after someone confirms it.')).toBeTruthy()
 
     // A project whose other names count keeps its number.
     Object.assign(summary, { mentionCoverage: { numerator: 2, denominator: 3, rate: 2 / 3, unattributed: 1 }, notMeasuredUnconfirmed: 1 })
-    expect((await open()).getByText('Mentioned leaves out one Property. Its name does not include your brand, so it does not count as a mention yet.')).toBeTruthy()
+    expect((await open()).getByText('Mentioned leaves out one Property. It has no name that counts as a mention yet: a name without your brand counts only after someone confirms it.')).toBeTruthy()
     expect(screen.getByText('2 of 3 answers')).toBeTruthy()
 
     render(<VisibilityReportView report={{ ...report, populations: [{ ...report.populations[0]!, queries: { ...report.populations[0]!.queries, items: [{ ...report.populations[0]!.queries.items[0]!, mentionCoverage: waiting }] } }] }} onSelectionChange={() => {}} />)

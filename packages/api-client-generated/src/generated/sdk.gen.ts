@@ -584,7 +584,7 @@ export const postApiV1ProjectsByNameMeasurementPlanDraftActionsUpsertTarget = <T
 /**
  * Rename a draft Target
  *
- * Changes the label only. The stable key, its assignments and its group membership are untouched.
+ * Changes the label. A Target without mention names also gets the new label as its first one when that includes a project brand name. The stable key, its assignments and its group membership are untouched.
  */
 export const postApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTarget = <ThrowOnError extends boolean = false>(options: Options<PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetData, ThrowOnError>): RequestResult<PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponses, PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetErrors, ThrowOnError> => (options.client ?? client).post<PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponses, PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

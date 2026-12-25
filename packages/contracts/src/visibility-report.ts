@@ -145,13 +145,14 @@ export const visibilityReportRateSchema = z.object({
    * Why an unavailable rate is unavailable. `citation-not-measured`: every
    * answer came from an engine that returns no sources (a local model), so no
    * citation was observed, which is never a 0%. `name-unconfirmed`: every
-   * answer was asked only for Properties whose name nobody has confirmed yet.
+   * answer was asked only for Properties without a name that counts as a
+   * mention.
    */
   reason: z.enum(['no-population', 'incomplete', 'evidence-incomplete', 'identity-ambiguous', 'not-applicable', 'citation-not-measured', 'name-unconfirmed']).optional(),
   /**
    * Answers left out of a mention rate because they could not be tied to one
    * Property (`mentionUnavailableReason: 'identity-ambiguous'`), or were asked
-   * only for Properties whose name nobody has confirmed yet
+   * only for Properties without a name that counts as a mention
    * (`'name-unconfirmed'`). They leave the numerator AND the denominator, so
    * they are never counted as not mentioned. Present only on an available rate
    * that left at least one answer out; absent means none were. When every
@@ -296,10 +297,10 @@ export const visibilityReportSummarySchema = z.object({
    */
   notMeasuredNoSources: z.number().int().positive().optional(),
   /**
-   * Of `outcomes.notMeasured`, the Properties whose own name lacks the brand
-   * and does not count as a mention until someone confirms it, so no mention of
-   * them was looked for. Disjoint from the two above; a subset, never an extra
-   * bucket. Present only when at least one is.
+   * Of `outcomes.notMeasured`, the Properties without a name that counts as a
+   * mention, such as an imported one whose name lacks the brand, so no mention
+   * of them was looked for. Disjoint from the two above; a subset, never an
+   * extra bucket. Present only when at least one is.
    */
   notMeasuredUnconfirmed: z.number().int().positive().optional(),
 }).strict().superRefine((value, ctx) => {
@@ -389,7 +390,7 @@ export const visibilityReportEvidenceRowSchema = z.object({
   location: z.string().nullable(),
   targetKeys: z.array(nonBlankIdSchema),
   mentioned: z.boolean().nullable(),
-  /** Why `mentioned` is null. `name-unconfirmed`: every Property the query was asked for waits for someone to confirm its name. */
+  /** Why `mentioned` is null. `name-unconfirmed`: no Property the query was asked for has a name that counts as a mention. */
   mentionUnavailableReason: z.enum(['identity-ambiguous', 'name-unconfirmed']).optional(),
   cited: z.boolean().nullable(),
   /** Present when `cited` is null because the answer's engine returns no sources. */

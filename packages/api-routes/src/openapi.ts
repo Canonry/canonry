@@ -1631,7 +1631,7 @@ const routeCatalog: OpenApiOperation[] = [
   measurementDraftAction({
     action: 'rename-target',
     summary: 'Rename a draft Target',
-    description: 'Changes the label only. The stable key, its assignments and its group membership are untouched.',
+    description: 'Changes the label. A Target without mention names also gets the new label as its first one when that includes a project brand name. The stable key, its assignments and its group membership are untouched.',
     request: 'MeasurementDraftRenameTargetRequest',
   }),
   measurementDraftAction({

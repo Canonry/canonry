@@ -207,6 +207,26 @@ test('ticks no step without an answer from the check, and keeps the problems it 
   expect(publishButton()).toHaveProperty('disabled', false)
 })
 
+test('counts a Property’s new name at once when it includes the brand, and says so before it is saved', async () => {
+  const waiting = { ...property(1), label: 'Botox', aliases: [] as string[] }
+  const fake = createFakeService({ initialDraft: draftFixture({ targets: [waiting, property(2)], assignedQueryIds: ['q-nearby'], baseActiveRevision: 4 }) })
+  renderSection(fake, { brandNames: ['Northstar'] })
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit names for Botox' }))
+  const form = within(screen.getByRole('form', { name: 'Names for Botox' }))
+  const type = (value: string) => fireEvent.change(form.getByRole('textbox', { name: 'Property name' }), { target: { value } })
+  type('Botox Rooms')
+  expect(form.queryByText(/will count as a mention/)).toBeNull()
+  type('Northstar Botox')
+  expect(form.getByText('“Northstar Botox” will count as a mention.')).toBeTruthy()
+  // A name typed in by hand is the one that counts instead.
+  const names = form.getByRole('textbox', { name: 'Names that count as a mention' })
+  fireEvent.change(names, { target: { value: 'Northstar Skin Rooms' } })
+  expect(form.queryByText(/will count as a mention/)).toBeNull()
+  fireEvent.change(names, { target: { value: '' } })
+  fireEvent.click(form.getByRole('button', { name: 'Save names' }))
+  await waitFor(() => expect(fake.authoring().targets[0]).toMatchObject({ label: 'Northstar Botox', aliases: ['Northstar Botox'] }))
+})
+
 test('shows ten problems at a time, and edits names in place only for a few Properties', async () => {
   const shared = Array.from({ length: 12 }, (_, index) => `Shared name ${index + 1}`)
   const targets = [1, 2, 3, 4].map(index => ({ ...property(index), aliases: index < 3 ? shared : [] }))

@@ -47,6 +47,10 @@ interface RuleCopy {
   canCount?: true
 }
 
+function leftOutOfMentioned(count: number): string {
+  return `Until then, Mentioned leaves ${count === 1 ? 'this Property' : `these ${countedProperties(count)}`} out.`
+}
+
 const RULES: Readonly<Record<string, RuleCopy>> = {
   'invalid-project-identity': {
     step: 'setup', title: 'Fix the project domain',
@@ -91,12 +95,12 @@ const RULES: Readonly<Record<string, RuleCopy>> = {
   'target-name-unconfirmed': {
     step: 'properties', title: 'Names without your brand do not count as mentions yet', names: true, canCount: true,
     detail: 'An answer about another business can use the same name. Count the names that only mean you.',
-    count: count => `Until then, Mentioned leaves ${count === 1 ? 'this Property' : `these ${countedProperties(count)}`} out.`,
+    count: leftOutOfMentioned,
   },
   'target-without-aliases': {
     step: 'properties', title: 'Add names that count as a mention', names: true,
     detail: 'Without a name a Property can be cited, but never mentioned.',
-    count: count => `${countedProperties(count)} need${count === 1 ? 's' : ''} a name.`,
+    count: leftOutOfMentioned,
   },
   'duplicate-group-key': {
     step: 'properties', title: 'Resolve duplicate groups',

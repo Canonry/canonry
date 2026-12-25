@@ -27,6 +27,7 @@ import {
   measurementTargetNameIssues,
   measurementTargetQueryNames,
   notFound,
+  renamedMeasurementTarget,
   validationError,
   type MeasurementDraftAssignment,
   type MeasurementDraftAssignmentAudienceRequest,
@@ -535,17 +536,17 @@ function withRequestedContext(
 }
 
 /**
- * Puts changed Targets into the draft. An imported Target's first mention name,
- * and the loss of its last one, decide whether its own name makes a query
- * branded, so the rule then proposes the classes of its queries again. A class
- * an operator chose stays.
+ * Puts changed Targets into the draft. Only an imported Target's mention names
+ * make a query branded for it, so when those change the rule proposes the
+ * classes of its queries again. A class an operator chose stays.
  */
 function withTargets(
   authoring: MeasurementDraftAuthoring,
   changed: readonly MeasurementDraftTarget[],
   context: DraftActionContext,
 ): MeasurementDraftAuthoring {
-  const namesCount = (target: MeasurementDraftTarget) => measurementTargetQueryNames(target).length > 0
+  const importedNames = (target: MeasurementDraftTarget) => target.discoveryIdentity
+    ? measurementTargetQueryNames(target).map(measurementNameKey).sort().join('\n') : ''
   const targets = [...authoring.targets]
   const reproposed = new Map<string, MeasurementDraftTarget>()
   for (const target of changed) {
@@ -554,7 +555,7 @@ function withTargets(
       targets.push(target)
       continue
     }
-    if (namesCount(targets[index]!) !== namesCount(target)) reproposed.set(target.stableKey, target)
+    if (importedNames(targets[index]!) !== importedNames(target)) reproposed.set(target.stableKey, target)
     targets[index] = target
   }
   return {
@@ -603,16 +604,10 @@ function confirmTargetNames(authoring: MeasurementDraftAuthoring, body: unknown,
   return { authoring: withTargets(authoring, confirmed, context), warnings }
 }
 
-function renameTarget(authoring: MeasurementDraftAuthoring, body: unknown): DraftActionResult {
+function renameTarget(authoring: MeasurementDraftAuthoring, body: unknown, context: DraftActionContext): DraftActionResult {
   const { targetKey, label } = parseBody(measurementDraftRenameTargetRequestSchema, body, 'rename-target')
-  requireTarget(authoring, targetKey)
-  return {
-    authoring: {
-      ...authoring,
-      targets: authoring.targets.map(target => (target.stableKey === targetKey ? { ...target, label } : target)),
-    },
-    warnings: [],
-  }
+  const renamed = renamedMeasurementTarget(requireTarget(authoring, targetKey), label, context.brandNames)
+  return { authoring: withTargets(authoring, [renamed], context), warnings: [] }
 }
 
 /**
@@ -1306,7 +1301,7 @@ export function applyDraftAction(
   const result = (() => {
     switch (action) {
       case 'upsert-target': return upsertTarget(authoring, body, context)
-      case 'rename-target': return renameTarget(authoring, body)
+      case 'rename-target': return renameTarget(authoring, body, context)
       case 'confirm-target-names': return confirmTargetNames(authoring, body, context)
       case 'merge-targets': return mergeTargets(authoring, body)
       case 'exclude-target': return excludeTarget(authoring, body)

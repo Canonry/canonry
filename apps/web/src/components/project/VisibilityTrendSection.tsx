@@ -2070,15 +2070,14 @@ interface V8AiVisibilitySectionProps {
   showUnmeasuredFallback?: boolean
 }
 
-/** Properties whose names do not count yet: what that leaves out of the page, and the way to change it. */
+/** Properties without a name that counts: what that leaves out of the page, and the way to change it. */
 function UnconfirmedNames({ count, isProperty, link }: { count: number; isProperty: boolean; link: ReactNode }) {
+  const noName = isProperty ? 'This Property has no name'
+    : count === 1 ? 'Mentioned leaves out one Property. It has no name'
+      : `Mentioned leaves out ${count.toLocaleString('en-US')} Properties. They have no name`
   return (
     <Notice tone="caution" action={link}>
-      <p>{isProperty
-        ? 'The name of this Property does not include your brand, so it does not count as a mention yet.'
-        : count === 1
-          ? 'Mentioned leaves out one Property. Its name does not include your brand, so it does not count as a mention yet.'
-          : `Mentioned leaves out ${count.toLocaleString('en-US')} Properties. Their names do not include your brand, so they do not count as mentions yet.`}</p>
+      <p>{noName} that counts as a mention yet: a name without your brand counts only after someone confirms it.</p>
     </Notice>
   )
 }

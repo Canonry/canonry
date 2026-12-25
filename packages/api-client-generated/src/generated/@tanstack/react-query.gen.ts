@@ -1298,7 +1298,7 @@ export const postApiV1ProjectsByNameMeasurementPlanDraftActionsUpsertTargetMutat
 /**
  * Rename a draft Target
  *
- * Changes the label only. The stable key, its assignments and its group membership are untouched.
+ * Changes the label. A Target without mention names also gets the new label as its first one when that includes a project brand name. The stable key, its assignments and its group membership are untouched.
  */
 export const postApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetMutation = (options?: Partial<Options<PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetData>>): UseMutationOptions<PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponse, PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetError, Options<PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetData>> => {
     const mutationOptions: UseMutationOptions<PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetResponse, PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetError, Options<PostApiV1ProjectsByNameMeasurementPlanDraftActionsRenameTargetData>> = {

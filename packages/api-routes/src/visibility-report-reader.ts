@@ -43,7 +43,7 @@ export interface VisibilityReportTargetInput {
   label: string
   /** Aliasless Properties are not a 0% mention result. */
   mentionEligible: boolean
-  /** Ineligible only until someone confirms its name, so its answers leave a mention rate instead of withholding it. */
+  /** The revision marks its Properties without names, so their answers leave a mention rate instead of withholding it. */
   nameUnconfirmed?: true
 }
 
@@ -519,7 +519,7 @@ function targetCitationRate(
  * Mention coverage over the answers whose identity could be resolved.
  *
  * An unattributable answer (`mentionUnavailableReason: 'identity-ambiguous'`),
- * and one asked only for Properties whose name is unconfirmed
+ * and one asked only for Properties without a name that counts
  * (`'name-unconfirmed'`), leaves BOTH the numerator and the denominator and is
  * counted in `unattributed`; it is never read as not mentioned. Any other
  * missing mention signal still withholds the rate. With no answer left the rate

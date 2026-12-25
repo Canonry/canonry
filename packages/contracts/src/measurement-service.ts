@@ -194,8 +194,8 @@ export type MeasurementMetricReason = z.infer<typeof measurementMetricReasonSche
  * shrinks a denominator. Three kinds of saved answer leave both sides of a rate
  * and are counted beside it instead (absent means none):
  * - `unattributed`, on a mention rate: the answer's identity could not be tied
- *   to one Property, or it was asked only for Properties whose name nobody has
- *   confirmed yet.
+ *   to one Property, or it was asked only for Properties without a name that
+ *   counts as a mention.
  * - `unchecked`, on a citation rate: the answer's source-link capture was
  *   incomplete. A link it did capture is not counted either.
  * - `citationNotMeasured`, on a citation rate: the answer's engine returns no

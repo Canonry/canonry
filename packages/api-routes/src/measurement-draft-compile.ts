@@ -406,7 +406,7 @@ export function compileMeasurementDraft(
     if (unconfirmed.has(target)) {
       sink.warn('target-name-unconfirmed', unconfirmedTargetNameMessage(target.label), ['targets', targetIndex, 'aliases'])
     } else if (aliases.length === 0) {
-      sink.warn('target-without-aliases', `Target "${target.label}" has no aliases, so it can be cited but never mentioned.`, ['targets', targetIndex, 'aliases'])
+      sink.warn('target-without-aliases', `Target "${target.label}" has no aliases, so it can be cited but never mentioned. The mention rate leaves out answers asked only for it.`, ['targets', targetIndex, 'aliases'])
     }
     compiledTargets.push({
       target: {
@@ -416,7 +416,7 @@ export function compileMeasurementDraft(
         ...(target.identityAliases === undefined ? {} : { identityAliases: canonicalStrings(target.identityAliases) }),
         urlMatchers: matchers,
         mentionNotApplicable: aliases.length === 0,
-        ...(unconfirmed.has(target) ? { nameUnconfirmed: true as const } : {}),
+        ...(aliases.length === 0 ? { nameUnconfirmed: true as const } : {}),
         discoveryIdentity: target.discoveryIdentity ?? null,
       },
       targetIndex,

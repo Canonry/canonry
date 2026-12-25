@@ -21,6 +21,7 @@ import {
   notFound,
   parseMeasurementDiscoveryIdentity,
   parseMeasurementDraftEtagVersion,
+  renamedMeasurementTarget,
   unconfirmedTargetNameMessage,
   validationError,
   type AuditAction,
@@ -608,7 +609,8 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
       const proposal = targets.find(target =>
         target.status === 'proposed' && target.discoveryIdentity === selection.discoveryIdentity)
       if (!proposal) throw notFound('Discovery proposal', selection.discoveryIdentity)
-      const relabelled = selection.label ? { label: selection.label } : {}
+      const relabelled = (target: MeasurementDraftTarget) => selection.label
+        ? renamedMeasurementTarget(target, selection.label, effectiveBrandNames(project)) : target
 
       if (selection.action === 'ignore') {
         targets = targets.map(target => target === proposal ? { ...target, status: 'excluded' as const } : target)
@@ -618,7 +620,7 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
 
       if (selection.action === 'create') {
         targets = targets.map(target =>
-          target === proposal ? { ...target, ...relabelled, status: 'included' as const } : target)
+          target === proposal ? { ...relabelled(target), status: 'included' as const } : target)
         applied.push({ action: 'create', stableKey: proposal.stableKey, discoveryIdentity: selection.discoveryIdentity })
         continue
       }
@@ -636,8 +638,7 @@ export async function measurementDiscoveryV2Routes(app: FastifyInstance) {
       // the structural identity and the matchers move. The old matchers stay,
       // so evidence collected against the previous URL still resolves.
       const rebound: MeasurementDraftTarget = {
-        ...existing,
-        ...relabelled,
+        ...relabelled(existing),
         urlMatchers: sortedUnique([...existing.urlMatchers, ...proposal.urlMatchers]),
         discoveredUrl: proposal.discoveredUrl,
         discoveryIdentity: proposal.discoveryIdentity,

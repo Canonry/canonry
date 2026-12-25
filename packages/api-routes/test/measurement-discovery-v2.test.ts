@@ -213,6 +213,9 @@ describe('import', () => {
       ['target-without-aliases', 'warn', 0],
       ['target-name-unconfirmed', 'warn', 1],
     ])
+    // Neither has a name to look for, whatever the reason, so both stay out of the mention rate.
+    expect((compiled.json().plan.targets as Array<Record<string, unknown>>).map(target => [target.label, target.nameUnconfirmed ?? false]))
+      .toEqual([['Inn', true], ['North Park', true], ['Northstar Quay', false]])
   })
 
   test('refuses to compile included generated aliases that normalize to one Property identity', async () => {
@@ -239,6 +242,23 @@ describe('import', () => {
         path: ['targets', 1, 'aliases', 0],
       })]),
     })
+  })
+
+  test('counts the name an operator accepts a page under when it has the brand', async () => {
+    fetchSitemap.mockResolvedValue(sitemap('/locations/{slug}', ['north-park', 'south-park']))
+    await importSitemap()
+    const [north, south] = storedAuthoring().targets
+    const selected = await post('apply-sitemap-selection', {
+      selections: [
+        { discoveryIdentity: north!.discoveryIdentity, action: 'create', label: 'Northstar North Park' },
+        { discoveryIdentity: south!.discoveryIdentity, action: 'create', label: 'South Point' },
+      ],
+    }, { 'if-match': '"mpd_2"' })
+    expect(selected.statusCode).toBe(200)
+    expect(storedAuthoring().targets.map(target => [target.label, target.aliases])).toEqual([
+      ['Northstar North Park', ['Northstar North Park']],
+      ['South Point', []],
+    ])
   })
 
   test('does not rewrite the generated alias when the operator renames the Property', async () => {

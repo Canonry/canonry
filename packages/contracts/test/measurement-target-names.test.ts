@@ -8,6 +8,7 @@ import {
   measurementTargetNameIssues,
   measurementTargetQueryNames,
   qualifiedNameIncludesName,
+  renamedMeasurementTarget,
   unconfirmedTargetNames,
 } from '../src/index.js'
 
@@ -93,12 +94,35 @@ describe('unconfirmedTargetNames', () => {
 })
 
 describe('measurementTargetQueryNames', () => {
-  it('leaves out the name an import read from a page until the Property has a mention name', () => {
+  it('has the name an import read from a page only when that name counts as a mention', () => {
     const discoveryIdentity = 'https://northstar.example/botox'
     expect(measurementTargetQueryNames({ label: 'Botox', aliases: [], discoveryIdentity })).toEqual([])
-    expect(measurementTargetQueryNames({ label: 'Botox', aliases: ['Northstar Botox'], discoveryIdentity })).toEqual(['Botox', 'Northstar Botox'])
+    // Another name does not make "botox near me" a query about this clinic.
+    expect(measurementTargetQueryNames({ label: 'Botox', aliases: ['Northstar Botox'], discoveryIdentity })).toEqual(['Northstar Botox'])
+    expect(measurementTargetQueryNames({ label: 'Botox', aliases: ['Botox'], discoveryIdentity })).toEqual(['Botox'])
     // Someone typed this one in, so its name is about the Property already.
     expect(measurementTargetQueryNames({ label: 'Elm Court', aliases: [] })).toEqual(['Elm Court'])
+  })
+})
+
+describe('renamedMeasurementTarget', () => {
+  const brands = ['Northstar Living']
+  const waiting = { label: 'Botox', aliases: [] as string[], stableKey: 'botox' }
+
+  it('counts a new name with the brand for a Property that has no mention name yet', () => {
+    expect(renamedMeasurementTarget(waiting, 'Northstar Living Botox', brands))
+      .toEqual({ label: 'Northstar Living Botox', aliases: ['Northstar Living Botox'], stableKey: 'botox' })
+    // With no brand to look for, only the length decides, as for an imported page.
+    expect(renamedMeasurementTarget(waiting, 'Botox Rooms', []).aliases).toEqual(['Botox Rooms'])
+  })
+
+  it.each([
+    ['a name without the brand', waiting, 'Botox Rooms', []],
+    ['a name under the length floor', waiting, 'Spa', []],
+    ['the name it has, spelled another way', { ...waiting, label: 'Northstar Living Botox' }, 'NORTHSTAR living botox', []],
+    ['a new name for a Property that has names', { ...waiting, aliases: ['Elm Court'] }, 'Northstar Living Botox', ['Elm Court']],
+  ])('changes only the display name for %s', (_case, target, label, aliases) => {
+    expect(renamedMeasurementTarget(target, label, brands)).toEqual({ ...target, label, aliases })
   })
 })
 
