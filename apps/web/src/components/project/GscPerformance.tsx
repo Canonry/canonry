@@ -246,7 +246,7 @@ export function useGscPerformance(projectName: string) {
   })
 
   return {
-    period: { range, preset, pick(next: MetricsWindow | { from: string; to: string }) { period.pick(next); setDay(''); setPage(1) } },
+    period: { range, preset, pick: (next: MetricsWindow | { from: string; to: string }) => { period.pick(next); setDay(''); setPage(1) } },
     list, setList, day, setDay, find, setFind, position, setPosition, order, setOrder, page, setPage, extract,
     coverageTrend, daily, queries, pages, days,
     /** Any reading ever saved, in or outside the dates on screen. */
