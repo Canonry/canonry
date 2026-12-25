@@ -33,6 +33,7 @@ import { BrandMarkImage } from '../shared/BrandLockup.js'
 import { ChatGptButton } from '../shared/ChatGptPlan.js'
 import { Button } from '../ui/button.js'
 import { Card, CardContent, CardDescription, CardHeader } from '../ui/card.js'
+import { ServerWaitCard, isWithoutAnswer, nextServerWait, type ServerWait } from './ServerWait.js'
 
 const SESSION_RECHECK_MS = 60_000
 
@@ -58,10 +59,10 @@ export const SETUP_ROOT_KEY_COPY = {
  * those forms are not theirs to use, and nothing in the frame can renew its
  * link, so there is no button. The agency's page has to open it again.
  *
- * It names no cause. Whatever brings a hosted frame here (a failed first read,
- * a refused key, or a sign-in the engine asks for), it is never a link that ran
- * out: the proxy answers those reads with 403. So a line like "open too long"
- * would be wrong every time.
+ * It names no cause. Whatever brings a hosted frame here (an engine that does
+ * not answer, a refused key, or a sign-in the engine asks for), it is never a
+ * link that ran out: the proxy answers those reads with 403. So a line like
+ * "open too long" would be wrong every time.
  */
 export const EMBED_RELOAD_COPY = {
   heading: 'Reload the page to go on',
@@ -127,6 +128,10 @@ export function AuthGate() {
   const [passwordOpen, setPasswordOpen] = useState(false)
   // Why a ChatGPT sign-in came back without signing anyone in, read once.
   const [chatgptError] = useState(() => consumeChatGptReturn().error)
+  // Set while the server could not say who is signed in. The first check then
+  // runs again at `nextTryAt`, and the page the person asked for opens by itself.
+  const [wait, setWait] = useState<ServerWait | null>(null)
+  const [checks, setChecks] = useState(0)
 
   // Lazy-initialize router + query client only when needed for rendering.
   //
@@ -177,6 +182,22 @@ export function AuthGate() {
     return true
   }
 
+  const askAgainLater = (reason: unknown) => {
+    const now = Date.now()
+    setWait(previous => nextServerWait(previous, reason, now))
+  }
+
+  // Any answer moves the gate on from "checking", which ends the wait.
+  useEffect(() => {
+    if (authState !== 'checking') setWait(null)
+  }, [authState])
+
+  useEffect(() => {
+    if (!wait) return
+    const timer = setTimeout(() => setChecks(count => count + 1), Math.max(0, wait.nextTryAt - Date.now()))
+    return () => clearTimeout(timer)
+  }, [wait])
+
   // The token leaves the browser history as soon as the page reads it
   // (#1176) — including when this browser already has a session and no
   // mint runs at all. The token itself lives in state, so stripping the
@@ -196,6 +217,10 @@ export function AuthGate() {
   // the first is almost always "no accounts". The account answer WINS when it
   // says accounts are in use; otherwise the older shared-password answer
   // decides, exactly as it always did.
+  //
+  // No answer is not a "no". A read the server could not answer (it is busy,
+  // failing or out of reach) is asked again and never opens a form: a visitor
+  // of the public demo, which has no password, would be asked for one.
   useEffect(() => {
     let cancelled = false
     // What a FAILED hydration means depends on who asked, so the caller says.
@@ -212,6 +237,10 @@ export function AuthGate() {
         setAuthState('ready')
       } catch (err) {
         if (cancelled) return
+        if (isWithoutAnswer(err)) {
+          askAgainLater(err)
+          return
+        }
 
         // `/session` knows that the cookie is still present, but `/keys/self`
         // is authoritative about whether its bound key still exists and is
@@ -254,12 +283,23 @@ export function AuthGate() {
 
         if (legacyResult.status === 'rejected') {
           const err: unknown = legacyResult.reason
+          if (isWithoutAnswer(err)) {
+            askAgainLater(err)
+            return
+          }
           setError(err instanceof Error ? err.message : 'Failed to reach the Canonry API')
           setAuthState('login')
           return
         }
 
         const session = legacyResult.value
+        // An install with accounts answers "signed out" here to everyone, so
+        // only the account answer can say which form is the right one.
+        if (!session.authenticated && !session.setupRequired
+          && accountResult.status === 'rejected' && isWithoutAnswer(accountResult.reason)) {
+          askAgainLater(accountResult.reason)
+          return
+        }
         if (session.authenticated && isEmbed()) {
           // An embedded dashboard reaches the engine only through the Embed proxy,
           // which injects a project-scoped read-only key the browser never sees
@@ -295,7 +335,7 @@ export function AuthGate() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [checks])
 
   // Periodic session re-check + auth expiry callback while authenticated.
   // Skipped in explicit-API-key mode — those users have no login form to fall
@@ -378,8 +418,12 @@ export function AuthGate() {
          setApiKeyPending(false)
          setAuthState('ready')
        } catch (err) {
-         // Stay fail-closed. The existing retry reloads the authenticated
-         // session and verifies access without creating another password.
+         // Stay fail-closed. Asking again reads the authenticated session and
+         // verifies access without creating another password.
+         if (isWithoutAnswer(err)) {
+           askAgainLater(err)
+           return
+         }
          setError(err instanceof Error ? err.message : 'Could not verify API key access')
          setAuthState('api-key-error')
        }
@@ -437,8 +481,12 @@ export function AuthGate() {
         setApiKeyPending(false)
         setAuthState('ready')
       } catch (err) {
-        // Stay fail-closed. The existing retry reloads the authenticated
-        // session and verifies access without creating another password.
+        // Stay fail-closed. Asking again reads the authenticated session and
+        // verifies access without creating another password.
+        if (isWithoutAnswer(err)) {
+          askAgainLater(err)
+          return
+        }
         setError(err instanceof Error ? err.message : 'Could not verify API key access')
         setAuthState('api-key-error')
       }
@@ -544,9 +592,12 @@ export function AuthGate() {
     )
   }
 
+  const waiting = authState === 'checking' && wait?.shown ? wait : null
+
   // An embed that is not signed in never shows a form, whichever way it got
-  // here: a first session read that failed or said no, a 401, or a re-check.
-  if (authState !== 'checking' && isEmbed()) {
+  // here: a first session read that said no or keeps failing, a 401, or a
+  // re-check. While the first read keeps failing, the gate goes on asking.
+  if ((authState !== 'checking' || waiting) && isEmbed()) {
     return <EmbedReload />
   }
 
@@ -609,7 +660,9 @@ export function AuthGate() {
           <span className="text-label-18-strong text-heading">Canonry</span>
         </div>
         <Card className="surface-card w-full">
-          {authState === 'checking' ? (
+          {waiting ? (
+            <ServerWaitCard wait={waiting} onTryNow={() => setWait({ ...waiting, nextTryAt: Date.now() })} />
+          ) : authState === 'checking' ? (
             <CardContent className="py-8">
               <p className="supporting-copy text-center">Connecting to Canonry…</p>
             </CardContent>

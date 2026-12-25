@@ -14,6 +14,16 @@ function mockFetch(handler: (url: string, init?: RequestInit) => Response | Prom
 
 const API_SESSION = '/api/v1/session'
 
+/** Time that only `waitThrough` moves, besides the short waits of a `findBy`. */
+function useSteppedTime() {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  onTestFinished(() => { vi.useRealTimers() })
+}
+
+async function waitThrough(ms: number) {
+  await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+}
+
 const dashboardProject = {
   id: 'project_auth_gate',
   name: 'auth-gate-project',
@@ -223,6 +233,7 @@ describe('AuthGate', () => {
     })
 
     test('recovers failed access verification without creating the dashboard password twice', async () => {
+      useSteppedTime()
       let setupRequests = 0
       let metadataReads = 0
       let passwordCreated = false
@@ -257,24 +268,23 @@ describe('AuthGate', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Create password and continue' }))
       })
 
-      expect(await screen.findByRole('heading', { name: 'Could not verify API key access' })).toBeTruthy()
-      expect(screen.getByText('Temporary metadata failure')).toBeTruthy()
-      expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+      await waitThrough(1_000)
+      await waitThrough(2_000)
+      expect(screen.getByRole('heading', { name: 'Canonry is not answering' })).toBeTruthy()
       expect(screen.queryByRole('button', { name: 'Create password and continue' })).toBeNull()
       expect(screen.queryByLabelText('Password')).toBeNull()
       expect(screen.queryByLabelText('Confirm password')).toBeNull()
       expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
       expect(setupRequests).toBe(1)
-      expect(metadataReads).toBe(1)
+      expect(metadataReads).toBe(3)
 
-      // The existing access-recovery action reloads the page. Remount with the
-      // real post-setup session contract: the cookie is valid, setup is closed.
-      cleanup()
+      // Asking again reads the real post-setup session: the cookie is valid,
+      // setup is closed.
       metadataUnavailable = false
-      render(<AuthGate />)
+      await waitThrough(4_000)
       expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
       expect(setupRequests).toBe(1)
-      expect(metadataReads).toBe(2)
+      expect(metadataReads).toBe(4)
     })
 
     test('asks for the root API key when the server refuses a keyless setup and sends it only with setup', async () => {
@@ -538,14 +548,12 @@ describe('AuthGate', () => {
       expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
     })
 
-    test('keeps a restored session locked when its API-key access cannot be verified', async () => {
+    test('keeps a restored session locked when its API-key access is refused', async () => {
       mockFetch((url) => {
         const urlStr = String(url)
         if (urlStr.includes(API_SESSION)) return jsonResponse({ authenticated: true })
         if (urlStr.includes('/api/v1/keys/self')) {
-          return jsonResponse({
-            error: { code: 'INTERNAL_ERROR', message: 'API-key metadata is temporarily unavailable.' },
-          }, 503)
+          return jsonResponse({ error: { code: 'FORBIDDEN', message: 'This key may not read itself.' } }, 403)
         }
         return dashboardFallback(urlStr)
       })
@@ -553,6 +561,7 @@ describe('AuthGate', () => {
       render(<AuthGate />)
 
       expect(await screen.findByRole('heading', { name: 'Could not verify API key access' })).toBeTruthy()
+      expect(screen.getByText('This key may not read itself.')).toBeTruthy()
       expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
       expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
     })
@@ -602,6 +611,187 @@ describe('AuthGate', () => {
       })
 
       expect(await screen.findByText('Sign in to Canonry')).toBeTruthy()
+    })
+  })
+
+  // A read the server could not answer says nothing about who is signed in.
+  describe('a server that gives no answer', () => {
+    const TOO_MANY = { statusCode: 429, error: 'Too Many Requests', message: 'Rate limit exceeded, retry in 1 minute' }
+    const busy = (seconds: number) => new Response(JSON.stringify(TOO_MANY), {
+      status: 429,
+      headers: { 'content-type': 'application/json', 'retry-after': String(seconds) },
+    })
+    const unreachable = (): Response => { throw new TypeError('Failed to fetch') }
+
+    /** An install without accounts or a password, like the public demo, whose first reads `refuse` answers while it can. */
+    function serve(refuse: (read: 'account' | 'session' | 'key') => Response | null) {
+      const reads = { account: 0, session: 0, key: 0 }
+      mockFetch((url) => {
+        const read = url.endsWith('/auth/session') ? 'account' : url.endsWith(API_SESSION) ? 'session' : url.includes('/keys/self') ? 'key' : null
+        if (!read) return dashboardFallback(url)
+        reads[read] += 1
+        const refused = refuse(read)
+        if (refused) return refused
+        if (read === 'account') return jsonResponse({ authRequired: false, user: null })
+        return read === 'session' ? jsonResponse({ authenticated: true, setupRequired: false }) : dashboardFallback(url)
+      })
+      return reads
+    }
+
+    function expectNoForm() {
+      expect(document.body.querySelector('form, input')).toBeNull()
+      expect(screen.queryByText('Sign in to Canonry')).toBeNull()
+      expect(screen.queryByRole('heading', { name: 'Overview' })).toBeNull()
+    }
+
+    test('a busy server gets the pause it asks for, and then the page opens by itself', async () => {
+      useSteppedTime()
+      let open = false
+      const reads = serve(() => open ? null : busy(60))
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+      expect(screen.getByText('Too many pages were opened in a short time. This page opens by itself.')).toBeTruthy()
+      expect(screen.getByText('Next try in 60 seconds')).toBeTruthy()
+      expectNoForm()
+
+      await waitThrough(59_000)
+      expect(screen.getByText('Next try in 1 second')).toBeTruthy()
+      expect(reads).toEqual({ account: 1, session: 1, key: 0 })
+
+      open = true
+      await waitThrough(1_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(reads).toEqual({ account: 2, session: 2, key: 1 })
+    })
+
+    test('"Try again" asks at once, and only once while the answer is out', async () => {
+      useSteppedTime()
+      let answer: ((response: Response) => void) | null = null
+      let waited = false
+      const reads = { session: 0 }
+      mockFetch((url) => {
+        if (url.endsWith('/auth/session')) return jsonResponse({ authRequired: false, user: null })
+        if (!url.endsWith(API_SESSION)) return dashboardFallback(url)
+        reads.session += 1
+        if (!waited) return busy(60)
+        return new Promise<Response>((resolve) => { answer = resolve })
+      })
+
+      render(<AuthGate />)
+      const again = await screen.findByRole<HTMLButtonElement>('button', { name: 'Try again' })
+      waited = true
+      fireEvent.click(again)
+      await waitThrough(1)
+      expect(reads.session).toBe(2)
+      expect(screen.getByText('Trying again…')).toBeTruthy()
+      expect(again.disabled).toBe(true)
+
+      await act(async () => { answer?.(busy(42)) })
+      expect(screen.getByText('Next try in 42 seconds')).toBeTruthy()
+      expect(again.disabled).toBe(false)
+      expectNoForm()
+    })
+
+    test('a short interruption passes without a word, a longer one is named, and the pauses grow', async () => {
+      useSteppedTime()
+      let down = true
+      const reads = serve(() => down ? unreachable() : null)
+
+      render(<AuthGate />)
+      await waitThrough(0)
+      // The first two pauses, 1 and 2 seconds, say nothing.
+      for (const [seconds, tries] of [[1, 2], [1.9, 2]] as const) {
+        expect(screen.getByText('Connecting to Canonry…')).toBeTruthy()
+        expectNoForm()
+        await waitThrough(seconds * 1_000)
+        expect(reads.session).toBe(tries)
+      }
+      await waitThrough(100)
+      expect(screen.getByRole('heading', { level: 1, name: 'Canonry is not answering' })).toBeTruthy()
+      expect(screen.getByText('The server may be restarting, or the connection may be down. This page opens by itself.')).toBeTruthy()
+
+      let tries = 3
+      for (const seconds of [4, 8, 16, 30, 30]) {
+        expect(reads.session).toBe(tries)
+        expect(screen.getByText(`Next try in ${seconds} seconds`)).toBeTruthy()
+        expectNoForm()
+        await waitThrough(seconds * 1_000)
+        tries += 1
+      }
+
+      down = false
+      await waitThrough(30_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      // An answer ends it: nothing goes on counting behind the open page.
+      const settled = { ...reads }
+      await waitThrough(45_000)
+      expect(reads).toEqual(settled)
+    })
+
+    test('a server that asks for no pause, or for an hour, is asked again after a second or a minute', async () => {
+      useSteppedTime()
+      let seconds = 0
+      const reads = serve(() => busy(seconds))
+      render(<AuthGate />)
+      await waitThrough(0)
+      await waitThrough(999)
+      expect(reads.session).toBe(1)
+      seconds = 3_600
+      await waitThrough(1)
+      expect(reads.session).toBe(2)
+      expect(screen.getByText('Next try in 60 seconds')).toBeTruthy()
+    })
+
+    test('while the access check goes unanswered, the dashboard stays locked and then opens', async () => {
+      useSteppedTime()
+      let open = false
+      const reads = serve(read => read === 'key' && !open ? busy(20) : null)
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+      expect(screen.queryByText('Could not verify API key access')).toBeNull()
+      expectNoForm()
+
+      open = true
+      await waitThrough(20_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(reads.key).toBe(2)
+    })
+
+    // With accounts in use, the older read answers "signed out" to everyone.
+    test('no password form stands in for the account one while the account read goes unanswered', async () => {
+      useSteppedTime()
+      let open = false
+      mockFetch((url) => {
+        if (url.endsWith('/auth/session')) return open ? jsonResponse({ authRequired: true, user: null }) : busy(10)
+        if (url.endsWith(API_SESSION)) return jsonResponse({ authenticated: false, setupRequired: false })
+        return dashboardFallback(url)
+      })
+
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+      expectNoForm()
+
+      open = true
+      await waitThrough(10_000)
+      expect(await screen.findByLabelText('Name')).toBeTruthy()
+    })
+
+    test('an older answer that needs no account settles it without the account read', async () => {
+      const reads = serve(read => read === 'account' ? unreachable() : null)
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(reads.session).toBe(1)
+    })
+
+    test('a refusal is an answer: the sign-in form shows it', async () => {
+      mockFetch((url) => url.endsWith(API_SESSION)
+        ? jsonResponse({ error: { code: 'FORBIDDEN', message: 'This address may not connect.' } }, 403)
+        : dashboardFallback(url))
+      render(<AuthGate />)
+      expect(await screen.findByRole('heading', { level: 1, name: 'Sign in to Canonry' })).toBeTruthy()
+      expect(screen.getByRole('alert').textContent).toBe('This address may not connect.')
     })
   })
 
@@ -702,8 +892,8 @@ describe('AuthGate', () => {
     type Server = {
       /** `/auth/session`; the hosted Embed proxy answers 403 because it never forwards it. */
       account: { authRequired: boolean; user: typeof CLIENT | null } | 'proxy-403'
-      /** `/session`; `unreachable` is the proxy's 502 while the engine restarts. */
-      session: { authenticated: boolean; setupRequired?: boolean } | 'unreachable'
+      /** `/session`. */
+      session: { authenticated: boolean; setupRequired?: boolean }
       /**
        * Every other read. `refused` is the engine's 401 for a revoked or unknown
        * key, which the proxy passes through. A hosted engine needs no dashboard
@@ -731,11 +921,6 @@ describe('AuthGate', () => {
         event: 'the first session read asks for a first password',
         server: { account: 'proxy-403', session: { authenticated: false, setupRequired: true } },
         form: { heading: 'Create a dashboard password', field: 'Password' },
-      },
-      {
-        event: 'the first session read fails',
-        server: { account: 'proxy-403', session: 'unreachable' },
-        form: { heading: 'Sign in to Canonry', field: 'Password' },
       },
       {
         event: 'accounts are in use and nobody is signed in',
@@ -807,11 +992,7 @@ describe('AuthGate', () => {
             ? jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
             : jsonResponse(server.account)
         }
-        if (url.includes(API_SESSION)) {
-          return server.session === 'unreachable'
-            ? jsonResponse({ error: { code: 'UPSTREAM_UNREACHABLE', message: 'dashboard is unavailable' } }, 502)
-            : jsonResponse(server.session)
-        }
+        if (url.includes(API_SESSION)) return jsonResponse(server.session)
         if (server.data === 'refused') {
           // After a round trip, as over a network: an answer that lands before
           // the gate has finished opening would test React's scheduling instead.
@@ -872,6 +1053,33 @@ describe('AuthGate', () => {
         await vi.advanceTimersByTimeAsync(5 * 60_000)
       })
       expect(reads()).toBe(readsAfterRetry)
+    })
+
+    // The proxy answers 502 while the engine restarts.
+    test('in an embed, while the engine does not answer, it asks for a reload and opens by itself', async () => {
+      openEmbed()
+      useSteppedTime()
+      let restarting = true
+      mockFetch((url) => {
+        if (url.includes('/api/v1/auth/session')) return jsonResponse({ error: { code: 'FORBIDDEN' } }, 403)
+        if (!url.includes(API_SESSION)) return dashboardFallback(url)
+        return restarting
+          ? jsonResponse({ error: { code: 'UPSTREAM_UNREACHABLE', message: 'dashboard is unavailable' } }, 502)
+          : jsonResponse({ authenticated: true })
+      })
+
+      render(<AuthGate />)
+      await waitThrough(0)
+      // A short interruption asks for nothing.
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+      await waitThrough(1_000)
+      await waitThrough(2_000)
+      await expectReloadMessage()
+
+      restarting = false
+      await waitThrough(4_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
     })
 
     test('in an embed, it does not ask for a reload while the first session read is pending', async () => {

@@ -11,6 +11,7 @@ import { createDashboardFixture } from '../src/mock-data.js'
 import { createAppRouter } from '../src/router/router.js'
 import { DashboardProvider } from '../src/contexts/dashboard-context.js'
 import { preloadShellDetails } from '../src/App.js'
+import { DOCS_LINKS } from '../src/lib/docs-links.js'
 import { parseVisibilitySelection, visibilityReportFirstPageQuery } from '../src/lib/measurement-view-url.js'
 import type { VisibilitySelectionState } from '../src/lib/measurement-view-url.js'
 import {
@@ -205,13 +206,14 @@ test('without embed config the full application chrome renders', async () => {
   expect(html).not.toContain('app-shell-embed')
 })
 
-test('the standalone dashboard links to the official community channels in Settings > System', async () => {
+test('the standalone dashboard links to the documentation and the official community channels in Settings > System', async () => {
   const page = document.createElement('div')
   document.body.append(page)
   onTestFinished(() => { page.remove() })
   page.innerHTML = await renderAt('/settings#help')
   const helpSection = within(page).getByRole('region', { name: /Help and community/ })
-  expect(within(helpSection).getAllByRole('link')).toHaveLength(4)
+  expect(within(helpSection).getAllByRole('link')).toHaveLength(5)
+  expect(within(helpSection).getByRole('link', { name: 'Documentation' }).getAttribute('href')).toBe(DOCS_LINKS.home)
   expect(within(helpSection).getByRole('link', { name: 'GitHub' }).getAttribute('href')).toBe('https://github.com/Canonry/canonry')
   for (const [name, href] of [
     ['Discord', CANONRY_COMMUNITY_LINKS.discord],

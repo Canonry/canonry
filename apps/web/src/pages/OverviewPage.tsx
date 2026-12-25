@@ -34,6 +34,7 @@ import { shouldNavigateFromRowClick } from '../lib/row-navigation.js'
 import { cn } from '../lib/utils.js'
 import { Button } from '../components/ui/button.js'
 import { EmptyState } from '../components/shared/EmptyState.js'
+import { FailedReads } from '../components/shared/FailedReads.js'
 import { ActionMenu } from '../components/shared/ActionMenu.js'
 import { DataTableSearch } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
@@ -944,17 +945,8 @@ export function OverviewPage() {
   if ((isError || loadFailed) && !safeDashboard) {
     return (
       <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room max-sm:px-4 max-sm:py-4'}>
-        <div className="mb-10">
-          <h1 className="page-title text-heading-30 text-primary">Overview unavailable</h1>
-          <p className="mt-1.5 text-copy-15 text-secondary">Canonry could not load the project list.</p>
-        </div>
-        <div className="max-w-xl rounded-2xl bg-(--card) p-6" role="alert">
-          <p className="text-copy-15-strong text-primary">Your projects have not been changed.</p>
-          <p className="mt-1 text-copy-14 text-secondary">Check the connection or sign in again, then retry.</p>
-          <Button type="button" variant="secondary" className="mt-4" onClick={() => { void refetch() }}>
-            Retry loading projects
-          </Button>
-        </div>
+        <h1 className="page-title mb-8 text-heading-30 text-primary">Overview</h1>
+        <FailedReads reads={[{ refetch }]}>Could not load your projects.</FailedReads>
       </div>
     )
   }

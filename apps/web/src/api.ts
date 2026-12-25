@@ -174,13 +174,16 @@ export class ApiError extends Error {
    * raw message.
    */
   readonly details?: Record<string, unknown>
+  /** The answer's `Retry-After`, which `retryAfterDelayMs` turns into a wait. */
+  readonly retryAfter?: string
 
-  constructor(message: string, statusCode: number, code?: ErrorCode, details?: Record<string, unknown>) {
+  constructor(message: string, statusCode: number, code?: ErrorCode, details?: Record<string, unknown>, retryAfter?: string) {
     super(message)
     this.name = 'ApiError'
     this.code = code ?? 'UNKNOWN'
     this.statusCode = statusCode
     this.details = details
+    this.retryAfter = retryAfter
   }
 }
 
@@ -196,7 +199,7 @@ export function apiErrorDetails(error: unknown): Record<string, unknown> | undef
 
 function responseError(response: Response, body: unknown): ApiError {
   const info = extractApiErrorInfo(body, `API ${response.status}: ${response.statusText}`)
-  return new ApiError(info.message, response.status, info.code as ErrorCode | undefined, info.details)
+  return new ApiError(info.message, response.status, info.code as ErrorCode | undefined, info.details, response.headers.get('retry-after') ?? undefined)
 }
 
 declare global {

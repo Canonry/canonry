@@ -116,13 +116,15 @@ function bind(fn, ctor) {
     ['API ', 'response.status', ': ', 'response.statusText', ''])
   const error = returned(end)
   assert.ok(ts.isNewExpression(error) && name(error.expression) === 'ApiError')
-  assert.deepEqual(error.arguments.map(n => unwrap(n).getText()), [info + '.message', 'response.status', info + '.code', info + '.details'])
+  assert.deepEqual(error.arguments.map(n => unwrap(n).getText()), [info + '.message', 'response.status', info + '.code', info + '.details',
+    "response.headers.get('retry-after') ?? undefined"])
   assert.ok(ts.isConstructorDeclaration(ctor))
-  params(ctor, ['message', 'statusCode', 'code', 'details'])
+  params(ctor, ['message', 'statusCode', 'code', 'details', 'retryAfter'])
   const message = Symbol('message')
   const statusCode = Symbol('status')
-  for (const details of [undefined, Symbol('details')]) for (const code of [undefined, Symbol('code')]) {
-    const args = { message, statusCode, details, code }
+  const maybe = label => [undefined, Symbol(label)]
+  for (const details of maybe('details')) for (const code of maybe('code')) for (const retryAfter of maybe('retry after')) {
+    const args = { message, statusCode, details, code, retryAfter }
     function read(n) {
       if (ts.isStringLiteral(n)) return n.text
       if (ts.isBinaryExpression(n) && n.operatorToken.getText() === '??') return read(n.left) ?? read(n.right)

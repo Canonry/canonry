@@ -614,9 +614,12 @@ test.each([
 test('when the project list cannot load, the page is named Overview and offers a retry', async () => {
   const { projectReads } = await renderUnavailableOverview()
 
-  expect(await screen.findByRole('heading', { level: 1, name: 'Overview unavailable' })).toBeTruthy()
-  expect(screen.getByText('Canonry could not load the project list.')).toBeTruthy()
-  expect(within(screen.getByRole('alert')).getByRole('button', { name: 'Retry loading projects' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { level: 1, name: 'Overview', exact: true })).toBeTruthy()
+  const failed = await screen.findByRole('alert')
+  expect(within(failed).getByText('Could not load your projects.')).toBeTruthy()
+  expect(within(failed).getByRole('button', { name: 'Try again' })).toBeTruthy()
+  // Signing in is no way out: a session that ended opens the sign-in by itself.
+  expect(within(failed).queryByText(/sign in/i)).toBeNull()
   const sidebar = screen.getByRole('complementary', { name: 'Primary navigation' })
   expect(within(sidebar).getByRole('link', { name: 'Overview', exact: true }).getAttribute('href')).toBe('/')
   expect(within(sidebar).queryByRole('link', { name: 'Setup' })).toBeNull()
@@ -631,7 +634,7 @@ test('when the project list cannot load, the page is named Overview and offers a
 // reads a second, with the failure never on screen.
 test('a failed retry settles without a remount loop or loss of focus', async () => {
   const { queryClient, projectReads, holdReads, releaseReads } = await renderUnavailableOverview()
-  const retry = await screen.findByRole('button', { name: 'Retry loading projects' })
+  const retry = await screen.findByRole('button', { name: 'Try again' })
   await waitFor(() => expect(queryClient.getQueryState(projectsKey)?.fetchStatus).toBe('idle'))
   const readsBefore = projectReads()
 
@@ -642,7 +645,7 @@ test('a failed retry settles without a remount loop or loss of focus', async () 
   // The query drops its error while the retry is in flight.
   expect(queryClient.getQueryState(projectsKey)?.status).toBe('pending')
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
-  expect(screen.getByRole('heading', { level: 1, name: 'Overview unavailable' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('Could not load your projects.')
   expect(document.activeElement).toBe(retry)
 
   releaseReads()
@@ -651,6 +654,6 @@ test('a failed retry settles without a remount loop or loss of focus', async () 
   // and require the same control to survive the pending -> error transition.
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
   expect(projectReads()).toBeLessThan(10)
-  expect(screen.getByRole('heading', { level: 1, name: 'Overview unavailable' })).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('Could not load your projects.')
   expect(document.activeElement).toBe(retry)
 })
