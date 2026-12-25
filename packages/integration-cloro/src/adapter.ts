@@ -18,12 +18,12 @@ const RESULTS_PER_PAGE = 10
 const MAX_DEPTH = 30
 
 /**
- * Credits for one sync Google search, from cloro's pricing guide (checked 2026-11-18): 3 for the
- * first results page, 2 for each further page, and 2 more because the request is sync. A live
- * 2-page search was charged 7. Location and device do not change the price.
+ * Credits for one sync Google search, from cloro's pricing guide: 3 for the first results page and
+ * 2 for each further page. Since 2026-12-18 a sync request has no surcharge, so it costs the same
+ * as an async task. Location and device do not change the price.
  */
 function searchCredits(depth: number): number {
-  return 3 + 2 * (depth / RESULTS_PER_PAGE - 1) + 2
+  return 3 + 2 * (depth / RESULTS_PER_PAGE - 1)
 }
 
 /**
@@ -276,7 +276,7 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
     requestTimeoutMs: REQUEST_DEADLINE_MS,
     estimate(request): SeoAdapterEstimate {
       searchPayload(request)
-      return { maxCostMicros: searchCredits(request.search!.depth) * auth.creditMicros + request.search!.depth * lookupMicros(auth.creditMicros), catalogRevision: 'cloro-google-sync-2026-12-07' }
+      return { maxCostMicros: searchCredits(request.search!.depth) * auth.creditMicros + request.search!.depth * lookupMicros(auth.creditMicros), catalogRevision: 'cloro-google-sync-2026-12-18' }
     },
     async execute(request, options): Promise<SeoAdapterResult> {
       const payload = searchPayload(request)

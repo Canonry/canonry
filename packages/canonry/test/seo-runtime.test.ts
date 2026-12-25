@@ -397,7 +397,7 @@ describe('cloro SEO connection', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
-  /** A market-rankings refresh of two tracked queries at depth 10 through a cloro connection (5 credits at 800 microUSD a search). */
+  /** A market-rankings refresh of two tracked queries at depth 10 through a cloro connection (3 credits at 800 microUSD a search). */
   async function cloroRefresh(fetch: (url: string, init?: RequestInit) => Promise<Response>) {
     const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { rankings: { provider: 'cloro', label: 'Search rankings', enabled: true, apiKey: 'test-secret', creditMicros: 800 } } }
     vi.stubGlobal('fetch', fetch)
@@ -430,7 +430,7 @@ describe('cloro SEO connection', () => {
     const organicResults = Array.from({ length: rank }, (_, index) => index + 1 === rank
       ? { position: rank, link: 'https://www.alpha.com/solar', displayedLink: 'https://www.alpha.com' }
       : { position: index + 1, link: `https://www.listing-${index + 1}.com/solar`, displayedLink: `https://www.listing-${index + 1}.com` })
-    return Response.json({ success: true, result: { organicResults } }, { headers: { 'X-Credits-Charged': '5', 'X-Request-ID': `request-${body.query}` } })
+    return Response.json({ success: true, result: { organicResults } }, { headers: { 'X-Credits-Charged': '3', 'X-Request-ID': `request-${body.query}` } })
   }
 
   it('refreshes market rankings through cloro and spends the credits it reports', async () => {
@@ -444,8 +444,8 @@ describe('cloro SEO connection', () => {
     // cloro gives the organic position only, so the absolute rank stays empty.
     expect((await h.rows()).map(row => [row.searchText, row.searchStatus, row.rankOrganic, row.rankAbsolute, row.depth, row.provenance?.provider]))
       .toEqual([['home battery', 'completed', 7, null, 10, 'cloro'], ['solar installer', 'completed', 4, null, 10, 'cloro']])
-    // Each search reserved and spent 5 credits at 800 microUSD.
-    expect(h.holds()).toEqual([[0, 8000], [0, 8000], [0, 8000]])
+    // Each search spent 3 credits at 800 microUSD.
+    expect(h.holds()).toEqual([[0, 4800], [0, 4800], [0, 4800]])
   })
 
   it('settles a search with a 0.1-credit redirect lookup and runs the next search', async () => {
@@ -455,7 +455,7 @@ describe('cloro SEO connection', () => {
       const answer = await cloroAnswer(init).json() as { success: true; result: { organicResults: Record<string, unknown>[] } }
       // In the first search, result 1 shows no address, so only a redirect lookup names its site.
       if (++searches === 1) answer.result.organicResults[0] = { position: 1, link: null, displayedLink: '', redirectLink: 'https://www.google.com/goto?url=CAES' }
-      return Response.json(answer, { headers: { 'X-Credits-Charged': '5', 'X-Request-ID': `request-${searches}` } })
+      return Response.json(answer, { headers: { 'X-Credits-Charged': '3', 'X-Request-ID': `request-${searches}` } })
     })
     const h = await cloroRefresh(fetch)
     h.runtime.start()
@@ -463,7 +463,7 @@ describe('cloro SEO connection', () => {
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://api.cloro.dev/v1/monitor/google', 'https://api.cloro.dev/v1/monitor/google/goto', 'https://api.cloro.dev/v1/monitor/google'])
     expect((await h.rows()).map(row => [row.searchText, row.searchStatus, row.rankOrganic])).toEqual([['home battery', 'completed', 7], ['solar installer', 'completed', 4]])
     // Two searches at 5 credits and one lookup at 0.1 credits, at 800 microUSD a credit: 4,000 + 4,000 + 80.
-    expect(h.holds()).toEqual([[0, 8080], [0, 8080], [0, 8080]])
+    expect(h.holds()).toEqual([[0, 4880], [0, 4880], [0, 4880]])
   })
 
   it('waits for a cloro search that ends after 90 seconds, saves its result and charge once, and runs the next search', async () => {
@@ -485,6 +485,6 @@ describe('cloro SEO connection', () => {
     await vi.waitFor(() => expect(h.status()).toBe('completed'), { timeout: 5000 })
     expect(fetch).toHaveBeenCalledTimes(2)
     expect((await h.rows()).map(row => [row.searchText, row.searchStatus, row.rankOrganic])).toEqual([['home battery', 'completed', 7], ['solar installer', 'completed', 4]])
-    expect(h.holds()).toEqual([[0, 8000], [0, 8000], [0, 8000]])
+    expect(h.holds()).toEqual([[0, 4800], [0, 4800], [0, 4800]])
   })
 })

@@ -33,7 +33,7 @@ const organic = [
   { position: 14, page: 2, link: 'https://rival.com/again', displayedLink: 'https://rival.com' },
   ...[4, 6, 7, 8, 9, 10, 11, 13].map(listing),
 ].sort((a, b) => a.position - b.position)
-function answer(results: unknown[] | null, headers: Record<string, string> = { 'X-Credits-Charged': '7', 'X-Request-ID': 'request-1' }, status = 200): Response {
+function answer(results: unknown[] | null, headers: Record<string, string> = { 'X-Credits-Charged': '5', 'X-Request-ID': 'request-1' }, status = 200): Response {
   return Response.json({ success: true, result: { organicResults: results } }, { status, headers })
 }
 const page = 'https://www.example.com/dallas/best'
@@ -60,12 +60,12 @@ describe('cloro market rankings', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     const adapter = createCloroSeoAdapter(credentials)
-    // 3 credits for page 1, 2 for each further page and 2 for sync (5, 7 and 9 credits at 800 microUSD), and 0.1 credits (80 microUSD) for each result's possible redirect lookup.
-    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 10 } })).toEqual({ maxCostMicros: 4_800, catalogRevision: 'cloro-google-sync-2026-12-07' })
-    expect(adapter.estimate(request).maxCostMicros).toBe(7_200)
+    // 3 credits for page 1 and 2 for each further page, with no sync surcharge since 2026-12-18 (3, 5 and 7 credits at 800 microUSD), and 0.1 credits (80 microUSD) for each result's possible redirect lookup.
+    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 10 } })).toEqual({ maxCostMicros: 3_200, catalogRevision: 'cloro-google-sync-2026-12-18' })
+    expect(adapter.estimate(request).maxCostMicros).toBe(5_600)
     // Each lookup receipt rounds 0.1 credits up to whole microUSD (80.5 to 81), so the estimate keeps the rounded amount: 5 × 805 + 10 × 81.
-    expect(createCloroSeoAdapter({ ...credentials, creditMicros: 805 }).estimate({ ...request, search: { ...request.search!, depth: 10 } }).maxCostMicros).toBe(4_835)
-    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 30 } }).maxCostMicros).toBe(9_600)
+    expect(createCloroSeoAdapter({ ...credentials, creditMicros: 805 }).estimate({ ...request, search: { ...request.search!, depth: 10 } }).maxCostMicros).toBe(3_225)
+    expect(adapter.estimate({ ...request, search: { ...request.search!, depth: 30 } }).maxCostMicros).toBe(8_000)
     expect(adapter.capabilities).toEqual([SeoCapabilities['market-rankings']])
     expect(fetchMock).not.toHaveBeenCalled()
   })
@@ -103,7 +103,7 @@ describe('cloro market rankings', () => {
     vi.stubGlobal('fetch', fetchMock)
     const result = await createCloroSeoAdapter(credentials).execute(request)
     expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.completed, error: null, tasks: [
-      { remoteTaskId: 'request-1', statusCode: 200, costMicros: 5_600 },
+      { remoteTaskId: 'request-1', statusCode: 200, costMicros: 4_000 },
       { remoteTaskId: 'goto-1', statusCode: 200, costMicros: 80 },
       { remoteTaskId: 'goto-1', statusCode: 200, costMicros: 80 },
     ] })
@@ -141,7 +141,7 @@ describe('cloro market rankings', () => {
     const firstPage = organic.filter(item => item.page === 1)
     vi.stubGlobal('fetch', cloro(() => answer(firstPage)))
     const found = await createCloroSeoAdapter(credentials).execute(request)
-    expect(found).toMatchObject({ outcome: SeoAdapterOutcomes.partial, error: 'Some SEO provider results could not be collected.', tasks: [{ costMicros: 5_600 }, { costMicros: 80 }, { costMicros: 80 }] })
+    expect(found).toMatchObject({ outcome: SeoAdapterOutcomes.partial, error: 'Some SEO provider results could not be collected.', tasks: [{ costMicros: 4_000 }, { costMicros: 80 }, { costMicros: 80 }] })
     expect(found.results.marketRankings.map(row => [row.searchStatus, row.rankOrganic, row.depth])).toEqual([['partial', 5, 10], ['partial', 5, 10]])
     // Without the site on page 1, the row is not a top-20 miss: it checked 10 results only.
     vi.stubGlobal('fetch', cloro(() => answer(firstPage.map(item => item.position === 5 ? listing(5) : item))))
@@ -160,7 +160,7 @@ describe('cloro market rankings', () => {
     vi.stubGlobal('fetch', cloro(() => answer(gapped)))
     const result = await createCloroSeoAdapter(credentials).execute(depth30)
     // Results 11 to 30 are not all proven: page 2 is missing, so the row is partial at depth 10, and cloro's charge stays on the receipt.
-    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.partial, tasks: [{ remoteTaskId: 'request-1', costMicros: 5_600 }, { remoteTaskId: 'goto-1', costMicros: 80 }] })
+    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.partial, tasks: [{ remoteTaskId: 'request-1', costMicros: 4_000 }, { remoteTaskId: 'goto-1', costMicros: 80 }] })
     expect(result.results.marketRankings[0]).toMatchObject({ searchStatus: 'partial', rankOrganic: null, url: null, depth: 10 })
   })
 
@@ -216,14 +216,14 @@ describe('cloro market rankings', () => {
   })
 
   it('fails a search with a repeated position before any redirect lookup, and keeps the search charge', async () => {
-    // Depth 10: positions 1 to 10 and a second position 1, each behind its own redirect. 11 lookups would pass the 12,000 microUSD quote.
+    // Depth 10: positions 1 to 10 and a second position 1, each behind its own redirect. 11 lookups would pass the 3,200 microUSD quote.
     const depth10 = { ...request, search: { ...request.search!, depth: 10 } }
     const hidden = (position: number, id: string) => ({ position, page: 1, link: null, displayedLink: '', redirectLink: `https://www.google.com/goto?url=${id}&gsessionid=x` })
     const results = [...Array.from({ length: 10 }, (_, index) => hidden(index + 1, `CA${index}`)), hidden(1, 'CADUP')]
-    const fetchMock = cloro(() => answer(results, { 'X-Credits-Charged': '5', 'X-Request-ID': 'request-1' }), () => Response.json({ url: page }, { headers: { 'X-Credits-Charged': '1', 'X-Request-ID': 'goto-1' } }))
+    const fetchMock = cloro(() => answer(results, { 'X-Credits-Charged': '3', 'X-Request-ID': 'request-1' }), () => Response.json({ url: page }, { headers: { 'X-Credits-Charged': '1', 'X-Request-ID': 'goto-1' } }))
     vi.stubGlobal('fetch', fetchMock)
     const result = await createCloroSeoAdapter(credentials).execute(depth10)
-    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ remoteTaskId: 'request-1', statusCode: 200, costMicros: 4_000 }], results: { marketRankings: [] } })
+    expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ remoteTaskId: 'request-1', statusCode: 200, costMicros: 2_400 }], results: { marketRankings: [] } })
     expect(result.tasks).toHaveLength(1)
     expect(lookups(fetchMock)).toEqual([])
   })
@@ -236,7 +236,7 @@ describe('cloro market rankings', () => {
     // A redirect lookup with a truncated body keeps its receipt too, and the ranking stays without a page address.
     vi.stubGlobal('fetch', cloro(() => answer(organic), lookUp(() => truncated('paid-goto', '1'))))
     const looked = await createCloroSeoAdapter(credentials).execute(request)
-    expect(looked).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ costMicros: 5_600 }, { costMicros: 80 }, { remoteTaskId: 'paid-goto', statusCode: 200, costMicros: 800 }] })
+    expect(looked).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ costMicros: 4_000 }, { costMicros: 80 }, { remoteTaskId: 'paid-goto', statusCode: 200, costMicros: 800 }] })
     expect(looked.results.marketRankings[0]).toMatchObject({ rankOrganic: 5, url: null })
   })
 
@@ -294,7 +294,7 @@ describe('cloro market rankings', () => {
     ] as const) {
       vi.stubGlobal('fetch', cloro(() => answer(organic), lookUp(goto)))
       const result = await createCloroSeoAdapter(credentials).execute(request)
-      expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ costMicros: 5_600 }, { costMicros: 80 }, receipt] })
+      expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.completed, tasks: [{ costMicros: 4_000 }, { costMicros: 80 }, receipt] })
       expect(result.results.marketRankings[0]).toMatchObject({ rankOrganic: 5, url: null })
     }
   })
@@ -303,7 +303,7 @@ describe('cloro market rankings', () => {
     for (const results of [null, [], [{ position: 1, link: null, displayedLink: '' }]]) {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(answer(results)))
       const result = await createCloroSeoAdapter(credentials).execute(request)
-      expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ costMicros: 5_600 }], results: { marketRankings: [] } })
+      expect(result).toMatchObject({ outcome: SeoAdapterOutcomes.failed, tasks: [{ costMicros: 4_000 }], results: { marketRankings: [] } })
       expect(result.retryable).toBeUndefined()
     }
   })
