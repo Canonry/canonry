@@ -18,7 +18,7 @@ import {
   expectTrendChartFirst, renderAt, visibilityReportQuery, visibilityReportResponse, queryTrackingWorkspaceResponse,
   measurementPlanResponse, measurementPlanV2Response, measurementOverviewResponse, measurementSetupResponse,
   simpleMeasurementSetupResponse, measurementDraftResponse, measurementReportResponse, competitorLandscapeResponse,
-  expectNoResultsToolbar, expectNoScopePicker, jsonResponse, schedule, forceNoisyFreshVisibility, contextRow, renderedPage,
+  expectNoResultsToolbar, expectNoScopePicker, jsonResponse, schedule, forceNoisyFreshVisibility, renderedPage,
   sweepControls, loadProjectPages,
 } from './project-pages-fixture.js'
 
@@ -837,9 +837,12 @@ test('a fresh project offers setup and only invites a scan until Agent Readiness
 
   const html = await renderAt('/projects/project_citypoint', undefined, undefined, unmappedProject)
   const doc = renderedPage(html)
-  const actions = contextRow(doc).querySelectorAll('[data-project-actions] button')
-  expect([...actions].map(button => button.textContent)).toEqual(['Check Agent Readiness'])
-  expect(within(sweepControls(doc)).getByRole('button', { name: 'Set up AI Visibility' })).toBeTruthy()
+  // One group of actions with one main button: the other way in stands beside it as a quiet one.
+  const mainOf = (page: HTMLElement) => within(sweepControls(page)).getAllByRole('button')
+    .filter(button => button.classList.contains('bg-accent')).map(button => button.textContent)
+  const wayIn = within(sweepControls(doc)).getByRole('button', { name: 'Check Agent Readiness' })
+  expect(wayIn.nextElementSibling?.textContent).toBe('Set up AI Visibility')
+  expect(mainOf(doc)).toEqual(['Set up AI Visibility'])
   expectTrendChartFirst(doc)
   expect(html).not.toContain('Competitor gaps')
   expect([...doc.querySelectorAll('h2')].map(heading => heading.textContent)).not.toContain('By engine')
@@ -872,8 +875,9 @@ test('a fresh project offers setup and only invites a scan until Agent Readiness
     siteHealthScan: 'partial',
   })
   expect(partiallyMapped).not.toContain('>Check Agent Readiness<')
-  const scannedRow = contextRow(renderedPage(partiallyMapped))
-  expect([...scannedRow.querySelectorAll('[data-project-actions] button')].map(button => button.textContent)).toContain('View Agent Readiness score')
+  const scanned = renderedPage(partiallyMapped)
+  expect(within(sweepControls(scanned)).getByRole('button', { name: 'View Agent Readiness score' })).toBeTruthy()
+  expect(mainOf(scanned)).toEqual(['Set up AI Visibility'])
 
   // A failed scan left nothing to read, so the invitation still stands.
   const failedScan = await renderAt('/projects/project_citypoint', undefined, undefined, {

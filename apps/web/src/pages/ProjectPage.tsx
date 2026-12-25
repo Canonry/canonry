@@ -2078,10 +2078,15 @@ function ProjectPageContent({
       <span ref={setHeadActions} className="contents" />
       {managedSweeps ? null : (
         <>
+          {showMapSite || showViewPageHealth ? (
+            <WriteButton type="button" variant="outline" size="lg" onClick={openSiteHealth}>
+              {showMapSite ? 'Check Agent Readiness' : 'View Agent Readiness score'}
+            </WriteButton>
+          ) : null}
           <WriteButton
             type="button"
             variant="default"
-            className="h-10 rounded-lg px-4 text-copy-15-strong"
+            size="lg"
             disabled={triggerRunMutation.isPending || hasActiveVisibilitySweep || sweepReadinessPending || (sweepsOnHold && !providerReadinessFailed && !sweepSetupRequired)}
             onClick={providerReadinessFailed
               ? () => { void measurementSetupQuery.refetch() }
@@ -2173,13 +2178,6 @@ function ProjectPageContent({
             </span>
           ) : null}
           {sectionTitle ? visibilityActions ?? <div ref={setHeadActions} className="flex flex-wrap items-center gap-3 empty:hidden" /> : null}
-          {showMapSite || showViewPageHealth ? (
-            <div className="project-context-actions" data-project-actions>
-              <WriteButton type="button" onClick={openSiteHealth}>
-                {showMapSite ? 'Check Agent Readiness' : 'View Agent Readiness score'}
-              </WriteButton>
-            </div>
-          ) : null}
         </div>
       )}
 
