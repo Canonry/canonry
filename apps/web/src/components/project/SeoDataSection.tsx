@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, queryOptions, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { AlertTriangle, ChevronRight, Earth, Search } from 'lucide-react'
 import {
@@ -58,6 +58,7 @@ import {
   getApiV1ProjectsByNameSeoKeywordMetrics,
   getApiV1ProjectsByNameSeoMarketRankings,
   getApiV1ProjectsByNameSeoRankedKeywords,
+  postApiV1ProjectsByNameSeoRefreshIntents,
 } from '@canonry/canonry-api-client'
 import {
   getApiV1ProjectsByNameSeoContextOptions,
@@ -67,7 +68,6 @@ import {
   getApiV1ProjectsByNameSeoProfilesOptions,
   getApiV1ProjectsByNameSeoRunsByIdOptions,
   getApiV1ProjectsByNameSeoTrendsOptions,
-  postApiV1ProjectsByNameSeoRefreshIntentsMutation,
   postApiV1ProjectsByNameSeoSyncMutation,
   putApiV1ProjectsByNameSeoProfilesByIdMutation,
 } from '@canonry/canonry-api-client/react-query'
@@ -448,8 +448,9 @@ export function SeoDataSection({
     })
   }, [navigate, projectName])
 
-  // The profile just set up here. Its first update opens by itself.
-  const [started, setStarted] = useState<string | null>(null)
+  // The profile whose update panel is open. The first setup opens it. The report below is drawn anew for
+  // every address, so a choice kept there would open the panel again.
+  const [updating, setUpdating] = useState<string | null>(null)
   const returnToLatest = useCallback(() => {
     if (!selectedProfile) return
     void navigate({
@@ -466,7 +467,8 @@ export function SeoDataSection({
     })
   }, [navigate, projectName, selectedProfile])
 
-  if (context.error) {
+  // A re-read that fails leaves the report, and an open panel, as they were.
+  if (context.error && !context.data) {
     return (
       <section aria-label="Rankings" className="min-w-0 space-y-6">
         <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
@@ -475,7 +477,7 @@ export function SeoDataSection({
     )
   }
 
-  if (profiles.error) {
+  if (profiles.error && !profiles.data) {
     return (
       <section aria-label="Rankings" className="min-w-0 space-y-6">
         <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
@@ -530,7 +532,7 @@ export function SeoDataSection({
           site={normalizeHost(projectDomain)}
           context={context.data}
           canStart={canAdminRun && context.data.access.canWrite}
-          onSaved={saved => setStarted(saved.id)}
+          onSaved={saved => setUpdating(saved.id)}
         />
       </section>
     )
@@ -546,7 +548,8 @@ export function SeoDataSection({
       context={context.data}
       selectedRunId={search.seoRunId}
       canAdminRun={canAdminRun}
-      startUpdate={started === selectedProfile.id}
+      updating={updating === selectedProfile.id}
+      onUpdatingChange={open => setUpdating(now => open ? selectedProfile.id : now === selectedProfile.id ? null : now)}
       canWriteProject={context.data.access.canWrite && !embedded && !publicDemo}
       embedded={embedded}
       hasPageTitle={hasPageTitle}
@@ -564,7 +567,8 @@ function RankingsWorkspace({
   context,
   selectedRunId,
   canAdminRun,
-  startUpdate,
+  updating,
+  onUpdatingChange,
   canWriteProject,
   embedded,
   hasPageTitle = false,
@@ -578,8 +582,9 @@ function RankingsWorkspace({
   context: SeoContext
   selectedRunId?: string
   canAdminRun: boolean
-  /** Open the first update at once, right after the project's search settings were saved here. */
-  startUpdate: boolean
+  /** The update panel is open. */
+  updating: boolean
+  onUpdatingChange: (open: boolean) => void
   canWriteProject: boolean
   embedded: boolean
   hasPageTitle?: boolean
@@ -617,7 +622,11 @@ function RankingsWorkspace({
     }
   }, [latestRun, profile.id, projectName, queryClient])
 
-  const [updateSheetOpen, setUpdateSheetOpen] = useState(startUpdate)
+  const openUpdate = () => {
+    onUpdatingChange(true)
+    // Another person or a schedule may have started one since this page read the newest update.
+    void overview.refetch({ cancelRefetch: false })
+  }
   const connection = context.connections.find(item => item.id === profile.connectionId)
   const scope = context.scopes.find(
     item => item.kind === profile.scope.kind && item.key === (profile.scope.key ?? null),
@@ -776,7 +785,7 @@ function RankingsWorkspace({
         ) : canAdminRun && views.length > 0 ? (
           <button
             type="button"
-            onClick={() => setUpdateSheetOpen(true)}
+            onClick={openUpdate}
             className={secondaryBtnClass}
           >
             <Search className="size-4 text-secondary" aria-hidden="true" />
@@ -811,7 +820,7 @@ function RankingsWorkspace({
         ) : (
           <EmptyState
             title={selectedRunId ? 'This update saved no results' : 'No search data yet'}
-            action={canAdminRun && !selectedRunId && <Button type="button" size="lg" onClick={() => setUpdateSheetOpen(true)}>Get search data</Button>}
+            action={canAdminRun && !selectedRunId && <Button type="button" size="lg" onClick={openUpdate}>Get search data</Button>}
           >
             {caveat ? caveat.text : 'See where this site ranks on Google, how many people make those searches, and which competitors rank beside it.'}
           </EmptyState>
@@ -912,24 +921,51 @@ function RankingsWorkspace({
 
       {canAdminRun && (
         <UpdateRankingsSheet
-          open={updateSheetOpen}
-          onOpenChange={setUpdateSheetOpen}
+          open={updating}
+          onOpenChange={onUpdatingChange}
           projectName={projectName}
           siteLabel={siteLabel}
           profile={profile}
           connection={connection}
           sourceIssue={sourceIssue}
-          activeRun={activeRun}
-          first={overview.isSuccess && views.length === 0}
-          overviewQueryKey={overviewOptions.queryKey}
+          latestRun={latestRun ?? null}
+          readingLatestRun={overview.isFetching}
+          latestRunError={overview.error}
+          onReadLatestRun={() => { void overview.refetch({ cancelRefetch: false }) }}
+          first={overview.data !== undefined && views.length === 0}
           onStartedRun={run => {
             seenActiveRunRef.current = run.id
+            queryClient.setQueryData(overviewOptions.queryKey, current => current && { ...current, latestRun: run })
             void overview.refetch({ cancelRefetch: false })
           }}
         />
       )}
     </section>
   )
+}
+
+/**
+ * A paid start that was sent, until the server answers it. The update may be running, so only this same
+ * request may go out again: the server starts it once. It lives in the tab's query cache, because closing
+ * the panel, another address and leaving the page answer nothing.
+ */
+interface SentStart {
+  request: SeoSyncInput
+  /** What it buys, as the reader saw it. */
+  quote: SeoQuote
+  /** The newest update the page knew when it was sent. Once there is a newer one, the question is settled. */
+  latestRunId: string | null
+  /** Why no answer came. Null while it is still on its way. */
+  failure: string | null
+}
+
+function sentStartOptions(projectName: string, profileId: string) {
+  return queryOptions<SentStart | null>({
+    queryKey: ['seo-sent-start', projectName, profileId],
+    queryFn: skipToken,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  })
 }
 
 function UpdateRankingsSheet({
@@ -940,9 +976,11 @@ function UpdateRankingsSheet({
   profile,
   connection,
   sourceIssue,
-  activeRun,
+  latestRun,
+  readingLatestRun,
+  latestRunError,
+  onReadLatestRun,
   first,
-  overviewQueryKey,
   onStartedRun,
 }: {
   open: boolean
@@ -952,57 +990,63 @@ function UpdateRankingsSheet({
   profile: SeoProfile
   connection?: SeoContext['connections'][number]
   sourceIssue: string | null
-  activeRun: boolean
+  latestRun: SeoRun | null
+  readingLatestRun: boolean
+  latestRunError: unknown
+  onReadLatestRun: () => void
   /** Nothing was ever saved, so this is no update yet. */
   first: boolean
-  overviewQueryKey: readonly unknown[]
   onStartedRun: (run: SeoRun) => void
 }) {
   const queryClient = useQueryClient()
-  const [locationCode, setLocationCode] = useState(String(profile.locationCode))
-  const [languageCode, setLanguageCode] = useState(profile.languageCode)
-  const [quote, setQuote] = useState<SeoQuote | null>(null)
-  const [savingLocale, setSavingLocale] = useState(false)
-  const [sheetError, setSheetError] = useState<string | null>(null)
-  const pendingSyncRef = useRef<SeoSyncInput | null>(null)
   const countryId = useId()
   const languageId = useId()
+  const path = { name: projectName }
+  const latestRunId = latestRun?.id ?? null
+  const activeRun = isRunActive(latestRun)
+
+  const sentStart = sentStartOptions(projectName, profile.id)
+  const lastSent = useQuery(sentStart).data
+  const remember = (start: SentStart | null) => queryClient.setQueryData(sentStart.queryKey, start)
+  const sent = lastSent?.latestRunId === latestRunId ? lastSent : null
+  const starting = sent !== null && sent.failure === null
+
+  // A country or language on its way to the server. The saved profile takes over as soon as it changes.
+  const [choice, setChoice] = useState<{ on: SeoProfile; locationCode: string; languageCode: string } | null>(null)
+  const saving = choice?.on === profile
+  const locationCode = saving ? choice.locationCode : String(profile.locationCode)
+  const languageCode = saving ? choice.languageCode : profile.languageCode
+  const [problem, setProblem] = useState<string | null>(null)
+
+  // The size is read whenever an update could start now, and it counts for one revision of the settings.
+  const sizeWanted = open && !sourceIssue && !activeRun && !sent
+  const sizeKey = ['seo-update-size', projectName, profile.id]
+  const size = useQuery({
+    queryKey: [...sizeKey, profile.revision],
+    queryFn: async () => {
+      const quote = await invokeWeb<SeoQuote>(() => postApiV1ProjectsByNameSeoRefreshIntents({ client: heyClient, path, body: { profileId: profile.id } }))
+      // Somebody changed the settings since this page read them. Show those before naming a size for them.
+      if (quote.profileRevision !== profile.revision) await invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
+      return quote
+    },
+    enabled: sizeWanted,
+    retry: false,
+    staleTime: 0,
+    gcTime: 0,
+  })
+  const checking = saving || (sizeWanted && (size.isPending || size.isFetching || readingLatestRun))
+  const current = sizeWanted && !checking && size.isSuccess && size.data.profileRevision === profile.revision ? size.data : null
+  const quote = sent?.quote ?? current
+  const checkAgain = sizeWanted && !checking && (!current || latestRunError !== null)
 
   const saveProfile = useMutation({
     ...putApiV1ProjectsByNameSeoProfilesByIdMutation({ client: heyClient }),
-    meta: { skipGlobalErrorToast: true },
-  })
-  const intentMutation = useMutation({
-    ...postApiV1ProjectsByNameSeoRefreshIntentsMutation({ client: heyClient }),
     meta: { skipGlobalErrorToast: true },
   })
   const syncMutation = useMutation({
     ...postApiV1ProjectsByNameSeoSyncMutation({ client: heyClient }),
     meta: { skipGlobalErrorToast: true },
   })
-
-  const path = { name: projectName }
-
-  const requestQuote = useCallback(async () => {
-    if (sourceIssue) return
-    setSheetError(null)
-    try {
-      const nextQuote = await intentMutation.mutateAsync({ path, body: { profileId: profile.id } })
-      setQuote(nextQuote)
-    } catch (cause) {
-      setSheetError(extractErrorMessage(cause))
-    }
-  }, [intentMutation, path, profile.id, sourceIssue])
-
-  // Sync local selects and fetch fresh quote each time the sheet opens.
-  useEffect(() => {
-    if (!open) return
-    setLocationCode(String(profile.locationCode))
-    setLanguageCode(profile.languageCode)
-    pendingSyncRef.current = null
-    setSheetError(null)
-    void requestQuote()
-  }, [open, profile.id, profile.locationCode, profile.languageCode])
 
   const locationChoices = useMemo(() => {
     const base = connection?.locations ?? []
@@ -1017,70 +1061,62 @@ function UpdateRankingsSheet({
   }, [connection?.locations, locationCode])
 
   const title = first ? 'Get search data' : 'Update'
-  const persistLocaleAndRequote = async (nextLocationStr: string, nextLang: string) => {
-    const parsedLoc = Number(nextLocationStr)
-    if (!Number.isInteger(parsedLoc) || parsedLoc <= 0 || !nextLang) return
-    setLocationCode(nextLocationStr)
-    setLanguageCode(nextLang)
-    setSheetError(null)
-    pendingSyncRef.current = null
-    setSavingLocale(true)
+  const changeOpen = (next: boolean) => {
+    setProblem(null)
+    onOpenChange(next)
+  }
+
+  const saveLocale = async (next: { locationCode: string; languageCode: string }) => {
+    setProblem(null)
+    setChoice({ on: profile, ...next })
     try {
-      const currentProfile = await queryClient.fetchQuery({
+      const saved = await queryClient.fetchQuery({
         ...getApiV1ProjectsByNameSeoProfilesByIdOptions({ client: heyClient, path: { name: projectName, id: profile.id } }),
         staleTime: 0,
       })
       const input: SeoProfileInput = {
-        name: currentProfile.name,
-        connectionId: currentProfile.connectionId,
-        capabilities: currentProfile.capabilities,
-        targets: currentProfile.targets,
-        ...(currentProfile.competitors ? { competitors: currentProfile.competitors } : {}),
-        keywords: currentProfile.keywords,
-        locationCode: parsedLoc,
-        languageCode: nextLang,
-        limit: currentProfile.limit,
-        scope: currentProfile.scope,
-        ...(currentProfile.rankings ? { rankings: currentProfile.rankings } : {}),
+        name: saved.name,
+        connectionId: saved.connectionId,
+        capabilities: saved.capabilities,
+        targets: saved.targets,
+        ...(saved.competitors ? { competitors: saved.competitors } : {}),
+        keywords: saved.keywords,
+        locationCode: Number(next.locationCode),
+        languageCode: next.languageCode,
+        limit: saved.limit,
+        scope: saved.scope,
+        ...(saved.rankings ? { rankings: saved.rankings } : {}),
       }
       const updated = await saveProfile.mutateAsync({
         path: { name: projectName, id: profile.id },
-        body: { profile: input, expectedRevision: currentProfile.revision },
+        body: { profile: input, expectedRevision: saved.revision },
       })
       const profilesKey = getApiV1ProjectsByNameSeoProfilesOptions({ client: heyClient, path: { name: projectName } }).queryKey
       queryClient.setQueryData(profilesKey, existing => existing && ({
         profiles: existing.profiles.map(item => (item.id === updated.id ? updated : item)),
       }))
-      const refreshedQuote = await intentMutation.mutateAsync({ path, body: { profileId: profile.id } })
-      setQuote(refreshedQuote)
     } catch (cause) {
-      if (extractApiErrorInfo(cause).code === 'CONFLICT') {
-        addToast({ tone: 'caution', title: 'Settings updated elsewhere', detail: 'Reloaded the current search settings.' })
-        await invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
-      }
-      setSheetError(extractErrorMessage(cause))
-    } finally {
-      setSavingLocale(false)
+      const { code, message } = extractApiErrorInfo(cause)
+      // Somebody else saved at the same moment. The panel goes on with their settings.
+      if (code === 'CONFLICT') await invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
+      setProblem(`Could not save the country and language: ${message}`)
+      setChoice(null)
     }
   }
 
   const handleStartUpdate = async () => {
-    if (savingLocale || intentMutation.isPending || syncMutation.isPending || activeRun || sourceIssue) return
-    setSheetError(null)
+    const start: SentStart | null = sent ?? (current && {
+      request: { quoteToken: current.token, idempotencyKey: crypto.randomUUID() },
+      quote: current,
+      latestRunId,
+      failure: null,
+    })
+    if (!start) return
+    setProblem(null)
+    remember({ ...start, failure: null })
     try {
-      if (!pendingSyncRef.current) {
-        if (!quote) {
-          await requestQuote()
-          return
-        }
-        if (quote.availability !== SeoAvailability.ready) {
-          setSheetError(quote.reason ?? 'This update is currently unavailable.')
-          return
-        }
-        pendingSyncRef.current = { quoteToken: quote.token, idempotencyKey: crypto.randomUUID() }
-      }
-      const run = await syncMutation.mutateAsync({ path, body: pendingSyncRef.current })
-      pendingSyncRef.current = null
+      const run = await syncMutation.mutateAsync({ path, body: start.request })
+      remember(null)
       if (isRunActive(run)) {
         trackRun({
           id: run.id,
@@ -1092,24 +1128,42 @@ function UpdateRankingsSheet({
           lastAnnouncedStatus: run.status,
         })
       }
-      queryClient.setQueryData(overviewQueryKey, (current: SeoOverview | undefined) => (
-        current ? { ...current, latestRun: run } : current
-      ))
       onStartedRun(run)
-      onOpenChange(false)
+      changeOpen(false)
     } catch (cause) {
-      if (extractApiErrorInfo(cause).code === 'VALIDATION_ERROR') {
-        pendingSyncRef.current = null
-        await invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
+      const { code, message, details } = extractApiErrorInfo(cause)
+      if (code !== 'VALIDATION_ERROR') {
+        remember({ ...start, failure: message })
+        // The update may have started. If it did, the newest update says so.
+        onReadLatestRun()
+        return
       }
-      setSheetError(extractErrorMessage(cause))
+      // Refused, so nothing started, and this size is not accepted any more.
+      remember(null)
+      setProblem(details?.reason ? message : 'Nothing was started, because the size was out of date. It has been checked again.')
+      void queryClient.resetQueries({ queryKey: sizeKey })
+      void invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
     }
   }
 
-  const busy = savingLocale || intentMutation.isPending || syncMutation.isPending
+  const readAgain = () => {
+    if (latestRunError) onReadLatestRun()
+    if (!current) void size.refetch({ cancelRefetch: false })
+  }
+
+  const failure = sent
+    ? sent.failure && `${sent.failure} Try again reuses the same request.`
+    : checking || activeRun ? null
+      : sizeWanted && size.isError ? `Could not check the size of this update: ${extractErrorMessage(size.error)}`
+        : sizeWanted && latestRunError ? `Could not check for an update in progress: ${extractErrorMessage(latestRunError)}`
+          : checkAgain ? 'The search settings changed elsewhere, and the new ones could not be read.'
+            : problem
+
+  const busy = checking || starting
+  const ready = sent !== null || (current?.availability === SeoAvailability.ready && !latestRunError)
 
   return (
-    <Sheet open={open} onOpenChange={onOpenChange}>
+    <Sheet open={open} onOpenChange={changeOpen}>
       <SheetContent variant="beside">
         <SheetHeader className="border-b border-(--line-row) pb-4">
           <SheetTitle>{title}</SheetTitle>
@@ -1132,8 +1186,8 @@ function UpdateRankingsSheet({
               <select
                 id={countryId}
                 value={locationCode}
-                disabled={busy}
-                onChange={asyncHandler(event => persistLocaleAndRequote(event.currentTarget.value, languageCode))}
+                disabled={busy || sent !== null}
+                onChange={asyncHandler(event => saveLocale({ locationCode: event.currentTarget.value, languageCode }))}
                 className={selectFieldClass}
               >
                 {locationChoices.map(item => (
@@ -1151,8 +1205,8 @@ function UpdateRankingsSheet({
               <select
                 id={languageId}
                 value={languageCode}
-                disabled={busy}
-                onChange={asyncHandler(event => persistLocaleAndRequote(locationCode, event.currentTarget.value))}
+                disabled={busy || sent !== null}
+                onChange={asyncHandler(event => saveLocale({ locationCode, languageCode: event.currentTarget.value }))}
                 className={selectFieldClass}
               >
                 {languageChoices(languageCode).map(item => (
@@ -1165,8 +1219,10 @@ function UpdateRankingsSheet({
           </div>
 
           <div className="space-y-2 border-t border-(--line-row) pt-5">
-            {intentMutation.isPending || savingLocale ? (
+            {checking ? (
               <p role="status" className="text-copy-14 text-secondary">Checking update size…</p>
+            ) : activeRun ? (
+              <p role="status" className="text-copy-14 text-secondary">An update is running. Start the next one when it has finished.</p>
             ) : quote ? (
               <>
                 <p className="text-copy-15-strong text-primary tabular-nums">
@@ -1181,29 +1237,28 @@ function UpdateRankingsSheet({
           {sourceIssue && (
             <p role="alert" className="text-copy-14 text-caution">{sourceIssue}</p>
           )}
-          {quote && quote.availability !== SeoAvailability.ready && !sourceIssue && (
+          {quote && quote.availability !== SeoAvailability.ready && (
             <p role="alert" className="text-copy-14 text-caution">
               {quote.reason ?? 'This update is currently unavailable.'}
             </p>
           )}
-          {sheetError && (
-            <p role="alert" className="text-copy-14 text-negative">
-              {sheetError}
-              {pendingSyncRef.current ? ' Try again reuses the same request.' : ''}
-            </p>
-          )}
+          {failure && <p role="alert" className="text-copy-14 text-negative">{failure}</p>}
         </div>
 
         <footer className="flex items-center gap-3 border-t border-(--line-row) pt-4">
-          <button
-            type="button"
-            disabled={busy || activeRun || Boolean(sourceIssue) || !quote || quote.availability !== SeoAvailability.ready}
-            onClick={asyncHandler(handleStartUpdate)}
-            className={primaryBtnClass}
-          >
-            {syncMutation.isPending ? 'Starting…' : pendingSyncRef.current ? 'Try again' : title}
-          </button>
-          <button type="button" onClick={() => onOpenChange(false)} className={secondaryBtnClass}>
+          {checkAgain ? (
+            <button type="button" onClick={readAgain} className={primaryBtnClass}>Check again</button>
+          ) : (
+            <button
+              type="button"
+              disabled={busy || activeRun || Boolean(sourceIssue) || !ready}
+              onClick={asyncHandler(handleStartUpdate)}
+              className={primaryBtnClass}
+            >
+              {starting ? 'Starting…' : sent ? 'Try again' : title}
+            </button>
+          )}
+          <button type="button" onClick={() => changeOpen(false)} className={secondaryBtnClass}>
             Cancel
           </button>
         </footer>

@@ -188,3 +188,16 @@ test('an account list that cannot be read says why instead of opening empty', as
   fireEvent.click(await screen.findByRole('button', { name: /Google Search Console/ }))
   expect((await screen.findByRole('alert')).textContent).toBe('Google sign-in has expired. Connect again.')
 })
+
+test('an update of the search data starts on Rankings, the one place that buys it', async () => {
+  const { sent, writes } = open({
+    '/seo/context': { connections: [{ id: 'managed', label: 'Managed', locations: [{ code: 2250, label: 'France' }] }] },
+    '/seo/profiles': { profiles: [{ id: 'rankings', connectionId: 'managed', locationCode: 2250 }] },
+    '/seo/overview': { evidenceRun: null },
+  })
+  fireEvent.click(await screen.findByRole('button', { name: /Search data.*Google, France/ }))
+  expect(within(screen.getByRole('region', { name: /Search data/ })).queryByRole('button')).toBeNull()
+  expect(screen.getByRole('link', { name: 'Update in Rankings' }).getAttribute('href')).toBe('/projects/harborline/seo-data')
+  await waitFor(() => expect(sent).toContain('/seo/overview'))
+  expect(writes()).toEqual([])
+})

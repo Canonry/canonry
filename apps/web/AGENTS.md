@@ -137,13 +137,18 @@ for free (`expectedRevision: 0`) and opens the priced panel. Everyone else reads
 can set it up, and an install without an account gets the link to the guide in
 `lib/docs-links.ts`. Other reports, sites and settings stay with the API, CLI and MCP.
 
-**Updates.** `UpdateRankingsSheet` first asks for a bounded quote and shows the number
-of searches. It reuses the same quote and idempotency key after an unclear network
-failure, and a validation refusal releases them. Changing the country or language saves
-the profile against its latest revision and asks for a new quote. The workspace key
-leaves the revision out: with it, that save remounted the page and closed the panel.
-Buttons follow the context's `canRun` and `canWrite`, and embeds and the public demo
-have none. Only active updates poll.
+**Updates.** Every paid update starts in `UpdateRankingsSheet`; Project settings only links
+here. The panel shows the number of searches for one revision of the saved settings, so a
+new country, a failed save or an edit made elsewhere can never sell one size for another.
+Opening it reads the newest update again, and nothing starts while one runs or while that
+read fails. A start stays in the query cache (`sentStartOptions`) from the press until the
+server answers. Without an answer only the same request goes out again, also after Cancel,
+another address or a visit to another page. A newer update settles it. A `VALIDATION_ERROR`
+means nothing started: the size is read again before the next press. `SeoDataSection` holds
+which panel is open, because the workspace is keyed by the address, and that key leaves the
+revision out: with it, saving a country remounted the page and closed the panel. Buttons
+follow the context's `canRun` and `canWrite`, and embeds and the public demo have none. Only
+active updates poll.
 
 **Reading it.** Your rankings pairs one `TrendCard` with Where you rank. They stand
 side by side from 860px of report width (a container query, since Aero can stand beside

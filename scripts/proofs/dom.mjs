@@ -962,7 +962,8 @@ export function domClaims() {
     check(project + 'GscSection', 'GscWorkspace', 'handleRequestIndexing', '(not requestingIndexing)', { count: 3 })
     check(project + 'ActivitySection', 'Ga4ServiceAccountForm', 'handleConnect', '(and validPropertyId keyJson (not connecting))')
     check(project + 'SeoDataSection', 'UpdateRankingsSheet', 'handleStartUpdate',
-      '(and quote quote_availability__equals__SeoAvailability_ready (not (or busy activeRun sourceIssue)))')
+      '(and (or (not sent__null) (and current__opt__availability__equals__SeoAvailability_ready (not latestRunError))) (not (or busy activeRun sourceIssue checkAgain)))',
+      { branches: true, expand: ['ready'] })
     check(project + 'BacklinksSection', 'BacklinksSection', 'handleReadNewestRelease',
       '(and canWrite (not (or embedded publicDemo summary loading loadError (and installStatus (not installStatus_duckdbInstalled)) extracting activeRun runningSync)))',
       { branches: true, expand: ['canEdit'] })

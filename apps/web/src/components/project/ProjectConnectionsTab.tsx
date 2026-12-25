@@ -15,9 +15,7 @@ import {
   measurementConfigSchema,
   parseRunError,
   RunKinds,
-  SeoAvailability,
   type RunKind,
-  type SeoQuote,
   type WebAnalyticsProviderDescriptor,
 } from '@canonry/canonry-contracts'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
@@ -58,8 +56,6 @@ import {
   postApiV1ProjectsByNameGoogleAdsSyncMutation,
   postApiV1ProjectsByNameGtmOauthConnectMutation,
   postApiV1ProjectsByNameGtmSyncMutation,
-  postApiV1ProjectsByNameSeoRefreshIntentsMutation,
-  postApiV1ProjectsByNameSeoSyncMutation,
   putApiV1ProjectsByNameGbpLocationsByLocationNameSelectionMutation,
   putApiV1ProjectsByNameGoogleAdsSelectionMutation,
   putApiV1ProjectsByNameGtmSelectionMutation,
@@ -88,12 +84,10 @@ import { asyncHandler } from '../../lib/async-handler.js'
 import { formatSweepDay } from '../../lib/format-helpers.js'
 import { startGoogleOAuthPopup } from '../../lib/google-oauth-popup.js'
 import { getRunTrackerState, subscribeRunTracker, trackRun } from '../../lib/run-tracker-store.js'
-import { seoReportNames } from '../../lib/seo-report-names.js'
 import { addToast } from '../../lib/toast-store.js'
 import { useTriggerGscSync } from '../../queries/mutations.js'
 import { invalidateProjectQueryDomain } from '../../queries/query-invalidation.js'
 import { useServerTrafficSources } from '../../queries/server-traffic.js'
-import { Drawer } from '../layout/Drawer.js'
 import { ConnectSourceDrawer } from '../server-traffic/ConnectSourceDrawer.js'
 import { ConnectionMark } from '../settings/ConnectionMark.js'
 import { Field, Fields, Saves, SettingRow, SettingSection, Tick, Ticks } from '../shared/SettingRows.js'
@@ -541,12 +535,6 @@ export function ProjectConnectionsTab({
   const [waFields, setWaFields] = useState<Record<string, string>>({})
   const [waBusy, setWaBusy] = useState(false)
 
-  // --- SEO refresh review drawer ---
-  const [seoReview, setSeoReview] = useState<SeoQuote | null>(null)
-  const seoIntentMutation = useMutation({ ...postApiV1ProjectsByNameSeoRefreshIntentsMutation({ client: heyClient }), meta: { skipGlobalErrorToast: true } })
-  const seoSyncMutation = useMutation({ ...postApiV1ProjectsByNameSeoSyncMutation({ client: heyClient }), meta: { skipGlobalErrorToast: true } })
-  const seoPendingIdempotency = useRef<string | null>(null)
-
   async function refreshAllConnections() {
     await Promise.all([
       invalidateProjectQueryDomain(queryClient, 'google'),
@@ -788,50 +776,6 @@ export function ProjectConnectionsTab({
     }
   }
 
-  async function handleOpenSeoReview() {
-    if (!primarySeoProfile || !editable) return
-    setActionError(null)
-    try {
-      const quote = await seoIntentMutation.mutateAsync({
-        path: { name: projectName },
-        body: { profileId: primarySeoProfile.id },
-      })
-      if (quote.availability !== SeoAvailability.ready) {
-        setActionError(quote.reason ?? 'Search data cannot be updated right now.')
-        return
-      }
-      seoPendingIdempotency.current = crypto.randomUUID()
-      setSeoReview(quote)
-    } catch (err) {
-      setActionError(extractErrorMessage(err))
-    }
-  }
-
-  async function handleConfirmSeoRefresh() {
-    if (!seoReview || !seoPendingIdempotency.current || !editable) return
-    try {
-      const run = await seoSyncMutation.mutateAsync({
-        path: { name: projectName },
-        body: { quoteToken: seoReview.token, idempotencyKey: seoPendingIdempotency.current },
-      })
-      seoPendingIdempotency.current = null
-      setSeoReview(null)
-      trackRun({
-        id: run.id,
-        projectId: run.projectId,
-        projectName,
-        projectLabel: projectName,
-        kind: RunKinds['seo-sync'],
-        sourceAction: 'seo-sync',
-        lastAnnouncedStatus: run.status,
-      })
-      void invalidateProjectQueryDomain(queryClient, 'seo', { projectName })
-      addToast({ title: 'Search data update started', tone: 'neutral' })
-    } catch (err) {
-      setActionError(extractErrorMessage(err))
-    }
-  }
-
   // Determine which web-analytics providers are connected vs not connected
   const connectedWebAnalyticsProviders = webAnalyticsConnections.map(conn => ({
     conn,
@@ -893,6 +837,10 @@ export function ProjectConnectionsTab({
   const primarySeoConnection = seoContextQuery.data?.connections.find(c => c.id === primarySeoProfile?.connectionId)
   // Where the searches are read, which the project's own country does not say.
   const seoCountry = primarySeoConnection?.locations?.find(location => location.code === primarySeoProfile?.locationCode)?.label
+  // Rankings sets it up and buys its updates, so a paid update has one place to start from.
+  const rankingsLink = (label: string, className: string) => hasRouter
+    ? <Link to="/projects/$projectName/seo-data" params={{ projectName }} className={className}>{label}</Link>
+    : <a href={`/projects/${encodeURIComponent(projectName)}/seo-data`} className={className}>{label}</a>
 
   return (
     <>
@@ -1937,22 +1885,7 @@ export function ProjectConnectionsTab({
               buttonRef={el => { buttonRefs.current['c-seo'] = el }}
             >
               <p>{FEEDS.seo}. Each update is billed by the search data company.</p>
-              {actionError ? <p role="alert" className="text-copy-14 text-negative">{actionError}</p> : null}
-              {editable && primarySeoProfile ? (
-                <Saves
-                  cancel={false}
-                  primary={
-                    <button
-                      type="button"
-                      disabled={seoIntentMutation.isPending || seoSyncMutation.isPending}
-                      onClick={asyncHandler(handleOpenSeoReview)}
-                      className={OUTLINE_BTN_CLASS}
-                    >
-                      {seoIntentMutation.isPending ? 'Preparing…' : 'Update'}
-                    </button>
-                  }
-                />
-              ) : null}
+              {editable ? <Saves cancel={false} primary={rankingsLink('Update in Rankings', OUTLINE_BTN_CLASS)} /> : null}
             </SettingRow>
           ) : null}
         </SettingSection>
@@ -2375,22 +2308,7 @@ export function ProjectConnectionsTab({
               buttonRef={el => { buttonRefs.current['c-seo'] = el }}
             >
               <p>{FEEDS.seo}</p>
-              {editable ? (
-                <Saves
-                  cancel={false}
-                  primary={
-                    hasRouter ? (
-                      <Link to="/projects/$projectName/seo-data" params={{ projectName }} className={PRIMARY_BTN_CLASS}>
-                        Connect
-                      </Link>
-                    ) : (
-                      <a href={`/projects/${encodeURIComponent(projectName)}/seo-data`} className={PRIMARY_BTN_CLASS}>
-                        Connect
-                      </a>
-                    )
-                  }
-                />
-              ) : null}
+              {editable ? <Saves cancel={false} primary={rankingsLink('Connect', PRIMARY_BTN_CLASS)} /> : null}
             </SettingRow>
           ) : null}
         </SettingSection>
@@ -2408,39 +2326,6 @@ export function ProjectConnectionsTab({
           projectName={projectName}
         />
       ) : null}
-
-      <Drawer
-        title="Review refresh"
-        subtitle={primarySeoProfile?.name ?? projectName}
-        open={Boolean(seoReview)}
-        onClose={() => setSeoReview(null)}
-      >
-        {seoReview ? (
-          <div className="grid gap-5">
-            <dl className="grid gap-3 text-copy-14">
-              <div>
-                <dt className="text-secondary">Source</dt>
-                <dd className="text-primary">{primarySeoConnection?.label ?? 'Search data'}</dd>
-              </div>
-              <div>
-                <dt className="text-secondary">Reports</dt>
-                <dd className="text-primary">
-                  {seoReportNames(seoReview.capabilities).join(', ')}
-                </dd>
-              </div>
-            </dl>
-            <p className="border-t border-(--line-row) pt-4 text-copy-15 text-primary">
-              {seoReview.taskCount.toLocaleString('en-US')} {seoReview.taskCount === 1 ? 'search' : 'searches'}. Charges may apply.
-            </p>
-            <Saves
-              primaryLabel={seoSyncMutation.isPending ? 'Starting…' : 'Confirm refresh'}
-              saving={seoSyncMutation.isPending}
-              onSave={() => void handleConfirmSeoRefresh()}
-              onCancel={() => setSeoReview(null)}
-            />
-          </div>
-        ) : null}
-      </Drawer>
     </>
   )
 }

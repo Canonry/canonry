@@ -138,8 +138,10 @@ function ObserveAeroView({ onContext }: { onContext: (context: AgentViewContext)
   return null
 }
 
-async function mount(profileId: string | null = 'simple', runId?: string, extra: Record<string, string> = {}, { accountRole, onAeroContext }: { accountRole?: 'admin' | 'viewer'; onAeroContext?: (context: AgentViewContext) => void } = {}) {
-  const client = createQueryClient()
+async function mount(
+  profileId: string | null = 'simple', runId?: string, extra: Record<string, string> = {},
+  { accountRole, onAeroContext, client = createQueryClient() }: { accountRole?: 'admin' | 'viewer'; onAeroContext?: (context: AgentViewContext) => void; client?: QueryClient } = {},
+) {
   client.setDefaultOptions({ queries: { retry: false, gcTime: 0, staleTime: Infinity }, mutations: { retry: false } })
   clients.push(client)
   const text = (value: unknown) => typeof value === 'string' && value ? value : undefined
@@ -1306,6 +1308,7 @@ function firstSetup({ conflict = false, runs = null as SeoRun | null } = {}) {
       latest = { ...saved, id: 'first', profileId: 'rankings', status: 'running', taskCount: 3, completedTasks: 1, finishedAt: null }
       return json(latest)
     }
+    if (path === '/runs/first') return json(latest)
     throw new Error(`Unexpected request ${request.method} ${url.pathname}`)
   })
   return { writes }
@@ -1378,6 +1381,27 @@ test('settings that somebody else saved in the meantime are shown, not replaced'
   expect(writes).toHaveLength(1)
 })
 
+test('the priced panel opens by itself once, right after the setup', async () => {
+  pinClockIn2026()
+  firstSetup()
+  const { router } = await mount(null, undefined, {}, { accountRole: 'admin' })
+  fireEvent.click(await screen.findByRole('button', { name: 'Get search data' }))
+  fireEvent.change(await screen.findByRole('combobox', { name: 'Country' }), { target: { value: '2840' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await screen.findByText('2 searches')
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Get search data' }))
+  await screen.findByRole('heading', { name: 'Reading search data' })
+
+  // The notice about the update links to it, and the page leads back. Neither asks for a second one.
+  await act(() => router.navigate({ to: '/projects/$projectName/seo-data', params: { projectName: 'example' }, search: { seoProfileId: 'rankings', seoRunId: 'first' } }))
+  const back = await screen.findByRole('button', { name: 'View latest data' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  fireEvent.click(back)
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'View latest data' })).toBeNull())
+  await screen.findByRole('heading', { name: 'Reading search data' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 test('a first update that failed says why beside the way to try again', async () => {
   pinClockIn2026()
   firstSetup({ runs: { ...saved, id: 'first', profileId: 'rankings', status: 'failed', error: 'The daily budget is used up.', failedTasks: 2, completedTasks: 0 } })
@@ -1389,4 +1413,236 @@ test('a first update that failed says why beside the way to try again', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(await screen.findByText('Last update failed. The daily budget is used up.')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Get search data' })).toBeTruthy()
+})
+
+const refused = (message: string, reason?: string) => json({ error: { code: 'VALIDATION_ERROR', message, details: reason ? { reason } : undefined } }, 400)
+const interrupted = () => { throw new TypeError('Connection interrupted') }
+
+/** The API of a project with saved search settings. Revisions, prices and starts follow the server's rules. */
+function savedSettings() {
+  let profile = simple
+  let latest = saved
+  const sent: { route: string; body: Record<string, unknown> }[] = []
+  /** The country of every update that was paid for, by idempotency key. */
+  const paid = new Map<unknown, number>()
+  /** One other answer for a route. It gets the usual one, which a lost answer still sets in motion. */
+  const once: Record<string, (usual: () => Response) => Response> = {}
+  const change = (values: Partial<SeoProfile>) => { profile = { ...profile, ...values, revision: profile.revision + 1, updatedAt: '2026-10-21T12:00:00Z' } }
+  const run = () => { latest = { ...saved, id: `run-${paid.size}`, status: 'running', completedTasks: 1, finishedAt: null } }
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const url = new URL(request.url)
+    const path = url.pathname.replace('/api/v1/projects/example/seo', '')
+    const route = `${request.method} ${path}`
+    const body = request.method === 'GET' ? {} : await request.json() as Record<string, unknown>
+    if (request.method !== 'GET') sent.push({ route, body })
+    const usual = () => {
+      switch (route) {
+        case 'GET /context': return json(context)
+        case 'GET /profiles': return json({ profiles: [profile] })
+        case 'GET /profiles/simple': return json(profile)
+        case 'PUT /profiles/simple': {
+          if (body.expectedRevision !== profile.revision) return json({ error: { code: 'CONFLICT', message: 'This SEO profile changed. Review the current settings before saving again.' } }, 409)
+          change(body.profile as SeoProfile)
+          return json(profile)
+        }
+        case 'GET /overview': return json(overview(simple, latest))
+        case 'POST /refresh-intents': return json({
+          token: `price ${sent.length} of revision ${profile.revision}`, expiresAt: '2026-10-23T12:00:00Z', profileId: profile.id, profileRevision: profile.revision,
+          taskCount: 3, targets: profile.targets, capabilities: profile.capabilities, availability: 'ready', reason: null,
+        })
+        case 'POST /sync': {
+          if (paid.has(body.idempotencyKey)) return json(latest)
+          if (!String(body.quoteToken).endsWith(`of revision ${profile.revision}`)) return refused('This SEO profile or measurement scope changed. Create a new refresh intent.')
+          paid.set(body.idempotencyKey, profile.locationCode)
+          run()
+          return json(latest, 202)
+        }
+        case 'GET /runs/saved-simple': return json(saved)
+        case 'GET /trends': return trendEvidence(url)
+        case 'GET /ranked-keywords': return json({ runId: saved.id, total: 1, limit: 10, offset: 0, items: [ranked] })
+        default: throw new Error(`Unexpected request ${route}`)
+      }
+    }
+    const other = once[route]
+    delete once[route]
+    return other ? other(usual) : usual()
+  })
+  return {
+    once, change, run,
+    deleteRun: () => { latest = saved },
+    paidCountries: () => [...paid.values()],
+    bodies: (route: string) => sent.filter(request => request.route === route).map(request => request.body),
+  }
+}
+
+async function openUpdate() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Update' }))
+  const panel = within(await screen.findByRole('dialog', { name: 'Update' }))
+  return {
+    ...panel,
+    country: () => panel.getByRole<HTMLSelectElement>('combobox', { name: 'Country' }),
+    press: (name: string) => fireEvent.click(panel.getByRole('button', { name })),
+    alert: async () => (await panel.findByRole('alert')).textContent,
+  }
+}
+
+test('a country that could not be saved changes neither the country nor what Update buys', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  const panel = await openUpdate()
+  await panel.findByText('3 searches')
+
+  api.once['PUT /profiles/simple'] = busy
+  fireEvent.change(panel.country(), { target: { value: '2250' } })
+  expect(await panel.alert()).toBe('Could not save the country and language: Database is busy')
+  expect(panel.country().value).toBe('2840')
+
+  // Somebody else saves at the same moment: their settings stand, and the size is read for those.
+  api.once['PUT /profiles/simple'] = usual => { api.change({ languageCode: 'fr' }); return usual() }
+  fireEvent.change(panel.country(), { target: { value: '2250' } })
+  await waitFor(async () => expect(await panel.alert()).toBe('Could not save the country and language: This SEO profile changed. Review the current settings before saving again.'))
+  expect(panel.country().value).toBe('2840')
+  expect(panel.getByRole<HTMLSelectElement>('combobox', { name: 'Language' }).value).toBe('fr')
+
+  panel.press('Update')
+  await waitFor(() => expect(api.paidCountries()).toEqual([2840]))
+})
+
+test('a new country is not for sale until its own size is known', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  const panel = await openUpdate()
+  await panel.findByText('3 searches')
+
+  api.once['POST /refresh-intents'] = busy
+  fireEvent.change(panel.country(), { target: { value: '2250' } })
+  expect(await panel.alert()).toBe('Could not check the size of this update: Database is busy')
+  expect(panel.country().value).toBe('2250')
+  expect(panel.queryByText('3 searches')).toBeNull()
+  expect(panel.queryByRole('button', { name: 'Update' })).toBeNull()
+
+  panel.press('Check again')
+  await panel.findByText('3 searches')
+  panel.press('Update')
+  await waitFor(() => expect(api.paidCountries()).toEqual([2250]))
+})
+
+test('settings changed elsewhere are shown before a size is named for them', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  await screen.findByText('saved keyword')
+  api.change({ locationCode: 2250 })
+
+  // The size is one of France by now. While the page still names the United States, it has nothing to sell.
+  api.once['GET /profiles'] = busy
+  const panel = await openUpdate()
+  expect(await panel.alert()).toBe('The search settings changed elsewhere, and the new ones could not be read.')
+  expect(panel.queryByRole('button', { name: 'Update' })).toBeNull()
+  panel.press('Check again')
+  await waitFor(() => expect(panel.country().value).toBe('2250'))
+  await panel.findByText('3 searches')
+  panel.press('Update')
+  await waitFor(() => expect(api.paidCountries()).toEqual([2250]))
+  expect(api.bodies('POST /sync')).toHaveLength(1)
+})
+
+test('a start without an answer stays the same start after Cancel, on another page and on the next visit', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  const { client, router } = await mount()
+  let panel = await openUpdate()
+  await panel.findByText('3 searches')
+  api.once['POST /sync'] = interrupted
+  panel.press('Update')
+  expect(await panel.alert()).toBe('Connection interrupted Try again reuses the same request.')
+
+  const unchanged = async () => {
+    panel = await openUpdate()
+    expect(await panel.alert()).toBe('Connection interrupted Try again reuses the same request.')
+    // Another country would make it another start.
+    expect(panel.country().disabled).toBe(true)
+    expect(panel.getByText('3 searches')).toBeTruthy()
+  }
+  panel.press('Cancel')
+  await unchanged()
+  panel.press('Cancel')
+  await act(() => router.navigate({ to: '/projects/$projectName/seo-data', params: { projectName: 'example' }, search: { seoProfileId: 'simple', seoRunId: saved.id } }))
+  fireEvent.click(await screen.findByRole('button', { name: 'View latest data' }))
+  await unchanged()
+  cleanup()
+  await mount('simple', undefined, {}, { client })
+  await unchanged()
+
+  panel.press('Try again')
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(api.paidCountries()).toEqual([2840])
+  expect(api.bodies('POST /refresh-intents')).toHaveLength(1)
+  const [first, second, ...others] = api.bodies('POST /sync')
+  expect(second).toEqual(first)
+  expect(others).toEqual([])
+
+  // The answer ends it, also for a reader who deletes that update and wants another.
+  api.deleteRun()
+  panel = await openUpdate()
+  await waitFor(() => expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(false))
+  expect(panel.getByText('3 searches')).toBeTruthy()
+})
+
+test('a start that arrived although its answer was lost shows as running and is not offered again', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  const panel = await openUpdate()
+  await panel.findByText('3 searches')
+  api.once['POST /sync'] = usual => { usual(); return interrupted() }
+  panel.press('Update')
+  await panel.findByText('An update is running. Start the next one when it has finished.')
+  expect(panel.queryByRole('alert')).toBeNull()
+  expect(panel.queryByRole('button', { name: 'Try again' })).toBeNull()
+  expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(true)
+  expect(api.paidCountries()).toEqual([2840])
+})
+
+test('an update that somebody else started is seen before a second one can start', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  await screen.findByText('saved keyword')
+  api.run()
+  api.once['GET /overview'] = busy
+  const panel = await openUpdate()
+  expect(await panel.alert()).toBe('Could not check for an update in progress: Database is busy')
+  expect(panel.queryByRole('button', { name: 'Update' })).toBeNull()
+
+  panel.press('Check again')
+  await panel.findByText('An update is running. Start the next one when it has finished.')
+  expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(true)
+  expect(api.bodies('POST /sync')).toEqual([])
+})
+
+test('a refused start is not sent again: the size is checked first', async () => {
+  pinClockIn2026()
+  const api = savedSettings()
+  await mount()
+  const panel = await openUpdate()
+  await panel.findByText('3 searches')
+
+  // A size counts for five minutes. The server also refuses it when the settings behind it changed.
+  api.once['POST /sync'] = () => refused('Create a new SEO refresh intent.')
+  panel.press('Update')
+  expect(await panel.alert()).toBe('Nothing was started, because the size was out of date. It has been checked again.')
+  // Some refusals would meet the next press too, so they stay in the server's words.
+  api.once['POST /sync'] = () => refused("This refresh's estimated cost is more than is left of this project's monthly SEO budget.", 'seo-budget-exhausted')
+  panel.press('Update')
+  await waitFor(async () => expect(await panel.alert()).toBe("This refresh's estimated cost is more than is left of this project's monthly SEO budget."))
+
+  await waitFor(() => expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(false))
+  panel.press('Update')
+  await waitFor(() => expect(api.paidCountries()).toEqual([2840]))
+  const starts = api.bodies('POST /sync')
+  expect(new Set(starts.map(start => start.quoteToken)).size).toBe(3)
+  expect(new Set(starts.map(start => start.idempotencyKey)).size).toBe(3)
 })
