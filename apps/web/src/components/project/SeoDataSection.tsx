@@ -453,9 +453,12 @@ export function SeoDataSection({
     })
   }, [navigate, projectName])
 
+  // The profile whose latest data is on screen. The page of an old update shows none, and starts no other one.
+  const latestOf = search.seoRunId ? null : selectedProfile?.id ?? null
   // The profile whose update panel is open. The first setup opens it. The report below is drawn anew for
-  // every address, so a choice kept there would open the panel again.
+  // every address, so the choice is kept here. Another address ends it: Back never opens a panel by itself.
   const [updating, setUpdating] = useState<string | null>(null)
+  useEffect(() => setUpdating(open => (open === latestOf ? open : null)), [latestOf])
   const returnToLatest = useCallback(() => {
     if (!selectedProfile) return
     void navigate({
@@ -553,7 +556,7 @@ export function SeoDataSection({
       context={context.data}
       selectedRunId={search.seoRunId}
       canAdminRun={canAdminRun}
-      updating={updating === selectedProfile.id}
+      updating={latestOf !== null && updating === latestOf}
       onUpdatingChange={open => setUpdating(now => open ? selectedProfile.id : now === selectedProfile.id ? null : now)}
       canWriteProject={context.data.access.canWrite && !embedded && !publicDemo}
       embedded={embedded}

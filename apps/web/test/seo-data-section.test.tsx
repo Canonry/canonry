@@ -1466,7 +1466,7 @@ const refused = (message: string, reason?: string) => json({ error: { code: 'VAL
 const interrupted = () => { throw new TypeError('Connection interrupted') }
 
 /** The API of a project with saved search settings. Revisions, prices and starts follow the server's rules. */
-function savedSettings() {
+function savedSettings(others: SeoProfile[] = []) {
   let profile = simple
   let latest = saved
   const sent: { route: string; body: Record<string, unknown> }[] = []
@@ -1485,7 +1485,7 @@ function savedSettings() {
     const usual = () => {
       switch (route) {
         case 'GET /context': return json(context)
-        case 'GET /profiles': return json({ profiles: [profile] })
+        case 'GET /profiles': return json({ profiles: [profile, ...others] })
         case 'GET /profiles/simple': return json(profile)
         case 'PUT /profiles/simple': {
           if (body.expectedRevision !== profile.revision) return json({ error: { code: 'CONFLICT', message: 'This SEO profile changed. Review the current settings before saving again.' } }, 409)
@@ -1667,6 +1667,32 @@ test('an update that somebody else started is seen before a second one can start
   panel.press('Check again')
   await panel.findByText('An update is running. Start the next one when it has finished.')
   expect(panel.getByRole<HTMLButtonElement>('button', { name: 'Update' }).disabled).toBe(true)
+  expect(api.bodies('POST /sync')).toEqual([])
+})
+
+test.each([
+  ['an old update', { seoProfileId: 'simple', seoRunId: saved.id }],
+  ['another site', { seoProfileId: 'advanced', seoRunId: undefined }],
+])('Back from an open update panel to %s, and forward again, opens no panel', async (_page, before) => {
+  pinClockIn2026()
+  const api = savedSettings([advanced])
+  const { router } = await mount(before.seoProfileId, before.seoRunId)
+  await screen.findByRole('heading', { name: 'Rankings' })
+  await act(() => router.navigate({ to: '/projects/$projectName/seo-data', params: { projectName: 'example' }, search: { seoProfileId: 'simple' } }))
+  const panel = await openUpdate()
+  await panel.findByText('3 searches')
+
+  const arrivedAt = (page: { seoProfileId?: string; seoRunId?: string }) => waitFor(() => {
+    const { seoProfileId, seoRunId } = router.state.location.search
+    expect({ seoProfileId, seoRunId }).toEqual(page)
+  })
+  act(() => router.history.back())
+  await arrivedAt(before)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  act(() => router.history.forward())
+  await arrivedAt({ seoProfileId: 'simple' })
+  await screen.findByRole('button', { name: 'Update' })
+  expect(screen.queryByRole('dialog')).toBeNull()
   expect(api.bodies('POST /sync')).toEqual([])
 })
 
