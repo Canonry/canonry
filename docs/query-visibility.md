@@ -12,9 +12,9 @@ When the table has no Market column, expand the property instead.
 1. Open the project's **Queries** tab.
 2. Select **Add query** or choose **Edit** beside an existing query.
 3. Enter a query, select a template, or select a saved research result.
-4. Select the properties, groups, or markets for the query.
+4. Under **Check for**, tick every Property, or the groups, markets and Properties for the query.
 5. For new group or property assignments, select a search location and engines. A market uses its frozen context.
-6. Select **Review changes**.
+6. Select **Review changes**. If something is missing, the form names it beside the field.
 7. Check the resolved queries, assignments, and next-sweep workload.
 8. Select **Confirm changes**.
 

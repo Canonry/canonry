@@ -15,6 +15,9 @@ export type AdvancedMeasurementAccess = 'editor' | 'viewer'
 /** The size of a step's own buttons. Buttons inside a row stay `size="sm"`. */
 export const ACTION = 'h-10 rounded-lg px-4 text-copy-15-strong'
 
+/** A form that opens above the list it adds to. */
+export const PANEL = 'rounded-xl border border-(--line-control) bg-(--card) p-5 sm:p-6'
+
 export const TABLE = 'w-full table-fixed border-collapse'
 export const HEAD_ROW = 'border-b border-(--line-control) text-left text-copy-14 text-secondary'
 export const HEAD_CELL = 'h-11 pr-4 font-normal'

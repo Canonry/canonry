@@ -65,8 +65,13 @@ import { SourceLink } from '../shared/SourceLink.js'
 import { Card } from '../ui/card.js'
 import { ToneBadge } from '../shared/ToneBadge.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
-import { Field, Fields } from '../shared/SettingRows.js'
+import { ChoiceMenu } from '../shared/ChoiceMenu.js'
+import { Fold } from '../shared/Fold.js'
+import { Field, Fields, Tick } from '../shared/SettingRows.js'
 import { WorkspaceTabs } from '../shared/WorkspaceTabs.js'
+import { TickPicker } from './advanced-measurement/AssignmentChoices.js'
+import { ACTION, PANEL } from './advanced-measurement/setup-parts.js'
+import { counted, countedProperties } from './advanced-measurement/setup-text.js'
 import { ResearchQueriesSection, type ResearchTemplateOption } from './ResearchQueriesSection.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { canUseResearchWorkspace, effectiveQueryWorkspace, unavailableTrackingScope, type QueryWorkspace } from '../../lib/project-scope.js'
@@ -348,6 +353,7 @@ function TrackedQueriesWorkspace({
   const [history, setHistory] = useState<{ queryId: string; trigger: HTMLButtonElement } | null>(null)
   const [draft, setDraft] = useState<TrackingDraft>(() => defaultTrackingDraft(selection))
   const [reviewedMutation, setReviewedMutation] = useState<QueryTrackingMutation | null>(null)
+  const [refused, setRefused] = useState<{ action: TrackingAction; times: number } | null>(null)
   const editorHeadingRef = useRef<HTMLHeadingElement>(null)
   const editingFrom = useRef<HTMLButtonElement | null>(null)
   const [collapsedTopics, setCollapsedTopics] = useState<Set<string | null>>(new Set())
@@ -513,11 +519,7 @@ function TrackedQueriesWorkspace({
   }, [onTrackingQueryIdChange, trackingQueryId, unavailableScope])
 
   useEffect(() => {
-    if (!action) return
-    const heading = editorHeadingRef.current
-    if (!heading) return
-    heading.scrollIntoView?.({ block: 'start' })
-    heading.focus({ preventScroll: true })
+    if (action) goToHeading(editorHeadingRef.current)
   }, [action])
 
   useEffect(() => {
@@ -530,6 +532,11 @@ function TrackedQueriesWorkspace({
   }, [action, isCommitting])
 
   function openAdd(source: TrackingDraft['source'] = 'manual') {
+    // The form is already open, so keep what is typed in it.
+    if (action?.kind === 'add') {
+      goToHeading(editorHeadingRef.current)
+      return
+    }
     editingFrom.current = null
     setAction({ kind: 'add' })
     setDraft({ ...defaultTrackingDraft(selection), source })
@@ -562,12 +569,10 @@ function TrackedQueriesWorkspace({
     onTrackingQueryIdChange?.(undefined)
   }
 
-  const mutation = action ? mutationForAction(action, draft, workspace) : null
-  const needsExplicitContext = action !== null
-    && action.kind === 'add'
-    && workspace.mode === 'advanced'
-    && !hasMarketOnlyAudience(draft)
-  const canReview = mutation !== null && (!needsExplicitContext || draft.contexts.length > 0) && !isPreviewing && !isCommitting
+  const missing = action ? missingInput(action, draft, workspace) : {}
+  const mutation = action && Object.keys(missing).length === 0 ? mutationForAction(action, draft, workspace) : null
+  // How often Review found something missing in the form that is open now.
+  const refusals = refused?.action === action ? refused.times : 0
 
   const assignmentScope = JSON.stringify([workspace.workspaceVersion, scopeValue(selection), selection.queryClass])
 
@@ -639,9 +644,9 @@ function TrackedQueriesWorkspace({
   }
 
   return (
-    <div className="query-tracking-workspace space-y-4">
+    <div className="query-tracking-workspace space-y-6">
       {action && editable && (
-        <fieldset disabled={isCommitting} aria-busy={isCommitting} className="m-0 min-w-0 border-0 p-0">
+        <fieldset disabled={isCommitting} aria-busy={isCommitting} className="min-w-0">
         <TrackingComposer
           workspace={workspace}
           templates={templates}
@@ -649,11 +654,15 @@ function TrackedQueriesWorkspace({
           draft={draft}
           onDraftChange={(next) => { setDraft(next); setReviewedMutation(null) }}
           onClose={closeAction}
-          canReview={canReview}
+          missing={refusals > 0 ? missing : {}}
+          refusals={refusals}
           isPreviewing={isPreviewing}
           editorHeadingRef={editorHeadingRef}
           onReview={() => {
-            if (!mutation) return
+            if (!mutation) {
+              setRefused({ action, times: refusals + 1 })
+              return
+            }
             setReviewedMutation(mutation)
             onPreview(mutation)
           }}
@@ -690,14 +699,14 @@ function TrackedQueriesWorkspace({
           />
           {workspace.mode === 'advanced' ? <TrackingQueryTypeFilter selection={selection} onSelectionChange={onSelectionChange} /> : null}
           {editable && (
-            <div className="ml-auto" ref={addQueryRef}><WriteButton type="button" size="sm" className="min-h-9" disabled={isCommitting} onClick={() => openAdd()}>
-              <Plus aria-hidden="true" size={14} />
+            <div className="ml-auto" ref={addQueryRef}><WriteButton type="button" size="lg" disabled={isCommitting} onClick={() => openAdd()}>
+              <Plus aria-hidden="true" size={16} />
               Add query
             </WriteButton></div>
           )}
           {topicsEnabled && canWrite && topicList ? (
-            <Button ref={newTopicRef} type="button" size="sm" className="min-h-9" variant="outline" aria-expanded={creatingTopic} onClick={() => setCreatingTopic(true)}>
-              <FolderPlus aria-hidden="true" size={14} />
+            <Button ref={newTopicRef} type="button" size="lg" variant="outline" aria-expanded={creatingTopic} onClick={() => setCreatingTopic(true)}>
+              <FolderPlus aria-hidden="true" size={16} />
               New topic
             </Button>
           ) : null}
@@ -718,12 +727,12 @@ function TrackedQueriesWorkspace({
           </div>
         ) : null}
         <div className="tracking-count-line">
-          <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <span>{table.totalRows.toLocaleString('en-US')} {table.totalRows === 1 ? 'query' : 'queries'}</span>
             {sharedState ? <><span className="sr-only">, all</span> <MeasurementStateBadge row={sharedState} /></> : null}
-          </p>
+          </div>
           {sharedClass && <span>· {sharedClass}</span>}
-          {sharedSource && <span>· {sharedSource} source</span>}
+          {sharedSource && <span>· {sharedSource}</span>}
         </div>
         {selection.measurementScope === 'group' ? <p className="mt-1 text-copy-13 text-secondary">Queries belong to properties, so a shared query can also cover other groups.</p> : null}
 
@@ -1502,7 +1511,7 @@ function mutationForAction(
     }
   }
   const input = sourceInputForDraft(draft)
-  if (!input || needsTemplateMarket(draft) || (advanced && !draft.wholeSite && draft.targetKeys.length + draft.groupKeys.length + draft.marketKeys.length === 0)) return null
+  if (!input) return null
   // Simple projects take no audience. Advanced ones always name it, because
   // the server reads an omitted addition audience as every location.
   const audience = advanced ? audienceForDraft(draft, workspace) : undefined
@@ -1534,6 +1543,39 @@ function audienceForDraft(draft: TrackingDraft, workspace: QueryTrackingWorkspac
     ...(draft.marketKeys.length > 0 ? { marketKeys: draft.marketKeys } : {}),
   }
   return Object.keys(audience).length > 0 ? audience : undefined
+}
+
+/** What a form still needs before the server can review it. The words stand at the field they name. */
+type MissingInput = Partial<Record<'query' | 'destination' | 'context', string>>
+
+const NO_MARKET_FOR_TEMPLATE = 'This template needs a market, and this project has no markets. Write a query instead.'
+const SOURCE_MISSING: Record<TrackingDraft['source'], string> = {
+  manual: 'Write a query.',
+  template: 'Choose a template.',
+  research: 'Choose a saved query.',
+  discovery: 'Choose a saved query.',
+}
+
+function missingInput(action: TrackingAction, draft: TrackingDraft, workspace: QueryTrackingWorkspaceResponse): MissingInput {
+  if (action.kind === 'remove') return {}
+  if (action.kind === 'edit') return draft.text.trim() ? {} : { query: SOURCE_MISSING.manual }
+  const missing: MissingInput = {}
+  if (!sourceInputForDraft(draft)) missing.query = SOURCE_MISSING[draft.source]
+  if (workspace.mode === 'simple') {
+    if (needsTemplateMarket(draft)) missing.query = NO_MARKET_FOR_TEMPLATE
+    return missing
+  }
+  if (!draft.wholeSite && draft.targetKeys.length + draft.groupKeys.length + draft.marketKeys.length === 0) {
+    missing.destination = `Tick at least one ${destinationKinds(workspace)}.`
+  } else if (needsTemplateMarket(draft)) missing.destination = 'Tick a market for this template.'
+  if (!hasMarketOnlyAudience(draft) && draft.contexts.length === 0) missing.context = 'Choose a location and engines.'
+  return missing
+}
+
+/** What a query can be checked for in this project: "Property", or "Property, group or market". */
+function destinationKinds({ groups, markets }: QueryTrackingWorkspaceResponse): string {
+  const others = [...(groups.length > 0 ? ['group'] : []), ...(markets.length > 0 ? ['market'] : [])]
+  return others.length === 0 ? 'Property' : `${['Property', ...others.slice(0, -1)].join(', ')} or ${others.at(-1)}`
 }
 
 function hasMarketOnlyAudience(draft: TrackingDraft): boolean {
@@ -1596,20 +1638,17 @@ function TrackingQueryTypeFilter({
   onSelectionChange?: QueriesSectionProps['onSelectionChange']
 }) {
   return (
-    <label className="min-w-0">
-      <span className="sr-only">Query type</span>
-      <select
-        aria-label="Query type"
-        className={QUERY_PICKER}
-        value={selection.queryClass}
-        onChange={event => onSelectionChange?.({ queryClass: event.target.value })}
-      >
-        <option value="all">All query types</option>
-        <option value="non-brand">Non-brand</option>
-        <option value="branded">Branded</option>
-        <option value="unknown">Unclassified</option>
-      </select>
-    </label>
+    <ChoiceMenu
+      label="Query type"
+      options={[
+        { value: 'all', label: 'All query types' },
+        { value: 'non-brand', label: 'Non-brand' },
+        { value: 'branded', label: 'Branded' },
+        { value: 'unknown', label: 'Unclassified' },
+      ]}
+      value={selection.queryClass}
+      onChange={queryClass => onSelectionChange?.({ queryClass })}
+    />
   )
 }
 
@@ -1619,12 +1658,13 @@ function scopeValue(selection: NonNullable<QueriesSectionProps['selection']>): s
     : 'project'
 }
 
+/** Where a query came from. */
 function provenanceLabel(row: QueryTrackingTrackedRow): string {
   switch (row.provenance?.source) {
-    case 'manual': return 'Manual'
-    case 'template': return 'Template'
-    case 'research': return 'Saved research'
-    case 'discovery': return 'Discovery'
+    case 'manual': return 'Added by hand'
+    case 'template': return 'From a template'
+    case 'research': return 'From research'
+    case 'discovery': return 'From discovery'
     default: return 'Not recorded'
   }
 }
@@ -1763,6 +1803,13 @@ function sharedMeasurementState(rows: readonly QueryTrackingTrackedRow[]): Query
   return rows.reduce((latest, row) => (row.lastMeasuredAt ?? '') > (latest.lastMeasuredAt ?? '') ? row : latest)
 }
 
+/** Moves the window and the focus to the title of a form that opened. */
+function goToHeading(heading: HTMLHeadingElement | null) {
+  heading?.scrollIntoView?.({ block: 'start' })
+  heading?.focus({ preventScroll: true })
+}
+
+/** The form above the tracked queries: a new query, or a change to one. */
 function TrackingComposer({
   workspace,
   templates,
@@ -1770,7 +1817,8 @@ function TrackingComposer({
   draft,
   onDraftChange,
   onClose,
-  canReview,
+  missing,
+  refusals,
   isPreviewing,
   editorHeadingRef,
   onReview,
@@ -1781,189 +1829,174 @@ function TrackingComposer({
   draft: TrackingDraft
   onDraftChange: (draft: TrackingDraft) => void
   onClose: () => void
-  canReview: boolean
+  /** Empty until someone asks for a review that cannot be made yet. */
+  missing: MissingInput
+  refusals: number
   isPreviewing: boolean
   editorHeadingRef: RefObject<HTMLHeadingElement | null>
   onReview: () => void
 }) {
-  const hasSavedTemplates = templates.length > 0
-  const hasSavedSources = hasSavedTemplates || workspace.savedSources.research.length > 0 || workspace.savedSources.discovery.length > 0
-  if (action.kind === 'remove') {
-    return (
-      <Card className="surface-card">
-        <div className="section-head">
-          <div>
-            <h3 ref={editorHeadingRef} tabIndex={-1} className="scroll-mt-24">Remove query</h3>
-            <p className="mt-1 text-copy-14 text-secondary">Remove “{action.row.queryText}” from future tracking?</p>
-            <p className="mt-1 text-copy-14 text-secondary">{workspace.mode === 'advanced' ? `${action.audience ? `Only assignments in ${action.scopeLabel} will be removed.` : 'All assignments will be removed.'} ` : ''}Earlier results stay unchanged.</p>
-          </div>
-        </div>
-        <ComposerActions canReview={canReview} isPreviewing={isPreviewing} onCancel={onClose} onReview={onReview} />
-      </Card>
-    )
-  }
-
-  if (action.kind === 'edit') {
-    return (
-      <Card className="surface-card">
-        <div className="section-head section-head-inline gap-4">
-          <h3 ref={editorHeadingRef} tabIndex={-1} className="scroll-mt-24">Edit query</h3>
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-        </div>
-        <p className="mt-3 text-copy-14 text-secondary">
-          {workspace.mode === 'advanced' ? `${action.audience ? `Changes apply only to assignments in ${action.scopeLabel}.` : 'Changes apply to every assignment of this query.'} ` : ''}Earlier results stay unchanged.
-        </p>
-        <div className="mt-4 max-w-2xl space-y-4">
-          <label className="block" htmlFor="tracking-query-text">
-            <span className="text-label-12-strong text-secondary">Query text</span>
-            <textarea
-              id="tracking-query-text"
-              className="mt-1 min-h-28 w-full rounded-md border border-default bg-surface px-3 py-2 text-copy-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-              value={draft.text}
-              onChange={event => onDraftChange({ ...draft, text: event.target.value })}
-            />
-          </label>
-          {workspace.mode === 'advanced' && (
-            <label className="block" htmlFor="tracking-query-class">
-              <span className="text-label-12-strong text-secondary">Classification</span>
-              <select
-                id="tracking-query-class"
-                className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 py-2 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-                value={draft.queryClass}
-                onChange={event => onDraftChange({ ...draft, queryClass: event.target.value as TrackingDraft['queryClass'] })}
-              >
-                <option value="keep">Keep existing classifications</option>
-                <option value="auto">Automatic</option>
-                <option value="branded">Branded</option>
-                <option value="non-brand">Non-brand</option>
-              </select>
-            </label>
-          )}
-          {workspace.mode === 'advanced' ? <p className="text-copy-14 text-secondary">Locations and engines stay unchanged.</p> : null}
-        </div>
-        <ComposerActions canReview={canReview} isPreviewing={isPreviewing} onCancel={onClose} onReview={onReview} />
-      </Card>
-    )
-  }
+  const formRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (refusals > 0) formRef.current?.querySelector<HTMLElement>('[data-missing] :is(textarea, select, input)')?.focus()
+  }, [refusals])
+  const advanced = workspace.mode === 'advanced'
+  const title = action.kind === 'add' ? 'Add query' : action.kind === 'edit' ? 'Edit query' : 'Remove query'
 
   return (
-    <Card className="surface-card">
-      <div className="section-head section-head-inline gap-4">
-        <h3 ref={editorHeadingRef} tabIndex={-1} className="scroll-mt-24">Add query</h3>
-        <Button type="button" variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
-      </div>
-
-      <div className={`mt-4 grid gap-4 ${workspace.mode === 'advanced' ? 'lg:grid-cols-[minmax(250px,0.8fr)_minmax(0,1.2fr)]' : 'max-w-2xl'}`}>
-        <div className="space-y-4">
-          {draft.source === 'manual' ? (
-            <label className="block" htmlFor="tracking-query-text">
-              <span className="text-label-14-strong text-secondary">Query</span>
-              <textarea
-                id="tracking-query-text"
-                className="mt-1 min-h-28 w-full rounded-md border border-default bg-surface px-3 py-2 text-copy-14 text-strong placeholder-mono-400 focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-                placeholder="e.g. How do teams compare AEO platforms?"
-                value={draft.text}
-                onChange={(event) => onDraftChange({ ...draft, text: event.target.value })}
-              />
-            </label>
-          ) : null}
-
-          {draft.source === 'template' ? (
-            <TemplateSourceField templates={templates} advanced={workspace.mode === 'advanced'} draft={draft} onDraftChange={onDraftChange} />
-          ) : null}
-
-          {draft.source === 'research' ? (
-            <SavedSourceField
-              id="tracking-research-source"
-              label="Saved research query"
-              value={draft.researchRunQueryId}
-              options={workspace.savedSources.research.map(candidate => ({ id: candidate.researchRunQueryId, label: candidate.queryText, detail: candidate.researchRunId }))}
-              onChange={(researchRunQueryId) => onDraftChange({ ...draft, researchRunQueryId })}
-            />
-          ) : null}
-
-          {draft.source === 'discovery' ? (
-            <SavedSourceField
-              id="tracking-discovery-source"
-              label="Discovery query"
-              value={draft.discoveryProbeId}
-              options={workspace.savedSources.discovery.map(candidate => ({ id: candidate.discoveryProbeId, label: candidate.queryText, detail: candidate.discoverySessionId }))}
-              onChange={(discoveryProbeId) => onDraftChange({ ...draft, discoveryProbeId })}
-            />
-          ) : null}
-
-          {hasSavedSources ? <label className="block" htmlFor="tracking-query-source">
-            <span className="text-label-14-strong text-secondary">Query source</span>
-            <select
-              id="tracking-query-source"
-              className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-              value={draft.source}
-              onChange={(event) => onDraftChange({ ...draft, source: event.target.value as TrackingDraft['source'] })}
-            >
-              <option value="manual">Write a query</option>
-              {hasSavedTemplates ? <option value="template">Saved template</option> : null}
-              {workspace.savedSources.research.length > 0 ? <option value="research">Saved research</option> : null}
-              {workspace.savedSources.discovery.length > 0 ? <option value="discovery">Discovery result</option> : null}
-            </select>
-          </label> : null}
-        </div>
-
-        {workspace.mode === 'advanced' ? <AssignmentSelector workspace={workspace} draft={draft} onDraftChange={onDraftChange} /> : null}
-      </div>
-
-      {workspace.mode === 'advanced' && !hasMarketOnlyAudience(draft) ? (
-        <div className="mt-4">
-          <TrackingContextSelector workspace={workspace} draft={draft} onDraftChange={onDraftChange} />
-        </div>
-      ) : null}
-      {workspace.mode === 'advanced' ? <details className="mt-4 border-t border-default text-label-14 text-secondary">
-        <summary className="min-h-11 cursor-pointer py-3">Measurement options</summary>
-        <div className="grid gap-4 pb-3 sm:grid-cols-2">
-            <div className="block">
-              <label className="text-label-12-strong text-secondary" htmlFor="tracking-query-class">Classification</label>
-              <select
-                id="tracking-query-class"
-                className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-                value={draft.queryClass}
-                onChange={(event) => onDraftChange({ ...draft, queryClass: event.target.value as TrackingDraft['queryClass'] })}
-              >
-                <option value="auto">Automatic</option>
-                <option value="branded">Branded</option>
-                <option value="non-brand">Non-brand</option>
-              </select>
-            </div>
-        </div>
-      </details> : null}
-
-      {draft.source === 'research' && (
-        <p className="mt-4 material-base px-3 py-2 text-copy-14 text-secondary">
-          Only the saved query is added.
-        </p>
+    <div ref={formRef} className={PANEL}>
+      <h3 ref={editorHeadingRef} tabIndex={-1} className="scroll-mt-24 text-heading-18 text-primary outline-none">{title}</h3>
+      {action.kind === 'remove' ? (
+        <>
+          <p className="mt-2 text-copy-15 text-primary">Remove “{action.row.queryText}” from future tracking?</p>
+          <p className="mt-1 text-copy-15 text-secondary">{advanced ? `${action.audience ? `Only assignments in ${action.scopeLabel} will be removed.` : 'All assignments will be removed.'} ` : ''}Earlier results stay unchanged.</p>
+        </>
+      ) : action.kind === 'edit' ? (
+        <>
+          <p className="mt-2 max-w-[664px] text-copy-15 text-secondary">
+            {advanced ? `${action.audience ? `Changes apply only to assignments in ${action.scopeLabel}.` : 'Changes apply to every assignment of this query.'} ` : ''}Earlier results stay unchanged.
+          </p>
+          <div className="mt-5 space-y-5">
+            <QueryTextField label="Query text" draft={draft} missing={missing.query} onDraftChange={onDraftChange} />
+            {advanced ? <ClassificationField draft={draft} canKeep help="Locations and engines stay unchanged." onDraftChange={onDraftChange} /> : null}
+          </div>
+        </>
+      ) : (
+        <NewQueryFields workspace={workspace} templates={templates} draft={draft} missing={missing} onDraftChange={onDraftChange} />
       )}
-      <ComposerActions canReview={canReview} isPreviewing={isPreviewing} onCancel={onClose} onReview={onReview} />
-    </Card>
+      <ComposerActions isPreviewing={isPreviewing} onCancel={onClose} onReview={onReview} />
+    </div>
   )
 }
 
-function TemplateSourceField({
-  templates,
-  advanced,
-  draft,
-  onDraftChange,
-}: {
-  templates: readonly MeasurementQueryTemplate[]
-  advanced: boolean
+interface DraftFieldProps {
   draft: TrackingDraft
   onDraftChange: (draft: TrackingDraft) => void
+}
+
+function NewQueryFields({ workspace, templates, draft, missing, onDraftChange }: DraftFieldProps & {
+  workspace: QueryTrackingWorkspaceResponse
+  templates: readonly MeasurementQueryTemplate[]
+  missing: MissingInput
 }) {
+  const { research, discovery } = workspace.savedSources
+  const advanced = workspace.mode === 'advanced'
+
   return (
-    <div>
-      <label className="block" htmlFor="tracking-template-source">
-        <span className="text-label-12-strong text-secondary">Saved template</span>
+    <div className="mt-5 space-y-5">
+      {draft.source === 'manual' ? <QueryTextField label="Query" draft={draft} missing={missing.query} onDraftChange={onDraftChange} /> : null}
+
+      {draft.source === 'template' ? (
+        <TemplateSourceField templates={templates} advanced={advanced} draft={draft} missing={missing.query} onDraftChange={onDraftChange} />
+      ) : null}
+
+      {draft.source === 'research' ? (
+        <SavedSourceField
+          id="tracking-research-source"
+          label="Saved research query"
+          value={draft.researchRunQueryId}
+          options={research.map(candidate => ({ id: candidate.researchRunQueryId, label: candidate.queryText, detail: candidate.researchRunId }))}
+          missing={missing.query}
+          onChange={(researchRunQueryId) => onDraftChange({ ...draft, researchRunQueryId })}
+        />
+      ) : null}
+
+      {draft.source === 'discovery' ? (
+        <SavedSourceField
+          id="tracking-discovery-source"
+          label="Discovery query"
+          value={draft.discoveryProbeId}
+          options={discovery.map(candidate => ({ id: candidate.discoveryProbeId, label: candidate.queryText, detail: candidate.discoverySessionId }))}
+          missing={missing.query}
+          onChange={(discoveryProbeId) => onDraftChange({ ...draft, discoveryProbeId })}
+        />
+      ) : null}
+
+      {templates.length + research.length + discovery.length > 0 ? (
+        <Field label="Query source" htmlFor="tracking-query-source">
+          <select
+            id="tracking-query-source"
+            value={draft.source}
+            onChange={(event) => onDraftChange({ ...draft, source: event.target.value as TrackingDraft['source'] })}
+          >
+            <option value="manual">Write a query</option>
+            {templates.length > 0 ? <option value="template">Saved template</option> : null}
+            {research.length > 0 ? <option value="research">Saved research</option> : null}
+            {discovery.length > 0 ? <option value="discovery">Discovery result</option> : null}
+          </select>
+        </Field>
+      ) : null}
+
+      {advanced ? <>
+        <DestinationField workspace={workspace} draft={draft} missing={missing.destination} onDraftChange={onDraftChange} />
+        {hasMarketOnlyAudience(draft) ? null : <ContextField workspace={workspace} draft={draft} missing={missing.context} onDraftChange={onDraftChange} />}
+        <Fold strong summary="Measurement options">
+          <ClassificationField draft={draft} onDraftChange={onDraftChange} />
+        </Fold>
+      </> : null}
+    </div>
+  )
+}
+
+function QueryTextField({ label, draft, missing, onDraftChange }: DraftFieldProps & { label: string; missing?: string }) {
+  return (
+    <MissingMark missing={missing}>
+      <Field size="wide" label={label} htmlFor="tracking-query-text" error={missing}>
+        <textarea
+          id="tracking-query-text"
+          rows={2}
+          aria-invalid={missing ? true : undefined}
+          placeholder="How do teams compare AEO platforms?"
+          value={draft.text}
+          onChange={(event) => onDraftChange({ ...draft, text: event.target.value })}
+        />
+      </Field>
+    </MissingMark>
+  )
+}
+
+/** Marks a field that Review found empty, so the form can put the cursor in the first one. */
+function MissingMark({ missing, children }: { missing?: string; children: ReactNode }) {
+  return <div data-missing={missing ? '' : undefined}>{children}</div>
+}
+
+function ClassificationField({ draft, canKeep = false, help, onDraftChange }: DraftFieldProps & { canKeep?: boolean; help?: string }) {
+  return (
+    <Field label="Classification" htmlFor="tracking-query-class" help={help}>
+      <select
+        id="tracking-query-class"
+        value={draft.queryClass}
+        onChange={(event) => onDraftChange({ ...draft, queryClass: event.target.value as TrackingDraft['queryClass'] })}
+      >
+        {canKeep ? <option value="keep">Keep existing classifications</option> : null}
+        <option value="auto">Automatic</option>
+        <option value="branded">Branded</option>
+        <option value="non-brand">Non-brand</option>
+      </select>
+    </Field>
+  )
+}
+
+function TemplateSourceField({ templates, advanced, draft, missing, onDraftChange }: DraftFieldProps & {
+  templates: readonly MeasurementQueryTemplate[]
+  advanced: boolean
+  missing?: string
+}) {
+  const needsMarket = needsTemplateMarket(draft)
+  // Without markets nothing else in the form can help, so this does not wait for Review.
+  const error = missing ?? (needsMarket && !advanced ? NO_MARKET_FOR_TEMPLATE : undefined)
+  return (
+    <MissingMark missing={missing}>
+      <Field
+        size="wide"
+        label="Saved template"
+        htmlFor="tracking-template-source"
+        error={error}
+        help={draft.template ? <>{draft.template}{needsMarket && advanced ? <><br />This template also needs a market. Tick one under Check for.</> : null}</> : undefined}
+      >
         <select
           id="tracking-template-source"
-          aria-describedby={needsTemplateMarket(draft) ? 'tracking-template-market-required' : undefined}
-          className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
+          aria-invalid={error ? true : undefined}
           value={draft.templateId}
           onChange={(event) => {
             const template = templates.find(candidate => candidate.id === event.target.value)
@@ -1978,45 +2011,28 @@ function TemplateSourceField({
           <option value="">Choose a template</option>
           {templates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}
         </select>
-        {draft.template ? <span className="mt-1 block text-label-12 text-muted">{draft.template}</span> : null}
-      </label>
-      {needsTemplateMarket(draft) ? (
-        <p id="tracking-template-market-required" role="status" className="mt-2 text-copy-14 text-caution">
-          {advanced
-            ? 'Choose a Market under Apply to for this template. A Property alone does not select a market.'
-            : 'This template needs a market, and this project has no markets. Write a query instead.'}
-        </p>
-      ) : null}
-    </div>
+      </Field>
+    </MissingMark>
   )
 }
 
-function SavedSourceField({
-  id,
-  label,
-  value,
-  options,
-  onChange,
-}: {
+function SavedSourceField({ id, label, value, options, missing, onChange }: {
   id: string
   label: string
   value: string
   options: readonly { id: string; label: string; detail: string }[]
+  missing?: string
   onChange: (value: string) => void
 }) {
   return (
-    <label className="block" htmlFor={id}>
-      <span className="text-label-12-strong text-secondary">{label}</span>
-      <select
-        id={id}
-        className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="">Choose a saved query</option>
-        {options.map(option => <option key={option.id} value={option.id}>{option.label} · {option.detail}</option>)}
-      </select>
-    </label>
+    <MissingMark missing={missing}>
+      <Field size="wide" label={label} htmlFor={id} error={missing} help="Only the query is added, not its answer.">
+        <select id={id} aria-invalid={missing ? true : undefined} value={value} onChange={(event) => onChange(event.target.value)}>
+          <option value="">Choose a saved query</option>
+          {options.map(option => <option key={option.id} value={option.id}>{option.label} · {option.detail}</option>)}
+        </select>
+      </Field>
+    </MissingMark>
   )
 }
 
@@ -2048,147 +2064,123 @@ function contextLabel(context: QueryTrackingContextInput): string {
   return `${context.location ?? 'No location'} · ${engines}`
 }
 
-function TrackingContextSelector({
-  workspace,
-  draft,
-  onDraftChange,
-}: {
-  workspace: QueryTrackingWorkspaceResponse
-  draft: TrackingDraft
-  onDraftChange: (draft: TrackingDraft) => void
-}) {
+function ContextField({ workspace, draft, missing, onDraftChange }: DraftFieldProps & { workspace: QueryTrackingWorkspaceResponse; missing?: string }) {
   const options = useMemo(
     () => uniqueContextInputs([...workspace.defaultContexts.map(contextInput), ...draft.contexts]),
     [draft.contexts, workspace.defaultContexts],
   )
-  const selected = draft.contexts.length === 1 ? contextKey(draft.contexts[0]!) : draft.contexts.length > 1 ? '__existing__' : ''
 
   return (
-    <label className="block" htmlFor="tracking-query-context">
-      <span className="text-label-12-strong text-secondary">Location and engines</span>
-      <select
-        id="tracking-query-context"
-        aria-label="Location and engines"
-        className="mt-1 h-9 w-full rounded-md border border-default bg-surface px-3 text-label-14 text-strong focus:border-mono-500 focus:outline-none focus:ring-1 focus:ring-mono-500"
-        value={selected}
-        onChange={event => {
-          const selectedContext = options.find(context => contextKey(context) === event.target.value)
-          const next = event.target.value === '__existing__'
-            ? draft.contexts
-            : selectedContext ? [selectedContext] : []
-          onDraftChange({ ...draft, contexts: next })
-        }}
+    <MissingMark missing={missing}>
+      <Field
+        size="wide"
+        label="Location and engines"
+        htmlFor="tracking-query-context"
+        error={missing}
+        help={options.length === 0 ? 'This project has no answer engine yet. Connect one in Project settings.' : 'Where the query is asked from, and which engines answer it.'}
       >
-        <option value="">Choose a location and engines</option>
-        {draft.contexts.length > 1 ? <option value="__existing__">Keep {draft.contexts.length} existing contexts</option> : null}
-        {options.map(context => <option key={contextKey(context)} value={contextKey(context)}>{contextLabel(context)}</option>)}
-      </select>
-      <span className="mt-1 block text-label-12 text-secondary">
-        {options.length === 0 ? 'No configured measurement context is available.' : 'Choose where this query will be measured.'}
-      </span>
-    </label>
+        <select
+          id="tracking-query-context"
+          aria-invalid={missing ? true : undefined}
+          value={draft.contexts[0] ? contextKey(draft.contexts[0]) : ''}
+          onChange={event => {
+            const chosen = options.find(context => contextKey(context) === event.target.value)
+            onDraftChange({ ...draft, contexts: chosen ? [chosen] : [] })
+          }}
+        >
+          <option value="">Choose a location and engines</option>
+          {options.map(context => <option key={contextKey(context)} value={contextKey(context)}>{contextLabel(context)}</option>)}
+        </select>
+      </Field>
+    </MissingMark>
   )
 }
 
-function AssignmentSelector({
-  workspace,
-  draft,
-  onDraftChange,
-}: {
-  workspace: QueryTrackingWorkspaceResponse
-  draft: TrackingDraft
-  onDraftChange: (draft: TrackingDraft) => void
-}) {
-  const { canWrite } = useAccount()
-  const [filter, setFilter] = useState('')
-  const [changingDestination, setChangingDestination] = useState(() => draft.wholeSite || draft.targetKeys.length !== 1 || draft.groupKeys.length > 0 || draft.marketKeys.length > 0)
-  const options = useMemo(() => [
-    ...workspace.targets.map(target => ({ kind: 'target' as const, key: target.stableKey, label: target.label, detail: 'Property' })),
-    ...workspace.groups.map(group => ({ kind: 'group' as const, key: group.stableKey, label: group.label, detail: 'Group' })),
-    ...workspace.markets.map(market => ({ kind: 'market' as const, key: market.stableKey, label: market.label, detail: 'Market' })),
-  ], [workspace.groups, workspace.markets, workspace.targets])
-  const normalizedFilter = filter.trim().toLocaleLowerCase()
-  const visible = normalizedFilter ? options.filter(option => `${option.label} ${option.detail}`.toLocaleLowerCase().includes(normalizedFilter)) : options
-  const hasAudience = draft.targetKeys.length + draft.groupKeys.length + draft.marketKeys.length > 0
+/** Which Properties a new query is checked for: all of them, or ticked groups, markets and single ones. */
+function DestinationField({ workspace, draft, missing, onDraftChange }: DraftFieldProps & { workspace: QueryTrackingWorkspaceResponse; missing?: string }) {
+  // A form opened from a Property's view starts with that Property, and shows the others on request.
+  const [picking, setPicking] = useState(() => draft.wholeSite || draft.targetKeys.length !== 1 || draft.groupKeys.length > 0 || draft.marketKeys.length > 0)
+  const fieldRef = useRef<HTMLFieldSetElement>(null)
+  const focusChoices = useRef(false)
+  useEffect(() => {
+    if (picking && focusChoices.current) fieldRef.current?.querySelector('input')?.focus()
+    focusChoices.current = false
+  }, [picking])
 
-  function toggle(kind: 'target' | 'group' | 'market', key: string, checked: boolean) {
-    const field = kind === 'target' ? 'targetKeys' : kind === 'group' ? 'groupKeys' : 'marketKeys'
-    const values = draft[field]
-    onDraftChange({ ...draft, wholeSite: false, [field]: checked ? [...values, key] : values.filter(value => value !== key) })
-  }
-
-  function isChecked(kind: 'target' | 'group' | 'market', key: string): boolean {
-    return (kind === 'target' ? draft.targetKeys : kind === 'group' ? draft.groupKeys : draft.marketKeys).includes(key)
-  }
-
-  if (!changingDestination) {
-    const target = workspace.targets.find(candidate => candidate.stableKey === draft.targetKeys[0])
-    return (
-      <fieldset className="self-start material-base p-3">
-        <legend className="px-1 text-label-12-strong text-secondary">Apply to</legend>
-        <div className="flex items-center justify-between gap-3">
-          <p className="text-copy-14 text-strong">Property: {target?.label ?? draft.targetKeys[0]}</p>
-          <Button type="button" variant="ghost" size="sm" aria-label="Change tracking destination" onClick={() => setChangingDestination(true)}>Change</Button>
-        </div>
-      </fieldset>
-    )
-  }
+  const { targets, groups, markets } = workspace
+  const several = groups.length + markets.length > 0
+  const ticked = [
+    ...(draft.groupKeys.length > 0 ? [counted(draft.groupKeys.length, 'group')] : []),
+    ...(draft.marketKeys.length > 0 ? [counted(draft.marketKeys.length, 'market')] : []),
+    ...(draft.targetKeys.length > 0 ? [countedProperties(draft.targetKeys.length)] : []),
+  ]
 
   return (
-    <fieldset className="material-base p-3">
-      <legend className="px-1 text-label-12-strong text-secondary">Apply to</legend>
-      <p className="text-copy-14 text-secondary">Choose where this query should be tracked.</p>
-      {canWrite ? (
-        <label className="mt-3 flex min-h-9 items-center gap-2 rounded px-1 text-label-14 text-strong">
-          <input
-            type="checkbox"
-            checked={draft.wholeSite}
-            onChange={(event) => {
-              onDraftChange({ ...draft, wholeSite: event.target.checked, targetKeys: [], groupKeys: [], marketKeys: [] })
-            }}
+    <fieldset ref={fieldRef} data-missing={missing ? '' : undefined} className="min-w-0 max-w-[664px]">
+      <legend className="mb-1.5 text-copy-15-strong text-primary">Check for</legend>
+      {picking ? <>
+        <Tick
+          className="pl-0.5"
+          label={`Every Property (${targets.length.toLocaleString('en-US')})`}
+          checked={draft.wholeSite}
+          onChange={checked => onDraftChange({ ...draft, wholeSite: checked, targetKeys: [], groupKeys: [], marketKeys: [] })}
+        />
+        {draft.wholeSite ? null : (
+          <TickPicker
+            className="mt-1.5"
+            label={several ? 'Groups, markets and Properties' : 'Properties'}
+            searchLabel={several ? 'Find by name' : 'Find a Property'}
+            noMatch="Nothing matches this search."
+            summary={ticked.length > 0 ? `${ticked.join(', ')} ticked` : 'Nothing ticked'}
+            lists={[
+              {
+                id: 'groups',
+                heading: 'Groups',
+                options: groups.map(group => ({ id: group.stableKey, name: `${group.label} (${group.targetKeys.length})` })),
+                value: draft.groupKeys,
+                onChange: groupKeys => onDraftChange({ ...draft, groupKeys }),
+              },
+              {
+                id: 'markets',
+                heading: 'Markets',
+                note: 'with their own location and engines',
+                options: markets.map(market => ({ id: market.stableKey, name: `${market.label} (${new Set(market.usageEdges.map(edge => edge.targetKey)).size})` })),
+                value: draft.marketKeys,
+                onChange: marketKeys => onDraftChange({ ...draft, marketKeys }),
+              },
+              {
+                id: 'properties',
+                heading: several ? 'Properties' : undefined,
+                options: targets.map(target => ({ id: target.stableKey, name: target.label })),
+                value: draft.targetKeys,
+                onChange: targetKeys => onDraftChange({ ...draft, targetKeys }),
+              },
+            ]}
           />
-          Every Property ({workspace.targets.length})
-        </label>
-      ) : null}
-      {!draft.wholeSite && !hasAudience ? <p role="status" className="mt-2 text-copy-14 text-caution">Choose at least one Property, group, or market.</p> : null}
-      <p className="mt-2 text-copy-14 text-secondary">Group: properties grouped together. Market: search context.</p>
-      <DataTableSearch value={filter} onChange={setFilter} label="Filter assignments" placeholder="Search Properties, Groups, Markets" className="mt-3" />
-      <div className="mt-3 max-h-64 space-y-1 overflow-y-auto pr-1">
-        {visible.length === 0 ? <p className="px-1 py-2 text-copy-14 text-muted">No assignment matches that search.</p> : visible.map(option => (
-          <label key={`${option.kind}:${option.key}`} className="flex min-h-9 items-center gap-2 rounded px-1 py-1 text-label-14 text-strong hover:bg-surface-hover">
-            <input
-              type="checkbox"
-              aria-label={`${option.label}, ${option.detail}`}
-              checked={isChecked(option.kind, option.key)}
-              onChange={(event) => toggle(option.kind, option.key, event.target.checked)}
-            />
-            <span className="min-w-0 flex-1 truncate">{option.label}</span>
-            <span className="text-label-12 text-muted">{option.detail}</span>
-          </label>
-        ))}
-      </div>
+        )}
+      </> : (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="text-copy-15 text-primary">{targets.find(target => target.stableKey === draft.targetKeys[0])?.label ?? draft.targetKeys[0]}</span>
+          <Button type="button" variant="outline" size="sm" aria-label="Change what this query is checked for" onClick={() => { focusChoices.current = true; setPicking(true) }}>Change</Button>
+        </div>
+      )}
+      {missing ? <small role="alert" className="mt-1.5 block text-copy-14 text-negative">{missing}</small> : null}
     </fieldset>
   )
 }
 
-function ComposerActions({
-  canReview,
-  isPreviewing,
-  onCancel,
-  onReview,
-}: {
-  canReview: boolean
+function ComposerActions({ isPreviewing, onCancel, onReview }: {
   isPreviewing: boolean
   onCancel: () => void
   onReview: () => void
 }) {
   return (
-    <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-default pt-4">
-      <WriteButton type="button" size="sm" disabled={!canReview} onClick={onReview}>
+    <div className="mt-6 flex flex-wrap items-center gap-3">
+      <WriteButton type="button" className={ACTION} disabled={isPreviewing} onClick={onReview}>
         {isPreviewing ? 'Reviewing…' : 'Review changes'}
       </WriteButton>
-      <Button type="button" variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
-      <p className="text-copy-14 text-secondary">Publishing does not run a check.</p>
+      <Button type="button" variant="outline" className={ACTION} onClick={onCancel}>Cancel</Button>
+      <p className="text-copy-14 text-secondary">This does not start a check.</p>
     </div>
   )
 }
@@ -2207,12 +2199,7 @@ function TrackingPreview({
   onConfirm: () => void
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null)
-  useEffect(() => {
-    const heading = headingRef.current
-    if (!heading) return
-    if (typeof heading.scrollIntoView === 'function') heading.scrollIntoView({ block: 'start' })
-    heading.focus({ preventScroll: true })
-  }, [preview])
+  useEffect(() => goToHeading(headingRef.current), [preview])
   const hasChanges = !preview.diff.noOp
   // An advanced commit writes a new revision with no continuity link, so
   // location and competitor reads blank while AI Visibility falls back.
@@ -2227,29 +2214,25 @@ function TrackingPreview({
     { label: 'Reused', rows: preview.diff.reused },
   ].filter(group => group.rows.length > 0)
   return (
-    <Card className="surface-card">
-      <div className="section-head section-head-inline gap-4">
-        <div>
-          <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-24">{hasChanges ? 'Confirm tracked query changes' : 'No tracking changes'}</h3>
-          <p className="mt-1 text-copy-14-strong text-strong">{previewWorkloadLine(preview)}</p>
-          <p className="mt-1 text-copy-14 text-secondary">{subcopy}</p>
-        </div>
-        <ToneBadge tone={hasChanges ? 'caution' : 'neutral'}>{hasChanges ? 'Ready to confirm' : 'No-op'}</ToneBadge>
-      </div>
-      {changed.length > 0 ? <div className="mt-4 space-y-4">
+    <div className={PANEL}>
+      <h3 ref={headingRef} tabIndex={-1} className="scroll-mt-24 text-heading-18 text-primary outline-none">{hasChanges ? 'Confirm tracked query changes' : 'No tracking changes'}</h3>
+      <p className="mt-2 text-copy-15-strong text-primary">{previewWorkloadLine(preview)}</p>
+      <p className="mt-1 max-w-[664px] text-copy-15 text-secondary">{subcopy}</p>
+      {changed.length > 0 ? <div className="mt-5 space-y-5">
         {changed.map(group => <PreviewChangeList key={group.label} label={group.label} rows={group.rows} workspace={workspace} tracked={preview.tracked} />)}
       </div> : null}
-      {preview.diff.unchanged.length > 0 ? <details className="mt-4 border-t border-default pt-2 text-label-14 text-secondary">
-        <summary className="min-h-11 cursor-pointer py-3">{preview.diff.unchanged.length} unchanged {preview.diff.unchanged.length === 1 ? 'query' : 'queries'}</summary>
-        <PreviewChangeList label="Unchanged" rows={preview.diff.unchanged} workspace={workspace} tracked={preview.tracked} />
-      </details> : null}
-      <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-default pt-4">
-        <WriteButton type="button" size="sm" disabled={!hasChanges || isCommitting || sweepActive} onClick={onConfirm}>
+      {preview.diff.unchanged.length > 0 ? (
+        <Fold className="mt-4" summary={`${preview.diff.unchanged.length} unchanged ${preview.diff.unchanged.length === 1 ? 'query' : 'queries'}`}>
+          <PreviewChangeList label="Unchanged" rows={preview.diff.unchanged} workspace={workspace} tracked={preview.tracked} />
+        </Fold>
+      ) : null}
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <WriteButton type="button" className={ACTION} disabled={!hasChanges || isCommitting || sweepActive} onClick={onConfirm}>
           {isCommitting ? 'Confirming…' : 'Confirm changes'}
         </WriteButton>
         {hasChanges && sweepActive ? <p role="status" className="text-copy-14 text-caution">A check is queued or running. Publish after it finishes.</p> : null}
       </div>
-    </Card>
+    </div>
   )
 }
 
@@ -2284,11 +2267,11 @@ function PreviewChangeList({
   const labels = useMemo(() => assignmentLabels(workspace), [workspace])
   return (
     <section aria-label={`${label} queries`}>
-      <p className="text-copy-13-strong text-secondary">{rows.length} {label.toLocaleLowerCase()}</p>
-      <ul className="mt-2 divide-y divide-default">
-        {rows.map(row => <li key={`${label}:${row.queryId}`} className="py-2 text-label-14">
-          <p className="text-copy-14-strong text-strong">{row.queryText}</p>
-          <p className="mt-1 text-secondary">{label === 'Removed'
+      <p className="text-copy-14 text-secondary">{rows.length} {label.toLocaleLowerCase()}</p>
+      <ul className="mt-1 divide-y divide-(--line-row)">
+        {rows.map(row => <li key={`${label}:${row.queryId}`} className="py-2">
+          <p className="text-copy-15-strong text-primary">{row.queryText}</p>
+          <p className="text-copy-14 text-secondary">{label === 'Removed'
             // `tracked` is the post-change state, so its scopes describe what survives.
             ? `${row.assignmentCount} ${row.assignmentCount === 1 ? 'assignment' : 'assignments'} removed`
             : previewRowDetail(row, tracked, labels)}</p>
@@ -2303,9 +2286,8 @@ function PreviewClassifications({ row, workspace }: { row?: QueryTrackingTracked
   if (!row?.assignments.length) return null
   const propertyCount = new Set(row.assignments.map(assignment => assignment.targetKey)).size
   return (
-    <details className="mt-2 text-secondary">
-      <summary className="min-h-11 cursor-pointer py-3 text-label-14-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-500">Classifications · {propertyCount} {propertyCount === 1 ? 'property' : 'properties'}</summary>
-      <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+    <Fold className="mt-1" summary={`Classifications · ${propertyCount} ${propertyCount === 1 ? 'property' : 'properties'}`}>
+      <ul className="max-h-40 space-y-1 overflow-y-auto">
         {row.assignments.map((assignment, index) => {
           const target = workspace.targets.find(candidate => candidate.stableKey === assignment.targetKey)?.label ?? assignment.targetKey
           const queryClass = assignment.queryClass === 'branded' ? 'Branded' : assignment.queryClass === 'non-brand' ? 'Non-brand' : 'Unknown'
@@ -2313,7 +2295,7 @@ function PreviewClassifications({ row, workspace }: { row?: QueryTrackingTracked
           return <li key={`${assignment.targetKey}:${index}`}>{[target, queryClass, contexts].filter(Boolean).join(' · ')}</li>
         })}
       </ul>
-    </details>
+    </Fold>
   )
 }
 

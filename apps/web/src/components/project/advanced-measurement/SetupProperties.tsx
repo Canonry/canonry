@@ -20,7 +20,7 @@ import {
   type SetupGroup, type SetupGroupInput, type SetupNewProperty, type SetupProperty, type SetupPropertyNames,
 } from './setup-model.js'
 import {
-  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, LIST_UNDER_BAR, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
+  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, LIST_UNDER_BAR, PANEL, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
   TickAllHead, TickAllLine, TickCell, ViewerNotice, type AdvancedMeasurementAccess,
 } from './setup-parts.js'
 import { counted, countedProperties, countNamesLabel, listed, pageAddress } from './setup-text.js'
@@ -232,7 +232,7 @@ export function AdvancedMeasurementPropertiesStep({
 
       {viewer ? <ViewerNotice /> : null}
       {viewer || panel === null ? null : (
-        <div className="rounded-xl border border-(--line-control) bg-(--card) p-5 sm:p-6">
+        <div className={PANEL}>
           {panel === 'add'
             ? <AddPropertyForm onAdd={onAddProperty} onClose={closePanel} />
             : <GroupMembershipImportPanel value={membershipImport} />}

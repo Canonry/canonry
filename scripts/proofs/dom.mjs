@@ -822,7 +822,8 @@ export function domClaims() {
       check(track, 'TrackedQueriesWorkspace', action, '(and canWrite (not isCommitting))')
     }
     check(track, 'TrackedQueriesWorkspace', 'openAdd', '(and canWrite (not isCommitting))')
-    check(track, 'ComposerActions', 'onReview', '(and canWrite canReview)')
+    // Review stays on while input is missing: pressing it says what, at the field that needs it.
+    check(track, 'ComposerActions', 'onReview', '(and canWrite (not isPreviewing))')
     check(track, 'TrackingPreview', 'onConfirm', '(and canWrite (not (or preview_diff_noOp sweepActive isCommitting)))', { expand: ['hasChanges'] })
 
     // Initial and resumed setups may launch work only with affirmative, current admission.

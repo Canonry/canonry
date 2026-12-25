@@ -18,7 +18,7 @@ import {
   type SetupNewQueries, type SetupQuery,
 } from './setup-model.js'
 import {
-  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, LIST_UNDER_BAR, OpenPoint, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
+  ACTION, BAR_FIRST_LINE, CELL, CountedFilter, HEAD_CELL, HEAD_ROW, LIST_UNDER_BAR, OpenPoint, PANEL, ROW, SelectionBar, StepActions, StepHeading, TABLE, TICKED_CELL,
   TickAllHead, TickAllLine, TickCell, ViewerNotice, type AdvancedMeasurementAccess,
 } from './setup-parts.js'
 import { counted, countedProperties, listed } from './setup-text.js'
@@ -195,7 +195,7 @@ export function AdvancedMeasurementQueriesStep({
 
       {viewer ? <ViewerNotice /> : null}
       {viewer || !onAddQueries || !addPanelOpen ? null : (
-        <div className="rounded-xl border border-(--line-control) bg-(--card) p-5 sm:p-6">
+        <div className={PANEL}>
           <AddQueries
             value={newQueries}
             onChange={setNewQueries}
@@ -310,7 +310,7 @@ export function AdvancedMeasurementQueriesStep({
         <SelectionBar label="Selected queries" wide onClear={() => onSelectedQueryIdsChange([])}>
           {audience.kind === 'specific' ? (
             <PropertyPicker
-              className="basis-full border-b border-(--line-row) pb-3"
+              className="basis-full border-b border-(--line-row) pb-3 max-sm:[&>div:first-of-type]:pr-9"
               label="Properties to check for"
               properties={properties}
               value={audience.propertyIds}

@@ -165,7 +165,7 @@ describe('Tracked queries by topic', () => {
     renderQueries()
     await groupedTable()
     expect(screen.queryByRole('columnheader', { name: 'Measurement' })).toBeNull()
-    expect(screen.getByText('4 queries').closest('p')!.textContent).toBe('4 queries, all Awaiting check for current setup')
+    expect(screen.getByText('4 queries').parentElement!.textContent).toBe('4 queries, all Awaiting check for current setup')
     expect(screen.getAllByText('Awaiting check for current setup')).toHaveLength(1)
   })
 
@@ -174,7 +174,7 @@ describe('Tracked queries by topic', () => {
     renderQueries()
     await groupedTable()
     expect(screen.getByRole('columnheader', { name: 'Measurement' })).toBeTruthy()
-    expect(screen.getByText('4 queries').closest('p')!.textContent).toBe('4 queries')
+    expect(screen.getByText('4 queries').parentElement!.textContent).toBe('4 queries')
     const row = (query: string) => screen.getByText(query).closest('tr')!
     expect(within(row('Walk-in clinic hours')).getByText('Awaiting check for current setup')).toBeTruthy()
     expect(within(row('Therapy near me')).queryByText('Measured')).toBeNull()

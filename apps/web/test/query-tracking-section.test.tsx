@@ -358,7 +358,7 @@ function installScrollSpy() {
   return scrollIntoView
 }
 
-test('leaves no audience after the last property is unchecked and requires an explicit Every location choice', async () => {
+test('leaves no destination after the last Property is unticked and requires an explicit Every Property choice', async () => {
   const requests: unknown[] = []
   installWorkspaceApi((path, body) => {
     if (path.endsWith('/query-tracking/preview')) {
@@ -373,17 +373,22 @@ test('leaves no audience after the last property is unchecked and requires an ex
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'How does Acme compare?' } })
   chooseContext()
   const review = screen.getByRole('button', { name: 'Review changes' })
-  expect(review.hasAttribute('disabled')).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'Change tracking destination' }))
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme, Property' }))
-  expect((screen.getByRole('checkbox', { name: 'Every Property (1)' }) as HTMLInputElement).checked).toBe(false)
-  expect(screen.getByText('Choose at least one Property, group, or market.')).toBeTruthy()
-  expect(review.hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Change what this query is checked for' }))
+  const everyProperty = screen.getByRole('checkbox', { name: 'Every Property (1)' })
+  // The button that opened the choices is gone, so the first of them has the focus.
+  expect(document.activeElement).toBe(everyProperty)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme' }))
+  expect(everyProperty).toHaveProperty('checked', false)
+  expect(screen.queryByRole('alert')).toBeNull()
   fireEvent.click(review)
+  expect(screen.getByRole('alert').textContent).toBe('Tick at least one Property, group or market.')
+  expect(document.activeElement).toBe(everyProperty)
   expect(requests).toEqual([])
 
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Every Property (1)' }))
-  expect(review.hasAttribute('disabled')).toBe(false)
+  fireEvent.click(everyProperty)
+  expect(screen.queryByRole('alert')).toBeNull()
+  // Every Property says it all, so the single ones are put away.
+  expect(screen.queryByRole('checkbox', { name: 'Acme' })).toBeNull()
   fireEvent.click(review)
   await screen.findByRole('heading', { name: 'Confirm tracked query changes' })
   expect(requests).toEqual([{
@@ -393,7 +398,7 @@ test('leaves no audience after the last property is unchecked and requires an ex
   }])
 })
 
-test('starts a project-scope Add with no destination chosen and Review disabled', async () => {
+test('names what is missing at its field, and only once someone asks for a review', async () => {
   const requests: unknown[] = []
   installWorkspaceApi((path, body) => {
     requests.push({ path, body })
@@ -401,23 +406,43 @@ test('starts a project-scope Add with no destination chosen and Review disabled'
   })
   renderWorkspace()
   await screen.findByText('Acme pricing')
-  fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
+  const add = screen.getByRole('button', { name: 'Add query' })
+  fireEvent.click(add)
+
+  const checkFor = screen.getByRole('group', { name: 'Check for' })
+  expect(within(checkFor).getAllByRole('checkbox')).toHaveLength(4)
+  for (const name of ['Every Property (1)', 'Acme', 'North East (1)', 'New York (1)']) {
+    expect(within(checkFor).getByRole('checkbox', { name })).toHaveProperty('checked', false)
+  }
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1)
+
+  const review = screen.getByRole('button', { name: 'Review changes' })
+  const alerts = () => screen.queryAllByRole('alert').map(alert => alert.textContent)
+  fireEvent.click(review)
+  expect(alerts()).toEqual(['Write a query.', 'Tick at least one Property, group or market.', 'Choose a location and engines.'])
+  expect(document.activeElement).toBe(screen.getByLabelText('Query'))
+
+  // Each line goes once its field is filled, and the next review starts at the first one left.
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'How does Acme compare?' } })
   chooseContext()
-
-  const applyTo = screen.getByRole('group', { name: 'Apply to' })
-  expect(within(applyTo).getAllByRole('checkbox')).toHaveLength(4)
-  for (const name of ['Every Property (1)', 'Acme, Property', 'North East, Group', 'New York, Market']) {
-    expect(within(applyTo).getByRole('checkbox', { name })).toHaveProperty('checked', false)
-  }
-  expect(within(applyTo).getByText('Choose at least one Property, group, or market.')).toBeTruthy()
-  const review = screen.getByRole('button', { name: 'Review changes' })
-  expect(review.hasAttribute('disabled')).toBe(true)
+  expect(alerts()).toEqual(['Tick at least one Property, group or market.'])
   fireEvent.click(review)
+  expect(document.activeElement).toBe(within(checkFor).getByRole('checkbox', { name: 'Every Property (1)' }))
   expect(requests).toEqual([])
+
+  // The button above the list leads back to the open form and what is typed in it.
+  fireEvent.click(add)
+  expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Add query' }))
+  expect(screen.getByLabelText('Query')).toHaveProperty('value', 'How does Acme compare?')
+
+  // A form that is opened again starts without them.
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(add)
+  expect(alerts()).toEqual([])
 })
 
-test('sends Every location as the explicit list of every location key', async () => {
+test('sends Every Property as the explicit list of every Property key', async () => {
   const data = workspace()
   data.targets.push({ stableKey: 'beta', label: 'Beta' }, { stableKey: 'gamma', label: 'Gamma' })
   let previewBody: unknown
@@ -449,9 +474,9 @@ test('sends Every location as the explicit list of every location key', async ()
 })
 
 test.each([
-  ['property', 'acme', 'Acme, Property', { targetKeys: ['acme'] }],
-  ['group', 'north-east', 'North East, Group', { groupKeys: ['north-east'] }],
-  ['market', 'new-york', 'New York, Market', { marketKeys: ['new-york'] }],
+  ['property', 'acme', 'Acme', { targetKeys: ['acme'] }],
+  ['group', 'north-east', 'North East (1)', { groupKeys: ['north-east'] }],
+  ['market', 'new-york', 'New York (1)', { marketKeys: ['new-york'] }],
 ] as const)('pre-ticks only the selected %s when Add opens from its view', async (scope, key, checkbox, audience) => {
   let previewBody: unknown
   installWorkspaceApi((path, body) => {
@@ -465,12 +490,12 @@ test.each([
   await screen.findByText('Acme pricing')
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'Which platform fits our team?' } })
-  const change = screen.queryByRole('button', { name: 'Change tracking destination' })
+  const change = screen.queryByRole('button', { name: 'Change what this query is checked for' })
   if (change) fireEvent.click(change)
 
-  const applyTo = screen.getByRole('group', { name: 'Apply to' })
-  for (const name of ['Every Property (1)', 'Acme, Property', 'North East, Group', 'New York, Market']) {
-    expect(within(applyTo).getByRole('checkbox', { name })).toHaveProperty('checked', name === checkbox)
+  const checkFor = screen.getByRole('group', { name: 'Check for' })
+  for (const name of ['Every Property (1)', 'Acme', 'North East (1)', 'New York (1)']) {
+    expect(within(checkFor).getByRole('checkbox', { name })).toHaveProperty('checked', name === checkbox)
   }
   if (scope !== 'market') chooseContext()
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
@@ -505,9 +530,6 @@ test('starts with the question, preserves written text, and keeps required measu
   expect(options.open).toBe(false)
   expect(screen.getByText('Measurement options', { selector: 'summary' })).toBeTruthy()
   expect(screen.getByLabelText('Location and engines').closest('details')).toBeNull()
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme, Property' }))
-  chooseContext()
-  expect(screen.getByRole('button', { name: 'Review changes' }).hasAttribute('disabled')).toBe(false)
 })
 
 test('opens Property Add with a compact destination and expands assignments only on Change', async () => {
@@ -517,14 +539,16 @@ test('opens Property Add with a compact destination and expands assignments only
   renderWorkspace({ selection: { measurementScope: 'property', measurementScopeKey: 'acme', queryClass: 'all' } })
   await screen.findByText('Acme pricing')
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
-  expect(screen.getByText('Property: Acme')).toBeTruthy()
-  expect(screen.getByText('Property: Acme').closest('fieldset')?.classList.contains('self-start')).toBe(true)
-  expect(screen.queryByRole('checkbox', { name: 'Property 223, Property' })).toBeNull()
+  expect(within(screen.getByRole('group', { name: 'Check for' })).getByText('Acme')).toBeTruthy()
+  expect(screen.queryByRole('checkbox', { name: 'Property 223' })).toBeNull()
   expect(screen.getByRole('combobox', { name: 'Location and engines' }).closest('details')).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: 'Change tracking destination' }))
-  expect(screen.getByRole('checkbox', { name: 'Acme, Property' })).toBeTruthy()
-  fireEvent.change(screen.getByRole('searchbox', { name: 'Filter assignments' }), { target: { value: 'Property 223' } })
-  expect(screen.getByRole('checkbox', { name: 'Property 223, Property' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Change what this query is checked for' }))
+  expect(screen.getByRole('checkbox', { name: 'Acme' })).toBeTruthy()
+  // The list is as long as the portfolio, so it opens in parts and the search covers all of it.
+  expect(screen.queryByRole('checkbox', { name: 'Property 223' })).toBeNull()
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Find by name' }), { target: { value: 'Property 223' } })
+  expect(screen.getByRole('checkbox', { name: 'Property 223' })).toBeTruthy()
+  expect(screen.queryByRole('checkbox', { name: 'Acme' })).toBeNull()
 })
 
 test.each(['group', 'market'] as const)('keeps the selected %s kind in the removal caption and leaves the scope picker to the context row', async kind => {
@@ -759,7 +783,7 @@ test('clears the previous confirmation while a changed draft awaits a new previe
   await screen.findByText('Acme pricing')
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'New question' } })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme, Property' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme' }))
   chooseContext()
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
   await screen.findByRole('heading', { name: 'Confirm tracked query changes' })
@@ -806,14 +830,12 @@ test('filters tracked queries by the URL-owned query type and exposes each assig
   expect(screen.queryByText('Best AEO platform')).toBeNull()
   expect(screen.getByText('1 query')).toBeTruthy()
 
-  const queryType = screen.getByRole('combobox', { name: 'Query type' })
-  expect(queryType).toHaveProperty('value', 'branded')
-  expect(within(queryType).getByRole('option', { name: 'All query types' })).toBeTruthy()
-  expect(within(queryType).getByRole('option', { name: 'Non-brand' })).toBeTruthy()
-  expect(within(queryType).getByRole('option', { name: 'Branded' })).toBeTruthy()
-  expect(within(queryType).getByRole('option', { name: 'Unclassified' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Branded' }))
+  const queryTypes = within(screen.getByRole('menu', { name: 'Query type' })).getAllByRole('menuitemradio')
+  expect(queryTypes.map(choice => choice.textContent)).toEqual(['All query types', 'Non-brand', 'Branded', 'Unclassified'])
+  expect(queryTypes.filter(choice => choice.getAttribute('aria-checked') === 'true').map(choice => choice.textContent)).toEqual(['Branded'])
 
-  fireEvent.change(queryType, { target: { value: 'non-brand' } })
+  fireEvent.click(queryTypes[1]!)
   expect(props.onSelectionChange).toHaveBeenCalledWith({ queryClass: 'non-brand' })
 
   const row = screen.getByText('Acme pricing').closest('tr')!
@@ -897,7 +919,7 @@ test.each(['simple', 'advanced'] as const)('shows the Source column in %s mode o
 
   const table = (await screen.findByText('Acme pricing')).closest('table')!
   expect(within(table).getAllByRole('columnheader').length).toBe(mode === 'advanced' ? 7 : 4)
-  expect(sourceCells(table)).toEqual([['Acme pricing', 'Manual'], ['Best AEO platform', 'Not recorded']])
+  expect(sourceCells(table)).toEqual([['Acme pricing', 'Added by hand'], ['Best AEO platform', 'Not recorded']])
 })
 
 test('keeps multi-property assignments compact in a large tracked table without a body scope picker', async () => {
@@ -935,7 +957,7 @@ test('focuses and scrolls an opened assignment editor without hijacking assignme
   expect(heading.getAttribute('tabindex')).toBe('-1')
   expect(document.activeElement).toBe(heading)
 
-  const group = screen.getByRole('checkbox', { name: 'North East, Group' })
+  const group = screen.getByRole('checkbox', { name: 'North East (1)' })
   group.focus()
   fireEvent.click(group)
   expect(document.activeElement).toBe(group)
@@ -958,8 +980,11 @@ test('requires a selected context for an advanced addition, then uses the server
   await screen.findByText('Acme pricing')
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'Acme pricing' } })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme, Property' }))
-  expect(screen.getByRole('button', { name: 'Review changes' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+  expect(screen.getByRole('alert').textContent).toBe('Choose a location and engines.')
+  expect(document.activeElement).toBe(screen.getByLabelText('Location and engines'))
+  expect(requests).toEqual([])
   chooseContext()
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
 
@@ -1005,7 +1030,8 @@ test('sends one explicitly selected context for a new advanced group assignment'
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'New group query' } })
   fireEvent.click(screen.getByRole('checkbox', { name: /^North East/ }))
-  expect(screen.getByRole('button', { name: 'Review changes' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+  expect(previewBody).toBeUndefined()
   chooseContext('New York')
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
 
@@ -1036,13 +1062,14 @@ test('requires an explicit context when a market is combined with a group', asyn
   await screen.findByText('Acme pricing')
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'Mixed scope query' } })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'New York, Market' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'New York (1)' }))
   expect(screen.queryByLabelText('Location and engines')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Review changes' }).hasAttribute('disabled')).toBe(false)
 
-  fireEvent.click(screen.getByRole('checkbox', { name: 'North East, Group' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'North East (1)' }))
+  expect(screen.getByText('1 group, 1 market ticked')).toBeTruthy()
   expect(screen.getByLabelText('Location and engines')).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Review changes' }).hasAttribute('disabled')).toBe(true)
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+  expect(previewBody).toBeUndefined()
   chooseContext()
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
 
@@ -1191,7 +1218,7 @@ test.each([
   })
   expect(screen.queryByLabelText('Query source')).toBeNull()
   expect(screen.queryByLabelText('Location and engines')).toBeNull()
-  expect(screen.queryByRole('checkbox', { name: 'Beta, Property' })).toBeNull()
+  expect(screen.queryByRole('checkbox', { name: 'Beta' })).toBeNull()
   expect(screen.getByText('Locations and engines stay unchanged.')).toBeTruthy()
 })
 
@@ -1294,12 +1321,12 @@ test('promotes a saved research query as source provenance, never an answer or a
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query source'), { target: { value: 'research' } })
   fireEvent.change(screen.getByLabelText('Saved research query'), { target: { value: 'research-query-1' } })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme, Property' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme' }))
   chooseContext()
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
 
   await screen.findByText('1 added')
-  expect(screen.getByText('Only the saved query is added.')).toBeTruthy()
+  expect(screen.getByText('Only the query is added, not its answer.')).toBeTruthy()
   expect(previewBody).toEqual({
     expectedWorkspaceVersion: workspaceVersion,
     additions: [{ input: { source: 'research', researchRunQueryId: 'research-query-1' }, audience: { targetKeys: ['acme'] }, contexts: [selectedContext] }],
@@ -1385,13 +1412,12 @@ test.each(['research', 'discovery'] as const)('tracks a selected saved %s result
   if (source === 'research') {
     expect(onSelectionChange).toHaveBeenCalledWith({ measurementScope: 'market', measurementScopeKey: 'new-york' })
     expect(screen.queryByLabelText('Location and engines')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Review changes' }).hasAttribute('disabled')).toBe(false)
   } else {
     expect(onSelectionChange).not.toHaveBeenCalled()
-    expect(screen.getByRole('checkbox', { name: 'Acme, Property' })).toHaveProperty('checked', false)
+    expect(screen.getByRole('checkbox', { name: 'Acme' })).toHaveProperty('checked', false)
     expect((screen.getByLabelText('Location and engines') as HTMLSelectElement).value).toBe('')
-    expect(screen.getByRole('button', { name: 'Review changes' }).hasAttribute('disabled')).toBe(true)
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Acme, Property' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Acme' }))
     chooseContext()
   }
   expect(writes).toEqual([])
@@ -1460,7 +1486,7 @@ test('sends an explicit class only when the operator overrides server classifica
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'Enterprise AEO platform' } })
   fireEvent.change(screen.getByLabelText('Classification'), { target: { value: 'non-brand' } })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme, Property' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme' }))
   chooseContext()
   fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
 
@@ -1504,23 +1530,25 @@ test('requires a market for a saved market template before sending its identity 
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   fireEvent.change(screen.getByLabelText('Query source'), { target: { value: 'template' } })
   fireEvent.change(screen.getByLabelText('Saved template'), { target: { value: 'template-market' } })
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme, Property' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Acme' }))
   chooseContext()
+  expect(screen.getByLabelText('Saved template').parentElement?.textContent).toContain('This template also needs a market. Tick one under Check for.')
+  expect(screen.queryByRole('alert')).toBeNull()
   const review = screen.getByRole('button', { name: 'Review changes' })
-  expect(review.hasAttribute('disabled')).toBe(true)
-  expect(screen.getByText('Choose a Market under Apply to for this template. A Property alone does not select a market.')).toBeTruthy()
   fireEvent.click(review)
+  expect(screen.getByRole('alert').textContent).toBe('Tick a market for this template.')
   expect(previewBody).toBeUndefined()
 
+  // Only the template asks for a market.
   fireEvent.change(screen.getByLabelText('Query source'), { target: { value: 'manual' } })
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'How does Acme compare?' } })
-  expect(review.hasAttribute('disabled')).toBe(false)
+  expect(screen.queryByRole('alert')).toBeNull()
   fireEvent.change(screen.getByLabelText('Query source'), { target: { value: 'template' } })
-  expect(review.hasAttribute('disabled')).toBe(true)
+  expect(screen.getByRole('alert').textContent).toBe('Tick a market for this template.')
 
-  fireEvent.click(screen.getByRole('checkbox', { name: 'New York, Market' }))
-  expect(review.hasAttribute('disabled')).toBe(false)
-  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'New York (1)' }))
+  expect(screen.queryByRole('alert')).toBeNull()
+  fireEvent.click(review)
 
   await screen.findByText('Confirm tracked query changes')
   expect(previewBody).toEqual({
@@ -1554,7 +1582,7 @@ test.each(['non-brand', 'branded'] as const)('keeps all Simple tracked rows visi
   expect(screen.queryByText('Unknown')).toBeNull()
 })
 
-test('keeps simple measurements classifier-only with no Apply to box and never submits an operator override', async () => {
+test('keeps simple measurements classifier-only with no Check for choices and never submits an operator override', async () => {
   let previewBody: Record<string, unknown> | undefined
   installWorkspaceApi((path, body) => {
     if (path === '/api/v1/projects/demo/query-tracking/preview') {
@@ -1569,7 +1597,7 @@ test('keeps simple measurements classifier-only with no Apply to box and never s
   fireEvent.click(screen.getByRole('button', { name: 'Add query' }))
   expect(screen.queryByLabelText('Classification')).toBeNull()
   expect(screen.queryByLabelText('Location and engines')).toBeNull()
-  expect(screen.queryByRole('group', { name: 'Apply to' })).toBeNull()
+  expect(screen.queryByRole('group', { name: 'Check for' })).toBeNull()
   expect(screen.queryByRole('checkbox')).toBeNull()
   expect(screen.queryByText('Measurement options')).toBeNull()
   fireEvent.change(screen.getByLabelText('Query'), { target: { value: 'How does Acme compare?' } })
@@ -1583,7 +1611,7 @@ test('keeps simple measurements classifier-only with no Apply to box and never s
   })
 })
 
-test('tells a simple project that a market template cannot be used, without naming Apply to', async () => {
+test('tells a simple project that a market template cannot be used, without naming Check for', async () => {
   const template = {
     id: 'template-market', projectId: 'project-demo', name: 'Market comparison', description: null,
     pattern: 'Best {property} provider in {market}', variables: ['property', 'market'],
@@ -1597,8 +1625,10 @@ test('tells a simple project that a market template cannot be used, without nami
   fireEvent.change(screen.getByLabelText('Query source'), { target: { value: 'template' } })
   fireEvent.change(screen.getByLabelText('Saved template'), { target: { value: 'template-market' } })
   expect(screen.getByText('This template needs a market, and this project has no markets. Write a query instead.')).toBeTruthy()
-  expect(screen.queryByText(/Apply to/)).toBeNull()
-  expect(screen.getByRole('button', { name: 'Review changes' }).hasAttribute('disabled')).toBe(true)
+  expect(screen.queryByText(/Check for/)).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Review changes' }))
+  expect(screen.getAllByRole('alert')).toHaveLength(1)
+  expect(document.activeElement).toBe(screen.getByLabelText('Saved template'))
 })
 
 
