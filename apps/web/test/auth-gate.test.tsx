@@ -687,8 +687,9 @@ describe('AuthGate', () => {
       expect(screen.getByText('Trying again…')).toBeTruthy()
       expect(again.disabled).toBe(true)
 
-      await act(async () => { answer?.(busy(42)) })
-      expect(screen.getByText('Next try in 42 seconds')).toBeTruthy()
+      // A short pause does not hide what the page already said.
+      await act(async () => { answer?.(busy(1)) })
+      expect(screen.getByText('Next try in 1 second')).toBeTruthy()
       expect(again.disabled).toBe(false)
       expectNoForm()
     })
@@ -727,6 +728,34 @@ describe('AuthGate', () => {
       const settled = { ...reads }
       await waitThrough(45_000)
       expect(reads).toEqual(settled)
+    })
+
+    test.each([1, 2, 3])('a server that asks for a pause of %i s again and again is named after about three seconds', async (seconds) => {
+      useSteppedTime()
+      serve(() => busy(seconds))
+      render(<AuthGate />)
+      await waitThrough(0)
+      expect(screen.getByText('Connecting to Canonry…')).toBeTruthy()
+      for (let passed = 0; passed < 3; passed += seconds) await waitThrough(seconds * 1_000)
+      expect(screen.getByRole('heading', { level: 1, name: 'Canonry is busy' })).toBeTruthy()
+    })
+
+    // A proxy or a network sign-in answers 200 with a page of its own.
+    test('a page that answers in place of the server is named, and never opens a form', async () => {
+      useSteppedTime()
+      let inTheWay = true
+      serve(() => inTheWay ? new Response('<!doctype html><title>Sign in to the network</title>', { headers: { 'content-type': 'text/html' } }) : null)
+      render(<AuthGate />)
+      await waitThrough(0)
+      await waitThrough(1_000)
+      await waitThrough(2_000)
+      expect(screen.getByRole('heading', { level: 1, name: 'Canonry is not answering' })).toBeTruthy()
+      expect(screen.getByText('Another page answered in its place, such as a network sign-in or a proxy with a wrong path. This page opens by itself once Canonry answers.')).toBeTruthy()
+      expectNoForm()
+
+      inTheWay = false
+      await waitThrough(4_000)
+      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
     })
 
     test('a server that asks for no pause, or for an hour, is asked again after a second or a minute', async () => {
@@ -1160,6 +1189,19 @@ describe('AuthGate', () => {
         handleAuthExpired()
       })
       await expectReloadMessage()
+    test('in an embed, an engine that asks for one second again and again gets the message after about three', async () => {
+      openEmbed()
+      useSteppedTime()
+      mockFetch(() => new Response('{}', { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '1' } }))
+      render(<AuthGate />)
+      await waitThrough(0)
+      await waitThrough(1_000)
+      await waitThrough(1_000)
+      expect(screen.queryByText(EMBED_RELOAD_COPY.heading)).toBeNull()
+      await waitThrough(1_000)
+      await expectReloadMessage()
+    })
+
       // Nothing in the frame can bring the dashboard back, so it asks nothing more.
       const readsAtMessage = sessionReads
       await act(async () => {

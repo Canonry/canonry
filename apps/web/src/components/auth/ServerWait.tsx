@@ -5,8 +5,8 @@ import { ApiError } from '../../api.js'
 import { Button } from '../ui/button.js'
 import { CardContent, CardHeader } from '../ui/card.js'
 
-/** Waits up to this long pass without a word, so a short interruption shows nothing but "Connecting". */
-const QUIET_WAIT_MS = 2_000
+/** This much time passes without a word, so a short interruption shows nothing but "Connecting". */
+const QUIET_MS = 3_000
 const SHORTEST_WAIT_MS = 1_000
 /** The gate's own pauses grow up to this one. */
 const LONGEST_BACKOFF_MS = 30_000
@@ -15,22 +15,47 @@ const LONGEST_WAIT_MS = 60_000
 
 /** The server could not say who is signed in, so the gate asks again at `nextTryAt`. */
 export interface ServerWait {
-  /** It gets too many requests, and is not down. */
-  busy: boolean
+  /** `busy`: it gets too many requests. `other-page`: something in front of it answered with a page. */
+  reason: 'busy' | 'silent' | 'other-page'
   /** How often in a row it has not answered. */
   failures: number
+  /** When it did not answer for the first time. */
+  since: number
   nextTryAt: number
   /** The wait is long enough to say something about it. */
   shown: boolean
 }
 
+const REASON_COPY: Record<ServerWait['reason'], { title: string; text: string }> = {
+  busy: {
+    title: 'Canonry is busy',
+    text: 'Too many pages were opened in a short time. This page opens by itself.',
+  },
+  silent: {
+    title: 'Canonry is not answering',
+    text: 'The server may be restarting, or the connection may be down. This page opens by itself.',
+  },
+  'other-page': {
+    title: 'Canonry is not answering',
+    text: 'Another page answered in its place, such as a network sign-in or a proxy with a wrong path. This page opens by itself once Canonry answers.',
+  },
+}
+
 /**
  * True when a failed read says nothing about who is signed in: too many
- * requests, a failure of the server's own, or no connection. Such a read is
- * asked again. Only an answer may lead to a sign-in or setup form.
+ * requests, a failure of the server's own, another page in its place, or no
+ * connection. Such a read is asked again. Only an answer may lead to a sign-in
+ * or setup form.
  */
 export function isWithoutAnswer(error: unknown): boolean {
   return !(error instanceof ApiError) || isRetryableHttpError({ status: error.statusCode })
+}
+
+function waitReason(error: unknown): ServerWait['reason'] {
+  if (error instanceof ApiError) return error.statusCode === 429 ? 'busy' : 'silent'
+  // A page where JSON was due does not parse.
+  const unreadable = typeof error === 'object' && error !== null && 'name' in error && error.name === 'SyntaxError'
+  return unreadable ? 'other-page' : 'silent'
 }
 
 /** The next wait: as long as the server asked for, else 1, 2, 4 and so on up to 30 seconds. */
@@ -38,12 +63,15 @@ export function nextServerWait(previous: ServerWait | null, error: unknown, now:
   const failures = (previous?.failures ?? 0) + 1
   const pause = retryAfterDelayMs(error, now)
     ?? backoffDelayMs(failures - 1, { jitter: false, maxDelayMs: LONGEST_BACKOFF_MS })
-  const delayMs = Math.min(LONGEST_WAIT_MS, Math.max(SHORTEST_WAIT_MS, pause))
+  const nextTryAt = now + Math.min(LONGEST_WAIT_MS, Math.max(SHORTEST_WAIT_MS, pause))
+  const since = previous?.since ?? now
   return {
-    busy: error instanceof ApiError && error.statusCode === 429,
+    reason: waitReason(error),
     failures,
-    nextTryAt: now + delayMs,
-    shown: previous?.shown === true || delayMs > QUIET_WAIT_MS,
+    since,
+    nextTryAt,
+    // Many short pauses are a long wait too. Once shown it stays, also when "Try again" cuts a pause short.
+    shown: previous?.shown === true || nextTryAt - since > QUIET_MS,
   }
 }
 
@@ -59,15 +87,12 @@ function useSecondsUntil(time: number): number {
 
 export function ServerWaitCard({ wait, onTryNow }: { wait: ServerWait; onTryNow: () => void }) {
   const seconds = useSecondsUntil(wait.nextTryAt)
+  const { title, text } = REASON_COPY[wait.reason]
   return (
     <>
       <CardHeader role="status">
-        <h1 className="text-heading-24 text-primary">{wait.busy ? 'Canonry is busy' : 'Canonry is not answering'}</h1>
-        <p className="supporting-copy">
-          {wait.busy
-            ? 'Too many pages were opened in a short time. This page opens by itself.'
-            : 'The server may be restarting, or the connection may be down. This page opens by itself.'}
-        </p>
+        <h1 className="text-heading-24 text-primary">{title}</h1>
+        <p className="supporting-copy">{text}</p>
       </CardHeader>
       <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-2">
         <Button type="button" disabled={seconds === 0} onClick={onTryNow}>Try again</Button>
