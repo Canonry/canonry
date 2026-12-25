@@ -946,7 +946,7 @@ export function OverviewPage() {
 
   if ((isError || loadFailed) && !safeDashboard) {
     return (
-      <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room max-sm:px-4 max-sm:py-4'}>
+      <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room'}>
         <h1 className="page-title mb-8 text-heading-30 text-primary">Overview</h1>
         <FailedReads reads={[{ refetch }]}>Could not load your projects.</FailedReads>
       </div>
@@ -955,7 +955,7 @@ export function OverviewPage() {
 
   if (!safeDashboard || isLoading) {
     return (
-      <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room max-sm:px-4 max-sm:py-4'} aria-busy="true">
+      <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room'} aria-busy="true">
         <div className="mb-10 flex items-start justify-between gap-4">
           <div className="space-y-2">
             <div className="h-8 w-36 animate-pulse rounded-lg bg-(--card)" />
@@ -999,7 +999,7 @@ export function OverviewPage() {
   const sortByColumn = (metric: OverviewMetric) => updatePrefs({ metric, order: columnDir(metric) === 'desc' ? 'lowest' : 'highest' })
 
   return (
-    <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room max-sm:px-4 max-sm:py-4'} data-overview>
+    <div className={embedded ? 'max-w-[1840px] px-6 py-5' : 'page-room'} data-overview>
       <header className="mb-10 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="page-title text-heading-30 text-primary">Overview</h1>

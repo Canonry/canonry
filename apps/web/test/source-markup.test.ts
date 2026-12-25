@@ -13,6 +13,8 @@ const sourceRoot = resolve(import.meta.dirname, '../src')
 interface Element { file: string; tag: string; classes: Set<string> }
 const elements: Element[] = []
 const classNames = new Set<string>()
+/** The class list of every page's frame. */
+const pageFrames: string[] = []
 
 /** Whole class tokens an expression can produce. A token cut by `${}` is unknown, so it is left out. */
 function collect(expression: ts.Expression, into: Set<string>): void {
@@ -61,6 +63,8 @@ function read(file: string, source: ts.SourceFile): void {
       elements.push({ file, tag: node.tagName.getText(source), classes })
     } else if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'className') {
       collect(node.initializer, classNames)
+    } else if (ts.isStringLiteral(node) && /(?<!\S)page-room(?!\S)/.test(node.text)) {
+      pageFrames.push(node.text)
     }
     node.forEachChild(visit)
   }
@@ -97,4 +101,11 @@ test('screen-reader tables hide in a wrapper, and project tabs leave the h1 to t
   const headings = elements.filter(({ tag }) => tag === 'h1').map(({ file }) => file)
   expect(headings).toContain('pages/ProjectPage.tsx')
   expect(headings.filter(file => file.startsWith('components/project/'))).toEqual([])
+})
+
+// `page-shell` holds the margin that every page shares, and padding on the frame inside it comes on top.
+// On a phone, Overview stood 32px from the edge and every other page 16px.
+test('no page adds padding to the margin all pages share', () => {
+  expect(pageFrames.length).toBeGreaterThan(10)
+  expect(pageFrames.filter(classes => classes.split(/\s+/).some(token => /^p[xytrblse]?-/.test(token.split(':').at(-1)!)))).toEqual([])
 })
