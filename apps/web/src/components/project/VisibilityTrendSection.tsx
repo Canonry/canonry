@@ -11,8 +11,6 @@ import { VisibilityExportSheet, type ExportPeriod } from './VisibilityExportShee
 import { PageHeadTarget } from './page-head.js'
 import {
   windowCutoff,
-  CITATION_NOT_MEASURED_REASON,
-  NAME_UNCONFIRMED_REASON,
   onePerDay,
   ownValue,
   ProviderNames,
@@ -101,7 +99,7 @@ import { Disclosure } from '../shared/Disclosure.js'
 import { CountTabs } from '../shared/CountTabs.js'
 import { SegmentedRadioGroup, type SegmentedRadioOption } from '../shared/SegmentedRadioGroup.js'
 import { SortableHeader, compareNullsLast, nextSort, type TableSort } from '../shared/SortableHeader.js'
-import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, viewerIsoDay, type CoverageSignal } from '../../lib/format-helpers.js'
+import { excludedAnswersFlag, formatSweepDay, formatSweepInstant, viewerIsoDay, withheldRateLabel, withheldRateReason, type CoverageSignal } from '../../lib/format-helpers.js'
 import { MANAGED_SWEEPS_COPY } from './ManagedSweepStatus.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { useVisibilityReportFirstPage } from '../../queries/use-visibility-report-first-page.js'
@@ -225,22 +223,17 @@ function reportScopeLabel(scope: VisibilityReportResponse['selection']['scope'])
   return scope.kind === 'group' ? `${scope.label} · Group` : scope.kind === 'market' ? `${scope.label} · Market` : scope.label
 }
 
-function reportRateReason(value: VisibilityReportRate): string {
-  return value.reason === 'identity-ambiguous' ? VISIBILITY_DISPLAY_COPY.ambiguous : value.reason === 'not-applicable' ? 'Not applicable' : 'Not measured'
-}
-
 /**
  * A rate, its count and, when the server left answers out of both sides, the
  * line naming them for this rate's own signal: answers not tied to one property
  * under Mentioned, answers whose sources could not be checked under Cited.
  */
 function ReportRate({ value, signal, compact = false }: { value: VisibilityReportRate; signal: CoverageSignal; compact?: boolean }) {
-  const help = value.reason === 'citation-not-measured' ? CITATION_NOT_MEASURED_REASON
-    : value.reason === 'name-unconfirmed' ? NAME_UNCONFIRMED_REASON : null
+  const help = withheldRateReason(value)
   if (value.rate === null && help) {
-    return <span className="inline-flex items-center text-label-14 text-secondary">{reportRateReason(value)}<InfoTooltip text={help} /></span>
+    return <span className="inline-flex items-center text-label-14 text-secondary">{withheldRateLabel(value)}<InfoTooltip text={help} /></span>
   }
-  if (value.rate === null) return <span className="text-label-14 text-secondary">{reportRateReason(value)}</span>
+  if (value.rate === null) return <span className="text-label-14 text-secondary">{withheldRateLabel(value)}</span>
   const excluded = excludedAnswersFlag(value, signal)
   if (compact) return <span className="report-rate" title={`${value.numerator} of ${value.denominator}`}>
     <span className="tabular-nums text-heading">{formatPercent(value.rate)}</span>
@@ -352,7 +345,7 @@ function ReportHeadlineCell({ label, help, value, signal, unit, classNoun, chang
   const excluded = excludedAnswersFlag(value, signal)
   return <div className="report-headline-tile">
     <dt className="flex items-center gap-1 text-label-14 text-secondary"><span>{label}</span><InfoTooltip text={help} /></dt>
-    {value.rate === null ? <dd className="text-label-18 text-secondary">{reportRateReason(value)}{queryClassSuffix}</dd> : <>
+    {value.rate === null ? <dd className="text-label-18 text-secondary">{withheldRateLabel(value)}{queryClassSuffix}</dd> : <>
       <dd className="report-headline-value">
         <span className="text-heading-32 tabular-nums text-heading">{formatPercent(value.rate)}</span>
         {queryClassSuffix}
@@ -2712,13 +2705,16 @@ function V8AiVisibilitySection({
     const mNum = newestMentionCoverage?.numerator ?? null
     const mDenom = newestMentionCoverage?.denominator ?? null
     const mRate = newestMentionCoverage?.rate ?? null
+    // A check that stopped partway has answers, but no rate: the missing ones could have gone either way.
+    const answersMissing = newestMentionCoverage?.reason === 'evidence-incomplete'
     list.push({
       key: 'mentioned',
       label: 'Mentioned',
       value: mRate !== null ? formatPercent(mRate, RatioUnits.fraction) : 'Not measured',
       soft: mRate === null,
       detail: mNum !== null && mDenom !== null ? `${mNum.toLocaleString('en-US')} of ${mDenom.toLocaleString('en-US')} answers`
-        : newestMentionCoverage?.reason === 'name-unconfirmed' ? 'No name counts yet' : undefined,
+        : newestMentionCoverage?.reason === 'name-unconfirmed' ? 'No name counts yet'
+          : answersMissing ? 'Some answers are missing' : undefined,
       interactive: collapsedChecks.length >= 2,
       ...(mRate !== null ? { change: mentionChangeInfo.change, changeMeta: mentionChangeInfo.meta } : {}),
     })
@@ -2732,7 +2728,8 @@ function V8AiVisibilitySection({
       value: cRate !== null ? formatPercent(cRate, RatioUnits.fraction) : 'Not measured',
       soft: cRate === null,
       detail: cNum !== null && cDenom !== null ? `${cNum.toLocaleString('en-US')} of ${cDenom.toLocaleString('en-US')} answers`
-        : newestCitationCoverage?.reason === 'citation-not-measured' ? 'These engines return no sources' : undefined,
+        : newestCitationCoverage?.reason === 'citation-not-measured' ? 'These engines return no sources'
+          : answersMissing ? 'Some answers are missing' : undefined,
       interactive: collapsedChecks.length >= 2,
       ...(cRate !== null ? { change: citationChangeInfo.change, changeMeta: citationChangeInfo.meta } : {}),
     })

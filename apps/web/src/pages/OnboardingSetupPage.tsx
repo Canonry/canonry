@@ -256,7 +256,7 @@ function buildScheduleInput(choice: Exclude<RepeatChoice, 'not-scheduled'>) {
 
 function SetupLoading() {
   return (
-    <div className="page-room" aria-busy="true" aria-live="polite">
+    <div className="page-room setup-room" aria-busy="true" aria-live="polite">
       <div className="mb-10">
         <h1 className="text-heading-30 text-primary">Preparing setup</h1>
         <p className="mt-1.5 text-copy-15 text-secondary">Checking the projects already on this install.</p>
@@ -271,7 +271,7 @@ function SetupLoading() {
 
 function SetupRetry({ onRetry }: { onRetry: () => void }) {
   return (
-    <div className="page-room">
+    <div className="page-room setup-room">
       <div className="mb-10">
         <h1 className="text-heading-30 text-primary">Can’t load projects</h1>
         <p className="mt-1.5 text-copy-15 text-secondary">Canonry could not confirm whether this install already has a project.</p>
@@ -1063,7 +1063,7 @@ function NewProjectSetupBody({ firstRun }: { firstRun: boolean }) {
       : null
 
   return (
-    <div className="page-room">
+    <div className="page-room setup-room">
       <header className="mb-10 flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-heading-30 text-primary">{firstRun ? 'Set up Canonry' : 'Add a project'}</h1>

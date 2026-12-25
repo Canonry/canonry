@@ -25,10 +25,8 @@ import {
 } from '@canonry/canonry-contracts'
 import {
   getApiV1ProjectsByNameOptions,
-  getApiV1ProjectsByNameQueriesOptions,
   getApiV1ProjectsByNameSetupOptions,
   getApiV1ProjectsByNameSetupQueryKey,
-  getApiV1RunsByIdOptions,
   getApiV1RunsQueryKey,
   postApiV1RunsByIdCancelMutation,
 } from '@canonry/canonry-api-client/react-query'
@@ -41,7 +39,7 @@ import { JobProgress } from '../components/shared/JobProgress.js'
 import { NextSteps } from '../components/shared/NextSteps.js'
 import { SetupTrackBadge, SetupTrackerList, SetupTrackerRow, setupRowMark } from '../components/setup/SetupTracker.js'
 import { AiVisibilitySetupPanel, type SetupPanelStep } from '../components/setup/AiVisibilitySetupPanel.js'
-import { FeaturedAnswer, FirstResultTable, featuredSetupAnswer } from '../components/setup/FirstResult.js'
+import { CheckResult } from '../components/setup/CheckResult.js'
 import { useAccount } from '../contexts/account-context.js'
 import { useOnboardingTelemetry } from '../hooks/use-onboarding-telemetry.js'
 import { formatSweepInstant } from '../lib/format-helpers.js'
@@ -161,8 +159,8 @@ export function ProjectSetupTracker({
   if (setupQuery.isError) {
     const notFound = extractApiErrorInfo(setupQuery.error).code === 'NOT_FOUND'
     return (
-      <div className="page-container max-w-[922px] md:pt-6">
-        <h1 className="text-heading-24 text-heading">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
+      <div className="page-room setup-room setup-room-wide">
+        <h1 className="text-heading-30 text-primary">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
         <div role="alert" className="mt-6 rounded-md border border-negative bg-negative-soft p-4">
           <p className="text-copy-14-strong text-heading">{notFound ? `No project named ${projectName}.` : 'Setup status could not be loaded.'}</p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -195,13 +193,13 @@ export function ProjectSetupTracker({
         : null
 
   return (
-    <div className="page-container max-w-[922px] md:pt-6">
+    <div className="page-room setup-room setup-room-wide">
       <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
         <div className="min-w-0">
-          <h1 ref={headingRef} tabIndex={-1} className="text-heading-24 text-heading outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
-          <p className="mt-1 text-copy-14 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
+          <h1 ref={headingRef} tabIndex={-1} className="text-heading-30 text-primary outline-none">{firstRun ? 'Set up Canonry' : 'Project setup'}</h1>
+          <p className="mt-1.5 text-copy-15 text-secondary">{setup.complete ? 'Setup complete · ' : null}{brand} · {domain}</p>
         </div>
-        <Button asChild variant={setup.complete ? 'default' : 'ghost'} className="shrink-0">
+        <Button asChild size="lg" variant={setup.complete ? 'default' : 'outline'} className="shrink-0">
           <Link to="/projects/$projectName" params={{ projectName }}>
             Open project
             {setup.complete ? null : <ArrowRight className="size-4" aria-hidden="true" />}
@@ -423,7 +421,7 @@ function CancelRunAction({ runIds, noun, note, onCancelled }: { runIds: readonly
 
 function SetupTrackerSkeleton() {
   return (
-    <div className="page-container max-w-[922px] md:pt-6" aria-busy="true">
+    <div className="page-room setup-room setup-room-wide" aria-busy="true">
       <div className="skeleton-text h-6 w-40" />
       <div className="skeleton-text-sm mt-2 w-56" />
       <div className="material-base mt-6 space-y-6 p-5">
@@ -921,17 +919,7 @@ function AiVisibilityRow({
       summary = result
         ? `${state === SetupTrackStates.partial ? 'Partial results' : isBaseline ? 'Baseline' : 'Latest check'} · ${plural(result.answers, 'answer', 'answers')} from ${plural(result.engines, 'engine', 'engines')}${track.finishedAt ? ` · ${formatSweepInstant(track.finishedAt)}` : ''}`
         : 'The check finished.'
-      body = result ? (
-        <>
-          <FirstResultTable
-            byClass={result.queryCountsByClass}
-            pooled={result.queryCounts}
-            caption={isBaseline ? undefined : 'Latest AI Visibility check by query class'}
-          />
-          {isBaseline ? <p className="mt-3 text-copy-13 text-secondary">Later checks are compared with this baseline.</p> : null}
-          {track.runId ? <ExampleAnswer runId={track.runId} projectName={projectName} /> : null}
-        </>
-      ) : null
+      body = result ? <CheckResult key={track.runId} projectName={projectName} track={track} result={result} isBaseline={isBaseline} /> : null
       action = (
         <Button asChild variant="ghost">
           <Link to="/projects/$projectName" params={{ projectName }}>
@@ -1002,35 +990,5 @@ function AiVisibilityRow({
     >
       {body}
     </SetupTrackerRow>
-  )
-}
-
-/** One saved answer from the check the row shows, read only when the operator opens it. */
-function ExampleAnswer({ runId, projectName }: { runId: string; projectName: string }) {
-  const [open, setOpen] = useState(false)
-  const run = useQuery({
-    ...getApiV1RunsByIdOptions({ client: heyClient, path: { id: runId } }),
-    enabled: open,
-  })
-  const queries = useQuery({
-    ...getApiV1ProjectsByNameQueriesOptions({ client: heyClient, path: { name: projectName } }),
-    enabled: open,
-  })
-  const featured = run.data
-    ? featuredSetupAnswer(run.data.snapshots ?? [], queryId => queries.data?.find(query => query.id === queryId)?.queryClass)
-    : undefined
-  return (
-    <details className="mt-3" onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary className="cursor-pointer py-1 text-label-14 text-link">Example answer</summary>
-      <div className="mt-3 border-t border-default pt-4">
-        {run.isPending
-          ? <p role="status" className="text-copy-14 text-secondary">Loading the answer…</p>
-          : run.isError
-            ? <p role="alert" className="text-copy-14 text-negative">The answer could not be loaded.</p>
-            : featured
-              ? <FeaturedAnswer answer={featured} />
-              : <p className="text-copy-14 text-secondary">This check saved no answer text.</p>}
-      </div>
-    </details>
   )
 }

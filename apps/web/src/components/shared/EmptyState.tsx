@@ -7,7 +7,8 @@ import type { ReactNode } from 'react'
 export function EmptyState({ id, as: Heading = 'h2', title, children, action }: {
   /** The heading's id, for a section that is named by it. */
   id?: string
-  as?: 'h2' | 'h3'
+  /** `h1` when the page is nothing but this. */
+  as?: 'h1' | 'h2' | 'h3'
   title: string
   children?: ReactNode
   /** The one step that helps: a `size="lg"` button or link. Leave it out for a reader who cannot take it. */

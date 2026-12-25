@@ -1,4 +1,15 @@
-import { citationNotMeasuredLabel, formatIsoDateInTimeZone, formatRunErrorOneLine, unattributedAnswersLabel, uncheckedSourcesLabel, type CitationState as AnswerCitationState } from '@canonry/canonry-contracts'
+import {
+  CITATION_NOT_MEASURED_REASON,
+  NAME_UNCONFIRMED_REASON,
+  VISIBILITY_DISPLAY_COPY,
+  citationNotMeasuredLabel,
+  formatIsoDateInTimeZone,
+  formatRunErrorOneLine,
+  unattributedAnswersLabel,
+  uncheckedSourcesLabel,
+  type CitationState as AnswerCitationState,
+  type VisibilityReportRate,
+} from '@canonry/canonry-contracts'
 import { CITATION_NOT_MEASURED } from './citation-not-measured-copy.js'
 
 /** Common search-analytics metrics shared across GSC, Bing, etc. */
@@ -78,6 +89,16 @@ export function excludedAnswersFlag(value: ExcludedAnswerCounts, signal: Coverag
   if (parts.length === 0) return null
   const label = parts.join(', ')
   return { label, text: `${label}. ${sentence}, so this rate leaves ${count === 1 ? 'it' : 'them'} out.` }
+}
+
+/** What stands in place of a rate the report withheld. */
+export function withheldRateLabel(value: Pick<VisibilityReportRate, 'reason'>): string {
+  return value.reason === 'identity-ambiguous' ? VISIBILITY_DISPLAY_COPY.ambiguous : value.reason === 'not-applicable' ? 'Not applicable' : 'Not measured'
+}
+
+/** Why the report withheld a rate, where the label alone would leave a reader guessing. */
+export function withheldRateReason(value: Pick<VisibilityReportRate, 'reason'>): string | null {
+  return value.reason === 'citation-not-measured' ? CITATION_NOT_MEASURED_REASON : value.reason === 'name-unconfirmed' ? NAME_UNCONFIRMED_REASON : null
 }
 
 /** One stored answer's citation state as a plain label, such as a run's activity log. */

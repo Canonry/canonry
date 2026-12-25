@@ -436,16 +436,19 @@ export function RootLayout() {
     [location.pathname, safeDashboard],
   )
   const [lastProjectId, setLastProjectId] = useState<string | null>(null)
+  // Setup names its project in the search, not in the path.
+  const namedProject = currentProjectName ?? (isSetupRoute ? location.search.project ?? location.search.setupProject : undefined)
   const projectIndex = safeDashboard?.projects.findIndex(({ project }) =>
-    currentProjectName ? project.name === currentProjectName : project.id === lastProjectId) ?? -1
+    namedProject ? project.name === namedProject : project.id === lastProjectId) ?? -1
   const sidebarIndex = currentProjectName ? projectIndex : Math.max(0, projectIndex)
   const routeProject = currentProjectName ? safeDashboard?.projects[projectIndex]?.project : undefined
   const mobileProject = mobileLayout && !focusSetup ? routeProject : undefined
   const sidebarProject = desktop && !focusSetup ? safeDashboard?.projects[sidebarIndex]?.project : undefined
   const fallbackProjectName = safeDashboard?.projects[sidebarIndex]?.project.name ?? safeDashboard?.projects[0]?.project.name ?? null
+  const namedProjectId = namedProject ? safeDashboard?.projects[projectIndex]?.project.id : undefined
   useEffect(() => {
-    if (routeProject) setLastProjectId(routeProject.id)
-  }, [routeProject?.id])
+    if (namedProjectId) setLastProjectId(namedProjectId)
+  }, [namedProjectId])
 
   // Derive breadcrumb label from current location
   const breadcrumbLabel = (() => {

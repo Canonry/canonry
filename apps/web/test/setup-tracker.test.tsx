@@ -2,7 +2,7 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { RunKinds, onboardingTelemetryEventSchema, projectSetupDtoSchema, type ProjectSetupDto } from '@canonry/canonry-contracts'
+import { RunKinds, onboardingTelemetryEventSchema, projectSetupDtoSchema, visibilityReportSummarySchema, type ProjectSetupDto, type VisibilityReportRate } from '@canonry/canonry-contracts'
 import { getApiV1ProjectsByNameSetupQueryKey, getApiV1RunsQueryKey } from '@canonry/canonry-api-client/react-query'
 
 import { heyClient } from '../src/api.js'
@@ -75,8 +75,38 @@ function setupRead(overrides: SetupOverrides = {}): ProjectSetupDto {
   })
 }
 
+const rateOf = (numerator: number, denominator: number): VisibilityReportRate => ({ numerator, denominator, rate: numerator / denominator })
+const withheld = (reason: VisibilityReportRate['reason']): VisibilityReportRate => ({ numerator: null, denominator: null, rate: null, reason })
+
+/** What the row reads of AI Visibility's report. A class that is left out has no answers. */
+function checkReport(
+  classes: Partial<Record<'non-brand' | 'branded' | 'unknown', { answers: number; mentioned: VisibilityReportRate; cited: VisibilityReportRate }>>,
+  mode: 'simple' | 'advanced' = 'simple',
+) {
+  return {
+    selection: { mode },
+    populations: (['branded', 'non-brand', 'unknown'] as const).map(queryClass => {
+      const { answers, mentioned, cited } = classes[queryClass] ?? { answers: 0, mentioned: withheld('no-population'), cited: withheld('no-population') }
+      return {
+        queryClass,
+        summary: visibilityReportSummarySchema.parse({
+          queryCount: answers, answerCount: answers, mentionCoverage: mentioned, citationCoverage: cited, propertyReach: withheld('not-applicable'),
+          outcomes: { bothSignals: 0, mentionedOnly: 0, citedOnly: 0, neither: 0, notMeasured: 0, total: 0 },
+        }),
+      }
+    }),
+  }
+}
+
+/** The result table's rows, as a reader sees them. */
+function resultRows(table: HTMLElement): (string | null)[][] {
+  return within(table).getAllByRole('row').slice(1).map(line => [...line.children].map(cell => cell.textContent))
+}
+
 function renderTracker(options: {
   setup: ProjectSetupDto | (() => Response)
+  /** AI Visibility's report on the check that the row shows. */
+  report?: ReturnType<typeof checkReport> | (() => Response)
   firstRun?: boolean
   /** The row a link named, as `?track=` carries it. */
   track?: 'agent-readiness' | 'ai-visibility'
@@ -90,6 +120,9 @@ function renderTracker(options: {
     if (handled) return handled
     if (path === `/api/v1/projects/${PROJECT}/setup`) {
       return typeof options.setup === 'function' ? options.setup() : jsonResponse(options.setup)
+    }
+    if (path.startsWith(`/api/v1/projects/${PROJECT}/visibility-report?`)) {
+      return typeof options.report === 'function' ? options.report() : jsonResponse(options.report ?? checkReport({ 'non-brand': { answers: 5, mentioned: rateOf(2, 5), cited: rateOf(1, 5) } }))
     }
     if (path === `/api/v1/projects/${PROJECT}`) {
       return jsonResponse({ id: 'project-1', name: PROJECT, displayName: 'Canonry', canonicalDomain: 'canonry.ai', country: 'US', language: 'en' })
@@ -258,15 +291,19 @@ test('before the first answer the check bar pulses instead of filling', async ()
 })
 
 test('with both results, setup reads complete, the exit is primary, and the first result keeps its query classes apart', async () => {
-  renderTracker({
+  const { requests } = renderTracker({
+    report: checkReport({
+      'non-brand': { answers: 8, mentioned: rateOf(1, 8), cited: { ...rateOf(0, 4), citationNotMeasured: 4 } },
+      branded: { answers: 2, mentioned: rateOf(2, 2), cited: rateOf(1, 2) },
+    }),
     setup: setupRead({
       complete: true,
       agentReadiness: { state: 'completed', runId: 'run-scan', finishedAt: '2026-11-10T04:03:00.000Z', result: { score: 83.6, pagesScored: 75 } },
       aiVisibility: {
         state: 'completed', runId: 'run-ai', finishedAt: '2026-11-10T04:04:00.000Z', baselineRunId: 'run-ai', blockedBy: null,
-        engines: ['gemini'], queries: { total: 5, nonBrand: 4, branded: 1, unclassified: 0 },
+        engines: ['gemini', 'local'], queries: { total: 5, nonBrand: 4, branded: 1, unclassified: 0 },
         result: {
-          answers: 5, engines: 1,
+          answers: 10, engines: 2,
           queryCounts: { totalQueries: 5, citedQueries: 1, mentionedQueries: 2 },
           queryCountsByClass: {
             nonBrand: { totalQueries: 4, citedQueries: 0, mentionedQueries: 1 },
@@ -286,14 +323,18 @@ test('with both results, setup reads complete, the exit is primary, and the firs
   expect(score.nextElementSibling?.textContent).toBe('of 100 · 75 pages scored')
 
   const ai = row('AI Visibility')
-  expect(within(ai).getByText(/^Baseline · 5 answers from 1 engine/)).toBeTruthy()
-  const table = within(ai).getByRole('table', { name: 'First AI Visibility check by query class' })
-  const cells = (label: string) => [...within(table).getByRole('rowheader', { name: label }).closest('tr')!.querySelectorAll('td')].map(cell => cell.textContent)
-  expect(cells('Non-brand')).toEqual(['1 of 4 queries', '0 of 4 queries'])
-  expect(cells('Branded')).toEqual(['1 of 1 query', '1 of 1 query'])
+  expect(within(ai).getByText(/^Baseline · 10 answers from 2 engines/)).toBeTruthy()
+  // The numbers are the report's, for this check: answers, never the run's own count of queries.
+  expect(resultRows(await within(ai).findByRole('table', { name: 'First AI Visibility check by query class' }))).toEqual([
+    ['Non-brand', '1 of 8 answers', '0 of 4 answers4 not measured'],
+    ['Branded', '2 of 2 answers', '1 of 2 answers'],
+  ])
+  const read = new URLSearchParams(requests.find(request => request.path.includes('/visibility-report?'))!.path.split('?')[1])
+  expect(Object.fromEntries(read)).toEqual({ queryClass: 'all', limit: '1', to: '2026-11-10T04:04:00.000Z' })
+  expect(within(ai).getByText('Example answer')).toBeTruthy()
   expect(screen.getByRole('heading', { name: 'What else this project can do' })).toBeTruthy()
   // What a screen reader hears when each track finishes: the score, and the answers and engines.
-  expect(statusLines()).toEqual(['Agent Readiness audit scan complete. Score 84 of 100.', 'AI Visibility check complete. 5 answers from 1 engine.'])
+  expect(statusLines()).toEqual(['Agent Readiness audit scan complete. Score 84 of 100.', 'AI Visibility check complete. 10 answers from 2 engines.'])
 })
 
 test('a later check reads as the latest check, never as the baseline', async () => {
@@ -310,8 +351,58 @@ test('a later check reads as the latest check, never as the baseline', async () 
 
   const ai = await findRow('AI Visibility')
   expect(within(ai).getByText(/^Latest check · 5 answers from 1 engine/)).toBeTruthy()
-  expect(within(ai).getByRole('table', { name: 'Latest AI Visibility check by query class' })).toBeTruthy()
+  expect(await within(ai).findByRole('table', { name: 'Latest AI Visibility check by query class' })).toBeTruthy()
   expect(within(ai).queryByText(/baseline/i)).toBeNull()
+})
+
+/** A finished check whose run counted 3 queries, each naming the brand. */
+const finishedCheck = (state: 'completed' | 'partial') => setupRead({
+  aiVisibility: {
+    state, runId: 'run-ai', finishedAt: '2026-11-12T04:04:00.000Z', baselineRunId: 'run-ai-1', blockedBy: null, engines: ['gemini'],
+    result: { answers: 3, engines: 1, queryCounts: { totalQueries: 3, citedQueries: 0, mentionedQueries: 3 }, queryCountsByClass: null },
+  },
+})
+
+test('an Advanced project counts the answers that name its Properties, with what the rate left out', async () => {
+  renderTracker({
+    setup: finishedCheck('completed'),
+    report: checkReport({
+      'non-brand': { answers: 2, mentioned: { ...rateOf(0, 1), unattributed: 1 }, cited: withheld('citation-not-measured') },
+      branded: { answers: 1, mentioned: withheld('name-unconfirmed'), cited: withheld('citation-not-measured') },
+      unknown: { answers: 1, mentioned: rateOf(1, 1), cited: rateOf(1, 1) },
+    }, 'advanced'),
+  })
+  const ai = await findRow('AI Visibility')
+  expect(resultRows(await within(ai).findByRole('table'))).toEqual([
+    ['Non-brand', '0 of 1 answer1 unattributed', 'Not measured'],
+    ['Branded', 'Not measured', 'Not measured'],
+  ])
+  expect(within(ai).getByText('1 query has no single query class and is not counted above.')).toBeTruthy()
+  // The run marks an answer by the brand alone, so its example could contradict the row above it.
+  expect(within(ai).queryByText('Example answer')).toBeNull()
+})
+
+test('a check that stopped partway has no rate, so its saved answers are counted by query', async () => {
+  renderTracker({
+    setup: finishedCheck('partial'),
+    report: checkReport({ unknown: { answers: 3, mentioned: withheld('evidence-incomplete'), cited: withheld('evidence-incomplete') } }),
+  })
+  const ai = await findRow('AI Visibility')
+  expect(resultRows(await within(ai).findByRole('table'))).toEqual([['All queries', '3 of 3 queries', '0 of 3 queries']])
+})
+
+test('a result that cannot be loaded offers to read it again', async () => {
+  let reads = 0
+  renderTracker({
+    setup: finishedCheck('completed'),
+    report: () => ++reads === 1
+      ? jsonResponse({ error: { code: 'INTERNAL_ERROR', message: 'Report failed' } }, 500)
+      : jsonResponse(checkReport({ 'non-brand': { answers: 3, mentioned: rateOf(1, 3), cited: rateOf(0, 3) } })),
+  })
+  const ai = await findRow('AI Visibility')
+  expect((await within(ai).findByRole('alert')).textContent).toContain('The result could not be loaded.')
+  fireEvent.click(within(ai).getByRole('button', { name: 'Try again' }))
+  expect(resultRows(await within(ai).findByRole('table'))).toEqual([['Non-brand', '1 of 3 answers', '0 of 3 answers']])
 })
 
 test.each([

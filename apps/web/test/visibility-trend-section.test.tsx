@@ -967,8 +967,8 @@ test('the change compares each answer with the check before, whatever else has a
     { id: 'apr-3', at: '2026-04-03T14:00:00.000Z', answers: { 'metal roofs': { gemini: false }, 'roof repair': { gemini: true }, 'slate roofs': { gemini: true }, 'flat roofs': { gemini: true } } },
     { id: 'apr-11', at: '2026-04-11T14:00:00.000Z', status: 'partial', unfinished: true, answers: { 'metal roofs': { gemini: true }, 'roof repair': { gemini: true }, 'slate roofs': {}, 'flat roofs': {} } },
   ], ['metal roofs', 'roof repair', 'slate roofs', 'flat roofs'])
-  await change('Answers are missing, so no change is shown', 'Not measured')
-  expect(screen.getByRole('button', { name: 'Cited Not measured' })).toBeTruthy()
+  await change('Answers are missing, so no change is shown', 'Not measured Some answers are missing')
+  expect(screen.getByRole('button', { name: 'Cited Not measured Some answers are missing' })).toBeTruthy()
   expect(screen.getByRole('button', { name: '1 query gained' })).toBeTruthy()
 
   // Checked every midnight. The newest started 2 ms early, on the same Eastern day as the one before, and still compares with it.

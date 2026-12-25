@@ -133,6 +133,21 @@ test('desktop shortcuts follow the chosen project back to the workspace and expo
   expect(page.getAllByRole('navigation', { name: 'Project sections' })).toHaveLength(1)
 })
 
+test('the sidebar follows the project that Project setup names, and stays with it on the next page', async () => {
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+  onTestFinished(() => vi.unstubAllGlobals())
+  const page = await renderRoute('/setup?project=Harbor%20Legal%20Group')
+  const sidebar = within(page.getByRole('complementary', { name: 'Primary navigation' }))
+  const expectHarbor = () => {
+    expect(sidebar.getByRole('button', { name: 'Switch project, current project Harbor Legal Group' })).toBeTruthy()
+    expect(sidebar.getByRole('link', { name: 'Queries' }).getAttribute('href')).toBe('/projects/Harbor%20Legal%20Group/queries')
+  }
+  expectHarbor()
+  fireEvent.click(sidebar.getByRole('link', { name: 'Runs' }))
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/runs'))
+  expectHarbor()
+})
+
 test('phone navigation keeps the scoped project sections and project picker available on mobile viewports', async () => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
   onTestFinished(() => vi.unstubAllGlobals())

@@ -23,8 +23,9 @@ import { compileQueryClassifier, effectiveBrandNames, formatZonedTimestamp, norm
 import type { CloudRunTrafficSetup, MeasurementOverviewSort, RunPreviewDto } from '@canonry/canonry-contracts'
 
 import { Button } from '../components/ui/button.js'
-import { Card } from '../components/ui/card.js'
 import { CitationBadge } from '../components/shared/CitationBadge.js'
+import { EmptyState } from '../components/shared/EmptyState.js'
+import { FailedReads } from '../components/shared/FailedReads.js'
 import { useDrawer } from '../hooks/use-drawer.js'
 import { PageChoices, usePageChoice } from '../hooks/use-page-choice.js'
 import * as Dialog from '@radix-ui/react-dialog'
@@ -703,22 +704,17 @@ export function ProjectPage(props: { tab: ProjectPageTab }) {
 
   if (isNotFound) {
     return (
-      <div className="page-container">
-        <Card className="surface-card empty-card">
-          <h1>Project not found</h1>
-          <p>Could not find a project named "{routeIdentifier}".</p>
-          <Button asChild>
-            <Link to="/">Return to overview</Link>
-          </Button>
-        </Card>
+      <div className="page-room">
+        <EmptyState as="h1" title="Project not found" action={<Button asChild size="lg"><Link to="/">Return to overview</Link></Button>}>
+          Could not find a project named “{routeIdentifier}”.
+        </EmptyState>
       </div>
     )
   }
 
   if (!model && (dashboardError || projectsListQuery.isError)) {
-    return <div className="page-container" role="alert">
-      <p>Could not load this project.</p>
-      <Button type="button" variant="outline" onClick={() => { void Promise.all([projectsListQuery.refetch(), refetch()]) }}>Retry</Button>
+    return <div className="page-room">
+      <FailedReads reads={[projectsListQuery, { refetch }]}>Could not load this project.</FailedReads>
     </div>
   }
 
@@ -2410,13 +2406,12 @@ function ProjectPageContent({
         )}
         </>
       ) : tab === 'settings' ? !canViewProjectSettings ? (
-        <Card className="surface-card empty-card">
-          <h2>Project settings unavailable</h2>
-          <p>Your account has view-only access to this project.</p>
-          <Button asChild>
-            <Link to="/projects/$projectName" params={{ projectName }}>Return to overview</Link>
-          </Button>
-        </Card>
+        <EmptyState
+          title="Project settings unavailable"
+          action={<Button asChild size="lg"><Link to="/projects/$projectName" params={{ projectName }}>Return to overview</Link></Button>}
+        >
+          Your account has view-only access to this project.
+        </EmptyState>
       ) : (
         <ProjectSettingsTabs
           key={model.project.id}

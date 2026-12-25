@@ -832,6 +832,16 @@
     padding: 0;
   }
 
+  /* Setup without the sidebar has one narrow column. It stands in the middle of the window. */
+  .app-shell-sidebar-hidden .page-shell .setup-room {
+    max-width: 760px;
+    margin-inline: auto;
+  }
+
+  .app-shell-sidebar-hidden .page-shell .setup-room-wide {
+    max-width: 920px;
+  }
+
   /* The open Aero dock is a sibling in the shell flex row. Keep a full
      report column beside it, including when the sidebar is toggled. */
   .app-shell:has(> .aero-dock) :is(.page-shell, .topbar) {
@@ -2295,13 +2305,8 @@
   }
 
   .surface-card h2,
-  .surface-card h3,
-  .empty-card h1 {
+  .surface-card h3 {
     @apply text-strong text-heading-14;
-  }
-
-  .empty-card {
-    @apply gap-3 p-6;
   }
 
   /* ── Section layout ── */
