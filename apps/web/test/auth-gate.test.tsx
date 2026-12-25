@@ -24,6 +24,18 @@ async function waitThrough(ms: number) {
   await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 }
 
+/** Time that only `waitThrough` moves, for a test that counts single milliseconds. */
+function useExactTime() {
+  vi.useFakeTimers()
+  onTestFinished(() => { vi.useRealTimers() })
+}
+
+/** The dashboard after `useExactTime`: a `findBy` waits by a clock that stands still. */
+async function openedDashboard() {
+  for (let turns = 0; turns < 5_000 && !screen.queryByRole('heading', { name: 'Overview' }); turns += 1) await waitThrough(1)
+  return screen.getByRole('heading', { name: 'Overview' })
+}
+
 const dashboardProject = {
   id: 'project_auth_gate',
   name: 'auth-gate-project',
@@ -624,7 +636,7 @@ describe('AuthGate', () => {
     const unreachable = (): Response => { throw new TypeError('Failed to fetch') }
 
     /** An install without accounts or a password, like the public demo, whose first reads `refuse` answers while it can. */
-    function serve(refuse: (read: 'account' | 'session' | 'key') => Response | null) {
+    function serve(refuse: (read: 'account' | 'session' | 'key') => Response | Promise<Response> | null) {
       const reads = { account: 0, session: 0, key: 0 }
       mockFetch((url) => {
         const read = url.endsWith('/auth/session') ? 'account' : url.endsWith(API_SESSION) ? 'session' : url.includes('/keys/self') ? 'key' : null
@@ -695,35 +707,40 @@ describe('AuthGate', () => {
     })
 
     test('a short interruption passes without a word, a longer one is named, and the pauses grow', async () => {
-      useSteppedTime()
+      useExactTime()
       let down = true
-      const reads = serve(() => down ? unreachable() : null)
+      // It takes a moment until a request fails, and every pause begins after that.
+      const FAILS_AFTER_MS = 100
+      const failing = () => new Promise<Response>((_, fail) => { setTimeout(() => fail(new TypeError('Failed to fetch')), FAILS_AFTER_MS) })
+      const reads = serve(() => down ? failing() : null)
 
       render(<AuthGate />)
-      await waitThrough(0)
-      // The first two pauses, 1 and 2 seconds, say nothing.
-      for (const [seconds, tries] of [[1, 2], [1.9, 2]] as const) {
-        expect(screen.getByText('Connecting to Canonry…')).toBeTruthy()
-        expectNoForm()
-        await waitThrough(seconds * 1_000)
+      await waitThrough(FAILS_AFTER_MS)
+      let tries = 1
+      const waitForPause = async (seconds: number) => {
+        await waitThrough(seconds * 1_000 - 1)
         expect(reads.session).toBe(tries)
+        await waitThrough(1)
+        tries += 1
+        expect(reads.session).toBe(tries)
+        expectNoForm()
+        await waitThrough(FAILS_AFTER_MS)
       }
-      await waitThrough(100)
+      for (const seconds of [1, 2]) {
+        expect(screen.getByText('Connecting to Canonry…')).toBeTruthy()
+        await waitForPause(seconds)
+      }
       expect(screen.getByRole('heading', { level: 1, name: 'Canonry is not answering' })).toBeTruthy()
       expect(screen.getByText('The server may be restarting, or the connection may be down. This page opens by itself.')).toBeTruthy()
-
-      let tries = 3
       for (const seconds of [4, 8, 16, 30, 30]) {
         expect(reads.session).toBe(tries)
         expect(screen.getByText(`Next try in ${seconds} seconds`)).toBeTruthy()
-        expectNoForm()
-        await waitThrough(seconds * 1_000)
-        tries += 1
+        await waitForPause(seconds)
       }
 
       down = false
       await waitThrough(30_000)
-      expect(await screen.findByRole('heading', { name: 'Overview' })).toBeTruthy()
+      expect(await openedDashboard()).toBeTruthy()
       // An answer ends it: nothing goes on counting behind the open page.
       const settled = { ...reads }
       await waitThrough(45_000)
@@ -762,7 +779,7 @@ describe('AuthGate', () => {
     })
 
     test('a server that asks for no pause, or for an hour, is asked again after a second or a minute', async () => {
-      useSteppedTime()
+      useExactTime()
       let seconds = 0
       const reads = serve(() => busy(seconds))
       render(<AuthGate />)

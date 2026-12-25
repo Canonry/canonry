@@ -5,8 +5,11 @@ import { ApiError } from '../../api.js'
 import { Button } from '../ui/button.js'
 import { CardContent, CardHeader } from '../ui/card.js'
 
-/** This much time passes without a word, so a short interruption shows nothing but "Connecting". */
-const QUIET_MS = 3_000
+/**
+ * This much time passes without a word, so a short interruption shows nothing but "Connecting". It holds
+ * the first two pauses, of 1 and 2 seconds, and a little for the requests between them.
+ */
+const QUIET_MS = 3_500
 const SHORTEST_WAIT_MS = 1_000
 /** The gate's own pauses grow up to this one. */
 const LONGEST_BACKOFF_MS = 30_000
