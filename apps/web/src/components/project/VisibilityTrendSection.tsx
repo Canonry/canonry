@@ -1592,12 +1592,12 @@ function ReportScopeBreakdown({ population, selection, projectName, scopeOptions
           const count = kind === 'groups' && !marketKey && !peer ? groupOptions.get(row.id)?.targetCount : undefined
           const action = peer ? marketKey ? 'Switch group' : 'Open full group' : undefined
           return <tr key={`${kind}:${row.id}`} className="relative">
-            <td><button type="button" aria-label={action ? `${action} ${row.label}` : row.label} className="report-breakdown-link"
+            <td><button type="button" aria-label={action ? `${action} ${row.label}` : row.label} className="report-breakdown-link @max-[760px]:min-h-0"
               onClick={() => onSelectionChange(kind === 'markets' ? { measurementMarketKey: row.id } :
                 { measurementScope: kind === 'groups' ? 'group' : 'property', measurementScopeKey: row.id, measurementMarketKey: marketKey })}>
               {kind === 'groups' && <Folder size={16} aria-hidden="true" className="shrink-0 text-secondary" />}
               <span className="wrap-anywhere">{row.label}{(action || count !== undefined) && <span className="mt-1 block text-label-13 text-secondary">{count !== undefined ? propertyCountLabel(count) : action}</span>}</span>
-              <ChevronRight size={15} aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-muted @max-[760px]:top-9" />
+              <ChevronRight size={15} aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-muted @max-[760px]:top-6" />
             </button></td>
             {'queryCount' in row ? <BreakdownValues row={row} /> : projectName && <MarketValues projectName={projectName} selection={selection} queryClass={population.queryClass} marketKey={row.id} />}
           </tr>
