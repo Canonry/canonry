@@ -137,7 +137,7 @@ describe('cloro monitor response', () => {
     const { run } = setup([{ headers: cloroSuccessHeaders(), json: metaAiBody({
       sources: [],
       citationPills: [],
-      searchQueries: ['Searching CRM usage and tips'],
+      searchSteps: ['Searching CRM usage and tips'],
       searchedPages: [
         { position: 1, label: 'Summit Roof Co. projects', url: SUMMIT_URL },
         { position: 2, label: '', url: REVIEWS_URL },
@@ -157,7 +157,7 @@ describe('cloro monitor response', () => {
 
   it('records retrieval as used from Meta AI search steps alone, and as unknown with no steps or sources', async () => {
     const { run } = setup([
-      { headers: cloroSuccessHeaders(), json: metaAiBody({ sources: [], citationPills: [], searchQueries: ['Searching CRM usage and tips'] }) },
+      { headers: cloroSuccessHeaders(), json: metaAiBody({ sources: [], citationPills: [], searchSteps: ['Searching CRM usage and tips'] }) },
       { headers: cloroSuccessHeaders(), json: metaAiBody({ sources: [], citationPills: [] }) },
     ])
     const stepsOnly = await run('meta-ai')

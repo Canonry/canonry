@@ -13,7 +13,7 @@ function nonEmptyString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
-/** How many non-empty step labels `searchQueries` holds. */
+/** How many non-empty step labels `searchSteps` holds. */
 function stepLabels(value: unknown): number {
   return Array.isArray(value) ? value.filter(label => nonEmptyString(label) !== null).length : 0
 }
@@ -57,7 +57,7 @@ export function sourcesRelationship(profileId: string): SourceRelationship {
   return profileId === 'bing-aimode' ? SourceRelationships['page-read'] : SourceRelationships['answer-support']
 }
 
-/** Only Meta AI returns its search steps: `searchQueries` (the step labels) and `searchedPages`. */
+/** Only Meta AI returns its search steps: `searchSteps` (the step labels) and `searchedPages`. */
 export function returnsSearchSteps(profileId: string): boolean {
   return profileId === 'meta-ai'
 }
@@ -73,10 +73,11 @@ export function returnsSearchSteps(profileId: string): boolean {
  * ChatGPT names a model (`result.model`, empty on its mobile-web format).
  * Meta AI also returns its search steps (`returnsSearchSteps`): every page in
  * `searchedPages` is kept as a search result, which is not a citation. The
- * step labels in `searchQueries` describe what a step did ("Searching CRM
+ * step labels in `searchSteps` describe what a step did ("Searching CRM
  * usage and tips"), not the literal query, so they are counted as search
- * events and not kept as search queries. The response reports no tokens or
- * cost.
+ * events and not kept as search queries. Meta AI's `searchQueries` is not
+ * read: cloro omits it from every answer since 17 December 2026. The response
+ * reports no tokens or cost.
  */
 export function parseCloroMonitorResponse(body: Record<string, unknown>, context: AnswerServiceParseContext): ParsedAnswer {
   const result = asRecord(body.result) ?? {}
@@ -101,9 +102,9 @@ export function parseCloroMonitorResponse(body: Record<string, unknown>, context
       ...(searchSteps ? sourcesOf(result.searchedPages, SourceRelationships['search-result']) : []),
     ],
     // Gemini, Google AI Mode and Bing AI Mode return no query fan-out, and Meta AI returns only step
-    // labels. ChatGPT returns it only with the paid `include.searchQueries`, which is not sent.
+    // labels (`searchSteps`). ChatGPT returns it only with the paid `include.searchQueries`, which is not sent.
     searchQueries: [],
-    searchEventCount: searchSteps ? stepLabels(result.searchQueries) : 0,
+    searchEventCount: searchSteps ? stepLabels(result.searchSteps) : 0,
     completion,
     usage: unknownUsageObservation(),
     disclosedModel: context.profile.id === 'chatgpt' ? nonEmptyString(result.model) : null,

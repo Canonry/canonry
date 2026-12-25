@@ -29,7 +29,7 @@ function meta500(): Response {
 function metaAnswer(): Response {
   return new Response(JSON.stringify({ success: true, result: {
     text: 'Northstar sells widgets.', sources: [], citationPills: [],
-    searchQueries: ['Searching widget makers'], searchedPages: [{ position: 1, label: 'Widget makers', url: 'https://widgets.example/makers' }],
+    searchSteps: ['Searching widget makers'], searchedPages: [{ position: 1, label: 'Widget makers', url: 'https://widgets.example/makers' }],
   } }), { status: 200, headers: { 'X-Credits-Charged': '5' } })
 }
 
