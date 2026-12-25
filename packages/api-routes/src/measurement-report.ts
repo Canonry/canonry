@@ -8,6 +8,7 @@
  */
 
 import { answerProseForMentions, escapeRegExp, measurementNameKey, measurementNameWords, MentionIdentities, normalizeIdentityText, normalizeMeasurementHost, rateOverChecked, rateOverCheckedAnswers, compareText, sortedUnique, type MentionIdentity } from '@canonry/canonry-contracts'
+import { mentionOutcome } from './mention-outcome.js'
 
 export type MeasurementAttributionClass =
   | 'assigned'
@@ -1560,17 +1561,18 @@ function scopeMentionRate(
   for (const slot of answered) {
     const observation = prepared.observationsBySlot.get(slot.id)!
     const ids = [...(idsByExecution.get(slot.executionId) ?? [])]
-    if (ids.length === 0) {
-      if (namelessExecutions.has(slot.executionId)) return unavailable('aliasless')
-      // Asked only for Properties without a name that counts: neither a mention nor a measured absence.
-      unattributed++
-      unconfirmed++
-      continue
-    }
-    // One verified assigned Property makes the answer a mention. With none
-    // verified, an uncertain one makes the answer unattributable, not negative.
-    if (ids.some(id => observation.mentionedTargetIds.has(id))) numerator++
-    else if (ids.some(id => observation.unknownMentionTargetIds.has(id))) unattributed++
+    const outcome = mentionOutcome({
+      asked: true,
+      measurable: ids.length > 0,
+      nameless: namelessExecutions.has(slot.executionId),
+      complete: true,
+      mentioned: ids.some(id => observation.mentionedTargetIds.has(id)),
+      ambiguous: ids.some(id => observation.unknownMentionTargetIds.has(id)),
+    })
+    if (outcome === 'unmeasured') return unavailable('aliasless')
+    if (outcome === 'mentioned') numerator++
+    if (outcome === 'ambiguous' || outcome === 'name-unconfirmed') unattributed++
+    if (outcome === 'name-unconfirmed') unconfirmed++
   }
   if (unconfirmed === answered.length) return unavailable('aliasless')
   return attributableMentionRate(numerator, answered.length, unattributed)

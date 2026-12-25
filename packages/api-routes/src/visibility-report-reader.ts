@@ -37,6 +37,7 @@ import {
   onePerDay,
   sortedUnique,
 } from '@canonry/canonry-contracts'
+import { mentionOutcome } from './mention-outcome.js'
 
 export interface VisibilityReportTargetInput {
   id: string
@@ -439,11 +440,14 @@ function targetValues(
   }
   const citation = observation.citationMeasured === false ? null
     : cited ? true : observation.citationComplete && count > 0 ? false : null
-  if (!eligible && !nameless && count > 0) return { mention: null, citation, mentionUnavailableReason: 'name-unconfirmed' }
-  if (!eligible || !(observation.mentionComplete ?? observation.answerText !== null)) return { mention: null, citation }
-  if (mentioned) return { mention: true, citation }
-  if (ambiguous) return { mention: null, citation, mentionUnavailableReason: 'identity-ambiguous' }
-  return { mention: false, citation }
+  const complete = observation.mentionComplete ?? observation.answerText !== null
+  switch (mentionOutcome({ asked: count > 0, measurable: eligible, nameless, complete, mentioned, ambiguous })) {
+    case 'mentioned': return { mention: true, citation }
+    case 'not-mentioned': return { mention: false, citation }
+    case 'ambiguous': return { mention: null, citation, mentionUnavailableReason: 'identity-ambiguous' }
+    case 'name-unconfirmed': return { mention: null, citation, mentionUnavailableReason: 'name-unconfirmed' }
+    case 'unmeasured': return { mention: null, citation }
+  }
 }
 
 /**
