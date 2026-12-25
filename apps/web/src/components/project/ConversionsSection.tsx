@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AlertTriangle,
@@ -161,7 +161,7 @@ function DailyDelta({
 }: {
   current: number
   previous: number | null
-  basis: string
+  basis: ReactNode
   neutralOnly?: boolean
 }) {
   if (previous === null) return <span className="text-secondary">No earlier data</span>
@@ -731,13 +731,14 @@ function KeyEventsView({
               {notSyncedYet || totalKeyEvents === null ? (
                 <span aria-hidden="true">&nbsp;</span>
               ) : (
-                <DailyDelta current={totalKeyEvents} previous={prevKeyEvents} basis={previousSpan} />
+                // The toolbar names the comparison too, so a phone, where two numbers share a row, leaves the dates out.
+                <DailyDelta current={totalKeyEvents} previous={prevKeyEvents} basis={<span className="hidden min-[640px]:inline">{previousSpan}</span>} />
               )}
             </span>
           </button>
 
           <div className="tab relative flex min-w-[136px] wide:min-w-[176px] flex-col pb-6 pr-2 wide:pr-6">
-            <span className="text-copy-15 font-medium text-secondary">Per 100 visits</span>
+            <span className="text-copy-15 font-medium text-secondary">Key events per 100 visits</span>
             <span className="v mt-1.5 flex min-h-10 wide:min-h-12 items-baseline whitespace-nowrap">
               {notSyncedYet || perHundredRate === null ? (
                 <span className="soft v8-soft self-center">Not read yet</span>

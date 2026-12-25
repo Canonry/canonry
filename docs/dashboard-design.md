@@ -225,7 +225,7 @@ Social counts visits with GA4. Social arrivals in the site’s logs stay on `cnr
 
 ## Conversions
 
-Two counts live on this page, so give them two names. **Key events** is Google Analytics' own total, and leads the page. **Conversions** are the events Canonry counts: the configured lead events and the key events that are not a funnel step. The channel table, the search and AI figures and the rail count conversions. Name the counted events beside the table's dates, with the ignored ones one step deeper.
+Two counts live on this page, so give them two names. **Key events** is Google Analytics' own total, and leads the page. **Conversions** are the events Canonry counts: the configured lead events and the key events that are not a funnel step. The channel table, the search and AI figures and the rail count conversions. The rates follow their counts: **Key events per 100 visits** on top, and **Per 100 visits** beside Conversions in the table. Name the counted events beside the table's dates, with the ignored ones one step deeper.
 
 ## Search engines
 

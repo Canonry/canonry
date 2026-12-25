@@ -90,6 +90,10 @@ test('names Google’s key events and the conversions Canonry counts differently
   // Everything counted from the project's own events is a conversion, never a second “Key events”.
   expect(within(table).getByRole('columnheader', { name: 'Conversions' })).toBeTruthy()
   expect(within(table).queryByRole('columnheader', { name: 'Key events' })).toBeNull()
+  // The two rates count the same two things, so they have two names as well.
+  expect(screen.getByText('Key events per 100 visits').parentElement!.textContent).toContain('3.4')
+  expect(screen.getAllByText('Per 100 visits')).toHaveLength(1)
+  expect(within(table).getByRole('columnheader', { name: 'Per 100 visits' })).toBeTruthy()
   expect(screen.getByText('Conversions from search')).toBeTruthy()
   expect(screen.getByText('Conversions from AI')).toBeTruthy()
   expect(screen.getByText('No conversions from AI assistants')).toBeTruthy()
