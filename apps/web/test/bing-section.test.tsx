@@ -62,11 +62,12 @@ function listBody(groupBy: string, key: 'query' | 'page', saved: Array<{ query?:
 
 const snapshot = (kind: string, payload: unknown, status = 'ok', error: string | null = null) => ({ kind, status, payload, error, syncedAt: SYNCED_AT })
 
-function mountBing({ address, viewer = false, queries = 1, scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [] }: { address?: string; viewer?: boolean; queries?: number; scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>> } = {}) {
+function mountBing({ address, viewer = false, queries = 1, scopedSetup, synced = true, liveFails = false, embed = false, demo = false, sitemapIndex = false, crawlErrors = 0, trafficSplit = false, readsFail = false, submitFails = false, inspectAnswer = Promise.resolve(), runs = [], siteLists, offered = [{ url: SITE, verified: true }, { url: 'https://example.com/other/', verified: true }] }: { address?: string; viewer?: boolean; queries?: number; scopedSetup?: 'new' | 'previous'; synced?: boolean; liveFails?: boolean; embed?: boolean; demo?: boolean; sitemapIndex?: boolean; crawlErrors?: number; trafficSplit?: boolean; readsFail?: boolean; submitFails?: boolean; inspectAnswer?: Promise<void>; runs?: Array<Record<string, unknown>>; siteLists?: Array<'fails' | Array<{ url: string; verified: boolean }>>; offered?: Array<{ url: string; verified: boolean }> } = {}) {
   // The project's bing-sync runs, newest first. Starting a sync adds a queued one.
   let syncRuns = runs
   let connected = scopedSetup !== 'new' && !viewer
-  let siteUrl = scopedSetup ? null : SITE
+  // `siteLists`: connected without a site, and what each read of the key's sites answers.
+  let siteUrl = scopedSetup || siteLists ? null : SITE
   if (embed) window.__CANONRY_CONFIG__ = { embed: { enabled: true } } as typeof window.__CANONRY_CONFIG__
   if (demo) window.__CANONRY_CONFIG__ = { demo: { enabled: true, readOnly: true, sampleData: true } }
   const requests: Array<{ method: string; path: string; search: URLSearchParams }> = []
@@ -84,9 +85,13 @@ function mountBing({ address, viewer = false, queries = 1, scopedSetup, synced =
     if (path.endsWith('/bing/connect')) {
       expect(JSON.parse(String(init?.body))).toEqual({ apiKey: 'own-key' })
       connected = true
-      return jsonResponse({ connected, domain: 'example.com', siteUrl, availableSites: [
-        { url: SITE, verified: true }, { url: 'https://example.com/other/', verified: true },
-      ] })
+      return jsonResponse({ connected, domain: 'example.com', siteUrl, availableSites: offered })
+    }
+    if (path.endsWith('/bing/sites')) {
+      const answer = siteLists!.shift()!
+      return answer === 'fails'
+        ? jsonResponse({ error: { code: 'PROVIDER_ERROR', message: 'Bing did not answer in time' } }, 502)
+        : jsonResponse({ sites: answer })
     }
     if (path.endsWith('/bing/set-site')) {
       const selected = JSON.parse(String(init?.body)) as { siteUrl: string }
@@ -188,6 +193,27 @@ test.each(['new', 'previous'] as const)('a scoped writer selects a verified site
   fireEvent.click(screen.getByRole('button', { name: 'Use this site' }))
   await screen.findByRole('button', { name: /Clicks 24/ })
   expect(requests.some(request => request.path.endsWith('/bing/sites'))).toBe(false)
+})
+
+test('a site list that did not load is never read as a key without sites', async () => {
+  mountBing({ siteLists: ['fails', [], [{ url: SITE, verified: true }]] })
+  const none = /Bing lists no verified site/
+  expect((await screen.findByRole('alert')).textContent).toContain('Could not load your Bing sites: Bing did not answer in time')
+  expect(screen.getByText('The API key is saved, and no site is chosen yet. Load the list again to choose one.')).not.toBeNull()
+  expect(screen.queryByText(none)).toBeNull()
+
+  // Only Bing's own empty list says that.
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText(none)).not.toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('a scoped writer whose key has no site for this project is told about this project only', async () => {
+  mountBing({ scopedSetup: 'new', offered: [{ url: 'https://example.com/other/', verified: true }] })
+  fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'own-key' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect Bing' }))
+  expect(await screen.findByText(/^The API key works, but Bing lists no verified site for example\.com\./)).not.toBeNull()
+  expect(screen.queryByRole('combobox', { name: 'Bing site' })).toBeNull()
 })
 
 test('a reader who cannot connect Bing is told who can, without a form', async () => {

@@ -419,7 +419,8 @@ export function BingSection({ projectName, refreshNonce }: { projectName: string
           {!canConnect ? 'The API key is saved, and no site is chosen yet. Ask a project administrator to choose the verified site.'
             : manualEntry || siteList.length > 0 ? `The API key works. Choose the verified site that ${connection.domain} uses.`
               : readsSites && sites.isPending ? 'The API key works. Loading your sites…'
-                : 'The API key works, but Bing lists no verified site for it. Verify the site in Bing Webmaster Tools, then refresh the search data.'}
+                : readsSites && sites.isError ? 'The API key is saved, and no site is chosen yet. Load the list again to choose one.'
+                  : `The API key works, but Bing lists no verified site for ${offeredSites ? connection.domain : 'it'}. Verify the site in Bing Webmaster Tools, then refresh the search data.`}
         </EmptyState>
       </div>
     )
