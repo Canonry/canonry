@@ -372,6 +372,22 @@ describe('measurement draft Property names', () => {
     expect(await rename('delivery', 'Delivery')).toEqual(['Delivery', 'Northwind Delivery'])
     expect(await rename('gadgets', 'Northwind Tools')).toEqual(['Northwind Tools', 'Northwind Gadgets'])
   })
+
+  // "n w" alone is no brand in a query. Only the Property's whole name makes this one branded.
+  it('asks the class rule again when a new name begins to count', async () => {
+    db.update(projects).set({ displayName: 'N&W' }).where(eq(projects.id, 'prj_northwind')).run()
+    db.insert(queries).values({ id: 'qry_hours', projectId: 'prj_northwind', query: 'n w widget delivery hours', createdAt: NOW }).run()
+    const session = await DraftSession.start()
+    await session.run('upsert-target', { target: importedPage('delivery', 'Widget Delivery') })
+    await session.run('apply-assignments', { targetKey: 'delivery', queryIds: ['qry_hours'] })
+    const classes = async () => {
+      const { authoring } = (await request('GET', '/measurement-plan/draft')).json().draft as { authoring: MeasurementDraftAuthoring }
+      return authoring.assignments.map(assignment => assignment.queryClass)
+    }
+    expect(await classes()).toEqual(['non-brand'])
+    await session.run('rename-target', { targetKey: 'delivery', label: 'N W Widget Delivery' })
+    expect(await classes()).toEqual(['branded'])
+  })
 })
 
 describe('measurement draft preconditions', () => {
