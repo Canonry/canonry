@@ -13,9 +13,6 @@ export const indexes = {
     ['buildEvidenceFromTimeline', 'providersFromLatestRun', 'allSnapshots', 'provider'],
     ['buildEvidenceFromTimeline', 'historyByQuery', 'timeline', 'query', '*'],
   ],
-  'apps/web/src/components/project/ActivityParts.tsx': [
-    ['StackedSeriesChart', 'labels', 'series', 'dataKey', 'label'],
-  ],
   'apps/web/src/components/project/AiTrafficHistoryPanel.tsx': [
     ['AiTrafficHistoryPanel.useMemo', 'shown', '^monthRows', 'bucket'],
   ],
