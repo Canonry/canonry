@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { waitForDispatch } from './helpers/wait-for-dispatch.js'
 import { captureTelemetryEvents } from './helpers/capture-telemetry.js'
 import { and, eq } from 'drizzle-orm'
-import { queries, seoBudgets, seoJobs, seoTasks } from '@canonry/canonry-db'
+import { queries, seoBudgets, seoJobs, seoProfiles, seoTasks } from '@canonry/canonry-db'
 import type { SeoMarketRanking, SeoTask } from '@canonry/canonry-contracts'
 import type { SeoInstallConfig } from '@canonry/canonry-config'
 import { SeoRuntime } from '../src/seo-runtime.js'
@@ -352,5 +352,139 @@ describe('market-rankings retries with the real upstream adapter', () => {
     expect(h.db.select().from(seoTasks).all().filter(task => task.retryOf !== null).map(task => task.status)).toEqual(['cancelled', 'cancelled'])
     // The errors were free, and the withdrawn retries hold nothing.
     expect(h.holds()).toEqual([[0, 0], [0, 0], [0, 0]])
+  })
+})
+
+describe('cloro SEO connection', () => {
+  it('offers a cloro connection for market rankings only', async () => {
+    const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { rankings: { provider: 'cloro', label: 'Search rankings', enabled: true, apiKey: 'test-secret', creditMicros: 800 } } }
+    const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
+    const runtime = new SeoRuntime(h.db, () => config)
+    cleanups.push(async () => { await runtime.stop(); await h.close() })
+    const context = (await h.app.inject({ url: '/api/v1/projects/alpha/seo/context' })).json()
+    expect(context.connections).toEqual([{ id: 'rankings', label: 'Search rankings', provider: 'cloro', capabilities: ['market-rankings'] }])
+    // A profile for another dataset is refused before any paid call.
+    const refused = await h.app.inject({ method: 'PUT', url: '/api/v1/projects/alpha/seo/profiles/main', payload: { ...seoProfileFixture, connectionId: 'rankings' } })
+    expect(refused.statusCode).toBe(400)
+    expect(refused.json().error.message).toMatch(/does not support every requested capability/)
+  })
+
+  it('refuses a depth past result 30 when a cloro profile is saved or quoted', async () => {
+    const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { rankings: { provider: 'cloro', label: 'Search rankings', enabled: true, apiKey: 'test-secret', creditMicros: 800 } } }
+    const fetch = vi.fn()
+    vi.stubGlobal('fetch', fetch)
+    const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
+    const runtime = new SeoRuntime(h.db, () => config)
+    cleanups.push(async () => { await runtime.stop(); await h.close() })
+    h.db.insert(queries).values({ id: 'q1', projectId: 'alpha', query: 'solar installer', createdAt: new Date().toISOString() }).run()
+    const base = '/api/v1/projects/alpha/seo'
+    const profile = (depth: number) => ({
+      ...seoProfileFixture, connectionId: 'rankings', name: 'Market rankings', capabilities: ['market-rankings'], keywords: [], targets: [{ kind: 'domain', value: 'alpha.com', includeSubdomains: true }],
+      scope: { kind: 'project' }, rankings: { locations: [], depth, device: 'desktop', searchText: 'query' },
+    })
+    const refusal = { code: 'VALIDATION_ERROR', message: 'cloro checks Google results up to position 30 only. Set a result depth of 10, 20 or 30 for this connection.' }
+    const deep = await h.app.inject({ method: 'PUT', url: `${base}/profiles/markets`, payload: profile(50) })
+    expect([deep.statusCode, deep.json().error]).toEqual([400, refusal])
+    const saved = await h.app.inject({ method: 'PUT', url: `${base}/profiles/markets`, payload: profile(30) })
+    expect(saved.statusCode, saved.body).toBe(200)
+    const quote = () => h.app.inject({ method: 'POST', url: `${base}/refresh-intents`, payload: { profileId: 'markets' } })
+    expect((await quote()).statusCode).toBe(200)
+    // A depth-50 profile saved before the limit is refused when it is quoted.
+    const stored = h.db.select().from(seoProfiles).where(eq(seoProfiles.id, 'markets')).get()!
+    h.db.update(seoProfiles).set({ input: { ...stored.input, rankings: { ...stored.input.rankings!, depth: 50 } } }).where(eq(seoProfiles.id, 'markets')).run()
+    const quoted = await quote()
+    expect([quoted.statusCode, quoted.json().error]).toEqual([400, refusal])
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  /** A market-rankings refresh of two tracked queries at depth 10 through a cloro connection (3 credits at 800 microUSD a search). */
+  async function cloroRefresh(fetch: (url: string, init?: RequestInit) => Promise<Response>) {
+    const config: SeoInstallConfig = { enabled: true, fundingMode: 'hosted', policy: { maxRunCostMicros: 100_000, accountDailyLimitMicros: 1_000_000, accountMonthlyLimitMicros: 1_000_000, projectMonthlyLimitMicros: 1_000_000 }, connections: { rankings: { provider: 'cloro', label: 'Search rankings', enabled: true, apiKey: 'test-secret', creditMicros: 800 } } }
+    vi.stubGlobal('fetch', fetch)
+    const h = createSeoHarness({ getSeoRuntime: () => runtime.getRuntime(), onSeoRunRequested: () => runtime.wake() })
+    const runtime = new SeoRuntime(h.db, () => config)
+    cleanups.push(async () => { await runtime.stop(); await h.close() })
+    const now = new Date().toISOString()
+    h.db.insert(queries).values([{ id: 'q1', projectId: 'alpha', query: 'solar installer', createdAt: now }, { id: 'q2', projectId: 'alpha', query: 'home battery', createdAt: now }]).run()
+    const base = '/api/v1/projects/alpha/seo'
+    const saved = await h.app.inject({ method: 'PUT', url: `${base}/profiles/markets`, payload: {
+      ...seoProfileFixture, connectionId: 'rankings', name: 'Market rankings', capabilities: ['market-rankings'], keywords: [], targets: [{ kind: 'domain', value: 'alpha.com', includeSubdomains: true }],
+      scope: { kind: 'project' }, rankings: { locations: [], depth: 10, device: 'desktop', searchText: 'query' },
+    } })
+    expect(saved.statusCode, saved.body).toBe(200)
+    const intent = (await h.app.inject({ method: 'POST', url: `${base}/refresh-intents`, payload: { profileId: 'markets' } })).json()
+    const accepted = await h.app.inject({ method: 'POST', url: `${base}/sync`, payload: { quoteToken: intent.token, idempotencyKey: 'cloro-rankings' } })
+    expect(accepted.statusCode, accepted.body).toBe(202)
+    const id = accepted.json().id as string
+    return {
+      ...h, runtime,
+      status: () => h.db.select().from(seoJobs).where(eq(seoJobs.id, id)).get()?.status,
+      holds: () => h.db.select().from(seoBudgets).all().map(row => [row.reservedMicros, row.spentMicros]),
+      rows: async () => (await h.app.inject({ url: `${base}/market-rankings?profileId=markets` })).json().items as SeoMarketRanking[],
+    }
+  }
+  /** A cloro answer that ranks alpha.com at 4 for "solar installer" and at 7 for any other query, after other sites, charged 5 credits. */
+  const cloroAnswer = (init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body)) as { query: string }
+    const rank = body.query === 'solar installer' ? 4 : 7
+    const organicResults = Array.from({ length: rank }, (_, index) => index + 1 === rank
+      ? { position: rank, link: 'https://www.alpha.com/solar', displayedLink: 'https://www.alpha.com' }
+      : { position: index + 1, link: `https://www.listing-${index + 1}.com/solar`, displayedLink: `https://www.listing-${index + 1}.com` })
+    return Response.json({ success: true, result: { organicResults } }, { headers: { 'X-Credits-Charged': '3', 'X-Request-ID': `request-${body.query}` } })
+  }
+
+  it('refreshes market rankings through cloro and spends the credits it reports', async () => {
+    const fetch = vi.fn(async (_url: string, init?: RequestInit) => cloroAnswer(init))
+    const h = await cloroRefresh(fetch)
+    h.runtime.start()
+    await vi.waitFor(() => expect(h.status()).toBe('completed'), { timeout: 5000 })
+    // The project-wide market searches the profile's country code (2840) as the United States.
+    expect(fetch.mock.calls.map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>).map(body => [body.query, body.country, body.location]).sort())
+      .toEqual([['home battery', 'US', undefined], ['solar installer', 'US', undefined]])
+    // cloro gives the organic position only, so the absolute rank stays empty.
+    expect((await h.rows()).map(row => [row.searchText, row.searchStatus, row.rankOrganic, row.rankAbsolute, row.depth, row.provenance?.provider]))
+      .toEqual([['home battery', 'completed', 7, null, 10, 'cloro'], ['solar installer', 'completed', 4, null, 10, 'cloro']])
+    // Each search spent 3 credits at 800 microUSD.
+    expect(h.holds()).toEqual([[0, 4800], [0, 4800], [0, 4800]])
+  })
+
+  it('settles a search with a 0.1-credit redirect lookup and runs the next search', async () => {
+    let searches = 0
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/goto')) return Response.json({ url: 'https://forum.example.org/thread/1' }, { headers: { 'X-Credits-Charged': '0.1', 'X-Request-ID': 'goto-1' } })
+      const answer = await cloroAnswer(init).json() as { success: true; result: { organicResults: Record<string, unknown>[] } }
+      // In the first search, result 1 shows no address, so only a redirect lookup names its site.
+      if (++searches === 1) answer.result.organicResults[0] = { position: 1, link: null, displayedLink: '', redirectLink: 'https://www.google.com/goto?url=CAES' }
+      return Response.json(answer, { headers: { 'X-Credits-Charged': '3', 'X-Request-ID': `request-${searches}` } })
+    })
+    const h = await cloroRefresh(fetch)
+    h.runtime.start()
+    await vi.waitFor(() => expect(h.status()).toBe('completed'), { timeout: 5000 })
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual(['https://api.cloro.dev/v1/monitor/google', 'https://api.cloro.dev/v1/monitor/google/goto', 'https://api.cloro.dev/v1/monitor/google'])
+    expect((await h.rows()).map(row => [row.searchText, row.searchStatus, row.rankOrganic])).toEqual([['home battery', 'completed', 7], ['solar installer', 'completed', 4]])
+    // Two searches at 5 credits and one lookup at 0.1 credits, at 800 microUSD a credit: 4,000 + 4,000 + 80.
+    expect(h.holds()).toEqual([[0, 4880], [0, 4880], [0, 4880]])
+  })
+
+  it('waits for a cloro search that ends after 90 seconds, saves its result and charge once, and runs the next search', async () => {
+    let finish = () => {}
+    const fetch = vi.fn((_url: string, init?: RequestInit) => fetch.mock.calls.length === 1
+      // The first search answers only when the test releases it; the second answers at once.
+      ? new Promise<Response>(resolve => { finish = () => resolve(cloroAnswer(init)) })
+      : Promise.resolve(cloroAnswer(init)))
+    const h = await cloroRefresh(fetch)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    h.runtime.start()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    // Past the 90 seconds other providers get: the search is still running, not aborted.
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(fetch.mock.calls[0]![1]?.signal?.aborted).toBe(false)
+    expect([h.status(), fetch.mock.calls.length]).toEqual(['running', 1])
+    finish()
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(h.status()).toBe('completed'), { timeout: 5000 })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect((await h.rows()).map(row => [row.searchText, row.searchStatus, row.rankOrganic])).toEqual([['home battery', 'completed', 7], ['solar installer', 'completed', 4]])
+    expect(h.holds()).toEqual([[0, 4800], [0, 4800], [0, 4800]])
   })
 })
