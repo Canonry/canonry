@@ -1,8 +1,9 @@
 /**
- * The countries cloro searches Google from (`GET /v1/countries`, checked 2026-11-18), each as
- * its ISO 3166-1 alpha-2 code followed by its three-digit ISO 3166-1 numeric code. A Google Ads
- * country criterion id, which is the location code SEO profiles use, is 2000 plus the numeric
- * code: 2840 is the United States (840). Kosovo (XK) has no numeric code and is left out.
+ * Each country as its ISO 3166-1 alpha-2 code followed by its three-digit ISO 3166-1 numeric
+ * code. A Google Ads country criterion id, which is the location code cloro and DataForSEO take
+ * and SEO profiles store, is 2000 plus the numeric code: 2840 is the United States (840). The
+ * list is the countries cloro searches Google from (`GET /v1/countries`, checked 2026-11-18).
+ * Kosovo (XK) has no numeric code and is left out.
  */
 const COUNTRIES = [
   'AD020 AE784 AF004 AG028 AI660 AL008 AM051 AO024 AQ010 AR032 AS016 AT040 AU036 AW533 AX248 AZ031',
@@ -24,10 +25,11 @@ const COUNTRIES = [
 ].join(' ').split(' ')
 
 const COUNTRY_CRITERIA = new Map(COUNTRIES.map(entry => [2000 + Number(entry.slice(2)), entry.slice(0, 2)]))
+const CRITERIA_BY_COUNTRY = new Map(COUNTRIES.map(entry => [entry.slice(0, 2), 2000 + Number(entry.slice(2))]))
 const names = new Intl.DisplayNames(['en'], { type: 'region' })
 const COUNTRY_NAMES = new Map(COUNTRIES.map(entry => [names.of(entry.slice(0, 2))!.toLowerCase(), entry.slice(0, 2)]))
 
-/** The alpha-2 code of a Google Ads country criterion id, or null when the id is not a country cloro supports. */
+/** The alpha-2 code of a Google Ads country criterion id, or null when the id is not a listed country. */
 export function countryOfCriterion(locationCode: number): string | null {
   return COUNTRY_CRITERIA.get(locationCode) ?? null
 }
@@ -35,4 +37,9 @@ export function countryOfCriterion(locationCode: number): string | null {
 /** The alpha-2 code of a country by its English name ("United States"), ignoring case, or null. */
 export function countryOfName(name: string): string | null {
   return COUNTRY_NAMES.get(name.trim().toLowerCase()) ?? null
+}
+
+/** The Google Ads country criterion id of an alpha-2 code in any case ("us" is 2840), or null when the country is not listed. */
+export function criterionOfCountry(country: string): number | null {
+  return CRITERIA_BY_COUNTRY.get(country.trim().toUpperCase()) ?? null
 }

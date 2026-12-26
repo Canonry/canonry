@@ -20,6 +20,7 @@ import {
 } from '@canonry/canonry-contracts'
 import { loadConfig, type CanonryConfig, type ProviderConfigEntry } from './config.js'
 import { buildAgentProvidersResponse, resolveApiKeySource } from './agent/providers.js'
+import { borrowedSeoAccount, suppliesSeoAccount } from './provider-accounts.js'
 import { providerConfigFromEntry } from './provider-batch-config.js'
 import { assertProviderReloadKeepsPendingBatches } from './provider-reload-batch-guard.js'
 import { configuredProviderEntries, DEFAULT_CDP_QUOTA, DEFAULT_PROVIDER_QUOTA, resolveProviderQuotaPolicy } from './provider-runtime-config.js'
@@ -111,6 +112,7 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
       blockers.push({ code: 'outstanding-batches', message: error.message, runIds: strings(error.details?.runIds), batchIds: strings(error.details?.batchIds) })
     }
     const hostUses: string[] = []
+    if (entry?.apiKey && suppliesSeoAccount(adapter.name, saved)) hostUses.push('SEO data')
     if (buildAgentProvidersResponse(host.config).defaultProvider === adapter.name) hostUses.push('Aero default provider')
     if (host.config.sentiment?.provider === adapter.name) hostUses.push('Sentiment evaluation')
     if (host.config.classification?.provider === adapter.name) hostUses.push('Answer classification')
@@ -123,6 +125,7 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
       configured: Boolean(current),
       revision: revision(adapter.name, browser ? undefined : entry),
       apiKeyConfigured: Boolean(entry?.apiKey),
+      sharedAccount: borrowedSeoAccount(adapter.name, saved)?.label ?? null,
       baseUrl,
       model: entry?.model ?? null,
       defaultModel: adapter.modelRegistry.defaultModel || null,
@@ -135,7 +138,8 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
         resetBaseUrl: mutable && !answerService && !vertex && endpointEditable && adapter.name !== ProviderNames.local,
         model: mutable && !answerService,
         quota: mutable,
-        disconnect: mutable && !vertex && !environmentFallback,
+        // With nothing saved here, an account borrowed from SEO data is removed where it is saved.
+        disconnect: mutable && !vertex && !environmentFallback && (entry !== undefined || !borrowedSeoAccount(adapter.name, saved)),
         reload: Boolean(host.configPath),
       },
       hostManaged: { vertex, batch: entry?.batch ?? null, pricing: entry?.pricing ?? null },
@@ -196,6 +200,10 @@ export function createProviderSettingsController(host: ProviderSettingsHost) {
     if (input.baseUrl !== undefined && !capabilities.baseUrl) throw forbidden('This connection does not allow endpoint changes here.')
     if (input.reset?.baseUrl && !capabilities.resetBaseUrl) throw forbidden('This connection does not allow resetting its endpoint here.')
     if ((input.model !== undefined || input.reset?.model) && !capabilities.model) throw forbidden('This connection does not allow a connection model override.')
+    if (input.apiKey !== undefined && adapter.kind === ProviderKinds['answer-service']) {
+      const checked = adapter.validateConfig({ provider: name, apiKey: input.apiKey, quotaPolicy: adapter.defaultQuota ?? DEFAULT_PROVIDER_QUOTA })
+      if (!checked.ok) throw validationError(checked.message)
+    }
     const next: ProviderConfigEntry = { ...saved.providers?.[name] }
     if (input.apiKey !== undefined) next.apiKey = input.apiKey
     if (input.baseUrl !== undefined) next.baseUrl = input.baseUrl

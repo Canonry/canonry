@@ -1657,7 +1657,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_profile_set', title: 'SEO profile set',
-    description: "Create or replace a complete project-scoped SEO profile. Pass profile as {profile, expectedRevision} for a checked edit (0 for creation). A bare profile replaces unconditionally. Requires seo.write. Pins exact scope and Advanced plan revision, source, targets, locale, capabilities, keyword basket and row limit. Never starts provider work. Credentials and financial controls remain host configuration.",
+    description: "Create or replace a complete project-scoped SEO profile. Pass profile as {profile, expectedRevision} for a checked edit (0 for creation). A bare profile replaces unconditionally. Requires seo.write. Pins exact scope and Advanced plan revision, source, targets, locale, capabilities, keyword basket and row limit. To switch the source, save the same profile with another connectionId from canonry_seo_context that lists every capability in it, with rankings.depth no more than its maxRankingDepth. Never starts provider work. Credentials and financial controls remain host configuration.",
     access: 'write', tier: 'seo', requiredScope: SEO_WRITE_SCOPE,
     inputSchema: projectInputSchema.extend({ id: z.string().min(1), profile: seoProfileWriteSchema }).strict(), outputSchema: seoProfileSchema,
     annotations: writeAnnotations({ idempotentHint: true }),
@@ -1720,7 +1720,7 @@ const rawCanonryMcpTools = [
   }),
   defineTool({
     name: 'canonry_seo_trends', title: 'SEO trends',
-    description: 'Read comparable observations across saved SEO refreshes for one profile. The window is 30, 90 or 180 days (default 180), ending on the latest observation. For ranked-keywords profiles use keyword to select one saved search; a missing position means the sample supplied no rank. Domain traffic is an estimate. Market page-one counts describe the same tracked non-brand query assignments. Use the returned change basis and run IDs. This read performs no provider calls.',
+    description: 'Read comparable observations across saved SEO refreshes for one profile. The window is 30, 90 or 180 days (default 180), ending on the latest observation. For ranked-keywords profiles use keyword to select one saved search; a missing position means the sample supplied no rank. Domain traffic is an estimate. Market page-one counts describe the same tracked non-brand query assignments. earlierSources holds readings from before the profile switched source: report them apart and never compare them with points. Use the returned change basis and run IDs. This read performs no provider calls.',
     access: 'read', tier: 'seo',
     inputSchema: seoTrendsInputSchema, outputSchema: seoTrendsSchema,
     annotations: readAnnotations(),
@@ -4518,7 +4518,7 @@ const rawCanonryMcpTools = [
         .optional()
         .describe('all (default) or comma-separated path classes, e.g. "content" for pages people read.'),
       sort: trafficPagesSortSchema.optional().describe('cited (default): non-brand cited answers first. arrivals (organic arrivals: paid clicks never move a page up), user-fetches or crawls lead with that figure. Largest first, ties by path.'),
-      engine: aiReferralEngineSchema.optional().describe('Both halves narrowed to one answer engine. Traffic: the rows of the engine\'s operator (OpenAI for chatgpt, Google for gemini, Anthropic for claude, Perplexity, Microsoft for copilot, xAI for grok, ...), each kind in its usual figure (Googlebot stays searchEngineCrawlerHits under gemini); a figure the operator has no bot or referrer for is null, not 0. Cited answers: the answers of the engine\'s sweep providers (chatgpt: openai, cdp:chatgpt and cloro:chatgpt; gemini: gemini and cloro:gemini; claude, perplexity: their own; meta-ai: muse); copilot, grok, deepseek, phind and you-com have none, so citedAnswers is null. scope.engine says what stands for it. Part of the cursor.'),
+      engine: aiReferralEngineSchema.optional().describe('Both halves narrowed to one answer engine. Traffic: the rows of the engine\'s operator (OpenAI for chatgpt, Google for gemini, Anthropic for claude, Perplexity, Microsoft for copilot, xAI for grok, ...), each kind in its usual figure (Googlebot stays searchEngineCrawlerHits under gemini); a figure the operator has no bot or referrer for is null, not 0. Cited answers: the answers of the engine\'s sweep providers (chatgpt: openai, cdp:chatgpt, cloro:chatgpt and dataforseo:chatgpt; gemini: gemini, cloro:gemini and dataforseo:gemini; claude, perplexity: their own; meta-ai: muse); copilot, grok, deepseek, phind and you-com have none, so citedAnswers is null. scope.engine says what stands for it. Part of the cursor.'),
       limit: z.number().int().min(1).max(TRAFFIC_PAGES_MAX_LIMIT).optional().describe('Rows per response, default 100.'),
       cursor: z.string().min(1).optional().describe('nextCursor from the previous response; repeat the same filters. It keeps the first page\'s window. Refused with details.reason evidence-changed once the traffic or sweeps in that window change, its answers would be classed another way, or a change to the project\'s own sites moves a cited page: read the first page again. To page while sources sync, read the first page again with since set to window.since and until set to pagingUntil.'),
     }),

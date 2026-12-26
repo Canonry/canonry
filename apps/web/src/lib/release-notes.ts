@@ -37,7 +37,7 @@ export interface ReleaseNotes {
 const releases: { version: string; highlights: (audience: ReleaseAudience) => ReleaseHighlight[] }[] = [
   {
     version: '8.0.0',
-    highlights: ({ canWrite }) => [{
+    highlights: ({ canWrite, whatsNewOnly }) => [{
       title: 'Find a project and compare results',
       text: 'Overview shows project trends and the latest mention and citation rates side by side for non-brand queries.',
       bullets: [
@@ -51,6 +51,7 @@ const releases: { version: string; highlights: (audience: ReleaseAudience) => Re
         'In SEO, compare searches with their ranking pages and filter search gaps. In Agent Readiness, open the score to find fixes and inspect affected pages.',
         'Where available, open Ask Aero from a project to discuss the report. On wide screens, the report stays beside the conversation.',
         ...(canWrite ? ['Open Queries → Tracked to edit a query and review changes before confirming.', 'Advanced measurement setup takes four steps: tick your sitemap’s folders, group the Properties, assign queries and publish.', 'Connect Google Analytics 4 or Amplitude in Project settings → Connections.'] : []),
+        ...(canWrite && !whatsNewOnly ? ['Get Google positions for tracked queries from cloro or DataForSEO, and switch between them in Project settings → Connections. Each source keeps its own history.', 'Read ChatGPT, Gemini and Google AI Mode answers through DataForSEO. One DataForSEO or cloro account covers SEO data and AI answers.'] : []),
       ],
     }],
   },

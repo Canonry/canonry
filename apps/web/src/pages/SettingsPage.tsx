@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
-import { Check, Globe, Link2, Search, Server } from 'lucide-react'
+import { Globe, Link2, Search, Server } from 'lucide-react'
 import {
   getApiV1ProjectsByNameSeoContextOptions,
   getApiV1TelemetryOptions,
@@ -169,7 +169,6 @@ function DataSourcesTab({
 
   const seoAvailable = seoContextQuery.data?.available === true
   const seoConnections = seoContextQuery.data?.connections ?? []
-  const seoReports = seoReportNames(seoConnections.flatMap(c => c.capabilities))
 
   const latestReadySync = useMemo(
     () => (backlinksSyncsQuery.data ?? []).find(sync => sync.status === 'ready') ?? (backlinksLatestQuery.data?.status === 'ready' ? backlinksLatestQuery.data : null),
@@ -293,7 +292,7 @@ function DataSourcesTab({
         onToggle={next => onToggleRow('s-seo', next)}
         buttonRef={el => registerButtonRef('s-seo', el)}
       >
-        <p>Rankings, search demand and gaps. The account and its spending limit are set in the configuration file of this install. Each project starts on its SEO page.</p>
+        <p>Rankings, search demand and gaps. The accounts and their spending limit are set in the configuration file of this install. Each project chooses between them in its own settings, under Connections.</p>
         {seoContextQuery.isPending ? (
           <p role="status" className="text-copy-14 text-secondary">Loading search data capabilities…</p>
         ) : seoContextQuery.isError ? (
@@ -301,12 +300,12 @@ function DataSourcesTab({
             <p role="alert" className="text-copy-14 text-negative">Could not load search data status.</p>
             <Button type="button" size="sm" variant="outline" onClick={() => { void seoContextQuery.refetch() }}>Retry</Button>
           </div>
-        ) : seoReports.length > 0 ? (
-          <ul className="grid max-w-[640px] gap-x-6 sm:grid-cols-2">
-            {seoReports.map(name => (
-              <li key={name} className="flex items-center gap-2 border-t border-(--line-row) py-2.5 text-copy-14 text-primary">
-                <Check className="size-4 shrink-0 text-secondary" aria-hidden="true" />
-                <span>{name}</span>
+        ) : seoConnections.length > 0 ? (
+          <ul className="max-w-[640px] divide-y divide-(--line-row) border-y border-(--line-row)">
+            {seoConnections.map(connection => (
+              <li key={connection.id} className="py-2.5">
+                <p className="text-copy-14 text-primary">{connection.label}</p>
+                <p className="text-copy-13 text-secondary">{seoReportNames(connection.capabilities).join(', ')}</p>
               </li>
             ))}
           </ul>

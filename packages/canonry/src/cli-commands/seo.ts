@@ -3,7 +3,7 @@ import type { CliCommandInput, CliCommandSpec } from '../cli-dispatch.js'
 import { getBoolean, getString, requirePositional, requireProject, requireStringOption, stringOption } from '../cli-command-helpers.js'
 import { usageError } from '../cli-error.js'
 import {
-  showSeoContext, showSeoStatus, listSeoProfiles, showSeoProfile, setSeoProfile,
+  showSeoContext, showSeoStatus, listSeoProfiles, showSeoProfile, moveSeoProfile, setSeoProfile,
   prepareSeoRefresh, syncSeo, listSeoRuns, showSeoRun, cancelSeoRun,
   showSeoOperatorTask, reconcileSeoTask,
   showSeoOverview, showSeoTrends, showSeoKeywordMetrics, showSeoDomainIntelligence, showSeoRankedKeywords, showSeoCompetitors, showSeoKeywordGaps, showSeoMarketRankings, showSeoMarketSummary,
@@ -85,10 +85,17 @@ export const SEO_CLI_COMMANDS: readonly CliCommandSpec[] = [
   { path: ['seo', 'profile', 'list'], usage: 'canonry seo profile list <project> [--format json|jsonl]', access: 'stored', run: input => listSeoProfiles(project(input), input.format) },
   { path: ['seo', 'profile', 'show'], usage: 'canonry seo profile show <project> <profile-id> [--format json]', access: 'stored', run: input => showSeoProfile(project(input), id(input), input.format) },
   {
-    path: ['seo', 'profile', 'set'], usage: 'canonry seo profile set <project> <profile-id> --file <json-path|-> [--expect-revision <n>] [--format json]', access: 'write',
-    help: 'Create or replace the complete profile. Use --expect-revision with the last read revision or 0 for creation. Omit to replace unconditionally. JSON includes name, connectionId, capabilities, targets, keywords, locationCode, languageCode, limit and scope. keyword-gaps also requires explicit competitors. Competitor discovery and gaps compare whole domains at project scope; Advanced scope pins expectedPlanRevision. Does not start provider work or change host spending policy.',
-    options: { file: stringOption(), 'expect-revision': stringOption() },
-    run: input => setSeoProfile(project(input), id(input), requireStringOption(input, 'file', { command: 'seo.profile.set', usage: 'canonry seo profile set <project> <id> --file <json-path|->', message: '--file is required' }), input.format, getString(input.values, 'expect-revision')),
+    path: ['seo', 'profile', 'set'], usage: 'canonry seo profile set <project> <profile-id> (--file <json-path|-> [--expect-revision <n>] | --connection <id>) [--format json]', access: 'write',
+    help: 'Create or replace the complete profile. Use --expect-revision with the last read revision or 0 for creation. Omit to replace unconditionally. JSON includes name, connectionId, capabilities, targets, keywords, locationCode, languageCode, limit and scope. keyword-gaps also requires explicit competitors. Competitor discovery and gaps compare whole domains at project scope; Advanced scope pins expectedPlanRevision. Use --connection instead of --file to move the saved profile to another source from seo context, with everything else kept. Does not start provider work or change host spending policy.',
+    options: { file: stringOption(), connection: stringOption(), 'expect-revision': stringOption() },
+    run: input => {
+      const connection = getString(input.values, 'connection')
+      if (connection !== undefined) {
+        if (getString(input.values, 'file') !== undefined || getString(input.values, 'expect-revision') !== undefined) throw usageError('Use --connection on its own, without --file or --expect-revision.')
+        return moveSeoProfile(project(input), id(input), connection, input.format)
+      }
+      return setSeoProfile(project(input), id(input), requireStringOption(input, 'file', { command: 'seo.profile.set', usage: 'canonry seo profile set <project> <id> --file <json-path|->', message: '--file or --connection is required' }), input.format, getString(input.values, 'expect-revision'))
+    },
   },
   {
     path: ['seo', 'refresh-intent'], usage: 'canonry seo refresh-intent <project> <profile-id> [--format json]', access: 'stored',

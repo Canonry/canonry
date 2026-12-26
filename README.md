@@ -104,7 +104,7 @@ Manage ChatGPT Ads with approval before activation. Track Google Ads spend and c
 
 ## Supported Engines
 
-Compare results from direct model APIs, OpenRouter, Exa, Parallel, [Cloro](docs/providers/answer-services/cloro.md), and a [signed-in ChatGPT browser](packages/provider-cdp/AGENTS.md). Each route keeps its own history. [Google market rankings](docs/seo-data.md#market-rankings) are measured separately.
+Compare results from direct model APIs, OpenRouter, Exa, Parallel, [Cloro](docs/providers/answer-services/cloro.md), [DataForSEO](docs/providers/answer-services/dataforseo.md), and a [signed-in ChatGPT browser](packages/provider-cdp/AGENTS.md). Each route keeps its own history. [Google market rankings](docs/seo-data.md#market-rankings) are measured separately.
 
 <p>
   <a href="https://platform.openai.com/api-keys"><kbd><img src="https://www.google.com/s2/favicons?domain=openai.com&amp;sz=64" alt="OpenAI logo" width="16" valign="middle" /> ChatGPT</kbd></a> &nbsp;
@@ -298,6 +298,7 @@ For an existing project, configure a provider with your own key.
 | Perplexity | [Perplexity settings](https://www.perplexity.ai/settings/api) | `PERPLEXITY_API_KEY` |
 | [OpenRouter](docs/providers/openrouter.md) | [OpenRouter keys](https://openrouter.ai/keys) | `OPENROUTER_API_KEY` |
 | [Cloro](docs/providers/answer-services/cloro.md) | [Cloro dashboard](https://dashboard.cloro.dev/api-keys) | `CLORO_API_KEY` |
+| [DataForSEO](docs/providers/answer-services/dataforseo.md) | [DataForSEO API access](https://app.dataforseo.com/api-access) | `DATAFORSEO_API_KEY` (as `login:password`) |
 | [Exa](docs/providers/answer-services/exa.md) | [Exa dashboard](https://dashboard.exa.ai/api-keys) | `EXA_API_KEY` |
 | [Parallel](docs/providers/answer-services/parallel.md) | [Parallel platform](https://platform.parallel.ai) | `PARALLEL_API_KEY` |
 | Local model | Any OpenAI-compatible endpoint | `LOCAL_BASE_URL` |
@@ -320,7 +321,7 @@ cnry visibility-stats my-site --by-provider
 <summary>Direct APIs, OpenRouter, and search answer services</summary>
 
 Canonry supports direct model APIs, OpenRouter, and search answer services such
-as Cloro, Exa and Parallel. Direct adapters retain the search and grounding details
+as Cloro, DataForSEO, Exa and Parallel. Direct adapters retain the search and grounding details
 each provider exposes. OpenRouter offers multiple models through one key. Exa
 and Parallel search the web and return answers with source evidence.
 

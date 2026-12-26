@@ -32,7 +32,7 @@ export async function setProvider(name: string, opts: ProviderSettingsUpdateRequ
 function printConnection(connection: ProviderConnectionSettingsDto): void {
   console.log(`${connection.displayName}: ${connection.configured ? 'configured' : 'not configured'}`)
   if (connection.baseUrl) console.log(`  Endpoint: ${connection.baseUrl}`)
-  console.log(`  API key: ${connection.apiKeyConfigured ? 'saved' : 'not saved'}`)
+  console.log(`  API key: ${connection.apiKeyConfigured ? 'saved' : connection.sharedAccount ? `not saved; uses the account of the SEO connection "${connection.sharedAccount}"` : 'not saved'}`)
   if (connection.effectiveModel) console.log(`  Model: ${connection.effectiveModel}${connection.model ? ' (custom)' : ' (inherited)'}`)
   if (connection.configured && connection.lastTest !== undefined) console.log(`  Last test: ${lastTestLine(connection.name, connection.lastTest)}`)
   if (connection.capabilities.quota) {

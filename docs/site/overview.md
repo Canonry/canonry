@@ -21,7 +21,7 @@ See [agent workflows](/agents), the [operations guide](/operations) and [archite
 
 ## What you can do
 
-- **AI visibility and research:** Track [mentions, citations and competitors](/features#ai-visibility-research-and-competitors) through OpenAI (ChatGPT), Gemini, Claude, Perplexity, Meta Muse, OpenRouter, local models, ChatGPT browser capture, Cloro, Exa and Parallel. Analyze sentiment with TypeSafe/Jev or OpenRouter.
+- **AI visibility and research:** Track [mentions, citations and competitors](/features#ai-visibility-research-and-competitors) through OpenAI (ChatGPT), Gemini, Claude, Perplexity, Meta Muse, OpenRouter, local models, ChatGPT browser capture, Cloro, DataForSEO, Exa and Parallel. Analyze sentiment with TypeSafe/Jev or OpenRouter.
 - **Search and local visibility:** [Google Search Console AI impressions, Bing, IndexNow, DataForSEO rankings, Common Crawl backlinks and Agent Readiness](/features#organic-search-indexing-and-site-audits). Compare markets, locations, brands and properties within one portfolio; inspect Google Business Profile and Google Places evidence.
 - **AI traffic and conversions:** [Server-side AI traffic](/server-traffic) from Cloudflare, Cloud Run, Vercel, WordPress and nginx/Apache logs, plus [GA4 and Amplitude](/features#website-analytics-and-conversions). Separate crawler fetches, user-triggered AI requests, referral arrivals and measured conversions.
 - **Content and campaigns:** [Content briefs, WordPress, Webflow, local posts and reviews](/features#content-cms-and-local-operations); [ChatGPT Ads, Google Ads and Google Tag Manager](/features#paid-media-and-conversion-tracking). Diagnose gaps and take approved actions.

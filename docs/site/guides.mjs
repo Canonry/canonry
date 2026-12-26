@@ -41,9 +41,9 @@ export const sections = {
     ['/providers', 'Overview & setup', 'docs/providers/README.md'],
     ...Object.entries({ 'model-selection': 'Model selection', openai: 'OpenAI', claude: 'Claude',
       gemini: 'Gemini', perplexity: 'Perplexity', openrouter: 'OpenRouter', muse: 'Meta Muse',
-      local: 'Local models', 'answer-services': 'Answer services', cloro: 'Cloro', exa: 'Exa', parallel: 'Parallel' })
+      local: 'Local models', 'answer-services': 'Answer services', cloro: 'Cloro', dataforseo: 'DataForSEO', exa: 'Exa', parallel: 'Parallel' })
       .map(([name, title]) => ['/providers/' + name, title, 'docs/providers/' +
-        (['cloro', 'exa', 'parallel'].includes(name) ? 'answer-services/' : '') + name + '.md']),
+        (['cloro', 'dataforseo', 'exa', 'parallel'].includes(name) ? 'answer-services/' : '') + name + '.md']),
   ],
   'Search & traffic': [
     ['/seo-data', 'DataForSEO & rankings'], ['/site-health', 'Agent Readiness', 'skills/aero/references/site-health.md'],

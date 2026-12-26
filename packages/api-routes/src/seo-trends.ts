@@ -20,13 +20,13 @@ const CAPABILITY = {
 
 const trendJobFields = {
   id: seoJobs.id, profile: seoJobs.profile, profileRevision: seoJobs.profileRevision,
-  accountKey: seoJobs.accountKey, connectionId: seoJobs.connectionId,
+  connectionId: seoJobs.connectionId,
   createdAt: seoJobs.createdAt, finishedAt: seoJobs.finishedAt,
   mode: sql<string | null>`json_extract(${seoJobs.scopeSnapshot}, '$.mode')`,
   planVersionId: sql<string | null>`json_extract(${seoJobs.scopeSnapshot}, '$.planVersionId')`,
   planRevision: sql<number | null>`json_extract(${seoJobs.scopeSnapshot}, '$.planRevision')`,
 }
-type TrendJob = Pick<SeoJobRow, 'id' | 'profile' | 'profileRevision' | 'accountKey' | 'connectionId' | 'createdAt' | 'finishedAt'> & {
+type TrendJob = Pick<SeoJobRow, 'id' | 'profile' | 'profileRevision' | 'connectionId' | 'createdAt' | 'finishedAt'> & {
   mode: string | null
   planVersionId: string | null
   planRevision: number | null
@@ -52,12 +52,15 @@ function trendKind(profile: SeoProfileInput): SeoTrendKind | null {
   return profile.capabilities.includes(CAPABILITY.ranked) ? SeoTrendKinds.ranked : null
 }
 
-/** Use measured settings instead of the revision, which also changes after a profile rename. */
+/**
+ * Whether two refreshes measured the same thing, whichever source supplied them. Use measured
+ * settings instead of the revision, which also changes after a profile rename. The account is
+ * left out: a new key or login on the same connection reads the same data.
+ */
 function sameJobCohort(job: TrendJob, anchor: TrendJob, target: SeoTarget, kind: SeoTrendKind): boolean {
   const scope = job.profile.scope
   const frozenScope = anchor.profile.scope
-  return job.connectionId === anchor.connectionId && job.accountKey === anchor.accountKey
-    && job.profile.languageCode === anchor.profile.languageCode && job.profile.locationCode === anchor.profile.locationCode
+  return job.profile.languageCode === anchor.profile.languageCode && job.profile.locationCode === anchor.profile.locationCode
     && sameTarget(job.profile.targets[0], target)
     && scope.kind === frozenScope.kind && scope.key === frozenScope.key && scope.expectedPlanRevision === frozenScope.expectedPlanRevision
     && job.mode === anchor.mode && job.planVersionId === anchor.planVersionId && job.planRevision === anchor.planRevision
@@ -81,13 +84,15 @@ interface Observation {
   source: string | null
   basket: string | null
   marketQueryCount: number | null
+  /** The market and query pairs a market refresh asked about, whatever its depth and locations. */
+  marketQueries: string | null
   keywords?: Map<string, KeywordReading>
 }
 
 function observation(job: TrendJob): Observation {
   return {
     point: { runId: job.id, observedAt: normalizeInstant(job.finishedAt) ?? job.createdAt, ...EMPTY_POINT },
-    source: null, basket: null, marketQueryCount: null,
+    source: null, basket: null, marketQueryCount: null, marketQueries: null,
   }
 }
 
@@ -154,6 +159,7 @@ function marketSlot(context: BasketContext, searchText: string): string {
 function marketObservation(job: TrendJob, tasks: SeoTaskRow[], target: SeoTarget, rowsForTask: (task: SeoTaskRow) => SeoMarketRanking[]): Observation {
   const reading = observation(job)
   const planned: string[] = []
+  const asked: string[] = []
   const rows: SeoMarketRankingRow[] = []
   let complete = true
   for (const task of tasks) {
@@ -161,6 +167,7 @@ function marketObservation(job: TrendJob, tasks: SeoTaskRow[], target: SeoTarget
     const searchText = keywords[0]
     if (!search || !searchText || !sameTarget(task.request.target, target)) return reading
     const expected = new Set(search.markets.filter(market => market.context.queryClass === NON_BRAND).map(market => marketSlot(market.context, searchText)))
+    asked.push(...expected)
     for (const entry of expected) planned.push(JSON.stringify([entry, locationCode, languageCode, search.device, search.depth]))
     for (const item of settledTask(task) ? rowsForTask(task) : []) {
       if (item.queryClass !== NON_BRAND) continue
@@ -178,6 +185,7 @@ function marketObservation(job: TrendJob, tasks: SeoTaskRow[], target: SeoTarget
   if (planned.length === 0 || new Set(planned).size !== planned.length) return reading
   reading.basket = JSON.stringify(planned.sort())
   reading.marketQueryCount = planned.length
+  reading.marketQueries = JSON.stringify(asked.sort())
   const sources = new Set(rows.flatMap(row => row.provenance ? [sourceIdentity(row.provenance)] : []))
   if (sources.size === 1) reading.source = [...sources][0] ?? null
   if (!complete || rows.length !== planned.length || !reading.source) return reading
@@ -233,7 +241,7 @@ function loadTrendCohort(db: DatabaseClient, anchor: TrendJob, projectId: string
     }
   }
   const anchorReading = read(anchor)
-  let { basket, source, marketQueryCount } = anchorReading
+  let { basket, source, marketQueryCount, marketQueries } = anchorReading
   const observations: Observation[] = []
   let endDate = kind !== SeoTrendKinds.market || basket ? anchorReading.point.observedAt.slice(0, 10) : null
   const scanFrom = endDate ? trendWindow(endDate, SEO_TREND_DEFAULT_DAYS).startDate : null
@@ -244,6 +252,8 @@ function loadTrendCohort(db: DatabaseClient, anchor: TrendJob, projectId: string
   let reachedAnchor = false
   for (const job of jobs) {
     reachedAnchor ||= job.id === anchor.id
+    // Another source's refresh neither joins this history nor ends it, so switching back continues it.
+    if (job.connectionId !== anchor.connectionId) continue
     if (!sameJobCohort(job, anchor, target, kind)) {
       if (!reachedAnchor) continue
       break
@@ -258,12 +268,13 @@ function loadTrendCohort(db: DatabaseClient, anchor: TrendJob, projectId: string
     basket ??= reading.basket
     source ??= reading.source
     marketQueryCount ??= reading.marketQueryCount
+    marketQueries ??= reading.marketQueries
     const date = reading.point.observedAt.slice(0, 10)
     if (!endDate || date > endDate) endDate = date
     observations.push(reading)
   }
   const earliest = endDate ? trendWindow(endDate, SEO_TREND_DEFAULT_DAYS).startDate : null
-  return { observations: observations.filter(reading => earliest !== null && reading.point.observedAt.slice(0, 10) >= earliest), marketQueryCount, endDate }
+  return { observations: observations.filter(reading => earliest !== null && reading.point.observedAt.slice(0, 10) >= earliest), marketQueryCount, marketQueries, endDate }
 }
 
 function hasRankingReading(reading: Observation): boolean {
@@ -288,12 +299,23 @@ function trendSeries(observations: Observation[], window: TrendSpan | null, rank
   return [...instants.values()].sort((a, b) => compareText(a.observedAt, b.observedAt))
 }
 
-export function readSeoTrends(db: DatabaseClient, projectId: string, saved: SeoProfile, query: SeoTrendsQuery, rowsForTask: (task: SeoTaskRow) => SeoMarketRanking[]): SeoTrends {
+/** The latest finished refresh of each source other than the anchor's that measured the same thing, newest first. */
+function earlierSourceAnchors(jobs: TrendJob[], anchor: TrendJob, target: SeoTarget, kind: SeoTrendKind): TrendJob[] {
+  const latest = new Map<string, TrendJob>()
+  for (const job of jobs) if (job.connectionId !== anchor.connectionId && !latest.has(job.connectionId)) latest.set(job.connectionId, job)
+  return [...latest.values()].filter(job => sameJobCohort(job, anchor, target, kind))
+}
+
+export function readSeoTrends(
+  db: DatabaseClient, projectId: string, saved: SeoProfile, query: SeoTrendsQuery,
+  rowsForTask: (task: SeoTaskRow) => SeoMarketRanking[], sourceLabel: (connectionId: string) => string | null,
+): SeoTrends {
   const days = query.days ?? SEO_TREND_DEFAULT_DAYS
-  const anchor = db.select(trendJobFields).from(seoJobs).innerJoin(runs, eq(seoJobs.runId, runs.id))
+  const finished = db.select(trendJobFields).from(seoJobs).innerJoin(runs, eq(seoJobs.runId, runs.id))
     .where(and(eq(seoJobs.projectId, projectId), eq(seoJobs.profileId, saved.id), notProbeRun(),
       isNotNull(seoJobs.finishedAt), inArray(seoJobs.status, [SeoRunStatuses.completed, SeoRunStatuses.partial])))
-    .orderBy(desc(seoJobs.createdAt), sql`seo_jobs.rowid DESC`).get()
+    .orderBy(desc(seoJobs.createdAt), sql`seo_jobs.rowid DESC`).all()
+  const anchor = finished[0]
   const profile = anchor?.profile ?? saved
   const target = profile.targets[0]
   let kind = trendKind(profile)
@@ -312,10 +334,19 @@ export function readSeoTrends(db: DatabaseClient, projectId: string, saved: SeoP
   const window = history?.endDate ? trendWindow(history.endDate, days) : null
   const ranked = kind === SeoTrendKinds.ranked ? rankedKeywords(observations, query.keyword) : undefined
   const series = trendSeries(observations, window, ranked)
+  const usedBefore = kind && target && anchor && window ? earlierSourceAnchors(finished, anchor, target, kind) : []
+  const earlierSources = usedBefore.flatMap(job => {
+    const earlier = loadTrendCohort(db, job, projectId, saved.id, target!, kind!, rowsForTask)
+    // Page-one counts share a chart only when both sources were asked about the same queries.
+    if (earlier.marketQueries !== history?.marketQueries) return []
+    const points = trendSeries(earlier.observations.filter(hasRankingReading), window, ranked)
+    return points.some(point => (ranked ? point.rankOrganic : 0) !== null) ? [{ connectionId: job.connectionId, label: sourceLabel(job.connectionId), points }] : []
+  })
   return {
     kind, profileId: saved.id, profileRevision: anchor?.profileRevision ?? null, target: target ?? null, scope: profile.scope,
     languageCode: profile.languageCode, locationCode: kind === SeoTrendKinds.market ? null : profile.locationCode,
     days, marketQueryCount: history?.marketQueryCount ?? null, hasRankingReadings,
-    points: series, changes: trendChanges(series, window, kind), ...ranked,
+    points: series, source: anchor ? { connectionId: anchor.connectionId, label: sourceLabel(anchor.connectionId) } : null,
+    ...(earlierSources.length ? { earlierSources } : {}), changes: trendChanges(series, window, kind), ...ranked,
   }
 }

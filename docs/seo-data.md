@@ -26,6 +26,30 @@ seo:
 
 Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example host limits, not pricing promises. Connections using the same funding account share one ledger.
 
+### One account for SEO data and AI answers
+
+DataForSEO and cloro sell both SEO data and [AI answers](providers/answer-services.md), so one account is enough for both. Save it in either place:
+
+- **With the AI engine keys.** Save it once in **Settings → Provider connections** or with `canonry settings provider dataforseo --api-key 'login:password'`, then leave `login` and `password` (or cloro's `apiKey`) out of the SEO connection.
+- **On the SEO connection**, as in the example above. A `self-hosted` install then also uses it for AI answers. A `hosted` install does not, because that account pays for its customers' SEO data.
+
+```yaml
+providers:
+  dataforseo:
+    apiKey: you@example.com:your-api-password
+seo:
+  enabled: true
+  fundingMode: self-hosted
+  connections:
+    search:
+      provider: dataforseo
+      label: Search data
+      enabled: true
+  # policy as above
+```
+
+Credentials saved where they are used always win, so two accounts still work side by side. Nothing is copied from one place to the other, and existing settings keep working unchanged. A connection with no account in either place is left out until one is saved. The spending limits in `seo.policy` cover SEO data only; AI answers follow the request limits of their own provider connection.
+
 The dashboard and Aero name a source by its connection `label`, never by the vendor behind it. Provider ids and vendor dataset prefixes stay in API, CLI and MCP provenance for operators; choose the label you want clients to read.
 
 The results are on the project's **SEO** page. Its views and Aero name the datasets the same way: **Your rankings** (`ranked-keywords` and `domain-intelligence`), **Tracked queries** (`market-rankings`), **Search demand** (`keyword-metrics`), **Gaps** (`keyword-gaps`) and **Search competitors** (`competitor-discovery`). A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
@@ -62,6 +86,19 @@ Use `--expect-revision 0` to create a new profile or pass the saved revision fro
 Reuse the same intent and key when retrying a submission. Each intent admits at most one refresh, even when retried with a different key. Changed identity conflicts. An expired intent cannot start a new job; an accepted exact replay returns its saved receipt. Deleted history cannot make an accepted intent reusable. Profile edits and evidence reads never start provider work.
 
 The `seo` MCP toolkit mirrors the CLI through the public API. Use `canonry_help` with intent `seo`. A narrow `seo.run` grant refreshes and cancels; `seo.write` manages profiles. Neither grants general writes. Read-only credentials can inspect data and prepare a local intent but cannot submit it.
+
+### Switching the source
+
+A profile reads from one connection, its `connectionId`. To move it to another one, open **Project settings → Connections → Search data** and pick the account beside the report, or:
+
+```bash
+canonry seo context example --format json   # connections, what each supplies, and maxRankingDepth
+canonry seo profile set example market-rankings --connection rankings
+```
+
+Everything else in the profile stays, and its schedule now uses the new source. Switching reads and buys nothing: earlier results stay on the page until the next refresh. A connection is offered only when it supplies every dataset in the profile, so tracked queries can move to cloro while your rankings stay on DataForSEO. If the new source checks fewer results (`maxRankingDepth`), `depth` is shortened to that. The save is refused, with the reason, when the source cannot use the profile's locations.
+
+Two sources count differently, so Canonry never compares them. The [trends read](#dashboard) returns the readings of the current source in `points` and `changes`, names it in `source`, and lists readings from before a switch in `earlierSources`. Switching back continues the first history. A new key or login on the same connection does not start a new history. Give a different vendor its own connection id: changing `provider` under the same id ends the comparison without keeping the earlier readings apart.
 
 ## Scheduled refresh
 

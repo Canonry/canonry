@@ -2,11 +2,10 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import {
   SeoAdapterOutcomes, SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders, SeoTargetKinds,
-  compareText, emptySeoResults, normalizeHostname, registrableDomain, seoDeviceSchema, seoRankingSettingsSchema, validationError,
+  compareText, countryOfCriterion, countryOfName, emptySeoResults, normalizeHostname, registrableDomain, seoDeviceSchema, seoRankingSettingsSchema, validationError,
   type SeoAdapter, type SeoAdapterEstimate, type SeoAdapterReceipt, type SeoAdapterRequest, type SeoAdapterResult, type SeoMarketRanking, type SeoTarget,
 } from '@canonry/canonry-contracts'
 import { cloroFetch, CloroTransportError, costMicros, REQUEST_DEADLINE_MS, type CloroCredentials } from './client.js'
-import { countryOfCriterion, countryOfName } from './countries.js'
 
 /** cloro accepts a Google query of up to 10,000 characters. */
 const MAX_SEARCH_TEXT_LENGTH = 10_000
@@ -274,6 +273,7 @@ export function createCloroSeoAdapter(credentials: CloroCredentials): SeoAdapter
     accountKey,
     capabilities: [SeoCapabilities['market-rankings']],
     requestTimeoutMs: REQUEST_DEADLINE_MS,
+    maxRankingDepth: MAX_DEPTH,
     estimate(request): SeoAdapterEstimate {
       searchPayload(request)
       return { maxCostMicros: searchCredits(request.search!.depth) * auth.creditMicros + request.search!.depth * lookupMicros(auth.creditMicros), catalogRevision: 'cloro-google-sync-2026-12-18' }

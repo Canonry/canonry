@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest'
-import { seoProfiles } from '@canonry/canonry-db'
+import { eq } from 'drizzle-orm'
+import { seoJobs, seoProfiles } from '@canonry/canonry-db'
 import {
   SeoCapabilities, SeoMarketRankingSearchStatuses, SeoProviders, SeoRunStatuses, emptySeoResults, queryClassSchema, seoTrendsSchema,
   type SeoAdapterRequest, type SeoDomainIntelligence, type SeoMarketRanking, type SeoProfileInput, type SeoRankedKeyword,
@@ -181,23 +182,25 @@ it('counts known page-one memberships in a fixed market basket and keeps unverif
     rankings: { locations: [], depth: 50, device: 'mobile', searchText: 'query' },
   }
   h.db.insert(seoProfiles).values({ id: 'markets', projectId: 'alpha', revision: 1, input: profile, createdAt: instant('2026-01-01'), updatedAt: instant('2026-01-01') }).run()
-  const seed = (id: string, date: string, options: { secondMarket?: string; partialDepth?: number; rank: number | null; needsReview?: boolean }) => {
+  const seed = (id: string, date: string, options: { connectionId?: string; depth?: number; secondMarket?: string; partialDepth?: number; rank: number | null; needsReview?: boolean }) => {
     const dateTime = instant(date)
     const queryText = 'apartments near the coast'
+    const { connectionId = profile.connectionId, depth = 50 } = options
+    const provider = connectionId === 'rankings' ? SeoProviders.cloro : SeoProviders.dataforseo
     const searchStatus = options.partialDepth === undefined ? SeoMarketRankingSearchStatuses.completed : SeoMarketRankingSearchStatuses.partial
     const markets = ['harbor', options.secondMarket ?? 'bayside'].map(marketKey => ({
       context: { marketKey, marketLabel: marketKey, regionKey: 'coast', regionLabel: 'Coast', queryId: 'query', queryText, queryClass: queryClassSchema.enum['non-brand'] }, competitors: [],
     }))
     const request: SeoAdapterRequest = {
       capability: SeoCapabilities['market-rankings'], target, keywords: [queryText], languageCode: 'en', locationCode: 2840, limit: 100, tag: id,
-      search: { depth: 50, device: 'mobile', locationLabel: 'Coast', markets },
+      search: { depth, device: 'mobile', locationLabel: 'Coast', markets },
     }
     const rows: SeoMarketRanking[] = markets.map(({ context }) => ({
-      ...context, searchText: queryText, locationLabel: 'Coast', target, searchStatus, depth: options.partialDepth ?? 50,
+      ...context, searchText: queryText, locationLabel: 'Coast', target, searchStatus, depth: options.partialDepth ?? depth,
       rankOrganic: options.rank, rankAbsolute: options.rank, url: null, competitors: [],
-      provenance: { provider: SeoProviders.dataforseo, dataset: 'google-serp', engine: 'google', locationCode: 2840, languageCode: 'en', device: 'mobile', collectedAt: dateTime, sourceUpdatedAt: null },
+      provenance: { provider, dataset: `${provider}-serp`, engine: 'google', locationCode: 2840, languageCode: 'en', device: 'mobile', collectedAt: dateTime, sourceUpdatedAt: null },
     }))
-    seedSeoEvidence(h.db, { id, projectId: 'alpha', profileId: 'markets', profile, createdAt: dateTime, finishedAt: dateTime,
+    seedSeoEvidence(h.db, { id, projectId: 'alpha', profileId: 'markets', profile: { ...profile, connectionId, rankings: { ...profile.rankings!, depth } }, createdAt: dateTime, finishedAt: dateTime,
       status: options.needsReview ? SeoRunStatuses['reconciliation-required'] : searchStatus,
       scopeSnapshot: { mode: 'advanced', planVersionId: 'v2', planRevision: 2, scope: profile.scope },
       tasks: [{ request, results: { ...emptySeoResults(), marketRankings: rows } }] })
@@ -215,4 +218,26 @@ it('counts known page-one memberships in a fixed market basket and keeps unverif
   expect(result.points.map(point => [point.runId, point.page1])).toEqual([
     ['baseline', 0], ['page-unchecked', null], ['member-found-in-partial-page', 2], ['page-checked', 2], ['decoded-before-reconciliation', null],
   ])
+  expect(result.source).toEqual({ connectionId: 'primary', label: 'SEO provider' })
+  expect(result.earlierSources).toBeUndefined()
+
+  // Switched to a source that reads less deep: its readings stand alone, beside the ones from before.
+  const read = async () => seoTrendsSchema.parse((await h.app.inject({ url: `${base}?profileId=markets` })).json())
+  const readings = (points: { runId: string; page1: number | null }[] = []) => points.map(point => [point.runId, point.page1])
+  seed('other-questions', '2026-09-15', { connectionId: 'third', secondMarket: 'island', rank: 1 })
+  seed('after-switch', '2026-09-20', { connectionId: 'rankings', depth: 30, rank: null })
+  const switched = await read()
+  expect(switched).toMatchObject({ source: { connectionId: 'rankings', label: null }, changes: { page1: null } })
+  expect(readings(switched.points)).toEqual([['after-switch', 0]])
+  expect(switched.earlierSources?.map(source => [source.connectionId, source.label, readings(source.points)])).toEqual([
+    ['primary', 'SEO provider', [['baseline', 0], ['member-found-in-partial-page', 2], ['page-checked', 2]]],
+  ])
+
+  // Switched back, with a new key on the account: the first history goes on, and its change spans the switch.
+  seed('switched-back', '2026-10-01', { rank: 5 })
+  h.db.update(seoJobs).set({ accountKey: 'rotated-key' }).where(eq(seoJobs.id, 'switched-back')).run()
+  const back = await read()
+  expect(readings(back.points)).toEqual([...readings(result.points), ['switched-back', 2]])
+  expect(back.changes.page1).toMatchObject({ difference: 2, basis: { observedAt: instant('2026-08-01') } })
+  expect(back.earlierSources?.map(source => [source.connectionId, readings(source.points)])).toEqual([['rankings', [['after-switch', 0]]]])
 })

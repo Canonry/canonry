@@ -16,13 +16,15 @@ export const seoInstallConfigSchema = z.object({
     provider: z.literal('dataforseo'),
     label: z.string().min(1).max(120),
     enabled: z.boolean(),
-    login: z.string().trim().min(1).max(320),
-    password: z.string().min(1).max(1000),
-  }).strict(), z.object({
+    /** Leave both out to use the account saved for AI answers (`providers.dataforseo.apiKey`, as `login:password`). */
+    login: z.string().trim().min(1).max(320).optional(),
+    password: z.string().min(1).max(1000).optional(),
+  }).strict().refine(value => (value.login === undefined) === (value.password === undefined), 'Set both login and password, or neither'), z.object({
     provider: z.literal('cloro'),
     label: z.string().min(1).max(120),
     enabled: z.boolean(),
-    apiKey: z.string().trim().min(1).max(1000),
+    /** Leave it out to use the key saved for AI answers (`providers.cloro.apiKey`). */
+    apiKey: z.string().trim().min(1).max(1000).optional(),
     /** What one cloro credit costs this host, in microUSD (800 is $30 for 37,500 credits). cloro bills in credits, never in money. */
     creditMicros: z.number().int().positive().max(1_000_000),
   }).strict()])),
