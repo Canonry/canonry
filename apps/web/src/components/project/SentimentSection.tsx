@@ -500,6 +500,16 @@ export function SentimentHeadlines({ queryClass = 'all', legend = true, manage =
   </div>
 }
 
+/** One page of rated answers. Nothing is read until there is a selection. */
+function useSentimentEvidencePage(projectName: string, selection: SentimentEvidenceSelection | undefined, cursor?: string) {
+  return useQuery({
+    queryKey: sentimentQueryKey(projectName, 'evidence', selection, cursor),
+    queryFn: () => fetchSentimentEvidence(projectName, selection!, cursor),
+    enabled: selection !== undefined,
+    retry: false,
+  })
+}
+
 const QUOTES_SHOWN = 3
 
 /** The words a rating rests on: the complaint where the evaluator marked one, else its conclusion. */
@@ -517,15 +527,10 @@ function SentimentQuotes({ scope }: { scope: ScopeValue }) {
   const summary = scope.summaries.branded.data
   const counts = summary?.coverage.counts
   const total = counts ? counts.unfavorable + counts.mixed : 0
-  const selection: SentimentEvidenceSelection | null = summary && total > 0 && scope.hasSourceEvidence
+  const selection: SentimentEvidenceSelection | undefined = summary && total > 0 && scope.hasSourceEvidence
     ? { ...requestSelection(scope, summary), queryClass: 'branded', outcome: CRITICISM_OUTCOMES }
-    : null
-  const query = useQuery({
-    queryKey: sentimentQueryKey(scope.projectName, 'evidence', selection ?? undefined),
-    queryFn: () => fetchSentimentEvidence(scope.projectName, selection!),
-    enabled: selection !== null,
-    retry: false,
-  })
+    : undefined
+  const query = useSentimentEvidencePage(scope.projectName, selection)
   if (!selection) return null
   const rows = (query.data?.items ?? []).flatMap(item => {
     const quote = sentimentQuote(item)
@@ -671,7 +676,7 @@ function SentimentQueryEvidence({ projectName, selection, properties }: {
 
 function SentimentEvidencePage({ projectName, selection }: { projectName: string; selection: SentimentEvidenceSelection }) {
   const [cursor, setCursor] = useState<string | undefined>()
-  const query = useQuery({ queryKey: sentimentQueryKey(projectName, 'evidence', selection, cursor), queryFn: () => fetchSentimentEvidence(projectName, selection, cursor), retry: false })
+  const query = useSentimentEvidencePage(projectName, selection, cursor)
   if (query.isPending) return <p role="status" className="mt-4 text-copy-14 text-secondary">Loading sentiment evidence…</p>
   if (query.isError) return <p role="alert" className="mt-4 text-copy-14 text-secondary">Could not load sentiment evidence. <Button variant="outline" onClick={() => { void query.refetch() }}>Retry evidence</Button></p>
   return <>{query.data.items.length ? query.data.items.map(item => <SentimentEvidenceContent key={item.assessmentId} item={item} />) : <p className="mt-4 text-copy-14 text-secondary">No stored sentiment evidence for this query and scope.</p>}
