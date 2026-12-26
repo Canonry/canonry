@@ -621,6 +621,43 @@ export const seoMarketRankingSummarySchema = z.object({
   totals: seoMarketRankingCountsSchema, groups: z.array(seoMarketRankingGroupSchema),
 }).strict()
 export type SeoMarketRankingSummary = z.infer<typeof seoMarketRankingSummarySchema>
+/** Where one tracked search stands on Google's first page and in AI answers. */
+export const seoAiStandingSchema = z.enum(['google-only', 'ai-only', 'both', 'neither'])
+export const SeoAiStandings = seoAiStandingSchema.enum
+export type SeoAiStanding = z.infer<typeof seoAiStandingSchema>
+
+/**
+ * Google is strong at organic positions 1 to 10. AI answers are strong when at least half of
+ * the measured answers mention the project. The two are read side by side, never combined.
+ */
+export function seoAiStanding(rankOrganic: number | null, mentionedCount: number, answerCount: number): SeoAiStanding {
+  const google = rankOrganic !== null && rankOrganic <= 10
+  const ai = answerCount > 0 && mentionedCount * 2 >= answerCount
+  if (google) return ai ? SeoAiStandings.both : SeoAiStandings['google-only']
+  return ai ? SeoAiStandings['ai-only'] : SeoAiStandings.neither
+}
+
+export const seoAiAnswerRowSchema = z.object({
+  /** The search as Google was asked it. */
+  keyword: z.string(),
+  /** Null when the search was checked to its full depth and the site was not in it. */
+  rankOrganic: z.number().int().positive().nullable(),
+  /** Answers of the latest AI Visibility check with a measured mention, and how many mention the project. */
+  answerCount: z.number().int().positive(),
+  mentionedCount: z.number().int().nonnegative(),
+  standing: seoAiStandingSchema,
+}).strict()
+export type SeoAiAnswerRow = z.infer<typeof seoAiAnswerRowSchema>
+export const seoAiAnswersSchema = z.object({
+  /** The AI Visibility check the answers come from; null before the first one. */
+  checkedAt: z.string().nullable(),
+  /** Every matched search, so a capped list still states its size. */
+  total: z.number().int().nonnegative(),
+  /** Searches on Google's first page that AI answers rarely mention come first. Non-brand queries only. */
+  items: z.array(seoAiAnswerRowSchema),
+}).strict()
+export type SeoAiAnswers = z.infer<typeof seoAiAnswersSchema>
+
 export const seoOverviewSchema = z.object({
   status: seoStatusSchema, profiles: z.array(seoProfileSchema), latestRun: seoRunSchema.nullable(),
   evidenceRunId: z.string().nullable(),
@@ -635,6 +672,8 @@ export const seoOverviewSchema = z.object({
     top4To10: z.number().int().nonnegative().nullable().optional(),
     top11To20: z.number().int().nonnegative().nullable().optional(),
     beyond20: z.number().int().nonnegative().nullable().optional(),
+    /** What the estimated monthly visits would cost as search ads, in US dollars. The source's estimate, null when it gave none. */
+    estimatedOrganicTrafficValueUsd: z.number().nonnegative().nullable().optional(),
     provenance: seoProvenanceSchema,
   }).strict().nullable(),
   keywordMetricsCount: z.number().int().nonnegative(),
@@ -657,6 +696,8 @@ export const seoOverviewSchema = z.object({
     depth: z.number().int().positive().nullable(),
     totals: seoMarketRankingCountsSchema,
   }).strict().nullable().optional(),
+  /** Tracked searches with a Google position beside what AI answers did with them. */
+  aiAnswers: seoAiAnswersSchema.optional(),
 }).strict()
 export type SeoOverview = z.infer<typeof seoOverviewSchema>
 

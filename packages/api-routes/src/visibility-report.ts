@@ -1200,6 +1200,37 @@ export function readOverviewVisibility(
   }
 }
 
+/** How the answers of the latest check treat one tracked query, in one query class. */
+export interface QueryMentionCounts { query: string; queryClass: VisibilityReportPopulationClass; answerCount: number; mentionedCount: number }
+
+/**
+ * Mention counts per tracked query from the check the report selects. Answers
+ * whose mention could not be measured are left out of both counts. Reads
+ * signals only, never answer bodies.
+ */
+export function readQueryMentionCounts(
+  db: DatabaseClient,
+  project: { id: string; displayName: string; canonicalDomain: string },
+  rawQuery: Record<string, unknown>,
+): { checkedAt: string | null; queries: QueryMentionCounts[] } {
+  const { report } = readReport(db, project, { ...rawQuery, queryClass: 'all' }, { includeHistory: false, overview: true, queryLimit: Number.MAX_SAFE_INTEGER })
+  const counts = new Map<string, QueryMentionCounts>()
+  for (const { queryClass, queries: page } of report.populations) {
+    for (const row of page.items) {
+      const { numerator, denominator } = row.mentionCoverage
+      if (numerator === null || denominator === null || denominator === 0) continue
+      const key = JSON.stringify([queryClass, row.query])
+      const held = counts.get(key) ?? { query: row.query, queryClass, answerCount: 0, mentionedCount: 0 }
+      held.answerCount += denominator
+      held.mentionedCount += numerator
+      counts.set(key, held)
+    }
+  }
+  const runId = report.selection.run.id
+  const run = runId === null ? undefined : db.select({ createdAt: runs.createdAt }).from(runs).where(eq(runs.id, runId)).get()
+  return { checkedAt: run?.createdAt ?? null, queries: [...counts.values()] }
+}
+
 /**
  * One Advanced sweep and the eligible whole-plan sweep before it, read as the
  * overview reads them, for a caller that compares the two outside a report
@@ -1225,9 +1256,10 @@ function readReport(
   db: DatabaseClient,
   project: { id: string; displayName: string; canonicalDomain: string },
   rawQuery: Record<string, unknown>,
-  options: { includeHistory: boolean; overview: boolean },
+  options: { includeHistory: boolean; overview: boolean; queryLimit?: number },
 ): { report: VisibilityReportResponse; advanced: OverviewAdvancedSweeps | null } {
-  const query = parseQuery(rawQuery)
+  const parsed = parseQuery(rawQuery)
+  const query = options.queryLimit === undefined ? parsed : { ...parsed, limit: options.queryLimit }
   const { includeHistory } = options
   const active = activeMeasurementPlan(db, project.id)
   const mode = query.mode === 'auto' ? (active === null ? 'simple' : 'advanced') : query.mode

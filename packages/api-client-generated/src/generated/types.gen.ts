@@ -601,6 +601,7 @@ export type SeoOverview = {
         top4To10?: number | null;
         top11To20?: number | null;
         beyond20?: number | null;
+        estimatedOrganicTrafficValueUsd?: number | null;
         provenance: {
             provider: 'dataforseo' | 'cloro';
             dataset: string;
@@ -661,6 +662,17 @@ export type SeoOverview = {
             rivalAhead: number;
         };
     } | null;
+    aiAnswers?: {
+        checkedAt: string | null;
+        total: number;
+        items: Array<{
+            keyword: string;
+            rankOrganic: number | null;
+            answerCount: number;
+            mentionedCount: number;
+            standing: 'google-only' | 'ai-only' | 'both' | 'neither';
+        }>;
+    };
 };
 
 export type SeoTrends = {

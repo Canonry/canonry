@@ -151,7 +151,12 @@ export async function showSeoOverview(project: string, query: SeoEvidenceQuery, 
   if (value.status.reason) console.log(value.status.reason)
   if (value.latestRun) printSeoRun(value.latestRun)
   console.log(`Saved rows: ${value.keywordMetricsCount} keyword metrics · ${value.rankedKeywordCount} ranked keywords · ${value.domainIntelligenceCount} domain summaries · ${value.marketRankingCount} market rankings · ${value.competitorCount} competitors · ${value.keywordGapCount} keyword gaps`)
-  if (value.summary) console.log(`${value.summary.target.value}: ${value.summary.organicKeywords ?? 'Unavailable'} organic keywords · ${value.summary.inTop10 ?? 'Unavailable'} in top 10 · ${value.summary.estimatedOrganicTraffic ?? 'Unavailable'} estimated monthly traffic`)
+  if (value.summary) console.log(`${value.summary.target.value}: ${value.summary.organicKeywords ?? 'Unavailable'} organic keywords · ${value.summary.inTop10 ?? 'Unavailable'} in top 10 · ${value.summary.estimatedOrganicTraffic ?? 'Unavailable'} estimated monthly traffic · ${value.summary.estimatedOrganicTrafficValueUsd == null ? 'Unavailable' : `$${Math.round(value.summary.estimatedOrganicTrafficValueUsd).toLocaleString('en-US')}`} a month as ads`)
+  if (value.aiAnswers && value.aiAnswers.total > 0) {
+    console.log(`On Google and in AI answers: ${value.aiAnswers.total} tracked non-brand searches`)
+    console.log('Search\tGoogle position\tAI answers that mention you\tStanding')
+    for (const row of value.aiAnswers.items) console.log(`${row.keyword}\t${row.rankOrganic ?? 'Not found'}\t${row.mentionedCount} of ${row.answerCount}\t${row.standing}`)
+  }
   if (value.evidenceRunId) console.log(`Evidence run: ${value.evidenceRunId}`)
 }
 

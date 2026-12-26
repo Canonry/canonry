@@ -18,7 +18,7 @@ Say searches for what people type into Google and queries for the project's trac
    External MCP agents use `canonry_help` with intent `seo` and their exposed catalog.
 3. Read `canonry_seo_context` and `canonry_seo_profiles` to resolve the source, capabilities, profile, and supported scope.
    Preserve an explicitly selected profile or refresh. If several profiles match an ambiguous request, ask which one to use.
-4. Read `canonry_seo_overview` for that `profileId` and any selected `runId`.
+4. Read `canonry_seo_overview` for that `profileId` and any selected `runId`. Its `aiAnswers` puts tracked non-brand searches' Google positions beside their AI answers: start with `google-only`, the ones that rank on page 1 but are rarely mentioned.
    Use `evidenceRunId` for subsequent evidence reads. Use `evidenceRun` for the date, scope, locale, and profile revision.
    For historical evidence, use the run's capabilities and scope instead of the current profile's settings.
    A newer `latestRun` can be running or failed while older evidence remains available.
