@@ -641,6 +641,15 @@ test('renders share of voice as a metric view in v8 AI Visibility and switches t
   // One answer listed no source. A competitor's cited rate still counts it, as yours does.
   fireEvent.click(screen.getByRole('button', { name: /^Cited/ }))
   expect(own()).toBe('var(--cited)')
+  // Mentioned and Cited stand together until someone hides the second one. Share of voice stands alone.
+  const chartColumns = () => within(screen.getByRole('table', { name: /at each check/ })).getAllByRole('columnheader').map(cell => cell.textContent)
+  expect(chartColumns()).toEqual(['Date', 'test-project', 'test-project, Mentioned', 'What changed'])
+  expect(screen.queryByText(/are the same at every check/)).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Also show Mentioned' }))
+  expect(chartColumns()).toEqual(['Date', 'test-project', 'What changed'])
+  fireEvent.click(shareTab)
+  expect(screen.queryByRole('checkbox', { name: /^Also show/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /^Cited/ }))
   fireEvent.click(within(screen.getByRole('list', { name: 'Brands' })).getByRole('button', { name: /competitor/i }))
   expect(await screen.findAllByText('25.0%', { selector: 'td' })).toHaveLength(3)
   expect(screen.queryByText('33.3%')).toBeNull()

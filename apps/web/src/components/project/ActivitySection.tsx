@@ -21,6 +21,8 @@ import {
   activityPageLabel,
   activityPointDeltaChange,
   formatDateSpan,
+  platformColors,
+  PlatformColumnsChart,
   SectionHeading,
   SortHeader,
 } from './ActivityParts.js'
@@ -1544,19 +1546,8 @@ function ActivitySocialReport({
       : null
 
   const dailyInput = performance?.daily ?? traffic?.socialPlatformDaily
-  const dailySeries = useMemo(() => {
-    const dayTotals = new Map((dailyInput?.days ?? []).map(day => [day.date, day.sessions]))
-    if (overview?.days.length) {
-      return overview.days.map(day => ({
-        date: day.date,
-        current: dayTotals.get(day.date) ?? 0,
-      }))
-    }
-    return (dailyInput?.days ?? []).map(day => ({
-      date: day.date,
-      current: day.sessions,
-    }))
-  }, [dailyInput?.days, overview?.days])
+  const dates = useMemo(() => (overview?.days ?? []).map(day => day.date), [overview?.days])
+  const colorOf = platformColors(dailyInput?.series)
 
   const platforms = useMemo(() => {
     if (performance) {
@@ -1623,11 +1614,7 @@ function ActivitySocialReport({
       value: formatNumber(socialSessions),
       exactValue: socialSessions.toLocaleString('en-US'),
       detail: `${sharePctDisplay} of all visits`,
-      interactive: true,
-      series: dailySeries,
-      formatValue: value => formatNumber(value),
-      formatExact: value => Math.round(value).toLocaleString('en-US'),
-      allowDecimals: false,
+      interactive: false,
     },
     {
       key: 'fromAds',
@@ -1660,13 +1647,11 @@ function ActivitySocialReport({
         name="Social visits"
         variant="v8"
         frame="none"
-        mode="single"
-        showChartData={false}
+        mode="compare"
         groups={[{ key: 'social', figures }]}
-        selected={['socialVisits']}
+        selected={[]}
         onSelect={() => {}}
-        currentLabel="This period"
-        emptyChartMessage="No daily social visits in these days."
+        chart={<PlatformColumnsChart input={dailyInput} dates={dates} label="Social visits per day, by platform" />}
         refreshing={refreshing}
       />
 
@@ -1675,7 +1660,7 @@ function ActivitySocialReport({
           <h2 id={headingId} className="text-heading-18 text-primary">Platforms</h2>
         </div>
 
-        <div className="overflow-x-auto">
+        <div className="stack-table overflow-x-auto">
           <table className="w-full table-fixed border-collapse" aria-labelledby={headingId}>
             <colgroup>
               <col />
@@ -1724,27 +1709,27 @@ function ActivitySocialReport({
                             {open
                               ? <ChevronDown aria-hidden="true" className="size-3.5 shrink-0 text-secondary" />
                               : <ChevronRight aria-hidden="true" className="size-3.5 shrink-0 text-secondary" />}
-                            <span data-quote="" className="truncate">{row.label}</span>
+                            <PlatformName label={row.label} color={colorOf(row.key)} />
                           </button>
                         ) : (
-                          <span data-quote="" className="truncate">{row.label}</span>
+                          <PlatformName label={row.label} color={colorOf(row.key)} />
                         )}
                       </td>
-                      <td className="h-15 pl-4 text-right text-copy-15 tabular-nums text-primary">
+                      <td data-label="Visits" className="h-15 pl-4 text-right text-copy-15 tabular-nums text-primary">
                         {row.sessions.toLocaleString('en-US')}
                       </td>
-                      <td className="h-15 pl-4 text-right text-copy-15 tabular-nums text-secondary">
+                      <td data-label="From ads" className="h-15 pl-4 text-right text-copy-15 tabular-nums text-secondary">
                         {row.paidSessions.toLocaleString('en-US')}
                       </td>
-                      <td className="h-15 pl-4 text-right text-copy-15 tabular-nums text-secondary">
+                      <td data-label="Other" className="h-15 pl-4 text-right text-copy-15 tabular-nums text-secondary">
                         {otherSessions.toLocaleString('en-US')}
                       </td>
                       {hasConversions ? (
                         <>
-                          <td className="h-15 pl-4 text-right text-copy-15 tabular-nums text-primary">
+                          <td data-label="Conversions" className="h-15 pl-4 text-right text-copy-15 tabular-nums text-primary">
                             {row.conversions === null ? '—' : row.conversions.toLocaleString('en-US')}
                           </td>
-                          <td className="h-15 pl-4 text-right text-copy-15 tabular-nums text-primary">
+                          <td data-label="Per 1,000 visits" className="h-15 pl-4 text-right text-copy-15 tabular-nums text-primary">
                             {!conversionRateAvailable ? (
                               <span className="text-copy-14 text-secondary">Not measured</span>
                             ) : !row.enoughSessions || row.conversionsPerThousandSessions === null ? (
@@ -1838,6 +1823,16 @@ function ActivitySocialReport({
         />
       </section>
     </div>
+  )
+}
+
+/** A platform by the color of its part of each column. */
+function PlatformName({ label, color }: { label: string; color: string }) {
+  return (
+    <span className="inline-flex min-w-0 items-center gap-2">
+      <span aria-hidden="true" className="size-2.5 shrink-0 rounded-sm" style={{ backgroundColor: color }} />
+      <span data-quote="" className="truncate">{label}</span>
+    </span>
   )
 }
 

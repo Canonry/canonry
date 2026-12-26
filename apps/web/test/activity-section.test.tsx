@@ -83,7 +83,7 @@ vi.mock('recharts', () => {
 })
 
 import { ACTIVITY_COPY, ActivitySection, ClickThroughActivity, Ga4Management, SEARCH_LANDING_COPY } from '../src/components/project/ActivitySection.js'
-import { StackedSeriesChart } from '../src/components/project/ActivityParts.js'
+import { PlatformColumnsChart } from '../src/components/project/ActivityParts.js'
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { AI_TRAFFIC_HISTORY_COPY, AiTrafficHistoryPanel } from '../src/components/project/AiTrafficHistoryPanel.js'
 
@@ -552,6 +552,10 @@ test('social groups sources by platform from the API and opens the raw rows in p
   expect(screen.getByText('45.5% of all visits')).toBeTruthy()
   expect(screen.getByText('50.0% of social visits')).toBeTruthy()
   expect(screen.getByText('None recorded')).toBeTruthy()
+
+  // The days are the API's, split by platform.
+  const daily = screen.getByRole('table', { name: 'Social visits per day, by platform' })
+  expect(within(daily).getAllByRole('row').slice(-2).map(row => row.textContent)).toEqual(['Mar 30400', 'Mar 311644'])
 
   const table = await screen.findByRole('table', { name: 'Platforms' })
   const instagram = within(table).getByRole('button', { name: 'Instagram' })
@@ -1993,25 +1997,31 @@ test('AI traffic history still reports a genuinely unconnected project', async (
   expect(screen.getByRole('button', { name: /Connect a traffic source/i })).toBeTruthy()
 })
 
-test('a hidden chart series stays hidden when a new range reorders the series', () => {
-  // The API ranks series by sessions, so the range decides which comes first.
-  const ranked = (first: [string, string], second: [string, string]) => ({
-    series: [{ key: first[0], label: first[1], sessions: 20 }, { key: second[0], label: second[1], sessions: 10 }],
-    days: [{ date: '2026-03-31', sessions: 30, values: { [first[0]]: 20, [second[0]]: 10 } }],
+test('a hidden platform stays hidden and keeps its color when a new range reorders the platforms', () => {
+  // The API ranks platforms by sessions, so the range decides which comes first.
+  const ranked = (...platforms: [string, string][]) => ({
+    series: platforms.map(([key, label], index) => ({ key, label, sessions: 20 - index })),
+    days: [{ date: '2026-03-31', sessions: 57, values: Object.fromEntries(platforms.map(([key], index) => [key, 20 - index])) }],
   })
-  const chatgpt: [string, string] = ['chatgpt', 'ChatGPT']
-  const perplexity: [string, string] = ['perplexity', 'Perplexity']
-  const { rerender } = render(<StackedSeriesChart input={ranked(chatgpt, perplexity)} label="AI sessions by engine" />)
-  const checked = () => Object.fromEntries(
-    within(screen.getByRole('group', { name: 'AI sessions by engine series' })).getAllByRole('checkbox')
-      .map(box => [(box.closest('label') as HTMLElement).textContent, (box as HTMLInputElement).checked]),
-  )
+  const facebook: [string, string] = ['facebook', 'Facebook']
+  const shopmy: [string, string] = ['shopmy', 'ShopMy']
+  const other: [string, string] = ['other', 'Other']
+  const chart = (...platforms: [string, string][]) => <PlatformColumnsChart input={ranked(...platforms)} dates={['2026-03-30', '2026-03-31']} label="Social visits per day, by platform" />
+  const { rerender } = render(chart(facebook, shopmy, other))
+  const read = () => screen.getAllByRole('checkbox').map(box => [box.getAttribute('aria-label'), (box as HTMLInputElement).checked, box.style.accentColor])
+  const before = read()
+  expect(before.map(([label, checked]) => [label, checked])).toEqual([['Facebook', true], ['ShopMy', true], ['Other', true]])
+  expect(new Set(before.map(([, , color]) => color)).size).toBe(3)
 
-  fireEvent.click(screen.getByRole('checkbox', { name: 'ChatGPT' }))
-  expect(checked()).toEqual({ ChatGPT: false, Perplexity: true })
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Facebook' }))
+  rerender(chart(shopmy, facebook, other))
+  expect(read()).toEqual([before[1], ['Facebook', false, before[0]![2]], before[2]])
+  // A day without social visits keeps its place, and a hidden platform leaves the readings too.
+  expect(screen.getAllByRole('row').map(row => row.textContent)).toEqual(['DateShopMyOther', 'Mar 3000', 'Mar 312018'])
 
-  rerender(<StackedSeriesChart input={ranked(perplexity, chatgpt)} label="AI sessions by engine" />)
-  expect(checked()).toEqual({ Perplexity: true, ChatGPT: false })
+  // The last platform on the chart cannot be hidden.
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Other' }))
+  expect((screen.getByRole('checkbox', { name: 'ShopMy' }) as HTMLInputElement).disabled).toBe(true)
 })
 
 /**

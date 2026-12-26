@@ -9,7 +9,7 @@ import type { PeriodRange } from '../components/shared/PeriodMenu.js'
  */
 export const PAGE_CHOICES = [
   'measurementProvider', 'measurementModel',
-  'visibilityPlace', 'visibilityPeriod', 'visibilityShow', 'visibilityList', 'visibilityQueries',
+  'visibilityPlace', 'visibilityPeriod', 'visibilityShow', 'visibilityPair', 'visibilityList', 'visibilityQueries',
   'competitorsPeriod', 'competitorsShow', 'competitorsList',
   'activityList', 'activityPagesBy', 'activityShow',
   'trafficPeriod', 'trafficShow', 'trafficList',
