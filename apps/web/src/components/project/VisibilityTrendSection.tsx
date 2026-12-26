@@ -2878,7 +2878,10 @@ function V8AiVisibilitySection({
     return [...pinnedDomains]
   }, [competitors, mode, periodCompetitors?.pinned, population?.competitors])
 
-  const rivalName = useMemo(() => competitorNamer([...competitors, ...(periodCompetitors?.pinned ?? [])]), [competitors, periodCompetitors?.pinned])
+  // An older check can have a competitor that nobody tracks now. The landscape lists it as observed.
+  const rivalName = useMemo(() => competitorNamer([
+    ...competitors, ...[periodCompetitors, checkRead].flatMap(read => read ? [...read.observed, ...read.pinned] : []),
+  ]), [checkRead, competitors, periodCompetitors])
 
   const brandRowsData = useMemo(() => {
     const youLabelText = project?.displayName || projectLabel || projectName

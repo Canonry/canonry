@@ -766,7 +766,7 @@ test('saved URLs without grounding keep their order, expansion and independent c
     citationState: 'cited', answerSnippet: 'Mentioned makes widgets.',
     evidenceUrls: urls, citedDomains: ['rival.example', 'mentioned.example', 'northwind.example'],
     citedCompetitorDomains: ['rival.example'], mentionedCompetitorDomains: ['mentioned.example'],
-  })]} />)
+  })]} competitors={[{ domain: 'mentioned.example', label: 'Mentioned & Co' }]} />)
   openOptions()
   fireEvent.click(screen.getByRole('tab', { name: 'Citations' }))
   fireEvent.click(screen.getByRole('button', { name: 'Best widgets' }))
@@ -782,4 +782,7 @@ test('saved URLs without grounding keep their order, expansion and independent c
   expect(openEvidence).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Show fewer sources' }))
   expect(screen.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual(urls.slice(0, 6))
+  // The answer calls a competitor by the name every page gives it. Sources are listed by address.
+  fireEvent.click(within(answerDisclosure()).getByText('Answer text', { selector: 'summary' }))
+  expect(within(answerDisclosure()).getByText('Competitors in answer').nextElementSibling?.textContent).toBe('Mentioned & Co')
 })

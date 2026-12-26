@@ -200,7 +200,8 @@ function overviewResponse({ project, run, totalRuns = 1, mentioned = 1, competit
     },
     movementSummary: movement, citationMovement: movement, mentionMovement: movement,
     movementComparison: { hasPreviousRun: false, comparable: false, querySetChanged: false, previousRunAt: null, currentQueryCount: 4, previousQueryCount: 0, comparableQueryCount: 0, addedQueryCount: 0, removedQueryCount: 0, addedQueries: [], removedQueries: [] },
-    competitors: [], competitorNames, providerScores: [{ provider: 'openai', model: null, cited: 2, total: 4, score: 50, citationNotMeasured: 0 }], attentionItems: [], runHistory: [],
+    competitors: (competitorNames ?? []).map(({ domain }) => ({ id: domain, domain, citationCount: 0, totalQueries: 4, pressureLabel: 'None', citedQueries: [] })),
+    competitorNames, providerScores: [{ provider: 'openai', model: null, cited: 2, total: 4, score: 50, citationNotMeasured: 0 }], attentionItems: [], runHistory: [],
     suggestedQueries: { rows: [], totalCandidates: 0, skippedAlreadyTracked: 0 }, dateRangeLabel: 'All time', contextLabel: 'US / EN',
   }))
 }
@@ -291,7 +292,10 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
   }
   const ratings = (place: string) => observed.filter(url => url.pathname.endsWith('/sentiment') && url.searchParams.get('location') === place).map(url => url.searchParams.get('runId'))
   const readAnswer = async (runId: string) => {
-    fireEvent.click(await page.findByRole('button', { name: 'Read answer' }))
+    const open = await page.findByRole('button', { name: 'Read answer' })
+    // Named instead, for the query and for this engine.
+    expect(within(document.getElementById('queries-list')!).getAllByText('Harbor Dental')).toHaveLength(2)
+    fireEvent.click(open)
     const drawer = within(await page.findByRole('dialog', { name: 'dentist near me' }))
     expect(await drawer.findByText(`The ${runId} answer`)).toBeTruthy()
     expect(drawer.getByText('Harbor Dental')).toBeTruthy()
@@ -300,6 +304,7 @@ test('picking a place lists, rates and opens the answers of that place\'s own ne
 
   // Until Leeds's own answers are read, neither the list nor Sentiment shows any others.
   await page.findByRole('button', { name: /^dentist near me/ })
+  expect(within(await page.findByRole('region', { name: 'Brands' })).getByText('Harbor Dental')).toBeTruthy()
   await pickPlace('All places', 'Leeds')
   expect(await page.findByText('Loading query evidence…')).toBeTruthy()
   expect(page.queryByRole('button', { name: /^dentist near me/ })).toBeNull()
@@ -1138,6 +1143,29 @@ test('competitor history loads on mount and follows the normalized and selected 
   expect(requests().some(params => params.get('queryClass') === 'branded')).toBe(true)
   expect(within(brands()).queryByTitle('non-brand-pin.example')).toBeNull()
   expect(router.state.location.search).toMatchObject({ queryClass: 'branded' })
+})
+
+test.each([
+  ['also one that only an older plan tracked', () => jsonResponse(competitorLandscapeResponse({ scope: { kind: 'all-markets' } })), ['Pinned operator', 'Observed rival']],
+  // The plan has a name for one of them. Setup filled in the address of the other.
+  ['as the plan does while the competitor results cannot be read', () => undefined, ['The Pinned', 'observed.example']],
+])('an Advanced check names every competitor it measured, %s', async (_, landscape, names) => {
+  const rate = { numerator: 1, denominator: 1, rate: 1 }
+  const report = visibilityReportResponse({ mode: 'advanced' })
+  report.populations[0]!.competitors = ['pinned.example', 'observed.example'].map(domain => ({ domain, answerCount: 1, mentionCoverage: rate, citationCoverage: rate }))
+  const plan = measurementPlanV2Response(4)
+  plan.active.plan.groups[0]!.competitors = [['pinned', 'The Pinned'], ['observed', 'observed']].map(([key, label]) => ({ stableKey: key!, domain: `${key}.example`, label: label!, aliases: [] }))
+  const { page, queryClient } = await renderScopeRoute('/projects/project_citypoint', (url) => {
+    if (url.pathname.endsWith('/measurement-plan')) return jsonResponse(plan)
+    if (url.pathname.endsWith('/measurement-setup')) return jsonResponse(activeMeasurementSetupResponse(4))
+    if (url.pathname.endsWith('/visibility-report')) return jsonResponse(report)
+    if (url.pathname.endsWith('/analytics/competitors')) return landscape()
+    return undefined
+  })
+  onTestFinished(() => queryClient.clear())
+  for (const name of names) {
+    expect(await waitForState(() => within(page.getByRole('region', { name: 'Brands' })).getByText(name))).toBeTruthy()
+  }
 })
 
 test('a stale group key fails closed instead of silently broadening to the whole site', async () => {

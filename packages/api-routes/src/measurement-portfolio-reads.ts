@@ -481,16 +481,33 @@ function targetAliasKeys(target: MeasurementPlanV2['targets'][number]): Set<stri
     .filter(Boolean))
 }
 
+/** What a list for these Properties calls a company an answer names. */
+type CompanyNamer = (written: string) => string
+
+/**
+ * A tracked competitor goes by its own name, so its spellings are one brand,
+ * and any other company by the name the answer wrote. A competitor that shares
+ * a name with one of these Properties shows its address, or the list would say
+ * that the Property was named instead of itself.
+ */
+function companyNamer(targets: readonly MeasurementPlanV2['targets'][number][], rivalIn: CompetitorNames['inAnswer']): CompanyNamer {
+  const own = new Set(targets.flatMap(target => [...targetAliasKeys(target)]))
+  return (written) => {
+    const rival = rivalIn(written)
+    if (!rival) return written
+    return own.has(brandKeyFromText(rival.label)) ? rival.domain : rival.label
+  }
+}
+
 /**
  * Every name an answer wrote instead of this Property, keyed by brand, in the
  * answers that neither named nor cited it. `firstInAnswer` is false for a
- * second spelling of a brand the same answer already wrote. `nameOf` gives a
- * tracked competitor its own name, so its spellings are one brand.
+ * second spelling of a brand the same answer already wrote.
  */
 function forEachNameWrittenInstead(
   target: MeasurementPlanV2['targets'][number],
   answers: readonly TargetAnswer[],
-  nameOf: CompetitorNames['inAnswer'],
+  nameOf: CompanyNamer,
   visit: (key: string, name: string, answer: TargetAnswer, firstInAnswer: boolean) => void,
 ): void {
   const aliases = targetAliasKeys(target)
@@ -516,10 +533,10 @@ function forEachNameWrittenInstead(
 function recommendationRows(
   target: MeasurementPlanV2['targets'][number],
   population: ReturnType<typeof targetAnswers>,
-  nameOf: CompetitorNames['inAnswer'],
+  rivalIn: CompetitorNames['inAnswer'],
 ): RecommendationRow[] {
   const grouped = new Map<string, { name: string; occurrences: number; providers: Set<string>; questions: Set<string> }>()
-  forEachNameWrittenInstead(target, population.answers, nameOf, (key, name, answer, firstInAnswer) => {
+  forEachNameWrittenInstead(target, population.answers, companyNamer([target], rivalIn), (key, name, answer, firstInAnswer) => {
     const existing = grouped.get(key)
     if (existing) {
       // Every spelling competes for the displayed name; only the first in an answer counts it.
@@ -1061,19 +1078,19 @@ function portfolioResponse(
     }
   }).sort(compareWeakest)
   const displayed = ranked.slice(0, limit)
-  const nameOf = query.compact ? undefined : readCompetitorNames(db, active.version.projectId).inAnswer
+  const rivalIn = query.compact ? undefined : readCompetitorNames(db, active.version.projectId).inAnswer
   const rows = (query.compact ? ranked : displayed).map(({ target, population, ...row }) => {
-    if (!nameOf) return row
+    if (!rivalIn) return row
     const evidenceLimit = query.limit === undefined ? MEASUREMENT_PORTFOLIO_DEFAULT_ROW_EVIDENCE_LIMIT : MEASUREMENT_PORTFOLIO_ROW_EVIDENCE_LIMIT
     const domains = domainRows(population.sourceAnswers, evidenceLimit)
     return {
       ...row,
-      ...namedInsteadFields(recommendationRows(target, population, nameOf), evidenceLimit),
+      ...namedInsteadFields(recommendationRows(target, population, rivalIn), evidenceLimit),
       citedDomains: domains.rows,
       citedDomainsTotal: domains.total,
     }
   })
-  const tie = weakestTie(ranked, nameOf)
+  const tie = weakestTie(ranked, rivalIn)
   const engines = new Set<string>()
   for (const population of populations.values()) for (const provider of population.providers) engines.add(provider)
   const answerEvidence = query.answers !== 'not-mentioned' ? undefined : portfolioAnswerEvidence(plan, materialized, filters, targetKeys)
@@ -1135,7 +1152,7 @@ interface TiedRow extends PropertyLocation {
 function weakestTie<Row extends TiedRow>(
   ranked: readonly Row[],
   /** A compact read passes none. It omits where the tie sits and what its answers named, so it never reads every tied answer for it. */
-  nameOf: CompetitorNames['inAnswer'] | undefined,
+  rivalIn: CompetitorNames['inAnswer'] | undefined,
 ): { summary: MeasurementPortfolioWeakestTie | null; rows: Row[] } {
   if (ranked.length === 0) return { summary: null, rows: [] }
   const first = ranked[0]!
@@ -1151,8 +1168,8 @@ function weakestTie<Row extends TiedRow>(
   ))
   if (rows.length < 2) return { summary: null, rows: [] }
   const summary: MeasurementPortfolioWeakestTie = { count: rows.length, mentionRate, citationRate, note: MEASUREMENT_PORTFOLIO_TIE_NOTE }
-  if (!nameOf) return { summary, rows }
-  const namedInstead = tieNamedInstead(rows, nameOf)
+  if (!rivalIn) return { summary, rows }
+  const namedInstead = tieNamedInstead(rows, rivalIn)
   return {
     summary: {
       ...summary,
@@ -1198,8 +1215,9 @@ function tieByMetro(rows: readonly PropertyLocation[]): Array<{ metro: string | 
  */
 function tieNamedInstead(
   rows: readonly Pick<TiedRow, 'target' | 'population'>[],
-  nameOf: CompetitorNames['inAnswer'],
+  rivalIn: CompetitorNames['inAnswer'],
 ): { rows: Array<{ name: string; answers: number }>; total: number } {
+  const nameOf = companyNamer(rows.map(row => row.target), rivalIn)
   const grouped = new Map<string, { name: string; answers: Set<string> }>()
   for (const { target, population } of rows) {
     forEachNameWrittenInstead(target, population.answers, nameOf, (key, name, answer) => {

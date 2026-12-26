@@ -1341,6 +1341,28 @@ describe('measurement portfolio reads', () => {
     expect(summary.body.tiedAtWeakest?.namedInstead).toEqual(named)
   })
 
+  it('shows the address of a competitor saved under the Property\'s own name', async () => {
+    plan.groups[0]!.competitors = [{ stableKey: 'namesake', label: 'Harbor Homes', domain: 'harborhomes-rival.example', aliases: [] }]
+    const versionId = seedVersion(1)
+    activate(versionId)
+    const runId = seedFullRun(versionId)
+    for (const [provider, name] of [['openai', 'HarborHomes-Rival'], ['gemini', 'harborhomes-rival.example']] as const) {
+      db.update(querySnapshots).set({ recommendedCompetitors: [name] }).where(and(
+        eq(querySnapshots.runId, runId), eq(querySnapshots.measurementExecutionId, 'exec-nearby'), eq(querySnapshots.provider, provider),
+      )).run()
+    }
+    const named = [{ name: 'harborhomes-rival.example', answers: 2 }]
+
+    const { body } = await competitors('targetKey=harbor&queryClass=non-brand')
+    expect(body.competitors.map(({ name, occurrences }) => ({ name, answers: occurrences }))).toEqual(named)
+    const summary = await portfolio('queryClass=non-brand&limit=5')
+    const listed = (targetKey: string) => summary.body.weakestProperties.find(row => row.targetKey === targetKey)?.namedInsteadInAnswerText
+    expect(listed('harbor')).toEqual(named)
+    expect(summary.body.tiedAtWeakest?.namedInstead).toEqual(named)
+    // Beside any other Property its name is clear.
+    expect(listed('bayside')).toEqual([{ name: 'Harbor Homes', answers: 2 }])
+  })
+
   it('never reads an answer from an engine without sources as a miss or a source list', async () => {
     const versionId = seedVersion(1)
     activate(versionId)

@@ -6,6 +6,7 @@ import { competitorLandscapeResponseSchema, measurementPlanResponseSchema } from
 
 import { AccountProvider } from '../src/contexts/account-context.js'
 import { CompetitorsPage } from '../src/pages/CompetitorsPage.js'
+import { getToasts, resetToasts } from '../src/lib/toast-store.js'
 import { pinClockIn2026 } from './date-display.js'
 import { jsonResponse, mockFetch, pathOf } from './mock-fetch.js'
 
@@ -177,6 +178,8 @@ test('the chart calls a competitor only a market tracks by its name, and the pag
   expect(await screen.findByText('Stopped tracking Shared Rival')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
   await waitFor(() => expect(screen.queryByText('Stopped tracking Shared Rival')).toBeNull())
+  onTestFinished(resetToasts)
+  await waitFor(() => expect(getToasts().map(toast => toast.title)).toContain('Restored Shared Rival'))
 })
 
 test('a site without an Advanced plan adds to its one list, and keeps it on screen when a refresh fails', async () => {

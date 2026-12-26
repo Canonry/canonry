@@ -345,7 +345,8 @@ Advanced plan shows one Breakdown instead, with Groups, Properties, Markets and
 Queries tabs. Competitors has its own page (`CompetitorsPage`) and past checks
 live on Runs. Every page calls a competitor by the name the server picks: the
 `label` of a landscape row, or the overview's `competitorNames`, looked up with
-`competitorNamer` (`lib/companies-named.ts`). Never make a name from its
+`competitorNamer` (`lib/companies-named.ts`). A landscape has a competitor that
+only an older plan tracked among its `observed` rows. Never make a name from its
 address.
 
 An embed keeps `EmbeddedVisibilityTrendSection` ("AI answers over time"), then

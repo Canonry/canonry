@@ -13,13 +13,18 @@ import { readPublishedMarkets, type MarketPinGroup } from './plan-competitors.js
 /** The most answers, newest first, that say how a name is spelled. */
 const SPELLING_ANSWER_LIMIT = 2_000
 
+export interface NamedCompetitor {
+  domain: string
+  label: string
+}
+
 export interface CompetitorNames {
   /** Every competitor tracked now, for the whole project or in one market, and those only an older plan tracked. */
-  all: () => { domain: string; label: string }[]
+  all: () => NamedCompetitor[]
   /** The name of the competitor at a website. */
   of: (domain: string) => string
-  /** The name of a company an answer names: a tracked competitor's own, any other as the answer wrote it. */
-  inAnswer: (written: string) => string
+  /** The tracked competitor that a name in an answer means, if it means one. */
+  inAnswer: (written: string) => NamedCompetitor | undefined
 }
 
 interface Rival {
@@ -75,15 +80,15 @@ export function readCompetitorNames(db: DatabaseClient, projectId: string, unpub
     const key = brandKeyFromText(name)
     return own.has(key) || nameOwners.get(key) !== rival ? domain : name
   }
-  const labels = new Map(rivals.map(rival => [rival, labelFor(rival.domain, names.get(rival)!, rival)]))
+  const named = new Map(rivals.map(rival => [rival, { domain: rival.domain, label: labelFor(rival.domain, names.get(rival)!, rival) }]))
 
   let writtenOwners: ReturnType<typeof ownersOf> | undefined
   return {
-    all: () => rivals.map(rival => ({ domain: rival.domain, label: labels.get(rival)! })),
+    all: () => [...named.values()],
     of(domain) {
       const site = normalizeCompetitorDomain(domain)
       const rival = byDomain.get(site)
-      return rival ? labels.get(rival)! : labelFor(site, spelledName(site) ?? site)
+      return rival ? named.get(rival)!.label : labelFor(site, spelledName(site) ?? site)
     },
     // The whole name must match: "Challenger Motors" is not the competitor "Challenger Homes".
     inAnswer(written) {
@@ -92,16 +97,19 @@ export function readCompetitorNames(db: DatabaseClient, projectId: string, unpub
       )
       const key = brandKeyFromText(written)
       const rival = own.has(key) ? undefined : writtenOwners.get(key)
-      return rival ? labels.get(rival)! : written
+      return rival ? named.get(rival) : undefined
     },
   }
 }
 
 const wordOf = (domain: string) => brandKeyFromText(brandLabelFromDomain(domain))
 
-/** The first name that says more than the address. Setup fills in the address for a website added without a name. */
+/**
+ * The first name that says more than the address. Setup fills in the address for a website added without a name.
+ * One without a letter or a digit is no name: nothing tells it from another, and nothing can count it.
+ */
 function writtenName(domain: string, names: readonly string[]): string | undefined {
-  return names.find(name => name.trim() && !repeatsAddress(domain, name))?.trim()
+  return names.find(name => brandKeyFromText(name) && !repeatsAddress(domain, name))?.trim()
 }
 
 function readRivals(db: DatabaseClient, projectId: string, unpublished: readonly MarketPin[]): Rival[] {
@@ -127,7 +135,7 @@ function readRivals(db: DatabaseClient, projectId: string, unpublished: readonly
   addPins(pinsOf(active), true)
   for (const row of readStoredCompetitors(db, projectId)) {
     const typed = normalizeCompetitorAliases(row.aliases)
-    add(row.domain, competitorIdentityAliases(row), true, writtenName(row.domain, typed) ?? typed[0])
+    add(row.domain, competitorIdentityAliases(row), true, writtenName(row.domain, typed) ?? typed.find(brandKeyFromText))
   }
   addPins(superseded.flatMap(({ groups }) => pinsOf(groups)), false)
   addPins(unpublished, false)
