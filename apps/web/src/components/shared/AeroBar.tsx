@@ -314,7 +314,7 @@ const VIEW_NAMES = {
   property: 'Property',
   queries: 'Queries',
   'site-health': 'Agent Readiness',
-  seo: 'Rankings',
+  seo: 'SEO',
 }
 const CLASS_NAMES = { all: 'All queries', 'non-brand': 'Non-brand', branded: 'Branded', unknown: 'Unclassified' }
 

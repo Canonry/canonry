@@ -293,7 +293,7 @@ function DataSourcesTab({
         onToggle={next => onToggleRow('s-seo', next)}
         buttonRef={el => registerButtonRef('s-seo', el)}
       >
-        <p>Rankings, search demand and gaps. The account and its spending limit are set in the configuration file of this install. Each project starts on its Rankings page.</p>
+        <p>Rankings, search demand and gaps. The account and its spending limit are set in the configuration file of this install. Each project starts on its SEO page.</p>
         {seoContextQuery.isPending ? (
           <p role="status" className="text-copy-14 text-secondary">Loading search data capabilities…</p>
         ) : seoContextQuery.isError ? (

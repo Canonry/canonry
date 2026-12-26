@@ -452,7 +452,7 @@ function NonBrandCriticism({ queryClass }: { queryClass: QueryClassView }) {
  * or partial results. All-queries and non-brand views add the non-brand line
  * ({@link NonBrandCriticism}): its unfavorable and mixed answers, never a share.
  */
-export function SentimentHeadlines({ queryClass = 'all', legend = true, manage = false, contextLabel }: { queryClass?: QueryClassView; legend?: boolean; manage?: boolean; contextLabel?: string }) {
+export function SentimentHeadlines({ queryClass = 'all', legend = true, manage = false, quotes = false, contextLabel }: { queryClass?: QueryClassView; legend?: boolean; manage?: boolean; quotes?: boolean; contextLabel?: string }) {
   const scope = useContext(SentimentContext)
   const classes = headlineClasses(scope, queryClass)
   // Whether the Branded line's Details panel is open.
@@ -496,7 +496,65 @@ export function SentimentHeadlines({ queryClass = 'all', legend = true, manage =
     })}
     {legend && <SentimentLegend queryClass={queryClass} />}
     {queryClass !== 'branded' && <NonBrandCriticism queryClass={queryClass} />}
+    {quotes && <SentimentQuotes scope={scope} />}
   </div>
+}
+
+const QUOTES_SHOWN = 3
+
+/** The words a rating rests on: the complaint where the evaluator marked one, else its conclusion. */
+export function sentimentQuote(item: Pick<SentimentEvidenceItem, 'conclusion' | 'complaint'>): string | null {
+  return (item.complaint?.[0] ?? item.conclusion[0])?.text.trim() || null
+}
+
+/**
+ * What AI answers criticize, in their own words: the first unfavorable and mixed
+ * answers to branded queries, as the server orders them. All of them open in the
+ * evidence panel. A read that fails leaves the figures above it as they are.
+ */
+function SentimentQuotes({ scope }: { scope: ScopeValue }) {
+  const headingId = useId()
+  const summary = scope.summaries.branded.data
+  const counts = summary?.coverage.counts
+  const total = counts ? counts.unfavorable + counts.mixed : 0
+  const selection: SentimentEvidenceSelection | null = summary && total > 0 && scope.hasSourceEvidence
+    ? { ...requestSelection(scope, summary), queryClass: 'branded', outcome: CRITICISM_OUTCOMES }
+    : null
+  const query = useQuery({
+    queryKey: sentimentQueryKey(scope.projectName, 'evidence', selection ?? undefined),
+    queryFn: () => fetchSentimentEvidence(scope.projectName, selection!),
+    enabled: selection !== null,
+    retry: false,
+  })
+  if (!selection) return null
+  const rows = (query.data?.items ?? []).flatMap(item => {
+    const quote = sentimentQuote(item)
+    return quote ? [{ item, quote }] : []
+  }).slice(0, QUOTES_SHOWN)
+  if (query.data && rows.length === 0) return null
+  return <section className="pt-8" aria-labelledby={headingId}>
+    <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+      <h4 id={headingId} className="text-copy-15-strong text-primary">What AI answers criticize</h4>
+      <Button type="button" variant="ghost" className="text-link" size="sm" onClick={event => scope.openEvidence(selection, SENTIMENT_COPY.properties.allEvidence, event.currentTarget)}>All {total}</Button>
+    </div>
+    {query.isError ? <p role="alert" className="text-copy-14 text-secondary">Couldn’t load the answers. <Button variant="ghost" onClick={() => { void query.refetch() }}>Retry</Button></p>
+      : query.isPending ? <p role="status" className="text-copy-14 text-secondary">Loading answers…</p>
+        : <div className="stack-table overflow-x-auto"><table className="w-full table-fixed border-collapse text-copy-15">
+          <caption className="sr-only">Unfavorable and mixed answers to branded queries</caption>
+          <thead><tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
+            <th scope="col" className="h-11 pr-4 font-normal">What the answer says</th>
+            <th scope="col" className="h-11 w-[140px] pr-4 font-normal">Rating</th>
+            <th scope="col" className="h-11 w-[240px] pr-4 font-normal">Query</th>
+            <th scope="col" className="h-11 w-[130px] font-normal">Engine</th>
+          </tr></thead>
+          <tbody>{rows.map(({ item, quote }) => <tr key={item.assessmentId} className="border-b border-(--line-row)">
+            <td className="py-4 pr-4 text-primary [overflow-wrap:anywhere]"><q className="line-clamp-3">{quote}</q></td>
+            <td data-label="Rating" className="py-4 pr-4 text-copy-14 text-primary"><span className="inline-flex items-center gap-2"><span aria-hidden="true" className={`sentiment-legend-swatch ${OUTCOME_FILL[item.outcome as typeof RATED_OUTCOMES[number]] ?? ''}`} />{outcomeLabel(item.outcome)}</span></td>
+            <td data-label="Query" className="py-4 pr-4 text-copy-14 text-secondary [overflow-wrap:anywhere]">{item.context.queryText}</td>
+            <td data-label="Engine" className="py-4 text-copy-14 text-primary">{providerDisplayName(item.context.provider)}</td>
+          </tr>)}</tbody>
+        </table></div>}
+  </section>
 }
 
 export function SentimentQueryScore({ queryId, sourceSnapshotIds = [], queryClass, location, showLabel = false }: { queryId?: string | null; sourceSnapshotIds?: string[]; queryClass?: QueryClass | null; location?: string | null; showLabel?: boolean }) {

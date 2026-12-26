@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type MouseEvent } from 'react'
+import { Fragment, useEffect, useId, useMemo, useState, type MouseEvent } from 'react'
 import { AlertTriangle, ArrowDownRight, ArrowUpDown, ArrowUpRight, ChevronRight, Plus } from 'lucide-react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { useQueries, useQuery } from '@tanstack/react-query'
@@ -39,6 +39,7 @@ import { ActionMenu } from '../components/shared/ActionMenu.js'
 import { DataTableSearch } from '../components/shared/DataTableControls.js'
 import { SegmentedRadioGroup } from '../components/shared/SegmentedRadioGroup.js'
 import { SortableHeader, type SortDir } from '../components/shared/SortableHeader.js'
+import { SentimentOverviewMetric, showsFavorableShare, showsSentimentOverview } from '../components/shared/SentimentOverviewMetric.js'
 import { StoppedUpdates } from '../components/shared/StoppedUpdates.js'
 import { apiErrorDetails, heyClient, isEmbed, isPublicDemo } from '../api.js'
 import { sourceUpdates, type SourceUpdates } from '../lib/source-updates.js'
@@ -993,6 +994,8 @@ export function OverviewPage() {
   const tableMeasuredRows = prefs.order === 'biggest-drop' ? sortedRows.filter(hasOrMayHaveChecks) : sortedRows
   const tableVisitsOnlyRows = prefs.order === 'biggest-drop' ? sortedRows.filter(row => !hasOrMayHaveChecks(row)) : []
 
+  const showFavorable = sortedRows.some(row => showsSentimentOverview(row.item.sentiment))
+
   // A column's own order: highest first, then lowest first. The menu's other orders belong to no column.
   const columnDir = (metric: OverviewMetric): SortDir | null =>
     prefs.metric !== metric ? null : prefs.order === 'highest' ? 'desc' : prefs.order === 'lowest' ? 'asc' : null
@@ -1144,6 +1147,7 @@ export function OverviewPage() {
                   <col />
                   <col className="w-[136px] @max-[920px]:w-[98px]" />
                   <col className="w-[128px] @max-[920px]:w-[98px]" />
+                  {showFavorable && <col className="w-[128px] @max-[920px]:w-[98px]" />}
                   <col className="w-[184px] @max-[920px]:w-[130px]" />
                   <col className="w-[224px] @max-[920px]:w-[150px]" />
                   <col className="w-11" />
@@ -1153,7 +1157,12 @@ export function OverviewPage() {
                     <SortableHeader label="Project" dir={prefs.order === 'name' ? 'asc' : null}
                       onClick={() => updatePrefs({ order: prefs.order === 'name' ? 'biggest-drop' : 'name' })} />
                     {OVERVIEW_COLUMNS.map(({ metric, label }) => (
-                      <SortableHeader key={metric} label={label} dir={columnDir(metric)} onClick={() => sortByColumn(metric)} />
+                      <Fragment key={metric}>
+                        {metric === 'visits' && showFavorable && (
+                          <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary" title="Of the ratings in answers to branded queries">Favorable</th>
+                        )}
+                        <SortableHeader label={label} dir={columnDir(metric)} onClick={() => sortByColumn(metric)} />
+                      </Fragment>
                     ))}
                     <th scope="col" className="h-11 pr-4 text-left text-copy-14 font-normal text-secondary">
                       Latest check
@@ -1166,7 +1175,7 @@ export function OverviewPage() {
                 <tbody>
                   {sortedRows.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="h-[60px] border-b border-(--line-row) text-copy-15 text-secondary">
+                      <td colSpan={showFavorable ? 7 : 6} className="h-[60px] border-b border-(--line-row) text-copy-15 text-secondary">
                         <span role="status">No matches</span>
                       </td>
                     </tr>
@@ -1178,6 +1187,7 @@ export function OverviewPage() {
                           row={row}
                           queryClass={prefs.queryClass}
                           pendingSummary={pendingProjectIds.has(row.item.project.id)}
+                          showFavorable={showFavorable}
                           onNavigate={to => { void navigate(to) }}
                         />
                       ))}
@@ -1185,7 +1195,7 @@ export function OverviewPage() {
                         <>
                           {tableMeasuredRows.length > 0 && (
                             <tr className="border-b border-(--line-control)">
-                              <td colSpan={6} className="h-[72px] pt-6 align-middle text-copy-14 text-secondary">
+                              <td colSpan={showFavorable ? 7 : 6} className="h-[72px] pt-6 align-middle text-copy-14 text-secondary">
                                 Visits only
                               </td>
                             </tr>
@@ -1196,6 +1206,7 @@ export function OverviewPage() {
                               row={row}
                               queryClass={prefs.queryClass}
                               pendingSummary={pendingProjectIds.has(row.item.project.id)}
+                              showFavorable={showFavorable}
                               onNavigate={to => { void navigate(to) }}
                             />
                           ))}
@@ -1238,6 +1249,7 @@ function OverviewProjectCard({
   const rate = metric === 'cited' ? row.selectedCitation : row.selectedMention
   const delta = metric === 'cited' ? row.selectedCitationDelta : row.selectedMentionDelta
   const visitsDelta = visitsChangeDelta(row.visits)
+  const favorable = !waiting && !unavailable && !isVisits && showsSentimentOverview(row.item.sentiment)
 
   const rateTitle = isVisits
     ? (row.visits.sessions !== null ? `${row.visits.sessions.toLocaleString('en-US')} visits` : undefined)
@@ -1364,6 +1376,7 @@ function OverviewProjectCard({
                 <DeltaBadge direction="down" text={formatPointsLabel(otherDrop.deltaFraction)} real />
               </span>
             )}
+            {favorable && <span className="mt-1 w-full"><SentimentOverviewMetric value={row.item.sentiment} /></span>}
           </div>
         )}
       </div>
@@ -1389,9 +1402,12 @@ function OverviewTableRow({
   row,
   queryClass,
   pendingSummary,
+  showFavorable,
   onNavigate,
 }: {
   row: ProjectRowVm
+  /** Some project in the list has a branded sentiment figure. */
+  showFavorable: boolean
   queryClass: OverviewQueryClass
   pendingSummary: boolean
   onNavigate: (target: { to: '/projects/$projectName' | '/projects/$projectName/activity'; params: { projectName: string }; search?: { queryClass: 'branded' } }) => void
@@ -1416,6 +1432,8 @@ function OverviewTableRow({
       }
 
   const visitsDelta = visitsChangeDelta(row.visits)
+
+  const sentiment = showsSentimentOverview(row.item.sentiment) ? row.item.sentiment.branded : null
 
   return (
     <tr
@@ -1502,6 +1520,19 @@ function OverviewTableRow({
           </div>
         )}
       </td>
+
+      {showFavorable && (
+        <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
+          {!pendingSummary && !unavailable && sentiment && (
+            <div className="flex flex-col gap-0.5 tabular-nums">
+              {showsFavorableShare(sentiment.coverage.judged)
+                ? <span className="text-copy-15 font-medium text-primary">{sentiment.score.favorableDisplay}<span className="sr-only"> favorable, branded queries</span></span>
+                : <span className="text-copy-14 text-secondary">Too few ratings<span className="sr-only">, branded queries</span></span>}
+              <span className="text-copy-14 text-secondary">{sentiment.coverage.judged} {sentiment.coverage.judged === 1 ? 'rating' : 'ratings'}</span>
+            </div>
+          )}
+        </td>
+      )}
 
       <td className="h-[60px] border-b border-(--line-row) pr-4 align-middle">
         {row.visits.isPending ? (

@@ -4,7 +4,7 @@
 
 The pictures under `images/dashboard-patterns/` are the prototypes and early builds this layout grew from, with fictional data. They explain decisions. Where a picture differs from the text, the text and the running [demo](public-demo.md) are right.
 
-[Ask Aero](aero-chat-design.md) opens from the top bar. Keep the report and its applied scope available beside chat when there is room. The [Rankings and Agent Readiness patterns](#rankings-and-agent-readiness) cover saved evidence and the path from a finding to a fix.
+[Ask Aero](aero-chat-design.md) opens from the top bar. Keep the report and its applied scope available beside chat when there is room. The [SEO and Agent Readiness patterns](#seo-and-agent-readiness) cover saved evidence and the path from a finding to a fix.
 
 For the decision history, screen comparison and review walkthrough, see [Review the v8 redesign](#review-the-v8-redesign).
 
@@ -45,7 +45,7 @@ These are read-only views. Use the SDK selection key for in-flight reads and ign
 | Understand traffic | Source status, period and one primary series | Channel → landing page → acquisition | [Activity](images/dashboard-patterns/activity.webp) |
 | Compare social referrals | Daily sessions and platform mix | Platform → source → attributed landing pages | [Social](images/dashboard-patterns/social.webp) |
 | Find a search result or indexing issue | One active report, its figures and one row per query or page | Filter → sort → inspect URL | [Search Console](images/dashboard-patterns/search-console.webp) |
-| Compare search rankings | Site, country, date and current positions | Choose a range of positions, a gap or a competing site | [Rankings](images/dashboard-patterns/seo.webp) |
+| Compare search rankings | Site, country, date and current positions | Choose a range of positions, a gap or a competing site | [SEO](images/dashboard-patterns/seo.webp) |
 | Prioritize a site fix | Score, pages scanned, things to fix and broken links | Finding → its pages → the page's own audit | [Agent Readiness](images/dashboard-patterns/readiness.webp) |
 | Ask about a change | Active report with the current scope by the message box | Send a read-only prompt, inspect the supporting report | [Ask Aero](images/dashboard-patterns/aero.webp) |
 | Complete a task with prerequisites | Progress beside the next usable form | Save a step, return to the tracker | [Onboarding](images/dashboard-patterns/onboarding.webp) |
@@ -55,7 +55,7 @@ For another screen, write down the operator, the decision they can make, the uni
 
 ## Shared frame and interaction
 
-- **Navigation.** The sidebar holds **Overview** and **Runs**, the project selector and the project's pages, then **Settings** and the account at the bottom. **More reports** opens Rankings, Conversions, Local presence, Journeys, Backlinks and Change history. Each person can reorder these pages with **Edit menu** in the account menu. Use the [shared project links](../apps/web/src/components/layout/ProjectSidebarLinks.tsx) for permissions, routes and order. The top bar has the breadcrumb, Search and Ask Aero. First-run setup has its own focused header with an exit.
+- **Navigation.** The sidebar holds **Overview** and **Runs**, the project selector and the project's pages, then **Settings** and the account at the bottom. **More reports** opens Agent Readiness, Conversions, Local presence, Journeys, Backlinks and Change history. Each person can reorder these pages with **Edit menu** in the account menu. Use the [shared project links](../apps/web/src/components/layout/ProjectSidebarLinks.tsx) for permissions, routes and order. The top bar has the breadcrumb, Search and Ask Aero. First-run setup has its own focused header with an exit.
 - **Geometry.** The sidebar is 248px wide and the top bar 72px high. The page starts 56px beside the sidebar and 24px below the bar, and grows up to 1840px. Gutters shrink to 28px on a small laptop and 16px on a phone. A list beside a chart is 344px wide. Leave 40–72px between sections, 12–16px within a section and 12px between the controls of a row. Setup without the sidebar stands in the middle of the window, 760 or 920px wide. Use the space inside the shell to choose the layout, because Ask Aero can take 400 to 480px of it.
 - **Hierarchy.** One page heading, one line below it, one primary action where useful. Use the text presets at 30 for page titles, 18 for sections, 32 to 40 for the leading figures, 15 for names and controls, 14 for facts, 13 for supporting text and 12 minimum for metadata. Align numerical columns with tabular figures. Use the shared controls in [DESIGN.md](../DESIGN.md#controls), 40px high on a page and 32 or 36px inside a form, one-pixel dividers and semantic colors from [geist.css](../apps/web/src/geist.css), [tokens.css](../apps/web/src/tokens.css) and [styles.css](../apps/web/src/styles.css). Check dark, light and system. Do not import prototype styles.
 - **Reports.** Put controls above the dataset they change. Keep the toolbar mounted during refresh. A report's chart is about 340px high on desktop, and gives each series a label, a line pattern and its last value. Protect the last enabled series. Provide keyboard readout and a text or table alternative. A line runs through every check that was measured. A check that can't be compared with the one before stays on it, and says why below the date or on hover. Team notes stand below the chart with their dates. Use quiet row separators and the shared disclosures for the rest.
@@ -185,7 +185,7 @@ Keep one entry per connection. Choose its editor from the server’s connection 
 | Direct model provider | Credential, verification, defaults and limits | Select the direct engine and any supported override. |
 | [OpenRouter](providers/openrouter.md) | [One key and shared limits](images/dashboard-patterns/openrouter.webp) for every route using that connection | From **Choose models** or **Project settings → AI checks**, open the [same model picker](images/dashboard-patterns/model-picker.webp). Search by model or publisher, explicitly select any combination and **Save engines**. |
 | Hosted answer service | Account and available workflow profiles | Opt in to the supported profiles. Label each result with its profile and collecting service. |
-| [SEO connection](seo-data.md) backed by DataForSEO | Show the configured label, such as [Search data](images/dashboard-patterns/search-data.webp). Credentials and financial policy stay on the host. | The project's Rankings page offers the first settings and each update. The settings row names the source, the country and the last update, and links there. |
+| [SEO connection](seo-data.md) backed by DataForSEO | Show the configured label, such as [Search data](images/dashboard-patterns/search-data.webp). Credentials and financial policy stay on the host. | The project's SEO page offers the first settings and each update. The settings row names the source, the country and the last update, and links there. |
 
 Use [OpenRouterModelPicker](../apps/web/src/components/shared/OpenRouterModelPicker.tsx) and [project engine settings](../apps/web/src/components/project/ProjectEngineSettingsSection.tsx). Keep selected routes when filtering the catalog. A catalog failure needs retry. An empty search needs a way to clear the filter. Show unsaved changes, route removals and the effect on future work. Use an explicit save, with server permission and revision checks. Keep published Advanced contexts separate from project defaults.
 
@@ -252,7 +252,7 @@ Bing uses **Performance**, **Index and crawl**, **Sitemaps**, **Search demand** 
 3. A list shows ten rows and grows below them (**Show all 24 queries**, or **Show 100 more** in a long one). Only a list that the server cuts goes page by page, with the visible range, Previous and Next. Filter and sort before slicing. Return to the first rows when criteria change. Preserve per-report filters, sorting, place and focus when returning from a drawer. A no-match state has an immediate clear action. Avoid tall, independently scrolling lists inside the page.
 4. Google's **By day** list uses server pagination for descending clicks, impressions and date, including query and page text filters. Label local position filters and other ordering as limited to the first 500 rows. **Queries** and **Pages** load up to 500 and say so when there are more. Inspections cover up to 100 recent saved records or one exact URL. Source filtering uses the referring URL. AI performance uses **Load more from Google** because the server supplies an offset without a total. Never present locally sorted excerpts as a property-wide ranking. Keep API, CLI and MCP behavior aligned.
 
-## Rankings and Agent Readiness
+## SEO and Agent Readiness
 
 ### Reference decisions
 
@@ -263,9 +263,9 @@ The team reviewed eight Mobbin web screens. These patterns address different que
 - **Where do we lose?** [Semrush competitor research](https://mobbin.com/screens/3995c205-18d4-4e02-a3c7-979ef377eec0?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) identifies the two domains and puts counted filters before results. Its AI report informed the layout only. Canonry uses the saved Google rankings.
 - **Which check should I fix?** [Semrush’s audit](https://mobbin.com/screens/f4c9575a-50af-462d-b267-bbe758587c33?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) keeps crawl coverage beside the date. [Base44](https://mobbin.com/screens/09670809-c6b5-4e8c-9a6c-eefafcb9615b?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) expands an issue to show its remedy. [Searchable](https://mobbin.com/screens/e62d79e2-d0c9-4d0b-9b6a-c336c4e38e5c?utm_source=codex&utm_medium=ai-assistant&utm_source_platform=mcp) puts search over an inventory led by the page path.
 
-### Rankings
+### SEO
 
-[Rankings](../apps/web/src/components/project/SeoDataSection.tsx) answers three questions: where does this site rank, which searches does it miss, and who ranks beside it. Keep the split of positions beside the trend when both are measured and the report is wide enough. Name the site, the country and the date under the title. A failed or partial update keeps the results from before it, with a note.
+[SEO](../apps/web/src/components/project/SeoDataSection.tsx) answers three questions: where does this site rank, which searches does it miss, and who ranks beside it. Keep the split of positions beside the trend when both are measured and the report is wide enough. Name the site, the country and the date under the title. A failed or partial update keeps the results from before it, with a note.
 
 **The first step belongs on the page.** Without data, say what the page would show and offer the one action that gets it. Ask only what nobody can guess: the country, the language, subdomains. Saving is free. Show the number of searches before the button that starts them. If the install has no search data account, link to the guide. Reports that need more settings stay in the CLI and API.
 
@@ -289,7 +289,7 @@ A linked scan that cannot be found keeps its own state until someone picks anoth
 
 ### Visual smoke for these reports
 
-Use a Simple project and an Advanced project with several properties in different markets. On Rankings, choose a range of positions, open Gaps and then Tracked queries, and confirm each choice’s address and update. Check no refresh is submitted on load. In Agent Readiness, open a finding, follow one of its pages, verify its full address, and search the Pages list past the first ten rows. Retry with a partial scan and an unavailable source. At phone width, keyboard navigation must skip hidden table controls. Repeat in light and dark themes.
+Use a Simple project and an Advanced project with several properties in different markets. On SEO, choose a range of positions, open Gaps and then Tracked queries, and confirm each choice’s address and update. Check no refresh is submitted on load. In Agent Readiness, open a finding, follow one of its pages, verify its full address, and search the Pages list past the first ten rows. Retry with a partial scan and an unavailable source. At phone width, keyboard navigation must skip hidden table controls. Repeat in light and dark themes.
 
 ## State and data contract for new screens
 
@@ -350,7 +350,7 @@ Open [Overview](http://127.0.0.1:4188/) at 1440 and 1280 px in both themes. Use 
 | [Sentiment](#sentiment) → [Ask Aero](aero-chat-design.md) | Check branded judgments separately from mixed and unfavorable non-brand answers. Open chat without losing the report scope. Verify which saved answers support the conclusion. |
 | [Onboarding](#onboarding) → [Settings](#settings) | Resume a draft, check independent approvals and try a conflicting edit. Distinguish a shared connection from project choices. Select two models through OpenRouter and verify another project keeps its own selection. |
 | [Activity and Social](#activity-worked-example) → [Search engines](#search-engines) | Switch GA4 and Amplitude where available. Follow a platform to a landing page. Check stale source selections, sortable tables, pagination and return from detail. Look for AI performance beside Performance. |
-| [Rankings and Agent Readiness](#rankings-and-agent-readiness) | Confirm that the selected profile supports the requested work. Verify recovery when a refresh fails and older evidence remains usable. Follow a finding to its page and audit date. Treat an upcoming provider such as Cloro as a compatibility question until its integration is verified. |
+| [SEO and Agent Readiness](#seo-and-agent-readiness) | Confirm that the selected profile supports the requested work. Verify recovery when a refresh fails and older evidence remains usable. Follow a finding to its page and audit date. Treat an upcoming provider such as Cloro as a compatibility question until its integration is verified. |
 
 Trace discrepancies from the rendered value through the generated client to the saved response. Compare the same request through the CLI and MCP. Separate incorrect results, lost access or scope, and confusing presentation. For each finding give the severity, route, role, portfolio type, reproduction steps, expected and observed behavior, and a screenshot or file and line. Use fictional evidence in the PR. Report coverage gaps even when the automated checks pass.
 
