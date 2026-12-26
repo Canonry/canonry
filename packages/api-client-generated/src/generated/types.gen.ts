@@ -35,7 +35,7 @@ export type SeoContext = {
     connections: Array<{
         id: string;
         label: string;
-        provider: 'dataforseo';
+        provider: 'dataforseo' | 'cloro';
         locations?: Array<{
             code: number;
             label: string;
@@ -298,7 +298,7 @@ export type SeoRunDetail = {
             }>;
             coreKeyword: string | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -322,7 +322,7 @@ export type SeoRunDetail = {
             top4To10: number | null;
             top11To20: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -351,7 +351,7 @@ export type SeoRunDetail = {
             keywordDifficulty: number | null;
             serpFeatures: Array<string>;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -386,7 +386,7 @@ export type SeoRunDetail = {
                 rankOrganic: number;
             }>;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -408,7 +408,7 @@ export type SeoRunDetail = {
             organicKeywords: number | null;
             estimatedOrganicTraffic: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -443,7 +443,7 @@ export type SeoRunDetail = {
             kind: 'shared' | 'missing' | 'outranked';
             rankGap: number | null;
             provenance: {
-                provider: 'dataforseo';
+                provider: 'dataforseo' | 'cloro';
                 dataset: string;
                 engine: 'google';
                 locationCode: number;
@@ -601,7 +601,7 @@ export type SeoOverview = {
         top11To20?: number | null;
         beyond20?: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -773,7 +773,7 @@ export type SeoKeywordMetricsList = {
         }>;
         coreKeyword: string | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -802,7 +802,7 @@ export type SeoCompetitorList = {
         organicKeywords: number | null;
         estimatedOrganicTraffic: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -844,7 +844,7 @@ export type SeoKeywordGapList = {
         kind: 'shared' | 'missing' | 'outranked';
         rankGap: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -875,7 +875,7 @@ export type SeoDomainIntelligenceList = {
         top4To10: number | null;
         top11To20: number | null;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -911,7 +911,7 @@ export type SeoRankedKeywordList = {
         keywordDifficulty: number | null;
         serpFeatures: Array<string>;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -971,7 +971,7 @@ export type SeoMarketRankingList = {
             rankOrganic: number;
         }>;
         provenance: {
-            provider: 'dataforseo';
+            provider: 'dataforseo' | 'cloro';
             dataset: string;
             engine: 'google';
             locationCode: number;
@@ -26448,7 +26448,7 @@ export type WebflowSeoContextDto = {
                         keywordDifficulty: number | null;
                         serpFeatures: Array<string>;
                         provenance: {
-                            provider: 'dataforseo';
+                            provider: 'dataforseo' | 'cloro';
                             dataset: string;
                             engine: 'google';
                             locationCode: number;
@@ -26490,7 +26490,7 @@ export type WebflowSeoContextDto = {
                             rankOrganic: number;
                         }>;
                         provenance: {
-                            provider: 'dataforseo';
+                            provider: 'dataforseo' | 'cloro';
                             dataset: string;
                             engine: 'google';
                             locationCode: number;
