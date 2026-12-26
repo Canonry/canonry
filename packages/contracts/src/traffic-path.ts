@@ -85,13 +85,14 @@ const ASSET_EXTENSIONS = new Set([
   'webmanifest',
 ])
 
+// Written pages. Under `/api/` these are API reference pages (`/api/fs.html`),
+// while a server script there (`/api/users.php`) is an endpoint.
+const STATIC_PAGE_EXTENSIONS = new Set(['html', 'htm', 'xhtml', 'shtml', 'md'])
+
 // Document extensions that DO represent a real page read, so a path that
 // carries one is content rather than "other".
 const DOCUMENT_EXTENSIONS = new Set([
-  'html',
-  'htm',
-  'xhtml',
-  'shtml',
+  ...STATIC_PAGE_EXTENSIONS,
   'php',
   'php5',
   'php7',
@@ -100,7 +101,6 @@ const DOCUMENT_EXTENSIONS = new Set([
   'jsp',
   'jspx',
   'cfm',
-  'md',
 ])
 
 // Non-page file downloads / feeds: not a content page, not a sub-resource
@@ -201,8 +201,15 @@ export function classifyTrafficPath(pathNormalized: string | null | undefined): 
   const dot = basename.lastIndexOf('.')
   const ext = dot > 0 ? basename.slice(dot + 1) : ''
 
+  // API calls live under a root `/api/` folder. First segment only, so a docs
+  // site's `/docs/api/...` pages stay content, and so does a bare `/api`, which
+  // is usually a page about the API. An extensionless reference page under
+  // `/api/` cannot be told from a call and reads as one.
+  const isApiCall = lower.startsWith('/api/')
+
   if (ext) {
     if (ASSET_EXTENSIONS.has(ext)) return TrafficPathClasses.asset
+    if (isApiCall && !STATIC_PAGE_EXTENSIONS.has(ext)) return TrafficPathClasses.other
     if (DOCUMENT_EXTENSIONS.has(ext)) return TrafficPathClasses.content
     if (DOWNLOAD_EXTENSIONS.has(ext)) return TrafficPathClasses.other
     // An UNRECOGNIZED suffix is almost always a dotted content slug — a version
@@ -211,6 +218,8 @@ export function classifyTrafficPath(pathNormalized: string | null | undefined): 
     // page crawl is never dropped from the headline (the issue's priority).
     return TrafficPathClasses.content
   }
+
+  if (isApiCall) return TrafficPathClasses.other
 
   // No extension → a normal page/document path (`/`, `/about`, `/blog/post/`).
   return TrafficPathClasses.content
