@@ -25,8 +25,8 @@ export const providersRules = [
     'outcome <= limit',
     'outcome === asked || outcome === limit',
   ]),
-  decision('packages/canonry/src/provider-accounts', 'lendsSeoAccount(ownKey, seoEnabled, connectionEnabled, selfHosted)', [
-    '!outcome === (ownKey || !seoEnabled || !connectionEnabled || !selfHosted)',
+  decision('packages/canonry/src/provider-accounts', 'lendsSeoAccount(ownKey, allowed, seoEnabled, connectionEnabled, selfHosted)', [
+    '!outcome === (ownKey || !allowed || !seoEnabled || !connectionEnabled || !selfHosted)',
   ]),
   provider('answer-services', 'core/evidence', 'streamCutShort(status, ended)', [
     'outcome === (status === "complete" && ended !== "terminal")',

@@ -168,7 +168,8 @@ function marketObservation(job: TrendJob, tasks: SeoTaskRow[], target: SeoTarget
     if (!search || !searchText || !sameTarget(task.request.target, target)) return reading
     const expected = new Set(search.markets.filter(market => market.context.queryClass === NON_BRAND).map(market => marketSlot(market.context, searchText)))
     asked.push(...expected)
-    for (const entry of expected) planned.push(JSON.stringify([entry, locationCode, languageCode, search.device, search.depth]))
+    // Depth stays out: every search covers page one, the only count compared here.
+    for (const entry of expected) planned.push(JSON.stringify([entry, locationCode, languageCode, search.device]))
     for (const item of settledTask(task) ? rowsForTask(task) : []) {
       if (item.queryClass !== NON_BRAND) continue
       const row = marketRankingRow(item)

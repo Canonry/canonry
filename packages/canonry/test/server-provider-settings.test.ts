@@ -119,6 +119,11 @@ describe('provider settings lifecycle through the running host', () => {
       rankings: { provider: 'cloro', label: 'Rankings', enabled: true, creditMicros: 800 },
     } }
     await start()
+    // Lending spends outside the SEO limits, so it waits for the operator's word.
+    expect(await connection('dataforseo')).toMatchObject({ configured: false, sharedAccount: null })
+    await app!.close()
+    config.seo.connections.search!.aiAnswers = true
+    await start()
     const sources = async () => (await app!.inject({ url: '/api/v1/projects/shared/seo/context', headers: { authorization: `Bearer ${config.apiKey}` } })).json<SeoContext>().connections.map(item => item.id)
     db.insert(projects).values({ id: 'shared', name: 'shared', displayName: 'Shared', canonicalDomain: 'shared.example', country: 'US', language: 'en', createdAt: '2026-12-01T00:00:00.000Z', updatedAt: '2026-12-01T00:00:00.000Z' }).run()
 

@@ -77,6 +77,7 @@ export async function disconnectProvider(name: string, opts: { confirm?: boolean
   }
   const result = await client.disconnectProvider(name, { expectedImpactRevision: opts.expectedImpactRevision ?? preview.impactRevision })
   if (isMachineFormat(opts.format)) printJson(result)
+  else if (result.sharedAccount) console.log(`The key saved for ${result.displayName} was removed. AI answers now use the account of the SEO connection "${result.sharedAccount}"; set its aiAnswers to false to stop them.`)
   else console.log(`Provider ${result.displayName} disconnected. Project selections and history were retained.`)
 }
 

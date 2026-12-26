@@ -233,8 +233,8 @@ it('counts known page-one memberships in a fixed market basket and keeps unverif
     ['primary', 'SEO provider', [['baseline', 0], ['member-found-in-partial-page', 2], ['page-checked', 2]]],
   ])
 
-  // Switched back, with a new key on the account: the first history goes on, and its change spans the switch.
-  seed('switched-back', '2026-10-01', { rank: 5 })
+  // Switched back at the shorter depth, with a new key on the account: the first history goes on, and its change spans the switch.
+  seed('switched-back', '2026-10-01', { depth: 30, rank: 5 })
   h.db.update(seoJobs).set({ accountKey: 'rotated-key' }).where(eq(seoJobs.id, 'switched-back')).run()
   const back = await read()
   expect(readings(back.points)).toEqual([...readings(result.points), ['switched-back', 2]])

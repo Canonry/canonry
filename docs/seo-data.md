@@ -31,7 +31,7 @@ Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example 
 DataForSEO and cloro sell both SEO data and [AI answers](providers/answer-services.md), so one account is enough for both. Save it in either place:
 
 - **With the AI engine keys.** Save it once in **Settings → Provider connections** or with `canonry settings provider dataforseo --api-key 'login:password'`, then leave `login` and `password` (or cloro's `apiKey`) out of the SEO connection.
-- **On the SEO connection**, as in the example above. A `self-hosted` install then also uses it for AI answers. A `hosted` install does not, because that account pays for its customers' SEO data.
+- **On the SEO connection**, as in the example above. Add `aiAnswers: true` to that connection to let a `self-hosted` install use it for AI answers too. Without it, AI answers never spend from that account. A `hosted` install ignores the setting, because that account pays for its customers' SEO data.
 
 ```yaml
 providers:
@@ -48,7 +48,9 @@ seo:
   # policy as above
 ```
 
-Credentials saved where they are used always win, so two accounts still work side by side. Nothing is copied from one place to the other, and existing settings keep working unchanged. A connection with no account in either place is left out until one is saved. The spending limits in `seo.policy` cover SEO data only; AI answers follow the request limits of their own provider connection.
+Credentials saved where they are used always win, so two accounts still work side by side. Nothing is copied from one place to the other, and existing settings keep working unchanged. A connection with no account in either place is left out until one is saved. The spending limits in `seo.policy` cover SEO data only; AI answers follow the request limits of their own provider connection. While `aiAnswers` is on, disconnecting the provider in Settings removes only its own key; set it to `false` to stop AI answers on the shared account.
+
+Canonry recognizes a DataForSEO account by its login and a cloro account by its key. After a cloro key changes, SEO refreshes still queued on the old key are cancelled, and the account's daily and monthly spending limits start again from zero. The project's monthly limit carries on. Change the key when no SEO refresh is running.
 
 The dashboard and Aero name a source by its connection `label`, never by the vendor behind it. Provider ids and vendor dataset prefixes stay in API, CLI and MCP provenance for operators; choose the label you want clients to read.
 
@@ -98,7 +100,7 @@ canonry seo context example --format json   # connections, what each supplies, a
 canonry seo profile set example market-rankings --connection rankings
 ```
 
-Everything else in the profile stays, and its schedule now uses the new source. Switching reads and buys nothing: earlier results stay on the page until the next refresh. A connection is offered only when it supplies every dataset in the profile, so tracked queries can move to cloro while your rankings stay on DataForSEO. If the new source checks fewer results (`maxRankingDepth`), `depth` is shortened to that. The save is refused, with the reason, when the source cannot use the profile's locations.
+Everything else in the profile stays, and its schedule now uses the new source. Switching reads and buys nothing: earlier results stay on the page until the next refresh. A connection is offered only when it supplies every dataset in the profile, so tracked queries can move to cloro while your rankings stay on DataForSEO. If the new source checks fewer results (`maxRankingDepth`), `depth` is shortened to that, and stays there after a switch back until you raise it. The save is refused, with the reason, when the source cannot use the profile's locations.
 
 Two sources count differently, so Canonry never compares them. The [trends read](#dashboard) returns the readings of the current source in `points` and `changes`, names it in `source`, and lists readings from before a switch in `earlierSources`. Switching back continues the first history. A new key or login on the same connection does not start a new history. Give a different vendor its own connection id: changing `provider` under the same id ends the comparison without keeping the earlier readings apart.
 

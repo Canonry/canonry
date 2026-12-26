@@ -16,9 +16,9 @@ export type FundedSeoConnection =
   | { provider: typeof SeoProviders.dataforseo; label: string; login: string; password: string }
   | { provider: typeof SeoProviders.cloro; label: string; apiKey: string; creditMicros: number }
 
-/** Whether AI answers may run on an SEO connection's account. A hosted install funds SEO data for its customers, so its account is never lent. */
-function lendsSeoAccount(ownKey: boolean, seoEnabled: boolean, connectionEnabled: boolean, selfHosted: boolean): boolean {
-  return !ownKey && seoEnabled && connectionEnabled && selfHosted
+/** Whether AI answers may run on an SEO connection's account: only where its `aiAnswers` says so. A hosted install funds SEO data for its customers, so its account is never lent. */
+function lendsSeoAccount(ownKey: boolean, allowed: boolean, seoEnabled: boolean, connectionEnabled: boolean, selfHosted: boolean): boolean {
+  return !ownKey && allowed && seoEnabled && connectionEnabled && selfHosted
 }
 
 function savedKey(config: AccountConfig, provider: SeoProvider): string | null {
@@ -58,7 +58,7 @@ export function borrowedSeoAccount(name: string, config: AccountConfig): { label
   const ownKey = Boolean(config.providers?.[name]?.apiKey)
   for (const connection of Object.values(config.seo?.connections ?? {})) {
     if (connection.provider !== name) continue
-    if (!lendsSeoAccount(ownKey, config.seo?.enabled === true, connection.enabled, config.seo?.fundingMode === SeoFundingModes['self-hosted'])) continue
+    if (!lendsSeoAccount(ownKey, connection.aiAnswers === true, config.seo?.enabled === true, connection.enabled, config.seo?.fundingMode === SeoFundingModes['self-hosted'])) continue
     const apiKey = ownSeoKey(connection)
     if (apiKey) return { label: connection.label, apiKey }
   }
