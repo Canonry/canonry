@@ -235,8 +235,8 @@ test('Search lists every page of the project in the sidebar’s order, and the k
   const panel = within(await screen.findByRole('dialog', { name: 'Search' }))
   const pages = () => within(panel.getByRole('region', { name: 'In Citypoint Dental NYC' })).getAllByRole('button').map(page => page.textContent)
   // The reader moved Queries to the top. Every page is there, also those under More reports.
-  expect(pages()).toEqual(['Queries', 'AI Visibility', 'Agent Readiness', 'Search engines', 'Activity', 'Server traffic', 'Competitors',
-    'Change history', 'Rankings', 'Conversions', 'Local presence', 'Journeys', 'Backlinks', 'Project settings'])
+  expect(pages()).toEqual(['Queries', 'AI Visibility', 'SEO', 'Search engines', 'Activity', 'Server traffic', 'Competitors',
+    'Change history', 'Agent Readiness', 'Conversions', 'Local presence', 'Journeys', 'Backlinks', 'Project settings'])
 
   const field = panel.getByRole('searchbox', { name: 'Search projects, pages and queries' })
   fireEvent.keyDown(field, { key: 'ArrowDown' })
@@ -244,8 +244,8 @@ test('Search lists every page of the project in the sidebar’s order, and the k
   fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
   expect(document.activeElement).toBe(field)
 
-  fireEvent.change(field, { target: { value: 'rank' } })
-  expect(pages()).toEqual(['Rankings'])
+  fireEvent.change(field, { target: { value: 'seo' } })
+  expect(pages()).toEqual(['SEO'])
   fireEvent.keyDown(field, { key: 'Enter' })
   await waitFor(() => expect(router.state.location.pathname).toBe('/projects/Citypoint Dental NYC/seo-data'))
   expect(screen.queryByRole('dialog', { name: 'Search' })).toBeNull()
@@ -286,8 +286,8 @@ test('/projects/$id/search-console renders the search engines tab', async () => 
   const tabs = [...(nav?.querySelectorAll('.project-subnav-link') ?? [])]
     .filter(link => !link.closest('.project-subnav-measure'))
     .map(link => link.textContent?.trim())
-  // Search engines follows AI Visibility; Queries closes the row.
-  expect(tabs.slice(0, 2)).toEqual(['AI Visibility', 'Search engines'])
+  // SEO follows AI Visibility; Queries closes the row.
+  expect(tabs.slice(0, 2)).toEqual(['AI Visibility', 'SEO'])
   expect(tabs.at(-2)).toBe('Queries')
   expect(container.querySelector('.project-subnav-current')?.textContent).toBe('Search engines')
 

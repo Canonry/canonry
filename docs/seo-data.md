@@ -28,7 +28,7 @@ Amounts are integer microUSD: 1,000,000 equals one US dollar. These are example 
 
 The dashboard and Aero name a source by its connection `label`, never by the vendor behind it. Provider ids and vendor dataset prefixes stay in API, CLI and MCP provenance for operators; choose the label you want clients to read.
 
-The results are on the project's **Rankings** page. Its views and Aero name the datasets the same way: **Your rankings** (`ranked-keywords` and `domain-intelligence`), **Tracked queries** (`market-rankings`), **Search demand** (`keyword-metrics`), **Gaps** (`keyword-gaps`) and **Search competitors** (`competitor-discovery`). A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
+The results are on the project's **SEO** page. Its views and Aero name the datasets the same way: **Your rankings** (`ranked-keywords` and `domain-intelligence`), **Tracked queries** (`market-rankings`), **Search demand** (`keyword-metrics`), **Gaps** (`keyword-gaps`) and **Search competitors** (`competitor-discovery`). A term people type into Google is a search there, never a keyword, so it does not read as one of the project's tracked queries. Wire names stay as they are.
 
 ## Profile and refresh
 

@@ -102,7 +102,7 @@ const PRIMARY_BTN_CLASS =
   'inline-flex h-10 items-center justify-center gap-2 whitespace-nowrap rounded-lg bg-accent px-4 text-copy-15-strong text-on-inverse transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--you) disabled:pointer-events-none disabled:opacity-50'
 
 const FEEDS = {
-  seo: 'Feeds Rankings',
+  seo: 'Feeds SEO',
   gsc: 'Feeds Search engines',
   ga: 'Feeds Activity',
   amp: 'Feeds Activity',
@@ -837,7 +837,7 @@ export function ProjectConnectionsTab({
   const primarySeoConnection = seoContextQuery.data?.connections.find(c => c.id === primarySeoProfile?.connectionId)
   // Where the searches are read, which the project's own country does not say.
   const seoCountry = primarySeoConnection?.locations?.find(location => location.code === primarySeoProfile?.locationCode)?.label
-  // Rankings sets it up and buys its updates, so a paid update has one place to start from.
+  // The SEO page sets it up and buys its updates, so a paid update has one place to start from.
   const rankingsLink = (label: string, className: string) => hasRouter
     ? <Link to="/projects/$projectName/seo-data" params={{ projectName }} className={className}>{label}</Link>
     : <a href={`/projects/${encodeURIComponent(projectName)}/seo-data`} className={className}>{label}</a>
@@ -1885,7 +1885,7 @@ export function ProjectConnectionsTab({
               buttonRef={el => { buttonRefs.current['c-seo'] = el }}
             >
               <p>{FEEDS.seo}. Each update is billed by the search data company.</p>
-              {editable ? <Saves cancel={false} primary={rankingsLink('Update in Rankings', OUTLINE_BTN_CLASS)} /> : null}
+              {editable ? <Saves cancel={false} primary={rankingsLink('Update in SEO', OUTLINE_BTN_CLASS)} /> : null}
             </SettingRow>
           ) : null}
         </SettingSection>

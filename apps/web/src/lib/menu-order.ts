@@ -3,7 +3,7 @@ export const MENU_CHANGE_EVENT = 'canonry:menu-change'
 
 export const DEFAULT_MAIN_MENU = [
   'overview',
-  'agent-readiness',
+  'seo-data',
   'search-console',
   'activity',
   'traffic',
@@ -12,7 +12,7 @@ export const DEFAULT_MAIN_MENU = [
 ] as const
 
 export const DEFAULT_MORE_MENU = [
-  'seo-data',
+  'agent-readiness',
   'conversions',
   'local',
   'journeys',

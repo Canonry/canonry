@@ -478,8 +478,8 @@ export function SeoDataSection({
   // A re-read that fails leaves the report, and an open panel, as they were.
   if (context.error && !context.data) {
     return (
-      <section aria-label="Rankings" className="min-w-0 space-y-6">
-        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
+      <section aria-label="SEO" className="min-w-0 space-y-6">
+        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>SEO</h2>
         <RankingsError what="rankings" error={context.error} retry={() => { void context.refetch() }} />
       </section>
     )
@@ -487,8 +487,8 @@ export function SeoDataSection({
 
   if (profiles.error && !profiles.data) {
     return (
-      <section aria-label="Rankings" className="min-w-0 space-y-6">
-        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
+      <section aria-label="SEO" className="min-w-0 space-y-6">
+        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>SEO</h2>
         <RankingsError what="rankings" error={profiles.error} retry={() => { void profiles.refetch() }} />
       </section>
     )
@@ -496,8 +496,8 @@ export function SeoDataSection({
 
   if (!context.data || !profiles.data) {
     return (
-      <section aria-label="Rankings" className="min-w-0 space-y-6" aria-busy="true">
-        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
+      <section aria-label="SEO" className="min-w-0 space-y-6" aria-busy="true">
+        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>SEO</h2>
         <div className="h-4 w-56 rounded-md bg-(--row-fill)" />
         <div className="h-64 rounded-xl bg-(--row-fill)" />
       </section>
@@ -506,8 +506,8 @@ export function SeoDataSection({
 
   if (search.seoRunId && selectedRun.error) {
     return (
-      <section aria-label="Rankings" className="min-w-0 space-y-6">
-        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
+      <section aria-label="SEO" className="min-w-0 space-y-6">
+        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>SEO</h2>
         <RankingsError what="this update" error={selectedRun.error} retry={() => { void selectedRun.refetch() }} />
         {selectedProfile && (
           <button type="button" onClick={returnToLatest} className={secondaryBtnClass}>
@@ -520,8 +520,8 @@ export function SeoDataSection({
 
   if (search.seoRunId && selectedRun.isPending) {
     return (
-      <section aria-label="Rankings" className="min-w-0 space-y-6" aria-busy="true">
-        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>Rankings</h2>
+      <section aria-label="SEO" className="min-w-0 space-y-6" aria-busy="true">
+        <h2 className={embedded || hasPageTitle ? 'sr-only' : 'text-heading-30 text-primary'}>SEO</h2>
         <p role="status" className="text-copy-15 text-secondary">Loading update results…</p>
       </section>
     )
@@ -530,9 +530,9 @@ export function SeoDataSection({
   const canAdminRun = mayUpdateRankings(isAdmin, context.data.access.canRun, embedded, publicDemo)
   if (!selectedProfile) {
     return (
-      <section aria-label="Rankings" className="min-w-0 space-y-6">
+      <section aria-label="SEO" className="min-w-0 space-y-6">
         <PageHead
-          heading={<h2 className={embedded || hasPageTitle ? 'sr-only' : 'mb-1.5 text-heading-30 text-primary'}>Rankings</h2>}
+          heading={<h2 className={embedded || hasPageTitle ? 'sr-only' : 'mb-1.5 text-heading-30 text-primary'}>SEO</h2>}
           line={[normalizeHost(projectDomain) ?? projectName]}
         />
         <RankingsStart
@@ -770,9 +770,9 @@ function RankingsWorkspace({
   const showControlsBar = sites.length > 1 || views.length > 1 || (activeView === 'ranks' && hasMultipleReadings && !selectedRunId)
 
   return (
-    <section aria-label="Rankings" className="min-w-0 space-y-8">
+    <section aria-label="SEO" className="min-w-0 space-y-8">
       <PageHead
-        heading={<h2 className={embedded || hasPageTitle ? 'sr-only' : 'mb-1.5 text-heading-30 text-primary'}>Rankings</h2>}
+        heading={<h2 className={embedded || hasPageTitle ? 'sr-only' : 'mb-1.5 text-heading-30 text-primary'}>SEO</h2>}
         line={[
           siteLabel,
           `Google, ${countryLabel}`,

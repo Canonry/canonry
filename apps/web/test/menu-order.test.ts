@@ -80,48 +80,48 @@ describe('menu-order', () => {
 
   test('drops disallowed keys such as journeys for viewers and restores them when available for admins', () => {
     writeMenuOrder({
-      main: ['overview', 'queries', 'agent-readiness', 'search-console', 'activity', 'traffic', 'competitors'],
-      more: ['journeys', 'seo-data', 'conversions', 'local', 'backlinks', 'history'],
+      main: ['overview', 'queries', 'seo-data', 'search-console', 'activity', 'traffic', 'competitors'],
+      more: ['journeys', 'agent-readiness', 'conversions', 'local', 'backlinks', 'history'],
     })
 
     const saved = readMenuOrder()
     expect(saved).not.toBeNull()
 
     expect(menuOf(VIEWER_AVAILABLE_KEYS, saved)).toEqual({
-      main: ['overview', 'queries', 'agent-readiness', 'search-console', 'activity', 'traffic', 'competitors'],
-      more: ['seo-data', 'conversions', 'local', 'backlinks', 'history'],
+      main: ['overview', 'queries', 'seo-data', 'search-console', 'activity', 'traffic', 'competitors'],
+      more: ['agent-readiness', 'conversions', 'local', 'backlinks', 'history'],
       settings: null,
     })
 
     // When a viewer saves their menu, journeys is absent from storage,
     // and an admin later gets journeys appended back in its default bucket.
     writeMenuOrder({
-      main: ['overview', 'queries', 'agent-readiness', 'search-console', 'activity', 'traffic', 'competitors'],
-      more: ['seo-data', 'conversions', 'local', 'backlinks', 'history'],
+      main: ['overview', 'queries', 'seo-data', 'search-console', 'activity', 'traffic', 'competitors'],
+      more: ['agent-readiness', 'conversions', 'local', 'backlinks', 'history'],
     })
 
     expect(menuOf(ADMIN_AVAILABLE_KEYS, readMenuOrder())).toEqual({
-      main: ['overview', 'queries', 'agent-readiness', 'search-console', 'activity', 'traffic', 'competitors'],
-      more: ['seo-data', 'conversions', 'local', 'backlinks', 'history', 'journeys'],
+      main: ['overview', 'queries', 'seo-data', 'search-console', 'activity', 'traffic', 'competitors'],
+      more: ['agent-readiness', 'conversions', 'local', 'backlinks', 'history', 'journeys'],
       settings: 'settings',
     })
   })
 
   test('filters a full saved order down to an embed subset cleanly', () => {
     writeMenuOrder({
-      main: ['queries', 'competitors', 'traffic', 'overview', 'agent-readiness', 'search-console', 'activity'],
-      more: ['journeys', 'conversions', 'seo-data', 'local', 'backlinks', 'history'],
+      main: ['queries', 'competitors', 'traffic', 'overview', 'seo-data', 'search-console', 'activity'],
+      more: ['journeys', 'conversions', 'agent-readiness', 'local', 'backlinks', 'history'],
     })
 
     expect(menuOf(EMBED_AVAILABLE_KEYS, readMenuOrder())).toEqual({
-      main: ['traffic', 'overview', 'agent-readiness', 'search-console', 'activity'],
-      more: ['seo-data', 'local', 'backlinks', 'history'],
+      main: ['traffic', 'overview', 'seo-data', 'search-console', 'activity'],
+      more: ['agent-readiness', 'local', 'backlinks', 'history'],
       settings: 'settings',
     })
 
-    const restrictedEmbed = ['overview', 'agent-readiness', 'client-queries']
+    const restrictedEmbed = ['overview', 'seo-data', 'client-queries']
     expect(menuOf(restrictedEmbed, readMenuOrder())).toEqual({
-      main: ['overview', 'agent-readiness'],
+      main: ['overview', 'seo-data'],
       more: ['client-queries'],
       settings: null,
     })
@@ -130,32 +130,32 @@ describe('menu-order', () => {
   test('appends newly introduced available tabs to their default bucket without losing saved order', () => {
     // Simulate a saved order created before `traffic` (main) and `backlinks` (more) existed.
     const olderSaved = {
-      main: ['queries', 'overview', 'agent-readiness', 'search-console', 'activity', 'competitors'],
-      more: ['history', 'seo-data', 'conversions', 'local', 'journeys'],
+      main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'competitors'],
+      more: ['history', 'agent-readiness', 'conversions', 'local', 'journeys'],
     }
 
     expect(menuOf(ADMIN_AVAILABLE_KEYS, olderSaved)).toEqual({
-      main: ['queries', 'overview', 'agent-readiness', 'search-console', 'activity', 'competitors', 'traffic'],
-      more: ['history', 'seo-data', 'conversions', 'local', 'journeys', 'backlinks'],
+      main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'competitors', 'traffic'],
+      more: ['history', 'agent-readiness', 'conversions', 'local', 'journeys', 'backlinks'],
       settings: 'settings',
     })
 
     // A brand-new key not in either default constant is still preserved and never dropped.
     expect(menuOf([...ADMIN_AVAILABLE_KEYS, 'brand-pulse'], olderSaved)).toEqual({
-      main: ['queries', 'overview', 'agent-readiness', 'search-console', 'activity', 'competitors', 'traffic'],
-      more: ['history', 'seo-data', 'conversions', 'local', 'journeys', 'backlinks', 'brand-pulse'],
+      main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'competitors', 'traffic'],
+      more: ['history', 'agent-readiness', 'conversions', 'local', 'journeys', 'backlinks', 'brand-pulse'],
       settings: 'settings',
     })
   })
 
   test('preserves reordered items, cross-bucket moves, and deduplicates saved keys', () => {
     writeMenuOrder({
-      main: ['seo-data', 'overview', 'overview', 'queries', 'agent-readiness', 'search-console', 'activity', 'traffic'],
-      more: ['competitors', 'seo-data', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
+      main: ['agent-readiness', 'overview', 'overview', 'queries', 'seo-data', 'search-console', 'activity', 'traffic'],
+      more: ['competitors', 'agent-readiness', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
     })
 
     expect(menuOf(ADMIN_AVAILABLE_KEYS, readMenuOrder())).toEqual({
-      main: ['seo-data', 'overview', 'queries', 'agent-readiness', 'search-console', 'activity', 'traffic'],
+      main: ['agent-readiness', 'overview', 'queries', 'seo-data', 'search-console', 'activity', 'traffic'],
       more: ['competitors', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
       settings: 'settings',
     })
@@ -163,8 +163,8 @@ describe('menu-order', () => {
 
   test('always pins settings last and never allows it into main or more', () => {
     const tampered = {
-      main: ['settings', 'overview', 'agent-readiness', 'search-console', 'activity', 'traffic', 'competitors', 'queries'],
-      more: ['seo-data', 'settings', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
+      main: ['settings', 'overview', 'seo-data', 'search-console', 'activity', 'traffic', 'competitors', 'queries'],
+      more: ['agent-readiness', 'settings', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
     }
 
     const resolved = menuOf(ADMIN_AVAILABLE_KEYS, tampered)
@@ -187,8 +187,8 @@ describe('menu-order', () => {
     const unsubscribe = subscribeMenuOrder(listener)
 
     writeMenuOrder({
-      main: ['queries', 'overview', 'agent-readiness', 'search-console', 'activity', 'traffic', 'competitors'],
-      more: ['seo-data', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
+      main: ['queries', 'overview', 'seo-data', 'search-console', 'activity', 'traffic', 'competitors'],
+      more: ['agent-readiness', 'conversions', 'local', 'journeys', 'backlinks', 'history'],
     })
 
     expect(listener).toHaveBeenCalledTimes(1)

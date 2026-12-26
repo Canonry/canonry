@@ -1,6 +1,6 @@
 import { SeoCapabilities, type SeoCapability } from '@canonry/canonry-contracts'
 
-/** The view of the Rankings page that shows each report. Every page that names a report uses these. */
+/** The view of the SEO page that shows each report. Every page that names a report uses these. */
 const VIEW_OF: Record<SeoCapability, string> = {
   [SeoCapabilities['ranked-keywords']]: 'Your rankings',
   [SeoCapabilities['domain-intelligence']]: 'Your rankings',

@@ -192,7 +192,7 @@ async function retryList(what: string, recover: () => void) {
   fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
 }
 
-test('Rankings opens on Your rankings trends and keeps detail reads pinned to the selected site and refresh', async () => {
+test('SEO opens on Your rankings trends and keeps detail reads pinned to the selected site and refresh', async () => {
   pinClockIn2026()
   const reads: URL[] = []
   const aeroContexts: AgentViewContext[] = []
@@ -279,7 +279,7 @@ test('Rankings opens on Your rankings trends and keeps detail reads pinned to th
   expect(advancedRead.searchParams.get('runId')).toBe('saved-advanced')
 })
 
-test('Rankings keeps the period menu when a 30d window has no rankings and recovers when returning to 180d', async () => {
+test('SEO keeps the period menu when a 30d window has no rankings and recovers when returning to 180d', async () => {
   pinClockIn2026()
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url)
@@ -550,7 +550,7 @@ test.each([
   { hasSavedProfile: true, demo: false, role: 'admin' as const },
   { hasSavedProfile: true, demo: true, role: 'admin' as const },
   { hasSavedProfile: true, demo: false, role: 'viewer' as const },
-])('unconfigured Rankings preserves evidence and gates Update by role and demo ($hasSavedProfile, $demo, $role)', async ({ hasSavedProfile, demo, role }) => {
+])('unconfigured SEO preserves evidence and gates Update by role and demo ($hasSavedProfile, $demo, $role)', async ({ hasSavedProfile, demo, role }) => {
   pinClockIn2026()
   if (demo) window.__CANONRY_CONFIG__ = { demo: { enabled: true, readOnly: true, sampleData: true } }
   const reason = 'SEO execution is not configured on this host.'
@@ -582,7 +582,7 @@ test.each([
 
   if (hasSavedProfile) {
     await screen.findByText('saved keyword')
-    expect(screen.getByRole('region', { name: 'Rankings' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'SEO' })).toBeTruthy()
     if (demo || role === 'viewer') {
       expect(screen.queryByRole('button', { name: 'Update' })).toBeNull()
     } else {
@@ -616,7 +616,7 @@ test.each([
   { who: 'access without writing', access: { canRun: true, canWrite: false }, start: false, update: true },
   { who: 'an embed', config: { embed: { enabled: true } }, start: false, update: false },
   { who: 'the public demo', config: DEMO, start: false, update: false },
-])('$who gets the first start of Rankings: $start, an update: $update', async ({ accountRole, access = context.access, config, start, update }) => {
+])('$who gets the first start of SEO: $start, an update: $update', async ({ accountRole, access = context.access, config, start, update }) => {
   pinClockIn2026()
   window.__CANONRY_CONFIG__ = config
   let profiles: SeoProfile[] = []
@@ -814,7 +814,7 @@ test('editing a profile preserves the datasets and locale of its prior saved evi
   expect(screen.getByText('example.com · Google, United States · Updated Oct 20')).toBeTruthy()
 })
 
-test('a historical link with seoRunId opens Rankings on that refresh evidence and lets the user return to latest', async () => {
+test('a historical link with seoRunId opens SEO on that refresh evidence and lets the user return to latest', async () => {
   pinClockIn2026()
   const reads: URL[] = []
   const historic: SeoRun = { ...saved, id: 'historic', profileId: advanced.id, scope: advanced.scope, profileRevision: 1, locationCode: 2250, languageCode: 'fr' }
@@ -1363,7 +1363,7 @@ function firstSetup({ conflict = false, runs = null as SeoRun | null } = {}) {
   return { writes, loseOverview: () => { overviewIsBusy = true } }
 }
 
-test('Rankings starts from an empty page: the settings are saved for free, and the size of the update shows before anything is paid', async () => {
+test('SEO starts from an empty page: the settings are saved for free, and the size of the update shows before anything is paid', async () => {
   pinClockIn2026()
   const { writes } = firstSetup()
   await mount(null, undefined, {}, { accountRole: 'admin' })
@@ -1784,7 +1784,7 @@ test.each([
   pinClockIn2026()
   const api = savedSettings([advanced])
   const { router } = await mount(before.seoProfileId, before.seoRunId)
-  await screen.findByRole('heading', { name: 'Rankings' })
+  await screen.findByRole('heading', { name: 'SEO' })
   await act(() => router.navigate({ to: '/projects/$projectName/seo-data', params: { projectName: 'example' }, search: { seoProfileId: 'simple' } }))
   const panel = await openUpdate()
   await panel.findByText('3 searches')

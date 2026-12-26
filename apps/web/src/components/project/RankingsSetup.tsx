@@ -72,7 +72,7 @@ function rankingsStart(mayUpdate: boolean, canWrite: boolean, hasSite: boolean, 
 }
 
 /**
- * Rankings before any search data. An administrator starts here with the site, a country and a language.
+ * The SEO page before any search data. An administrator starts here with the site, a country and a language.
  * Saving those is free. The sheet that follows names the size of the update before anything is paid.
  */
 export function RankingsStart({ projectName, site, context, mayUpdate, onSaved }: {
