@@ -105,7 +105,7 @@ describe('classifyTrafficPath', () => {
     expect(classifyTrafficPath(UNRECORDED_TRAFFIC_PATH)).toBe('other')
   })
 
-  it('routes WordPress infrastructure endpoints to other, not content', () => {
+  it('routes WordPress infrastructure and root API calls to other, not content', () => {
     // XML-RPC and cron carry a .php document extension but are pure polling
     expect(classifyTrafficPath('/xmlrpc.php')).toBe('other')
     expect(classifyTrafficPath('/wp-cron.php')).toBe('other')
@@ -120,6 +120,20 @@ describe('classifyTrafficPath', () => {
     expect(classifyTrafficPath('/blog/my-post/feed/')).toBe('other')
     expect(classifyTrafficPath('/comments/feed/')).toBe('other')
     expect(classifyTrafficPath('/feed/rss2/')).toBe('other')
+    // API calls under a root /api/ folder
+    expect(classifyTrafficPath('/api/track')).toBe('other')
+    expect(classifyTrafficPath('/API/v1/users/:id/?page=2')).toBe('other')
+    expect(classifyTrafficPath('/api/users/jane.doe')).toBe('other')
+    expect(classifyTrafficPath('/api/users.php')).toBe('other')
+    // files under /api/ keep their own class
+    expect(classifyTrafficPath('/api/openapi.json')).toBe('asset')
+    expect(classifyTrafficPath('/api/sitemap.xml')).toBe('sitemap')
+    // pages about an API are still pages
+    expect(classifyTrafficPath('/api')).toBe('content')
+    expect(classifyTrafficPath('/api/')).toBe('content')
+    expect(classifyTrafficPath('/api/fs.html')).toBe('content')
+    expect(classifyTrafficPath('/docs/api/users')).toBe('content')
+    expect(classifyTrafficPath('/api-pricing')).toBe('content')
   })
 
   it('does not over-match content slugs that merely contain "feed"', () => {
