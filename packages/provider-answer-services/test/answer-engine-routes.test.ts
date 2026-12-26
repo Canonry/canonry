@@ -11,6 +11,7 @@ import { answerServiceDescriptors } from '../src/index.js'
 const ROUTE_ENGINES: Record<string, AiReferralEngine | null> = {
   'cloro:chatgpt': AiReferralEngines.chatgpt,
   'cloro:gemini': AiReferralEngines.gemini,
+  'cloro:meta-ai': AiReferralEngines['meta-ai'],
   // Google's and Bing's AI Mode are search engines' answers: their visitors arrive as search referrals.
   'cloro:aimode': null,
   'cloro:bing-aimode': null,

@@ -23,7 +23,7 @@ const runtimeSuites = new Set([
   'google-marketing-doctor', 'google-marketing-project-delete', 'google-public-url',
   'gsc-inspect-paced', 'gsc-inspect-sitemap', 'hosted-onboarding', 'index', 'indexnow-cli',
   'inspect-rate-gate', 'intelligence-service', 'job-runner-batch', 'job-runner-batch-ingest',
-  'job-runner-citation-measurability', 'job-runner-claude-tool-choice',
+  'job-runner-citation-measurability', 'job-runner-claude-tool-choice', 'job-runner-cloro-meta-ai',
   'job-runner-competitor-alias-edits', 'job-runner-competitor-aliases', 'job-runner-concurrency',
   'job-runner-finalize', 'job-runner-measurement-plan', 'job-runner-measurement-v2', 'job-runner-muse',
   'job-runner-openrouter', 'job-runner-owned-domains', 'job-runner-planless-identity',

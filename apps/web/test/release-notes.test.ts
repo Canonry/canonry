@@ -21,6 +21,11 @@ it('omits feedback when disabled or read-only while allowing hosted operators to
 })
 
 it('keeps commands off hosted dashboards and restricts write-only notes to authorized readers', () => {
+  const metaAi = { version: '7.207.0', highlights: [expect.objectContaining({ title: 'Track Meta AI through cloro' })] }
+  expect(availableReleaseNotes('7.207.0', operator)[0]).toEqual(metaAi)
+  for (const reader of [{ ...operator, whatsNewOnly: true }, { ...operator, canWrite: false }]) {
+    expect(availableReleaseNotes('7.207.0', reader)).not.toContainEqual(metaAi)
+  }
   const hosted = availableReleaseNotes('7.200.0', { ...operator, whatsNewOnly: true })
   const viewer = versions('7.200.0', { ...operator, canWrite: false })
   const local = availableReleaseNotes('7.200.0', operator)

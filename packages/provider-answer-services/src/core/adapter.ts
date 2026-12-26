@@ -7,6 +7,7 @@ import {
   escapeRegExp,
   finalizeLocationTreatment,
   IncompleteAnswerError,
+  PromptRefusedError,
   ProviderKinds,
   resolveLocationTreatment,
   routeSelection,
@@ -164,6 +165,18 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
     return rawQueryResult({ evidence, answerText: parsed.answerText ?? '', raw: stored.raw })
   }
 
+  // A refused query is not a failure of the service (`isPromptRefusal`).
+  async function executeTrackedQuery(input: TrackedQueryInput, config: ProviderConfig): Promise<RawQueryResult> {
+    try {
+      return await execute(input, config)
+    } catch (error) {
+      if (error instanceof AnswerServiceHttpError && definition.isPromptRefusal?.(error.status)) {
+        throw new PromptRefusedError(error.message, { cause: error })
+      }
+      throw error
+    }
+  }
+
   function normalize(raw: RawQueryResult): NormalizedQueryResult {
     const sources = raw.evidence?.sources ?? []
     return {
@@ -236,7 +249,7 @@ export function createAnswerServiceAdapter(definition: AnswerServiceDefinition, 
       return { ok: true, provider: config.provider, message: 'Configuration valid' }
     },
     healthcheck,
-    executeTrackedQuery: execute,
+    executeTrackedQuery,
     normalizeResult: normalize,
   }
   return connection

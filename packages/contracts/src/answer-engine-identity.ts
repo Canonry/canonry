@@ -75,10 +75,11 @@ export const ANSWER_ENGINE_IDENTITIES: Readonly<Record<AiReferralEngine, AnswerE
     sweepProviders: [],
   },
   // Muse Spark, the model behind Meta AI, answers through the Meta Model API.
+  // cloro's Meta AI route returns the answer meta.ai shows a logged-out visitor.
   [AiReferralEngines['meta-ai']]: {
     engine: AiReferralEngines['meta-ai'],
     operator: 'Meta',
-    sweepProviders: [SweepProviderIds.muse],
+    sweepProviders: [SweepProviderIds.muse, 'cloro:meta-ai'],
   },
   [AiReferralEngines.phind]: {
     engine: AiReferralEngines.phind,
