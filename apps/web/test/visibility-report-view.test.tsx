@@ -768,6 +768,46 @@ describe('shared production visibility view', () => {
       expect(manage[0]!.closest('.sentiment-headlines-title')).toBeNull()
       expect(screen.queryByRole('group', { name: 'Favorable answer scores' })).toBeNull()
     })
+
+    it('shows the page\'s own check\'s branded share and criticism outside an embed, before anyone opens Queries', async () => {
+      const outcomes = [...Array.from({ length: 9 }, () => 'favorable' as const), 'unfavorable' as const]
+      const quote = 'Some customers report slow replies.'
+      const reads: URL[] = []
+      onTestFinished(mockFetch(url => {
+        const request = new URL(url)
+        if (request.pathname.endsWith('/sentiment/settings')) return jsonResponse(sentimentSettings)
+        if (request.pathname.endsWith('/sentiment/jobs')) return jsonResponse({ jobs: [] })
+        if (request.pathname.endsWith('/sentiment/evidence')) {
+          reads.push(request)
+          return jsonResponse({ state: 'complete', selection: sentimentDto('branded').selection, nextCursor: null, items: [{
+            assessmentId: 'a9', runId: 'run-older', sourceSnapshotId: 's9', sourceText: quote, sourceTextHash: 'h', subject: { kind: 'brand', key: 'demo', label: 'Demo', aliases: [] }, subjectHash: 'h',
+            context: { queryId: 'q', queryText: 'demo reviews', queryClass: 'branded', provider: 'gemini', requestedModel: null, servedModel: null, location: null, revision: null, usageEdges: [], locationContext: null },
+            evaluationDefinitionId: 'definition', outcome: 'unfavorable', conclusion: [{ id: 's1', text: quote, start: 0, end: quote.length }], complaint: null, returnedModel: null, reason: null,
+          }] })
+        }
+        if (request.pathname.endsWith('/sentiment')) {
+          reads.push(request)
+          return jsonResponse({ ...sentimentDto(request.searchParams.get('queryClass')), ...aggregateSentiment(outcomes.map((outcome, index) => ({ assessmentId: `a${index}`, sourceSnapshotId: `s${index}`, outcome }))) })
+        }
+        if (!request.pathname.endsWith('/visibility-report')) return jsonResponse({ error: { code: 'NOT_FOUND', message: 'Not in this test' } }, 404)
+        const report = reportFixture()
+        report.selection.run = { id: 'run-older', explicit: false }
+        return jsonResponse(report)
+      }))
+      const client = createQueryClient()
+      onTestFinished(() => client.clear())
+      render(<QueryClientProvider client={client}><SentimentScopeProvider waitForResolvedRun projectName="demo" selection={{ mode: 'advanced', scope: 'project', queryClass: 'non-brand' }}>
+        <VisibilityOverview projectName="demo" selection={{ measurementScope: 'project', queryClass: 'non-brand' }} onSelectionChange={() => {}} />
+      </SentimentScopeProvider></QueryClientProvider>)
+      expect((await screen.findByLabelText('Branded favorable share')).textContent).toBe('90.0%')
+      // The figure stands beside non-brand ones, so it names its own queries.
+      expect(screen.getByText('9 of 10 ratings, branded queries')).toBeTruthy()
+      const criticism = within(await screen.findByRole('table', { name: 'Unfavorable and mixed answers to branded queries' }))
+      expect(criticism.getByText(quote)).toBeTruthy()
+      expect(criticism.getByText('Unfavorable')).toBeTruthy()
+      expect(new Set(reads.map(request => request.searchParams.get('runId')))).toEqual(new Set(['run-older']))
+      expect(reads.find(request => request.pathname.endsWith('/evidence'))!.searchParams.getAll('outcome').join()).toBe('mixed,unfavorable')
+    })
   })
 
   it.each(['simple', 'advanced'] as const)('shares identical query context once and distinguishes a negative answer from missing evidence in %s reports', mode => {

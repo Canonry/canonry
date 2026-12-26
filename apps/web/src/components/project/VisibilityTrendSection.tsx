@@ -1663,7 +1663,9 @@ export function VisibilityWorkspace({ resultsOnly = false, movedQueries, competi
   // Search and cursor requests can return a newer sweep than the toolbar's cached first page.
   // Sentiment follows the visible run at its own revision, even when the report restates an older plan.
   const sentimentRun = !reportQuery.error && reportQuery.data?.selection.availability.state === 'available' ? reportQuery.data.selection.run.id : null
-  const sentimentReady = useSentimentResolvedSource(sentimentRun, null)
+  const sentimentScope = useSentimentScope()
+  // Inside the report page, the page already resolved a check. Until this list has its own, keep that one.
+  const sentimentReady = useSentimentResolvedSource(sentimentRun ?? (resultsOnly ? sentimentScope?.selection.runId : null), null)
   const evidenceQueryParams = {
     ...sharedQuery,
     queryKey: selection.queryKey,
@@ -2336,6 +2338,14 @@ function V8AiVisibilitySection({
     placeholderData: keepPreviousData,
     retry: false,
   })
+  // Sentiment reads the check on screen. The page resolves it here, because the Queries tab may never open.
+  // An answer kept from the filters before it belongs to another selection.
+  useSentimentResolvedSource(
+    mode === 'advanced' && !reportQuery.isPlaceholderData && !reportQuery.error && reportQuery.data?.selection.availability.state === 'available'
+      ? reportQuery.data.selection.run.id
+      : null,
+    null,
+  )
 
   // Keep unfiltered filter options cached so the Engine & Location menus do not lose choices once filtered
   const filterOptionsQuery = useQuery({
@@ -2593,8 +2603,8 @@ function V8AiVisibilitySection({
     return true
   }, [activeClass, availableQueryClasses, queryClassSplit])
 
-  // Check if Favorable figure (AV-09) applies: Branded + Sentiment enabled + No engine picked
-  const brandedSentiment = activeClass === 'branded' && !activeProvider && sentimentScope?.configured
+  // Favorable is a branded figure in every view, and its line says so. With no rating yet, the block below says why.
+  const brandedSentiment = activeClass !== 'unknown' && sentimentScope?.configured && (sentimentScope.summaries.branded.data?.coverage.judged ?? 0) > 0
     ? sentimentScope.summaries.branded.data
     : undefined
 
@@ -2842,7 +2852,7 @@ function V8AiVisibilitySection({
         key: 'favorable',
         label: 'Favorable',
         value: ready ? brandedSentiment.score.favorableDisplay! : `${favorable} of ${judged}`,
-        detail: ready ? `${favorable} of ${judged} opinions` : 'answers with an opinion',
+        detail: `${ready ? `${favorable} of ${judged} ratings` : 'ratings'}${activeClass === 'branded' ? '' : ', branded queries'}`,
         interactive: false,
       })
     }
@@ -2863,6 +2873,7 @@ function V8AiVisibilitySection({
 
     return list
   }, [
+    activeClass,
     brandedSentiment,
     canQueryCompetitors,
     citationChangeInfo.change,
@@ -3750,7 +3761,7 @@ function V8AiVisibilitySection({
         />
       )}
 
-      <SentimentHeadlines queryClass={activeClass} />
+      <SentimentHeadlines queryClass={activeClass} manage quotes />
 
       {/* Advanced: markets, properties and queries. A query opens its saved answers. */}
       {mode === 'advanced' && selection && onSelectionChange && report && population ? (
