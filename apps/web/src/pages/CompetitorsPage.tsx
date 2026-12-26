@@ -33,7 +33,7 @@ import {
   RatioUnits,
   type CompetitorLandscapeRow,
 } from '@canonry/canonry-contracts'
-import { Bot, ChevronRight, Layers, Plus, X } from 'lucide-react'
+import { ArrowDownRight, ArrowUpRight, Bot, ChevronRight, Layers, Plus, X } from 'lucide-react'
 
 import { heyClient, isEmbed, isPublicDemo, removeCompetitorById } from '../api.js'
 import {
@@ -387,6 +387,26 @@ function buildRateDelta(
   }
 }
 
+const CHANGE_HEADING: Record<CompetitorTrendMetric, string> = {
+  share: 'Change in share',
+  mentioned: 'Change in mentions',
+  cited: 'Change in citations',
+}
+
+/** A brand's change in gray: a rival that moves is neither good news nor bad news by itself. */
+function BrandChange({ change }: { change: TrendCardChange | undefined }) {
+  if (change?.kind !== 'delta') return <span className="text-copy-14 text-secondary">Not compared</span>
+  if (change.direction === 'flat') return <span className="text-copy-14 text-secondary">No change</span>
+  const Icon = change.direction === 'up' ? ArrowUpRight : ArrowDownRight
+  return (
+    <span className="inline-flex items-center gap-1 whitespace-nowrap text-copy-15 font-normal tabular-nums text-primary">
+      <Icon aria-hidden="true" className="size-3.5 shrink-0 text-secondary" strokeWidth={2} />
+      <span className="sr-only">{change.direction === 'up' ? 'Up ' : 'Down '}</span>
+      {change.amount}
+    </span>
+  )
+}
+
 function CompetitorsSkeleton() {
   return (
     <div role="status" aria-live="polite" className="space-y-8">
@@ -707,6 +727,18 @@ export function CompetitorsPage(props: {
   const currTrendProject = latestPoint?.brands.find(b => b.domain === (latestProjectRow?.domain ?? projectDomain))
   const prevTrendProject = prevPoint?.brands.find(b => b.domain === (latestProjectRow?.domain ?? projectDomain))
 
+  /** One brand's change in one number since the check before, when the two compare. */
+  function brandChange(domain: string, number: CompetitorTrendMetric): TrendCardChange | undefined {
+    if (!comparable || !prevPoint || !latestPoint) return undefined
+    const key = domain.toLowerCase()
+    const before = prevPoint.brands.find(brand => brand.domain.toLowerCase() === key)
+    const after = latestPoint.brands.find(brand => brand.domain.toLowerCase() === key)
+    if (!before || !after) return undefined
+    const base = (point: typeof latestPoint) => number === 'share' ? point.mentionCredits : number === 'mentioned' ? point.answeredResults : citedRateBase(point)
+    const count = (brand: typeof before) => number === 'cited' ? brand.citationCount : brand.mentionCount
+    return buildRateDelta(count(before), base(prevPoint), count(after), base(latestPoint), `since ${formatSweepDay(prevPoint.createdAt)}`)
+  }
+
   const latestShare = latestProjectRow?.shareOfVoice ?? null
   const latestMentionCount = latestProjectRow?.mentionCount ?? 0
   const latestCitationCount = latestProjectRow?.citationCount ?? 0
@@ -806,36 +838,10 @@ export function CompetitorsPage(props: {
     return { place: 1 + higher, tie, totalBrands }
   }, [metric, trackedRows])
 
-  const shareChange: TrendCardChange | undefined = comparable && prevPoint && latestPoint && prevTrendProject && currTrendProject
-    && prevPoint.mentionCredits > 0 && latestPoint.mentionCredits > 0
-    ? buildRateDelta(
-        prevTrendProject.mentionCount,
-        prevPoint.mentionCredits,
-        currTrendProject.mentionCount,
-        latestPoint.mentionCredits,
-        `since ${formatSweepDay(prevPoint.createdAt)}`,
-      )
-    : undefined
-
-  const mentionChange: TrendCardChange | undefined = comparable && prevPoint && latestPoint && prevTrendProject && currTrendProject
-    ? buildRateDelta(
-        prevTrendProject.mentionCount,
-        prevPoint.answeredResults,
-        currTrendProject.mentionCount,
-        latestPoint.answeredResults,
-        `since ${formatSweepDay(prevPoint.createdAt)}`,
-      )
-    : undefined
-
-  const citationChange: TrendCardChange | undefined = comparable && prevPoint && latestPoint && prevTrendProject && currTrendProject
-    ? buildRateDelta(
-        prevTrendProject.citationCount,
-        citedRateBase(prevPoint),
-        currTrendProject.citationCount,
-        citedRateBase(latestPoint),
-        `since ${formatSweepDay(prevPoint.createdAt)}`,
-      )
-    : undefined
+  const ownDomain = latestProjectRow?.domain ?? projectDomain
+  const shareChange = brandChange(ownDomain, 'share')
+  const mentionChange = brandChange(ownDomain, 'mentioned')
+  const citationChange = brandChange(ownDomain, 'cited')
 
   const figures: TrendCardFigure[] = [
     {
@@ -1431,9 +1437,10 @@ export function CompetitorsPage(props: {
                       <thead>
                         <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
                           <th scope="col" className="h-11 pr-4 font-normal">Brand</th>
-                          <th scope="col" className="h-11 w-[190px] pr-4 font-normal">Mentioned</th>
-                          <th scope="col" className="h-11 w-[190px] pr-4 font-normal">Cited</th>
-                          <th scope="col" className="h-11 w-[150px] pr-4 font-normal">Share of voice</th>
+                          <th scope="col" className="h-11 w-[160px] pr-4 font-normal">Mentioned</th>
+                          <th scope="col" className="h-11 w-[160px] pr-4 font-normal">Cited</th>
+                          <th scope="col" className="h-11 w-[130px] pr-4 font-normal">Share of voice</th>
+                          {comparable ? <th scope="col" className="h-11 w-[160px] pr-4 font-normal">{CHANGE_HEADING[metric]}</th> : null}
                           <th scope="col" className="h-11 w-11 font-normal"><span className="sr-only">Details</span></th>
                         </tr>
                       </thead>
@@ -1517,6 +1524,11 @@ export function CompetitorsPage(props: {
                                 <td data-label="Share of voice" className="h-15 pr-4 tabular-nums text-copy-15 text-primary">
                                   {row.shareOfVoice !== null ? formatPercent(row.shareOfVoice, RatioUnits.percent) : ''}
                                 </td>
+                                {comparable ? (
+                                  <td data-label={CHANGE_HEADING[metric]} className="h-15 pr-4">
+                                    <BrandChange change={brandChange(row.domain, metric)} />
+                                  </td>
+                                ) : null}
                                 <td className="h-15 w-11 text-right">
                                   {!row.isYou ? (
                                     <button

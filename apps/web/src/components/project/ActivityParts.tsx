@@ -1,5 +1,5 @@
 import { Fragment, useId, useMemo, useState, type ReactNode } from 'react'
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChartColumn, ChevronDown, ChevronRight, Table2 } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, ChevronDown, ChevronRight } from 'lucide-react'
 import {
   deltaPercent,
   formatGaOverviewValue,
@@ -7,6 +7,7 @@ import {
   formatPointDelta,
   gaOverviewChangeTone,
   isGaOverviewWindow,
+  ownValue,
   GA_OVERVIEW_METRICS,
   GA_OVERVIEW_METRIC_ORDER,
   GA_OVERVIEW_WINDOW_DAYS,
@@ -18,11 +19,9 @@ import {
   type GaOverviewResponse,
 } from '@canonry/canonry-contracts'
 import {
-  Area,
   Bar,
   CartesianGrid,
   ComposedChart,
-  Line,
   RechartsTooltip,
   ResponsiveContainer,
   XAxis,
@@ -32,7 +31,6 @@ import {
   CHART_GRID_STROKE,
   CHART_NEUTRAL,
   CHART_SERIES_COLORS,
-  CHART_TOOLTIP_STYLE,
   formatChartDateLabel,
   formatChartDateMonthDay,
   formatChartDateTick,
@@ -40,10 +38,10 @@ import {
 import { Button } from '../ui/button.js'
 import { DataTablePagination, DataTableSearch, useClientTable } from '../shared/DataTableControls.js'
 import { InfoTooltip } from '../shared/InfoTooltip.js'
+import { SeriesCheckbox } from '../shared/SeriesCheckbox.js'
 import { compareNullsLast, nextSort, type SortDir } from '../shared/SortableHeader.js'
 import { TrendCard, type TrendCardChange, type TrendCardFigure } from '../shared/TrendCard.js'
 import {
-  BASELINE_DATA_KEY,
   buildStackedChartRows,
   type StackedSeriesInput,
 } from '../../lib/stacked-chart-rows.js'
@@ -51,7 +49,7 @@ import {
 /**
  * Shared pieces of the Activity tab: one heading per section, flat rows of
  * figures instead of card grids, one table-header style, grouped tables whose
- * raw rows open in place, and stacked charts with a checkbox legend.
+ * raw rows open in place, and the columns of social visits by platform.
  */
 
 /** Every Activity table header, sortable or not, renders in this one style. */
@@ -297,6 +295,7 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
   context?: ReactNode
 }) {
   const baseId = useId()
+  const colorOf = platformColors(chartSeries)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
   const [selectedSort, setSort] = useState<{ key: string; dir: SortDir }>()
   // Changing dates can remove Rank. Keep the user's sort for when the column returns.
@@ -369,8 +368,7 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
           {platforms && table.hasQuery && table.totalRows === 0 && <tr><td colSpan={5 + extraColumns.length} className="py-6 text-center text-copy-14 text-secondary">No matching platforms.</td></tr>}
           {(platforms ? table.rows : sorted).map((group, index) => {
             const groupKey = group.key ?? group.label
-            const seriesIndex = chartSeries?.findIndex(series => series.key === groupKey) ?? -1
-            const color = seriesIndex < 0 ? CHART_NEUTRAL.textDim : seriesColor(groupKey, seriesIndex)
+            const color = colorOf(groupKey)
             const open = expanded.has(groupKey)
             const panelId = `${baseId}-group-${index}`
             const count = group.sources.length
@@ -443,143 +441,131 @@ export function GroupedReferralTable<Group extends ReferralGroup<unknown>>({
   )
 }
 
-/** Series colours in stacking order; `other` is always the neutral grey. */
-function seriesColor(key: string, index: number): string {
-  return key === 'other' ? CHART_NEUTRAL.textDim : CHART_SERIES_COLORS[index % CHART_SERIES_COLORS.length]!
+/** A platform keeps its color in every period, whatever its rank there. The rest take the colors left over. */
+const PLATFORM_COLORS: Readonly<Record<string, string>> = {
+  tiktok: CHART_SERIES_COLORS[0],
+  facebook: CHART_SERIES_COLORS[1],
+  instagram: CHART_SERIES_COLORS[2],
+  pinterest: CHART_SERIES_COLORS[3],
+  x: CHART_SERIES_COLORS[4],
+  reddit: CHART_SERIES_COLORS[5],
+  linkedin: CHART_SERIES_COLORS[6],
+  youtube: CHART_SERIES_COLORS[7],
+}
+const OTHER_PLATFORMS_COLOR = CHART_NEUTRAL.textDim
+
+/** The color of each charted platform. One without its own series is counted in Other, and takes that color. */
+export function platformColors(series: StackedSeriesInput['series'] | undefined): (key: string) => string {
+  const keys = (series ?? []).map(entry => entry.key).filter(key => key !== 'other')
+  const taken = new Set(keys.flatMap(key => ownValue(PLATFORM_COLORS, key) ?? []))
+  const free = CHART_SERIES_COLORS.filter(color => !taken.has(color))
+  const colors = new Map(keys.map(key => [key, ownValue(PLATFORM_COLORS, key) ?? free.shift() ?? OTHER_PLATFORMS_COLOR]))
+  return key => colors.get(key) ?? OTHER_PLATFORMS_COLOR
 }
 
-/**
- * A stacked daily chart of server-built series, with a checkbox legend that
- * shows and hides each series. `baseline` is an optional reference line
- * (total sessions), off by default so the stack keeps its own scale.
- */
-export function StackedSeriesChart({ input, baseline, baselineLabel, label, height = 224, dailyBars = false }: {
-  dailyBars?: boolean
-  input: StackedSeriesInput | undefined
-  baseline?: ReadonlyArray<{ date: string; value: number }>
-  baselineLabel?: string
-  label: string
-  height?: number
+function PlatformTooltip({ active, payload, platforms }: {
+  active?: boolean
+  payload?: ReadonlyArray<{ payload?: Readonly<Record<string, string | number | null>> }>
+  platforms: ReadonlyArray<{ key: string; dataKey: string; label: string; color: string }>
 }) {
-  const { rows, series } = useMemo(() => buildStackedChartRows(input, baseline), [input, baseline])
-  // Hidden series by their stable `key`, never by `dataKey`: dataKeys follow
-  // rank (`s0` is the largest), and a new range can reorder the series.
+  const row = payload?.[0]?.payload
+  if (!active || !row) return null
+  const count = (dataKey: string) => Number(row[dataKey] ?? 0)
+  const visited = platforms.filter(entry => count(entry.dataKey) > 0)
+  return (
+    <div className="min-w-48 rounded-xl border border-(--line-control) bg-bg px-4 py-3 text-copy-14 shadow-lg">
+      <p className="mb-1.5 flex items-center justify-between gap-6 font-semibold text-primary">
+        <span>{formatChartDateLabel(String(row.date))}</span>
+        <span className="tabular-nums">{visited.reduce((sum, entry) => sum + count(entry.dataKey), 0).toLocaleString('en-US')}</span>
+      </p>
+      {/* Top to bottom, as the column is stacked. */}
+      {[...visited].reverse().map(entry => (
+        <p key={entry.key} className="flex items-center justify-between gap-6">
+          <span className="flex min-w-0 items-center gap-2 text-secondary">
+            <span aria-hidden="true" className="size-2 shrink-0 rounded-sm" style={{ backgroundColor: entry.color }} />
+            {entry.label}
+          </span>
+          <span className="tabular-nums text-primary">{count(entry.dataKey).toLocaleString('en-US')}</span>
+        </p>
+      ))}
+    </div>
+  )
+}
+
+/** Visits per day in columns split by platform. The names below show and hide a platform. */
+export function PlatformColumnsChart({ input, dates, label }: {
+  input: StackedSeriesInput | undefined
+  /** Every day of the period, so one without social visits keeps its place. */
+  dates: readonly string[]
+  label: string
+}) {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set())
-  const [showBaseline, setShowBaseline] = useState(false)
-  const [tableMode, setTableMode] = useState(false)
-  const table = useClientTable({ rows, pageSize: 10 })
-  const [date, setDate] = useState('')
-  if (rows.length === 0) return null
-  const selected = series.filter(entry => !hidden.has(entry.key))
-  // A replacement window may contain only previously hidden series.
-  const visible = selected.length ? selected : series
-  const current = rows.find(row => row.date === date) ?? rows.at(-1)!
-  const labels = new Map(series.map(entry => [entry.dataKey, entry.label]))
-  const toggle = (key: string) => setHidden(current => {
-    const next = new Set(selected.length ? current : [])
-    if (next.has(key)) next.delete(key)
+  const { rows, series } = useMemo(
+    () => buildStackedChartRows(input, dates.map(date => ({ date, value: 0 }))),
+    [input, dates],
+  )
+  if (series.length === 0 || rows.length === 0) {
+    return <p className="solo grid min-h-[280px] place-items-center px-6 text-center text-copy-15 text-secondary">No daily social visits in these days.</p>
+  }
+  const colorOf = platformColors(input?.series)
+  const platforms = series.map((entry, index) => ({ ...entry, color: colorOf(entry.key), sessions: input?.series[index]?.sessions ?? 0 }))
+  const shown = platforms.filter(entry => !hidden.has(entry.key))
+  // Another period can hold only platforms that were hidden in the last one.
+  const visible = shown.length > 0 ? shown : platforms
+  const toggle = (key: string, on: boolean) => {
+    const next = new Set(platforms.filter(entry => !visible.includes(entry)).map(entry => entry.key))
+    if (on) next.delete(key)
     else next.add(key)
-    return next
-  })
+    setHidden(next)
+  }
 
   return (
-    <div className="flex flex-col">
-      {dailyBars && (
-        <div className="order-first flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-heading-16 text-primary">Daily sessions by platform</h3>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setTableMode(value => !value)}>
-            {tableMode ? <ChartColumn aria-hidden="true" className="size-3.5" /> : <Table2 aria-hidden="true" className="size-3.5" />}
-            {tableMode ? 'Chart' : 'Table'}
-          </Button>
-        </div>
-      )}
-      {tableMode ? (
-        <div className="order-2 overflow-x-auto">
-          <table className="data-table tabular-nums" aria-label="Daily sessions by platform">
-            <thead><tr><th>Date</th>{visible.map(item => <th className="text-right" key={item.key}>{item.label}</th>)}</tr></thead>
-            <tbody>{table.rows.map(row => (
-              <tr key={String(row.date)}>
-                <td className="whitespace-nowrap">{formatChartDateLabel(String(row.date))}</td>
-                {visible.map(item => <td className="text-right" key={item.key}>{row[item.dataKey]?.toLocaleString()}</td>)}
-              </tr>
-            ))}</tbody>
-          </table>
-          <DataTablePagination page={table.page} pageSize={table.pageSize} visibleRows={table.rows.length} totalRows={table.totalRows} onPageChange={table.setPage} itemLabel="days" />
-        </div>
-      ) : <>
-      <div role="img" aria-label={label} style={{ height }} className={dailyBars ? 'order-2 min-w-0' : undefined}>
+    <div>
+      <div role="img" aria-label={label} className="h-[336px]">
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={rows} margin={{ top: 4, right: 4, bottom: 0, left: 0 }}>
+          <ComposedChart data={rows} margin={{ top: 8, right: 0, bottom: 0, left: 4 }} barCategoryGap="22%">
             <CartesianGrid stroke={CHART_GRID_STROKE} strokeDasharray="3 4" vertical={false} />
-            <XAxis dataKey="date" tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={formatChartDateTick} minTickGap={24} />
-            <YAxis tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} allowDecimals={false} width={36} />
+            <XAxis dataKey="date" tick={CHART_AXIS_TICK} tickLine={false} axisLine={{ stroke: CHART_AXIS_STROKE }} tickFormatter={formatChartDateTick} minTickGap={32} />
+            <YAxis orientation="right" tick={CHART_AXIS_TICK} tickLine={false} axisLine={false} allowDecimals={false} width={52} />
             <RechartsTooltip
-              {...CHART_TOOLTIP_STYLE}
-              labelFormatter={formatChartDateLabel}
-              formatter={(value, name) => [
-                typeof value === 'number' ? value.toLocaleString() : String(value ?? 0),
-                name === BASELINE_DATA_KEY ? (baselineLabel ?? 'Total') : (labels.get(String(name)) ?? String(name)),
-              ]}
+              cursor={{ fill: 'var(--row-fill)' }}
+              wrapperStyle={{ outline: 'none' }}
+              content={<PlatformTooltip platforms={visible} />}
             />
-            {visible.map(entry => {
-              const color = seriesColor(entry.key, series.indexOf(entry))
-              return dailyBars ? (
-                <Bar key={entry.dataKey} dataKey={entry.dataKey} name={entry.dataKey} fill={color} stackId="stack" isAnimationActive={false} />
-              ) : (
-                <Area key={entry.dataKey} type="monotone" dataKey={entry.dataKey} name={entry.dataKey} stackId="stack"
-                      stroke={color} fill={color} fillOpacity={0.35} strokeWidth={1.5} />
-              )
-            })}
-            {showBaseline && baselineLabel && (
-              <Line type="monotone" dataKey={BASELINE_DATA_KEY} name={BASELINE_DATA_KEY} stroke={CHART_NEUTRAL.textFaint}
-                    strokeWidth={1.5} strokeDasharray="5 4" dot={false} connectNulls />
-            )}
+            {visible.map(entry => (
+              <Bar key={entry.key} dataKey={entry.dataKey} name={entry.label} fill={entry.color} stackId="platforms" maxBarSize={32} isAnimationActive={false} />
+            ))}
           </ComposedChart>
         </ResponsiveContainer>
       </div>
-      {dailyBars && (
-        <div className="order-3 mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-label-13 text-secondary">
-          <select className="setup-input max-w-full" aria-label="Read platform sessions on date" value={String(current.date)} onChange={event => setDate(event.target.value)}>
-            {rows.map(row => <option key={String(row.date)} value={String(row.date)}>{formatChartDateLabel(String(row.date))}</option>)}
-          </select>
-          <span aria-live="polite" className="min-w-0 tabular-nums [overflow-wrap:anywhere]">
-            {visible.map(entry => `${entry.label} ${current[entry.dataKey]?.toLocaleString()}`).join(' · ')}
-          </span>
-        </div>
-      )}
-      </>}
-      <fieldset className="my-2 flex min-w-0 flex-wrap gap-x-5 text-label-13 text-secondary">
-        <legend className="sr-only">{`${label} series`}</legend>
-        {series.map((entry, index) => (
-          <label key={entry.key} className="flex min-h-9 min-w-0 items-center gap-2">
-            <input
-              type="checkbox"
-              className="size-3.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-              style={{ accentColor: seriesColor(entry.key, index) }}
-              checked={visible.includes(entry)}
-              disabled={visible.length === 1 && visible.includes(entry)}
-              aria-label={entry.label}
-              onChange={() => toggle(entry.key)}
-            />
-            <span className="min-w-0 [overflow-wrap:anywhere]">{entry.label}</span>
-            {dailyBars && <span className="text-label-13-strong tabular-nums text-primary">{input?.series[index]?.sessions.toLocaleString()}</span>}
-          </label>
-        ))}
-        {baselineLabel && (
-          <label className="flex min-h-9 min-w-0 items-center gap-2">
-            <input
-              type="checkbox"
-              className="size-4 accent-mono-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-mono-400"
-              checked={showBaseline}
-              onChange={() => setShowBaseline(value => !value)}
-            />
-            <svg aria-hidden="true" width="18" height="10" viewBox="0 0 18 10" className="shrink-0">
-              <line x1="0" y1="5" x2="18" y2="5" stroke={CHART_NEUTRAL.textFaint} strokeWidth="2" strokeDasharray="5 3" />
-            </svg>
-            {baselineLabel}
-          </label>
-        )}
+      <fieldset className="mt-2 flex min-w-0 flex-wrap gap-x-5 text-copy-14 text-secondary">
+        <legend className="sr-only">Platforms on the chart</legend>
+        {platforms.map(entry => {
+          const checked = visible.includes(entry)
+          return (
+            <label key={entry.key} className="flex min-h-9 min-w-0 items-center gap-2 pointer-coarse:min-h-11">
+              <SeriesCheckbox color={entry.color} label={entry.label} checked={checked} disabled={checked && visible.length === 1} onChange={on => toggle(entry.key, on)} />
+              <span className="min-w-0 [overflow-wrap:anywhere]">{entry.label}</span>
+              <span className="tabular-nums text-primary">{entry.sessions.toLocaleString('en-US')}</span>
+            </label>
+          )
+        })}
       </fieldset>
+      {/* A table ignores the one-pixel width, so its wrapper hides it. */}
+      <div className="sr-only">
+        <table>
+          <caption>{label}</caption>
+          <thead><tr><th scope="col">Date</th>{visible.map(entry => <th scope="col" key={entry.key}>{entry.label}</th>)}</tr></thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={String(row.date)}>
+                <th scope="row">{formatChartDateLabel(String(row.date))}</th>
+                {visible.map(entry => <td key={entry.key}>{Number(row[entry.dataKey] ?? 0).toLocaleString('en-US')}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

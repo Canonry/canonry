@@ -13,6 +13,8 @@ vi.mock('recharts', () => {
   const passthrough = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>
   const nul = () => null
   return {
+    useXAxisScale: () => undefined,
+    useYAxisScale: () => undefined,
     ResponsiveContainer: passthrough,
     ComposedChart: passthrough,
     CartesianGrid: nul,

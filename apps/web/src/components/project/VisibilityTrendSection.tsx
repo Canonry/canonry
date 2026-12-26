@@ -16,6 +16,7 @@ import {
   ProviderNames,
   QueryClasses,
   RatioUnits,
+  type RatioUnit,
   VISIBILITY_DISPLAY_COPY,
 } from '@canonry/canonry-contracts'
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -36,6 +37,7 @@ import { apiErrorDetails, fetchAnalyticsMetrics, heyClient, isDashboardManagedSw
 import { usePageChoice, usePagePeriod } from '../../hooks/use-page-choice.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
+import { placeChartLabel } from '../../lib/chart-label-place.js'
 import { competitorNamer, type NamedCompetitor } from '../../lib/companies-named.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
@@ -87,6 +89,8 @@ import {
   VISIBILITY_MARGIN,
   VisibilityAxes,
   VisibilityArea,
+  useXAxisScale,
+  useYAxisScale,
   WhyList,
   XAxis,
   YAxis,
@@ -1952,11 +1956,63 @@ interface V8ChartRow {
   you: number | null
   youNum: number | null
   youDenom: number | null
+  /** The other of Mentioned and Cited, drawn beside the picked one. */
+  other: number | null
+  otherNum: number | null
+  otherDenom: number | null
   rival: number | null
   rivalNum: number | null
   rivalDenom: number | null
   setupReason: string | null
   notesForCheck: { id: string; occurredOn: string; body: string }[]
+}
+
+/** Mentioned and Cited share one scale, so they can stand on one chart. Share of voice counts something else. */
+type V8PairedMetricKey = Exclude<V8ChartMetricKey, 'mentionShare'>
+const V8_METRIC_WORDS: Record<V8PairedMetricKey, string> = { mentioned: 'Mentioned', cited: 'Cited' }
+const V8_METRIC_COLORS: Record<V8PairedMetricKey, string> = { mentioned: 'var(--you)', cited: 'var(--cited)' }
+
+/** The picked line's value at each check. It is drawn over every line, and keeps off the ones near it. */
+function V8PointLabels({ rows, unit, color, otherShown }: {
+  rows: readonly V8ChartRow[]
+  unit: RatioUnit
+  color: string
+  otherShown: boolean
+}) {
+  const scaleX = useXAxisScale()
+  const scaleY = useYAxisScale()
+  const bottom = scaleY?.(0)
+  if (!scaleX || !scaleY || bottom === undefined) return null
+  const pixels = (key: 'you' | 'other' | 'rival') => rows.flatMap((row) => {
+    const value = row[key]
+    const x = scaleX(row.time)
+    const y = value === null ? undefined : scaleY(value)
+    return value === null || x === undefined || y === undefined ? [] : [{ runId: row.runId, value, x, y }]
+  })
+  const own = pixels('you')
+  const others = [...(otherShown ? [pixels('other')] : []), pixels('rival')]
+  return (
+    <g>
+      {own.map((point) => {
+        const isNewest = point.runId === rows.at(-1)?.runId
+        const text = formatPercent(point.value, unit).replace(/\.0%$/, '%')
+        return (
+          <text
+            key={point.runId}
+            x={point.x}
+            y={placeChartLabel({ point, width: text.length * 7 + 4, own, others, plot: { top: 0, bottom } })}
+            textAnchor="middle"
+            fontSize={12}
+            fontWeight={isNewest ? 600 : 400}
+            fill={color}
+            style={{ paintOrder: 'stroke', stroke: 'var(--ds-background-100)', strokeWidth: 4, strokeLinejoin: 'round' }}
+          >
+            {text}
+          </text>
+        )
+      })}
+    </g>
+  )
 }
 
 function V8VisibilityTooltip({
@@ -1966,6 +2022,7 @@ function V8VisibilityTooltip({
   rivalLabel,
   pickedRival,
   metric,
+  otherMetric,
 }: {
   active?: boolean
   payload?: ReadonlyArray<{ payload?: V8ChartRow }>
@@ -1973,6 +2030,8 @@ function V8VisibilityTooltip({
   rivalLabel: string | null
   pickedRival: string | null
   metric: V8ChartMetricKey
+  /** The second line on the chart, when it is shown. */
+  otherMetric: V8PairedMetricKey | null
 }) {
   if (!active || !payload?.length) return null
   const row = payload[0]?.payload
@@ -1991,11 +2050,11 @@ function V8VisibilityTooltip({
       </p>
       <div className="space-y-1.5 text-copy-14">
         <div className="flex items-center justify-between gap-4">
-          <span className="flex items-center gap-2 text-secondary">
-            <span className={cn('inline-block size-2 rounded-full', metric === 'cited' ? 'bg-(--cited)' : 'bg-(--you)')} aria-hidden="true" />
-            <span className="truncate">{youLabel}</span>
+          <span className="flex min-w-0 items-center gap-2 text-secondary">
+            <span className={cn('inline-block size-2 shrink-0 rounded-full', metric === 'cited' ? 'bg-(--cited)' : 'bg-(--you)')} aria-hidden="true" />
+            <span className="truncate">{otherMetric && metric !== 'mentionShare' ? V8_METRIC_WORDS[metric] : youLabel}</span>
           </span>
-          <span className="font-medium tabular-nums text-primary">
+          <span className="shrink-0 whitespace-nowrap font-medium tabular-nums text-primary">
             {formatVal(row.you)}
             {row.youNum !== null && row.youDenom !== null && row.youDenom > 0 ? (
               <span className="ml-1.5 font-normal text-secondary">
@@ -2005,13 +2064,30 @@ function V8VisibilityTooltip({
           </span>
         </div>
 
+        {otherMetric ? (
+          <div className="flex items-center justify-between gap-4">
+            <span className="flex min-w-0 items-center gap-2 text-secondary">
+              <span className="inline-block size-2 shrink-0 rounded-full" style={{ backgroundColor: V8_METRIC_COLORS[otherMetric] }} aria-hidden="true" />
+              <span className="truncate">{V8_METRIC_WORDS[otherMetric]}</span>
+            </span>
+            <span className="shrink-0 whitespace-nowrap font-medium tabular-nums text-primary">
+              {formatVal(row.other)}
+              {row.otherNum !== null && row.otherDenom !== null && row.otherDenom > 0 ? (
+                <span className="ml-1.5 font-normal text-secondary">
+                  · {row.otherNum.toLocaleString('en-US')} of {row.otherDenom.toLocaleString('en-US')} {baseWord}
+                </span>
+              ) : null}
+            </span>
+          </div>
+        ) : null}
+
         {pickedRival && rivalLabel ? (
           <div className="flex items-center justify-between gap-4">
-            <span className="flex items-center gap-2 text-secondary">
-              <span className="inline-block size-2 rounded-full bg-(--rival)" aria-hidden="true" />
+            <span className="flex min-w-0 items-center gap-2 text-secondary">
+              <span className="inline-block size-2 shrink-0 rounded-full bg-(--rival)" aria-hidden="true" />
               <span className="truncate">{rivalLabel}</span>
             </span>
-            <span className="font-medium tabular-nums text-primary">
+            <span className="shrink-0 whitespace-nowrap font-medium tabular-nums text-primary">
               {formatVal(row.rival)}
               {row.rivalNum !== null && row.rivalDenom !== null && row.rivalDenom > 0 ? (
                 <span className="ml-1.5 font-normal text-secondary">
@@ -2152,6 +2228,7 @@ function V8AiVisibilitySection({
   const { preset: periodPreset, range: customRange, pick: pickPeriod } = usePagePeriod<V8PeriodPreset>('visibilityPeriod', '90d', ['30d', '90d'])
 
   const [selectedMetric, setSelectedMetric] = usePageChoice<V8ChartMetricKey>('visibilityShow', 'mentioned', ['mentioned', 'cited', 'mentionShare'])
+  const [pairShown, setPairShown] = usePageChoice<'shown' | 'hidden'>('visibilityPair', 'shown', ['shown', 'hidden'])
   const [railTab, setRailTab] = usePageChoice<V8RailTab>('visibilityList', 'brands', ['brands', 'engines'])
   const [shownQueries, showQueries] = usePageChoice<QueryChangeChoice>('visibilityQueries', 'all', QUERY_CHANGES)
   const [pickedRival, setPickedRival] = useState<string | null>(null)
@@ -3073,6 +3150,9 @@ function V8AiVisibilitySection({
           you: youBrand?.shareOfVoice ?? null,
           youNum: youBrand?.mentionCount ?? null,
           youDenom: pt.mentionCredits > 0 ? pt.mentionCredits : null,
+          other: null,
+          otherNum: null,
+          otherDenom: null,
           rival: rivalBrand?.shareOfVoice ?? null,
           rivalNum: rivalBrand?.mentionCount ?? null,
           rivalDenom: pt.mentionCredits > 0 ? pt.mentionCredits : null,
@@ -3081,7 +3161,9 @@ function V8AiVisibilitySection({
       })
     } else {
       baseRows = collapsedChecks.map(check => {
-        const rateObj = chartMetric === 'cited' ? check.citationCoverage : check.mentionCoverage
+        const [rateObj, otherObj] = chartMetric === 'cited'
+          ? [check.citationCoverage, check.mentionCoverage]
+          : [check.mentionCoverage, check.citationCoverage]
         const landPt = landscapeByRun.get(check.runId) ?? landscapeByDay.get(check.dayYmd)
         const rivalBrand = rivalLower && landPt
           ? landPt.brands.find(b => b.domain.toLowerCase() === rivalLower)
@@ -3103,6 +3185,9 @@ function V8AiVisibilitySection({
           you: rateObj.rate,
           youNum: rateObj.numerator,
           youDenom: rateObj.denominator,
+          other: otherObj.rate,
+          otherNum: otherObj.numerator,
+          otherDenom: otherObj.denominator,
           rival: rivalRate,
           rivalNum,
           rivalDenom: rivalDenom > 0 ? rivalDenom : null,
@@ -3151,15 +3236,23 @@ function V8AiVisibilitySection({
     ? [{ key: `reason-${row.runId}`, label: row.dateLabel, detail: row.setupReason }]
     : []), [chartData])
 
+  const pairedMetric: V8PairedMetricKey | null = chartMetric === 'mentionShare' ? null : chartMetric === 'cited' ? 'mentioned' : 'cited'
+  // An engine without sources measures no citations, so there is nothing to draw or to switch on.
+  const canPair = pairedMetric !== null && chartData.some(row => row.other !== null)
+  const otherMetric = canPair && pairShown === 'shown' ? pairedMetric : null
+
+  // One line would cover the other, so words say that both are there.
+  const samePair = otherMetric !== null && chartData.every(row => row.you === row.other)
+
   const hasSetupReasons = chartData.some(row => row.setupReason !== null)
   const yDomainMax = useMemo(() => {
     const maxVal = Math.max(
       0,
-      ...chartData.flatMap(r => [r.you ?? 0, r.rival ?? 0]),
+      ...chartData.flatMap(r => [r.you ?? 0, r.rival ?? 0, otherMetric ? r.other ?? 0 : 0]),
     )
     if (chartMetric === 'mentionShare') return maxVal > 60 ? 100 : maxVal > 0 ? Math.min(100, Math.ceil(maxVal * 1.15)) : 100
     return maxVal > 0.6 ? 1 : maxVal > 0 ? Math.min(1, maxVal * 1.15) : 1
-  }, [chartData, chartMetric])
+  }, [chartData, chartMetric, otherMetric])
 
   const xTicks = useMemo(() => {
     if (chartData.length <= 2) return chartData.map(r => r.time)
@@ -3378,9 +3471,23 @@ function V8AiVisibilitySection({
           chart={hasChartData ? (
             <div className="grid grid-cols-1 gap-8 min-[960px]:grid-cols-[minmax(0,1fr)_344px] min-[960px]:gap-16">
               <div className="min-w-0">
-                <h2 id={chartHeadingId} className="mb-3 text-heading-18 text-primary">
-                  {chartHeadingText}
-                </h2>
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-x-6">
+                  <h2 id={chartHeadingId} className="text-heading-18 text-primary">
+                    {chartHeadingText}
+                  </h2>
+                  {canPair ? (
+                    <label className="flex min-h-9 items-center gap-2 text-copy-14 text-secondary pointer-coarse:min-h-11">
+                      <SeriesCheckbox
+                        color={V8_METRIC_COLORS[pairedMetric]}
+                        label={`Also show ${V8_METRIC_WORDS[pairedMetric]}`}
+                        checked={otherMetric !== null}
+                        disabled={false}
+                        onChange={on => setPairShown(on ? 'shown' : 'hidden')}
+                      />
+                      Also show {V8_METRIC_WORDS[pairedMetric]}
+                    </label>
+                  ) : null}
+                </div>
                 <div className="sr-only">
                   <table>
                     <caption>{chartHeadingText}</caption>
@@ -3388,6 +3495,7 @@ function V8AiVisibilitySection({
                       <tr>
                         <th scope="col">Date</th>
                         <th scope="col">{youDisplayLabel}</th>
+                        {otherMetric ? <th scope="col">{`${youDisplayLabel}, ${V8_METRIC_WORDS[otherMetric]}`}</th> : null}
                         {pickedRival && rivalDisplayLabel ? <th scope="col">{rivalDisplayLabel}</th> : null}
                         <th scope="col">What changed</th>
                       </tr>
@@ -3401,6 +3509,7 @@ function V8AiVisibilitySection({
                               ? (chartMetric === 'mentionShare' ? 'None' : 'Not measured')
                               : formatPercent(row.you, chartMetric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction)}
                           </td>
+                          {otherMetric ? <td>{row.other === null ? 'Not measured' : formatPercent(row.other, RatioUnits.fraction)}</td> : null}
                           {pickedRival && rivalDisplayLabel ? (
                             <td>
                               {row.rival === null
@@ -3486,10 +3595,26 @@ function V8AiVisibilitySection({
                             rivalLabel={rivalDisplayLabel}
                             pickedRival={pickedRival}
                             metric={chartMetric}
+                            otherMetric={otherMetric}
                           />
                         }
                       />
-                      {!pickedRival ? <VisibilityArea dataKey="you" color={youColor} /> : null}
+                      {!pickedRival && !otherMetric ? <VisibilityArea dataKey="you" color={youColor} /> : null}
+                      {otherMetric ? (
+                        <Line
+                          type="linear"
+                          dataKey="other"
+                          name={`${youDisplayLabel}, ${V8_METRIC_WORDS[otherMetric]}`}
+                          stroke={V8_METRIC_COLORS[otherMetric]}
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          dot={{ r: 3.5, strokeWidth: 0, fill: V8_METRIC_COLORS[otherMetric] }}
+                          activeDot={{ r: 5, stroke: 'var(--ds-background-100)', strokeWidth: 2, fill: V8_METRIC_COLORS[otherMetric] }}
+                          connectNulls={connectNullsPolicy('per-check')}
+                          isAnimationActive={false}
+                        />
+                      ) : null}
                       {pickedRival && rivalDisplayLabel ? (
                         <Line
                           type="linear"
@@ -3518,8 +3643,6 @@ function V8AiVisibilitySection({
                           const { index, cx, cy, value } = dotProps
                           if (cx == null || cy == null || value == null) return <g key={`empty-${index ?? 0}`} />
                           const isNewest = index === chartData.length - 1
-                          const unit = chartMetric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction
-                          const formatted = formatPercent(value, unit).replace(/\.0%$/, '%')
                           return (
                             <g key={`dot-${index ?? 0}`}>
                               <circle
@@ -3530,32 +3653,24 @@ function V8AiVisibilitySection({
                                 stroke="var(--ds-background-100)"
                                 strokeWidth={2}
                               />
-                              <text
-                                x={cx}
-                                y={cy - 10}
-                                textAnchor="middle"
-                                fontSize={12}
-                                fontWeight={isNewest ? 600 : 400}
-                                fill="var(--color-text-primary)"
-                                style={{
-                                  paintOrder: 'stroke',
-                                  stroke: 'var(--ds-background-100)',
-                                  strokeWidth: 4,
-                                  strokeLinejoin: 'round',
-                                }}
-                              >
-                                {formatted}
-                              </text>
                             </g>
                           )
                         }}
                         activeDot={{ r: 6, stroke: 'var(--ds-background-100)', strokeWidth: 2, fill: youColor }}
                         isAnimationActive={false}
                       />
+                      <V8PointLabels
+                        rows={chartData}
+                        unit={chartMetric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction}
+                        // Two of your own lines: the values take the color of the one they read.
+                        color={otherMetric ? youColor : 'var(--color-text-primary)'}
+                        otherShown={otherMetric !== null}
+                      />
                     </ComposedChart>
                   </ResponsiveContainer>
                 </div>
 
+                {samePair ? <p className="mt-3 text-copy-14 text-secondary">Mentioned and Cited are the same at every check.</p> : null}
                 {reasonItems.length > 0 ? (
                   <div className="mt-3 sm:hidden"><WhyList items={reasonItems} ariaLabel="Changes" /></div>
                 ) : null}

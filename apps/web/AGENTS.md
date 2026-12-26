@@ -594,7 +594,8 @@ loaded without it. Never show one period's numbers under another period.
   is GA4's 28-day snapshot with GA4's own Total.
 - **Pages** charts Page views, Average time and Pages per visit above the pages themselves
   (`/ga/pages`, sorted by `activityPagesBy`).
-- **Social** pairs the daily chart with a platform table; a row opens its sources. Its
+- **Social** pairs daily columns split by platform (`PlatformColumnsChart`) with a platform
+  table in the same colors (`platformColors`); a row opens its sources. Its
   platforms can include visits GA4 files under another channel. Show landing pages only when
   the project, window, channel, source, medium and visit total agree.
 

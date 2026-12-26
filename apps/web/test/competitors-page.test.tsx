@@ -156,21 +156,31 @@ test('a picked market shows its own cited sites and queries, not every market\'s
   expect(rows).toEqual([expect.stringMatching(/^lake-guide\.example.*75.*3 of 4/), expect.stringMatching(/^lake-rival\.example.*25.*1 of 4/)])
 })
 
-test('the chart calls a competitor only a market tracks by its name, and the page names one it stops tracking', async () => {
-  const rows = [['stays.example', 'Stays', 3], ['shared-rival.example', 'Shared Rival', 2], ['coast-rival.example', 'Coast Rival Homes', 1]] as const
+test('the chart calls a competitor only a market tracks by its name, the list says how each brand moved, and the page names one it stops tracking', async () => {
+  const rows = [['stays.example', 'Stays', 3, 4], ['shared-rival.example', 'Shared Rival', 2, 1], ['coast-rival.example', 'Coast Rival Homes', 1, 1]] as const
   const results = competitorLandscapeResponseSchema.parse({
     ...NO_CHECKS, runCount: 2, runIds: ['july', 'august'], latestCheck: { createdAt, runIds: ['august'] }, project: { ...NO_CHECKS.project, mentionCount: 3 },
     pinned: rows.slice(1).map(([domain, label, mentionCount]) => ({ ...cited(domain, 0), label, pinned: true, mentionCount })),
     evidence: { ...NO_CHECKS.evidence, answeredResults: 6, sourceResults: 6, citationMeasuredResults: 6, mentionCredits: 6 },
     trend: { truncated: false, points: [['july', '2026-07-04T12:00:00.000Z'], ['august', createdAt]].map(([runId, at]) => ({
       runId, createdAt: at, comparableToPrevious: runId === 'august', mentionCredits: 6, answeredResults: 6, sourceResults: 6, citationMeasuredResults: 6,
-      brands: rows.map(([domain, , mentionCount]) => ({ domain, mentionCount, citationCount: 0, shareOfVoice: (mentionCount / 6) * 100 })),
+      brands: rows.map(([domain, , august, july]) => ({ domain, mentionCount: runId === 'july' ? july : august, citationCount: 0, shareOfVoice: ((runId === 'july' ? july : august) / 6) * 100 })),
     })) },
   })
   let list: unknown = [{ id: 'c1', domain: 'shared-rival.example', aliases: ['Shared Rival'], autoAliases: [], createdAt }]
   await mount(() => ({ active: null }), () => list, () => jsonResponse(results))
   const brands = async () => within(await screen.findByRole('table', { name: /at each check/ })).getAllByRole('columnheader').map(cell => cell.textContent)
   expect(await brands()).toEqual(['Date', 'Stays', 'Shared Rival', 'Coast Rival Homes', 'What changed'])
+
+  // Each brand's own change since July, for the number that is picked.
+  const changes = (column: string) => {
+    const table = within(screen.getByRole('table', { name: 'Tracked competitors' }))
+    const at = table.getAllByRole('columnheader').findIndex(cell => cell.textContent === column)
+    return table.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[at]!.textContent)
+  }
+  expect(changes('Change in share')).toEqual(['Down 16.7 pts', 'Up 16.7 pts', 'No change'])
+  fireEvent.click(screen.getByRole('button', { name: /^Cited/ }))
+  expect(changes('Change in citations')).toEqual(['No change', 'No change', 'No change'])
 
   list = []
   fireEvent.click(screen.getByRole('button', { name: 'Expand Shared Rival' }))

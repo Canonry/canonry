@@ -25,6 +25,8 @@ import {
   ReferenceLine,
   ResponsiveContainer,
   Tooltip as RechartsTooltip,
+  useXAxisScale,
+  useYAxisScale,
   XAxis,
   YAxis,
 } from 'recharts'
@@ -54,6 +56,8 @@ export {
   ReferenceLine,
   RechartsTooltip,
   ResponsiveContainer,
+  useXAxisScale,
+  useYAxisScale,
   XAxis,
   YAxis,
 }
