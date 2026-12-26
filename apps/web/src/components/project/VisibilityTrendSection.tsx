@@ -16,6 +16,7 @@ import {
   ProviderNames,
   QueryClasses,
   RatioUnits,
+  type RatioUnit,
   VISIBILITY_DISPLAY_COPY,
 } from '@canonry/canonry-contracts'
 import { Fragment, useContext, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -36,6 +37,7 @@ import { apiErrorDetails, fetchAnalyticsMetrics, heyClient, isDashboardManagedSw
 import { usePageChoice, usePagePeriod } from '../../hooks/use-page-choice.js'
 import { useProjectNotes } from '../../hooks/use-project-notes.js'
 import { useProjectDashboard } from '../../queries/use-project-dashboard.js'
+import { placeChartLabel } from '../../lib/chart-label-place.js'
 import { competitorNamer, type NamedCompetitor } from '../../lib/companies-named.js'
 import { extractErrorMessage } from '../../lib/extract-error-message.js'
 import type { VisibilityAnswerSelection, VisibilitySelectionState } from '../../lib/measurement-view-url.js'
@@ -87,6 +89,8 @@ import {
   VISIBILITY_MARGIN,
   VisibilityAxes,
   VisibilityArea,
+  useXAxisScale,
+  useYAxisScale,
   WhyList,
   XAxis,
   YAxis,
@@ -1968,6 +1972,49 @@ type V8PairedMetricKey = Exclude<V8ChartMetricKey, 'mentionShare'>
 const V8_METRIC_WORDS: Record<V8PairedMetricKey, string> = { mentioned: 'Mentioned', cited: 'Cited' }
 const V8_METRIC_COLORS: Record<V8PairedMetricKey, string> = { mentioned: 'var(--you)', cited: 'var(--cited)' }
 
+/** The picked line's value at each check. It is drawn over every line, and keeps off the ones near it. */
+function V8PointLabels({ rows, unit, color, otherShown }: {
+  rows: readonly V8ChartRow[]
+  unit: RatioUnit
+  color: string
+  otherShown: boolean
+}) {
+  const scaleX = useXAxisScale()
+  const scaleY = useYAxisScale()
+  const bottom = scaleY?.(0)
+  if (!scaleX || !scaleY || bottom === undefined) return null
+  const pixels = (key: 'you' | 'other' | 'rival') => rows.flatMap((row) => {
+    const value = row[key]
+    const x = scaleX(row.time)
+    const y = value === null ? undefined : scaleY(value)
+    return value === null || x === undefined || y === undefined ? [] : [{ runId: row.runId, value, x, y }]
+  })
+  const own = pixels('you')
+  const others = [...(otherShown ? [pixels('other')] : []), pixels('rival')]
+  return (
+    <g>
+      {own.map((point) => {
+        const isNewest = point.runId === rows.at(-1)?.runId
+        const text = formatPercent(point.value, unit).replace(/\.0%$/, '%')
+        return (
+          <text
+            key={point.runId}
+            x={point.x}
+            y={placeChartLabel({ point, width: text.length * 7 + 4, own, others, plot: { top: 0, bottom } })}
+            textAnchor="middle"
+            fontSize={12}
+            fontWeight={isNewest ? 600 : 400}
+            fill={color}
+            style={{ paintOrder: 'stroke', stroke: 'var(--ds-background-100)', strokeWidth: 4, strokeLinejoin: 'round' }}
+          >
+            {text}
+          </text>
+        )
+      })}
+    </g>
+  )
+}
+
 function V8VisibilityTooltip({
   active,
   payload,
@@ -3596,8 +3643,6 @@ function V8AiVisibilitySection({
                           const { index, cx, cy, value } = dotProps
                           if (cx == null || cy == null || value == null) return <g key={`empty-${index ?? 0}`} />
                           const isNewest = index === chartData.length - 1
-                          const unit = chartMetric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction
-                          const formatted = formatPercent(value, unit).replace(/\.0%$/, '%')
                           return (
                             <g key={`dot-${index ?? 0}`}>
                               <circle
@@ -3608,27 +3653,18 @@ function V8AiVisibilitySection({
                                 stroke="var(--ds-background-100)"
                                 strokeWidth={2}
                               />
-                              <text
-                                x={cx}
-                                y={cy - 10}
-                                textAnchor="middle"
-                                fontSize={12}
-                                fontWeight={isNewest ? 600 : 400}
-                                fill="var(--color-text-primary)"
-                                style={{
-                                  paintOrder: 'stroke',
-                                  stroke: 'var(--ds-background-100)',
-                                  strokeWidth: 4,
-                                  strokeLinejoin: 'round',
-                                }}
-                              >
-                                {formatted}
-                              </text>
                             </g>
                           )
                         }}
                         activeDot={{ r: 6, stroke: 'var(--ds-background-100)', strokeWidth: 2, fill: youColor }}
                         isAnimationActive={false}
+                      />
+                      <V8PointLabels
+                        rows={chartData}
+                        unit={chartMetric === 'mentionShare' ? RatioUnits.percent : RatioUnits.fraction}
+                        // Two of your own lines: the values take the color of the one they read.
+                        color={otherMetric ? youColor : 'var(--color-text-primary)'}
+                        otherShown={otherMetric !== null}
                       />
                     </ComposedChart>
                   </ResponsiveContainer>

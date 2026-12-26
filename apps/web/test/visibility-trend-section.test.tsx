@@ -35,6 +35,8 @@ vi.mock('recharts', async () => {
     Cell: nul,
     ReferenceArea: nul,
     ReferenceLine: nul,
+    useXAxisScale: () => undefined,
+    useYAxisScale: () => undefined,
   }
 })
 

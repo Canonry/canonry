@@ -44,6 +44,8 @@ vi.mock('recharts', () => {
     Cell: nul,
     ReferenceArea: nul,
     ReferenceLine: ({ x }: { x: string }) => <span data-marker={x} />,
+    useXAxisScale: () => undefined,
+    useYAxisScale: () => undefined,
   }
 })
 
