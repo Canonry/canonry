@@ -1,23 +1,29 @@
 # Open-source AEO and AI SEO Platform
 
-Canonry is an open-source, self-hosted, agent-first AEO and AI SEO platform. Track AI mentions, citations, server-side traffic and conversions, then act.
+Canonry is an open-source, self-hosted AEO and AI SEO platform built for agents and operators.
 
-Run an entire AEO operation: compare search performance and markets, diagnose gaps, prepare changes and measure again.
+Run your entire AEO operation from the dashboard, CLI, REST API or MCP.
 
-Canonry is MIT-licensed and stores project data in SQLite on a host you control. Operators can work from the dashboard or connect Codex, Claude Code or their own agent through the CLI, REST API or MCP.
+- Track AI mentions, citations and competitors across markets.
+- See organic and paid performance together.
+- Find gaps, make improvements and measure results.
+
+**MIT-licensed. SQLite-backed. Your project data lives on your host.**
 
 ## Marketing harness for AI agents
 
-Canonry gives agents and operators a persistent marketing workspace. Connect [Google Ads and Google Tag Manager](/google-marketing) and [ChatGPT Ads](/cli/ads) alongside AI visibility, organic search, [server-side traffic](/server-traffic) and [website analytics](/features#website-analytics-and-conversions). This gives you a holistic view of organic and paid performance in one project, from AI research and search impressions to website visits and conversion evidence. Agents can work across the same SQLite-backed data through the CLI, REST API and MCP.
+Connect your marketing data in one project for a holistic view of organic and paid performance.
 
-- **Observe:** collect AI answers, organic search performance, AI traffic, website analytics and paid campaign evidence.
-- **Diagnose:** find missed brand mentions, competitor wins, weak markets and gaps across organic and paid channels.
-- **Act:** prepare content briefs and campaign recommendations, publish approved changes through [WordPress](/wordpress) or [Webflow](/webflow-setup), and manage eligible ChatGPT Ads campaigns.
-- **Measure:** compare organic and paid performance over time and [audit conversion tracking](/ads-workflows).
+- **Organic:** AI visibility, [Google Search Console](/google-search-console-setup) and [search rankings](/seo-data).
+- **Paid:** [Google Ads](/google-marketing) and [ChatGPT Ads](/cli/ads) campaign data.
+- **Traffic and conversions:** [server-side AI traffic](/server-traffic), [GA4 and Amplitude](/features#website-analytics-and-conversions), and [Google Tag Manager conversion audits](/ads-workflows).
+- **Action:** content briefs, approved [WordPress](/wordpress) and [Webflow](/webflow-setup) updates, and eligible ChatGPT Ads campaign operations.
 
-For example, an agent can identify a market where your brand is missing from AI answers, compare organic search demand and actual AI traffic with Google Ads and ChatGPT Ads performance, then recommend where to invest in content or paid campaigns. After an approved change, repeat the measurements and compare results. Conversion tracking can be audited against Google Ads goals and the live Tag Manager configuration. Google Ads and Tag Manager integrations are read-only; ChatGPT Ads campaign changes use guarded operations.
+An agent can see where your brand is missing from AI answers, compare search demand, traffic and ad performance, then recommend where to invest in content or paid campaigns. Recheck results after changes ship.
 
-See [agent workflows](/agents), the [operations guide](/operations) and [architecture](/architecture) to build on the harness.
+Google Ads and Tag Manager are read-only; ChatGPT Ads campaign changes use guarded operations.
+
+See [agent workflows](/agents), the [operations guide](/operations) and [architecture](/architecture).
 
 ## What you can do
 
