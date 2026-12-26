@@ -1431,8 +1431,8 @@ export function CompetitorsPage(props: {
                       <thead>
                         <tr className="border-b border-(--line-control) text-left text-copy-14 text-secondary">
                           <th scope="col" className="h-11 pr-4 font-normal">Brand</th>
-                          <th scope="col" className="h-11 w-[220px] pr-4 font-normal">Mentioned</th>
-                          <th scope="col" className="h-11 w-[220px] pr-4 font-normal">Cited</th>
+                          <th scope="col" className="h-11 w-[190px] pr-4 font-normal">Mentioned</th>
+                          <th scope="col" className="h-11 w-[190px] pr-4 font-normal">Cited</th>
                           <th scope="col" className="h-11 w-[150px] pr-4 font-normal">Share of voice</th>
                           <th scope="col" className="h-11 w-11 font-normal"><span className="sr-only">Details</span></th>
                         </tr>
@@ -1468,13 +1468,13 @@ export function CompetitorsPage(props: {
                                 )}
                                 onClick={row.isYou ? undefined : toggleRow}
                               >
-                                <td className="h-15 pr-4">
-                                  <div className="flex min-w-0 items-baseline gap-3">
-                                    <span data-quote="" title={row.label} className={cn('truncate text-copy-15 text-primary', row.isYou ? 'font-semibold' : 'font-medium')}>
+                                <td className="h-15 py-2 pr-4">
+                                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                                    <span data-quote="" className={cn('min-w-0 text-copy-15 text-primary wrap-anywhere', row.isYou ? 'font-semibold' : 'font-medium')}>
                                       {row.label}{row.isYou ? ', you' : ''}
                                     </span>
                                     {showDomainBeside ? (
-                                      <span data-quote="" className="min-w-0 truncate text-copy-14 font-normal text-secondary">
+                                      <span data-quote="" className="min-w-0 text-copy-14 font-normal text-secondary wrap-anywhere">
                                         {row.domain}
                                       </span>
                                     ) : null}
@@ -1699,13 +1699,13 @@ export function CompetitorsPage(props: {
                                 )}
                                 onClick={toggleSite}
                               >
-                                <td className="h-15 pr-4">
-                                  <div className="flex min-w-0 items-baseline gap-3">
-                                    <span data-quote="" className={cn('truncate text-copy-15 text-primary', own ? 'font-semibold' : 'font-medium')}>
+                                <td className="h-15 py-2 pr-4">
+                                  <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                                    <span data-quote="" className={cn('min-w-0 text-copy-15 text-primary wrap-anywhere', own ? 'font-semibold' : 'font-medium')}>
                                       {site.domain}{own ? ', you' : ''}
                                     </span>
                                     {!own && knownBrand && knownBrand.toLowerCase() !== site.domain.toLowerCase() ? (
-                                      <span data-quote="" className="min-w-0 truncate text-copy-14 font-normal text-secondary">
+                                      <span data-quote="" className="min-w-0 text-copy-14 font-normal text-secondary wrap-anywhere">
                                         {knownBrand}
                                       </span>
                                     ) : null}
